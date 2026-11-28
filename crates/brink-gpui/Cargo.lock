@@ -3818,7 +3818,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "0.11.0"
-source = "git+https://github.com/Syynth/gpui-kit?rev=68da3db56b3806051e71d008dfdef3d6358a310d#68da3db56b3806051e71d008dfdef3d6358a310d"
+source = "git+https://github.com/Syynth/gpui-kit?rev=452e8b78aebf7a611ad519d61ff0256cb36eadcf#452e8b78aebf7a611ad519d61ff0256cb36eadcf"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -3860,7 +3860,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "0.11.0"
-source = "git+https://github.com/Syynth/gpui-kit?rev=68da3db56b3806051e71d008dfdef3d6358a310d#68da3db56b3806051e71d008dfdef3d6358a310d"
+source = "git+https://github.com/Syynth/gpui-kit?rev=452e8b78aebf7a611ad519d61ff0256cb36eadcf#452e8b78aebf7a611ad519d61ff0256cb36eadcf"
 dependencies = [
  "anyhow",
  "core-text",
@@ -3909,7 +3909,7 @@ dependencies = [
 [[package]]
 name = "gpui-component-macros"
 version = "0.11.0"
-source = "git+https://github.com/Syynth/gpui-kit?rev=68da3db56b3806051e71d008dfdef3d6358a310d#68da3db56b3806051e71d008dfdef3d6358a310d"
+source = "git+https://github.com/Syynth/gpui-kit?rev=452e8b78aebf7a611ad519d61ff0256cb36eadcf#452e8b78aebf7a611ad519d61ff0256cb36eadcf"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -3920,7 +3920,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit-assets"
 version = "0.11.0"
-source = "git+https://github.com/Syynth/gpui-kit?rev=68da3db56b3806051e71d008dfdef3d6358a310d#68da3db56b3806051e71d008dfdef3d6358a310d"
+source = "git+https://github.com/Syynth/gpui-kit?rev=452e8b78aebf7a611ad519d61ff0256cb36eadcf#452e8b78aebf7a611ad519d61ff0256cb36eadcf"
 dependencies = [
  "anyhow",
  "gpui-pre",

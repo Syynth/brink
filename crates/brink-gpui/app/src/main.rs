@@ -553,6 +553,17 @@ impl Studio {
             );
             workspace.register_command("Line", "Make Gather", MakeGather, Some("alt-3"), cx);
             workspace.register_command("Line", "Make Choice Body", MakeChoiceBody, None, cx);
+            // The kit's own action, so the editor does the edit (one undo
+            // step, every selection carried); bound where an editor has
+            // focus, as the kit binds it.
+            workspace.register_command_in(
+                "Line",
+                "Toggle Comment",
+                gpui_component::input::ToggleComment,
+                Some("cmd-/"),
+                Some("Input"),
+                cx,
+            );
             workspace.register_command(
                 "Refactor",
                 "Extract to Knot\u{2026}",
@@ -7219,6 +7230,42 @@ mod modes_driven {
             "the literal replaces what was typed: {:?}",
             h.read(|cx| editor.read(cx).value().to_string())
         );
+    }
+
+    /// `cmd-/` comments the selected lines with `//` and uncomments them
+    /// again, through the key the palette's Line: Toggle Comment shows.
+    #[test]
+    fn cmd_slash_toggles_comments_on_the_selected_lines() {
+        let dir = scratch_dir("toggle-comment");
+        let story = "-> start\n=== start ===\nHello\n  * Pick\n~ x = 1\n-> END\n";
+        std::fs::write(dir.join("story.ink"), story).expect("story");
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        let studio = h.studio(window).expect("open");
+        h.dispatch(window, ModeScript);
+        h.capture(window);
+        let editor = h.read(|cx| {
+            let s = studio.read(cx);
+            let document = s.code.read(cx).active_document().cloned().expect("open");
+            document.read(cx).editor().clone()
+        });
+        let text = |h: &mut Harness| h.read(|cx| editor.read(cx).value().to_string());
+        // `Hello` through `~ x = 1`.
+        let from = story.find("Hello").expect("Hello");
+        let to = story.find("-> END").expect("END");
+        h.app_window(window, |window, cx| {
+            editor.update(cx, |state, cx| {
+                state.focus(window, cx);
+                state.set_selected_range(from..to, cx);
+            });
+        });
+        h.press(window, "cmd-/");
+        assert_eq!(
+            text(&mut h),
+            "-> start\n=== start ===\n// Hello\n//   * Pick\n// ~ x = 1\n-> END\n"
+        );
+        h.press(window, "cmd-/");
+        assert_eq!(text(&mut h), story, "toggled back");
     }
 
     /// Brackets and quotes close as they are typed in code and not in prose
