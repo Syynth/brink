@@ -1,5 +1,7 @@
 //! Which brackets and quotes close themselves as they are typed (decision
-//! log 2026-11-28, "Brackets and quotes auto-close in code, not in prose").
+//! log 2026-11-28, "Brackets and quotes auto-close in code, not in prose"),
+//! and the rest of the `brink` language's editing rules the kit reads: its
+//! line comment token, for Line: Toggle Comment (`cmd-/`).
 //!
 //! Two halves, the way Zed splits it. Each brink editor answers the kit's
 //! "what is at the caret?" with a named scope from
@@ -47,8 +49,14 @@ fn apply(mode: AutoClose, cx: &mut App) {
     gpui_component::input::set_language_config(crate::document::BRINK, rules(mode), cx);
 }
 
-/// The `brink` language's pairing rules under `mode`.
+/// The `brink` language's editing rules: its pairs under `mode`, and `//`
+/// for toggling comments (both surfaces' line comment).
 fn rules(mode: AutoClose) -> LanguageConfig {
+    pairs(mode).line_comment("//")
+}
+
+/// The `brink` language's pairing rules under `mode`.
+fn pairs(mode: AutoClose) -> LanguageConfig {
     match mode {
         // The kit's own: every pair, outside strings and comments.
         AutoClose::Everywhere => LanguageConfig::default(),
