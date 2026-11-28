@@ -14,7 +14,7 @@ use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 
 use crate::editor_view::EditorView;
-use crate::settings::{self, AppSettings};
+use crate::settings::{self, AppSettings, AutoClose};
 use crate::settings_modal::{setting_group, setting_row};
 
 pub struct EditorSection;
@@ -44,6 +44,24 @@ impl EditorSection {
                 let key = key.map(str::to_owned);
                 settings::update(cx, |s| s.default_view = key.clone());
             }))
+    }
+}
+
+impl EditorSection {
+    /// One choice in the auto-close row.
+    fn auto_close_choice(choice: AutoClose, on: bool) -> impl IntoElement {
+        Button::new(match choice {
+            AutoClose::Everywhere => "auto-close-everywhere",
+            AutoClose::InCode => "auto-close-code",
+            AutoClose::Off => "auto-close-off",
+        })
+        .ghost()
+        .xsmall()
+        .toggled(on)
+        .label(choice.label())
+        .on_click(move |_: &ClickEvent, _, cx: &mut App| {
+            settings::update(cx, |s| s.auto_close = choice);
+        })
     }
 }
 
@@ -108,6 +126,16 @@ impl Render for EditorSection {
                     .text_color(cx.theme().muted_foreground)
                     .child(hint),
             )
+            .child(setting_group("Typing", cx))
+            .child(setting_row(
+                "Auto-close brackets and quotes",
+                "Close ( [ { \" ' as you type them. In code only: in prose just { closes, for inline logic, and [ in a choice's text.",
+                h_flex().gap_1().children(
+                    AutoClose::ALL
+                        .map(|choice| Self::auto_close_choice(choice, choice == settings.auto_close)),
+                ),
+                cx,
+            ))
             .child(setting_group("On save", cx))
             .child(setting_row(
                 "Fix on save",

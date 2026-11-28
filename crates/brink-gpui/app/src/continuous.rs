@@ -1830,6 +1830,7 @@ impl ContinuousView {
                 manuscript_highlighter_factory(weak.clone(), key.clone(), fold_cell, read.clone()),
                 cx,
             );
+            crate::auto_close::attach(&mut state, &key);
             // A section mounted while Read is on starts in its chrome.
             let faint = read.on.get().then(|| crate::document::read_faint(cx));
             apply_read_chrome(&mut state, faint, cx);

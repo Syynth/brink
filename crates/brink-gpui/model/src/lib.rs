@@ -7,6 +7,7 @@ pub mod play;
 pub mod program;
 pub mod prose;
 pub mod query;
+pub mod scope;
 pub mod tokens;
 pub mod worker;
 

@@ -5,6 +5,7 @@
 //! modes are the manuscript (Write) and the tabbed editor (Script) — the
 //! shell does not, and must not.
 
+mod auto_close;
 mod binder;
 mod closing;
 mod code_view;
@@ -3023,6 +3024,7 @@ fn main() {
         // The persisted settings and their theme, before the first paint.
         brink_gpui_shell::settings::init(cx);
         brink_gpui_shell::theme::init(cx);
+        auto_close::install(cx);
         landing::install(cx);
         let previous_was_clean = brink_gpui_shell::settings::begin_session(cx);
         let settings = brink_gpui_shell::settings::AppSettings::get(cx);
@@ -7217,6 +7219,90 @@ mod modes_driven {
             "the literal replaces what was typed: {:?}",
             h.read(|cx| editor.read(cx).value().to_string())
         );
+    }
+
+    /// Brackets and quotes close as they are typed in code and not in prose
+    /// (decision log 2026-11-28): only `{` closes in prose, and `[` in a
+    /// choice's text until it has one. The setting widens or turns it off,
+    /// live, in an editor already open.
+    #[test]
+    fn brackets_and_quotes_close_in_code_and_not_in_prose() {
+        use brink_gpui_shell::settings::AutoClose;
+        use gpui_component::input::Position;
+        let dir = scratch_dir("auto-close");
+        std::fs::write(
+            dir.join("story.ink"),
+            "-> start\n=== start ===\nHello\n* Pick\n~ x = 1\n-> END\n",
+        )
+        .expect("story");
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        let studio = h.studio(window).expect("open");
+        h.dispatch(window, ModeScript);
+        h.capture(window);
+        let editor = h.read(|cx| {
+            let s = studio.read(cx);
+            let document = s.code.read(cx).active_document().cloned().expect("open");
+            document.read(cx).editor().clone()
+        });
+        let line = |h: &mut Harness, row: u32| {
+            h.read(|cx| {
+                editor
+                    .read(cx)
+                    .value()
+                    .lines()
+                    .nth(row as usize)
+                    .unwrap_or_default()
+                    .to_owned()
+            })
+        };
+        let type_at = |h: &mut Harness, row: u32, text: &str| {
+            let column = u32::try_from(line(h, row).len()).expect("short line");
+            h.app_window(window, |window, cx| {
+                editor.update(cx, |state, cx| {
+                    state.focus(window, cx);
+                    state.set_cursor_position(Position::new(row, column), window, cx);
+                });
+            });
+            h.type_text(window, text);
+            h.capture(window);
+            line(h, row)
+        };
+
+        // Prose: a quote and a parenthesis are just characters; `{` opens
+        // inline logic, and a quote inside it is code again.
+        assert_eq!(type_at(&mut h, 2, " \"Hi (x"), "Hello \"Hi (x");
+        assert_eq!(type_at(&mut h, 2, " {"), "Hello \"Hi (x {}");
+        // Choice text: `[` closes once, `]` steps over it, and a second
+        // `[` is a character.
+        assert_eq!(type_at(&mut h, 3, "["), "* Pick[]");
+        h.app_window(window, |window, cx| {
+            editor.update(cx, |state, cx| {
+                state.set_cursor_position(Position::new(3, 7), window, cx);
+            });
+        });
+        h.type_text(window, ".]");
+        assert_eq!(line(&mut h, 3), "* Pick[.]");
+        assert_eq!(type_at(&mut h, 3, " ["), "* Pick[.] [");
+        // Code: everything closes.
+        assert_eq!(type_at(&mut h, 4, " + f("), "~ x = 1 + f()");
+
+        // Everywhere: prose pairs too, in the editor already open.
+        h.update(|cx| settings::update(cx, |s| s.auto_close = AutoClose::Everywhere));
+        assert_eq!(type_at(&mut h, 2, " ("), "Hello \"Hi (x {} ()");
+        // Off: nothing closes, code included.
+        h.update(|cx| settings::update(cx, |s| s.auto_close = AutoClose::Off));
+        assert_eq!(type_at(&mut h, 4, " {"), "~ x = 1 + f() {");
+
+        // The choice, as Settings ▸ Editor shows it (for a reviewer's eye).
+        h.update(|cx| settings::update(cx, |s| s.auto_close = AutoClose::InCode));
+        h.app_window(window, |window, cx| {
+            let workspace = studio.read(cx).workspace.clone();
+            workspace.update(cx, |w, cx| w.open_settings(Some("editor"), window, cx));
+        });
+        let shot = scratch_dir("shot").join("settings-auto-close.png");
+        h.screenshot(window, &shot);
+        eprintln!("auto-close setting: {}", shot.display());
     }
 
     /// A project whose one external takes a host-manifest type with two

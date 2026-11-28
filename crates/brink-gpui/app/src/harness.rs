@@ -68,6 +68,7 @@ impl Harness {
             crate::hover_card::install(cx);
             brink_gpui_shell::settings::init_at(Some(config), cx);
             brink_gpui_shell::theme::init(cx);
+            crate::auto_close::install(cx);
             cx.set_global(Prompts::default());
             cx.set_prompt_builder(record_prompt);
             // The app's window lifecycle (last project closed → landing).

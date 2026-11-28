@@ -383,7 +383,10 @@ impl Workspace {
                 "editor",
                 Scope::App,
                 "Editor",
-                &["view", "open", "default", "fix", "save"],
+                &[
+                    "view", "open", "default", "fix", "save", "bracket", "quote", "close", "pair",
+                    "typing",
+                ],
             ),
             editor,
         ));
