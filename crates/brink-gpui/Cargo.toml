@@ -74,7 +74,11 @@ gpui-component = { git = "https://github.com/Syynth/gpui-kit", rev = "68da3db56b
 # not re-export (`ResizeHandleContext`, `shell/src/skin.rs`). Same rev, so it
 # is the same crate the kit is built against.
 gpui-base = { git = "https://github.com/Syynth/gpui-kit", rev = "68da3db56b3806051e71d008dfdef3d6358a310d" }
-gpui-platform = { version = "=0.3.14", package = "gpui-pre-platform" }
+# `font-kit` is the macOS text system. Since 0.3.14 it is a feature, off by
+# default, and without it every glyph draws blank — the window is laid out
+# for its text and shows none of it. The headless harness renders text with
+# cosmic-text, so no test notices; only the real app does.
+gpui-platform = { version = "=0.3.14", package = "gpui-pre-platform", features = ["font-kit"] }
 # The kit's icon SVGs (`IconName`), embedded. Without an asset source every
 # `IconName` in the app draws nothing — which is how the fold chevrons went
 # missing while their hitboxes were there all along.
