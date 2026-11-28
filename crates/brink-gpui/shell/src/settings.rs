@@ -143,6 +143,53 @@ pub struct AppSettings {
     /// than in `[prose]` because it picks between the checkers on this
     /// machine (`docs/gpui-prose-checker-spec.md` §6.1).
     pub prose_grammar: brink_gpui_model::prose::Grammar,
+    /// Which brackets and quotes close themselves as they are typed.
+    pub auto_close: AutoClose,
+}
+
+/// Where the editor closes a bracket or quote as it is typed (decision log
+/// 2026-11-28, "Brackets and quotes auto-close in code, not in prose").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AutoClose {
+    /// In code, string literals included. In prose only `{` (inline
+    /// logic), and in a choice's text also `[` until it has one.
+    #[default]
+    InCode,
+    /// Every pair, prose included (still not inside strings or comments).
+    Everywhere,
+    /// Nothing closes itself.
+    Off,
+}
+
+impl AutoClose {
+    /// The choices, in the order the settings page offers them.
+    pub const ALL: [Self; 3] = [Self::Everywhere, Self::InCode, Self::Off];
+
+    /// The spelling in the app's settings file.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::InCode => "code",
+            Self::Everywhere => "everywhere",
+            Self::Off => "off",
+        }
+    }
+
+    /// Read back what [`AutoClose::as_str`] wrote; `None` for anything else.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.as_str() == value)
+    }
+
+    /// What the settings page calls it.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::InCode => "In code only",
+            Self::Everywhere => "Everywhere",
+            Self::Off => "Off",
+        }
+    }
 }
 
 /// How many recent projects are remembered. A recents list is a
@@ -394,6 +441,7 @@ impl Default for AppSettings {
             recents: Vec::new(),
             reopen_last: false,
             prose_grammar: brink_gpui_model::prose::Grammar::default(),
+            auto_close: AutoClose::default(),
         }
     }
 }
@@ -456,6 +504,7 @@ impl AppSettings {
             "recents": self.recents.clone(),
             "reopen_last": self.reopen_last,
             "prose_grammar": self.prose_grammar.as_str(),
+            "auto_close": self.auto_close.as_str(),
         })
     }
 
@@ -576,6 +625,11 @@ impl AppSettings {
                 .and_then(Value::as_str)
                 .and_then(brink_gpui_model::prose::Grammar::parse)
                 .unwrap_or(defaults.prose_grammar),
+            auto_close: value
+                .get("auto_close")
+                .and_then(Value::as_str)
+                .and_then(AutoClose::parse)
+                .unwrap_or(defaults.auto_close),
         }
     }
 }
@@ -761,6 +815,7 @@ mod tests {
             recents: vec!["/home/me/harbour/story.ink".to_owned()],
             reopen_last: true,
             prose_grammar: brink_gpui_model::prose::Grammar::Off,
+            auto_close: AutoClose::Everywhere,
         };
         s.layout.panes.insert("write.files".to_owned(), 312.);
         s.keymap
@@ -1044,6 +1099,24 @@ mod tests {
         assert!(
             AppSettings::from_json(&json!({})).follow_in_editor,
             "following is on by default, as the web studio has it"
+        );
+    }
+
+    #[test]
+    fn auto_close_is_code_only_by_default_and_reads_leniently() {
+        assert_eq!(
+            AppSettings::from_json(&json!({})).auto_close,
+            AutoClose::InCode
+        );
+        for choice in AutoClose::ALL {
+            assert_eq!(
+                AppSettings::from_json(&json!({ "auto_close": choice.as_str() })).auto_close,
+                choice
+            );
+        }
+        assert_eq!(
+            AppSettings::from_json(&json!({ "auto_close": "sometimes" })).auto_close,
+            AutoClose::InCode
         );
     }
 

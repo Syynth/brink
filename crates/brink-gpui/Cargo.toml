@@ -23,7 +23,7 @@ publish = false
 [workspace.dependencies]
 # Our fork of longbridge's GPUI Kit, pinned to a commit.
 #
-# Twenty-two commits replayed onto upstream's `v0.11.0` (`Syynth/gpui-kit`,
+# Twenty-three commits on upstream's `v0.11.0` (`Syynth/gpui-kit`,
 # branch `brink-v0.11`), each a capability the upstream editor lacks rather
 # than a rename: the `IntoPlot` crate lookup, in-text inlays, a minimum
 # gutter width so stacked files line up, an active-line band a host can
@@ -47,7 +47,11 @@ publish = false
 # re-indents a block to where it lands, and Enter, Tab and Shift-Tab keep
 # indentation sane. One more is a fix rather than a capability: the
 # editor's LSP tasks hold it weakly, where a strong handle kept one code
-# editor alive per closed window (#3628). They are written to be
+# editor alive per closed window (#3628). And the syntax context an editor
+# answers for pairing is a named scope, as Zed's override scopes are, rather
+# than a fixed code/string/comment, with a per-editor provider: brink's
+# editors answer `prose` and `choice`, so a quote typed in dialogue is not
+# closed (`app/src/auto_close.rs`). They are written to be
 # upstreamable; if they land, this goes back to the crates.io version.
 #
 # Patches upstream came to cover by `v0.11.0` were dropped rather than
@@ -65,16 +69,16 @@ publish = false
 # `gpui` comes through the kit (it re-exports `gpui-pre`, longbridge's
 # same-day snapshot of Zed's crate), so nothing here depends on Zed directly.
 gpui = { package = "gpui-pre", version = "=0.3.14" }
-gpui-component = { git = "https://github.com/Syynth/gpui-kit", rev = "57fc63ea34959b9169a65f2fb6eca989d8cd6aa5", features = ["tree-sitter", "tree-sitter-toml"] }
+gpui-component = { git = "https://github.com/Syynth/gpui-kit", rev = "68da3db56b3806051e71d008dfdef3d6358a310d", features = ["tree-sitter", "tree-sitter-toml"] }
 # The foundation under the kit, for the one renderer-trait type the kit does
 # not re-export (`ResizeHandleContext`, `shell/src/skin.rs`). Same rev, so it
 # is the same crate the kit is built against.
-gpui-base = { git = "https://github.com/Syynth/gpui-kit", rev = "57fc63ea34959b9169a65f2fb6eca989d8cd6aa5" }
+gpui-base = { git = "https://github.com/Syynth/gpui-kit", rev = "68da3db56b3806051e71d008dfdef3d6358a310d" }
 gpui-platform = { version = "=0.3.14", package = "gpui-pre-platform" }
 # The kit's icon SVGs (`IconName`), embedded. Without an asset source every
 # `IconName` in the app draws nothing — which is how the fold chevrons went
 # missing while their hitboxes were there all along.
-gpui-kit-assets = { git = "https://github.com/Syynth/gpui-kit", rev = "57fc63ea34959b9169a65f2fb6eca989d8cd6aa5" }
+gpui-kit-assets = { git = "https://github.com/Syynth/gpui-kit", rev = "68da3db56b3806051e71d008dfdef3d6358a310d" }
 # Must match gpui-base's lsp-types (the provider traits speak these types).
 lsp-types = "0.97"
 # Watching the project on disk (`app/src/watch.rs`). The same crate the

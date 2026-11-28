@@ -183,6 +183,8 @@ impl Document {
                 // `ensure_highlighter_factory` only fills an empty slot — so
                 // this wins and the tree-sitter path is never consulted.
                 state.set_highlighter_factory(factory.clone(), cx);
+                // Which brackets and quotes close as they are typed.
+                crate::auto_close::attach(&mut state, &path);
 
                 let origin = cx.entity().entity_id();
                 let lsp = state.lsp_mut();
