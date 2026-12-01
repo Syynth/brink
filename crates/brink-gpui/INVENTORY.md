@@ -194,7 +194,7 @@ beside the manuscript in Write.
 
 | Left out | Kind | Source | Issue | Note |
 |---|---|---|---|---|
-| Recompile-while-running replay | open ruling | web | no issue | The web replays the recorded choice log on the new program, truncating with a notice where it diverges (`studio-store/src/slices/session.ts`, studio-shell-spec §7.6). The native app keeps running the old program and says so. `play.rs` calls that "the web studio's rule too", which is **wrong**: it was an agent's choice, not a ruling. |
+| Recompile-while-running replay | parity gap (ruled 2026-12-01: replay, as the web) | web | no issue | The web replays the recorded choice log on the new program, truncating with a notice where it diverges (`studio-store/src/slices/session.ts`, studio-shell-spec §7.6). The native app keeps running the old program and says so. `play.rs` calls that "the web studio's rule too", which is **wrong**: it was an agent's choice, not a ruling. |
 | Several sessions / flows (`story.openSession`, `story.openFlow`, #182/#200) | parity gap | web | no issue | One session per project on the worker. |
 | Settings ▸ Player ▸ Reading: font family, line height, measure; Reading aids: show provenance, show choice markers | parity gap | both | no issue | `studio-ui/src/PlayerStyling.tsx`. The font list comes from the Tauri shell (`list_system_fonts`, #3439); a browser cannot enumerate fonts. |
 | Settings ▸ Player ▸ External functions (error / off) | parity gap | web | no issue | The web's `set_external_check`. |
@@ -400,8 +400,9 @@ studio UI on the web either, #2377).
 ## 5. Cross-cutting
 
 - **No CI lane** builds, tests, lints or formats this workspace. It is in the
-  root `exclude`, and every PR gates by hand. Which tiers CI should gate is
-  an open ruling (§6).
+  root `exclude`, and every PR gates by hand. Ruled 2026-12-01: Linux
+  tests on every PR touching it, plus a required macOS lane that opens a
+  real Metal window (§6, item 3).
 - **The editor acceptance gate has not moved down** onto `IdeSession`, which
   the 2026-09-04 layering ruling requires. It still lives in
   `crates/brink-web/src/editor/acceptance_gate.rs`.
@@ -428,14 +429,14 @@ studio UI on the web either, #2377).
 1. **#3562**: where a `.brink` file's segment boundary falls (**`.brink`
    only**).
 2. **Formatting: tabs vs spaces.**
-3. **CI**: which tiers of `crates/brink-gpui` CI gates (`model` + `shell`
-   only, or the GUI tier on a macOS runner).
+3. ~~**CI**~~ — ruled 2026-12-01: Linux tests (`model`, `shell`, format,
+   clippy) on every PR touching the crate, plus a required macOS lane
+   that builds the app and opens a real Metal window.
 4. **#3592**: the Script-mode Player's visual scope, and whether the
    Program Explorer pops out into its own window.
 5. **#3594**: default debug bindings on macOS if the F-row is the cause.
-6. **Recompile while a story runs**: the web replays the choice log on the
-   new program; the native app keeps the old program running. Pick one for
-   the destination app.
+6. ~~**Recompile while a story runs**~~ — ruled 2026-12-01: replay the
+   choice log on the new program, as the web does (§1 row).
 7. **Crash protection**: whether the native app autosaves and/or keeps a
    backup ring like Tauri, beside the 2026-10-03 close prompt.
 8. **Distribution**: whether the OTA's policy half (channels, pinning,
