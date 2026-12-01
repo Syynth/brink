@@ -369,7 +369,7 @@ Everything `packages/brink-desktop/` adds around the studio frontend.
 | Document types / UTIs for `.ink`, `.brink` (`CFBundleDocumentTypes`, the Windows and Linux equivalents) | `bundle.fileAssociations` | none | no issue |
 | macOS signing + notarization; Windows ships unsigned | `desktop-release.yml`, `scripts/release-desktop-local.sh` | none | no issue |
 | Release workflow and versioning (`desktop-v*` tags; `tauri.conf.json` `version` is the source of truth) | yes | none | no issue |
-| Updater with a signed manifest | `tauri-plugin-updater` | none | no issue |
+| Updater with a signed manifest | `tauri-plugin-updater` | none; ruled 2026-12-01: `cargo-packager-updater` first, a Zed-style updater as the fallback, and the first native release arrives through the Tauri updater in place | no issue |
 | Multi-OS artifacts (macOS-arm64, Windows, Linux) | yes | built and run only on macOS, plus headless Linux early on; Windows never tried | no issue |
 | A CI lane that builds and tests the app | `desktop-smoke.yml`, `desktop-bundle-smoke.yml` | **none** (§5) | no issue |
 | Migrating an existing Tauri install: identity, settings, recents, local saves | n/a | settings live in `…/Application Support/brink-studio`; Tauri's app data is `…/dev.brink.studio`. Nothing carries recents, theme or keymap over | no issue |
@@ -438,11 +438,13 @@ studio UI on the web either, #2377).
    the destination app.
 7. **Crash protection**: whether the native app autosaves and/or keeps a
    backup ring like Tauri, beside the 2026-10-03 close prompt.
-8. **Distribution**: identity (bundle id and name, i.e. replace "Brink
-   Studio" in place or ship beside it), signing and notarization,
-   platforms, the updater mechanism, whether the OTA's policy half
-   (channels, pinning, rollback) carries over, and migrating Tauri users'
-   settings, recents and saves.
+8. **Distribution**: whether the OTA's policy half (channels, pinning,
+   rollback) carries over, and migrating Tauri users' settings, recents
+   and saves (copy on first launch, or nothing). Ruled: platforms (macOS
+   first, all three at cutover, 2026-11-28); identity and the updater
+   (take over "Brink Studio" in place via the Tauri updater, then
+   `cargo-packager-updater`, falling back to a Zed-style updater of our
+   own, 2026-12-01).
 9. **Diagnostics ▸ prose codes**: whether `[prose]` grows per-rule keys.
 10. **#3664**: keeping Apple Intelligence grammar off intentional dialect.
 11. **#3253**: dictionary casing for Harper.
