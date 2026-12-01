@@ -13,16 +13,17 @@
 //! Its own section rather than a group inside General: it is about how
 //! the project's TEXT is shaped, which is a different question from what
 //! it compiles and how it is typed.
+//!
+//! Indentation is always spaces (ruled 2026-12-01), so there is no
+//! tabs-or-spaces control.
 
 use brink_gpui_shell::settings_modal::{setting_group, setting_row, setting_stepper};
 use brink_project_config::DEFAULT_INDENT;
 use brink_project_config::edit::ConfigDocument;
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, ClickEvent, Context, Entity, IntoElement, Render, Subscription, Window, div,
-};
+use gpui::{AnyElement, ClickEvent, Context, Entity, IntoElement, Render, Subscription, Window};
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_component::{Sizable as _, h_flex, v_flex};
 
 use crate::project::{Project, ProjectEvent};
 use crate::settings_config::{broken_notice, config_text, edit_config, no_config, parse_error};
@@ -92,8 +93,6 @@ impl FormattingSection {
 
 impl Render for FormattingSection {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted = cx.theme().muted_foreground;
-        let border = cx.theme().border;
         let Some((_, text)) = config_text(&self.project, cx) else {
             return no_config(&self.project, "formatting settings", cx);
         };
@@ -147,30 +146,6 @@ impl Render for FormattingSection {
             .gap_1()
             .child(setting_group("Indentation", cx))
             .child(setting_row("Indent size", description, control, cx))
-            .child(setting_row(
-                "Indent character (not ruled)",
-                "The formatter already models tabs, but brink.toml has no key for it — tabs-vs-spaces was deliberately left out of the indent-size ruling.",
-                h_flex()
-                    .gap_0p5()
-                    .child(
-                        div()
-                            .px_2()
-                            .rounded_sm()
-                            .border_1()
-                            .border_color(border)
-                            .text_xs()
-                            .text_color(muted)
-                            .child("spaces"),
-                    )
-                    .child(
-                        div()
-                            .px_2()
-                            .text_xs()
-                            .text_color(muted.opacity(0.6))
-                            .child("tabs"),
-                    ),
-                cx,
-            ))
             .into_any_element()
     }
 }

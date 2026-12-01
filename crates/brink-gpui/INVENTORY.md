@@ -313,7 +313,7 @@ Conventions, Cast. Creating `brink.toml` from a notice.
 | Left out | Kind | Source | Issue | Note |
 |---|---|---|---|---|
 | Player ▸ Reading / Reading aids / External functions | parity gap | both / web | no issue | See the Player table. |
-| Formatting: tabs vs spaces | open ruling | — | no issue | The row is drawn disabled. |
+| Formatting: tabs vs spaces | ruled drop (2026-12-01) | — | no issue | Spaces only; the disabled row is removed. |
 | Diagnostics: prose codes | open ruling | — | no issue | A prose lint has no code and `[prose]` has no per-rule key; listing them needs a config schema. The web does not list them either. |
 | Settings ▸ Updates | distribution | Tauri | — | §3. |
 
@@ -428,7 +428,7 @@ studio UI on the web either, #2377).
 
 1. **#3562**: where a `.brink` file's segment boundary falls (**`.brink`
    only**).
-2. **Formatting: tabs vs spaces.**
+2. ~~**Formatting: tabs vs spaces.**~~ — ruled 2026-12-01: spaces, no setting; the disabled row is removed.
 3. ~~**CI**~~ — ruled 2026-12-01: Linux tests (`model`, `shell`, format,
    clippy) on every PR touching the crate, plus a required macOS lane
    that builds the app and opens a real Metal window.
