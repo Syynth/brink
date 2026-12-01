@@ -78,7 +78,7 @@ work prompt, macOS spelling and toggle comment.
 |---|---|---|---|---|
 | 1 | **Resolving an external-edit conflict.** A disk change under a dirty buffer is detected and reported, but there is no Keep mine / Use disk / merge surface. | parity gap | both | no issue |
 | 2 | **Export Story (`.inkb`) and Export XLIFF.** Shipping or translating a story needs the CLI. | parity gap | Tauri | no issue |
-| 3 | **Crash protection for unsaved work.** Tauri autosaves every 2 min and keeps a backup ring; the native app has neither, only the close/quit prompt. | open ruling | Tauri | no issue |
+| 3 | **Crash protection for unsaved work.** Tauri autosaves every 2 min and keeps a backup ring; the native app has neither, only the close/quit prompt. Ruled 2026-12-01: autosave on by default, ring plus a restore UI, prompt only with autosave off. | parity gap | Tauri | no issue |
 | 4 | **Out-of-closure files.** No "not in the story" banner with *Add INCLUDE*, and completions do not offer out-of-scope symbols with an auto-`INCLUDE`. This is the most `.ink`-shaped gap here. | parity gap + engine gap | web | no issue (#3242 is the web banner's `.brink` wording) |
 | 5 | **The debug keys on macOS.** F5/F10/F11 (and shift-F12) are reported not to fire. | open ruling | — | #3594 |
 | 6 | **The Binder's `+`** always makes a file at the root; the web's `+` acts on the selection, and the web rows carry a `+` for a new stitch. | parity gap | web | #3590 |
@@ -347,8 +347,8 @@ Everything `packages/brink-desktop/` adds around the studio frontend.
 | **Export Story (`.inkb`)…** (D3, #2391): compile, then a save dialog | missing | parity gap | no issue | `src/export.ts`. The worker's memoized compile already produces the bytes. |
 | **Export XLIFF…** (D3, #2392): the compiled artifact through `exportXliff`, then a save dialog | missing | parity gap | no issue | `src/export-xliff.ts`. `brink_intl` is already linked (the Program Explorer's Lines view). Locale compile and regenerate are future work in Tauri too. Never from `.ink.json` (house rule). |
 | **File associations** `.ink`/`.brink` (`bundle.fileAssociations`, D3, #2393), plus the OS open-file event: focus the file in place when it is inside the open project, else open its project | missing | distribution | no issue | Needs a bundle (§3) and gpui's open-URLs hook. `main.rs` reads only `argv[1]`. |
-| **Autosave**: a 2-minute ticker saves all dirty files (#2403) | missing | open ruling | no issue | The 2026-10-03 native ruling replaced Tauri's silent save-on-close with a prompt. Autosave itself was not ruled either way. |
-| **Backup ring**: crash-protection snapshots of dirty buffers every ~500 ms into app data (#154, `append_backups`) | missing | open ruling | no issue | Write-only in Tauri too: nothing restores from it in the UI. |
+| **Autosave**: a 2-minute ticker saves all dirty files (#2403) | missing | parity gap | no issue | Ruled 2026-12-01: a real save every 2 minutes, on by default, behind a setting. With autosave on, close and quit save silently; the 2026-10-03 prompt appears only with it off. |
+| **Backup ring**: crash-protection snapshots of dirty buffers every ~500 ms into app data (#154, `append_backups`) | missing | parity gap | no issue | Write-only in Tauri too: nothing restores from it in the UI. Ruled 2026-12-01: the native app builds the restore UI. |
 | **Updater** (`tauri-plugin-updater`, minisign key, `desktop-latest/latest.json`), "Check for Updates" in the App menu, the update offer as a notification with actions | missing | distribution | no issue | §3. |
 | **Web-bundle OTA channel**, Settings ▸ Updates (policy enum, version picker, pinned), Help ▸ Revert to Previous Editor Version | n/a | ruled drop (OTA) + open ruling (policy) | #3686 is Tauri's own | The channel carries web assets only, by construction (`desktop-ota-spec.md`: "OTA for anything native" is out of scope); a native app has no web bundle to ship. Whether the native updater needs the *policy* half (channels, pinning, rollback) is unruled. |
 | **macOS Dock Quit** bypasses the guarded quit | same hole | parity gap | #2400 | gpui's macOS backend implements only `applicationWillTerminate`, so Dock Quit skips the prompt (`closing.rs`). Both apps share the gap and the fix shape (`applicationShouldTerminate:` → `NSTerminateLater`). |
@@ -385,7 +385,7 @@ Everything `packages/brink-desktop/` adds around the studio frontend.
 | Single File view | 2026-10-03, two modes | |
 | The hamburger menu | 2026-10-03, a real menu bar on every platform | |
 | Settings as a document tab; `brink.toml`'s raw text inside Settings | 2026-08-27 (modal), 2026-09-05 (the file opens in the editor) | |
-| Silent save on close/quit (Tauri D2, #2444) | 2026-10-03, Save / Don't Save / Cancel | Native deliberately differs. Autosave is a separate, unruled question (§6). |
+| Silent save on close/quit when autosave is off (Tauri D2, #2444) | 2026-10-03, Save / Don't Save / Cancel; narrowed 2026-12-01 | With autosave on (the default) close and quit save silently, as Tauri does; with it off, the prompt. |
 | Paced auto-reveal (whole turns at a cadence) | 2026-10-09, "The native player advances a line at a time" | `>>` is the pacing. |
 | Settings ▸ Debugging (the debug-info toggle) | Inferred from 2026-10-09, "The native player plays on the debugger's road": the compile always carries debug info | **Inferred, not stated**; confirm if it matters. |
 | Hiding screenplay sigils (`@`, `:<>`) | 2026-09-04 (`EDITOR-SWEEP.md`: "that hiding can go") | Sigils recede instead. |
@@ -437,8 +437,9 @@ studio UI on the web either, #2377).
 5. **#3594**: default debug bindings on macOS if the F-row is the cause.
 6. ~~**Recompile while a story runs**~~ — ruled 2026-12-01: replay the
    choice log on the new program, as the web does (§1 row).
-7. **Crash protection**: whether the native app autosaves and/or keeps a
-   backup ring like Tauri, beside the 2026-10-03 close prompt.
+7. ~~**Crash protection**~~ — ruled 2026-12-01: autosave as a real save
+   every 2 minutes (a setting, on by default), a backup ring with a
+   restore UI, and the close prompt only when autosave is off.
 8. **Distribution**: whether the OTA's policy half (channels, pinning,
    rollback) carries over, and migrating Tauri users' settings, recents
    and saves (copy on first launch, or nothing). Ruled: platforms (macOS
