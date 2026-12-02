@@ -387,7 +387,7 @@ Everything `packages/brink-desktop/` adds around the studio frontend.
 | Settings as a document tab; `brink.toml`'s raw text inside Settings | 2026-08-27 (modal), 2026-09-05 (the file opens in the editor) | |
 | Silent save on close/quit when autosave is off (Tauri D2, #2444) | 2026-10-03, Save / Don't Save / Cancel; narrowed 2026-12-01 | With autosave on (the default) close and quit save silently, as Tauri does; with it off, the prompt. |
 | Paced auto-reveal (whole turns at a cadence) | 2026-10-09, "The native player advances a line at a time" | `>>` is the pacing. |
-| Settings ▸ Debugging (the debug-info toggle) | Inferred from 2026-10-09, "The native player plays on the debugger's road": the compile always carries debug info | **Inferred, not stated**; confirm if it matters. |
+| Settings ▸ Debugging (the debug-info toggle) | 2026-12-02, "The native studio always compiles with debug info" (confirming what was inferred from 2026-10-09) | The play compile sets `emit_debug_info: true` unconditionally. |
 | Hiding screenplay sigils (`@`, `:<>`) | 2026-09-04 (`EDITOR-SWEEP.md`: "that hiding can go") | Sigils recede instead. |
 | The bottom rail; two sections per dock | 2026-09-04, region model | |
 | Tab cycling element types | 2026-08-24 (stripped on the web too) | |

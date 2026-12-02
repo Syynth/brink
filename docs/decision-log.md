@@ -6233,3 +6233,11 @@
 - **SCOPE:** minor/local
 - **WHAT:** Indentation is always spaces, at the width `brink.toml`'s `[project] indent` sets (4 when unset, 2026-08-27). `brink.toml` grows no tabs key, and the native studio's Settings ▸ Formatting drops the disabled "Indent character (not ruled)" row. The formatter's internal tab support stays as it is, unexposed.
 - **WHY:** The 2026-08-27 indent-size ruling deliberately left tabs-vs-spaces open, and the native settings drew a disabled row while it waited. One indent character keeps every consumer (formatter, editor typing, indent guides) reading one value, and a choice that no author has asked for is not worth a setting. Maintainer agreed with the recommendation.
+
+## The native studio always compiles with debug info; the web's opt-out is dropped
+- **WHEN:** 2026-12-02
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (Player / debugger)
+- **SCOPE:** minor/local
+- **WHAT:** Every native-studio compile that runs a story includes the `DebugInfo` section, unconditionally. The web studio's App-settings opt-out (2026-08-29, "debug info on by default for studio compiles") has no native counterpart, and the native compile no longer reads the session's opt-out flag. Release export still omits the section, as before.
+- **WHY:** The native Player plays on the debugger's road (2026-10-09), so in the native studio debug info is not only the debugger's: without it the Player's breakpoints bind to nothing and played lines are not highlighted. The opt-out guarded against a compile cost for large projects that has not been measured as a problem. If that cost ever matters, the fix is to make emitting debug info cheaper, not to let authors turn off part of the Player. Maintainer: "it'll just unconditionally include the debug info". This confirms what the parity audit had inferred from the 2026-10-09 ruling.
