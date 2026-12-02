@@ -6241,3 +6241,11 @@
 - **SCOPE:** minor/local
 - **WHAT:** Every native-studio compile that runs a story includes the `DebugInfo` section, unconditionally. The web studio's App-settings opt-out (2026-08-29, "debug info on by default for studio compiles") has no native counterpart, and the native compile no longer reads the session's opt-out flag. Release export still omits the section, as before.
 - **WHY:** The native Player plays on the debugger's road (2026-10-09), so in the native studio debug info is not only the debugger's: without it the Player's breakpoints bind to nothing and played lines are not highlighted. The opt-out guarded against a compile cost for large projects that has not been measured as a problem. If that cost ever matters, the fix is to make emitting debug info cheaper, not to let authors turn off part of the Player. Maintainer: "it'll just unconditionally include the debug info". This confirms what the parity audit had inferred from the 2026-10-09 ruling.
+
+## On macOS, Step Instruction defaults to F7, because macOS takes F11
+- **WHEN:** 2026-12-02
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (debug keybindings)
+- **SCOPE:** minor/local
+- **WHAT:** The native studio's Step Instruction is bound to F7 on macOS (Xcode's step-into key) and stays F11 on Windows and Linux (VS Code's). The other debug keys are unchanged on every platform: F5 Continue, F9 Toggle Breakpoint, F10 Step, F12 Go to Definition, shift-F12 Find References. All remain rebindable in Settings ▸ Keymap.
+- **WHY:** Tried on the maintainer's Mac with standard function keys on (#3594): F5, F9, F10 and shift-F12 work; F11 never reaches the app, because macOS uses it for Show Desktop. Asking Mac users to turn off a system shortcut so a default works was declined in favour of a free key with precedent on the platform. Maintainer: "F7 is fine". The issue's other suspicion, the F-row sending media keys, applies only to Macs without standard function keys, where every F-key needs fn; that was not ruled on.

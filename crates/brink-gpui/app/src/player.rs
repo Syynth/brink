@@ -2223,7 +2223,7 @@ impl Player {
                     Self::icon_button(
                         "player-step-instruction",
                         BrinkIcon::TransportStepInstruction,
-                        "Step Instruction (F11)",
+                        format!("Step Instruction ({})", crate::STEP_INSTRUCTION_LABEL),
                         None,
                         stepping,
                         cx,

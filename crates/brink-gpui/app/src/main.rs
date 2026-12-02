@@ -687,7 +687,7 @@ impl Studio {
                 "Debug",
                 "Step Instruction",
                 DebugStepInstruction,
-                Some("f11"),
+                Some(STEP_INSTRUCTION_KEY),
                 cx,
             );
             workspace.register_command("Program", "Compiled Output", OpenCompiledOutput, None, cx);
@@ -3004,6 +3004,22 @@ fn open_project_window(
         }
     }
 }
+
+/// Step Instruction's default key. Elsewhere it is F11, VS Code's step-into
+/// key, but macOS takes F11 for Show Desktop before the app sees it, so the
+/// Mac uses F7, Xcode's step-into key (#3594, decision log 2026-12-02).
+pub(crate) const STEP_INSTRUCTION_KEY: &str = if cfg!(target_os = "macos") {
+    "f7"
+} else {
+    "f11"
+};
+
+/// [`STEP_INSTRUCTION_KEY`] as the buttons' tooltips spell it.
+pub(crate) const STEP_INSTRUCTION_LABEL: &str = if cfg!(target_os = "macos") {
+    "F7"
+} else {
+    "F11"
+};
 
 fn main() {
     // First, so a panic anywhere after leaves its message on disk.

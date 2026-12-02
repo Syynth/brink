@@ -80,7 +80,7 @@ work prompt, macOS spelling and toggle comment.
 | 2 | **Export Story (`.inkb`) and Export XLIFF.** Shipping or translating a story needs the CLI. | parity gap | Tauri | no issue |
 | 3 | **Crash protection for unsaved work.** Tauri autosaves every 2 min and keeps a backup ring; the native app has neither, only the close/quit prompt. Ruled 2026-12-01: autosave on by default, ring plus a restore UI, prompt only with autosave off. | parity gap | Tauri | no issue |
 | 4 | **Out-of-closure files.** No "not in the story" banner with *Add INCLUDE*, and completions do not offer out-of-scope symbols with an auto-`INCLUDE`. This is the most `.ink`-shaped gap here. | parity gap + engine gap | web | no issue (#3242 is the web banner's `.brink` wording) |
-| 5 | **The debug keys on macOS.** F5/F10/F11 (and shift-F12) are reported not to fire. | open ruling | — | #3594 |
+| 5 | **The debug keys on macOS.** F5/F10/F11 (and shift-F12) were reported not to fire. Tried 2026-12-02: all work but F11, which macOS takes for Show Desktop; Step Instruction moves to F7 on macOS. | done | — | #3594 |
 | 6 | **The Binder's `+`** always makes a file at the root; the web's `+` acts on the selection, and the web rows carry a `+` for a new stitch. | parity gap | web | #3590 |
 | 7 | **Debugger depth.** Step Over / Step Out (the runtime has both), Pause, breakpoints that survive a relaunch (ruled per-project on the web), enable/disable checkboxes, frame selection with per-frame locals, the step diff, watch expressions, editing a value. | parity gap (+ engine gap for watch) | web | no issue |
 | 8 | **Fold All / Unfold All.** Only per-fold toggles exist. | engine gap (kit) | web | no issue |
@@ -222,7 +222,7 @@ leaves its state readable.
 | Flows section, interactive frames (select a frame, scope its locals, band it in the editor), step-diff highlight | parity gap | web | no issue | Same panel (W8/#3301). |
 | Live value editing (W16, paused, scalars only) | parity gap | web | no issue | |
 | Watch expressions (W17) | engine gap | web | no issue | The web evaluates through `crates/brink-web/src/speculation.rs`, named in the 2026-09-04 stranded set. It must move below `IdeSession` first. |
-| F5/F10/F11 on a real macOS keyboard | open ruling | — | #3594 | Drivable from the palette and the panel's buttons. A defaults question if the F-row is the cause. |
+| F5/F10/F11 on a real macOS keyboard | done | — | #3594 | Tried 2026-12-02 with standard F-keys on: F5, F9, F10, shift-F12 work. F11 is macOS's Show Desktop, so Step Instruction is F7 on macOS (ruled 2026-12-02). |
 
 ### Program Explorer (`model/src/program.rs`, `app/src/program.rs`, `treemap.rs`)
 
@@ -434,7 +434,7 @@ studio UI on the web either, #2377).
    that builds the app and opens a real Metal window.
 4. **#3592**: the Script-mode Player's visual scope, and whether the
    Program Explorer pops out into its own window.
-5. **#3594**: default debug bindings on macOS if the F-row is the cause.
+5. ~~**#3594**~~ — ruled 2026-12-02: Step Instruction is F7 on macOS; the other debug keys stand.
 6. ~~**Recompile while a story runs**~~ — ruled 2026-12-01: replay the
    choice log on the new program, as the web does (§1 row).
 7. ~~**Crash protection**~~ — ruled 2026-12-01: autosave as a real save
