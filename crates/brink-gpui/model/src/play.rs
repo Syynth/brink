@@ -1054,13 +1054,14 @@ fn start(
 ) -> Result<Play, PlayError> {
     let entry = entry_file(entry, files).ok_or(PlayError::NoEntry)?;
     // The debugger needs the `DebugInfo` section: without it a breakpoint
-    // binds to nothing and a stop has no source position. The session
-    // wants it on (`IdeSession::emit_debug_info`, default ON since
-    // 2026-08-29) but the db's own options carry `AnalysisOptions`'s
-    // release default, and this compile reads those — so it is asked for
-    // here, at the one call that runs a story.
+    // binds to nothing and a stop has no source position. The native studio
+    // always includes it (ruled 2026-12-01: the web's opt-out is dropped,
+    // since the Player itself plays on the debugger's road). The db's own
+    // options carry `AnalysisOptions`'s release default, and this compile
+    // reads those — so it is asked for here, at the one call that runs a
+    // story, rather than read from `IdeSession::emit_debug_info`.
     let options = brink_analyzer::AnalysisOptions {
-        emit_debug_info: session.emit_debug_info(),
+        emit_debug_info: true,
         ..session.db().analysis_options().clone()
     };
     let product = session

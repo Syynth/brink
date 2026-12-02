@@ -6185,3 +6185,67 @@
 - **SCOPE:** moderate
 - **WHAT:** The studio's editor closes brackets and quotes by where the caret is, not everywhere. In code (logic lines, expressions, string literals), the kit's default pairs `( [ { " '` close as typed. In prose, only `{` closes to `{}`; `"`, `'`, `(` and `[` are left as typed. In a choice line's text, `[` closes too, but only while the choice has no `[` yet (ink allows one bracket pair per choice). A setting, "Auto-close brackets and quotes", offers Everywhere / In code only (the default) / Off. Mechanically this follows Zed: the editor answers with a named scope at the caret (`prose`, `choice`, `string`, `comment`, or code), and each pair lists the scope names it is off in. The GPUI Kit fork carries the patch that replaces its fixed code/string/comment enum with those named scopes.
 - **WHY:** GPUI Kit 0.11 brought auto-closing pairs, and with nothing telling it what is prose the kit treated every ink line as code, so typing `"` in dialogue produced `""`. Maintainer: "turned off in prose but not in code where strings apply" — closing the pair helps when writing a string literal, but in prose a quote or parenthesis is just a character. `{` is kept in prose because in ink a `{` in prose starts inline logic, and its closing brace is nearly always wanted. The setting exists because that is an author preference: some will want pairing everywhere, some nowhere. Maintainer chose all three options: "three options is good". `[` closes in choices because `* Hello[.] world` is ink syntax, where the bracket is wanted; in other prose it is just a bracket. Named scopes rather than a fixed `Prose` variant because ink has no boundary to inject a prose language at (Zed's other mechanism, used for Markdown's code fences): prose and logic interleave within one grammar, and a choice line needs rules of its own. Maintainer: "do it the zed way, and add [ in choices".
+
+## The native (gpui) studio is built for macOS first, and the cutover from Tauri covers all three platforms
+- **WHEN:** 2026-11-28
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui / desktop distribution
+- **SCOPE:** architectural
+- **WHAT:** Work toward making the native studio the canonical desktop app targets macOS first: packaging, signing, updates and platform polish land there before anywhere else. The cutover itself, retiring the Tauri desktop app, waits until the native studio also works on Windows and Linux. Tauri is not retired for some platforms ahead of others, and its Windows and Linux users are not left without a desktop app.
+- **WHY:** macOS is where the maintainer works, so it is where the app is used daily and where polish pays off first. The Tauri app ships on all three platforms today, and the maintainer wants the replacement to cover what it replaces: "get it working on each platform as part of the cutover". Windows and Linux are real work rather than a recompile, since the gpui-kit fork and the macOS-only pieces (the spell checker, CoreText text) have never run there.
+
+## The native studio takes over the Tauri app in place, and updates through cargo-packager-updater
+- **WHEN:** 2026-12-01
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui / desktop distribution
+- **SCOPE:** architectural
+- **WHAT:** The native studio replaces the Tauri app where it is installed rather than shipping beside it: it keeps the identity (`dev.brink.studio`, "Brink Studio") and reaches existing users as an ordinary update through the Tauri app's own updater, a last `latest.json` whose archive holds the native `.app`, signed with the existing update key. The native app's own updater is attempted first with `cargo-packager-updater` (CrabNebula's extraction of Tauri's updater for any Rust app, with `cargo-packager` for the bundles). If that does not work out, the fallback is an updater of our own modelled on Zed's.
+- **WHY:** The maintainer wants existing users moved over by an in-place update — "i'd really love an in place update over the tauri app if possible" — and the Tauri updater makes that possible without new machinery: it verifies the signature and unpacks whatever `.app` the archive holds over the installed one, without checking it is a Tauri app. `cargo-packager-updater` stays closest to what already ships (update key, manifest and release flow) and covers macOS, Windows and Linux, which the cutover must ship on (2026-11-28). Sparkle was weighed: acceptable "as long as we can easily set it up", but it has no mature Rust binding, its framework must be embedded and signed by hand, and it has no Linux story. Zed's own updater is the known-working fallback: "we can fall back to a custom solution based on zed's code if we need to". The maintainer is "nervous about that failing", which is why the handoff gets a fallback rather than a single bet.
+
+## The native studio replays the choice log on recompile, as the web studio does
+- **WHEN:** 2026-12-01
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (Player / story session)
+- **SCOPE:** moderate
+- **WHAT:** When a compile succeeds while a story is running, the native studio restarts the session on the new program and replays the recorded choices, truncating with a notice where the new program diverges — the rule the studio shell spec already sets for the web studio (§7.6; "Studio shell: story session as a first-class concept", 2026-06-10). A failed compile leaves the old session running. The native app's current behaviour, keeping the old program running after an edit, is replaced, and the `model/src/play.rs` comment calling that "the web studio's rule too" is corrected.
+- **WHY:** The native studio is becoming the canonical app, so it should carry the rule already ruled for the studio rather than a divergence nobody chose: the keep-running behaviour was an agent's implementation choice, misdescribed as the web's rule. Replay means an edit shows up in the running story without the author replaying it by hand. Maintainer agreed with the recommendation to match the web.
+
+## The native studio gets CI in two tiers: Linux tests on every PR touching it, and a required macOS lane that opens a real window
+- **WHEN:** 2026-12-01
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui / CI
+- **SCOPE:** moderate
+- **WHAT:** `crates/brink-gpui` (its own cargo workspace, outside the root one) gets CI. Tier one runs format, clippy and the `model` and `shell` crates' tests on a Linux runner for every PR that touches it. Tier two runs on a macOS runner: it builds the app and opens a real window through the Metal renderer, and it is a required check. Until this lands, the crate's gates stay hand-run.
+- **WHY:** Today no CI builds, tests, lints or formats the native studio; every PR gates by hand, which does not survive the app becoming canonical. The headless harness renders through a simulated path, so it cannot catch failures that exist only in the real renderer: gpui-pre 0.3.14 without its `font-kit` feature drew no text at all on macOS while every harness test passed (PR #3717). Only a lane that opens a real Metal window catches that class, so it must be required rather than advisory. Linux carries the cheap tier because those crates do not need a GPU. Maintainer agreed with the recommendation.
+
+## The native studio autosaves by default, keeps a backup ring with a restore UI, and asks on close only when autosave is off
+- **WHEN:** 2026-12-01
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (file model / crash protection)
+- **SCOPE:** moderate
+- **WHAT:** The native studio carries over the 2026-08-07 desktop persistence model ("Desktop persistence adopts the celeris overlay model"). Autosave is a real save (the same write as ⌘S, clearing dirty), every 2 minutes, on by default, and a setting. A bounded backup ring in app data holds recent snapshots, and the native app builds the restore UI the Tauri app never got. Closing a window or quitting follows the setting: with autosave on, unsaved edits are saved silently, with no prompt; with autosave off, the Save / Don't Save / Cancel prompt of 2026-10-03 appears, unchanged. This revises the 2026-10-03 ruling ("The native studio asks before unsaved work is lost"), which made the prompt unconditional and expected the Tauri app to follow it.
+- **WHY:** Losing work is the failure that matters for an author, and autosave plus the ring protects against it where a prompt on close does not (a crash never reaches the prompt). The 2026-10-03 reasoning that "discarding edits is a real need" did not hold up: maintainer, "i don't know why it's a real need tbh". It stays available to those who want it by turning autosave off — "it can be there anyway, and respect your settings, so if you have autosave off, you can discard meaningful changes". With autosave on, a prompt whose Don't Save discards only the last couple of minutes would mean little, so closing saves silently. Weighed and declined: a recovery copy only (VS Code's hot exit), which never writes the files themselves, and the same with autosave opt-in, off by default.
+
+## Indentation is spaces, at brink.toml's indent size, with no tabs-or-spaces setting
+- **WHEN:** 2026-12-01
+- **PROJECT:** brink
+- **SYSTEM:** formatting (brink-fmt, studio settings)
+- **SCOPE:** minor/local
+- **WHAT:** Indentation is always spaces, at the width `brink.toml`'s `[project] indent` sets (4 when unset, 2026-08-27). `brink.toml` grows no tabs key, and the native studio's Settings ▸ Formatting drops the disabled "Indent character (not ruled)" row. The formatter's internal tab support stays as it is, unexposed.
+- **WHY:** The 2026-08-27 indent-size ruling deliberately left tabs-vs-spaces open, and the native settings drew a disabled row while it waited. One indent character keeps every consumer (formatter, editor typing, indent guides) reading one value, and a choice that no author has asked for is not worth a setting. Maintainer agreed with the recommendation.
+
+## The native studio always compiles with debug info; the web's opt-out is dropped
+- **WHEN:** 2026-12-02
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (Player / debugger)
+- **SCOPE:** minor/local
+- **WHAT:** Every native-studio compile that runs a story includes the `DebugInfo` section, unconditionally. The web studio's App-settings opt-out (2026-08-29, "debug info on by default for studio compiles") has no native counterpart, and the native compile no longer reads the session's opt-out flag. Release export still omits the section, as before.
+- **WHY:** The native Player plays on the debugger's road (2026-10-09), so in the native studio debug info is not only the debugger's: without it the Player's breakpoints bind to nothing and played lines are not highlighted. The opt-out guarded against a compile cost for large projects that has not been measured as a problem. If that cost ever matters, the fix is to make emitting debug info cheaper, not to let authors turn off part of the Player. Maintainer: "it'll just unconditionally include the debug info". This confirms what the parity audit had inferred from the 2026-10-09 ruling.
+
+## On macOS, Step Instruction defaults to F7, because macOS takes F11
+- **WHEN:** 2026-12-02
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (debug keybindings)
+- **SCOPE:** minor/local
+- **WHAT:** The native studio's Step Instruction is bound to F7 on macOS (Xcode's step-into key) and stays F11 on Windows and Linux (VS Code's). The other debug keys are unchanged on every platform: F5 Continue, F9 Toggle Breakpoint, F10 Step, F12 Go to Definition, shift-F12 Find References. All remain rebindable in Settings ▸ Keymap.
+- **WHY:** Tried on the maintainer's Mac with standard function keys on (#3594): F5, F9, F10 and shift-F12 work; F11 never reaches the app, because macOS uses it for Show Desktop. Asking Mac users to turn off a system shortcut so a default works was declined in favour of a free key with precedent on the platform. Maintainer: "F7 is fine". The issue's other suspicion, the F-row sending media keys, applies only to Macs without standard function keys, where every F-key needs fn; that was not ruled on.

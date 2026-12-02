@@ -559,7 +559,7 @@ impl StateView {
             .child(Self::verb(
                 "state-stepi",
                 "Instr",
-                "F11",
+                crate::STEP_INSTRUCTION_LABEL,
                 PlayCommand::StepInstruction,
                 cx,
             ))
