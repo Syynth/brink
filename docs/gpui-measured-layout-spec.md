@@ -241,7 +241,30 @@ manuscript.
    was to build: the module, settings read off a laid-out section, the
    edit/fold/width invalidation, the scheduler, and the cache-against-editors
    test.
-3. **Manuscript on placeholders:**
+3. **Manuscript on placeholders (done).** `manuscript_list` builds the
+   list with `measure_all` and a readiness check against the cache. Files
+   outside `near_items` draw as blocks of their exact height, and so does
+   the caret's file, which is always a real section. `the_wheel_does_not_skip_a_file_never_seen`
+   and `the_scrollbar_marks_do_not_move_as_files_are_drawn` pass. As built:
+   - **One hidden bug.** The wheel skip was not only the list's
+     zero-height items. `remeasure_sections` read rows off a section built
+     in the overdraw that had never laid out. Such a map holds no wrapped
+     text, so it reported one row and the item measured 113px. A section's
+     rows now come from its editor only when the editor has laid out with
+     the cache's settings, and from the cache otherwise.
+   - **The marks** read the same per-item heights the placeholders use.
+     gpui exposes no per-item start, and these heights are the list's.
+   - **`place_estimated` stays** as the first-frame bootstrap at open.
+     Before any section has laid out there are no wrap settings to measure
+     with. It only ever runs under the opening cover, and the place is
+     corrected from the cache's `line_row` within a frame or two.
+   - **A kit performance bug** surfaced (its fix is §6). The kit's
+     monospace table was all-or-nothing, and CoreText's Menlo at 14px
+     drifts 2px from it at 4,096 mixed characters while matching exactly at
+     1,023. So every wrap probe was shaped: about 0.9s per 300-line file in
+     a debug build, for the editor as much as for the cache.
+
+   What the slice was to build:
    - `measure_all` plus readiness, the placeholder render, and
      `remeasure_items`;
    - delete the estimate model;
@@ -256,7 +279,17 @@ manuscript.
 5. **Overview ruler:** separate, on the same marks layer (decision log,
    "Write mode gets a scrollbar with file marks").
 
-## 6. Open, for the implementer to report rather than decide
+## 6. Kit fix: the monospace table keeps the lengths that match
+
+Kit change (local, not yet pushed or pinned). Font detection now keeps the
+table up to the longest checked length where shaping matches it exactly,
+with a floor of 256 characters, and shapes longer prefixes. Before, a
+mismatch at any length dropped the table altogether. Menlo at 14px keeps
+1,023 characters, which is far more than a wrapped row needs. Measuring the
+same 300-line file goes from about 920ms to about 4ms in a debug build,
+with identical rows. Every soft-wrapping editor gains the same.
+
+## 7. Open, for the implementer to report rather than decide
 
 - Whether gpui's text system can be used from a background task. If it can,
   the bulk pass moves off the foreground (§3.2).

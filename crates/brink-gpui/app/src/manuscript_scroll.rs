@@ -1,15 +1,12 @@
 //! Write mode's scrollbar, and the file marks on its track (decision log
 //! 2026-12-03, "Write mode gets a scrollbar with file marks").
 //!
-//! The manuscript is one `List` over every file, and gpui's list knows the
-//! height of only the items it has laid out — an unrendered file counts as
-//! nothing. Its own scrollbar handle would size the thumb from the files
-//! passed so far, so a long project's thumb would shrink as it is read. This
-//! handle sizes the scroll from the manuscript's own model instead: each
-//! file's real height once it has laid out, and an estimate from its line
-//! count before. The thumb is close from the first frame and exact as the
-//! files are seen; the marks read the same model, so they never disagree
-//! with the thumb.
+//! The manuscript is one `List` over every file. Every item's height is
+//! exact — real for the files drawn, and for the rest a block the height
+//! the layout cache measured their text to (`layout_cache`,
+//! `docs/gpui-measured-layout-spec.md`) — so this handle's heights, the
+//! list's own and gpui's wheel scroll all agree. The bar and its marks show
+//! once every file is measured, so neither moves as files are drawn.
 
 use std::cell::{Cell, RefCell};
 use std::ops::Range;

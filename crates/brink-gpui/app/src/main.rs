@@ -6900,6 +6900,55 @@ mod modes_driven {
         assert_eq!((rows, start), (Some(drawn.0), Some(drawn.1[1])), "folded");
     }
 
+    /// The scrollbar's marks are where they will stay from the moment they
+    /// show: the measuring pass comes first, so drawing each file later
+    /// moves none of them (`docs/gpui-measured-layout-spec.md` §4). The
+    /// lines wrap, so a height from line counts would be far off.
+    #[test]
+    fn the_scrollbar_marks_do_not_move_as_files_are_drawn() {
+        let dir = scratch_dir("marks_stable");
+        std::fs::write(dir.join("brink.toml"), "[project]\nentry = \"a.ink\"\n")
+            .expect("writing the config");
+        let prose = |what: &str| -> String {
+            (0..300)
+                .map(|i| format!("{what} {i}: a sentence that runs on well past the width of the column, so that it wraps at least once.\n"))
+                .collect()
+        };
+        std::fs::write(dir.join("a.ink"), format!("-> END\n{}", prose("First"))).expect("writing");
+        for name in ["b.ink", "c.ink", "d.ink", "e.ink"] {
+            std::fs::write(dir.join(name), prose(name)).expect("writing");
+        }
+
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        let studio = h.studio(window).expect("open");
+        h.dispatch(window, ModeWrite);
+        let manuscript = h.read(|cx| studio.read(cx).manuscript.clone());
+        let measured = h.settle_until(std::time::Duration::from_secs(5), |h| {
+            h.redraw(window);
+            h.read(|cx| manuscript.read(cx).layout_for_test().0)
+        });
+        assert!(measured, "every file measured");
+        h.redraw(window);
+        let marks = |h: &mut Harness| {
+            h.read(|cx| manuscript.read(cx).scroll_marks_for_test(cx))
+                .into_iter()
+                .map(|(files, (_, y))| (files, y))
+                .collect::<Vec<_>>()
+        };
+        let first = marks(&mut h);
+        assert_eq!(first.len(), 5, "{first:?}");
+        for name in ["c.ink", "e.ink", "b.ink", "d.ink", "a.ink"] {
+            h.update(|cx| manuscript.update(cx, |m, cx| m.reveal(name, cx)));
+            h.redraw(window);
+            h.redraw(window);
+        }
+        let after = marks(&mut h);
+        for ((files, y), (_, y2)) in first.iter().zip(&after) {
+            assert!((y - y2).abs() < 0.5, "{files:?} moved from {y} to {y2}");
+        }
+    }
+
     /// Scrolling up from a file at the end of the project — reopened there,
     /// the files above it never laid out — goes into the file directly
     /// above, not past it: the list counts an unseen file as nothing, so its
@@ -6907,7 +6956,6 @@ mod modes_driven {
     /// exact (`docs/gpui-measured-layout-spec.md` §3.3), gpui's own wheel
     /// scroll is right.
     #[test]
-    #[ignore = "passes once the manuscript's list is exact: measured-layout spec, slice 3"]
     fn the_wheel_does_not_skip_a_file_never_seen() {
         let dir = scratch_dir("wheel");
         std::fs::write(

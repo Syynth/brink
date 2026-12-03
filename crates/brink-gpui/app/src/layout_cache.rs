@@ -17,7 +17,7 @@
 //! the cache is not told about chips. A section with chips can wrap sooner
 //! than its file's rows here. Its drawn height wins on screen (§3.4).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
 use gpui::App;
@@ -41,6 +41,10 @@ pub(crate) struct LayoutCache {
     settings: Option<WrapSettings>,
     files: Vec<FileLayout>,
     index: HashMap<String, usize>,
+    /// Files whose rows may have moved since [`Self::take_changed`] last
+    /// ran, or every file: the list re-measures exactly these.
+    changed: BTreeSet<usize>,
+    all_changed: bool,
 }
 
 impl LayoutCache {
@@ -61,6 +65,18 @@ impl LayoutCache {
             .enumerate()
             .map(|(ix, path)| (path.clone(), ix))
             .collect();
+        self.changed.clear();
+        self.all_changed = true;
+    }
+
+    /// The files whose rows may have moved since the last call, or `None`
+    /// for every file.
+    pub(crate) fn take_changed(&mut self) -> Option<Vec<usize>> {
+        let changed = std::mem::take(&mut self.changed);
+        if std::mem::take(&mut self.all_changed) {
+            return None;
+        }
+        Some(changed.into_iter().collect())
     }
 
     /// The settings the sections wrap with now, read off one that has laid
@@ -73,6 +89,13 @@ impl LayoutCache {
         for file in &mut self.files {
             file.exact = false;
         }
+        self.all_changed = true;
+    }
+
+    /// The settings files are measured with, once a section has reported
+    /// them.
+    pub(crate) fn settings(&self) -> Option<&WrapSettings> {
+        self.settings.as_ref()
     }
 
     /// Whether every file is measured with the current settings.
@@ -81,36 +104,25 @@ impl LayoutCache {
     }
 
     /// Whether file `ix` is measured with the current settings.
-    #[expect(
-        dead_code,
-        reason = "the manuscript's list reads it from slice 3 of the spec"
-    )]
     pub(crate) fn is_exact(&self, ix: usize) -> bool {
         self.files.get(ix).is_some_and(|file| file.exact)
     }
 
     /// The rows file `ix` shows (wrapped, less folded), once it is exact.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the manuscript's list reads it from slice 3 of the spec"
-        )
-    )]
     pub(crate) fn rows(&self, ix: usize) -> Option<usize> {
         let file = self.files.get(ix).filter(|file| file.exact)?;
         file.map.as_ref().map(DisplayMap::display_row_count)
     }
 
+    /// File `ix`'s rows as last measured, whatever the settings were then:
+    /// close until it is exact again. `None` before it is first measured.
+    pub(crate) fn rows_hint(&self, ix: usize) -> Option<usize> {
+        let file = self.files.get(ix)?;
+        file.map.as_ref().map(DisplayMap::display_row_count)
+    }
+
     /// The display row `line` of file `ix` starts on, once the file is
     /// exact. A line inside a fold gives the fold's row.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the manuscript's list reads it from slice 3 of the spec"
-        )
-    )]
     pub(crate) fn line_row(&self, ix: usize, line: usize) -> Option<usize> {
         let file = self.files.get(ix).filter(|file| file.exact)?;
         file.map
@@ -133,6 +145,7 @@ impl LayoutCache {
         let Some(&ix) = self.index.get(path) else {
             return;
         };
+        self.changed.insert(ix);
         let file = &mut self.files[ix];
         match file.map.as_mut() {
             Some(map) if file.exact => {
@@ -164,6 +177,7 @@ impl LayoutCache {
         if let Some(map) = file.map.as_mut() {
             apply_folds(map, folded);
         }
+        self.changed.insert(ix);
     }
 
     /// Measure stale files in the order `order` gives (nearest the view
@@ -205,6 +219,7 @@ impl LayoutCache {
             }
             file.exact = true;
             measured_any = true;
+            self.changed.insert(ix);
         }
         !self.is_complete()
     }
