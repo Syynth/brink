@@ -6405,6 +6405,225 @@ mod modes_driven {
         eprintln!("nested screenshot: {}", shot.display());
     }
 
+    /// The pins hold through typing: an edit and the analysis it causes
+    /// never leave a frame with the knot and stitch missing, in Write's
+    /// manuscript or Script's editor — the held outline is carried across
+    /// the edit until the fresh one lands.
+    #[test]
+    fn the_pinned_lines_do_not_flash_while_typing() {
+        let mut h = Harness::new();
+        let window = h.open(&long_outline_project());
+        let studio = h.studio(window).expect("open");
+        h.dispatch(window, ModeWrite);
+        let (manuscript, project) = h.read(|cx| {
+            let s = studio.read(cx);
+            (s.manuscript.clone(), s.project.clone())
+        });
+        let pinned = |h: &mut Harness| {
+            h.capture(window);
+            h.update(|cx| manuscript.update(cx, |m, cx| m.pinned_texts(cx)))
+        };
+        h.update(|cx| manuscript.update(cx, |m, cx| m.scroll_list_to(92. + 80. * 19.5, cx)));
+        assert!(h.settle_until(PINS_WAIT, |h| pinned(h).len() == 3));
+        let expected = pinned(&mut h);
+        let mut text = h.read(|cx| {
+            project
+                .read(cx)
+                .loaded_source("story.ink")
+                .expect("loaded")
+                .to_owned()
+        });
+        for n in 0..4 {
+            // Above the view, so every header below moves.
+            let (was, now) = ("x".repeat(n), "x".repeat(n + 1));
+            text = text.replacen(
+                &format!("Start line 1{was}."),
+                &format!("Start line 1{now}."),
+                1,
+            );
+            let next = text.clone();
+            h.update(|cx| {
+                project.update(cx, |p, cx| {
+                    p.edit("story.ink", next, None, cx);
+                });
+            });
+            for frame in 0..12 {
+                h.advance(std::time::Duration::from_millis(5));
+                assert_eq!(pinned(&mut h), expected, "edit {n}, frame {frame}");
+            }
+        }
+
+        // Script's editor, the same.
+        h.dispatch(window, ModeScript);
+        h.capture(window);
+        let document = h
+            .read(|cx| studio.read(cx).code.read(cx).active_document().cloned())
+            .expect("the entry is open");
+        let editor = h.read(|cx| document.read(cx).editor().clone());
+        let row = h
+            .read(|cx| editor.read(cx).line_height())
+            .expect("laid out");
+        h.app_window(window, |_, cx| {
+            editor.update(cx, |e, cx| {
+                e.set_scroll_offset(gpui::point(gpui::px(0.), -row * 80.), cx)
+            });
+        });
+        let pinned = |h: &mut Harness| {
+            h.capture(window);
+            h.update(|cx| document.update(cx, |d, cx| d.pinned_texts(cx)))
+        };
+        assert!(h.settle_until(PINS_WAIT, |h| !pinned(h).is_empty()));
+        let expected = pinned(&mut h);
+        // Typed in the editor itself, in view, as an author types.
+        for n in 0..4 {
+            h.app_window(window, |window, cx| {
+                editor.update(cx, |state, cx| {
+                    let at = state.value().find("Second line 25").expect("in the file")
+                        + "Second line 25".len();
+                    state.set_selected_range(at..at, cx);
+                    state.replace("x", window, cx);
+                });
+            });
+            for frame in 0..12 {
+                h.advance(std::time::Duration::from_millis(5));
+                assert_eq!(pinned(&mut h), expected, "script, edit {n}, frame {frame}");
+            }
+        }
+        let _ = text;
+    }
+
+    /// An edit from outside Script's editor — on disk, or in another view
+    /// — keeps the author's caret and view: the same text stays at the top,
+    /// moved only by the lines the change added above it, and the caret
+    /// stays on its own text. (It used to jump the caret to the change and
+    /// scroll there, back to the top of a file edited near its start.)
+    #[test]
+    fn an_edit_from_elsewhere_keeps_scripts_caret_and_view() {
+        let mut h = Harness::new();
+        let window = h.open(&long_outline_project());
+        let studio = h.studio(window).expect("open");
+        h.dispatch(window, ModeScript);
+        h.capture(window);
+        let (document, project) = h.read(|cx| {
+            let s = studio.read(cx);
+            (
+                s.code.read(cx).active_document().cloned().expect("open"),
+                s.project.clone(),
+            )
+        });
+        let editor = h.read(|cx| document.read(cx).editor().clone());
+        let row = h
+            .read(|cx| editor.read(cx).line_height())
+            .expect("laid out");
+        h.app_window(window, |_, cx| {
+            editor.update(cx, |e, cx| {
+                e.set_scroll_offset(gpui::point(gpui::px(0.), -row * 80.), cx)
+            });
+        });
+        h.capture(window);
+        let caret_at = |h: &mut Harness| {
+            h.read(|cx| {
+                let e = editor.read(cx);
+                let text = e.value().to_string();
+                let at = e.selected_range().start;
+                text[at..].lines().next().unwrap_or("").to_owned()
+            })
+        };
+        h.app_window(window, |_, cx| {
+            editor.update(cx, |e, cx| {
+                let at = e
+                    .value()
+                    .to_string()
+                    .find("Second line 25.")
+                    .expect("there");
+                e.set_selected_range(at..at, cx);
+            });
+        });
+        h.capture(window);
+        let top = |h: &mut Harness| {
+            h.read(|cx| {
+                let e = editor.read(cx);
+                let text = e.value().to_string();
+                let at = e.visible_offset_range().expect("laid out").start;
+                text[at..].lines().next().unwrap_or("").to_owned()
+            })
+        };
+        let before = top(&mut h);
+        assert_eq!(caret_at(&mut h), "Second line 25.");
+
+        let edit = |h: &mut Harness, from: &str, to: &str| {
+            let next = h.read(|cx| {
+                project
+                    .read(cx)
+                    .loaded_source("story.ink")
+                    .expect("loaded")
+                    .replacen(from, to, 1)
+            });
+            h.update(|cx| {
+                project.update(cx, |p, cx| {
+                    p.edit("story.ink", next, None, cx);
+                });
+            });
+            for _ in 0..4 {
+                h.capture(window);
+            }
+        };
+        // Within a line, above the view.
+        edit(&mut h, "Start line 2.", "Start line 2, edited.");
+        assert_eq!(top(&mut h), before, "the view stays");
+        assert_eq!(caret_at(&mut h), "Second line 25.", "the caret stays");
+        // Three lines added above the view: still the same text at the top.
+        edit(&mut h, "Start line 3.", "Start line 3.\nOne.\nTwo.\nThree.");
+        assert_eq!(top(&mut h), before, "the view follows its text");
+        assert_eq!(caret_at(&mut h), "Second line 25.");
+    }
+
+    /// Bring `window` to the front, as the platform does when the author
+    /// switches back to the app.
+    fn activate(h: &mut Harness, window: AnyWindowHandle) {
+        h.app_window(window, |window, _| window.activate_window());
+        h.settle();
+        h.redraw(window);
+    }
+
+    /// Switching to another app and back leaves Write's view where the
+    /// author scrolled it. The return used to count as the caret's editor
+    /// gaining focus, and the kit asked the manuscript to scroll back to
+    /// the caret.
+    #[test]
+    fn returning_to_the_window_keeps_writes_scroll() {
+        let mut h = Harness::new();
+        let window = h.open(&long_outline_project());
+        activate(&mut h, window);
+        let studio = h.studio(window).expect("open");
+        h.dispatch(window, ModeWrite);
+        h.capture(window);
+        let manuscript = h.read(|cx| studio.read(cx).manuscript.clone());
+        let editor = h
+            .read(|cx| manuscript.read(cx).section_editor("story.ink"))
+            .expect("mounted");
+        h.app_window(window, |window, cx| {
+            editor.update(cx, |e, cx| {
+                let at = e.value().to_string().find("Start line 17.").expect("there");
+                e.set_selected_range(at..at, cx);
+                window.focus(&gpui::Focusable::focus_handle(&*e, cx), cx);
+            });
+        });
+        h.capture(window);
+        h.capture(window);
+        h.update(|cx| manuscript.update(cx, |m, cx| m.scroll_list_to(92. + 100. * 19.5, cx)));
+        h.capture(window);
+        h.capture(window);
+        let before = h.read(|cx| manuscript.read(cx).anchor(cx));
+        let other = h.open(&long_outline_project());
+        activate(&mut h, other);
+        activate(&mut h, window);
+        h.capture(window);
+        h.capture(window);
+        let after = h.read(|cx| manuscript.read(cx).anchor(cx));
+        assert_eq!(before, after, "the view stayed where it was scrolled");
+    }
+
     /// Script's editors pin the same lines, from their own scroll.
     #[test]
     fn script_pins_the_knot_and_stitch_lines_too() {

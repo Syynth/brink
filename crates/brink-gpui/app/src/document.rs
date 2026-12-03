@@ -47,6 +47,15 @@ pub(crate) fn apply_delta(
     window: &mut Window,
     cx: &mut Context<EditorState>,
 ) {
+    // The input handler's replace puts the caret at the end of what it
+    // inserted, and the editor then scrolls to it — an edit made elsewhere
+    // (on disk, in another view) took the author's caret and threw their
+    // view to wherever the change was. Both are read first and put back.
+    let selection = state.selected_range();
+    let reversed = state.is_selection_reversed();
+    let scroll_y = state.scroll_y_f64();
+    let top = state.visible_offset_range().map(|r| r.start);
+    let line_height = state.line_height();
     let current = state.value();
     if current.get(delta.range.clone()) == Some(delta.removed.as_str()) {
         let start16 = current[..delta.range.start].encode_utf16().count();
@@ -54,6 +63,39 @@ pub(crate) fn apply_delta(
         state.replace_text_in_range(Some(start16..end16), &delta.inserted, window, cx);
     } else {
         state.set_value(fallback.to_owned(), window, cx);
+    }
+    let len = state.value().len();
+    let kept =
+        shift_offset(selection.start, delta).min(len)..shift_offset(selection.end, delta).min(len);
+    state.set_selected_range_with_direction(kept, reversed, cx);
+    // An editor that scrolls (Script's) keeps the same text at the top: the
+    // view moves by the lines the change added or took away above it. One
+    // that does not (a manuscript section, laid out whole) has nothing to
+    // keep.
+    if scroll_y < 0.0 {
+        let moved = match (top, line_height) {
+            (Some(top), Some(line_height)) if delta.range.start < top => {
+                let lines = delta.inserted.matches('\n').count() as f64
+                    - delta.removed.matches('\n').count() as f64;
+                lines * f64::from(f32::from(line_height))
+            }
+            _ => 0.0,
+        };
+        state.set_scroll_y_f64(scroll_y - moved, cx);
+    }
+}
+
+/// Where a byte offset in the text before `delta` lands in the text after
+/// it: past the change it moves by what the change added or took away;
+/// inside it, to the change's end; before it, nowhere.
+fn shift_offset(at: usize, delta: &SourceDelta) -> usize {
+    let (start, end) = (delta.range.start, delta.range.end);
+    if at >= end {
+        at - (end - start) + delta.inserted.len()
+    } else if at > start {
+        start + delta.inserted.len()
+    } else {
+        at
     }
 }
 
@@ -97,6 +139,12 @@ pub struct Document {
     /// the first frame after each analysis.
     outline: Option<Vec<brink_gpui_model::query::Scope>>,
     outline_pending: bool,
+    /// An analysis superseded `outline`: still drawn — carried across each
+    /// edit — until the fresh one arrives, so the pins never blink out.
+    outline_stale: bool,
+    /// Bumped on every edit to this file: an outline asked for before one
+    /// is dropped and asked for again.
+    outline_edits: u64,
     /// What is pinned at the top now, and what is fading out.
     pins: crate::sticky_lines::Pins,
     /// This view's bounds in the window, after layout: the editor sits
@@ -254,7 +302,7 @@ impl Document {
                     let tab = this.project.read(cx).tab_size();
                     this.editor
                         .update(cx, |state, cx| state.set_tab_size(tab, cx));
-                    this.outline = None;
+                    this.outline_stale = true;
                     this.refresh(cx);
                 }
                 // Prose squiggles are added on top of the compiler's, so a
@@ -270,14 +318,20 @@ impl Document {
                 // A mark is drawn by the highlighter, and the highlighter
                 // only runs on an edit — so a toggle has to ask for one.
                 ProjectEvent::BreakpointsChanged => this.refresh_gutter(cx),
-                // Another editor over this file moved the text; follow it.
+                // This file's text moved: the held outline follows it, and
+                // another editor's change is applied here.
                 ProjectEvent::SourceChanged {
                     path,
                     origin,
                     delta,
-                } if path.as_str() == this.path.as_ref()
-                    && *origin != Some(this.editor.entity_id()) =>
-                {
+                } if path.as_str() == this.path.as_ref() => {
+                    this.outline_edits += 1;
+                    if let Some(scopes) = this.outline.as_mut() {
+                        crate::sticky_lines::shift_scopes(scopes, delta);
+                    }
+                    if *origin == Some(this.editor.entity_id()) {
+                        return;
+                    }
                     let fallback = this
                         .project
                         .read(cx)
@@ -336,6 +390,8 @@ impl Document {
             gutter,
             outline: None,
             outline_pending: false,
+            outline_stale: false,
+            outline_edits: 0,
             pins: crate::sticky_lines::Pins::default(),
             bounds: Rc::default(),
             last_cursor: None,
@@ -2010,27 +2066,35 @@ impl Document {
         if language_of(&self.path) != BRINK {
             return (Vec::new(), Vec::new());
         }
-        let Some(outline) = &self.outline else {
-            if !self.outline_pending {
-                self.outline_pending = true;
-                let query = self.project.read(cx).query(
-                    QueryKind::Scopes {
-                        path: self.path.to_string(),
-                    },
-                    cx,
-                );
-                cx.spawn(async move |this, cx| {
-                    let answer = query.await;
-                    let _ = this.update(cx, |this, cx| {
-                        this.outline_pending = false;
-                        if let Ok(QueryResult::Scopes(found)) = answer {
-                            this.outline = Some(found);
+        if (self.outline.is_none() || self.outline_stale) && !self.outline_pending {
+            self.outline_pending = true;
+            let edits = self.outline_edits;
+            let query = self.project.read(cx).query(
+                QueryKind::Scopes {
+                    path: self.path.to_string(),
+                },
+                cx,
+            );
+            cx.spawn(async move |this, cx| {
+                let answer = query.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.outline_pending = false;
+                    if let Ok(QueryResult::Scopes(found)) = answer {
+                        if this.outline_edits != edits && this.outline.is_some() {
+                            // Overtaken by an edit: keep the shifted one.
+                            this.outline_stale = true;
                             cx.notify();
+                            return;
                         }
-                    });
-                })
-                .detach();
-            }
+                        this.outline = Some(found);
+                        this.outline_stale = false;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        let Some(outline) = &self.outline else {
             return (Vec::new(), Vec::new());
         };
         let state = self.editor.read(cx);

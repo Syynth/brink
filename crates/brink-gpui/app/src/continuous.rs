@@ -228,6 +228,13 @@ pub struct ContinuousView {
     /// file first reaches the top of the view, dropped on each analysis.
     outlines: HashMap<String, Vec<Scope>>,
     outline_pending: std::collections::HashSet<String>,
+    /// Outlines an analysis has superseded: still drawn — carried across
+    /// each edit by [`crate::sticky_lines::shift_scopes`] — until the fresh
+    /// one arrives, so the pinned lines never blink out while typing.
+    stale_outlines: std::collections::HashSet<String>,
+    /// Bumped on every edit: an outline asked for before one may describe
+    /// the text before it, so its answer is dropped and asked for again.
+    outline_edits: u64,
     /// What is pinned now, and what is fading out.
     pins: crate::sticky_lines::Pins,
     /// A section to focus once it exists: an arrow key crossed into a file
@@ -307,8 +314,9 @@ impl ContinuousView {
                         this.sync_prose(cx);
                     }
                     // Draft status is read off the analysis, and the
-                    // outlines the pinned lines come from are now stale.
-                    this.outlines.clear();
+                    // outlines the pinned lines come from are now stale:
+                    // kept, and asked for afresh as they are drawn.
+                    this.stale_outlines = this.outlines.keys().cloned().collect();
                     cx.notify();
                 }
                 // The kept lints are keyed by text, which did not move, so
@@ -337,6 +345,10 @@ impl ContinuousView {
                     // analysis checks them all again.
                     if this.project.read(cx).is_config(path) {
                         this.prose.0.borrow_mut().clear();
+                    }
+                    this.outline_edits += 1;
+                    if let Some(scopes) = this.outlines.get_mut(path) {
+                        crate::sticky_lines::shift_scopes(scopes, delta);
                     }
                     // Writing with the Player away: the author has settled
                     // where they are, so the way back goes.
@@ -380,6 +392,8 @@ impl ContinuousView {
             last_view: Rc::default(),
             outlines: HashMap::new(),
             outline_pending: std::collections::HashSet::new(),
+            stale_outlines: std::collections::HashSet::new(),
+            outline_edits: 0,
             pins: crate::sticky_lines::Pins::default(),
             pending_focus: None,
             gutters: Rc::default(),
@@ -792,15 +806,18 @@ impl ContinuousView {
         let Some(anchor) = self.pending_anchor.clone() else {
             return;
         };
-        // A restyle in flight: the sections still report the old row
-        // height, so a place computed now would land on the old layout.
-        if self.stale_line_height.is_some() || self.measured_line_height.is_none() {
-            cx.notify();
-            return;
-        }
         // The project's files have not arrived yet: keep waiting, without
         // spending a try — this is a restore at open.
         if self.files.is_empty() {
+            return;
+        }
+        // A restyle in flight, or nothing laid out yet to measure: the
+        // sections do not report the row height a place needs. Meanwhile
+        // the view goes to the place as estimated — never shown at the
+        // top first and then thrown to the place a moment later.
+        if self.stale_line_height.is_some() || self.measured_line_height.is_none() {
+            self.place_estimated(&anchor, cx);
+            cx.notify();
             return;
         }
         let Some(index) = self.files.iter().position(|f| *f == anchor.path) else {
@@ -835,14 +852,11 @@ impl ContinuousView {
                 Some(state.display_map().buffer_line_to_display_row(line) as f32 * line_height)
             });
         let Some(y) = y else {
-            // Not laid out yet: bring the file on screen so it mounts, and
-            // place the line once it has.
+            // Not laid out yet: bring the place on screen as estimated, so
+            // the file mounts there, and place the line exactly once it has.
             if self.anchor_retries > 0 {
                 self.anchor_retries -= 1;
-                self.list.scroll_to(gpui::ListOffset {
-                    item_ix: index,
-                    offset_in_item: px(0.),
-                });
+                self.place_estimated(&anchor, cx);
                 cx.notify();
             } else {
                 self.pending_anchor = None;
@@ -855,6 +869,38 @@ impl ContinuousView {
             offset_in_item: px(self.lead(index) + SEPARATOR_HEIGHT + y + anchor.into),
         });
         cx.notify();
+    }
+
+    /// Scroll to a remembered place as estimated from its file's text: its
+    /// line's index at the row height known so far, before the lines above
+    /// it have laid out to say how they wrap. Close, and corrected to the
+    /// exact place once the section has laid out.
+    fn place_estimated(
+        &mut self,
+        anchor: &brink_gpui_shell::settings::ManuscriptAnchor,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.files.iter().position(|f| *f == anchor.path) else {
+            return;
+        };
+        let line_height = self
+            .measured_line_height
+            .unwrap_or_else(|| f32::from(cx.theme().mono_font_size) * LINE_HEIGHT_FACTOR);
+        let into = if anchor.on_break {
+            anchor.into
+        } else {
+            let line = self
+                .project
+                .read(cx)
+                .loaded_source(&anchor.path)
+                .and_then(|text| text.get(..anchor.offset.min(text.len())))
+                .map_or(0, |before| before.matches('\n').count());
+            self.lead(index) + SEPARATOR_HEIGHT + line as f32 * line_height + anchor.into
+        };
+        self.list.scroll_to(gpui::ListOffset {
+            item_ix: index,
+            offset_in_item: px(into),
+        });
     }
 
     /// A Player hover's peek (decision log 2026-10-09): while the view is at
@@ -1606,7 +1652,8 @@ impl ContinuousView {
 
     /// Ask the worker for a file's outline, unless it is held or asked for.
     fn request_outline(&mut self, path: &str, cx: &mut Context<Self>) {
-        if self.outlines.contains_key(path) || !self.outline_pending.insert(path.to_owned()) {
+        let fresh = self.outlines.contains_key(path) && !self.stale_outlines.contains(path);
+        if fresh || !self.outline_pending.insert(path.to_owned()) {
             return;
         }
         let query = self.project.read(cx).query(
@@ -1616,11 +1663,19 @@ impl ContinuousView {
             cx,
         );
         let path = path.to_owned();
+        let edits = self.outline_edits;
         cx.spawn(async move |this, cx| {
             let answer = query.await;
             let _ = this.update(cx, |this, cx| {
                 this.outline_pending.remove(&path);
                 if let Ok(QueryResult::Scopes(found)) = answer {
+                    if this.outline_edits != edits && this.outlines.contains_key(&path) {
+                        // Overtaken by an edit: keep the shifted one.
+                        this.stale_outlines.insert(path);
+                        cx.notify();
+                        return;
+                    }
+                    this.stale_outlines.remove(&path);
                     this.outlines.insert(path, found);
                     cx.notify();
                 }
@@ -1646,9 +1701,7 @@ impl ContinuousView {
         if into_text <= px(0.) {
             return None;
         }
-        if !self.outlines.contains_key(&path) {
-            self.request_outline(&path, cx);
-        }
+        self.request_outline(&path, cx);
         let symbols = self.outlines.get(&path).map_or(&[][..], Vec::as_slice);
         let (editor, _) = self.editors.borrow().get(&path).cloned()?;
         let state = editor.read(cx);

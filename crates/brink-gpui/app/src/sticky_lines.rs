@@ -22,6 +22,35 @@ use gpui_component::{ActiveTheme as _, input::EditorState};
 
 use brink_gpui_model::query::{Scope, ScopeKind};
 
+/// Carry an outline across an edit, so the scopes of the text before it
+/// still fit the text after it until a fresh outline arrives. Without this
+/// the pins had nothing to draw between an edit's analysis and the next
+/// outline, and flashed away on every keystroke.
+///
+/// `delta` is in the old text's terms. A bound after the change moves by
+/// what it added or took away; a bound inside it lands at the change's
+/// end; one before it stays. An insertion exactly at a bound moves it, so
+/// typing at a scope's end grows the scope.
+pub(crate) fn shift_scopes(scopes: &mut [Scope], delta: &crate::project::SourceDelta) {
+    let (start, end) = (delta.range.start, delta.range.end);
+    let inserted = delta.inserted.len();
+    let map = |bound: u32| -> u32 {
+        let at = bound as usize;
+        let moved = if at >= end {
+            at - (end - start) + inserted
+        } else if at > start {
+            start + inserted
+        } else {
+            at
+        };
+        u32::try_from(moved).unwrap_or(u32::MAX)
+    };
+    for scope in scopes {
+        scope.start = map(scope.start);
+        scope.end = map(scope.end);
+    }
+}
+
 /// What a pinned row stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PinKind {
@@ -588,6 +617,26 @@ const SHADOW_ROOM: f32 = 10.;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_outline_follows_an_edit_until_the_next_one_arrives() {
+        use brink_gpui_model::query::{Scope, ScopeKind};
+        let text = "=== a ===\nOne.\n=== b ===\nTwo.\n";
+        let scope = |start: usize, end: usize| Scope {
+            kind: ScopeKind::Knot,
+            start: u32::try_from(start).expect("small"),
+            end: u32::try_from(end).expect("small"),
+        };
+        let b = text.find("=== b").expect("b");
+        let mut scopes = vec![scope(0, b), scope(b, text.len())];
+        // Typing inside `a`: `a` grows, `b` moves along.
+        let edited = text.replacen("One.", "One more.", 1);
+        let delta = crate::project::diff(text, &edited).expect("changed");
+        super::shift_scopes(&mut scopes, &delta);
+        let b2 = edited.find("=== b").expect("b");
+        assert_eq!(scopes, [scope(0, b2), scope(b2, edited.len())]);
+        assert!(edited[scopes[1].start as usize..].starts_with("=== b"));
+    }
+
     use super::*;
 
     const TEXT: &str = "VAR x = 1\n\
