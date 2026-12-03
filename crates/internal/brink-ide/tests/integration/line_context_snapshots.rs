@@ -558,7 +558,7 @@ Hello there.
 Still talking.
 
 After the blank, no chain.
-~ change_party_member(2, false)
+~ part_ways(2, false)
 -> END
 "
 );
@@ -571,10 +571,10 @@ snap!(
   @Alice:<>
   Choice-body line must not chain.
 { get_variable(17) >= 1:
-    @Solstice:<>
-    Hello, this is Sols.
+    @Corin:<>
+    Hello, this is Corin.
 - else:
-    @Solstice:<>
+    @Corin:<>
     Hello?
 }
 -> END

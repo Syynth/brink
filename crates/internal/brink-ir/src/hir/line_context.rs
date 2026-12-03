@@ -1460,7 +1460,7 @@ mod dialect_tests {
         // The exact issue-#413 shape: a `~` line immediately follows a
         // chained dialogue line. Sigil classification must win — the line
         // must be `Logic`, never `Narrative`/`dialogue`.
-        let source = "=== leave ===\n@Solstice:<>\nAwwww... I have to get going now, Minnie. Sorry!\n~ change_party_member(2, false)\n-> END\n";
+        let source = "=== leave ===\n@Corin:<>\nI have to get going now, Wren. Sorry!\n~ part_ways(2, false)\n-> END\n";
         let ctx = make_dialect_contexts(source);
         assert_eq!(ctx[1].dialect.as_ref().expect("cue").kind, "character");
         assert_eq!(
@@ -1497,7 +1497,7 @@ mod dialect_tests {
         // The issue's `busy` stitch shape: a branchless `{ cond: ... -
         // else: ... }` block whose arms contain cue/dialogue lines. Before
         // #413 every line here was `Blank` with no dialect at all.
-        let source = "=== start ===\n{ get_variable(17) >= 1:\n    @Solstice:<>\n    Hello, this is Sols.\n    @Minnie:<>\n    Uhhhh... I have no idea.\n- else:\n    @Solstice:<>\n    Hello?\n}\n-> END\n";
+        let source = "=== start ===\n{ get_variable(17) >= 1:\n    @Corin:<>\n    Hello, this is Corin.\n    @Wren:<>\n    Uhhhh... I have no idea.\n- else:\n    @Corin:<>\n    Hello?\n}\n-> END\n";
         let ctx = make_dialect_contexts(source);
 
         assert_eq!(ctx[1].element, LineElement::Logic, "opening scaffold line");

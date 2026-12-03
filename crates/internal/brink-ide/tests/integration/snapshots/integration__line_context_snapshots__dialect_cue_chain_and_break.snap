@@ -1,6 +1,6 @@
 ---
 source: crates/internal/brink-ide/tests/integration/line_context_snapshots.rs
-expression: "render_fixture(\"\\\n=== start ===\n@Alice:<>\n(warmly)<>\nHello there.\nStill talking.\n\nAfter the blank, no chain.\n~ change_party_member(2, false)\n-> END\n\")"
+expression: "render_fixture(\"\\\n=== start ===\n@Alice:<>\n(warmly)<>\nHello there.\nStill talking.\n\nAfter the blank, no chain.\n~ part_ways(2, false)\n-> END\n\")"
 ---
 == LINES (base) ==
   0 |=== start ===| KnotHeader w=0/TopLevel
@@ -10,7 +10,7 @@ expression: "render_fixture(\"\\\n=== start ===\n@Alice:<>\n(warmly)<>\nHello th
   4 |Still talking.| Narrative w=0/TopLevel
   5 || Blank w=0/TopLevel
   6 |After the blank, no chain.| Narrative w=0/TopLevel
-  7 |~ change_party_member(2, false)| Logic w=0/TopLevel
+  7 |~ part_ways(2, false)| Logic w=0/TopLevel
   8 |-> END| Divert w=0/TopLevel
   9 || Blank w=0/TopLevel
 == LINES (at-cue dialect) ==
@@ -21,7 +21,7 @@ expression: "render_fixture(\"\\\n=== start ===\n@Alice:<>\n(warmly)<>\nHello th
   4 |Still talking.| Narrative w=0/TopLevel dialect=dialogue/Narrative[speaker=Alice]
   5 || Blank w=0/TopLevel
   6 |After the blank, no chain.| Narrative w=0/TopLevel
-  7 |~ change_party_member(2, false)| Logic w=0/TopLevel
+  7 |~ part_ways(2, false)| Logic w=0/TopLevel
   8 |-> END| Divert w=0/TopLevel
   9 || Blank w=0/TopLevel
 == STRUCTURAL FOLDS ==

@@ -1785,10 +1785,10 @@ mod driven {
         let files = [
             (
                 "main.ink",
-                "INCLUDE clues/clue_case_file.ink\nINCLUDE lib/functions.ink\n-> END\n",
+                "INCLUDE cases/case_file.ink\nINCLUDE lib/functions.ink\n-> END\n",
             ),
-            ("clues/clue_case_file.ink", "A case file.\n"),
-            ("clues/clue_parents_letter.ink", "A letter.\n"),
+            ("cases/case_file.ink", "A case file.\n"),
+            ("cases/letter.ink", "A letter.\n"),
             ("lib/functions.ink", "=== function f ===\n~ return 1\n"),
             ("lib/lists.ink", "LIST colours = red, blue\n"),
             ("lib/deep/more.ink", "More.\n"),

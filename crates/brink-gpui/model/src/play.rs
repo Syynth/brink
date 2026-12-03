@@ -1530,7 +1530,7 @@ mod tests {
     /// which is what the manuscript bands.
     #[test]
     fn a_played_lines_source_is_only_its_own_lines() {
-        let src = "-> scene\n=== scene ===\n    @Rhodes: <>\n        So much for calling me back, huh?\n\n    @Jackie: <>\n        I need a cigarette.\n\n    @Rhodes: <>\n        Need's a strong word, you know.\n-> END\n";
+        let src = "-> scene\n=== scene ===\n    @Halden: <>\n        You never called me back.\n\n    @Pell: <>\n        I need some air.\n\n    @Halden: <>\n        Need is a big word, you know.\n-> END\n";
         let mut d = Driver::new(src);
         let mut out = d.go(PlayCommand::Start { at: None });
         let mut sources = Vec::new();
@@ -1559,14 +1559,14 @@ mod tests {
         }
         let (_, last) = sources
             .iter()
-            .find(|(text, _)| text.contains("strong word"))
+            .find(|(text, _)| text.contains("big word"))
             .expect("the line played");
         assert!(
-            last.contains("@Rhodes") && last.contains("strong word"),
+            last.contains("@Halden") && last.contains("big word"),
             "its own cue and text: {last:?}"
         );
         assert!(
-            !last.contains("So much") && !last.contains("cigarette"),
+            !last.contains("never called") && !last.contains("some air"),
             "and nothing before them: {last:?}"
         );
     }

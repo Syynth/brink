@@ -485,7 +485,7 @@ function machineryLineSummary(trimmed: string): string | null {
 /** One run line reduced to its display snippet (dialect sigils stripped, see
  *  `dialectStrippedSnippet`) plus whether that line's dialect match had any
  *  hidden sigil spans — the signal `pickNarrativeSnippet` uses to tell a cue
- *  line (`@Jackie:<>` — all sigil, `hiddenSpans` non-empty) from a content
+ *  line (`@Pell:<>` — all sigil, `hiddenSpans` non-empty) from a content
  *  line (chained `dialogue`, or unclassified prose — nothing to hide). */
 interface SnippetCandidate {
   text: string;
@@ -494,7 +494,7 @@ interface SnippetCandidate {
 
 /** Strip a line's dialect sigils for display (#417 point 2): a dialect-
  *  matched line's `contentSpan` is exactly the visible-content slice (e.g.
- *  the bare speaker name for `@Jackie:<>`, sigils excluded) — the SAME
+ *  the bare speaker name for `@Pell:<>`, sigils excluded) — the SAME
  *  geometry `screenplay.ts`'s decorations hide, never a re-derived sniff.
  *  Lines with no `contentSpan` (unclassified prose, or a pattern-less
  *  chain-only kind like the at-cue preset's `dialogue` — already bare text,
@@ -509,10 +509,10 @@ function dialectStrippedSnippet(text: string, geometry: DialectGeometry | undefi
 
 /** Pick the narrative pill's snippet (#417 point 2): the first CONTENT line,
  *  skipping a leading CUE line (one whose dialect match hid sigils — e.g.
- *  `@Jackie:<>`'s `@`/`:<>`) in favor of the first line after it that has no
+ *  `@Pell:<>`'s `@`/`:<>`) in favor of the first line after it that has no
  *  sigils of its own (chained `dialogue`, a parenthetical's stage direction
  *  still counts as "cue-like" and is skipped too). Falls back to the cue's
- *  own stripped content (the cue NAME, e.g. `"Jackie"`) when the run has no
+ *  own stripped content (the cue NAME, e.g. `"Pell"`) when the run has no
  *  plain content line to show instead — never the cue's raw sigil text
  *  either way, since every candidate is pre-stripped. Dialect-agnostic: the
  *  signal is the match geometry (`hiddenSpans`), never a hardcoded kind

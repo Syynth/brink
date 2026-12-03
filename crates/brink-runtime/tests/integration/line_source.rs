@@ -53,13 +53,13 @@ fn debug_story_from_source(src: &str) -> Res<Story<FastRng>> {
 }
 
 /// A screenplay repeats its cues. Line-table dedup shares one entry
-/// across every `@Rhodes: <>`, and that entry's location is the first
+/// across every `@Halden: <>`, and that entry's location is the first
 /// one's — a line resolved through it spanned back to the cue's first use
 /// (#3670). Resolved from the emit site, each line covers only its own
 /// cue and text.
 #[test]
 fn a_repeated_cue_does_not_drag_a_line_back_to_its_first_use() -> Res<()> {
-    let src = "-> scene\n=== scene ===\n@Rhodes: <>\nSo much for calling me back, huh?\n@Jackie: <>\nI need a cigarette.\n@Rhodes: <>\nNeed's a strong word, you know.\n-> END\n";
+    let src = "-> scene\n=== scene ===\n@Halden: <>\nYou never called me back.\n@Pell: <>\nI need some air.\n@Halden: <>\nNeed is a big word, you know.\n-> END\n";
     let mut story = debug_story_from_source(src)?;
     let mut seen = Vec::new();
     loop {
@@ -75,13 +75,13 @@ fn a_repeated_cue_does_not_drag_a_line_back_to_its_first_use() -> Res<()> {
         }
     }
     let (text, covered) = seen.last().ok_or("the story played")?;
-    assert_eq!(text, "@Rhodes: Need's a strong word, you know.");
+    assert_eq!(text, "@Halden: Need is a big word, you know.");
     assert!(
-        covered.contains("Need's a strong word") && covered.contains("@Rhodes"),
+        covered.contains("Need is a big word") && covered.contains("@Halden"),
         "the line covers its own cue and text: {covered:?}"
     );
     assert!(
-        !covered.contains("So much") && !covered.contains("cigarette"),
+        !covered.contains("never called") && !covered.contains("some air"),
         "and nothing before them: {covered:?}"
     );
     Ok(())

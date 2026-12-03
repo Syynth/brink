@@ -1620,7 +1620,7 @@ fn todo_lines_emit_e189_info_diagnostics() {
 TODO: tighten the opening
 Some prose.
 === start ===
-TODO: minnie's letter needs a second pass
+TODO: the letter scene needs a second pass
 The rain had not stopped.
 = letter
 TODO: voice is too old
@@ -1635,7 +1635,7 @@ More prose.
     assert_eq!(todos[0].message, "TODO: tighten the opening");
     assert_eq!(
         todos[1].message,
-        "TODO: minnie's letter needs a second pass"
+        "TODO: the letter scene needs a second pass"
     );
     assert_eq!(todos[2].message, "TODO: voice is too old");
     assert_eq!(DiagnosticCode::E189.severity(), Severity::Info);

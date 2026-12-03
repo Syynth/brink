@@ -5841,7 +5841,7 @@ mod recents_race_tests {
             // the toml anchor behind it.
             assert!(save_recents(
                 &file,
-                &["/p/codetta.ink".to_owned(), "/p/brink.toml".to_owned()]
+                &["/p/story.ink".to_owned(), "/p/brink.toml".to_owned()]
             )
             .is_ok());
 
@@ -5856,7 +5856,7 @@ mod recents_race_tests {
             let prune = {
                 let (file, lock) = (file.clone(), std::sync::Arc::clone(&lock));
                 std::thread::spawn(move || {
-                    mutate_recents(&file, &lock, |l| recents_after_prune(l, "/p/codetta.ink"))
+                    mutate_recents(&file, &lock, |l| recents_after_prune(l, "/p/story.ink"))
                 })
             };
             assert!(
