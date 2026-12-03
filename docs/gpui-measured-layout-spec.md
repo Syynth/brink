@@ -230,8 +230,7 @@ manuscript.
 ## 5. Slices
 
 1. **Kit:** `DisplayMap::measuring` and `WrapSettings` plus the agreement
-   tests. Done in kit commit `bb75e698`, which is not pushed yet. Bump the
-   pinned rev in `crates/brink-gpui/Cargo.toml` once it is pushed.
+   tests. Done in kit commit `bb75e698`, pinned.
 2. **Layout cache (done):** `app/src/layout_cache.rs`, driven from
    `ContinuousView::sync_layout`, with the settings read after layout off
    the top section. Its test, `the_layout_cache_matches_every_section`,
@@ -281,7 +280,7 @@ manuscript.
 
 ## 6. Kit fix: the monospace table keeps the lengths that match
 
-Kit change (local, not yet pushed or pinned). Font detection now keeps the
+Kit commit `5af6814e`, pinned. Font detection now keeps the
 table up to the longest checked length where shaping matches it exactly,
 with a floor of 256 characters, and shapes longer prefixes. Before, a
 mismatch at any length dropped the table altogether. Menlo at 14px keeps
