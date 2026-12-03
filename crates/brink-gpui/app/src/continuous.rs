@@ -228,6 +228,13 @@ pub struct ContinuousView {
     /// file first reaches the top of the view, dropped on each analysis.
     outlines: HashMap<String, Vec<Scope>>,
     outline_pending: std::collections::HashSet<String>,
+    /// Outlines an analysis has superseded: still drawn — carried across
+    /// each edit by [`crate::sticky_lines::shift_scopes`] — until the fresh
+    /// one arrives, so the pinned lines never blink out while typing.
+    stale_outlines: std::collections::HashSet<String>,
+    /// Bumped on every edit: an outline asked for before one may describe
+    /// the text before it, so its answer is dropped and asked for again.
+    outline_edits: u64,
     /// What is pinned now, and what is fading out.
     pins: crate::sticky_lines::Pins,
     /// A section to focus once it exists: an arrow key crossed into a file
@@ -307,8 +314,9 @@ impl ContinuousView {
                         this.sync_prose(cx);
                     }
                     // Draft status is read off the analysis, and the
-                    // outlines the pinned lines come from are now stale.
-                    this.outlines.clear();
+                    // outlines the pinned lines come from are now stale:
+                    // kept, and asked for afresh as they are drawn.
+                    this.stale_outlines = this.outlines.keys().cloned().collect();
                     cx.notify();
                 }
                 // The kept lints are keyed by text, which did not move, so
@@ -337,6 +345,10 @@ impl ContinuousView {
                     // analysis checks them all again.
                     if this.project.read(cx).is_config(path) {
                         this.prose.0.borrow_mut().clear();
+                    }
+                    this.outline_edits += 1;
+                    if let Some(scopes) = this.outlines.get_mut(path) {
+                        crate::sticky_lines::shift_scopes(scopes, delta);
                     }
                     // Writing with the Player away: the author has settled
                     // where they are, so the way back goes.
@@ -380,6 +392,8 @@ impl ContinuousView {
             last_view: Rc::default(),
             outlines: HashMap::new(),
             outline_pending: std::collections::HashSet::new(),
+            stale_outlines: std::collections::HashSet::new(),
+            outline_edits: 0,
             pins: crate::sticky_lines::Pins::default(),
             pending_focus: None,
             gutters: Rc::default(),
@@ -1606,7 +1620,8 @@ impl ContinuousView {
 
     /// Ask the worker for a file's outline, unless it is held or asked for.
     fn request_outline(&mut self, path: &str, cx: &mut Context<Self>) {
-        if self.outlines.contains_key(path) || !self.outline_pending.insert(path.to_owned()) {
+        let fresh = self.outlines.contains_key(path) && !self.stale_outlines.contains(path);
+        if fresh || !self.outline_pending.insert(path.to_owned()) {
             return;
         }
         let query = self.project.read(cx).query(
@@ -1616,11 +1631,19 @@ impl ContinuousView {
             cx,
         );
         let path = path.to_owned();
+        let edits = self.outline_edits;
         cx.spawn(async move |this, cx| {
             let answer = query.await;
             let _ = this.update(cx, |this, cx| {
                 this.outline_pending.remove(&path);
                 if let Ok(QueryResult::Scopes(found)) = answer {
+                    if this.outline_edits != edits && this.outlines.contains_key(&path) {
+                        // Overtaken by an edit: keep the shifted one.
+                        this.stale_outlines.insert(path);
+                        cx.notify();
+                        return;
+                    }
+                    this.stale_outlines.remove(&path);
                     this.outlines.insert(path, found);
                     cx.notify();
                 }
@@ -1646,9 +1669,7 @@ impl ContinuousView {
         if into_text <= px(0.) {
             return None;
         }
-        if !self.outlines.contains_key(&path) {
-            self.request_outline(&path, cx);
-        }
+        self.request_outline(&path, cx);
         let symbols = self.outlines.get(&path).map_or(&[][..], Vec::as_slice);
         let (editor, _) = self.editors.borrow().get(&path).cloned()?;
         let state = editor.read(cx);

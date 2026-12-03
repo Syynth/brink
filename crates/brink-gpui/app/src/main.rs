@@ -6405,6 +6405,93 @@ mod modes_driven {
         eprintln!("nested screenshot: {}", shot.display());
     }
 
+    /// The pins hold through typing: an edit and the analysis it causes
+    /// never leave a frame with the knot and stitch missing, in Write's
+    /// manuscript or Script's editor — the held outline is carried across
+    /// the edit until the fresh one lands.
+    #[test]
+    fn the_pinned_lines_do_not_flash_while_typing() {
+        let mut h = Harness::new();
+        let window = h.open(&long_outline_project());
+        let studio = h.studio(window).expect("open");
+        h.dispatch(window, ModeWrite);
+        let (manuscript, project) = h.read(|cx| {
+            let s = studio.read(cx);
+            (s.manuscript.clone(), s.project.clone())
+        });
+        let pinned = |h: &mut Harness| {
+            h.capture(window);
+            h.update(|cx| manuscript.update(cx, |m, cx| m.pinned_texts(cx)))
+        };
+        h.update(|cx| manuscript.update(cx, |m, cx| m.scroll_list_to(92. + 80. * 19.5, cx)));
+        assert!(h.settle_until(PINS_WAIT, |h| pinned(h).len() == 3));
+        let expected = pinned(&mut h);
+        let mut text = h.read(|cx| {
+            project
+                .read(cx)
+                .loaded_source("story.ink")
+                .expect("loaded")
+                .to_owned()
+        });
+        for n in 0..4 {
+            // Above the view, so every header below moves.
+            let (was, now) = ("x".repeat(n), "x".repeat(n + 1));
+            text = text.replacen(
+                &format!("Start line 1{was}."),
+                &format!("Start line 1{now}."),
+                1,
+            );
+            let next = text.clone();
+            h.update(|cx| {
+                project.update(cx, |p, cx| {
+                    p.edit("story.ink", next, None, cx);
+                });
+            });
+            for frame in 0..12 {
+                h.advance(std::time::Duration::from_millis(5));
+                assert_eq!(pinned(&mut h), expected, "edit {n}, frame {frame}");
+            }
+        }
+
+        // Script's editor, the same.
+        h.dispatch(window, ModeScript);
+        h.capture(window);
+        let document = h
+            .read(|cx| studio.read(cx).code.read(cx).active_document().cloned())
+            .expect("the entry is open");
+        let editor = h.read(|cx| document.read(cx).editor().clone());
+        let row = h
+            .read(|cx| editor.read(cx).line_height())
+            .expect("laid out");
+        h.app_window(window, |_, cx| {
+            editor.update(cx, |e, cx| {
+                e.set_scroll_offset(gpui::point(gpui::px(0.), -row * 80.), cx)
+            });
+        });
+        let pinned = |h: &mut Harness| {
+            h.capture(window);
+            h.update(|cx| document.update(cx, |d, cx| d.pinned_texts(cx)))
+        };
+        assert!(h.settle_until(PINS_WAIT, |h| !pinned(h).is_empty()));
+        let expected = pinned(&mut h);
+        // Typed in the editor itself, in view, as an author types.
+        for n in 0..4 {
+            h.app_window(window, |window, cx| {
+                editor.update(cx, |state, cx| {
+                    let at = state.value().find("Second line 25").expect("in the file")
+                        + "Second line 25".len();
+                    state.set_selected_range(at..at, cx);
+                    state.replace("x", window, cx);
+                });
+            });
+            for frame in 0..12 {
+                h.advance(std::time::Duration::from_millis(5));
+                assert_eq!(pinned(&mut h), expected, "script, edit {n}, frame {frame}");
+            }
+        }
+        let _ = text;
+    }
+
     /// Script's editors pin the same lines, from their own scroll.
     #[test]
     fn script_pins_the_knot_and_stitch_lines_too() {
