@@ -6578,6 +6578,52 @@ mod modes_driven {
         assert_eq!(caret_at(&mut h), "Second line 25.");
     }
 
+    /// Bring `window` to the front, as the platform does when the author
+    /// switches back to the app.
+    fn activate(h: &mut Harness, window: AnyWindowHandle) {
+        h.app_window(window, |window, _| window.activate_window());
+        h.settle();
+        h.redraw(window);
+    }
+
+    /// Switching to another app and back leaves Write's view where the
+    /// author scrolled it. The return used to count as the caret's editor
+    /// gaining focus, and the kit asked the manuscript to scroll back to
+    /// the caret.
+    #[test]
+    fn returning_to_the_window_keeps_writes_scroll() {
+        let mut h = Harness::new();
+        let window = h.open(&long_outline_project());
+        activate(&mut h, window);
+        let studio = h.studio(window).expect("open");
+        h.dispatch(window, ModeWrite);
+        h.capture(window);
+        let manuscript = h.read(|cx| studio.read(cx).manuscript.clone());
+        let editor = h
+            .read(|cx| manuscript.read(cx).section_editor("story.ink"))
+            .expect("mounted");
+        h.app_window(window, |window, cx| {
+            editor.update(cx, |e, cx| {
+                let at = e.value().to_string().find("Start line 17.").expect("there");
+                e.set_selected_range(at..at, cx);
+                window.focus(&gpui::Focusable::focus_handle(&*e, cx), cx);
+            });
+        });
+        h.capture(window);
+        h.capture(window);
+        h.update(|cx| manuscript.update(cx, |m, cx| m.scroll_list_to(92. + 100. * 19.5, cx)));
+        h.capture(window);
+        h.capture(window);
+        let before = h.read(|cx| manuscript.read(cx).anchor(cx));
+        let other = h.open(&long_outline_project());
+        activate(&mut h, other);
+        activate(&mut h, window);
+        h.capture(window);
+        h.capture(window);
+        let after = h.read(|cx| manuscript.read(cx).anchor(cx));
+        assert_eq!(before, after, "the view stayed where it was scrolled");
+    }
+
     /// Script's editors pin the same lines, from their own scroll.
     #[test]
     fn script_pins_the_knot_and_stitch_lines_too() {
