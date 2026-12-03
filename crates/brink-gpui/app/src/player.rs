@@ -155,6 +155,11 @@ pub struct Player {
     /// Rows rebuilt by a reload are not new: they arrive without the
     /// fade-in.
     quiet: bool,
+    /// Where the debugger holds the story, the text it has produced but not
+    /// finished as a line yet, drawn provisionally under the transcript
+    /// (decision log 2026-12-03). Not an entry: it is not delivered, and
+    /// the line counts rewind keeps by must not see it.
+    provisional: Vec<SharedString>,
     /// The last outcome left the flow stopped by the debugger.
     paused: bool,
     /// Follow-in-editor is held off because the author is editing. An
@@ -259,6 +264,7 @@ impl Player {
             stale: false,
             reload_wanted: false,
             quiet: false,
+            provisional: Vec::new(),
             paused: false,
             follow_paused: false,
             generation: 0,
@@ -369,6 +375,7 @@ impl Player {
         self.undone.clear();
         self.history = 0;
         self.choices.clear();
+        self.provisional.clear();
         // One item before the transcript and one past it — the head and the
         // tail, the room that lets its first and last rows reach NOW.
         self.list = ListState::new(2, ListAlignment::Top, px(600.));
@@ -522,6 +529,8 @@ impl Player {
         self.next_at = None;
         self.halt_autoplay();
         self.choices.clear();
+        // Never delivered: a stopped story will not finish it.
+        self.provisional.clear();
         self.busy = false;
         self.push(Entry::Notice("— stopped —".into()));
         let task = self.project.read(cx).play(PlayCommand::Stop, cx);
@@ -557,6 +566,12 @@ impl Player {
     #[cfg(test)]
     pub(crate) fn is_busy(&self) -> bool {
         self.busy
+    }
+
+    /// The provisional lines a hold shows, for the tests.
+    #[cfg(test)]
+    pub(crate) fn provisional(&self) -> Vec<String> {
+        self.provisional.iter().map(ToString::to_string).collect()
     }
 
     /// Whether any story line so far contains `needle`.
@@ -1041,6 +1056,10 @@ impl Player {
     }
 
     fn apply(&mut self, mut outcome: PlayOutcome, cx: &mut Context<Self>) {
+        // What the last hold showed provisionally: delivered for real now,
+        // those lines take its place rather than arriving anew.
+        let previously = std::mem::take(&mut self.provisional);
+        let mut confirmed = 0;
         let reloaded = outcome.reloaded.take();
         if reloaded.is_some() {
             self.clear_for_reload();
@@ -1107,11 +1126,20 @@ impl Player {
             match step {
                 PlayStep::Line { text, tags, source } => {
                     let text = text.trim_end_matches('\n').to_owned();
+                    let was_shown = previously
+                        .get(confirmed)
+                        .is_some_and(|shown| shown.as_ref() == text);
+                    let quiet = self.quiet;
+                    if was_shown {
+                        confirmed += 1;
+                        self.quiet = true;
+                    }
                     self.push(Entry::Line {
                         text: text.into(),
                         tags: tags.into_iter().map(SharedString::from).collect(),
                         source,
                     });
+                    self.quiet = quiet;
                 }
                 PlayStep::Choices(choices) => {
                     if let Some(index) = replayed.next()
@@ -1148,6 +1176,21 @@ impl Player {
             }
         }
         self.quiet = false;
+        self.provisional = outcome
+            .provisional
+            .iter()
+            .filter_map(|step| match step {
+                PlayStep::Line { text, .. } => {
+                    Some(SharedString::from(text.trim_end_matches('\n').to_owned()))
+                }
+                _ => None,
+            })
+            .collect();
+        if self.provisional != previously {
+            // The tail item holds them: its height changed.
+            let n = self.entries.len();
+            self.list.remeasure_items(n + 1..n + 2);
+        }
         // At a choice point NOW is where the choices are offered, not the
         // line before them (decision log 2026-10-09).
         let follow = self
@@ -1316,8 +1359,37 @@ impl Player {
         let knot =
             brink_gpui_shell::theme::hsla(brink_gpui_shell::theme::current(cx).tokens.symbol_knot);
         let Some(entry) = self.entries.get(ix) else {
-            // The tail: room under the last row for it to reach NOW.
-            return div().h(px(self.tail)).into_any_element();
+            // The tail: the provisional lines of a hold, then room under the
+            // last row for it to reach NOW.
+            return v_flex()
+                .w_full()
+                .children(self.provisional.iter().map(|text| {
+                    div()
+                        .relative()
+                        .w_full()
+                        .py(px(5.))
+                        .pr_4()
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(SPINE_X))
+                                .top_0()
+                                .bottom_0()
+                                .w(px(2.))
+                                .border_l_2()
+                                .border_dashed()
+                                .border_color(border),
+                        )
+                        .child(
+                            div()
+                                .pl(px(TEXT_X))
+                                .italic()
+                                .text_color(muted)
+                                .child(text.clone()),
+                        )
+                }))
+                .child(div().h(px(self.tail)))
+                .into_any_element();
         };
         let spine = div()
             .absolute()

@@ -1811,6 +1811,44 @@ impl<R: StoryRng> Story<R> {
         out
     }
 
+    /// The default flow's output that is not a delivered line yet — a
+    /// completed line not yet drained, and text ink is still holding back
+    /// because the next line might glue onto it — rendered as lines,
+    /// WITHOUT consuming any of it. A copy of the buffer is flushed, as
+    /// [`debug_drain_buffered_lines`](Self::debug_drain_buffered_lines)
+    /// flushes at a yield point; the story's own buffer is untouched, so
+    /// the next drain delivers exactly what it would have.
+    ///
+    /// For a debugger stopped mid-turn: a breakpoint on the line after a
+    /// line of text holds the story before that text is complete, and
+    /// without this the stop shows nothing of it. The result is a preview
+    /// — early, not final: if the held line opens with glue, what is
+    /// delivered later joins onto it.
+    #[cfg(feature = "debug-hooks")]
+    #[must_use]
+    pub fn debug_peek_pending_lines(&self) -> alloc::vec::Vec<DrainedLine> {
+        let resolver = self.resolver.as_deref();
+        let mut copy = self.default.flow.output.clone();
+        let mut out = alloc::vec::Vec::new();
+        while copy.has_completed_line() {
+            let Some((text, tags, _element, source)) =
+                copy.take_first_line(&self.program, &self.line_tables, resolver)
+            else {
+                break;
+            };
+            out.push((text, tags, source));
+        }
+        if copy.has_unread() {
+            let delivered = self.default.flow.line_delivered_this_turn;
+            for (text, tags, _element, source) in
+                copy.flush_lines_at_yield(&self.program, &self.line_tables, resolver, delivered)
+            {
+                out.push((text, tags, source));
+            }
+        }
+        out
+    }
+
     /// The default flow's current execution position, or `None` when the
     /// innermost frame has an empty container stack — mirrors
     /// [`debug_snapshot`](Self::debug_snapshot)'s `position` field without

@@ -4371,6 +4371,58 @@ mod modes_driven {
         assert!(lines >= 4, "it played the run on its own: {lines} lines");
     }
 
+    /// A breakpoint on the line after a line of text: the stop shows that
+    /// text as provisional (ink has not finished it — the next line might
+    /// glue on), and one ▶ confirms it and plays the held line, so the view
+    /// never goes back up to it (decision log 2026-12-03).
+    #[test]
+    fn a_hold_shows_the_unfinished_line_and_one_press_plays_on() {
+        let dir = scratch_dir("provisional");
+        std::fs::write(dir.join("brink.toml"), "[project]\nentry = \"tale.ink\"\n")
+            .expect("writing the config");
+        std::fs::write(
+            dir.join("tale.ink"),
+            "-> tale\n=== tale ===\n~ temp x = 1\nOpening.\n\nThe rain begins.\nMore.\n-> END\n",
+        )
+        .expect("writing the story");
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        let studio = h.studio(window).expect("open");
+        let (player, project) = h.read(|cx| {
+            let s = studio.read(cx);
+            (s.player.clone(), s.project.clone())
+        });
+        h.dispatch(window, ModeWrite);
+        h.update(|cx| project.update(cx, |p, cx| p.toggle_breakpoint("tale.ink", 6, cx)));
+        h.settle();
+        h.dispatch(window, super::Play);
+        assert!(player_until(&mut h, &player, |p| p.held().is_some() && !p.is_busy()));
+        let (lines, provisional) = h.read(|cx| {
+            let p = player.read(cx);
+            (p.line_count(), p.provisional())
+        });
+        assert_eq!(lines, 0, "nothing delivered yet");
+        assert_eq!(provisional, ["Opening."]);
+        h.advance(std::time::Duration::from_millis(600));
+        let shot = scratch_dir("shot").join("provisional.png");
+        h.screenshot(window, &shot);
+        eprintln!("provisional screenshot: {}", shot.display());
+
+        h.update(|cx| player.update(cx, |p, cx| p.primary(cx)));
+        assert!(player_until(&mut h, &player, |p| !p.is_busy()));
+        let (lines, provisional, rain) = h.read(|cx| {
+            let p = player.read(cx);
+            (
+                p.line_count(),
+                p.provisional(),
+                p.has_line("The rain begins"),
+            )
+        });
+        assert_eq!(lines, 2, "the provisional line and the held one");
+        assert!(rain);
+        assert!(provisional.is_empty());
+    }
+
     /// Autoplay holds BEFORE a breakpoint's line — not after it played.
     #[test]
     fn autoplay_holds_before_a_breakpoint_line() {

@@ -6265,3 +6265,11 @@
 - **SCOPE:** minor/local
 - **WHAT:** Settles #3689's case 5. When following stops because the Player is put away, the manuscript stays where it is: on the story's line. It does not jump back. The manuscript remembers where the author was when following first took the view. While the Player is away and the view is somewhere else, a "back to where you were" pill, styled like the NOW pill, returns there. Pressing it, or editing, clears it.
 - **WHY:** Write mode's scroll position is sacred: nothing moves the text unless the author asks (2026-10-09, #3689). Jumping back on close would be exactly that kind of move. The pill keeps the author's own place one click away without taking the choice from them. Maintainer agreed with the recommendation.
+
+## At a debugger stop, the native Player shows unfinished text as a provisional row
+- **WHEN:** 2026-12-03
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (Player / debugger), brink-runtime (debug hooks)
+- **SCOPE:** moderate
+- **WHAT:** When the debugger holds the story (a breakpoint, a watched write, a step), text the story has already produced but not yet finished as a line is shown in the native Player as a provisional row, drawn distinctly from a delivered line. The runtime gains a debug-only, read-only way to render that pending text without consuming it; the story itself is never altered. The next ▶ confirms the row in place and runs on to the held line in the same press, so the manuscript never steps back. If the held line begins with `<>` glue, the glued text joins the provisional row rather than becoming a second one. Native app only: the web studio's debugger keeps today's behaviour.
+- **WHY:** Found in hands-on testing. With a breakpoint on line 15, Play stopped with nothing shown, because the line before it was held back. ink does not finish a line until it knows the next line will not glue onto it, and the next line is the one the breakpoint stopped before. The first ▶ then delivered that earlier line, and the manuscript followed it back up. Maintainer: "it's technically not a bug, but a failure of UX caused by Ink's very strange execution semantics". Delivering the held text as a finished line was considered and declined: it is wrong whenever the held line begins with glue. A provisional row is never wrong, just early.
