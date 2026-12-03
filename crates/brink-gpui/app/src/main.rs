@@ -24,6 +24,7 @@ mod hover_card;
 mod inkt_highlight;
 mod knots;
 mod landing;
+mod manuscript_scroll;
 mod navigation;
 mod output_log;
 mod player;
@@ -130,6 +131,10 @@ actions!(
         /// Writing mode's Read view: prose in a proportional face at full
         /// strength, the markup faded. From Script, go to Write with it on.
         ToggleReadView,
+        /// Internal, while the choice is made by seeing both (decision log
+        /// 2026-12-03): the manuscript scrollbar's crowded file marks
+        /// stacked, or merged.
+        ToggleStackedScrollbarMarks,
         /// Mark or unmark the caret's line as a breakpoint.
         ToggleBreakpoint,
         /// Forget every breakpoint in the project.
@@ -607,6 +612,13 @@ impl Studio {
             workspace.register_command("Play", "Show/Hide Player", TogglePlayer, Some("cmd-p"), cx);
             // Bindable, with no default key yet (R4).
             workspace.register_command("View", "Read View", ToggleReadView, None, cx);
+            workspace.register_command(
+                "View",
+                "Stack Crowded Scrollbar Marks (internal)",
+                ToggleStackedScrollbarMarks,
+                None,
+                cx,
+            );
             workspace.register_command("View", "Writing Sidebar", ToggleWritingSidebar, None, cx);
             workspace.register_command(
                 "View",
@@ -2061,6 +2073,19 @@ impl Studio {
 
     /// Read is a view of Write mode (W8), so from Script the gesture can
     /// only mean "show me it": go to Write, with Read on.
+    fn toggle_stacked_scrollbar_marks(
+        &mut self,
+        _: &ToggleStackedScrollbarMarks,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let stacked = cx
+            .try_global::<manuscript_scroll::StackMarks>()
+            .is_some_and(|s| s.0);
+        cx.set_global(manuscript_scroll::StackMarks(!stacked));
+        self.manuscript.update(cx, |_, cx| cx.notify());
+    }
+
     fn toggle_read_view(
         &mut self,
         _: &ToggleReadView,
@@ -2910,6 +2935,7 @@ impl Render for Studio {
             .on_action(cx.listener(Self::new_project))
             .on_action(cx.listener(Self::maximize_editor))
             .on_action(cx.listener(Self::toggle_read_view))
+            .on_action(cx.listener(Self::toggle_stacked_scrollbar_marks))
             .on_action(cx.listener(Self::open_recent))
             .on_action(cx.listener(Self::undo_file_op))
             .on_action(cx.listener(Self::focus_editor))
@@ -3052,6 +3078,7 @@ fn main() {
         // The persisted settings and their theme, before the first paint.
         brink_gpui_shell::settings::init(cx);
         brink_gpui_shell::theme::init(cx);
+        brink_gpui_shell::theme::init_scrollbars(cx);
         auto_close::install(cx);
         landing::install(cx);
         let previous_was_clean = brink_gpui_shell::settings::begin_session(cx);
@@ -6683,6 +6710,76 @@ mod modes_driven {
         h.capture(window);
         let after = h.read(|cx| manuscript.read(cx).anchor(cx));
         assert_eq!(before, after, "the view stayed where it was scrolled");
+    }
+
+    /// Write mode's scrollbar carries a mark where each file starts
+    /// (decision log 2026-12-03): crowded marks merge by default and stack
+    /// under the internal toggle; a press on a mark goes to its file.
+    #[test]
+    fn the_manuscript_scrollbar_marks_each_file() {
+        let dir = scratch_dir("marks");
+        std::fs::write(
+            dir.join("brink.toml"),
+            "[project]\nentry = \"a_long.ink\"\n",
+        )
+        .expect("writing the config");
+        let long =
+            |what: &str| -> String { (0..1500).map(|i| format!("{what} line {i}.\n")).collect() };
+        std::fs::write(dir.join("a_long.ink"), format!("-> END\n{}", long("First")))
+            .expect("writing");
+        for n in 1..=5 {
+            std::fs::write(dir.join(format!("b{n}.ink")), "A short file.\n").expect("writing");
+        }
+        std::fs::write(dir.join("c_long.ink"), long("Middle")).expect("writing");
+        std::fs::write(dir.join("d_long.ink"), long("Last")).expect("writing");
+
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        let studio = h.studio(window).expect("open");
+        h.dispatch(window, ModeWrite);
+        let manuscript = h.read(|cx| studio.read(cx).manuscript.clone());
+        h.update(|cx| manuscript.update(cx, |m, cx| m.scroll_by(40., cx)));
+        h.redraw(window);
+        h.redraw(window);
+        let marks = |h: &mut Harness| h.read(|cx| manuscript.read(cx).scroll_marks_for_test(cx));
+
+        // Merged: the five short files, a couple of pixels apart on the
+        // track, take fewer marks than files; the long ones keep their own.
+        let merged = marks(&mut h);
+        let names: Vec<Vec<String>> = merged.iter().map(|(files, _)| files.clone()).collect();
+        assert!(names.len() < 8, "{names:?}");
+        assert_eq!(
+            names.first().map(Vec::as_slice),
+            Some(&["a_long.ink".to_owned()][..])
+        );
+        assert_eq!(
+            names.last().map(Vec::as_slice),
+            Some(&["d_long.ink".to_owned()][..])
+        );
+        assert!(names.iter().any(|run| run.len() > 1), "{names:?}");
+        // Past the marks' fade-in, which runs on the simulated clock.
+        h.advance(std::time::Duration::from_millis(400));
+        let shot = scratch_dir("shot").join("scrollbar-marks.png");
+        h.screenshot(window, &shot);
+        eprintln!("scrollbar marks screenshot: {}", shot.display());
+
+        // Stacked: one mark per file.
+        h.dispatch(window, super::ToggleStackedScrollbarMarks);
+        h.redraw(window);
+        assert_eq!(marks(&mut h).len(), 8);
+        h.dispatch(window, super::ToggleStackedScrollbarMarks);
+        h.redraw(window);
+
+        // A press on the last file's mark goes to its chapter break.
+        let (_, (x, y)) = marks(&mut h).last().cloned().expect("a mark");
+        h.click_with(window, x, y, gpui::Modifiers::default());
+        let there = h.settle_until(std::time::Duration::from_secs(3), |h| {
+            h.redraw(window);
+            h.read(|cx| manuscript.read(cx).anchor(cx))
+                .is_some_and(|a| a.path == "d_long.ink")
+        });
+        let now = h.read(|cx| manuscript.read(cx).anchor(cx));
+        assert!(there, "went to the file: {now:?}");
     }
 
     /// Script's editors pin the same lines, from their own scroll.

@@ -722,9 +722,41 @@ pub fn init(cx: &mut App) {
     }
 }
 
+/// When the editors' scrollbars show — Write's manuscript and Script's tabs
+/// alike (decision log 2026-12-03): while scrolling and for a moment after,
+/// and whenever the pointer is over the bar's edge; or always, for an author
+/// whose system is set to always show scroll bars. The kit's own default
+/// follows the system convention instead, which on macOS never reveals the
+/// bar on hover — and the manuscript's file marks are there to be found by
+/// pointing at the edge.
+#[must_use]
+pub fn scrollbar_mode(auto_hide: bool) -> gpui_component::scroll::ScrollbarMode {
+    if auto_hide {
+        gpui_component::scroll::ScrollbarMode::Hover
+    } else {
+        gpui_component::scroll::ScrollbarMode::Always
+    }
+}
+
+/// Apply [`scrollbar_mode`] for this system. Once, at startup: a theme
+/// switch keeps it.
+pub fn init_scrollbars(cx: &mut App) {
+    let mode = scrollbar_mode(cx.should_auto_hide_scrollbars());
+    Theme::set_scrollbar_mode(mode, cx);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The editors' scrollbars show on scroll and at the edge, or always
+    /// where the system always shows them (decision log 2026-12-03).
+    #[test]
+    fn the_scrollbars_reveal_on_hover_unless_the_system_always_shows_them() {
+        use gpui_component::scroll::ScrollbarMode;
+        assert_eq!(scrollbar_mode(true), ScrollbarMode::Hover);
+        assert_eq!(scrollbar_mode(false), ScrollbarMode::Always);
+    }
 
     #[test]
     fn every_builtin_parses_as_a_kit_theme() {

@@ -30,7 +30,12 @@
 //! viewport. Off-screen files cost nothing; on-screen files lay out in full,
 //! which is the honest residual cost of a stacked manuscript.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Instant};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use gpui::{
     App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
@@ -48,6 +53,8 @@ use gpui_component::{
 
 use brink_gpui_model::query::{QueryKind, QueryResult, Scope, ScopeKind};
 use gpui::StatefulInteractiveElement as _;
+use gpui::{Animation, AnimationExt as _};
+use gpui_component::{scroll::Scrollbar, tooltip::Tooltip};
 
 use crate::document::{ReadCell, ReadView, manuscript_highlighter_factory};
 use crate::project::{Project, ProjectEvent};
@@ -137,6 +144,13 @@ const TRAILING_ROWS: usize = 8;
 /// private); [`ContinuousView::remeasure_sections`] re-sizes every mounted
 /// section against it on each frame, so a resize that re-wraps is caught
 /// too, and a fold asks for that frame.
+/// How long the scrollbar's file marks stay after the view stops moving, and
+/// how long they take to come and go — the kit's own timings for its bar,
+/// so the two fade together.
+const MARKS_IDLE: Duration = Duration::from_secs(2);
+const MARKS_ENTER: Duration = Duration::from_millis(300);
+const MARKS_EXIT: Duration = Duration::from_millis(500);
+
 /// Undersize a section and the editor gets a viewport smaller than its
 /// content and starts scrolling ITSELF — the wheel then moves one file
 /// instead of the manuscript, and a revealed selection drags the section
@@ -273,6 +287,26 @@ pub struct ContinuousView {
     /// the top, or a place estimated before the lines above have wrapped —
     /// and the author sees it jump.
     opening: bool,
+    /// Write mode's scrollbar (`manuscript_scroll`): each file's item
+    /// height as best known, and whether its thumb is being dragged.
+    scroll_heights: Rc<RefCell<Vec<f32>>>,
+    scroll_dragging: Rc<std::cell::Cell<bool>>,
+    /// Each unlaid-out file's estimated section height, with the text
+    /// length and row height it was made for — recounted only when either
+    /// changes, not every frame.
+    height_estimates: RefCell<HashMap<String, (usize, f32, f32)>>,
+    /// The pointer is on the scrollbar's edge: the bar and its marks show.
+    edge_hovered: bool,
+    /// When the view last moved, and where it was then — the bar shows for
+    /// a moment after.
+    last_scrolled: Option<Instant>,
+    last_scroll_y: f32,
+    /// Whether the marks showed last frame, and how many times they have
+    /// come or gone — a fresh fade each time.
+    marks_shown: bool,
+    marks_flips: u64,
+    /// The frame that hides the bar again once the view stops moving.
+    marks_timer: Option<gpui::Task<()>>,
     /// Where the author was when the Player's following first took the
     /// view (#3689 case 5, decision log 2026-12-03): what the "back to
     /// where you were" pill returns to once the Player is away.
@@ -413,6 +447,15 @@ impl ContinuousView {
             pending_anchor: None,
             anchor_retries: 0,
             opening: false,
+            scroll_heights: Rc::default(),
+            scroll_dragging: Rc::default(),
+            height_estimates: RefCell::default(),
+            edge_hovered: false,
+            last_scrolled: None,
+            last_scroll_y: 0.,
+            marks_shown: false,
+            marks_flips: 0,
+            marks_timer: None,
             before_follow: None,
             player_away: true,
             _subscriptions: vec![watch],
@@ -1500,6 +1543,272 @@ impl ContinuousView {
         )
     }
 
+    /// Each file's item height for the scrollbar's model
+    /// (`manuscript_scroll`): laid out this frame, its real height; mounted
+    /// before, its section's; never seen, estimated from its line count.
+    fn refresh_scroll_heights(&self, cx: &App) {
+        let line_height = self
+            .measured_line_height
+            .unwrap_or_else(|| f32::from(cx.theme().mono_font_size) * LINE_HEIGHT_FACTOR);
+        let count = self.files.len();
+        let project = self.project.read(cx);
+        let editors = self.editors.borrow();
+        let mut estimates = self.height_estimates.borrow_mut();
+        let heights = self
+            .files
+            .iter()
+            .enumerate()
+            .map(|(ix, path)| {
+                if let Some(bounds) = self.list.bounds_for_item(ix) {
+                    return f32::from(bounds.size.height);
+                }
+                let last = ix + 1 == count;
+                let section = if let Some((_, height)) = editors.get(path) {
+                    *height
+                } else {
+                    let text = project.loaded_source(path).unwrap_or_default();
+                    match estimates.get(path) {
+                        Some(&(len, row, height))
+                            if len == text.len() && (row - line_height).abs() < 0.01 =>
+                        {
+                            height
+                        }
+                        _ => {
+                            let trailing = if last {
+                                TRAILING_ROWS as f32 * line_height
+                            } else {
+                                0.
+                            };
+                            let height = section_height(text, line_height) + trailing;
+                            estimates.insert(path.clone(), (text.len(), line_height, height));
+                            height
+                        }
+                    }
+                };
+                self.lead(ix) + SEPARATOR_HEIGHT + section + if last { self.now_tail } else { 0. }
+            })
+            .collect();
+        *self.scroll_heights.borrow_mut() = heights;
+    }
+
+    /// The scrollbar's marks as drawn: each run's files and the window
+    /// point at its middle, for the tests.
+    #[cfg(test)]
+    pub(crate) fn scroll_marks_for_test(&self, cx: &App) -> Vec<(Vec<String>, (f32, f32))> {
+        let viewport = self.list.viewport_bounds();
+        let track = f32::from(viewport.size.height);
+        let heights = self.scroll_heights.borrow();
+        let total = heights.iter().sum::<f32>().max(track);
+        let at: Vec<f32> = crate::manuscript_scroll::starts(&heights)
+            .iter()
+            .map(|s| s / total * track)
+            .collect();
+        let stack = cx
+            .try_global::<crate::manuscript_scroll::StackMarks>()
+            .is_some_and(|s| s.0);
+        crate::manuscript_scroll::group_marks(&at, !stack)
+            .into_iter()
+            .map(|run| {
+                let point = (
+                    f32::from(viewport.right()) - 8.,
+                    f32::from(viewport.top()) + at[run.start],
+                );
+                (self.files[run].to_vec(), point)
+            })
+            .collect()
+    }
+
+    /// The name of the knot or stitch around `offset` in `path`, from its
+    /// outline — what the scrollbar's drag label adds to the file.
+    fn scope_name_at(&self, path: &str, offset: usize, cx: &App) -> Option<String> {
+        let around = self
+            .outlines
+            .get(path)?
+            .iter()
+            .filter(|s| matches!(s.kind, ScopeKind::Knot | ScopeKind::Stitch))
+            .filter(|s| (s.start as usize) <= offset && offset < s.end as usize)
+            .max_by_key(|s| s.start)?;
+        let source = self.project.read(cx).loaded_source(path)?;
+        let header = source.get(around.start as usize..)?.lines().next()?;
+        let name = header.trim().trim_matches('=').trim();
+        Some(name.split_whitespace().next().unwrap_or(name).to_owned())
+    }
+
+    /// Write mode's scrollbar and the file marks on its track (decision log
+    /// 2026-12-03). The bar is the kit's, driven through
+    /// [`crate::manuscript_scroll::ManuscriptScroll`]; the marks are drawn
+    /// over its track and come and go with it. A mark names its file on
+    /// hover and goes to the file's chapter break on a press; while the
+    /// thumb is dragged, a label beside it names the file (and knot) under
+    /// it.
+    fn scrollbar(&mut self, opening: bool, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        use crate::manuscript_scroll::{ManuscriptScroll, StackMarks, group_marks, marks_visible};
+        if opening || self.files.is_empty() {
+            return Vec::new();
+        }
+        let scroll = ManuscriptScroll {
+            list: self.list.clone(),
+            heights: self.scroll_heights.clone(),
+            dragging: self.scroll_dragging.clone(),
+        };
+        // The view moved: the marks show, and a frame after the idle hold
+        // puts them away again.
+        let y = scroll.scrolled();
+        if (y - self.last_scroll_y).abs() > 0.5 {
+            self.last_scroll_y = y;
+            self.last_scrolled = Some(Instant::now());
+            self.marks_timer = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(MARKS_IDLE + Duration::from_millis(20))
+                    .await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }));
+        }
+        let dragging = self.scroll_dragging.get();
+        let visible = marks_visible(
+            cx.theme().scrollbar_mode,
+            self.edge_hovered,
+            dragging,
+            self.last_scrolled.map(|at| at.elapsed()),
+            MARKS_IDLE,
+        );
+        if visible != self.marks_shown {
+            self.marks_shown = visible;
+            self.marks_flips += 1;
+        }
+
+        let track = f32::from(self.list.viewport_bounds().size.height);
+        let total = scroll.total().max(track);
+        let at: Vec<f32> = scroll.starts().iter().map(|s| s / total * track).collect();
+        let stack = cx.try_global::<StackMarks>().is_some_and(|s| s.0);
+        let top = self.list.logical_scroll_top().item_ix;
+        // Where the kit draws the thumb: a mark under it does not take the
+        // press meant for the thumb.
+        let thumb = (track / total * track).clamp(48f32.min(track), track);
+        let thumb_top = if total > track {
+            y / (total - track) * (track - thumb)
+        } else {
+            0.
+        };
+        let theme = cx.theme();
+        let (muted, accent, card, border, fg) = (
+            theme.muted_foreground,
+            theme.primary,
+            theme.secondary,
+            theme.border,
+            theme.foreground,
+        );
+        // Never shown yet: nothing to fade out.
+        let marks = (visible || self.marks_flips > 0).then(|| {
+            let ticks: Vec<gpui::AnyElement> = group_marks(&at, !stack)
+                .into_iter()
+                .map(|run| {
+                    let y_mark = at[run.start];
+                    let current = run.contains(&top);
+                    let first = self.files[run.start].clone();
+                    let label: SharedString = self.files[run.clone()].join("\n").into();
+                    let tick = div()
+                        .id(("manuscript-mark", run.start))
+                        .absolute()
+                        // Inside the track: a file at the very top or
+                        // bottom keeps its whole mark.
+                        .top(px((y_mark - 3.).clamp(0., (track - 6.).max(0.))))
+                        .right(px(2.))
+                        .w(px(12.))
+                        .h(px(6.))
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(if current { 3. } else { 2. }))
+                                .bg(if current { accent } else { muted }),
+                        );
+                    if visible && !(thumb_top..thumb_top + thumb).contains(&y_mark) {
+                        tick.cursor_pointer()
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(label.clone()).build(window, cx)
+                            })
+                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                                this.reveal(&first, cx);
+                            }))
+                            .into_any_element()
+                    } else {
+                        tick.into_any_element()
+                    }
+                })
+                .collect();
+            let (length, showing) = if visible {
+                (MARKS_ENTER, true)
+            } else {
+                (MARKS_EXIT, false)
+            };
+            div()
+                .size_full()
+                .children(ticks)
+                .with_animation(
+                    SharedString::from(format!("manuscript-marks-{}", self.marks_flips)),
+                    Animation::new(length),
+                    move |el, delta| el.opacity(if showing { delta } else { 1. - delta }),
+                )
+                .into_any_element()
+        });
+        let column = div()
+            .id("manuscript-marks")
+            .absolute()
+            .top_0()
+            .right_0()
+            .bottom_0()
+            .w(px(16.))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if this.edge_hovered != *hovered {
+                    this.edge_hovered = *hovered;
+                    cx.notify();
+                }
+            }))
+            .children(marks);
+        // While dragging: the file (and knot) under the thumb.
+        let label = dragging
+            .then(|| {
+                let path = self.files.get(top)?.clone();
+                let knot = self
+                    .anchor(cx)
+                    .filter(|a| !a.on_break && a.path == path)
+                    .and_then(|a| self.scope_name_at(&path, a.offset, cx));
+                let text = match knot {
+                    Some(knot) => format!("{path} · {knot}"),
+                    None => path,
+                };
+                Some(
+                    div()
+                        .absolute()
+                        .right(px(22.))
+                        .top(px(thumb_top + thumb / 2. - 12.))
+                        .px(px(8.))
+                        .py(px(3.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(border)
+                        .bg(card)
+                        .text_xs()
+                        .text_color(fg)
+                        .child(text)
+                        .into_any_element(),
+                )
+            })
+            .flatten();
+        let mut out = vec![
+            div()
+                .absolute()
+                .inset_0()
+                .child(Scrollbar::vertical(&scroll).id("manuscript-scrollbar"))
+                .into_any_element(),
+            column.into_any_element(),
+        ];
+        out.extend(label);
+        out
+    }
+
     /// The "back to where you were" pill (#3689 case 5): with the Player
     /// away, the place the author was before following took the view, one
     /// click off. Styled as the NOW pill is.
@@ -2255,6 +2564,7 @@ impl Render for ContinuousView {
         }
         self.adopt_measured_line_height(cx);
         self.remeasure_sections(cx);
+        self.refresh_scroll_heights(cx);
         self.apply_pending_reveal(cx);
         self.apply_pending_anchor(cx);
         // The place is reached (or given up on): the manuscript shows, this
@@ -2304,6 +2614,7 @@ impl Render for ContinuousView {
         let chosen = self.chosen_labels(cx);
         let now_pill = self.now_pill(cx);
         let back_pill = self.back_pill(cx);
+        let scrollbar = self.scrollbar(opening, cx);
         let next_outline = self.next_outline(column, cx);
         // The knot and stitch the top of the view is inside, pinned there.
         let pinned = {
@@ -2471,6 +2782,7 @@ impl Render for ContinuousView {
             .children(chosen)
             .children(now_pill)
             .children(back_pill)
+            .children(scrollbar)
             // After layout: where the text starts, for the title bar's
             // crumb, and whether the caret is still on screen.
             .child({
