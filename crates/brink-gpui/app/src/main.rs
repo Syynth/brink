@@ -24,6 +24,8 @@ mod hover_card;
 mod inkt_highlight;
 mod knots;
 mod landing;
+mod layout_cache;
+mod manuscript_scroll;
 mod navigation;
 mod output_log;
 mod player;
@@ -130,6 +132,10 @@ actions!(
         /// Writing mode's Read view: prose in a proportional face at full
         /// strength, the markup faded. From Script, go to Write with it on.
         ToggleReadView,
+        /// Internal, while the choice is made by seeing both (decision log
+        /// 2026-12-03): the manuscript scrollbar's crowded file marks
+        /// stacked, or merged.
+        ToggleStackedScrollbarMarks,
         /// Mark or unmark the caret's line as a breakpoint.
         ToggleBreakpoint,
         /// Forget every breakpoint in the project.
@@ -607,6 +613,13 @@ impl Studio {
             workspace.register_command("Play", "Show/Hide Player", TogglePlayer, Some("cmd-p"), cx);
             // Bindable, with no default key yet (R4).
             workspace.register_command("View", "Read View", ToggleReadView, None, cx);
+            workspace.register_command(
+                "View",
+                "Stack Crowded Scrollbar Marks (internal)",
+                ToggleStackedScrollbarMarks,
+                None,
+                cx,
+            );
             workspace.register_command("View", "Writing Sidebar", ToggleWritingSidebar, None, cx);
             workspace.register_command(
                 "View",
@@ -2061,6 +2074,19 @@ impl Studio {
 
     /// Read is a view of Write mode (W8), so from Script the gesture can
     /// only mean "show me it": go to Write, with Read on.
+    fn toggle_stacked_scrollbar_marks(
+        &mut self,
+        _: &ToggleStackedScrollbarMarks,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let stacked = cx
+            .try_global::<manuscript_scroll::StackMarks>()
+            .is_some_and(|s| s.0);
+        cx.set_global(manuscript_scroll::StackMarks(!stacked));
+        self.manuscript.update(cx, |_, cx| cx.notify());
+    }
+
     fn toggle_read_view(
         &mut self,
         _: &ToggleReadView,
@@ -2910,6 +2936,7 @@ impl Render for Studio {
             .on_action(cx.listener(Self::new_project))
             .on_action(cx.listener(Self::maximize_editor))
             .on_action(cx.listener(Self::toggle_read_view))
+            .on_action(cx.listener(Self::toggle_stacked_scrollbar_marks))
             .on_action(cx.listener(Self::open_recent))
             .on_action(cx.listener(Self::undo_file_op))
             .on_action(cx.listener(Self::focus_editor))
@@ -3052,6 +3079,7 @@ fn main() {
         // The persisted settings and their theme, before the first paint.
         brink_gpui_shell::settings::init(cx);
         brink_gpui_shell::theme::init(cx);
+        brink_gpui_shell::theme::init_scrollbars(cx);
         auto_close::install(cx);
         landing::install(cx);
         let previous_was_clean = brink_gpui_shell::settings::begin_session(cx);
@@ -6683,6 +6711,295 @@ mod modes_driven {
         h.capture(window);
         let after = h.read(|cx| manuscript.read(cx).anchor(cx));
         assert_eq!(before, after, "the view stayed where it was scrolled");
+    }
+
+    /// Write mode's scrollbar carries a mark where each file starts
+    /// (decision log 2026-12-03): crowded marks merge by default and stack
+    /// under the internal toggle; a press on a mark goes to its file.
+    #[test]
+    fn the_manuscript_scrollbar_marks_each_file() {
+        let dir = scratch_dir("marks");
+        std::fs::write(
+            dir.join("brink.toml"),
+            "[project]\nentry = \"a_long.ink\"\n",
+        )
+        .expect("writing the config");
+        let long =
+            |what: &str| -> String { (0..1500).map(|i| format!("{what} line {i}.\n")).collect() };
+        std::fs::write(dir.join("a_long.ink"), format!("-> END\n{}", long("First")))
+            .expect("writing");
+        for n in 1..=5 {
+            std::fs::write(dir.join(format!("b{n}.ink")), "A short file.\n").expect("writing");
+        }
+        std::fs::write(dir.join("c_long.ink"), long("Middle")).expect("writing");
+        std::fs::write(dir.join("d_long.ink"), long("Last")).expect("writing");
+
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        let studio = h.studio(window).expect("open");
+        h.dispatch(window, ModeWrite);
+        let manuscript = h.read(|cx| studio.read(cx).manuscript.clone());
+        h.update(|cx| manuscript.update(cx, |m, cx| m.scroll_by(40., cx)));
+        h.redraw(window);
+        h.redraw(window);
+        let marks = |h: &mut Harness| h.read(|cx| manuscript.read(cx).scroll_marks_for_test(cx));
+
+        // Merged: the five short files, a couple of pixels apart on the
+        // track, take fewer marks than files; the long ones keep their own.
+        let merged = marks(&mut h);
+        let names: Vec<Vec<String>> = merged.iter().map(|(files, _)| files.clone()).collect();
+        assert!(names.len() < 8, "{names:?}");
+        assert_eq!(
+            names.first().map(Vec::as_slice),
+            Some(&["a_long.ink".to_owned()][..])
+        );
+        assert_eq!(
+            names.last().map(Vec::as_slice),
+            Some(&["d_long.ink".to_owned()][..])
+        );
+        assert!(names.iter().any(|run| run.len() > 1), "{names:?}");
+        // Past the marks' fade-in, which runs on the simulated clock.
+        h.advance(std::time::Duration::from_millis(400));
+        let shot = scratch_dir("shot").join("scrollbar-marks.png");
+        h.screenshot(window, &shot);
+        eprintln!("scrollbar marks screenshot: {}", shot.display());
+
+        // Stacked: one mark per file.
+        h.dispatch(window, super::ToggleStackedScrollbarMarks);
+        h.redraw(window);
+        assert_eq!(marks(&mut h).len(), 8);
+        h.dispatch(window, super::ToggleStackedScrollbarMarks);
+        h.redraw(window);
+
+        // A press on the last file's mark goes to its chapter break.
+        let (_, (x, y)) = marks(&mut h).last().cloned().expect("a mark");
+        h.click_with(window, x, y, gpui::Modifiers::default());
+        let there = h.settle_until(std::time::Duration::from_secs(3), |h| {
+            h.redraw(window);
+            h.read(|cx| manuscript.read(cx).anchor(cx))
+                .is_some_and(|a| a.path == "d_long.ink")
+        });
+        let now = h.read(|cx| manuscript.read(cx).anchor(cx));
+        assert!(there, "went to the file: {now:?}");
+    }
+
+    /// The layout cache's rows for every file are the rows that file's
+    /// section draws (`docs/gpui-measured-layout-spec.md` §4): at three
+    /// column widths, with a fold, and after an edit to a file never shown
+    /// (applied to the cache in place). Lines long enough to wrap, so the
+    /// comparison can fail.
+    #[test]
+    fn the_layout_cache_matches_every_section() {
+        let dir = scratch_dir("layout_cache");
+        std::fs::write(dir.join("brink.toml"), "[project]\nentry = \"a.ink\"\n")
+            .expect("writing the config");
+        let prose = |what: &str, n: usize| -> String {
+            (0..n)
+                .map(|i| match i % 4 {
+                    0 => format!("{what} {i}: the rain keeps on against the long windows of the station, and nobody on the platform looks up.\n"),
+                    1 => format!("Short {i}.\n"),
+                    2 => "\n".to_owned(),
+                    _ => format!("* [{what} {i}, a choice long enough to wrap onto a second row at a narrow column] It does.\n"),
+                })
+                .collect()
+        };
+        let a = format!(
+            "-> opening\n=== opening ===\n{}-> next\n=== next ===\n{}-> END\n",
+            prose("Opening", 40),
+            prose("Next", 40)
+        );
+        std::fs::write(dir.join("a.ink"), &a).expect("writing");
+        for name in ["b.ink", "c.ink", "d.ink"] {
+            std::fs::write(dir.join(name), prose(name, 160)).expect("writing");
+        }
+        let files = ["a.ink", "b.ink", "c.ink", "d.ink"];
+
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        let studio = h.studio(window).expect("open");
+        h.dispatch(window, ModeWrite);
+        let manuscript = h.read(|cx| studio.read(cx).manuscript.clone());
+        let complete = |h: &mut Harness| {
+            h.settle_until(std::time::Duration::from_secs(5), |h| {
+                h.redraw(window);
+                h.read(|cx| manuscript.read(cx).layout_for_test().0)
+            })
+        };
+        assert!(complete(&mut h), "the cache measured every file");
+
+        // An outside edit to the last file, which has never been drawn: a
+        // long line into the middle, and a line out.
+        h.update(|cx| {
+            let project = studio.read(cx).project.clone();
+            let old = project.read(cx).loaded_source("d.ink").expect("d").to_owned();
+            let mut lines: Vec<&str> = old.lines().collect();
+            lines.insert(50, "An inserted line, long enough to wrap onto several rows at any of the widths this test uses, and then some more after that.");
+            lines.remove(10);
+            let new = lines.join("\n") + "\n";
+            project.update(cx, |p, cx| p.edit("d.ink", new, None, cx));
+        });
+        assert!(complete(&mut h));
+
+        for width in [40., 64., 0.] {
+            h.update(|cx| brink_gpui_shell::settings::update(cx, |s| s.manuscript_width = width));
+            for (ix, path) in files.iter().enumerate() {
+                h.update(|cx| manuscript.update(cx, |m, cx| m.reveal(path, cx)));
+                h.redraw(window);
+                h.redraw(window);
+                assert!(complete(&mut h), "at {width}: re-measured");
+                let lines = [0, 7, 41, 90];
+                let drawn = h
+                    .read(|cx| manuscript.read(cx).section_rows_for_test(path, &lines, cx))
+                    .expect("the section laid out");
+                let (_, rows) = h.read(|cx| manuscript.read(cx).layout_for_test());
+                let starts: Vec<usize> = lines
+                    .iter()
+                    .map(|&line| {
+                        h.read(|cx| manuscript.read(cx).layout_line_row_for_test(ix, line))
+                            .expect("exact")
+                    })
+                    .collect();
+                assert!(
+                    drawn.0
+                        > h.read(|cx| studio
+                            .read(cx)
+                            .project
+                            .read(cx)
+                            .loaded_source(path)
+                            .expect("text")
+                            .lines()
+                            .count()),
+                    "at {width}, {path}: something wraps"
+                );
+                assert_eq!(
+                    (rows[ix].expect("exact"), starts),
+                    drawn,
+                    "at {width}, {path}"
+                );
+            }
+        }
+
+        // A fold in the first file: the cache mirrors it.
+        h.update(|cx| manuscript.update(cx, |m, cx| m.reveal("a.ink", cx)));
+        let folded = h.settle_until(std::time::Duration::from_secs(5), |h| {
+            h.redraw(window);
+            h.update(|cx| manuscript.update(cx, |m, cx| m.fold_for_test("a.ink", 1, true, cx)))
+        });
+        assert!(folded, "the knot folded");
+        h.redraw(window);
+        h.redraw(window);
+        let drawn = h
+            .read(|cx| {
+                manuscript
+                    .read(cx)
+                    .section_rows_for_test("a.ink", &[0, 50], cx)
+            })
+            .expect("laid out");
+        let rows = h.read(|cx| manuscript.read(cx).layout_for_test().1[0]);
+        let start = h.read(|cx| manuscript.read(cx).layout_line_row_for_test(0, 50));
+        assert_eq!((rows, start), (Some(drawn.0), Some(drawn.1[1])), "folded");
+    }
+
+    /// The scrollbar's marks are where they will stay from the moment they
+    /// show: the measuring pass comes first, so drawing each file later
+    /// moves none of them (`docs/gpui-measured-layout-spec.md` §4). The
+    /// lines wrap, so a height from line counts would be far off.
+    #[test]
+    fn the_scrollbar_marks_do_not_move_as_files_are_drawn() {
+        let dir = scratch_dir("marks_stable");
+        std::fs::write(dir.join("brink.toml"), "[project]\nentry = \"a.ink\"\n")
+            .expect("writing the config");
+        let prose = |what: &str| -> String {
+            (0..300)
+                .map(|i| format!("{what} {i}: a sentence that runs on well past the width of the column, so that it wraps at least once.\n"))
+                .collect()
+        };
+        std::fs::write(dir.join("a.ink"), format!("-> END\n{}", prose("First"))).expect("writing");
+        for name in ["b.ink", "c.ink", "d.ink", "e.ink"] {
+            std::fs::write(dir.join(name), prose(name)).expect("writing");
+        }
+
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        let studio = h.studio(window).expect("open");
+        h.dispatch(window, ModeWrite);
+        let manuscript = h.read(|cx| studio.read(cx).manuscript.clone());
+        let measured = h.settle_until(std::time::Duration::from_secs(5), |h| {
+            h.redraw(window);
+            h.read(|cx| manuscript.read(cx).layout_for_test().0)
+        });
+        assert!(measured, "every file measured");
+        h.redraw(window);
+        let marks = |h: &mut Harness| {
+            h.read(|cx| manuscript.read(cx).scroll_marks_for_test(cx))
+                .into_iter()
+                .map(|(files, (_, y))| (files, y))
+                .collect::<Vec<_>>()
+        };
+        let first = marks(&mut h);
+        assert_eq!(first.len(), 5, "{first:?}");
+        for name in ["c.ink", "e.ink", "b.ink", "d.ink", "a.ink"] {
+            h.update(|cx| manuscript.update(cx, |m, cx| m.reveal(name, cx)));
+            h.redraw(window);
+            h.redraw(window);
+        }
+        let after = marks(&mut h);
+        for ((files, y), (_, y2)) in first.iter().zip(&after) {
+            assert!((y - y2).abs() < 0.5, "{files:?} moved from {y} to {y2}");
+        }
+    }
+
+    /// Scrolling up from a file at the end of the project — reopened there,
+    /// the files above it never laid out — goes into the file directly
+    /// above, not past it: the list counts an unseen file as nothing, so its
+    /// own wheel scroll skipped such files whole. With every item's height
+    /// exact (`docs/gpui-measured-layout-spec.md` §3.3), gpui's own wheel
+    /// scroll is right.
+    #[test]
+    fn the_wheel_does_not_skip_a_file_never_seen() {
+        let dir = scratch_dir("wheel");
+        std::fs::write(
+            dir.join("brink.toml"),
+            "[project]\nentry = \"a_first.ink\"\n",
+        )
+        .expect("writing the config");
+        let long =
+            |what: &str| -> String { (0..800).map(|i| format!("{what} line {i}.\n")).collect() };
+        std::fs::write(
+            dir.join("a_first.ink"),
+            format!("-> END\n{}", long("First")),
+        )
+        .expect("writing");
+        std::fs::write(dir.join("b_middle.ink"), long("Middle")).expect("writing");
+        std::fs::write(dir.join("c_last.ink"), long("Last")).expect("writing");
+
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        let studio = h.studio(window).expect("open");
+        h.dispatch(window, ModeWrite);
+        h.redraw(window);
+        let manuscript = h.read(|cx| studio.read(cx).manuscript.clone());
+        // Straight to the last file: the middle one is never laid out.
+        h.update(|cx| manuscript.update(cx, |m, cx| m.reveal("c_last.ink", cx)));
+        h.redraw(window);
+        h.redraw(window);
+        let top = |h: &mut Harness| {
+            h.read(|cx| manuscript.read(cx).anchor(cx))
+                .map(|a| a.path)
+                .unwrap_or_default()
+        };
+        assert_eq!(top(&mut h), "c_last.ink");
+        let (_, (x, _)) = h
+            .read(|cx| manuscript.read(cx).scroll_marks_for_test(cx))
+            .first()
+            .cloned()
+            .expect("a mark");
+        // A few ticks up, from over the text.
+        for _ in 0..3 {
+            h.scroll_wheel(window, x - 400., 400., 60.);
+            h.redraw(window);
+        }
+        assert_eq!(top(&mut h), "b_middle.ink", "the file directly above");
     }
 
     /// Script's editors pin the same lines, from their own scroll.

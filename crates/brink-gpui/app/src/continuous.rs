@@ -30,7 +30,12 @@
 //! viewport. Off-screen files cost nothing; on-screen files lay out in full,
 //! which is the honest residual cost of a stacked manuscript.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Instant};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use gpui::{
     App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
@@ -48,6 +53,8 @@ use gpui_component::{
 
 use brink_gpui_model::query::{QueryKind, QueryResult, Scope, ScopeKind};
 use gpui::StatefulInteractiveElement as _;
+use gpui::{Animation, AnimationExt as _};
+use gpui_component::{scroll::Scrollbar, tooltip::Tooltip};
 
 use crate::document::{ReadCell, ReadView, manuscript_highlighter_factory};
 use crate::project::{Project, ProjectEvent};
@@ -137,12 +144,90 @@ const TRAILING_ROWS: usize = 8;
 /// private); [`ContinuousView::remeasure_sections`] re-sizes every mounted
 /// section against it on each frame, so a resize that re-wraps is caught
 /// too, and a fold asks for that frame.
+/// How long the scrollbar's file marks stay after the view stops moving, and
+/// how long they take to come and go — the kit's own timings for its bar,
+/// so the two fade together.
+const MARKS_IDLE: Duration = Duration::from_secs(2);
+
+/// How long a frame may spend measuring files for the layout cache before it
+/// leaves the rest to the next (`sync_layout`).
+const LAYOUT_BUDGET: Duration = Duration::from_millis(4);
+const MARKS_ENTER: Duration = Duration::from_millis(300);
+const MARKS_EXIT: Duration = Duration::from_millis(500);
+
+/// A section's height: its rows, and on the last file the trailing rows.
+///
 /// Undersize a section and the editor gets a viewport smaller than its
 /// content and starts scrolling ITSELF — the wheel then moves one file
 /// instead of the manuscript, and a revealed selection drags the section
 /// sideways instead of the list down.
-fn section_height(source: &str, line_height: f32) -> f32 {
-    display_rows(source) as f32 * line_height
+fn section_px(rows: usize, is_last: bool, line_height: f32) -> f32 {
+    let trailing = if is_last { TRAILING_ROWS } else { 0 };
+    (rows + trailing) as f32 * line_height
+}
+
+/// A file's whole list item: the head room on the first, its chapter break,
+/// its section, and the room after the last while a story plays.
+fn item_height(
+    rows: usize,
+    ix: usize,
+    count: usize,
+    line_height: f32,
+    now_head: f32,
+    now_tail: f32,
+) -> f32 {
+    let last = ix + 1 == count;
+    (if ix == 0 { now_head } else { 0. })
+        + SEPARATOR_HEIGHT
+        + section_px(rows, last, line_height)
+        + if last { now_tail } else { 0. }
+}
+
+/// The rows file `ix` shows: the layout cache's, exact; while it is being
+/// re-measured, what it last measured; before it ever has, the line count.
+fn file_rows<'a>(
+    layout: &crate::layout_cache::LayoutCache,
+    ix: usize,
+    source: impl FnOnce() -> &'a str,
+) -> usize {
+    layout
+        .rows(ix)
+        .or_else(|| layout.rows_hint(ix))
+        .unwrap_or_else(|| display_rows(source()))
+        .max(1)
+}
+
+/// The manuscript's list: every item measured (`measure_all`), the files
+/// far from the view as blocks of their exact height; an item is provisional
+/// — kept as a hint and measured again — until the layout cache has its
+/// file exact (`docs/gpui-measured-layout-spec.md` §3.3). So the list knows
+/// every file's height, and its wheel, scroll and anchors are right.
+fn manuscript_list(
+    count: usize,
+    layout: &Rc<RefCell<crate::layout_cache::LayoutCache>>,
+) -> ListState {
+    let list = ListState::new(count, ListAlignment::Top, px(600.)).measure_all();
+    let layout = layout.clone();
+    list.set_item_measurement_readiness(move |ix, _| layout.borrow().is_exact(ix));
+    list
+}
+
+/// The items to draw as real sections: from a screen above the top of the
+/// view to two screens below it, by the items' heights.
+fn near_items(heights: &[f32], top: gpui::ListOffset, view: f32) -> (usize, usize) {
+    let mut start = top.item_ix.min(heights.len());
+    let mut above = f32::from(top.offset_in_item);
+    while start > 0 && above < view {
+        start -= 1;
+        above += heights[start];
+    }
+    let mut end = top.item_ix.min(heights.len());
+    let mut below = -f32::from(top.offset_in_item);
+    while end < heights.len() && below < 2. * view {
+        below += heights[end];
+        end += 1;
+    }
+    (start, end.max(top.item_ix + 1).min(heights.len().max(1)))
 }
 
 /// Rows the editor will actually draw.
@@ -273,6 +358,22 @@ pub struct ContinuousView {
     /// the top, or a place estimated before the lines above have wrapped —
     /// and the author sees it jump.
     opening: bool,
+    /// Write mode's scrollbar (`manuscript_scroll`): each file's item
+    /// height as best known, and whether its thumb is being dragged.
+    scroll_heights: Rc<RefCell<Vec<f32>>>,
+    scroll_dragging: Rc<std::cell::Cell<bool>>,
+    /// The pointer is on the scrollbar's edge: the bar and its marks show.
+    edge_hovered: bool,
+    /// When the view last moved, and where it was then — the bar shows for
+    /// a moment after.
+    last_scrolled: Option<Instant>,
+    last_scroll_y: f32,
+    /// Whether the marks showed last frame, and how many times they have
+    /// come or gone — a fresh fade each time.
+    marks_shown: bool,
+    marks_flips: u64,
+    /// The frame that hides the bar again once the view stops moving.
+    marks_timer: Option<gpui::Task<()>>,
     /// Where the author was when the Player's following first took the
     /// view (#3689 case 5, decision log 2026-12-03): what the "back to
     /// where you were" pill returns to once the Player is away.
@@ -280,6 +381,14 @@ pub struct ContinuousView {
     /// The Player is put away: following has stopped, and the manuscript
     /// is the author's.
     player_away: bool,
+    /// Every file's exact rows, measured without an editor
+    /// (`layout_cache`), and the wrap settings the top section laid out
+    /// with as of the last frame, which the cache measures with.
+    layout: Rc<RefCell<crate::layout_cache::LayoutCache>>,
+    /// The items drawn as real sections this frame: the view, a screen
+    /// above it and two below. The rest are blocks of their exact height.
+    near: Rc<std::cell::Cell<(usize, usize)>>,
+    seen_wrap: Rc<RefCell<Option<gpui_component::input::WrapSettings>>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -360,6 +469,15 @@ impl ContinuousView {
                     if this.player_away {
                         this.before_follow = None;
                     }
+                    let text = gpui_component::input::Rope::from(
+                        this.project
+                            .read(cx)
+                            .loaded_source(path)
+                            .unwrap_or_default(),
+                    );
+                    this.layout
+                        .borrow_mut()
+                        .edited(path, &text, &delta.range, &delta.inserted, cx);
                     this.on_source_changed(path, *origin, delta, window, cx);
                 }
                 _ => {}
@@ -373,8 +491,10 @@ impl ContinuousView {
         // and `remeasure_sections` follows their new wrapped heights.
         cx.observe_global::<brink_gpui_shell::settings::AppSettings>(|_, cx| cx.notify())
             .detach();
+        let layout = Rc::new(RefCell::new(crate::layout_cache::LayoutCache::default()));
+        layout.borrow_mut().reset(&files);
         Self {
-            list: ListState::new(files.len(), ListAlignment::Top, px(600.)),
+            list: manuscript_list(files.len(), &layout),
             project,
             files,
             editors: Rc::new(RefCell::new(HashMap::new())),
@@ -413,8 +533,19 @@ impl ContinuousView {
             pending_anchor: None,
             anchor_retries: 0,
             opening: false,
+            scroll_heights: Rc::default(),
+            scroll_dragging: Rc::default(),
+            edge_hovered: false,
+            last_scrolled: None,
+            last_scroll_y: 0.,
+            marks_shown: false,
+            marks_flips: 0,
+            marks_timer: None,
             before_follow: None,
             player_away: true,
+            layout,
+            near: Rc::default(),
+            seen_wrap: Rc::default(),
             _subscriptions: vec![watch],
         }
     }
@@ -437,7 +568,8 @@ impl ContinuousView {
         self.section_subs.borrow_mut().clear();
         self.measured_line_height = None;
         self.stale_line_height = None;
-        self.list = ListState::new(self.files.len(), ListAlignment::Top, px(600.));
+        self.layout.borrow_mut().reset(&self.files);
+        self.list = manuscript_list(self.files.len(), &self.layout);
         cx.notify();
     }
 
@@ -546,10 +678,9 @@ impl ContinuousView {
         if let Some(section) = self.editors.borrow_mut().get_mut(path) {
             section.1 = height;
         }
-        // Drop the list's cached height for this one item. `splice` keeps
-        // every other item's place but zeroes the offset inside this one,
-        // so the place read above is put back.
-        self.list.splice(index..index + 1, 1);
+        // Drop the list's cached height for this one item. The place read
+        // above is put back: the text above the top line may have moved.
+        self.list.remeasure_items(index..index + 1);
         if let Some(place) = place {
             self.restore_anchor(place, cx);
         }
@@ -879,23 +1010,29 @@ impl ContinuousView {
         let line_height = self
             .measured_line_height
             .unwrap_or_else(|| f32::from(cx.theme().mono_font_size) * LINE_HEIGHT_FACTOR);
+        // The line's display row: from the layout cache once it has the
+        // file exact — so the place is exact before its section has ever
+        // laid out — else from the section, if it has.
+        let line = self
+            .project
+            .read(cx)
+            .loaded_source(&anchor.path)
+            .and_then(|text| text.get(..anchor.offset.min(text.len())))
+            .map_or(0, |before| before.matches('\n').count());
         let y = self
-            .editors
+            .layout
             .borrow()
-            .get(&anchor.path)
-            .and_then(|(editor, _)| {
+            .line_row(index, line)
+            .or_else(|| {
+                let (editor, _) = self.editors.borrow().get(&anchor.path).cloned()?;
                 let state = editor.read(cx);
                 state.line_height()?;
-                let text = state.value();
-                let at = anchor.offset.min(text.len());
-                let line = text
-                    .get(..at)
-                    .map_or(0, |before| before.matches('\n').count());
-                Some(state.display_map().buffer_line_to_display_row(line) as f32 * line_height)
-            });
+                Some(state.display_map().buffer_line_to_display_row(line))
+            })
+            .map(|row| row as f32 * line_height);
         let Some(y) = y else {
-            // Not laid out yet: bring the place on screen as estimated, so
-            // the file mounts there, and place the line exactly once it has.
+            // Not measured yet: bring the place on screen as estimated, so
+            // the file is measured first, and place the line exactly once it is.
             if self.anchor_retries > 0 {
                 self.anchor_retries -= 1;
                 self.place_estimated(&anchor, cx);
@@ -1500,6 +1637,357 @@ impl ContinuousView {
         )
     }
 
+    /// Each file's item height, for the scrollbar (`manuscript_scroll`)
+    /// and for which files are drawn as sections (`near`): laid out this
+    /// frame, its real height; otherwise the height its placeholder takes,
+    /// which is the list's own measurement of it — exact once the layout
+    /// cache is. Then the files near the view, from those heights.
+    fn refresh_scroll_heights(&self, cx: &App) {
+        let line_height = self
+            .measured_line_height
+            .unwrap_or_else(|| f32::from(cx.theme().mono_font_size) * LINE_HEIGHT_FACTOR);
+        let count = self.files.len();
+        let project = self.project.read(cx);
+        let layout = self.layout.borrow();
+        let heights: Vec<f32> = self
+            .files
+            .iter()
+            .enumerate()
+            .map(|(ix, path)| {
+                if let Some(bounds) = self.list.bounds_for_item(ix) {
+                    return f32::from(bounds.size.height);
+                }
+                let rows = file_rows(&layout, ix, || {
+                    project.loaded_source(path).unwrap_or_default()
+                });
+                item_height(rows, ix, count, line_height, self.now_head, self.now_tail)
+            })
+            .collect();
+        let view = self
+            .last_view
+            .get()
+            .map_or(800., |v| f32::from(v.size.height));
+        self.near
+            .set(near_items(&heights, self.list.logical_scroll_top(), view));
+        *self.scroll_heights.borrow_mut() = heights;
+    }
+
+    /// Bring the layout cache up to date: the wrap settings and folds the
+    /// sections have, then a frame's share of measuring, nearest the view
+    /// first. Another frame is asked for while files remain.
+    fn sync_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut layout = self.layout.borrow_mut();
+        if let Some(settings) = self.seen_wrap.borrow().clone() {
+            layout.set_settings(settings);
+        }
+        for (path, (editor, _)) in self.editors.borrow().iter() {
+            layout.set_folds(path, editor.read(cx).display_map().folded_ranges());
+        }
+        if !layout.is_complete() {
+            let order = crate::layout_cache::nearest_first(
+                self.list.logical_scroll_top().item_ix,
+                self.files.len(),
+            );
+            let project = self.project.clone();
+            let remaining = layout.step(
+                order,
+                LAYOUT_BUDGET,
+                |path, cx| {
+                    gpui_component::input::Rope::from(
+                        project.read(cx).loaded_source(path).unwrap_or_default(),
+                    )
+                },
+                cx,
+            );
+            if remaining {
+                window.request_animation_frame();
+            }
+        }
+        // The list re-measures exactly the files whose rows moved, keeping
+        // its place (the offset into the top item included).
+        match layout.take_changed() {
+            None => self.list.remeasure_items(0..self.files.len()),
+            Some(changed) => {
+                for ix in changed {
+                    self.list.remeasure_items(ix..ix + 1);
+                }
+            }
+        }
+    }
+
+    /// The layout cache, for the tests: whether it is complete, and each
+    /// file's rows.
+    #[cfg(test)]
+    pub(crate) fn layout_for_test(&self) -> (bool, Vec<Option<usize>>) {
+        let rows = (0..self.files.len())
+            .map(|ix| self.layout.borrow().rows(ix))
+            .collect();
+        (self.layout.borrow().is_complete(), rows)
+    }
+
+    /// A mounted, laid-out section's rows, and the display row each of
+    /// `lines` starts on, as its editor has them, for the tests.
+    #[cfg(test)]
+    pub(crate) fn section_rows_for_test(
+        &self,
+        path: &str,
+        lines: &[usize],
+        cx: &App,
+    ) -> Option<(usize, Vec<usize>)> {
+        let (editor, _) = self.editors.borrow().get(path).cloned()?;
+        let state = editor.read(cx);
+        state.line_height()?;
+        let map = state.display_map();
+        let starts = lines
+            .iter()
+            .map(|&line| map.buffer_line_to_display_row(line))
+            .collect();
+        Some((map.display_row_count(), starts))
+    }
+
+    /// Fold or unfold the section of `path` at `line`, for the tests: the
+    /// fold's candidate must have arrived.
+    #[cfg(test)]
+    pub(crate) fn fold_for_test(
+        &self,
+        path: &str,
+        line: usize,
+        folded: bool,
+        cx: &mut App,
+    ) -> bool {
+        let Some((editor, _)) = self.editors.borrow().get(path).cloned() else {
+            return false;
+        };
+        editor.update(cx, |state, cx| state.set_folded(line, folded, cx))
+    }
+
+    /// The display row `line` of file `ix` starts on, as the layout cache
+    /// has it, for the tests.
+    #[cfg(test)]
+    pub(crate) fn layout_line_row_for_test(&self, ix: usize, line: usize) -> Option<usize> {
+        self.layout.borrow().line_row(ix, line)
+    }
+
+    /// The scrollbar's marks as drawn: each run's files and the window
+    /// point at its middle, for the tests.
+    #[cfg(test)]
+    pub(crate) fn scroll_marks_for_test(&self, cx: &App) -> Vec<(Vec<String>, (f32, f32))> {
+        let viewport = self.list.viewport_bounds();
+        let track = f32::from(viewport.size.height);
+        let heights = self.scroll_heights.borrow();
+        let total = heights.iter().sum::<f32>().max(track);
+        let at: Vec<f32> = crate::manuscript_scroll::starts(&heights)
+            .iter()
+            .map(|s| s / total * track)
+            .collect();
+        let stack = cx
+            .try_global::<crate::manuscript_scroll::StackMarks>()
+            .is_some_and(|s| s.0);
+        crate::manuscript_scroll::group_marks(&at, !stack)
+            .into_iter()
+            .map(|run| {
+                let point = (
+                    f32::from(viewport.right()) - 8.,
+                    f32::from(viewport.top()) + at[run.start],
+                );
+                (self.files[run].to_vec(), point)
+            })
+            .collect()
+    }
+
+    /// The name of the knot or stitch around `offset` in `path`, from its
+    /// outline — what the scrollbar's drag label adds to the file.
+    fn scope_name_at(&self, path: &str, offset: usize, cx: &App) -> Option<String> {
+        let around = self
+            .outlines
+            .get(path)?
+            .iter()
+            .filter(|s| matches!(s.kind, ScopeKind::Knot | ScopeKind::Stitch))
+            .filter(|s| (s.start as usize) <= offset && offset < s.end as usize)
+            .max_by_key(|s| s.start)?;
+        let source = self.project.read(cx).loaded_source(path)?;
+        let header = source.get(around.start as usize..)?.lines().next()?;
+        let name = header.trim().trim_matches('=').trim();
+        Some(name.split_whitespace().next().unwrap_or(name).to_owned())
+    }
+
+    /// Write mode's scrollbar and the file marks on its track (decision log
+    /// 2026-12-03). The bar is the kit's, driven through
+    /// [`crate::manuscript_scroll::ManuscriptScroll`]; the marks are drawn
+    /// over its track and come and go with it. A mark names its file on
+    /// hover and goes to the file's chapter break on a press; while the
+    /// thumb is dragged, a label beside it names the file (and knot) under
+    /// it.
+    fn scrollbar(&mut self, opening: bool, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        use crate::manuscript_scroll::{ManuscriptScroll, StackMarks, group_marks, marks_visible};
+        // Shown once every file is measured, so neither the thumb nor the
+        // marks move as files are measured (decision log 2026-12-03).
+        if opening || self.files.is_empty() || !self.layout.borrow().is_complete() {
+            return Vec::new();
+        }
+        let scroll = ManuscriptScroll {
+            list: self.list.clone(),
+            heights: self.scroll_heights.clone(),
+            dragging: self.scroll_dragging.clone(),
+        };
+        // The view moved: the marks show, and a frame after the idle hold
+        // puts them away again.
+        let y = scroll.scrolled();
+        if (y - self.last_scroll_y).abs() > 0.5 {
+            self.last_scroll_y = y;
+            self.last_scrolled = Some(Instant::now());
+            self.marks_timer = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(MARKS_IDLE + Duration::from_millis(20))
+                    .await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }));
+        }
+        let dragging = self.scroll_dragging.get();
+        let visible = marks_visible(
+            cx.theme().scrollbar_mode,
+            self.edge_hovered,
+            dragging,
+            self.last_scrolled.map(|at| at.elapsed()),
+            MARKS_IDLE,
+        );
+        if visible != self.marks_shown {
+            self.marks_shown = visible;
+            self.marks_flips += 1;
+        }
+
+        let track = f32::from(self.list.viewport_bounds().size.height);
+        let total = scroll.total().max(track);
+        let at: Vec<f32> = scroll.starts().iter().map(|s| s / total * track).collect();
+        let stack = cx.try_global::<StackMarks>().is_some_and(|s| s.0);
+        let top = self.list.logical_scroll_top().item_ix;
+        // Where the kit draws the thumb: a mark under it does not take the
+        // press meant for the thumb.
+        let thumb = (track / total * track).clamp(48f32.min(track), track);
+        let thumb_top = if total > track {
+            y / (total - track) * (track - thumb)
+        } else {
+            0.
+        };
+        let theme = cx.theme();
+        let (muted, accent, card, border, fg) = (
+            theme.muted_foreground,
+            theme.primary,
+            theme.secondary,
+            theme.border,
+            theme.foreground,
+        );
+        // Never shown yet: nothing to fade out.
+        let marks = (visible || self.marks_flips > 0).then(|| {
+            let ticks: Vec<gpui::AnyElement> = group_marks(&at, !stack)
+                .into_iter()
+                .map(|run| {
+                    let y_mark = at[run.start];
+                    let current = run.contains(&top);
+                    let first = self.files[run.start].clone();
+                    let label: SharedString = self.files[run.clone()].join("\n").into();
+                    let tick = div()
+                        .id(("manuscript-mark", run.start))
+                        .absolute()
+                        // Inside the track: a file at the very top or
+                        // bottom keeps its whole mark.
+                        .top(px((y_mark - 3.).clamp(0., (track - 6.).max(0.))))
+                        .right(px(2.))
+                        .w(px(12.))
+                        .h(px(6.))
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(if current { 3. } else { 2. }))
+                                .bg(if current { accent } else { muted }),
+                        );
+                    if visible && !(thumb_top..thumb_top + thumb).contains(&y_mark) {
+                        tick.cursor_pointer()
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(label.clone()).build(window, cx)
+                            })
+                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                                this.reveal(&first, cx);
+                            }))
+                            .into_any_element()
+                    } else {
+                        tick.into_any_element()
+                    }
+                })
+                .collect();
+            let (length, showing) = if visible {
+                (MARKS_ENTER, true)
+            } else {
+                (MARKS_EXIT, false)
+            };
+            div()
+                .size_full()
+                .children(ticks)
+                .with_animation(
+                    SharedString::from(format!("manuscript-marks-{}", self.marks_flips)),
+                    Animation::new(length),
+                    move |el, delta| el.opacity(if showing { delta } else { 1. - delta }),
+                )
+                .into_any_element()
+        });
+        let column = div()
+            .id("manuscript-marks")
+            .absolute()
+            .top_0()
+            .right_0()
+            .bottom_0()
+            .w(px(16.))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if this.edge_hovered != *hovered {
+                    this.edge_hovered = *hovered;
+                    cx.notify();
+                }
+            }))
+            .children(marks);
+        // While dragging: the file (and knot) under the thumb.
+        let label = dragging
+            .then(|| {
+                let path = self.files.get(top)?.clone();
+                let knot = self
+                    .anchor(cx)
+                    .filter(|a| !a.on_break && a.path == path)
+                    .and_then(|a| self.scope_name_at(&path, a.offset, cx));
+                let text = match knot {
+                    Some(knot) => format!("{path} · {knot}"),
+                    None => path,
+                };
+                Some(
+                    div()
+                        .absolute()
+                        .right(px(22.))
+                        .top(px(thumb_top + thumb / 2. - 12.))
+                        .px(px(8.))
+                        .py(px(3.))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(border)
+                        .bg(card)
+                        .text_xs()
+                        .text_color(fg)
+                        .child(text)
+                        .into_any_element(),
+                )
+            })
+            .flatten();
+        let mut out = vec![
+            div()
+                .absolute()
+                .inset_0()
+                .child(Scrollbar::vertical(&scroll).id("manuscript-scrollbar"))
+                .into_any_element(),
+            column.into_any_element(),
+        ];
+        out.extend(label);
+        out
+    }
+
     /// The "back to where you were" pill (#3689 case 5): with the Player
     /// away, the place the author was before following took the view, one
     /// click off. Styled as the NOW pill is.
@@ -2001,6 +2489,7 @@ impl ContinuousView {
         path: &str,
         is_last: bool,
         line_height_override: Option<f32>,
+        rows: usize,
         window: &mut Window,
         cx: &mut App,
     ) -> Section {
@@ -2012,7 +2501,7 @@ impl ContinuousView {
         let line_height = line_height_override
             .unwrap_or_else(|| f32::from(cx.theme().mono_font_size) * LINE_HEIGHT_FACTOR);
         let trailing = if is_last { TRAILING_ROWS } else { 0 };
-        let height = section_height(&source, line_height) + trailing as f32 * line_height;
+        let height = section_px(rows, is_last, line_height);
 
         let key: SharedString = path.to_owned().into();
         let weak = project.downgrade();
@@ -2188,13 +2677,28 @@ impl ContinuousView {
             .unwrap_or_else(|| f32::from(cx.theme().mono_font_size) * LINE_HEIGHT_FACTOR);
         let last = self.files.len().saturating_sub(1);
         let mut changed: Vec<usize> = Vec::new();
+        let layout = self.layout.borrow();
+        let project = self.project.read(cx);
         for (path, section) in self.editors.borrow_mut().iter_mut() {
             let Some(index) = self.files.iter().position(|f| f == path) else {
                 continue;
             };
-            let rows = section.0.read(cx).display_map().display_row_count().max(1);
-            let trailing = if index == last { TRAILING_ROWS } else { 0 };
-            let height = (rows + trailing) as f32 * line_height;
+            // The editor's own rows once it has laid out with the settings
+            // the cache measures with: they count what the cache cannot
+            // (inlay chips). An editor built but not yet laid out holds no
+            // wrapped text — one row — and one laid out before a resize holds
+            // the old width's; for those, the cache's.
+            let state = section.0.read(cx);
+            let current = state.line_height().is_some()
+                && layout.settings() == Some(&state.display_map().wrap_settings());
+            let rows = if current {
+                state.display_map().display_row_count().max(1)
+            } else {
+                file_rows(&layout, index, || {
+                    project.loaded_source(path).unwrap_or_default()
+                })
+            };
+            let height = section_px(rows, index == last, line_height);
             if (section.1 - height).abs() > 0.5 {
                 section.1 = height;
                 changed.push(index);
@@ -2203,15 +2707,10 @@ impl ContinuousView {
         if changed.is_empty() {
             return;
         }
-        // `splice` keeps the scroll position for every item but the one it
-        // touches — that one's offset is zeroed — so the position is put
-        // back afterwards. The list clamps it to the new height at layout.
-        let top = self.list.logical_scroll_top();
-        for index in &changed {
-            self.list.splice(*index..index + 1, 1);
-        }
-        if changed.contains(&top.item_ix) {
-            self.list.scroll_to(top);
+        // `remeasure_items` keeps the scroll position, the offset into the
+        // top item included.
+        for index in changed {
+            self.list.remeasure_items(index..index + 1);
         }
         cx.notify();
     }
@@ -2254,9 +2753,12 @@ impl Render for ContinuousView {
             }
         }
         self.adopt_measured_line_height(cx);
+        self.sync_layout(window, cx);
         self.remeasure_sections(cx);
         self.apply_pending_reveal(cx);
         self.apply_pending_anchor(cx);
+        // After anything above moved the view: which files are near it.
+        self.refresh_scroll_heights(cx);
         // The place is reached (or given up on): the manuscript shows, this
         // frame, already there.
         let shown_now = self.opening && self.pending_anchor.is_none();
@@ -2287,6 +2789,17 @@ impl Render for ContinuousView {
         let gutters = self.gutters.clone();
         let trail = self.trail.clone();
         let folds = self.folds.clone();
+        let layout = self.layout.clone();
+        let near = self.near.get();
+        // The section being typed in is always a real section, wherever it
+        // is: a placeholder would take its focus.
+        let caret_ix = self
+            .caret
+            .as_ref()
+            .and_then(|(path, _)| self.files.iter().position(|f| f == path));
+        let line_height = self
+            .measured_line_height
+            .unwrap_or_else(|| f32::from(cx.theme().mono_font_size) * LINE_HEIGHT_FACTOR);
         // The Read view's face: the UI's proportional font, at the editor's
         // own size — so a row is the same height either way and only the
         // wrapping moves, which `remeasure_sections` already follows.
@@ -2304,6 +2817,7 @@ impl Render for ContinuousView {
         let chosen = self.chosen_labels(cx);
         let now_pill = self.now_pill(cx);
         let back_pill = self.back_pill(cx);
+        let scrollbar = self.scrollbar(opening, cx);
         let next_outline = self.next_outline(column, cx);
         // The knot and stitch the top of the view is inside, pinned there.
         let pinned = {
@@ -2385,6 +2899,17 @@ impl Render for ContinuousView {
                     let Some(path) = files.get(index).cloned() else {
                         return div().into_any_element();
                     };
+                    let rows = file_rows(&layout.borrow(), index, || {
+                        project.read(cx).loaded_source(&path).unwrap_or_default()
+                    });
+                    // Far from the view: a block exactly the section's
+                    // height, which is what lets the list measure every
+                    // file without building an editor for each.
+                    if !(near.0..near.1).contains(&index) && caret_ix != Some(index) {
+                        let height =
+                            item_height(rows, index, count, line_height, now_head, now_tail);
+                        return div().w_full().h(px(height)).into_any_element();
+                    }
                     let started = Instant::now();
                     let fresh = !editors.borrow().contains_key(&path);
                     let (editor, height) = editors
@@ -2403,6 +2928,7 @@ impl Render for ContinuousView {
                                 &path,
                                 index + 1 == count,
                                 measured,
+                                rows,
                                 window,
                                 cx,
                             )
@@ -2484,11 +3010,28 @@ impl Render for ContinuousView {
                 let caret = self.caret.clone();
                 let files = self.files.clone();
                 let list = self.list.clone();
+                let seen_wrap = self.seen_wrap.clone();
                 let line_height = self
                     .measured_line_height
                     .unwrap_or_else(|| f32::from(cx.theme().mono_font_size) * LINE_HEIGHT_FACTOR);
                 gpui::canvas(
                     move |bounds, window, cx| {
+                        // The wrap settings the sections lay out with, read
+                        // off the top one — drawn this frame, so a resize or
+                        // a new face shows here first. A change is measured
+                        // with next frame (`sync_layout`).
+                        if let Some(path) = files.get(list.logical_scroll_top().item_ix)
+                            && let Some((editor, _)) = editors.borrow().get(path).cloned()
+                        {
+                            let state = editor.read(cx);
+                            if state.line_height().is_some() {
+                                let settings = state.display_map().wrap_settings();
+                                if seen_wrap.borrow().as_ref() != Some(&settings) {
+                                    *seen_wrap.borrow_mut() = Some(settings);
+                                    window.refresh();
+                                }
+                            }
+                        }
                         // Where the text starts, this frame: the column is
                         // centred in this view (as the sections lay it out)
                         // and the text sits the gutter's width into it. The
@@ -2554,6 +3097,9 @@ impl Render for ContinuousView {
                 .size_full()
             })
             .children(pinned.filter(|_| !opening))
+            // Over the pinned rows: the bar and its marks run the full
+            // height of the view, the strip included.
+            .children(scrollbar)
             .children(self.signature.render(cx))
             // Escape puts the parameter hint away, as the web's does.
             // The arrow keys at a file's edge carry on into the next file.

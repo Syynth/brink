@@ -68,6 +68,7 @@ impl Harness {
             crate::hover_card::install(cx);
             brink_gpui_shell::settings::init_at(Some(config), cx);
             brink_gpui_shell::theme::init(cx);
+            brink_gpui_shell::theme::init_scrollbars(cx);
             crate::auto_close::install(cx);
             cx.set_global(Prompts::default());
             cx.set_prompt_builder(record_prompt);
@@ -285,6 +286,22 @@ impl Harness {
             })
             .expect("clicking in a window that is open");
         self.settle();
+    }
+
+    /// A wheel or trackpad scroll at `(x, y)`: `dy` pixels, positive to
+    /// scroll the content down (the view moves up), as the platform reports
+    /// it.
+    pub fn scroll_wheel(&mut self, window: AnyWindowHandle, x: f32, y: f32, dy: f32) {
+        self.mouse(
+            window,
+            gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                position: gpui::point(px(x), px(y)),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(dy))),
+                modifiers: gpui::Modifiers::default(),
+                touch_phase: gpui::TouchPhase::Moved,
+                source: gpui::ScrollSource::Pointer,
+            }),
+        );
     }
 
     /// Move the pointer to `(x, y)` (logical pixels) in `window`, so hover
