@@ -24,6 +24,7 @@ mod hover_card;
 mod inkt_highlight;
 mod knots;
 mod landing;
+mod layout_cache;
 mod manuscript_scroll;
 mod navigation;
 mod output_log;
@@ -6780,6 +6781,177 @@ mod modes_driven {
         });
         let now = h.read(|cx| manuscript.read(cx).anchor(cx));
         assert!(there, "went to the file: {now:?}");
+    }
+
+    /// The layout cache's rows for every file are the rows that file's
+    /// section draws (`docs/gpui-measured-layout-spec.md` §4): at three
+    /// column widths, with a fold, and after an edit to a file never shown
+    /// (applied to the cache in place). Lines long enough to wrap, so the
+    /// comparison can fail.
+    #[test]
+    fn the_layout_cache_matches_every_section() {
+        let dir = scratch_dir("layout_cache");
+        std::fs::write(dir.join("brink.toml"), "[project]\nentry = \"a.ink\"\n")
+            .expect("writing the config");
+        let prose = |what: &str, n: usize| -> String {
+            (0..n)
+                .map(|i| match i % 4 {
+                    0 => format!("{what} {i}: the rain keeps on against the long windows of the station, and nobody on the platform looks up.\n"),
+                    1 => format!("Short {i}.\n"),
+                    2 => "\n".to_owned(),
+                    _ => format!("* [{what} {i}, a choice long enough to wrap onto a second row at a narrow column] It does.\n"),
+                })
+                .collect()
+        };
+        let a = format!(
+            "-> opening\n=== opening ===\n{}-> next\n=== next ===\n{}-> END\n",
+            prose("Opening", 40),
+            prose("Next", 40)
+        );
+        std::fs::write(dir.join("a.ink"), &a).expect("writing");
+        for name in ["b.ink", "c.ink", "d.ink"] {
+            std::fs::write(dir.join(name), prose(name, 160)).expect("writing");
+        }
+        let files = ["a.ink", "b.ink", "c.ink", "d.ink"];
+
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        let studio = h.studio(window).expect("open");
+        h.dispatch(window, ModeWrite);
+        let manuscript = h.read(|cx| studio.read(cx).manuscript.clone());
+        let complete = |h: &mut Harness| {
+            h.settle_until(std::time::Duration::from_secs(5), |h| {
+                h.redraw(window);
+                h.read(|cx| manuscript.read(cx).layout_for_test().0)
+            })
+        };
+        assert!(complete(&mut h), "the cache measured every file");
+
+        // An outside edit to the last file, which has never been drawn: a
+        // long line into the middle, and a line out.
+        h.update(|cx| {
+            let project = studio.read(cx).project.clone();
+            let old = project.read(cx).loaded_source("d.ink").expect("d").to_owned();
+            let mut lines: Vec<&str> = old.lines().collect();
+            lines.insert(50, "An inserted line, long enough to wrap onto several rows at any of the widths this test uses, and then some more after that.");
+            lines.remove(10);
+            let new = lines.join("\n") + "\n";
+            project.update(cx, |p, cx| p.edit("d.ink", new, None, cx));
+        });
+        assert!(complete(&mut h));
+
+        for width in [40., 64., 0.] {
+            h.update(|cx| brink_gpui_shell::settings::update(cx, |s| s.manuscript_width = width));
+            for (ix, path) in files.iter().enumerate() {
+                h.update(|cx| manuscript.update(cx, |m, cx| m.reveal(path, cx)));
+                h.redraw(window);
+                h.redraw(window);
+                assert!(complete(&mut h), "at {width}: re-measured");
+                let lines = [0, 7, 41, 90];
+                let drawn = h
+                    .read(|cx| manuscript.read(cx).section_rows_for_test(path, &lines, cx))
+                    .expect("the section laid out");
+                let (_, rows) = h.read(|cx| manuscript.read(cx).layout_for_test());
+                let starts: Vec<usize> = lines
+                    .iter()
+                    .map(|&line| {
+                        h.read(|cx| manuscript.read(cx).layout_line_row_for_test(ix, line))
+                            .expect("exact")
+                    })
+                    .collect();
+                assert!(
+                    drawn.0
+                        > h.read(|cx| studio
+                            .read(cx)
+                            .project
+                            .read(cx)
+                            .loaded_source(path)
+                            .expect("text")
+                            .lines()
+                            .count()),
+                    "at {width}, {path}: something wraps"
+                );
+                assert_eq!(
+                    (rows[ix].expect("exact"), starts),
+                    drawn,
+                    "at {width}, {path}"
+                );
+            }
+        }
+
+        // A fold in the first file: the cache mirrors it.
+        h.update(|cx| manuscript.update(cx, |m, cx| m.reveal("a.ink", cx)));
+        let folded = h.settle_until(std::time::Duration::from_secs(5), |h| {
+            h.redraw(window);
+            h.update(|cx| manuscript.update(cx, |m, cx| m.fold_for_test("a.ink", 1, true, cx)))
+        });
+        assert!(folded, "the knot folded");
+        h.redraw(window);
+        h.redraw(window);
+        let drawn = h
+            .read(|cx| {
+                manuscript
+                    .read(cx)
+                    .section_rows_for_test("a.ink", &[0, 50], cx)
+            })
+            .expect("laid out");
+        let rows = h.read(|cx| manuscript.read(cx).layout_for_test().1[0]);
+        let start = h.read(|cx| manuscript.read(cx).layout_line_row_for_test(0, 50));
+        assert_eq!((rows, start), (Some(drawn.0), Some(drawn.1[1])), "folded");
+    }
+
+    /// Scrolling up from a file at the end of the project — reopened there,
+    /// the files above it never laid out — goes into the file directly
+    /// above, not past it: the list counts an unseen file as nothing, so its
+    /// own wheel scroll skipped such files whole. With every item's height
+    /// exact (`docs/gpui-measured-layout-spec.md` §3.3), gpui's own wheel
+    /// scroll is right.
+    #[test]
+    #[ignore = "passes once the manuscript's list is exact: measured-layout spec, slice 3"]
+    fn the_wheel_does_not_skip_a_file_never_seen() {
+        let dir = scratch_dir("wheel");
+        std::fs::write(
+            dir.join("brink.toml"),
+            "[project]\nentry = \"a_first.ink\"\n",
+        )
+        .expect("writing the config");
+        let long =
+            |what: &str| -> String { (0..800).map(|i| format!("{what} line {i}.\n")).collect() };
+        std::fs::write(
+            dir.join("a_first.ink"),
+            format!("-> END\n{}", long("First")),
+        )
+        .expect("writing");
+        std::fs::write(dir.join("b_middle.ink"), long("Middle")).expect("writing");
+        std::fs::write(dir.join("c_last.ink"), long("Last")).expect("writing");
+
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        let studio = h.studio(window).expect("open");
+        h.dispatch(window, ModeWrite);
+        h.redraw(window);
+        let manuscript = h.read(|cx| studio.read(cx).manuscript.clone());
+        // Straight to the last file: the middle one is never laid out.
+        h.update(|cx| manuscript.update(cx, |m, cx| m.reveal("c_last.ink", cx)));
+        h.redraw(window);
+        h.redraw(window);
+        let top = |h: &mut Harness| {
+            h.read(|cx| manuscript.read(cx).anchor(cx))
+                .map(|a| a.path)
+                .unwrap_or_default()
+        };
+        assert_eq!(top(&mut h), "c_last.ink");
+        let (_, (x, _)) = h
+            .read(|cx| manuscript.read(cx).scroll_marks_for_test(cx))
+            .first()
+            .cloned()
+            .expect("a mark");
+        // A few ticks up, from over the text.
+        for _ in 0..3 {
+            h.scroll_wheel(window, x - 400., 400., 60.);
+            h.redraw(window);
+        }
+        assert_eq!(top(&mut h), "b_middle.ink", "the file directly above");
     }
 
     /// Script's editors pin the same lines, from their own scroll.

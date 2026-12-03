@@ -232,7 +232,13 @@ manuscript.
 1. **Kit:** `DisplayMap::measuring` and `WrapSettings` plus the agreement
    tests. Done in kit commit `bb75e698`, which is not pushed yet. Bump the
    pinned rev in `crates/brink-gpui/Cargo.toml` once it is pushed.
-2. **Layout cache:** the module, settings read off a laid-out section, the
+2. **Layout cache (done):** `app/src/layout_cache.rs`, driven from
+   `ContinuousView::sync_layout`, with the settings read after layout off
+   the top section. Its test, `the_layout_cache_matches_every_section`,
+   compares every file against its drawn section at three column widths,
+   after an outside edit to a file never drawn, and with a fold. A width
+   drift, ignored edits or unmirrored folds each fail it. What the slice
+   was to build: the module, settings read off a laid-out section, the
    edit/fold/width invalidation, the scheduler, and the cache-against-editors
    test.
 3. **Manuscript on placeholders:**

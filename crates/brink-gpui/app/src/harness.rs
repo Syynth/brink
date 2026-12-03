@@ -288,6 +288,22 @@ impl Harness {
         self.settle();
     }
 
+    /// A wheel or trackpad scroll at `(x, y)`: `dy` pixels, positive to
+    /// scroll the content down (the view moves up), as the platform reports
+    /// it.
+    pub fn scroll_wheel(&mut self, window: AnyWindowHandle, x: f32, y: f32, dy: f32) {
+        self.mouse(
+            window,
+            gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                position: gpui::point(px(x), px(y)),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(dy))),
+                modifiers: gpui::Modifiers::default(),
+                touch_phase: gpui::TouchPhase::Moved,
+                source: gpui::ScrollSource::Pointer,
+            }),
+        );
+    }
+
     /// Move the pointer to `(x, y)` (logical pixels) in `window`, so hover
     /// styles apply, then settle.
     pub fn hover(&mut self, window: AnyWindowHandle, x: f32, y: f32) {

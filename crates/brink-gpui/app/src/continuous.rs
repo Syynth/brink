@@ -148,6 +148,10 @@ const TRAILING_ROWS: usize = 8;
 /// how long they take to come and go — the kit's own timings for its bar,
 /// so the two fade together.
 const MARKS_IDLE: Duration = Duration::from_secs(2);
+
+/// How long a frame may spend measuring files for the layout cache before it
+/// leaves the rest to the next (`sync_layout`).
+const LAYOUT_BUDGET: Duration = Duration::from_millis(4);
 const MARKS_ENTER: Duration = Duration::from_millis(300);
 const MARKS_EXIT: Duration = Duration::from_millis(500);
 
@@ -314,6 +318,11 @@ pub struct ContinuousView {
     /// The Player is put away: following has stopped, and the manuscript
     /// is the author's.
     player_away: bool,
+    /// Every file's exact rows, measured without an editor
+    /// (`layout_cache`), and the wrap settings the top section laid out
+    /// with as of the last frame, which the cache measures with.
+    layout: crate::layout_cache::LayoutCache,
+    seen_wrap: Rc<RefCell<Option<gpui_component::input::WrapSettings>>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -394,6 +403,14 @@ impl ContinuousView {
                     if this.player_away {
                         this.before_follow = None;
                     }
+                    let text = gpui_component::input::Rope::from(
+                        this.project
+                            .read(cx)
+                            .loaded_source(path)
+                            .unwrap_or_default(),
+                    );
+                    this.layout
+                        .edited(path, &text, &delta.range, &delta.inserted, cx);
                     this.on_source_changed(path, *origin, delta, window, cx);
                 }
                 _ => {}
@@ -407,6 +424,8 @@ impl ContinuousView {
         // and `remeasure_sections` follows their new wrapped heights.
         cx.observe_global::<brink_gpui_shell::settings::AppSettings>(|_, cx| cx.notify())
             .detach();
+        let mut layout = crate::layout_cache::LayoutCache::default();
+        layout.reset(&files);
         Self {
             list: ListState::new(files.len(), ListAlignment::Top, px(600.)),
             project,
@@ -458,6 +477,8 @@ impl ContinuousView {
             marks_timer: None,
             before_follow: None,
             player_away: true,
+            layout,
+            seen_wrap: Rc::default(),
             _subscriptions: vec![watch],
         }
     }
@@ -481,6 +502,7 @@ impl ContinuousView {
         self.measured_line_height = None;
         self.stale_line_height = None;
         self.list = ListState::new(self.files.len(), ListAlignment::Top, px(600.));
+        self.layout.reset(&self.files);
         cx.notify();
     }
 
@@ -1591,6 +1613,93 @@ impl ContinuousView {
         *self.scroll_heights.borrow_mut() = heights;
     }
 
+    /// Bring the layout cache up to date: the wrap settings and folds the
+    /// sections have, then a frame's share of measuring, nearest the view
+    /// first. Another frame is asked for while files remain.
+    fn sync_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(settings) = self.seen_wrap.borrow().clone() {
+            self.layout.set_settings(settings);
+        }
+        for (path, (editor, _)) in self.editors.borrow().iter() {
+            self.layout
+                .set_folds(path, editor.read(cx).display_map().folded_ranges());
+        }
+        if self.layout.is_complete() {
+            return;
+        }
+        let order = crate::layout_cache::nearest_first(
+            self.list.logical_scroll_top().item_ix,
+            self.files.len(),
+        );
+        let project = self.project.clone();
+        let remaining = self.layout.step(
+            order,
+            LAYOUT_BUDGET,
+            |path, cx| {
+                gpui_component::input::Rope::from(
+                    project.read(cx).loaded_source(path).unwrap_or_default(),
+                )
+            },
+            cx,
+        );
+        if remaining {
+            window.request_animation_frame();
+        }
+    }
+
+    /// The layout cache, for the tests: whether it is complete, and each
+    /// file's rows.
+    #[cfg(test)]
+    pub(crate) fn layout_for_test(&self) -> (bool, Vec<Option<usize>>) {
+        let rows = (0..self.files.len())
+            .map(|ix| self.layout.rows(ix))
+            .collect();
+        (self.layout.is_complete(), rows)
+    }
+
+    /// A mounted, laid-out section's rows, and the display row each of
+    /// `lines` starts on, as its editor has them, for the tests.
+    #[cfg(test)]
+    pub(crate) fn section_rows_for_test(
+        &self,
+        path: &str,
+        lines: &[usize],
+        cx: &App,
+    ) -> Option<(usize, Vec<usize>)> {
+        let (editor, _) = self.editors.borrow().get(path).cloned()?;
+        let state = editor.read(cx);
+        state.line_height()?;
+        let map = state.display_map();
+        let starts = lines
+            .iter()
+            .map(|&line| map.buffer_line_to_display_row(line))
+            .collect();
+        Some((map.display_row_count(), starts))
+    }
+
+    /// Fold or unfold the section of `path` at `line`, for the tests: the
+    /// fold's candidate must have arrived.
+    #[cfg(test)]
+    pub(crate) fn fold_for_test(
+        &self,
+        path: &str,
+        line: usize,
+        folded: bool,
+        cx: &mut App,
+    ) -> bool {
+        let Some((editor, _)) = self.editors.borrow().get(path).cloned() else {
+            return false;
+        };
+        editor.update(cx, |state, cx| state.set_folded(line, folded, cx))
+    }
+
+    /// The display row `line` of file `ix` starts on, as the layout cache
+    /// has it, for the tests.
+    #[cfg(test)]
+    pub(crate) fn layout_line_row_for_test(&self, ix: usize, line: usize) -> Option<usize> {
+        self.layout.line_row(ix, line)
+    }
+
     /// The scrollbar's marks as drawn: each run's files and the window
     /// point at its middle, for the tests.
     #[cfg(test)]
@@ -2563,6 +2672,7 @@ impl Render for ContinuousView {
             }
         }
         self.adopt_measured_line_height(cx);
+        self.sync_layout(window, cx);
         self.remeasure_sections(cx);
         self.refresh_scroll_heights(cx);
         self.apply_pending_reveal(cx);
@@ -2795,11 +2905,28 @@ impl Render for ContinuousView {
                 let caret = self.caret.clone();
                 let files = self.files.clone();
                 let list = self.list.clone();
+                let seen_wrap = self.seen_wrap.clone();
                 let line_height = self
                     .measured_line_height
                     .unwrap_or_else(|| f32::from(cx.theme().mono_font_size) * LINE_HEIGHT_FACTOR);
                 gpui::canvas(
                     move |bounds, window, cx| {
+                        // The wrap settings the sections lay out with, read
+                        // off the top one — drawn this frame, so a resize or
+                        // a new face shows here first. A change is measured
+                        // with next frame (`sync_layout`).
+                        if let Some(path) = files.get(list.logical_scroll_top().item_ix)
+                            && let Some((editor, _)) = editors.borrow().get(path).cloned()
+                        {
+                            let state = editor.read(cx);
+                            if state.line_height().is_some() {
+                                let settings = state.display_map().wrap_settings();
+                                if seen_wrap.borrow().as_ref() != Some(&settings) {
+                                    *seen_wrap.borrow_mut() = Some(settings);
+                                    window.refresh();
+                                }
+                            }
+                        }
                         // Where the text starts, this frame: the column is
                         // centred in this view (as the sections lay it out)
                         // and the text sits the gutter's width into it. The
