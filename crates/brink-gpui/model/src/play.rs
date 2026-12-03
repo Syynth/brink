@@ -281,6 +281,13 @@ pub struct PlayOutcome {
     /// the whole transcript from the start, not what came after the last
     /// outcome.
     pub reloaded: Option<Reloaded>,
+    /// Where the debugger holds the story, the text it has produced but not
+    /// yet finished as a line — ink holds a line back until it knows the
+    /// next one will not glue onto it, and a breakpoint can stop the story
+    /// right there. Lines only (`PlayStep::Line`), shown as provisional:
+    /// not delivered, and delivered for real (in `steps`) when the story
+    /// moves on. Empty everywhere but a hold (decision log 2026-12-03).
+    pub provisional: Vec<PlayStep>,
 }
 
 /// What a reload replayed.
@@ -446,6 +453,9 @@ pub struct Play {
     /// The choice log outgrew [`CHOICE_LOG_CAP`]: no reload for this
     /// session.
     unreplayable: bool,
+    /// How many provisional lines the last hold showed: a ▶ that only
+    /// confirms them plays on (see `next_line`).
+    provisional: usize,
     /// Held for `resolve_source_line` (arming a breakpoint) and
     /// `resolve_debug_position` (reporting where a stop landed) — the
     /// story owns its own copy, but neither is reachable through it.
@@ -606,7 +616,7 @@ pub fn run(
             slot.watched = names;
             PlayOutcome::default()
         }
-        PlayCommand::Next => played_line(slot),
+        PlayCommand::Next => next_line(slot),
         // Line by line, so every line it passes can be rewound to one at a
         // time: `debug_run_to_line` stops everywhere `debug_run` does, and
         // after each line besides.
@@ -805,6 +815,25 @@ fn debug_command(slot: &mut PlaySlot, verb: DebugVerb) -> PlayOutcome {
         }),
         _ => {}
     }
+    // Held mid-turn, what the story has produced and not yet finished as a
+    // line is shown as provisional — read off a copy, so the story itself
+    // delivers it, unchanged, when it moves on.
+    let provisional: Vec<PlayStep> = if kind.holds() {
+        running
+            .story
+            .debug_peek_pending_lines()
+            .into_iter()
+            .filter(|(text, _, _)| !text.trim().is_empty())
+            .map(|(text, tags, source)| PlayStep::Line {
+                text,
+                tags,
+                source: location(source),
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    running.provisional = provisional.len();
     PlayOutcome {
         steps,
         warnings: running
@@ -818,6 +847,7 @@ fn debug_command(slot: &mut PlaySlot, verb: DebugVerb) -> PlayOutcome {
             reason: describe(&outcome.reason, &running.program),
             at: current_line(running),
         }),
+        provisional,
         ..PlayOutcome::default()
     }
 }
@@ -902,6 +932,31 @@ fn played_line(slot: &mut PlaySlot) -> PlayOutcome {
         running.lines += lines;
         running.since_choice += lines;
         outcome.history = running.history.len();
+    }
+    outcome
+}
+
+/// The Player's ▶. From a hold that showed provisional lines, a play that
+/// delivers nothing but those lines — confirming what was already on screen
+/// — plays on to the next line in the same press: the held line, which is
+/// what the author pressed ▶ to see (decision log 2026-12-03).
+fn next_line(slot: &mut PlaySlot) -> PlayOutcome {
+    let held = slot.play.as_ref().map_or(0, |running| running.provisional);
+    let mut outcome = played_line(slot);
+    let only_confirmed = held > 0
+        && outcome.error.is_none()
+        && line_steps(&outcome.steps) <= held
+        && outcome
+            .stop
+            .as_ref()
+            .is_some_and(|s| s.kind == StopKind::Line);
+    if only_confirmed {
+        let mut next = played_line(slot);
+        outcome.steps.append(&mut next.steps);
+        outcome.warnings.append(&mut next.warnings);
+        next.steps = std::mem::take(&mut outcome.steps);
+        next.warnings = std::mem::take(&mut outcome.warnings);
+        outcome = next;
     }
     outcome
 }
@@ -1321,6 +1376,7 @@ fn start(
         chosen: Vec::new(),
         since_choice: 0,
         unreplayable: false,
+        provisional: 0,
         program,
         breakpoints: BreakpointSet::new(),
     })
@@ -1834,6 +1890,70 @@ mod tests {
             texts(&d.go(PlayCommand::Next)),
             ["Two."],
             "the old program runs on"
+        );
+    }
+
+    /// A breakpoint on the line after a line of text holds the story before
+    /// ink has finished that line (it waits to see whether the next line
+    /// glues on). The hold shows it as provisional, and ▶ confirms it and
+    /// plays on to the held line in the same press (decision log
+    /// 2026-12-03) — rather than showing nothing at the stop, then the
+    /// earlier line on the first ▶.
+    #[test]
+    fn a_hold_shows_the_unfinished_line_and_play_runs_on_to_the_held_one() {
+        let src =
+            "-> top\n=== top ===\n~ temp x = 1\nOpening.\n\nThe rain begins.\nMore.\n-> END\n";
+        let mut d = Driver::new(src);
+        let set = d.go(PlayCommand::SetBreakpoints(vec![(
+            "main.ink".to_owned(),
+            6,
+        )]));
+        assert!(set.unbound.is_empty());
+        let start = d.go(PlayCommand::Start { at: None });
+        assert_eq!(
+            start.stop.as_ref().map(|s| s.kind),
+            Some(StopKind::Breakpoint)
+        );
+        assert!(texts(&start).is_empty(), "nothing finished yet: {start:?}");
+        let provisional: Vec<String> = start
+            .provisional
+            .iter()
+            .filter_map(|s| match s {
+                PlayStep::Line { text, .. } => Some(text.trim_end().to_owned()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(provisional, ["Opening."], "{start:?}");
+
+        // One press: the provisional line, confirmed, then the held one.
+        let next = d.go(PlayCommand::Next);
+        assert_eq!(texts(&next), ["Opening.", "The rain begins."], "{next:?}");
+        assert!(next.provisional.is_empty());
+        // And on as ever.
+        assert_eq!(texts(&d.go(PlayCommand::Next)), ["More."]);
+    }
+
+    /// A held line that opens with glue joins the provisional text: the
+    /// preview was early, not wrong.
+    #[test]
+    fn a_provisional_line_takes_the_glue_that_follows_it() {
+        let src = "-> top\n=== top ===\nOpening\n<> and more.\nAfter.\n-> END\n";
+        let mut d = Driver::new(src);
+        let _ = d.go(PlayCommand::SetBreakpoints(vec![(
+            "main.ink".to_owned(),
+            4,
+        )]));
+        let start = d.go(PlayCommand::Start { at: None });
+        assert_eq!(
+            start.stop.as_ref().map(|s| s.kind),
+            Some(StopKind::Breakpoint),
+            "{start:?}"
+        );
+        let next = d.go(PlayCommand::Next);
+        assert_eq!(
+            texts(&next).first().map(String::as_str),
+            Some("Opening and more."),
+            "{next:?}"
         );
     }
 
