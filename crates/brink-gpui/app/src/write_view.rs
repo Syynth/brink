@@ -255,6 +255,8 @@ impl WriteView {
             self.openings += 1;
             self.player
                 .update(cx, |player, cx| player.set_shown(true, cx));
+            self.manuscript
+                .update(cx, |manuscript, cx| manuscript.set_player_away(false, cx));
             cx.notify();
         }
     }
@@ -267,6 +269,8 @@ impl WriteView {
             self.player_open = false;
             self.player
                 .update(cx, |player, cx| player.set_shown(false, cx));
+            self.manuscript
+                .update(cx, |manuscript, cx| manuscript.set_player_away(true, cx));
             cx.notify();
         }
     }

@@ -135,8 +135,9 @@ shared buffer; chapter-break headers with a file menu; the Files column
 (the Binder) and the Structure column, which slide; the crumb; pinned
 structure lines; folding; the Read view; the bare-page word/problem
 chip; a centred, resizable column; the scroll position kept across
-restarts, mode switches and edits (#3689); the Player beside it (§1,
-Player).
+restarts, mode switches and edits (#3689); closing the Player leaves
+the view on the story's line, with a "back to where you were" pill
+(#3689 case 5, ruled 2026-12-03); the Player beside it (§1, Player).
 
 Nothing in Write mode is a gap against either baseline: the web's
 Continuous view is a subset of it. Native-spec residue, not counted
@@ -194,7 +195,7 @@ beside the manuscript in Write.
 
 | Left out | Kind | Source | Issue | Note |
 |---|---|---|---|---|
-| Recompile-while-running replay | parity gap (ruled 2026-12-01: replay, as the web) | web | no issue | The web replays the recorded choice log on the new program, truncating with a notice where it diverges (`studio-store/src/slices/session.ts`, studio-shell-spec §7.6). The native app keeps running the old program and says so. `play.rs` calls that "the web studio's rule too", which is **wrong**: it was an agent's choice, not a ruling. |
+| Recompile-while-running replay | done (ruled 2026-12-01; rewind across it ruled 2026-12-03) | web | #3665 | An analysis landing while a story runs on stale sources sends `PlayCommand::Reload`: restart from the same origin, retake the logged choices by index, play on to as many lines past the last one. A failed compile keeps the old story; a lost choice stops the replay with the web's divergence warning. The replay records rewind points, so `<<`/`|<` cross the edit. Native's replay is its own line-level log, not the runtime's turn-level `StorySession` journal the web uses. |
 | Several sessions / flows (`story.openSession`, `story.openFlow`, #182/#200) | parity gap | web | no issue | One session per project on the worker. |
 | Settings ▸ Player ▸ Reading: font family, line height, measure; Reading aids: show provenance, show choice markers | parity gap | both | no issue | `studio-ui/src/PlayerStyling.tsx`. The font list comes from the Tauri shell (`list_system_fonts`, #3439); a browser cannot enumerate fonts. |
 | Settings ▸ Player ▸ External functions (error / off) | parity gap | web | no issue | The web's `set_external_check`. |
@@ -436,7 +437,8 @@ studio UI on the web either, #2377).
    Program Explorer pops out into its own window.
 5. ~~**#3594**~~ — ruled 2026-12-02: Step Instruction is F7 on macOS; the other debug keys stand.
 6. ~~**Recompile while a story runs**~~ — ruled 2026-12-01: replay the
-   choice log on the new program, as the web does (§1 row).
+   choice log on the new program, as the web does (§1 row). Built
+   2026-12-03, with rewind reaching back across it.
 7. ~~**Crash protection**~~ — ruled 2026-12-01: autosave as a real save
    every 2 minutes (a setting, on by default), a backup ring with a
    restore UI, and the close prompt only when autosave is off.
@@ -458,10 +460,9 @@ Ruled since the last true-up, and closed here: Player placement (W7,
 ## 7. Issue ledger and stale records
 
 **Built, issue still open** (candidates to close; verify first):
-#3627 (play from here: the gutter ▶, the editor menu on a header line, and
-graph nodes all exist), #3665 (rewind, commit 48d98b2a1), #3687 (manifest
-outside the root, 2c89f6ae5), #3689 (Write's scroll position, 4cebdb3a3).
-#3645 is part-built (value chips).
+#3645 is part-built (value chips). #3627 and #3687 were verified and
+closed 2026-12-03; #3665 and #3689 close with their last rulings (rewind
+across an edit, and case 5), built 2026-12-03.
 
 **Gaps with no issue**: every "no issue" row above. The largest are the
 conflict merge surface, export (`.inkb`/XLIFF), crash protection, the
@@ -480,8 +481,6 @@ the element-type status cell and picker, and the whole of §3.
 - `app/src/state_view.rs` says "It reads; it does not step"; stepping,
   breakpoints and break-on-write are built.
 - `shell/src/notify.rs` says "the Binder's undo stack is not built"; it is.
-- `model/src/play.rs` says not replaying after an edit is "the web studio's
-  rule too". The web replays (`studio-store/src/slices/session.ts`).
 - `HANDOFF.md`: "Open-project is a CLI argument only. No file dialog, no
   recents"; "Story graph, debugger, Output/Compiled Output/Program Explorer
   — all out of the ruled first slice"; the branch, draft PR and "23 tests"

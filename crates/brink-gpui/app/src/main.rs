@@ -1397,8 +1397,9 @@ impl Studio {
     ) {
         let view = self.workspace.read(cx).editor_root().read(cx).view();
         if view == EditorView::Write {
-            self.manuscript
-                .update(cx, |manuscript, cx| manuscript.follow_span(path, span, cx));
+            self.manuscript.update(cx, |manuscript, cx| {
+                manuscript.player_follow(path, span, cx)
+            });
         } else {
             self.code.update(cx, |code, cx| {
                 code.reveal_if_open(path, span, window, cx);
@@ -3756,6 +3757,88 @@ mod modes_driven {
         assert!(back, "the pill brought it back: {:?}", away(&mut h));
     }
 
+    /// #3689 case 5 (decision log 2026-12-03): closing the Player leaves
+    /// the manuscript where following put it; a pill takes the author back
+    /// to where they were before Play.
+    #[test]
+    fn closing_the_player_stays_and_a_pill_goes_back_to_where_you_were() {
+        let dir = scratch_dir("where-you-were");
+        let mut story = String::from("-> tale\n=== tale ===\nThe first line.\n");
+        for n in 0..120 {
+            story.push_str(&format!("Line {n} of a long walk.\n"));
+        }
+        story.push_str("-> END\n");
+        std::fs::write(dir.join("brink.toml"), "[project]\nentry = \"tale.ink\"\n")
+            .expect("writing the config");
+        std::fs::write(dir.join("tale.ink"), story).expect("writing the story");
+
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        let studio = h.studio(window).expect("open");
+        let (player, manuscript, write) = h.read(|cx| {
+            let s = studio.read(cx);
+            (s.player.clone(), s.manuscript.clone(), s.write.clone())
+        });
+        h.dispatch(window, ModeWrite);
+        h.redraw(window);
+        // The author is far down the file.
+        h.update(|cx| manuscript.update(cx, |m, cx| m.scroll_by(1800., cx)));
+        h.redraw(window);
+        h.redraw(window);
+        let mine = h
+            .read(|cx| manuscript.read(cx).anchor(cx))
+            .expect("a place");
+        assert!(mine.offset > 0, "{mine:?}");
+
+        // Play: following takes the view to the story's first line.
+        h.dispatch(window, super::Play);
+        assert!(player_until(&mut h, &player, |p| p.line_count() == 1 && !p.is_busy()));
+        let followed = h.settle_until(std::time::Duration::from_secs(3), |h| {
+            h.redraw(window);
+            h.read(|cx| manuscript.read(cx).anchor(cx))
+                .is_some_and(|a| a.offset < mine.offset)
+        });
+        assert!(followed, "following moved the view");
+        assert!(
+            h.read(|cx| manuscript.read(cx).where_you_were_is_below(cx))
+                .is_none(),
+            "no pill while the Player is out"
+        );
+        let at_story = h.read(|cx| manuscript.read(cx).anchor(cx));
+
+        // Close the Player: the view stays, and the pill offers the way back.
+        h.update(|cx| write.update(cx, |w, cx| w.close_player(cx)));
+        h.advance(std::time::Duration::from_millis(600));
+        h.redraw(window);
+        assert_eq!(
+            h.read(|cx| manuscript.read(cx).anchor(cx)),
+            at_story,
+            "closing did not move the text"
+        );
+        assert_eq!(
+            h.read(|cx| manuscript.read(cx).where_you_were_is_below(cx)),
+            Some(true),
+            "the pill points down, to where the author was"
+        );
+        let shot = scratch_dir("shot").join("where-you-were-pill.png");
+        h.screenshot(window, &shot);
+        eprintln!("back pill screenshot: {}", shot.display());
+
+        h.update(|cx| manuscript.update(cx, |m, cx| m.back_to_where_you_were(cx)));
+        let back = h.settle_until(std::time::Duration::from_secs(3), |h| {
+            h.redraw(window);
+            h.read(|cx| manuscript.read(cx).anchor(cx))
+                .is_some_and(|a| a.path == mine.path && a.offset == mine.offset)
+        });
+        let now = h.read(|cx| manuscript.read(cx).anchor(cx));
+        assert!(back, "back at {mine:?}, not {now:?}");
+        assert!(
+            h.read(|cx| manuscript.read(cx).where_you_were_is_below(cx))
+                .is_none(),
+            "and the pill is gone"
+        );
+    }
+
     /// Save state end to end (W14, decision log 2026-10-09): a save lands
     /// in the project's `.brink/saves/`; Load restores the story so far and
     /// resumes, attached — saving again writes back, no new slot; Fork
@@ -5571,7 +5654,10 @@ mod modes_driven {
     }
 
     /// While a story runs, a hover over a variable can say what it holds
-    /// — and stops saying so once the sources move under the session.
+    /// — and stops saying so while the sources have moved under the
+    /// session: an edit that does not compile leaves it on the older
+    /// program. One that does replays it (decision log 2026-12-01), and the
+    /// values are current again.
     #[test]
     fn a_running_storys_values_reach_the_hover_until_it_goes_stale() {
         let mut h = Harness::new();
@@ -5592,7 +5678,8 @@ mod modes_driven {
             "a name the story doesn't hold says nothing"
         );
 
-        // An edit leaves the session on an older program: no value then.
+        // An edit that does not compile leaves the session on an older
+        // program: no value then.
         let editor = h
             .read(|cx| {
                 studio
@@ -5606,7 +5693,7 @@ mod modes_driven {
             editor.update(cx, |state, cx| {
                 let end = state.value().len();
                 state.set_selected_range(end..end, cx);
-                state.replace("// edited\n", window, cx);
+                state.replace("-> nowhere_at_all\n", window, cx);
             });
         });
         let quiet = h.settle_until(std::time::Duration::from_secs(10), |h| note(h).is_none());
@@ -5614,6 +5701,18 @@ mod modes_driven {
             quiet,
             "a stale session's values aren't offered as the truth"
         );
+
+        // Fixed, it compiles: the story is replayed on it, current again.
+        h.app_window(window, |window, cx| {
+            editor.update(cx, |state, cx| {
+                let text = state.value().to_string();
+                let at = text.find("-> nowhere_at_all").expect("the bad line");
+                state.set_selected_range(at..at + "-> nowhere_at_all".len(), cx);
+                state.replace("// edited", window, cx);
+            });
+        });
+        let back = h.settle_until(std::time::Duration::from_secs(10), |h| note(h).is_some());
+        assert!(back, "replayed on the edit, the values are current again");
     }
 
     /// Paused, a frame's local shadows the global of the same name.
