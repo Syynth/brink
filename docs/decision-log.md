@@ -6281,3 +6281,27 @@
 - **SCOPE:** moderate
 - **WHAT:** The manuscript gets a scrollbar, and its track carries a mark where each file starts. Every file gets the same mark, with no heavier mark for a folder's first file. The mark of the file at the top of the view is drawn in the accent colour. Hovering a mark names the file by its path. Clicking a mark goes to that file's chapter break. While the thumb is dragged, a label beside it names the file, and the knot, under it. Crowded marks are built both ways, merged within a few pixels or stacked, behind an internal toggle, so the choice can be made by seeing both on a real project. Write's and Script's scrollbars share one behaviour: shown while scrolling, fading 2s after scrolling stops, and also shown while the pointer is near the right edge. The marks fade with the bar. The full overview ruler (problems, breakpoints, the story's NOW line, search hits) is the goal, built later on the same marks layer.
 - **WHY:** The manuscript is one scroll over the whole project, so a bare scrollbar says where you are in the pile of text but not in which file. File marks answer that, and they are the base the overview ruler builds on. The maintainer wants the ruler eventually, starting with file marks, and the two views' scrollbars to match under a behaviour chosen on purpose rather than the kit's default. Merging versus stacking crowded marks was left open: "i kind of want to see this in practice".
+
+## Text heights come from one headless measurer in the kit, shared with the editor
+- **WHEN:** 2026-12-03
+- **PROJECT:** brink (and the gpui kit fork, Syynth/gpui-kit)
+- **SYSTEM:** brink-gpui (layout), gpui-kit (editor wrapping)
+- **SCOPE:** architectural
+- **WHAT:** The kit gains a public, headless way to measure text. Given text, font, size, wrap width, wrap indent and tab size, it returns each line's wrapped row count. It runs the same wrapping code the kit's editor runs, so the two cannot disagree. brink builds one layout cache on it: per-file, per-line row counts, keyed by line text, width and font, and updated per line on edit. Every view that needs to know where text sits without building an editor reads that cache: the manuscript's scroll, scrollbar and marks, its open and restore placement, and later the overview ruler. Spec: `docs/gpui-measured-layout-spec.md`.
+- **WHY:** The manuscript keeps needing heights for files it has not drawn: the thumb's size, the wheel (which skipped whole unseen files), placing the saved position at open, and next the overview ruler, which needs positions down to the line. Each fix so far guessed heights locally, and the guess from line counts proved "fatally bad" on a real project. One exact source, shared by every consumer, ends the per-feature patching (the maintainer: "so we're not doing whack-a-model style solutions everywhere it comes up"). Measuring by building every editor up front was weighed and declined as too heavy at large project sizes. Maintainer agreed with the recommendation.
+
+## The manuscript's list is exact through cheap placeholder items, not a gpui fork
+- **WHEN:** 2026-12-03
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (Write mode / manuscript)
+- **SCOPE:** moderate
+- **WHAT:** The manuscript's list measures every item, using gpui's own `measure_all`. A file far from the view renders as an empty block of its exact height from the layout cache; only files near the view get a real editor, as today. An item whose height the cache has not computed yet reports itself provisional through gpui's measurement-readiness hook, so the list retries it. With every height real, gpui's own wheel scrolling, the kit's stock list scrollbar and scroll anchoring are all correct. The manuscript's own height-estimate model is deleted. Search-result cards and the Player transcript keep their current lists until they show the same symptom; Script's single editor needs none of this.
+- **WHY:** gpui's list counts an unrendered item as zero height. That is why the wheel skipped files never seen and why the thumb jumped as files loaded. Placeholders give the list every height using API gpui-pre 0.3.14 already has, with no fork to carry. Forking gpui-pre to add per-item size hints was weighed and declined. Maintainer agreed with the recommendation.
+
+## Large-project layout is held to a recorded budget on a synthetic project
+- **WHEN:** 2026-12-03
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (layout performance)
+- **SCOPE:** moderate
+- **WHAT:** The measured-layout work is held to a performance budget on a synthetic project of 1,000 files and 500,000 lines. A bench measures time from open to a complete, exact layout; the longest frame during a window resize; and the time to re-measure after a resize. The numbers are recorded, and the budget is set from the first recorded run.
+- **WHY:** "Feasible at large project sizes" was the maintainer's question, and it can only be answered with a number. A synthetic project keeps the maintainer's own projects out of the repo and lets the size be pushed past any real one. Maintainer agreed with the recommendation.
