@@ -261,6 +261,13 @@ pub struct ContinuousView {
     /// list and its section has laid out — `apply_pending_anchor`.
     pending_anchor: Option<brink_gpui_shell::settings::ManuscriptAnchor>,
     anchor_retries: u8,
+    /// Where the author was when the Player's following first took the
+    /// view (#3689 case 5, decision log 2026-12-03): what the "back to
+    /// where you were" pill returns to once the Player is away.
+    before_follow: Option<brink_gpui_shell::settings::ManuscriptAnchor>,
+    /// The Player is put away: following has stopped, and the manuscript
+    /// is the author's.
+    player_away: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -288,7 +295,10 @@ impl ContinuousView {
             &project,
             window,
             |this, _, event: &ProjectEvent, window, cx| match event {
-                ProjectEvent::Opened { .. } => this.reload(cx),
+                ProjectEvent::Opened { .. } => {
+                    this.before_follow = None;
+                    this.reload(cx);
+                }
                 ProjectEvent::Analyzed => {
                     this.apply_tab_size(cx);
                     this.refresh_diagnostics(cx);
@@ -327,6 +337,11 @@ impl ContinuousView {
                     // analysis checks them all again.
                     if this.project.read(cx).is_config(path) {
                         this.prose.0.borrow_mut().clear();
+                    }
+                    // Writing with the Player away: the author has settled
+                    // where they are, so the way back goes.
+                    if this.player_away {
+                        this.before_follow = None;
                     }
                     this.on_source_changed(path, *origin, delta, window, cx);
                 }
@@ -378,6 +393,8 @@ impl ContinuousView {
             reveal_retries: 0,
             pending_anchor: None,
             anchor_retries: 0,
+            before_follow: None,
+            player_away: true,
             _subscriptions: vec![watch],
         }
     }
@@ -562,6 +579,62 @@ impl ContinuousView {
         self.reveal_now = true;
         // Its outline, so a hover there can show a choice whole.
         self.request_outline(path, cx);
+    }
+
+    /// The Player's following: as [`Self::follow_span`], remembering where
+    /// the author was the first time it takes the view.
+    pub fn player_follow(
+        &mut self,
+        path: &str,
+        span: std::ops::Range<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.before_follow.is_none() {
+            self.before_follow = self.anchor(cx);
+        }
+        self.follow_span(path, span, cx);
+    }
+
+    /// The Player was put away, or brought back. Away, the manuscript stays
+    /// where following left it — it does not jump back (decision log
+    /// 2026-12-03) — and the "back to where you were" pill offers the
+    /// author's own place.
+    pub fn set_player_away(&mut self, away: bool, cx: &mut Context<Self>) {
+        if self.player_away != away {
+            self.player_away = away;
+            cx.notify();
+        }
+    }
+
+    /// The pill: back to where the author was before following took the
+    /// view.
+    pub fn back_to_where_you_were(&mut self, cx: &mut Context<Self>) {
+        if let Some(place) = self.before_follow.take() {
+            self.restore_anchor(place, cx);
+        }
+    }
+
+    /// Whether the "back to where you were" pill shows, and which way the
+    /// place lies: `Some(true)` below the view. Only with the Player away
+    /// and the view somewhere else.
+    pub(crate) fn where_you_were_is_below(&self, cx: &App) -> Option<bool> {
+        if !self.player_away || self.pending_anchor.is_some() {
+            return None;
+        }
+        let place = self.before_follow.as_ref()?;
+        let here = self.anchor(cx)?;
+        if here.path == place.path
+            && here.on_break == place.on_break
+            && (here.on_break || here.offset == place.offset)
+            && (here.into - place.into).abs() < 2.
+        {
+            return None;
+        }
+        let ix = |path: &str| self.files.iter().position(|f| f == path);
+        Some(match (ix(&place.path), ix(&here.path)) {
+            (Some(a), Some(b)) if a != b => a > b,
+            _ => (place.offset, !place.on_break) > (here.offset, !here.on_break),
+        })
     }
 
     fn apply_pending_reveal(&mut self, cx: &mut Context<Self>) {
@@ -1339,6 +1412,53 @@ impl ContinuousView {
         )
     }
 
+    /// The "back to where you were" pill (#3689 case 5): with the Player
+    /// away, the place the author was before following took the view, one
+    /// click off. Styled as the NOW pill is.
+    fn back_pill(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let below = self.where_you_were_is_below(cx)?;
+        let theme = cx.theme();
+        let (accent, fg, card) = (theme.primary, theme.foreground, theme.secondary);
+        Some(
+            h_flex()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(22.))
+                .justify_center()
+                .child(
+                    h_flex()
+                        .id("manuscript-back")
+                        .h(px(34.))
+                        .px(px(14.))
+                        .gap(px(10.))
+                        .items_center()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(accent)
+                        .bg(card)
+                        .shadow_lg()
+                        .text_sm()
+                        .text_color(fg)
+                        .cursor_pointer()
+                        .child("Back to where you were")
+                        .child(
+                            gpui_component::Icon::new(if below {
+                                gpui_component::IconName::ArrowDown
+                            } else {
+                                gpui_component::IconName::ArrowUp
+                            })
+                            .size(px(14.))
+                            .text_color(accent),
+                        )
+                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                            this.back_to_where_you_were(cx);
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// A small `chosen` label just after each taken choice's line (the
     /// canvas's Choices and Across frames), where its section is laid out.
     /// In this view's own coordinates.
@@ -2081,6 +2201,7 @@ impl Render for ContinuousView {
         let bracket = self.hover_bracket(column, cx);
         let chosen = self.chosen_labels(cx);
         let now_pill = self.now_pill(cx);
+        let back_pill = self.back_pill(cx);
         let next_outline = self.next_outline(column, cx);
         // The knot and stitch the top of the view is inside, pinned there.
         let pinned = {
@@ -2238,6 +2359,7 @@ impl Render for ContinuousView {
             .children(bracket)
             .children(chosen)
             .children(now_pill)
+            .children(back_pill)
             // After layout: where the text starts, for the title bar's
             // crumb, and whether the caret is still on screen.
             .child({

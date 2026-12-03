@@ -149,6 +149,12 @@ pub struct Player {
     start_at: Option<String>,
     /// Sources changed since the running story was compiled.
     stale: bool,
+    /// An analysis landed while the story was stale: reload it on the new
+    /// program (decision log 2026-12-01) as soon as nothing is in flight.
+    reload_wanted: bool,
+    /// Rows rebuilt by a reload are not new: they arrive without the
+    /// fade-in.
+    quiet: bool,
     /// The last outcome left the flow stopped by the debugger.
     paused: bool,
     /// Follow-in-editor is held off because the author is editing. An
@@ -211,6 +217,11 @@ impl Player {
                     this.cast_seen = cast.to_vec();
                     cx.notify();
                 }
+                // The edit is analysed: show it in the running story.
+                if this.running && this.stale {
+                    this.reload_wanted = true;
+                    this.try_reload(cx);
+                }
             }
             if let ProjectEvent::SourceChanged { .. } = event {
                 // Editing pauses following: the author is reading their
@@ -246,6 +257,8 @@ impl Player {
             running: false,
             start_at: None,
             stale: false,
+            reload_wanted: false,
+            quiet: false,
             paused: false,
             follow_paused: false,
             generation: 0,
@@ -361,6 +374,7 @@ impl Player {
         self.list = ListState::new(2, ListAlignment::Top, px(600.));
         self.running = true;
         self.stale = false;
+        self.reload_wanted = false;
         self.halt_autoplay();
         self.next_at = None;
         // Play and Restart are the way back to following, as the web's are.
@@ -948,6 +962,35 @@ impl Player {
         self.send(command, cx);
     }
 
+    /// Reload the running story on the edited sources, if an analysis
+    /// asked for it and nothing is in flight. A reload that cannot compile
+    /// answers with nothing and leaves the story stale; the next analysis
+    /// asks again.
+    fn try_reload(&mut self, cx: &mut Context<Self>) {
+        if self.reload_wanted && self.running && !self.busy {
+            self.reload_wanted = false;
+            self.send(PlayCommand::Reload, cx);
+        }
+    }
+
+    /// A reload restarted the story: its outcome carries the transcript
+    /// from the start, so clear the one shown — keeping the notices above
+    /// the first line, which say where the session began.
+    fn clear_for_reload(&mut self) {
+        let keep = self
+            .entries
+            .iter()
+            .position(|e| !matches!(e, Entry::Notice(_)))
+            .unwrap_or(self.entries.len());
+        self.entries.truncate(keep);
+        self.arrivals.truncate(keep);
+        self.list = ListState::new(keep + 2, ListAlignment::Top, px(600.));
+        self.undone.clear();
+        self.choices.clear();
+        self.running = true;
+        self.stale = false;
+    }
+
     fn send(&mut self, command: PlayCommand, cx: &mut Context<Self>) {
         self.busy = true;
         let generation = self.generation;
@@ -973,6 +1016,7 @@ impl Player {
                                     this.halt_autoplay();
                                 }
                             }
+                            this.try_reload(cx);
                         }
                         Err(e) => {
                             this.running = false;
@@ -996,7 +1040,14 @@ impl Player {
         cx.notify();
     }
 
-    fn apply(&mut self, outcome: PlayOutcome, cx: &mut Context<Self>) {
+    fn apply(&mut self, mut outcome: PlayOutcome, cx: &mut Context<Self>) {
+        let reloaded = outcome.reloaded.take();
+        if reloaded.is_some() {
+            self.clear_for_reload();
+        }
+        // The choices a reload replayed, each answering one `Choices` step.
+        let mut replayed = reloaded.iter().flat_map(|r| r.chosen.iter().copied());
+        self.quiet = reloaded.is_some();
         // Every outcome says afresh whether the flow is held by the
         // debugger — a breakpoint, a watch, a step — rather than resting
         // after a line or at a place the story itself yields.
@@ -1063,8 +1114,24 @@ impl Player {
                     });
                 }
                 PlayStep::Choices(choices) => {
-                    self.choices = choices;
-                    self.choices_at = Some(std::time::Instant::now());
+                    if let Some(index) = replayed.next()
+                        && let Some(choice) = choices.iter().find(|c| c.index == index)
+                    {
+                        // Taken on the way back: echoed as the pick was.
+                        self.push(Entry::Chosen {
+                            text: choice.text.clone().into(),
+                            sticky: choice.sticky,
+                            source: choice.source.clone(),
+                            passed: choices
+                                .iter()
+                                .filter(|c| c.index != index)
+                                .filter_map(|c| c.source.clone())
+                                .collect(),
+                        });
+                    } else {
+                        self.choices = choices;
+                        self.choices_at = Some(std::time::Instant::now());
+                    }
                 }
                 PlayStep::Done => {
                     self.running = false;
@@ -1080,6 +1147,7 @@ impl Player {
                 }
             }
         }
+        self.quiet = false;
         // At a choice point NOW is where the choices are offered, not the
         // line before them (decision log 2026-10-09).
         let follow = self
@@ -1155,7 +1223,12 @@ impl Player {
             self.undone.clear();
         }
         self.entries.push(entry);
-        self.arrivals.push(std::time::Instant::now());
+        let now = std::time::Instant::now();
+        self.arrivals.push(if self.quiet {
+            now.checked_sub(ROW_IN).unwrap_or(now)
+        } else {
+            now
+        });
         // Item 0 is the head spacer, so entry `ix` is item `ix + 1`.
         self.list.splice(ix + 1..ix + 1, 1);
         // Beside the manuscript a story line's top sits on the NOW line,

@@ -6,10 +6,12 @@
 //! One session at a time. Starting compiles the project fresh from the
 //! session's current text — the db memoizes, so an unchanged project costs
 //! nothing — links it, and runs to the first yield point. A choice resumes
-//! it. Edits made after a start are not folded in: the story keeps running
-//! on what it was compiled from, and the UI says so; a restart picks them
-//! up. That is the web studio's rule too, and the honest one — hot-swapping
-//! a program under a running VM is its own project.
+//! it. An edit that compiles while a story runs restarts it on the new
+//! program and replays the choices taken, back to the same place
+//! ([`PlayCommand::Reload`]; decision log 2026-12-01, the web studio's rule
+//! too). Nothing is hot-swapped under a running VM: the replay is a fresh
+//! run, so every rewind point it records belongs to the program now
+//! running (2026-12-03).
 
 use std::sync::Arc;
 
@@ -89,6 +91,19 @@ pub enum PlayCommand {
     /// Rewind to just before the last choice was taken (`|<`) — the
     /// choices offered again.
     BackToChoice,
+    /// The sources changed: compile them, and if that succeeds, restart the
+    /// running story on the new program and replay it back to where it was
+    /// — the same origin, the same choices by index, then as many lines
+    /// past the last one as had been played (decision log 2026-12-01). The
+    /// replay records rewind points as live play does, so rewind reaches
+    /// back across the edit (2026-12-03). Breakpoints and watches are
+    /// disarmed while it runs: it re-walks ground already covered.
+    ///
+    /// A compile that fails leaves the running story untouched and answers
+    /// with no `reloaded`. Where the new program no longer offers a choice
+    /// that was taken, or ends before it, the replay stops there and says
+    /// so: `reloaded.diverged`, plus a warning.
+    Reload,
     /// Read the running story's state without advancing it — what the
     /// State View shows. Answered with a [`PlayOutcome`] carrying no
     /// steps and a `state`; a session that is not running answers with
@@ -262,7 +277,31 @@ pub struct PlayOutcome {
     /// How many steps back the history holds now — whether `|<` / `<<`
     /// have anything to go back to.
     pub history: usize,
+    /// A [`PlayCommand::Reload`] that restarted the story: `steps` are then
+    /// the whole transcript from the start, not what came after the last
+    /// outcome.
+    pub reloaded: Option<Reloaded>,
 }
+
+/// What a reload replayed.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Reloaded {
+    /// The choices taken on the way, by index, in order: each answers one
+    /// [`PlayStep::Choices`] in the outcome's steps. A `Choices` step past
+    /// the last of them is the choice point the story is waiting at now.
+    pub chosen: Vec<usize>,
+    /// The new program no longer let the replay through: a choice it no
+    /// longer offers, or an end before it. The story stops there.
+    pub diverged: bool,
+}
+
+/// The message a diverged replay leaves — the web studio's wording.
+pub const REPLAY_DIVERGED: &str = "the story changed — replay diverged; choice history truncated";
+
+/// How many choices a session's replay log holds. Past it the session can
+/// no longer be replayed — an edit then waits for a restart — rather than
+/// the log growing without bound.
+pub const CHOICE_LOG_CAP: usize = 65_536;
 
 /// Where a rewind landed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -288,6 +327,23 @@ struct Rewind {
     lines: usize,
     /// Taken just before a choice was made — what `|<` goes back to.
     choice: bool,
+    /// How long the replay log was here, and how many lines past its last
+    /// choice: going back here takes the log back too.
+    chosen: usize,
+    since_choice: usize,
+}
+
+/// Where a session began, so a reload can begin it again.
+#[derive(Clone)]
+enum Origin {
+    /// `PlayCommand::Start` — at the entry, or a knot or stitch.
+    Start(Option<String>),
+    /// `PlayCommand::Load` — a checkpoint.
+    Load {
+        state: String,
+        transcript: Option<String>,
+        knot: Option<String>,
+    },
 }
 
 /// A checkpoint, as the studio stores it (W14): JSON a person can read,
@@ -381,6 +437,15 @@ pub struct Play {
     history: std::collections::VecDeque<Rewind>,
     /// Story lines delivered so far this session.
     lines: usize,
+    /// How the session began, and the choices taken since, by index — what
+    /// a reload replays.
+    origin: Origin,
+    chosen: Vec<usize>,
+    /// Lines delivered since the last choice (or the start).
+    since_choice: usize,
+    /// The choice log outgrew [`CHOICE_LOG_CAP`]: no reload for this
+    /// session.
+    unreplayable: bool,
     /// Held for `resolve_source_line` (arming a breakpoint) and
     /// `resolve_debug_position` (reporting where a stop landed) — the
     /// story owns its own copy, but neither is reachable through it.
@@ -441,7 +506,8 @@ pub fn run(
             slot.play = None;
             slot.fault = None;
             match start(session, entry, files, at.as_deref()) {
-                Ok(started) => {
+                Ok(mut started) => {
+                    started.origin = Origin::Start(at);
                     let running = slot.play.insert(started);
                     // The breakpoints outlive the session, because the
                     // marks in the gutter do: they are armed against the
@@ -463,6 +529,7 @@ pub fn run(
         // it: the panel that asks this is the one an author opens to find
         // out WHY the story died.
         PlayCommand::Lookahead => lookahead(slot),
+        PlayCommand::Reload => reload(session, entry, files, slot),
         PlayCommand::Save => save(slot),
         PlayCommand::Load {
             state,
@@ -490,6 +557,11 @@ pub fn run(
                 return PlayOutcome::failed(PlayError::NotStarted);
             };
             running.remember(true);
+            if running.chosen.len() < CHOICE_LOG_CAP {
+                running.chosen.push(index);
+            } else {
+                running.unreplayable = true;
+            }
             if let Err(e) = running.story.choose(index) {
                 let outcome = faulted(running, e.to_string());
                 slot.park(outcome.state.clone());
@@ -505,11 +577,9 @@ pub fn run(
             // taken before the choice.
             let mut outcome = debug_command(slot, DebugVerb::Line);
             if let Some(running) = slot.play.as_mut() {
-                running.lines += outcome
-                    .steps
-                    .iter()
-                    .filter(|s| matches!(s, PlayStep::Line { .. }))
-                    .count();
+                let lines = line_steps(&outcome.steps);
+                running.lines += lines;
+                running.since_choice = lines;
                 outcome.history = running.history.len();
             }
             outcome
@@ -807,8 +877,18 @@ impl Play {
             story: self.story.clone(),
             lines: self.lines,
             choice,
+            chosen: self.chosen.len(),
+            since_choice: self.since_choice,
         });
     }
+}
+
+/// How many story lines `steps` delivers.
+fn line_steps(steps: &[PlayStep]) -> usize {
+    steps
+        .iter()
+        .filter(|s| matches!(s, PlayStep::Line { .. }))
+        .count()
 }
 
 /// Play the next line, remembering where it started from.
@@ -818,11 +898,9 @@ fn played_line(slot: &mut PlaySlot) -> PlayOutcome {
     }
     let mut outcome = debug_command(slot, DebugVerb::Line);
     if let Some(running) = slot.play.as_mut() {
-        running.lines += outcome
-            .steps
-            .iter()
-            .filter(|s| matches!(s, PlayStep::Line { .. }))
-            .count();
+        let lines = line_steps(&outcome.steps);
+        running.lines += lines;
+        running.since_choice += lines;
         outcome.history = running.history.len();
     }
     outcome
@@ -849,6 +927,8 @@ fn rewind(slot: &mut PlaySlot, to_choice: bool) -> PlayOutcome {
     };
     running.story = point.story;
     running.lines = point.lines;
+    running.chosen.truncate(point.chosen);
+    running.since_choice = point.since_choice;
     let at_choice = running.story.debug_snapshot().status == "waiting_for_choice";
     let steps = if at_choice {
         vec![convert(Step::Choices(running.story.pending_choices()))]
@@ -864,6 +944,140 @@ fn rewind(slot: &mut PlaySlot, to_choice: bool) -> PlayOutcome {
         history: running.history.len(),
         ..PlayOutcome::default()
     }
+}
+
+/// See [`PlayCommand::Reload`].
+fn reload(
+    session: &mut IdeSession,
+    entry: Option<&str>,
+    files: &[String],
+    slot: &mut PlaySlot,
+) -> PlayOutcome {
+    let Some(old) = slot.play.take() else {
+        return PlayOutcome::failed(PlayError::NotStarted);
+    };
+    if old.unreplayable {
+        slot.play = Some(old);
+        return PlayOutcome::default();
+    }
+    // Disarmed while the replay re-walks ground already covered; armed
+    // again, against the new program, once it is where the story was.
+    let wanted = std::mem::take(&mut slot.wanted);
+    let watched = std::mem::take(&mut slot.watched);
+    let replayed = replay(session, entry, files, slot, &old);
+    slot.wanted = wanted;
+    slot.watched = watched;
+    let Some(mut outcome) = replayed else {
+        // The edit did not compile (or the place it began no longer
+        // exists): the running story carries on as it was.
+        slot.play = Some(old);
+        return PlayOutcome::default();
+    };
+    if let Some(running) = slot.play.as_mut() {
+        outcome.unbound = arm(running, &slot.wanted);
+        outcome.history = running.history.len();
+    }
+    outcome
+}
+
+/// Begin `old`'s session again on the current sources and walk it back to
+/// where `old` is. `None` when it could not begin at all — a compile that
+/// failed — so the caller keeps `old`.
+fn replay(
+    session: &mut IdeSession,
+    entry: Option<&str>,
+    files: &[String],
+    slot: &mut PlaySlot,
+    old: &Play,
+) -> Option<PlayOutcome> {
+    let mut last = match &old.origin {
+        Origin::Start(at) => run(
+            session,
+            entry,
+            files,
+            slot,
+            PlayCommand::Start { at: at.clone() },
+        ),
+        Origin::Load {
+            state,
+            transcript,
+            knot,
+        } => load(
+            session,
+            entry,
+            files,
+            slot,
+            state,
+            transcript.as_deref(),
+            knot.clone(),
+        ),
+    };
+    // Nothing ran: the compile failed, or the start was refused. A story
+    // that ran and faulted at once is the new program's answer, and shown.
+    if slot.play.is_none() && last.state.is_none() {
+        return None;
+    }
+    let mut steps = std::mem::take(&mut last.steps);
+    let mut warnings = std::mem::take(&mut last.warnings);
+    let mut chosen = Vec::new();
+    let mut diverged = false;
+    // Whether the last command left the story after an ordinary line, so
+    // another can follow.
+    let on_a_line = |o: &PlayOutcome| {
+        o.error.is_none() && o.stop.as_ref().is_some_and(|s| s.kind == StopKind::Line)
+    };
+    'replay: for &index in &old.chosen {
+        // On to the choice point this choice was taken at.
+        let mut played = 0;
+        while on_a_line(&last) {
+            if played == CONTINUE_LINES {
+                break;
+            }
+            played += 1;
+            last = played_line(slot);
+            steps.append(&mut last.steps);
+            warnings.append(&mut last.warnings);
+        }
+        let offered = slot
+            .play
+            .as_ref()
+            .filter(|_| {
+                last.error.is_none()
+                    && last
+                        .stop
+                        .as_ref()
+                        .is_some_and(|s| s.kind == StopKind::Choices)
+            })
+            .map(|running| running.story.pending_choices().len());
+        if !offered.is_some_and(|n| index < n) {
+            diverged = last.error.is_none();
+            break 'replay;
+        }
+        chosen.push(index);
+        last = run(session, entry, files, slot, PlayCommand::Choose(index));
+        steps.append(&mut last.steps);
+        warnings.append(&mut last.warnings);
+    }
+    // Then as far past the last choice as the story had come.
+    if !diverged {
+        while on_a_line(&last)
+            && slot
+                .play
+                .as_ref()
+                .is_some_and(|running| running.since_choice < old.since_choice)
+        {
+            last = played_line(slot);
+            steps.append(&mut last.steps);
+            warnings.append(&mut last.warnings);
+        }
+    }
+    if diverged {
+        warnings.push(REPLAY_DIVERGED.to_owned());
+    }
+    last.steps = steps;
+    last.warnings = warnings;
+    last.reloaded = Some(Reloaded { chosen, diverged });
+    Some(last)
 }
 
 /// Capture the running story's checkpoint.
@@ -906,6 +1120,7 @@ fn load(
     transcript: Option<&str>,
     knot: Option<String>,
 ) -> PlayOutcome {
+    let state_text = state;
     let Ok(state) = serde_json::from_str::<brink_format::SaveState>(state) else {
         return PlayOutcome {
             warnings: vec!["that save could not be read".to_owned()],
@@ -919,6 +1134,11 @@ fn load(
         Err(e) => return PlayOutcome::failed(e),
     };
     let running = slot.play.insert(started);
+    running.origin = Origin::Load {
+        state: state_text.to_owned(),
+        transcript: transcript.map(str::to_owned),
+        knot,
+    };
     let report = running.story.load_state(&state);
     let unbound = arm(running, &slot.wanted);
     // The story so far, re-rendered against the current compile.
@@ -1097,6 +1317,10 @@ fn start(
         story,
         history: std::collections::VecDeque::new(),
         lines: 0,
+        origin: Origin::Start(at.map(str::to_owned)),
+        chosen: Vec::new(),
+        since_choice: 0,
+        unreplayable: false,
         program,
         breakpoints: BreakpointSet::new(),
     })
@@ -1515,6 +1739,102 @@ mod tests {
         );
         let again = d.go(PlayCommand::Choose(0));
         assert_eq!(text(&again), ["Three."], "and can be taken again");
+    }
+
+    /// The lines an outcome delivers, trimmed.
+    fn texts(o: &PlayOutcome) -> Vec<String> {
+        o.steps
+            .iter()
+            .filter_map(|s| match s {
+                PlayStep::Line { text, .. } => Some(text.trim_end().to_owned()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Replay on recompile (decision log 2026-12-01): an edit restarts the
+    /// story on the new text and walks it back to the same place — the same
+    /// choice, then as many lines past it — showing the edit.
+    #[test]
+    fn a_reload_replays_to_the_same_place_on_the_new_text() {
+        let src = "-> top\n=== top ===\nOne.\n* [Go]\n  Three.\n  Four.\n  Five.\n  -> END\n* [Stay]\n  Here.\n  -> END\n";
+        let mut d = Driver::new(src);
+        let _ = d.go(PlayCommand::Start { at: None });
+        let _ = d.go(PlayCommand::Next);
+        let _ = d.go(PlayCommand::Choose(0));
+        let _ = d.go(PlayCommand::Next);
+
+        d.session
+            .update_source("main.ink", src.replace("Four.", "Four, edited."));
+        let reloaded = d.go(PlayCommand::Reload);
+        let replay = reloaded.reloaded.clone().expect("replayed");
+        assert_eq!(replay.chosen, [0], "{reloaded:?}");
+        assert!(!replay.diverged);
+        assert_eq!(texts(&reloaded), ["One.", "Three.", "Four, edited."]);
+        assert!(reloaded.warnings.is_empty(), "{:?}", reloaded.warnings);
+        // On from there, on the new program.
+        assert_eq!(texts(&d.go(PlayCommand::Next)), ["Five."]);
+    }
+
+    /// Rewinding past an edit (decision log 2026-12-03): the replay records
+    /// rewind points as it goes, so `|<` reaches the choice made before the
+    /// edit — on the new program.
+    #[test]
+    fn rewind_reaches_back_across_a_reload() {
+        let src = "-> top\n=== top ===\nOne.\n* [Go]\n  Three.\n  Four.\n  -> END\n";
+        let mut d = Driver::new(src);
+        let _ = d.go(PlayCommand::Start { at: None });
+        let _ = d.go(PlayCommand::Next);
+        let _ = d.go(PlayCommand::Choose(0));
+        d.session
+            .update_source("main.ink", src.replace("Three.", "Three, edited."));
+        let reloaded = d.go(PlayCommand::Reload);
+        assert!(reloaded.history >= 2, "{reloaded:?}");
+        let back = d.go(PlayCommand::BackToChoice);
+        assert!(back.rewound.is_some_and(|r| r.at_choice), "{back:?}");
+        assert_eq!(texts(&d.go(PlayCommand::Choose(0))), ["Three, edited."]);
+    }
+
+    /// A choice the edit removed: the replay stops at the choice point and
+    /// says it diverged.
+    #[test]
+    fn a_reload_that_loses_a_choice_stops_there_and_says_so() {
+        let src = "-> top\n=== top ===\nOne.\n* [A]\n  Aa.\n  -> END\n* [B]\n  Bb.\n  -> END\n";
+        let mut d = Driver::new(src);
+        let _ = d.go(PlayCommand::Start { at: None });
+        let _ = d.go(PlayCommand::Next);
+        let _ = d.go(PlayCommand::Choose(1));
+        d.session.update_source(
+            "main.ink",
+            "-> top\n=== top ===\nOne.\n* [A]\n  Aa.\n  -> END\n".to_owned(),
+        );
+        let reloaded = d.go(PlayCommand::Reload);
+        let replay = reloaded.reloaded.clone().expect("replayed");
+        assert!(replay.diverged, "{reloaded:?}");
+        assert!(replay.chosen.is_empty());
+        assert!(
+            matches!(reloaded.steps.last(), Some(PlayStep::Choices(c)) if c.len() == 1),
+            "waiting at the choice point: {reloaded:?}"
+        );
+        assert_eq!(reloaded.warnings, [REPLAY_DIVERGED]);
+    }
+
+    /// An edit that does not compile leaves the running story alone.
+    #[test]
+    fn a_reload_that_does_not_compile_keeps_the_story_running() {
+        let src = "-> top\n=== top ===\nOne.\nTwo.\n-> END\n";
+        let mut d = Driver::new(src);
+        let _ = d.go(PlayCommand::Start { at: None });
+        d.session
+            .update_source("main.ink", "-> nowhere\n=== top ===\nOne.\n".to_owned());
+        let reloaded = d.go(PlayCommand::Reload);
+        assert!(reloaded.reloaded.is_none(), "{reloaded:?}");
+        assert!(reloaded.error.is_none(), "{reloaded:?}");
+        assert_eq!(
+            texts(&d.go(PlayCommand::Next)),
+            ["Two."],
+            "the old program runs on"
+        );
     }
 
     #[test]

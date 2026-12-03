@@ -6249,3 +6249,19 @@
 - **SCOPE:** minor/local
 - **WHAT:** The native studio's Step Instruction is bound to F7 on macOS (Xcode's step-into key) and stays F11 on Windows and Linux (VS Code's). The other debug keys are unchanged on every platform: F5 Continue, F9 Toggle Breakpoint, F10 Step, F12 Go to Definition, shift-F12 Find References. All remain rebindable in Settings ▸ Keymap.
 - **WHY:** Tried on the maintainer's Mac with standard function keys on (#3594): F5, F9, F10 and shift-F12 work; F11 never reaches the app, because macOS uses it for Show Desktop. Asking Mac users to turn off a system shortcut so a default works was declined in favour of a free key with precedent on the platform. Maintainer: "F7 is fine". The issue's other suspicion, the F-row sending media keys, applies only to Macs without standard function keys, where every F-key needs fn; that was not ruled on.
+
+## Rewind reaches back across an edit: the replay re-records the history
+- **WHEN:** 2026-12-03
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (Player / rewind)
+- **SCOPE:** minor/local
+- **WHAT:** Settles #3665's last open question, "rewinding past an edit". When an edit recompiles a running story, the replay on the new program (2026-12-01, "replays the choice log on recompile") records a rewind point at every line and choice it passes, exactly as live play does, under the same 500-step cap. `<<` and `|<` then go back across the edit with no seam, and every point they land on belongs to the program now running. A snapshot is never carried from the old program to the new one. Where the replay diverges, the history ends where the replay stopped, as the transcript does.
+- **WHY:** Replay-on-recompile already rebuilds the story on the new program, line by line. Recording as it goes costs nothing extra and keeps rewind behaving the same whether or not the author has edited. Weighed and declined: clearing the history at each edit, so rewind stops at the edit. That would make rewind stop working in exactly the edit-and-retry loop it exists for. Maintainer agreed with the recommendation.
+
+## Closing the Player leaves the manuscript where the story was, with a pill back to the author's place
+- **WHEN:** 2026-12-03
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (Write mode / manuscript)
+- **SCOPE:** minor/local
+- **WHAT:** Settles #3689's case 5. When following stops because the Player is put away, the manuscript stays where it is: on the story's line. It does not jump back. The manuscript remembers where the author was when following first took the view. While the Player is away and the view is somewhere else, a "back to where you were" pill, styled like the NOW pill, returns there. Pressing it, or editing, clears it.
+- **WHY:** Write mode's scroll position is sacred: nothing moves the text unless the author asks (2026-10-09, #3689). Jumping back on close would be exactly that kind of move. The pill keeps the author's own place one click away without taking the choice from them. Maintainer agreed with the recommendation.
