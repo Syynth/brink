@@ -2782,7 +2782,6 @@ impl Render for ContinuousView {
             .children(chosen)
             .children(now_pill)
             .children(back_pill)
-            .children(scrollbar)
             // After layout: where the text starts, for the title bar's
             // crumb, and whether the caret is still on screen.
             .child({
@@ -2866,6 +2865,9 @@ impl Render for ContinuousView {
                 .size_full()
             })
             .children(pinned.filter(|_| !opening))
+            // Over the pinned rows: the bar and its marks run the full
+            // height of the view, the strip included.
+            .children(scrollbar)
             .children(self.signature.render(cx))
             // Escape puts the parameter hint away, as the web's does.
             // The arrow keys at a file's edge carry on into the next file.
