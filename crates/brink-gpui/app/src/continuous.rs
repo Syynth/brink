@@ -268,6 +268,11 @@ pub struct ContinuousView {
     /// list and its section has laid out — `apply_pending_anchor`.
     pending_anchor: Option<brink_gpui_shell::settings::ManuscriptAnchor>,
     anchor_retries: u8,
+    /// A project is opening onto a remembered place: the manuscript is not
+    /// shown until it is there. Anything painted before is somewhere else —
+    /// the top, or a place estimated before the lines above have wrapped —
+    /// and the author sees it jump.
+    opening: bool,
     /// Where the author was when the Player's following first took the
     /// view (#3689 case 5, decision log 2026-12-03): what the "back to
     /// where you were" pill returns to once the Player is away.
@@ -407,6 +412,7 @@ impl ContinuousView {
             reveal_retries: 0,
             pending_anchor: None,
             anchor_retries: 0,
+            opening: false,
             before_follow: None,
             player_away: true,
             _subscriptions: vec![watch],
@@ -417,6 +423,16 @@ impl ContinuousView {
     /// text, different count.
     fn reload(&mut self, cx: &mut Context<Self>) {
         self.files = self.project.read(cx).files().to_vec();
+        // Each file's outline came with the files: the pins are there from
+        // the first frame, not faded in once a query has waited out the
+        // first analysis.
+        let project = self.project.read(cx);
+        self.outlines = self
+            .files
+            .iter()
+            .filter_map(|path| Some((path.clone(), project.opened_outline(path)?.to_vec())))
+            .collect();
+        self.stale_outlines.clear();
         self.editors.borrow_mut().clear();
         self.section_subs.borrow_mut().clear();
         self.measured_line_height = None;
@@ -788,6 +804,32 @@ impl ContinuousView {
             into: (into_text - f32::from(line_top)).max(0.),
             on_break: false,
         })
+    }
+
+    /// [`Self::restore_anchor`] as a project opens: nothing of the
+    /// manuscript is shown until the place is reached, so it appears there
+    /// rather than at the top and then jumping.
+    pub fn restore_anchor_at_open(
+        &mut self,
+        anchor: brink_gpui_shell::settings::ManuscriptAnchor,
+        cx: &mut Context<Self>,
+    ) {
+        self.opening = true;
+        self.restore_anchor(anchor, cx);
+    }
+
+    /// Whether the pins showing appeared with the view, unfaded, for the
+    /// tests.
+    #[cfg(test)]
+    pub(crate) fn pins_appeared_with_the_view(&self) -> bool {
+        self.pins.all_instant()
+    }
+
+    /// Whether the manuscript is held back while a project opens onto its
+    /// remembered place, for the tests.
+    #[cfg(test)]
+    pub(crate) fn is_opening(&self) -> bool {
+        self.opening
     }
 
     /// Put the view back on a remembered place (#3689) — on the next frames,
@@ -2215,6 +2257,13 @@ impl Render for ContinuousView {
         self.remeasure_sections(cx);
         self.apply_pending_reveal(cx);
         self.apply_pending_anchor(cx);
+        // The place is reached (or given up on): the manuscript shows, this
+        // frame, already there.
+        let shown_now = self.opening && self.pending_anchor.is_none();
+        if shown_now {
+            self.opening = false;
+        }
+        let opening = self.opening;
         if let Some(path) = self.pending_focus.clone()
             && let Some((editor, _)) = self.editors.borrow().get(&path).cloned()
         {
@@ -2266,7 +2315,13 @@ impl Render for ContinuousView {
             let row = px(self
                 .measured_line_height
                 .unwrap_or_else(|| f32::from(cx.theme().mono_font_size) * LINE_HEIGHT_FACTOR));
-            if self.pins.update(path.as_deref(), lines, pushes, row) {
+            let released = self.pins.update(path.as_deref(), lines, pushes, row);
+            // The pins computed under the opening cover are part of the view
+            // that appears: they show with it rather than fading in after.
+            if shown_now {
+                self.pins.appear_now();
+            }
+            if released {
                 // Lines let go are drawn while they fade; a frame after
                 // that stops drawing them.
                 cx.spawn(async move |this, cx| {
@@ -2408,6 +2463,9 @@ impl Render for ContinuousView {
                 })
                 .flex_1(),
             )
+            // Laid out and painted under it, so the sections measure as
+            // they would shown; only the author does not see them yet.
+            .children(opening.then(|| div().absolute().inset_0().bg(surface)))
             .children(next_outline)
             .children(bracket)
             .children(chosen)
@@ -2495,7 +2553,7 @@ impl Render for ContinuousView {
                 .left_0()
                 .size_full()
             })
-            .children(pinned)
+            .children(pinned.filter(|_| !opening))
             .children(self.signature.render(cx))
             // Escape puts the parameter hint away, as the web's does.
             // The arrow keys at a file's edge carry on into the next file.

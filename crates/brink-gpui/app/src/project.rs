@@ -158,6 +158,11 @@ pub struct Project {
     /// mirrors, and what is analysed, searched and saved. An editor pushes
     /// its text through [`Project::edit`]; the others hear the delta.
     sources: BTreeMap<String, String>,
+    /// Each file's outline as the project opened, with the text it was
+    /// read from: what the views start their pinned lines from before any
+    /// query could answer. Until the first analysis only, and only while
+    /// the file still holds that text.
+    opened_outlines: BTreeMap<String, (String, Vec<brink_gpui_model::query::Scope>)>,
     /// The text on disk, as of load or the last save. Dirty is the
     /// difference — a per-file fact, not a per-editor one, so an edit made
     /// in the manuscript is as unsaved as one made in a Code view tab.
@@ -372,6 +377,7 @@ impl Project {
             artifacts: Vec::new(),
             config: None,
             sources: BTreeMap::new(),
+            opened_outlines: BTreeMap::new(),
             saved: BTreeMap::new(),
             entry: None,
             name: None,
@@ -432,6 +438,16 @@ impl Project {
                 Ok(opened) => {
                     self.root = opened.root;
                     self.sources = opened.files.iter().cloned().zip(opened.sources).collect();
+                    self.opened_outlines = opened
+                        .files
+                        .iter()
+                        .cloned()
+                        .zip(opened.outlines)
+                        .filter_map(|(path, outline)| {
+                            let text = self.sources.get(&path)?.clone();
+                            Some((path, (text, outline)))
+                        })
+                        .collect();
                     self.config = opened.config.as_ref().map(|c| c.path.clone());
                     if let Some(config) = opened.config {
                         self.sources.insert(config.path, config.text);
@@ -492,6 +508,9 @@ impl Project {
                 self.cast = analyzed.cast;
                 self.warnings = analyzed.config_warnings;
                 self.analyzed = true;
+                // The views ask for outlines from here on, and are answered
+                // at once.
+                self.opened_outlines.clear();
                 self.last_analyze_ms = analyzed.elapsed_ms;
                 self.worst_analyze_ms = self.worst_analyze_ms.max(analyzed.elapsed_ms);
                 cx.emit(ProjectEvent::Analyzed);
@@ -1167,6 +1186,14 @@ impl Project {
     #[must_use]
     pub fn files(&self) -> &[String] {
         &self.files
+    }
+
+    /// `path`'s outline as the project opened, while it still holds the
+    /// text that outline was read from and no analysis has landed yet.
+    #[must_use]
+    pub fn opened_outline(&self, path: &str) -> Option<&[brink_gpui_model::query::Scope]> {
+        let (text, outline) = self.opened_outlines.get(path)?;
+        (self.sources.get(path) == Some(text)).then_some(outline.as_slice())
     }
 
     /// A file's canonical text, as the editors currently hold it. `None`

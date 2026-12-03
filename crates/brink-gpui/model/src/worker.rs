@@ -150,6 +150,12 @@ pub struct Opened {
     pub files: Vec<String>,
     /// Initial text for each entry in `files`, same order.
     pub sources: Vec<String>,
+    /// Each file's outline (its scopes), same order — what the pinned
+    /// structure lines are drawn from. Per-file syntax, no analysis, so it
+    /// comes with the files: the manuscript shows its pins from its first
+    /// frame rather than fading them in once a query has waited out the
+    /// first analysis.
+    pub outlines: Vec<Vec<crate::query::Scope>>,
     /// `[project] entry` from `brink.toml`, if one was found.
     pub entry: Option<String>,
     /// `[project] name` from `brink.toml`, if one was found and sets it.
@@ -782,11 +788,16 @@ fn open(
         .chain(state.warnings.iter().cloned())
         .map(|w| format!("{}: {w}", state.path.as_deref().unwrap_or("brink.toml")))
         .collect();
+    let outlines = files
+        .iter()
+        .map(|key| crate::query::scopes(session, key).unwrap_or_default())
+        .collect();
     Ok((
         Opened {
             root,
             files,
             sources,
+            outlines,
             entry: state.entry.clone(),
             name: state.name.clone(),
             cast: state.cast.clone(),
@@ -1200,12 +1211,21 @@ mod tests {
             "prompt-open",
             &[
                 ("brink.toml", "[project]\nentry = \"main.ink\"\n"),
-                ("main.ink", "Hello.\n-> DONE\n"),
+                ("main.ink", "-> tale\n=== tale ===\nHello.\n-> DONE\n"),
             ],
         );
         let mut session = session_with_stdlib();
         let (opened, state) = open(&mut session, tree.0.clone(), None).expect("loads");
         assert_eq!(opened.files, ["main.ink"]);
+        // And each file's outline with it, for the pinned lines.
+        assert_eq!(opened.outlines.len(), 1);
+        assert!(
+            opened.outlines[0]
+                .iter()
+                .any(|s| s.kind == crate::query::ScopeKind::Knot),
+            "{:?}",
+            opened.outlines
+        );
         assert_eq!(state.entry(), Some("main.ink"));
         assert!(
             session.compilation_closure_paths().is_empty(),

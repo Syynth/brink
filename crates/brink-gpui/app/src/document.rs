@@ -2066,6 +2066,12 @@ impl Document {
         if language_of(&self.path) != BRINK {
             return (Vec::new(), Vec::new());
         }
+        // The outline that came with the files, until a query can answer.
+        if self.outline.is_none()
+            && let Some(seed) = self.project.read(cx).opened_outline(&self.path)
+        {
+            self.outline = Some(seed.to_vec());
+        }
         if (self.outline.is_none() || self.outline_stale) && !self.outline_pending {
             self.outline_pending = true;
             let edits = self.outline_edits;
