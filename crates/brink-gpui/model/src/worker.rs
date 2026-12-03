@@ -592,6 +592,12 @@ fn run(
             {
                 return;
             }
+            // The compile that names the entry, after the files have gone:
+            // the studio lays them out meanwhile, rather than showing
+            // nothing until a compile it has no use for yet has run.
+            if opened_ok {
+                finish_open(&mut session, &config);
+            }
         }
 
         // Only a real change produces an `Analyzed`. A drain carrying
@@ -747,8 +753,13 @@ fn open(
             root.display()
         ));
     }
+    // No analysis and no compile here: `Opened` carries only what was read,
+    // and is sent as soon as it is. A large project's first analysis takes
+    // a second or more, and the studio used to show nothing of the project
+    // — no files, no remembered place — until it had run. The run loop
+    // analyzes right after sending it, and [`finish_open`] compiles the
+    // entry first.
     let (config, state) = load_config(session, &root, &files, explicit_entry);
-    session.refresh_analysis();
 
     // What the config pointed at, so the mirror can hold it and the
     // Binder can list it. Read from disk here rather than remembered from
@@ -813,7 +824,14 @@ fn set_compile_entry(session: &mut IdeSession, entry: Option<&str>) {
     }
 }
 
-/// Discover `brink.toml`, read it, and apply it.
+/// What opening leaves to after `Opened` is sent: the compile that names
+/// the entry, so the compile closure (drafts, "not in the story") is live.
+fn finish_open(session: &mut IdeSession, state: &ConfigState) {
+    set_compile_entry(session, state.entry.as_deref());
+}
+
+/// Discover `brink.toml`, read it, and apply it — all but the entry's
+/// compile, which [`finish_open`] runs once `Opened` has gone.
 ///
 /// Discovery is the shared session-level road (decision log 2026-09-04,
 /// "Both studio consumers sit on the same layer"), not the analyzer-level
@@ -836,10 +854,10 @@ fn load_config(
     let tree = brink_driver::RealFs::new(root);
     let from = state.explicit_entry.as_deref().unwrap_or(&files[0]);
     let Ok(Some(key)) = brink_project_config::discover_from_entry_in_tree(&tree, from) else {
-        // No config: an explicit entry is still an entry. Without this a
-        // project opened by its story file would have no compile closure —
-        // the configless state #3010 diagnosed.
-        set_compile_entry(session, state.entry.as_deref());
+        // No config: an explicit entry is still an entry, which
+        // `finish_open` compiles. Without it a project opened by its story
+        // file would have no compile closure — the configless state #3010
+        // diagnosed.
         return (None, state);
     };
     let Ok(text) = std::fs::read_to_string(root.join(&key)) else {
@@ -847,7 +865,7 @@ fn load_config(
         return (None, state);
     };
     state.path = Some(key.clone());
-    apply_config_text(session, &mut state, &text);
+    apply_config_text_with(session, &mut state, &text, false);
     (Some(ConfigFile { path: key, text }), state)
 }
 
@@ -855,6 +873,17 @@ fn load_config(
 /// to it. See [`ConfigState`] for the two rules: whole-file semantics, and
 /// a malformed text keeping the last good config.
 fn apply_config_text(session: &mut IdeSession, state: &mut ConfigState, text: &str) {
+    apply_config_text_with(session, state, text, true);
+}
+
+/// [`apply_config_text`], with the entry's compile left to the caller when
+/// `compile` is false — opening, which runs it after `Opened` is sent.
+fn apply_config_text_with(
+    session: &mut IdeSession,
+    state: &mut ConfigState,
+    text: &str,
+    compile: bool,
+) {
     let Some(path) = state.path.clone() else {
         return;
     };
@@ -911,7 +940,9 @@ fn apply_config_text(session: &mut IdeSession, state: &mut ConfigState, text: &s
             state.read_artifacts = asked.into_inner();
             state.warnings = warnings;
             state.error = None;
-            set_compile_entry(session, state.entry.as_deref());
+            if compile {
+                set_compile_entry(session, state.entry.as_deref());
+            }
         }
         Err(e) => {
             // One line: `toml`'s `Display` renders a caret-annotated
@@ -1154,7 +1185,38 @@ mod tests {
         let mut session = session_with_stdlib();
         let (opened, state) =
             open(&mut session, tree.0.clone(), None).expect("the fixture project must load");
+        // As the run loop does once `Opened` is sent.
+        finish_open(&mut session, &state);
         (session, opened, state)
+    }
+
+    /// Opening hands the files back before any compile or analysis: the
+    /// studio lays the project out (and puts the author back where they
+    /// were) at once, rather than after a large project's first analysis.
+    /// The entry's compile follows in [`finish_open`].
+    #[test]
+    fn opening_hands_back_the_files_before_the_entry_is_compiled() {
+        let tree = Tree::new(
+            "prompt-open",
+            &[
+                ("brink.toml", "[project]\nentry = \"main.ink\"\n"),
+                ("main.ink", "Hello.\n-> DONE\n"),
+            ],
+        );
+        let mut session = session_with_stdlib();
+        let (opened, state) = open(&mut session, tree.0.clone(), None).expect("loads");
+        assert_eq!(opened.files, ["main.ink"]);
+        assert_eq!(state.entry(), Some("main.ink"));
+        assert!(
+            session.compilation_closure_paths().is_empty(),
+            "nothing compiled before Opened is sent"
+        );
+        finish_open(&mut session, &state);
+        assert!(
+            session
+                .compilation_closure_paths()
+                .contains(&"main.ink".to_owned())
+        );
     }
 
     #[test]

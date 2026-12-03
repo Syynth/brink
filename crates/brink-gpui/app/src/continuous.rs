@@ -806,15 +806,18 @@ impl ContinuousView {
         let Some(anchor) = self.pending_anchor.clone() else {
             return;
         };
-        // A restyle in flight: the sections still report the old row
-        // height, so a place computed now would land on the old layout.
-        if self.stale_line_height.is_some() || self.measured_line_height.is_none() {
-            cx.notify();
-            return;
-        }
         // The project's files have not arrived yet: keep waiting, without
         // spending a try — this is a restore at open.
         if self.files.is_empty() {
+            return;
+        }
+        // A restyle in flight, or nothing laid out yet to measure: the
+        // sections do not report the row height a place needs. Meanwhile
+        // the view goes to the place as estimated — never shown at the
+        // top first and then thrown to the place a moment later.
+        if self.stale_line_height.is_some() || self.measured_line_height.is_none() {
+            self.place_estimated(&anchor, cx);
+            cx.notify();
             return;
         }
         let Some(index) = self.files.iter().position(|f| *f == anchor.path) else {
@@ -849,14 +852,11 @@ impl ContinuousView {
                 Some(state.display_map().buffer_line_to_display_row(line) as f32 * line_height)
             });
         let Some(y) = y else {
-            // Not laid out yet: bring the file on screen so it mounts, and
-            // place the line once it has.
+            // Not laid out yet: bring the place on screen as estimated, so
+            // the file mounts there, and place the line exactly once it has.
             if self.anchor_retries > 0 {
                 self.anchor_retries -= 1;
-                self.list.scroll_to(gpui::ListOffset {
-                    item_ix: index,
-                    offset_in_item: px(0.),
-                });
+                self.place_estimated(&anchor, cx);
                 cx.notify();
             } else {
                 self.pending_anchor = None;
@@ -869,6 +869,38 @@ impl ContinuousView {
             offset_in_item: px(self.lead(index) + SEPARATOR_HEIGHT + y + anchor.into),
         });
         cx.notify();
+    }
+
+    /// Scroll to a remembered place as estimated from its file's text: its
+    /// line's index at the row height known so far, before the lines above
+    /// it have laid out to say how they wrap. Close, and corrected to the
+    /// exact place once the section has laid out.
+    fn place_estimated(
+        &mut self,
+        anchor: &brink_gpui_shell::settings::ManuscriptAnchor,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.files.iter().position(|f| *f == anchor.path) else {
+            return;
+        };
+        let line_height = self
+            .measured_line_height
+            .unwrap_or_else(|| f32::from(cx.theme().mono_font_size) * LINE_HEIGHT_FACTOR);
+        let into = if anchor.on_break {
+            anchor.into
+        } else {
+            let line = self
+                .project
+                .read(cx)
+                .loaded_source(&anchor.path)
+                .and_then(|text| text.get(..anchor.offset.min(text.len())))
+                .map_or(0, |before| before.matches('\n').count());
+            self.lead(index) + SEPARATOR_HEIGHT + line as f32 * line_height + anchor.into
+        };
+        self.list.scroll_to(gpui::ListOffset {
+            item_ix: index,
+            offset_in_item: px(into),
+        });
     }
 
     /// A Player hover's peek (decision log 2026-10-09): while the view is at
