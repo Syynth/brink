@@ -351,6 +351,12 @@ pub(crate) struct Pins {
     showing: u64,
     /// Bumped per line let go, for the same reason.
     released: u64,
+    /// Rows that appeared with the view itself — a project opening onto
+    /// its remembered place: shown at once, never faded in, for as long as
+    /// they stay pinned. A row that pins later fades in as ever.
+    instant: Vec<(PinKind, usize)>,
+    /// The strip appeared with the view, so it does not fade in either.
+    instant_strip: bool,
 }
 
 impl Pins {
@@ -390,10 +396,33 @@ impl Pins {
         if self.shown.is_empty() && !next.is_empty() {
             self.showing += 1;
         }
+        self.instant.retain(|(kind, offset)| {
+            same_file && next.iter().any(|n| n.kind == *kind && n.offset == *offset)
+        });
+        if next.is_empty() {
+            self.instant_strip = false;
+        }
         self.path = path.map(str::to_owned);
         self.shown = next;
         self.push = push;
         released
+    }
+
+    /// Whether every pinned row appeared with the view, for the tests.
+    #[cfg(test)]
+    pub(crate) fn all_instant(&self) -> bool {
+        !self.shown.is_empty()
+            && self
+                .shown
+                .iter()
+                .all(|p| self.instant.contains(&(p.kind, p.offset)))
+    }
+
+    /// The view has just appeared with these lines pinned: they are part of
+    /// what it shows, not lines arriving, so they draw without fading in.
+    pub(crate) fn appear_now(&mut self) {
+        self.instant = self.shown.iter().map(|p| (p.kind, p.offset)).collect();
+        self.instant_strip = !self.shown.is_empty();
     }
 
     /// How many rows are pinned now.
@@ -494,18 +523,23 @@ pub(crate) fn render(
         let target = pin.clone();
         let at = line_height * index as f32 + pins.push.get(index).copied().unwrap_or(px(0.))
             - strip_push;
-        row(pin)
+        let instant = pins.instant.contains(&(pin.kind, pin.offset));
+        let row = row(pin)
             .absolute()
             .id(SharedString::from(format!("pinned-{}", key(pin))))
             .cursor_pointer()
             .hover(|s| s.bg(hover))
-            .on_click(move |_, window, cx| on_click(&target, window, cx))
-            .with_animation(
+            .on_click(move |_, window, cx| on_click(&target, window, cx));
+        if instant {
+            row.top(at).into_any_element()
+        } else {
+            row.with_animation(
                 SharedString::from(format!("pin-in-{}", key(pin))),
                 Animation::new(PIN_IN).with_easing(gpui::ease_out_quint()),
                 move |el, delta| el.opacity(delta).top(at - px(4. * (1. - delta))),
             )
             .into_any_element()
+        }
     });
     // Where the strip ends: its lowest row's bottom, pushes counted, so
     // its shadow follows a row pushed up behind its parent rather than
@@ -565,6 +599,8 @@ pub(crate) fn render(
                 |el, delta| el.opacity(1. - delta),
             )
             .into_any_element()
+    } else if pins.instant_strip {
+        strip.into_any_element()
     } else {
         strip
             .with_animation(

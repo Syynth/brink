@@ -785,7 +785,7 @@ impl Studio {
                 // And Write mode's place (#3689), put back once the files
                 // have arrived and the section there has laid out.
                 if let Some(anchor) = saved.manuscript {
-                    manuscript.update(cx, |m, cx| m.restore_anchor(anchor, cx));
+                    manuscript.update(cx, |m, cx| m.restore_anchor_at_open(anchor, cx));
                 }
             }
         }
@@ -6076,6 +6076,15 @@ mod modes_driven {
         });
         let now = h.read(|cx| manuscript.read(cx).anchor(cx));
         assert!(back, "reopened at {now:?}, not {before:?}");
+        // Held back until it got there, and shown once it did — its pinned
+        // lines with it, not fading in after.
+        h.redraw(window);
+        assert!(!h.read(|cx| manuscript.read(cx).is_opening()));
+        assert_eq!(
+            h.update(|cx| manuscript.update(cx, |m, cx| m.pinned_texts(cx))),
+            ["story.ink", "=== start ===", "= second"]
+        );
+        assert!(h.read(|cx| manuscript.read(cx).pins_appeared_with_the_view()));
     }
 
     /// The text of the line a manuscript anchor names, for the #3689 tests.

@@ -986,7 +986,7 @@ fn folding_ranges(session: &brink_ide::session::IdeSession, path: &str) -> Optio
 /// content that opens with `-`, inside its construct — or from the
 /// construct's own first line, for a first branch written on the brace
 /// line (`{ x > 0:`).
-fn scopes(session: &brink_ide::session::IdeSession, path: &str) -> Option<Vec<Scope>> {
+pub(crate) fn scopes(session: &brink_ide::session::IdeSession, path: &str) -> Option<Vec<Scope>> {
     use brink_ide::hir_projection::SpanKind;
     let id = session.file_id(path)?;
     let projection = session.projection(id)?;
