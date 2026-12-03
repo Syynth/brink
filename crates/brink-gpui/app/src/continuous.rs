@@ -368,6 +368,10 @@ pub struct ContinuousView {
     /// a moment after.
     last_scrolled: Option<Instant>,
     last_scroll_y: f32,
+    /// The view's size as of the last frame: a resize counts as moving it,
+    /// as it does for the kit's bar (decision log 2026-12-03, "Resizing
+    /// the window shows the scrollbar").
+    last_view_size: Option<gpui::Size<gpui::Pixels>>,
     /// Whether the marks showed last frame, and how many times they have
     /// come or gone — a fresh fade each time.
     marks_shown: bool,
@@ -538,6 +542,7 @@ impl ContinuousView {
             edge_hovered: false,
             last_scrolled: None,
             last_scroll_y: 0.,
+            last_view_size: None,
             marks_shown: false,
             marks_flips: 0,
             marks_timer: None,
@@ -1715,6 +1720,12 @@ impl ContinuousView {
         }
     }
 
+    /// When the marks last counted the view as moving, for the tests.
+    #[cfg(test)]
+    pub(crate) fn last_scrolled_for_test(&self) -> Option<Instant> {
+        self.last_scrolled
+    }
+
     /// The layout cache, for the tests: whether it is complete, and each
     /// file's rows.
     #[cfg(test)]
@@ -1833,7 +1844,12 @@ impl ContinuousView {
         // The view moved: the marks show, and a frame after the idle hold
         // puts them away again.
         let y = scroll.scrolled();
-        if (y - self.last_scroll_y).abs() > 0.5 {
+        let view_size = self.list.viewport_bounds().size;
+        let resized = self
+            .last_view_size
+            .replace(view_size)
+            .is_some_and(|last| last != view_size);
+        if resized || (y - self.last_scroll_y).abs() > 0.5 {
             self.last_scroll_y = y;
             self.last_scrolled = Some(Instant::now());
             self.marks_timer = Some(cx.spawn(async move |this, cx| {
