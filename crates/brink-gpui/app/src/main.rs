@@ -3876,6 +3876,62 @@ mod modes_driven {
         assert!(trail.not_taken.is_empty(), "and nothing is dimmed");
     }
 
+    /// Replay on recompile (decision log 2026-12-01): an edit to a line
+    /// already played shows up in the running story, which is back where
+    /// it was — the same choice taken, as many lines past it — and rewind
+    /// reaches back across the edit (2026-12-03).
+    #[test]
+    fn an_edit_replays_the_running_story_and_rewind_crosses_it() {
+        let mut h = Harness::new();
+        let (window, player) = stage_started(&mut h);
+        let studio = h.studio(window).expect("open");
+        h.update(|cx| player.update(cx, |p, cx| p.skip(cx)));
+        assert!(player_until(&mut h, &player, |p| p.state()
+            == crate::player::SessionState::AwaitingChoice));
+        h.update(|cx| player.update(cx, |p, cx| p.choose(0, cx)));
+        assert!(player_until(&mut h, &player, |p| !p.is_busy()));
+        h.update(|cx| player.update(cx, |p, cx| p.primary(cx)));
+        assert!(player_until(&mut h, &player, |p| !p.is_busy()));
+        let lines = h.read(|cx| player.read(cx).line_count());
+        let chosen = h.read(|cx| player.read(cx).trail().chosen.len());
+        assert_eq!(chosen, 1);
+
+        h.update(|cx| {
+            let project = studio.read(cx).project.clone();
+            project.update(cx, |p, cx| {
+                p.edit(
+                    "tower.ink",
+                    STAGE_STORY.replace("knock against the pier", "knock, edited"),
+                    None,
+                    cx,
+                );
+            });
+        });
+        assert!(
+            player_until(&mut h, &player, |p| !p.is_busy()
+                && !p.is_stale()
+                && p.has_line("knock, edited")),
+            "the edit reached the running story"
+        );
+        assert!(!h.read(|cx| player.read(cx).has_line("against the pier")));
+        assert_eq!(
+            h.read(|cx| player.read(cx).line_count()),
+            lines,
+            "same place"
+        );
+        assert_eq!(
+            h.read(|cx| player.read(cx).trail().chosen.len()),
+            1,
+            "the choice echoed again"
+        );
+
+        // |< reaches the choice taken before the edit.
+        h.update(|cx| player.update(cx, |p, cx| p.back_to_choice(cx)));
+        assert!(player_until(&mut h, &player, |p| p.state()
+            == crate::player::SessionState::AwaitingChoice));
+        assert!(h.read(|cx| player.read(cx).has_line("knock, edited")));
+    }
+
     /// A new line arrives without a jump: it lays out under the one
     /// before and the transcript slides up until it meets NOW — never
     /// snapped to the top and back, never past NOW, settling on it. Sampled
