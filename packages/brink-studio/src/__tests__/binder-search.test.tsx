@@ -26,7 +26,7 @@ const sym = (name: string, kind: string, children: unknown[] = []) => ({
 
 const OUTLINE: FileOutline[] = [
   {
-    path: "codetta.ink",
+    path: "story.ink",
     symbols: [sym("interrogation", "knot"), sym("harbour", "knot")] as never,
     mounted: false,
   },
@@ -46,7 +46,7 @@ describe("filterOutline (#3040)", () => {
   });
   it("matches symbol names, narrowing the file to the matching subtree", () => {
     const out = filterOutline(OUTLINE, "interrog");
-    expect(out.map((f) => f.path)).toEqual(["codetta.ink"]);
+    expect(out.map((f) => f.path)).toEqual(["story.ink"]);
     expect(out[0]?.symbols.map((s) => s.name)).toEqual(["interrogation"]);
   });
   it("a stitch match survives as its knot's context", () => {
@@ -114,9 +114,9 @@ describe("Binder search UI (#3040)", () => {
     });
     type("interrog");
     const k = keys();
-    expect(k).toContain("codetta.ink");
-    expect(k).toContain("codetta.ink::interrogation");
-    expect(k).not.toContain("codetta.ink::harbour");
+    expect(k).toContain("story.ink");
+    expect(k).toContain("story.ink::interrogation");
+    expect(k).not.toContain("story.ink::harbour");
     expect(k).not.toContain("menus/options.ink");
   });
 
@@ -135,7 +135,7 @@ describe("Binder search UI (#3040)", () => {
     });
     const k = keys();
     expect(k).toContain("menus/options.ink");
-    expect(k).not.toContain("codetta.ink::interrogation");
+    expect(k).not.toContain("story.ink::interrogation");
     expect(container!.querySelector(".brink-binder-search")).toBeNull();
   });
 });

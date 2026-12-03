@@ -37,23 +37,23 @@ describe("parseBinderOrder", () => {
 });
 
 describe("orderChildIds", () => {
-  const children = ["b.ink", "a.ink", "menus/", "codetta.ink", "clues/"];
+  const children = ["b.ink", "a.ink", "places/", "story.ink", "cast/"];
   it("falls back to entry-first, folders-before-files, alphabetical", () => {
-    expect(orderChildIds("", children, EMPTY_BINDER_ORDER, "codetta.ink")).toEqual([
-      "codetta.ink",
-      "clues/",
-      "menus/",
+    expect(orderChildIds("", children, EMPTY_BINDER_ORDER, "story.ink")).toEqual([
+      "story.ink",
+      "cast/",
+      "places/",
       "a.ink",
       "b.ink",
     ]);
   });
   it("listed ids come first in saved order; unlisted follow by the fallback", () => {
-    const order: BinderOrder = { order: { "": ["menus/", "b.ink"] }, folders: [] };
-    expect(orderChildIds("", children, order, "codetta.ink")).toEqual([
-      "menus/",
+    const order: BinderOrder = { order: { "": ["places/", "b.ink"] }, folders: [] };
+    expect(orderChildIds("", children, order, "story.ink")).toEqual([
+      "places/",
       "b.ink",
-      "codetta.ink",
-      "clues/",
+      "story.ink",
+      "cast/",
       "a.ink",
     ]);
   });

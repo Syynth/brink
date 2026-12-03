@@ -1299,7 +1299,7 @@ mod fold_kind_tests {
 
     #[test]
     fn narrative_bearing_conditional_does_not_fold_as_machinery() {
-        // The solstice_busy key case (issue #365): a mostly-narrative
+        // The busy-key case (issue #365): a mostly-narrative
         // multi-line conditional must NOT be treated as machinery, even
         // though its scaffold lines (`{ cond:`, `}`) are machinery-natured.
         // The narrative branch bodies break the run.
@@ -1479,8 +1479,8 @@ Come on in, take a seat.
         // Point 1: when a narrative run IS a choice's body (run start ==
         // body start), the fold anchors on the CHOICE line, hiding the
         // whole body beneath it — not starting inside the body on the cue
-        // line (the jackie_call fixture from #413/#417).
-        let src = "=== start ===\n* [Talk]\n  @Jackie:<>\n  Hello there.\n- (g)\n-> END\n";
+        // line (the call fixture from #413/#417).
+        let src = "=== start ===\n* [Talk]\n  @Pell:<>\n  Hello there.\n- (g)\n-> END\n";
         let ranges = dialect_ranges_for(src);
         let narrative = ranges
             .iter()
@@ -1501,7 +1501,8 @@ Come on in, take a seat.
         // choice line — only an exact run-start == body-start match
         // extends per point 1. It still folds from its own line's start
         // per point 3.
-        let src = "=== start ===\n* [Talk]\n  ~ temp a = 1\n  @Jackie:<>\n  Hello there.\n- (g)\n-> END\n";
+        let src =
+            "=== start ===\n* [Talk]\n  ~ temp a = 1\n  @Pell:<>\n  Hello there.\n- (g)\n-> END\n";
         let ranges = dialect_ranges_for(src);
         let narrative = ranges
             .iter()

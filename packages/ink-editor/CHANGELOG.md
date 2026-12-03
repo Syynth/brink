@@ -1237,7 +1237,7 @@ b)).length` or iterating the resolved value directly will break at runtime.
   the existing decl-fold placeholder shape. The pill's snippet also strips the
   dialect's cue sigils and shows the first CONTENT line (or the cue's bare
   name when the run has no content line), rather than raw text like
-  `@Jackie:<>`.
+  `@Pell:<>`.
 - Updated dependencies [e2acdbb]
 - Updated dependencies [6ed8a8d]
 - Updated dependencies [eb06ccc]

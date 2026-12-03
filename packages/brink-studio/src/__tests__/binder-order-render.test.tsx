@@ -15,8 +15,8 @@ import type { FileOutline } from "@brink/wasm-types";
 
 const OUTLINE: FileOutline[] = [
   { path: "a.ink", symbols: [], mounted: false },
-  { path: "codetta.ink", symbols: [], mounted: false },
-  { path: "menus/title.ink", symbols: [], mounted: false },
+  { path: "story.ink", symbols: [], mounted: false },
+  { path: "places/title.ink", symbols: [], mounted: false },
 ];
 
 let root: Root | null = null;
@@ -48,16 +48,16 @@ describe("Binder order sidecar rendering (#3038)", () => {
   it("interleaves files and folders per the sidecar; unlisted follow the fallback", () => {
     const store = createStudioStore();
     store.getState().setCompileResult(OUTLINE, { errors: 0, warnings: 0 }, [], null);
-    store.getState().setEntryFile("codetta.ink");
+    store.getState().setEntryFile("story.ink");
     store
       .getState()
-      .setBinderOrder(parseBinderOrder('{"order": {"": ["a.ink", "menus/"]}, "folders": []}'));
+      .setBinderOrder(parseBinderOrder('{"order": {"": ["a.ink", "places/"]}, "folders": []}'));
     mountBinder(store);
     const keys = topLevelKeys();
     // Listed order first (a file BEFORE a folder — authored placement),
-    // then the fallback (entry codetta.ink).
-    expect(keys.indexOf("a.ink")).toBeLessThan(keys.indexOf("menus/"));
-    expect(keys.indexOf("menus/")).toBeLessThan(keys.indexOf("codetta.ink"));
+    // then the fallback (entry story.ink).
+    expect(keys.indexOf("a.ink")).toBeLessThan(keys.indexOf("places/"));
+    expect(keys.indexOf("places/")).toBeLessThan(keys.indexOf("story.ink"));
   });
 
   it("renders a registered empty folder", () => {

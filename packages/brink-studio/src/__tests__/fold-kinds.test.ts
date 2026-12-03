@@ -290,11 +290,11 @@ describe("narrative pill — choice-body anchor + sigil-stripped snippet (#417)"
     getTokenTypeNames: () => [],
   };
 
-  // The jackie_call fixture from #413/#417: a choice whose body IS a
+  // The call fixture from #413/#417: a choice whose body IS a
   // narrative run (a character cue + chained dialogue).
-  const doc = "* [Talk]\n  @Jackie:<>\n  I'm doing okay here at home.\n- (g)\n-> END\n";
+  const doc = "* [Talk]\n  @Pell:<>\n  I'm fine, just tired.\n- (g)\n-> END\n";
 
-  function mountJackieCall(): EditorView {
+  function mountCall(): EditorView {
     // start_line 1 == the cue line (run start == body start); the Rust
     // fold computation would re-anchor this on the choice line (0) and
     // fold from its start — this test fixes the FoldRange the extension
@@ -317,16 +317,16 @@ describe("narrative pill — choice-body anchor + sigil-stripped snippet (#417)"
   }
 
   it("point 1/3: a whole-line fold anchored on the choice line hides the choice line itself", () => {
-    const v = mountJackieCall();
+    const v = mountCall();
     foldLine(v, 0);
     // The choice line (`* [Talk]`) is inside the folded range now — its
     // text must not remain visible ahead of the pill.
     expect(v.dom.textContent).not.toContain("[Talk]");
-    expect(v.dom.textContent).not.toContain("@Jackie:<>");
+    expect(v.dom.textContent).not.toContain("@Pell:<>");
   });
 
   it("point 3: the pill IS the line — no duplicated cue text before the chip", () => {
-    const v = mountJackieCall();
+    const v = mountCall();
     foldLine(v, 0);
     const pill = v.dom.querySelector<HTMLElement>(".brink-fold-pill-narrative");
     expect(pill).not.toBeNull();
@@ -337,17 +337,17 @@ describe("narrative pill — choice-body anchor + sigil-stripped snippet (#417)"
   });
 
   it("point 2: the snippet strips the cue's raw sigils and shows the first content line", () => {
-    const v = mountJackieCall();
+    const v = mountCall();
     foldLine(v, 0);
     const summary = v.dom.querySelector(".brink-fold-pill-summary")?.textContent ?? "";
-    expect(summary).not.toContain("@Jackie:<>");
+    expect(summary).not.toContain("@Pell:<>");
     expect(summary).not.toContain("@");
-    expect(summary).toContain("I'm doing okay here at home.");
-    expect(summary).toContain("Jackie");
+    expect(summary).toContain("I'm fine, just tired.");
+    expect(summary).toContain("Pell");
   });
 
   it("point 2: falls back to the stripped cue NAME when the run has no content line", () => {
-    const cueOnlyDoc = "@Jackie:<>\n@Minnie:<>\n";
+    const cueOnlyDoc = "@Pell:<>\n@Wren:<>\n";
     const ranges: FoldRange[] = [
       { start_line: 0, end_line: 1, from_line_start: true, kind: "narrative" },
     ];
@@ -361,8 +361,8 @@ describe("narrative pill — choice-body anchor + sigil-stripped snippet (#417)"
     setActiveFoldKinds(view, ALL_KINDS);
     foldLine(view, 0);
     const summary = view.dom.querySelector(".brink-fold-pill-summary")?.textContent ?? "";
-    expect(summary).not.toContain("@Jackie:<>");
-    expect(summary).toContain("Jackie");
+    expect(summary).not.toContain("@Pell:<>");
+    expect(summary).toContain("Pell");
   });
 });
 

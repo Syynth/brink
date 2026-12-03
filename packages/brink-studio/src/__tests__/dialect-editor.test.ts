@@ -342,7 +342,7 @@ describe("per-view dialect isolation (regression: no shared module-global state)
 describe("dialect option — #413 conditional scaffold + sigil-wins-chain (fallback)", () => {
   it("a '~' sigil line after chained dialogue classifies as logic, not dialogue", () => {
     const view = mount(
-      "@Solstice:<>\nAwwww... I have to get going now, Minnie. Sorry!\n~ change_party_member(2, false)\n-> END\n",
+      "@Corin:<>\nI have to get going now, Wren. Sorry!\n~ part_ways(2, false)\n-> END\n",
     );
     const infos = view.state.field(elementTypeField);
     expect(infos[0].type).toBe(ElementType.Character);
@@ -354,10 +354,10 @@ describe("dialect option — #413 conditional scaffold + sigil-wins-chain (fallb
 
   it("renders brink-logic (not brink-dialogue) on the sigil line's .cm-line", () => {
     const view = mount(
-      "@Solstice:<>\nAwwww... I have to get going now, Minnie. Sorry!\n~ change_party_member(2, false)\n-> END\n",
+      "@Corin:<>\nI have to get going now, Wren. Sorry!\n~ part_ways(2, false)\n-> END\n",
     );
     const lines = [...view.dom.querySelectorAll(".cm-line")];
-    const sigilLine = lines.find((l) => (l.textContent ?? "").includes("change_party_member"));
+    const sigilLine = lines.find((l) => (l.textContent ?? "").includes("part_ways"));
     expect(sigilLine?.className).toContain("brink-logic");
     expect(sigilLine?.className).not.toContain("brink-dialogue");
     view.destroy();
@@ -373,23 +373,23 @@ describe("dialect option — #413 conditional scaffold + sigil-wins-chain (fallb
 
   it("cue/dialogue lines inside a conditional arm classify and chain", () => {
     const view = mount(
-      "{ get_variable(17) >= 1:\n    @Solstice:<>\n    Hello, this is Sols.\n- else:\n    @Solstice:<>\n    Hello?\n}\n-> END\n",
+      "{ get_variable(17) >= 1:\n    @Corin:<>\n    Hello, this is Corin.\n- else:\n    @Corin:<>\n    Hello?\n}\n-> END\n",
     );
     const infos = view.state.field(elementTypeField);
     expect(infos[0].type).toBe(ElementType.Logic); // { get_variable(17) >= 1:
-    expect(infos[1].type).toBe(ElementType.Character); //     @Solstice:<>
-    expect(infos[2].type).toBe(ElementType.Dialogue); //     Hello, this is Sols.
+    expect(infos[1].type).toBe(ElementType.Character); //     @Corin:<>
+    expect(infos[2].type).toBe(ElementType.Dialogue); //     Hello, this is Corin.
     expect(infos[3].type).toBe(ElementType.Logic); // - else:
-    expect(infos[4].type).toBe(ElementType.Character); //     @Solstice:<>
+    expect(infos[4].type).toBe(ElementType.Character); //     @Corin:<>
     expect(infos[5].type).toBe(ElementType.Dialogue); //     Hello?
     expect(infos[6].type).toBe(ElementType.Logic); // }
     view.destroy();
   });
 
   it("renders brink-character/brink-dialogue classes for cues inside a conditional arm", () => {
-    const view = mount("{ get_variable(17) >= 1:\n    @Solstice:<>\n    Hello there.\n}\n");
+    const view = mount("{ get_variable(17) >= 1:\n    @Corin:<>\n    Hello there.\n}\n");
     const lines = [...view.dom.querySelectorAll(".cm-line")];
-    const cue = lines.find((l) => (l.textContent ?? "").includes("Solstice"));
+    const cue = lines.find((l) => (l.textContent ?? "").includes("Corin"));
     const dialogue = lines.find((l) => (l.textContent ?? "").includes("Hello there"));
     expect(cue?.className).toContain("brink-character");
     expect(dialogue?.className).toContain("brink-dialogue");

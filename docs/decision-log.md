@@ -54,7 +54,7 @@
 - **SYSTEM:** ink-runtime
 - **SCOPE:** architectural
 - **WHAT:** The bytecode VM, hot-reload safety (symbolic KnotId references, knot-relative offsets, reconciliation), and multi-instance execution (one program, many story instances) are foundational requirements for brink, carried over from s92-studio.
-- **WHY:** These are driven by Codetta's game engine needs — NPC dialogue requires multiple concurrent story instances, and live editing during development requires safe hot-reload without invalidating running state.
+- **WHY:** These are driven by a game engine integration's needs — NPC dialogue requires multiple concurrent story instances, and live editing during development requires safe hot-reload without invalidating running state.
 
 ## HIR lowering and semantic analysis are separate crates
 - **WHEN:** 2026-03-01

@@ -40,9 +40,9 @@ function sym(
 
 const OUTLINE: FileOutline[] = [
   {
-    path: "prologue.ink",
+    path: "opening.ink",
     symbols: [
-      sym("start_new_game", "knot", 30, 120, [sym("letter", "stitch", 80, 120)]),
+      sym("harbour_arrival", "knot", 30, 120, [sym("letter", "stitch", 80, 120)]),
     ],
   },
 ];
@@ -50,17 +50,17 @@ const OUTLINE: FileOutline[] = [
 describe("collectTodoItems", () => {
   it("keeps only E189, strips the TODO prefix, resolves line and container", () => {
     const diags: Diagnostic[] = [
-      todoDiag("prologue.ink", 0, "TODO: tighten the opening"),
-      { file: "prologue.ink", start: 5, end: 6, message: "unused", severity: "Warning", code: "W012" },
-      todoDiag("prologue.ink", 40, "TODO: pacing pass"),
-      todoDiag("prologue.ink", 90, "TODO: voice is too old"),
+      todoDiag("opening.ink", 0, "TODO: tighten the opening"),
+      { file: "opening.ink", start: 5, end: 6, message: "unused", severity: "Warning", code: "W012" },
+      todoDiag("opening.ink", 40, "TODO: pacing pass"),
+      todoDiag("opening.ink", 90, "TODO: voice is too old"),
     ];
     const src = "TODO: tighten the opening\n" + "x".repeat(200);
     const items = collectTodoItems(diags, OUTLINE, () => src);
     expect(items.map((i) => [i.text, i.container, i.line])).toEqual([
       ["tighten the opening", null, 1],
-      ["pacing pass", "start_new_game", 2],
-      ["voice is too old", "start_new_game.letter", 2],
+      ["pacing pass", "harbour_arrival", 2],
+      ["voice is too old", "harbour_arrival.letter", 2],
     ]);
   });
 
@@ -103,20 +103,20 @@ describe("groupTodoItems", () => {
 
 describe("matchesTodoFilter", () => {
   const base: TodoItem = {
-    file: "prologue.ink",
+    file: "opening.ink",
     start: 0,
     end: 1,
-    text: "Minnie's letter needs a pass",
+    text: "The letter scene needs a pass",
       tag: null,
     line: 1,
-    container: "start_new_game",
+    container: "harbour_arrival",
   };
   it("matches text, file, and container case-insensitively; empty matches all", () => {
     expect(matchesTodoFilter(base, "")).toBe(true);
     expect(matchesTodoFilter(base, "LETTER")).toBe(true);
-    expect(matchesTodoFilter(base, "prologue")).toBe(true);
-    expect(matchesTodoFilter(base, "new_game")).toBe(true);
-    expect(matchesTodoFilter(base, "casefile")).toBe(false);
+    expect(matchesTodoFilter(base, "opening")).toBe(true);
+    expect(matchesTodoFilter(base, "arrival")).toBe(true);
+    expect(matchesTodoFilter(base, "postscript")).toBe(false);
   });
 });
 
