@@ -47,6 +47,15 @@ pub(crate) fn apply_delta(
     window: &mut Window,
     cx: &mut Context<EditorState>,
 ) {
+    // The input handler's replace puts the caret at the end of what it
+    // inserted, and the editor then scrolls to it — an edit made elsewhere
+    // (on disk, in another view) took the author's caret and threw their
+    // view to wherever the change was. Both are read first and put back.
+    let selection = state.selected_range();
+    let reversed = state.is_selection_reversed();
+    let scroll_y = state.scroll_y_f64();
+    let top = state.visible_offset_range().map(|r| r.start);
+    let line_height = state.line_height();
     let current = state.value();
     if current.get(delta.range.clone()) == Some(delta.removed.as_str()) {
         let start16 = current[..delta.range.start].encode_utf16().count();
@@ -54,6 +63,39 @@ pub(crate) fn apply_delta(
         state.replace_text_in_range(Some(start16..end16), &delta.inserted, window, cx);
     } else {
         state.set_value(fallback.to_owned(), window, cx);
+    }
+    let len = state.value().len();
+    let kept =
+        shift_offset(selection.start, delta).min(len)..shift_offset(selection.end, delta).min(len);
+    state.set_selected_range_with_direction(kept, reversed, cx);
+    // An editor that scrolls (Script's) keeps the same text at the top: the
+    // view moves by the lines the change added or took away above it. One
+    // that does not (a manuscript section, laid out whole) has nothing to
+    // keep.
+    if scroll_y < 0.0 {
+        let moved = match (top, line_height) {
+            (Some(top), Some(line_height)) if delta.range.start < top => {
+                let lines = delta.inserted.matches('\n').count() as f64
+                    - delta.removed.matches('\n').count() as f64;
+                lines * f64::from(f32::from(line_height))
+            }
+            _ => 0.0,
+        };
+        state.set_scroll_y_f64(scroll_y - moved, cx);
+    }
+}
+
+/// Where a byte offset in the text before `delta` lands in the text after
+/// it: past the change it moves by what the change added or took away;
+/// inside it, to the change's end; before it, nowhere.
+fn shift_offset(at: usize, delta: &SourceDelta) -> usize {
+    let (start, end) = (delta.range.start, delta.range.end);
+    if at >= end {
+        at - (end - start) + delta.inserted.len()
+    } else if at > start {
+        start + delta.inserted.len()
+    } else {
+        at
     }
 }
 

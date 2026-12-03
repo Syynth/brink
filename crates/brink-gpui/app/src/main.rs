@@ -6492,6 +6492,92 @@ mod modes_driven {
         let _ = text;
     }
 
+    /// An edit from outside Script's editor — on disk, or in another view
+    /// — keeps the author's caret and view: the same text stays at the top,
+    /// moved only by the lines the change added above it, and the caret
+    /// stays on its own text. (It used to jump the caret to the change and
+    /// scroll there, back to the top of a file edited near its start.)
+    #[test]
+    fn an_edit_from_elsewhere_keeps_scripts_caret_and_view() {
+        let mut h = Harness::new();
+        let window = h.open(&long_outline_project());
+        let studio = h.studio(window).expect("open");
+        h.dispatch(window, ModeScript);
+        h.capture(window);
+        let (document, project) = h.read(|cx| {
+            let s = studio.read(cx);
+            (
+                s.code.read(cx).active_document().cloned().expect("open"),
+                s.project.clone(),
+            )
+        });
+        let editor = h.read(|cx| document.read(cx).editor().clone());
+        let row = h
+            .read(|cx| editor.read(cx).line_height())
+            .expect("laid out");
+        h.app_window(window, |_, cx| {
+            editor.update(cx, |e, cx| {
+                e.set_scroll_offset(gpui::point(gpui::px(0.), -row * 80.), cx)
+            });
+        });
+        h.capture(window);
+        let caret_at = |h: &mut Harness| {
+            h.read(|cx| {
+                let e = editor.read(cx);
+                let text = e.value().to_string();
+                let at = e.selected_range().start;
+                text[at..].lines().next().unwrap_or("").to_owned()
+            })
+        };
+        h.app_window(window, |_, cx| {
+            editor.update(cx, |e, cx| {
+                let at = e
+                    .value()
+                    .to_string()
+                    .find("Second line 25.")
+                    .expect("there");
+                e.set_selected_range(at..at, cx);
+            });
+        });
+        h.capture(window);
+        let top = |h: &mut Harness| {
+            h.read(|cx| {
+                let e = editor.read(cx);
+                let text = e.value().to_string();
+                let at = e.visible_offset_range().expect("laid out").start;
+                text[at..].lines().next().unwrap_or("").to_owned()
+            })
+        };
+        let before = top(&mut h);
+        assert_eq!(caret_at(&mut h), "Second line 25.");
+
+        let edit = |h: &mut Harness, from: &str, to: &str| {
+            let next = h.read(|cx| {
+                project
+                    .read(cx)
+                    .loaded_source("story.ink")
+                    .expect("loaded")
+                    .replacen(from, to, 1)
+            });
+            h.update(|cx| {
+                project.update(cx, |p, cx| {
+                    p.edit("story.ink", next, None, cx);
+                });
+            });
+            for _ in 0..4 {
+                h.capture(window);
+            }
+        };
+        // Within a line, above the view.
+        edit(&mut h, "Start line 2.", "Start line 2, edited.");
+        assert_eq!(top(&mut h), before, "the view stays");
+        assert_eq!(caret_at(&mut h), "Second line 25.", "the caret stays");
+        // Three lines added above the view: still the same text at the top.
+        edit(&mut h, "Start line 3.", "Start line 3.\nOne.\nTwo.\nThree.");
+        assert_eq!(top(&mut h), before, "the view follows its text");
+        assert_eq!(caret_at(&mut h), "Second line 25.");
+    }
+
     /// Script's editors pin the same lines, from their own scroll.
     #[test]
     fn script_pins_the_knot_and_stitch_lines_too() {
