@@ -6996,6 +6996,79 @@ mod modes_driven {
         );
     }
 
+    /// A resize that re-wraps the text leaves the layout cache re-measuring
+    /// for many frames on a large project. The bar holds the last complete
+    /// layout through them: its marks stay drawn, where they were, until
+    /// every file is exact again (decision log 2026-12-03, "The scrollbar
+    /// holds the last complete layout while files re-measure").
+    #[test]
+    fn the_scrollbar_holds_its_marks_while_files_re_measure() {
+        const FILES: usize = 16;
+        let dir = scratch_dir("marks_held");
+        std::fs::write(dir.join("brink.toml"), "[project]\nentry = \"f0.ink\"\n")
+            .expect("writing the config");
+        let prose = |what: usize| -> String {
+            (0..300)
+                .map(|i| format!("File {what}, line {i}: a sentence that runs on well past the width of the column, so that it wraps at least once.\n"))
+                .collect()
+        };
+        for ix in 0..FILES {
+            let end = if ix == 0 { "-> END\n" } else { "" };
+            std::fs::write(
+                dir.join(format!("f{ix}.ink")),
+                format!("{end}{}", prose(ix)),
+            )
+            .expect("writing");
+        }
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        h.resize(window, 1400., 900.);
+        let studio = h.studio(window).expect("open");
+        h.dispatch(window, ModeWrite);
+        let manuscript = h.read(|cx| studio.read(cx).manuscript.clone());
+        let measured = h.settle_until(std::time::Duration::from_secs(60), |h| {
+            h.redraw(window);
+            h.read(|cx| manuscript.read(cx).layout_for_test().0)
+        });
+        assert!(measured, "every file measured");
+        let marks = |h: &mut Harness| {
+            h.read(|cx| manuscript.read(cx).scroll_marks_for_test(cx))
+                .into_iter()
+                .map(|(files, (_, y))| (files, y))
+                .collect::<Vec<_>>()
+        };
+        let before = marks(&mut h);
+        assert!(!before.is_empty());
+
+        // Narrower than the column, so every file re-wraps.
+        h.resize(window, 600., 900.);
+        let mut held = 0;
+        let complete = h.settle_until(std::time::Duration::from_secs(60), |h| {
+            h.redraw(window);
+            let complete = h.read(|cx| manuscript.read(cx).layout_for_test().0);
+            let now = marks(h);
+            if !complete {
+                held += 1;
+                assert_eq!(now.len(), before.len(), "the marks are drawn");
+                for ((files, y), (files2, y2)) in before.iter().zip(&now) {
+                    assert!(
+                        files == files2 && (y - y2).abs() < 0.5,
+                        "{files:?} at {y} became {files2:?} at {y2}"
+                    );
+                }
+            }
+            complete
+        });
+        assert!(complete, "the re-measure completed");
+        assert!(held > 0, "the re-measure took more than a frame");
+        // Done: the bar moves to the new layout, every file still marked.
+        let after = marks(&mut h);
+        assert_eq!(
+            after.iter().map(|(files, _)| files.len()).sum::<usize>(),
+            FILES
+        );
+    }
+
     /// The layout bench on the synthetic project (decision log 2026-12-03,
     /// "Large-project layout is held to a recorded budget";
     /// `docs/gpui-measured-layout-spec.md` §4): open to every file exact,

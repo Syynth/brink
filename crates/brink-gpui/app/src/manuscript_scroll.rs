@@ -6,7 +6,9 @@
 //! the layout cache measured their text to (`layout_cache`,
 //! `docs/gpui-measured-layout-spec.md`) — so this handle's heights, the
 //! list's own and gpui's wheel scroll all agree. The bar and its marks show
-//! once every file is measured, so neither moves as files are drawn.
+//! once every file is measured, so neither moves as files are drawn; while
+//! files re-measure (after a resize), they keep the last complete layout's
+//! heights.
 
 use std::cell::{Cell, RefCell};
 use std::ops::Range;

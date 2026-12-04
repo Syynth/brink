@@ -6321,3 +6321,11 @@
 - **SCOPE:** minor/local
 - **WHAT:** The layout bench's synthetic project comes from one seeded generator (`app/src/synthetic.rs`). There are two ways to take the numbers. An ignored harness test, run in release, scripts the open and a stepped resize. In the real app, `BRINK_GPUI_LAYOUT_TRACE` logs the same three numbers to stderr while someone opens the generated project and resizes the window by hand. The budget is set from the real app's numbers; the harness test exists to catch regressions.
 - **WHY:** The harness shapes text with cosmic-text on gpui's test platform. It is repeatable and fully scripted, but its timings are not CoreText's. The real app's numbers are what an author actually feels, but they can only be taken by hand. Each covers what the other cannot. The maintainer chose the recommendation.
+
+## The scrollbar holds the last complete layout while files re-measure
+- **WHEN:** 2026-12-03
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (Write mode scrollbar)
+- **SCOPE:** minor/local
+- **WHAT:** While the layout cache re-measures (after a resize that re-wraps the text, or a font-size change), Write's scrollbar and its file marks stay up. They are drawn from the item heights of the last complete layout, and move to the new layout in one step once every file is exact again. They are hidden only while a project opens, before it has had a complete layout. This revises "shown once every file is measured", which hid the bar through every re-measure.
+- **WHY:** Found in hands-on testing on the 1,000-file synthetic project. A re-measure there finishes 1.5–2s after the last size change, and the bar vanished for all of it as well as for the whole drag. Maintainer: "it should probably hold onto the last measurement while it's churning". Holding the old heights keeps what the original rule was for, so the thumb and marks still don't creep as files are measured, and the bar no longer disappears.

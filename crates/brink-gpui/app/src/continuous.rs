@@ -361,6 +361,12 @@ pub struct ContinuousView {
     /// Write mode's scrollbar (`manuscript_scroll`): each file's item
     /// height as best known, and whether its thumb is being dragged.
     scroll_heights: Rc<RefCell<Vec<f32>>>,
+    /// The heights the bar and its marks are drawn from: `scroll_heights`
+    /// as of the last frame the layout cache was complete. Held while it
+    /// re-measures (after a resize, say), so the bar stays up and still
+    /// rather than vanishing or creeping as files are measured. Empty until
+    /// the open's first complete layout.
+    bar_heights: Rc<RefCell<Vec<f32>>>,
     scroll_dragging: Rc<std::cell::Cell<bool>>,
     /// The pointer is on the scrollbar's edge: the bar and its marks show.
     edge_hovered: bool,
@@ -545,6 +551,7 @@ impl ContinuousView {
             anchor_retries: 0,
             opening: false,
             scroll_heights: Rc::default(),
+            bar_heights: Rc::default(),
             scroll_dragging: Rc::default(),
             edge_hovered: false,
             last_scrolled: None,
@@ -582,6 +589,7 @@ impl ContinuousView {
         self.measured_line_height = None;
         self.stale_line_height = None;
         self.layout.borrow_mut().reset(&self.files);
+        self.bar_heights.borrow_mut().clear();
         self.trace.borrow_mut().opened(self.files.len());
         self.list = manuscript_list(self.files.len(), &self.layout);
         cx.notify();
@@ -1683,6 +1691,12 @@ impl ContinuousView {
             .map_or(800., |v| f32::from(v.size.height));
         self.near
             .set(near_items(&heights, self.list.logical_scroll_top(), view));
+        let mut bar = self.bar_heights.borrow_mut();
+        if layout.is_complete() {
+            bar.clone_from(&heights);
+        } else if bar.len() != count {
+            bar.clear();
+        }
         *self.scroll_heights.borrow_mut() = heights;
     }
 
@@ -1806,7 +1820,7 @@ impl ContinuousView {
     pub(crate) fn scroll_marks_for_test(&self, cx: &App) -> Vec<(Vec<String>, (f32, f32))> {
         let viewport = self.list.viewport_bounds();
         let track = f32::from(viewport.size.height);
-        let heights = self.scroll_heights.borrow();
+        let heights = self.bar_heights.borrow();
         let total = heights.iter().sum::<f32>().max(track);
         let at: Vec<f32> = crate::manuscript_scroll::starts(&heights)
             .iter()
@@ -1853,13 +1867,14 @@ impl ContinuousView {
     fn scrollbar(&mut self, opening: bool, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         use crate::manuscript_scroll::{ManuscriptScroll, StackMarks, group_marks, marks_visible};
         // Shown once every file is measured, so neither the thumb nor the
-        // marks move as files are measured (decision log 2026-12-03).
-        if opening || self.files.is_empty() || !self.layout.borrow().is_complete() {
+        // marks move as files are measured (decision log 2026-12-03); and
+        // through a re-measure, on the last complete layout's heights.
+        if opening || self.files.is_empty() || self.bar_heights.borrow().is_empty() {
             return Vec::new();
         }
         let scroll = ManuscriptScroll {
             list: self.list.clone(),
-            heights: self.scroll_heights.clone(),
+            heights: self.bar_heights.clone(),
             dragging: self.scroll_dragging.clone(),
         };
         // The view moved: the marks show, and a frame after the idle hold
