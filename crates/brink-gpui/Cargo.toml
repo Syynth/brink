@@ -23,7 +23,7 @@ publish = false
 [workspace.dependencies]
 # Our fork of longbridge's GPUI Kit, pinned to a commit.
 #
-# Thirty commits on upstream's `v0.11.0` (`Syynth/gpui-kit`,
+# Thirty-one commits on upstream's `v0.11.0` (`Syynth/gpui-kit`,
 # branch `brink-v0.11`), each a capability the upstream editor lacks rather
 # than a rename: the `IntoPlot` crate lookup, in-text inlays, a minimum
 # gutter width so stacked files line up, an active-line band a host can
@@ -65,8 +65,10 @@ publish = false
 # where one drifting check used to drop it (Menlo at 14px), and every wrap
 # was shaped. And resizing the scroll area counts as scrolling, so an
 # overlay scrollbar shows through a window resize instead of flickering
-# with the pointer at the window's edge. They are written to be
-# upstreamable; if they land, this goes back to the crates.io version.
+# with the pointer at the window's edge. And an editor taller than the
+# area showing it lays out only the rows in view, where a manuscript
+# section shaped every line of its file whenever it drew. They are written
+# to be upstreamable; if they land, this goes back to the crates.io version.
 #
 # Patches upstream came to cover by `v0.11.0` were dropped rather than
 # carried, and the app moved to upstream's API for them: `Editor:
@@ -83,11 +85,11 @@ publish = false
 # `gpui` comes through the kit (it re-exports `gpui-pre`, longbridge's
 # same-day snapshot of Zed's crate), so nothing here depends on Zed directly.
 gpui = { package = "gpui-pre", version = "=0.3.14" }
-gpui-component = { git = "https://github.com/Syynth/gpui-kit", rev = "e8f729ada22f20eb7caef724e822d4c070f7af78", features = ["tree-sitter", "tree-sitter-toml"] }
+gpui-component = { git = "https://github.com/Syynth/gpui-kit", rev = "72a887a103254f9887cefcb9cea4655f58888985", features = ["tree-sitter", "tree-sitter-toml"] }
 # The foundation under the kit, for the one renderer-trait type the kit does
 # not re-export (`ResizeHandleContext`, `shell/src/skin.rs`). Same rev, so it
 # is the same crate the kit is built against.
-gpui-base = { git = "https://github.com/Syynth/gpui-kit", rev = "e8f729ada22f20eb7caef724e822d4c070f7af78" }
+gpui-base = { git = "https://github.com/Syynth/gpui-kit", rev = "72a887a103254f9887cefcb9cea4655f58888985" }
 # `font-kit` is the macOS text system. Since 0.3.14 it is a feature, off by
 # default, and without it every glyph draws blank — the window is laid out
 # for its text and shows none of it. The headless harness renders text with
@@ -96,9 +98,9 @@ gpui-platform = { version = "=0.3.14", package = "gpui-pre-platform", features =
 # The kit's icon SVGs (`IconName`), embedded. Without an asset source every
 # `IconName` in the app draws nothing — which is how the fold chevrons went
 # missing while their hitboxes were there all along.
-gpui-kit-assets = { git = "https://github.com/Syynth/gpui-kit", rev = "e8f729ada22f20eb7caef724e822d4c070f7af78" }
+gpui-kit-assets = { git = "https://github.com/Syynth/gpui-kit", rev = "72a887a103254f9887cefcb9cea4655f58888985" }
 # The performance overlay (`perf-hud`, decision log 2026-12-04).
-gpui-fps = { git = "https://github.com/Syynth/gpui-kit", rev = "e8f729ada22f20eb7caef724e822d4c070f7af78" }
+gpui-fps = { git = "https://github.com/Syynth/gpui-kit", rev = "72a887a103254f9887cefcb9cea4655f58888985" }
 # Must match gpui-base's lsp-types (the provider traits speak these types).
 lsp-types = "0.97"
 # Watching the project on disk (`app/src/watch.rs`). The same crate the

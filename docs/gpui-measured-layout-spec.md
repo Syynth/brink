@@ -328,7 +328,7 @@ with identical rows. Every soft-wrapping editor gains the same.
 
 ## 7. Kit fix: an editor lays out only the rows shown
 
-Kit commit `72a887a1`. An input picked the rows to lay out from its own
+Kit commit `72a887a1`, pinned. An input picked the rows to lay out from its own
 height, so a section as tall as its file shaped every line of it whenever
 it drew with a cold line cache. It now takes them from the part of it
 inside the content mask, which the list sets to its viewport. The kit's
