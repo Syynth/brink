@@ -6329,3 +6329,11 @@
 - **SCOPE:** minor/local
 - **WHAT:** While the layout cache re-measures (after a resize that re-wraps the text, or a font-size change), Write's scrollbar and its file marks stay up. They are drawn from the item heights of the last complete layout, and move to the new layout in one step once every file is exact again. They are hidden only while a project opens, before it has had a complete layout. This revises "shown once every file is measured", which hid the bar through every re-measure.
 - **WHY:** Found in hands-on testing on the 1,000-file synthetic project. A re-measure there finishes 1.5–2s after the last size change, and the bar vanished for all of it as well as for the whole drag. Maintainer: "it should probably hold onto the last measurement while it's churning". Holding the old heights keeps what the original rule was for, so the thumb and marks still don't creep as files are measured, and the bar no longer disappears.
+
+## The layout bench also times a scrollbar thumb drag
+- **WHEN:** 2026-12-04
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (layout performance)
+- **SCOPE:** minor/local
+- **WHAT:** The layout bench records a fourth number: the longest manuscript frame while the scrollbar's thumb is dragged. The harness bench drags from the top to the bottom and back; in the real app, `BRINK_GPUI_LAYOUT_TRACE` logs each drag on release. It is held to the budget with the other three.
+- **WHY:** Found in hands-on testing on the 1,000-file synthetic project: dragging the thumb was janky, and none of the three numbers saw it. A drag brings files into view every frame, each drawn for the first time, which is a different cost from an open or a resize. The cause was in the kit: an editor sized to its whole file laid out every line of it, not only the ones in view. Fixing that took a 200-file drag's slowest frame from 123ms to 24ms. The maintainer approved the fix and asked for the number, so a regression of this kind is caught.

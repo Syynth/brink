@@ -11,6 +11,9 @@
 //!   after-layout canvas (where the sections in view have re-wrapped).
 //! - **Resize, settle:** from the last frame that changed the wrap settings
 //!   to the frame every file is exact again.
+//! - **Thumb drag, longest frame:** the slowest manuscript frame while the
+//!   scrollbar's thumb is held, timed as a resize's frames are. A drag
+//!   brings files into view every frame, each drawn for the first time.
 //!
 //! The harness bench reads [`LayoutTrace::records`]. In the real app,
 //! `BRINK_GPUI_LAYOUT_TRACE=1` also writes each record to stderr as it is
@@ -41,6 +44,12 @@ pub(crate) enum TraceRecord {
         /// Of that, time spent measuring.
         work: Duration,
     },
+    /// The frames from the thumb's press to its release.
+    Dragged {
+        frames: usize,
+        /// The slowest manuscript frame among them.
+        longest: Duration,
+    },
 }
 
 impl std::fmt::Display for TraceRecord {
@@ -70,6 +79,11 @@ impl std::fmt::Display for TraceRecord {
                 ms(settle),
                 ms(work)
             ),
+            Self::Dragged { frames, longest } => write!(
+                f,
+                "layout: thumb drag over {frames} frames, longest {:.1}ms",
+                ms(longest)
+            ),
         }
     }
 }
@@ -88,6 +102,8 @@ pub(crate) struct LayoutTrace {
     /// The current resize run, if the size has changed since the layout
     /// was last complete.
     resizing: Option<Resizing>,
+    /// The current thumb drag: its frames and its slowest.
+    dragging: Option<(usize, Duration)>,
     /// This frame's start, from `render`.
     frame_start: Option<Instant>,
     last_size: Option<(f32, f32)>,
@@ -145,6 +161,19 @@ impl LayoutTrace {
         }
     }
 
+    /// Whether the scrollbar's thumb is held this frame (top of `render`,
+    /// after [`Self::frame_started`]). A release ends the drag's record.
+    pub(crate) fn thumb_held(&mut self, held: bool) {
+        match (held, self.dragging) {
+            (true, None) => self.dragging = Some((0, Duration::ZERO)),
+            (false, Some((frames, longest))) => {
+                self.dragging = None;
+                self.push(TraceRecord::Dragged { frames, longest });
+            }
+            _ => {}
+        }
+    }
+
     /// This frame measured files for `took`.
     pub(crate) fn measured(&mut self, took: Duration) {
         if let Some(opening) = &mut self.opening {
@@ -172,8 +201,12 @@ impl LayoutTrace {
             .last_size
             .replace(size)
             .is_some_and(|last| last != size);
+        let took = self.frame_start.map_or(Duration::ZERO, |at| now - at);
+        if let Some((frames, longest)) = &mut self.dragging {
+            *frames += 1;
+            *longest = (*longest).max(took);
+        }
         if changed && self.opening.is_none() {
-            let took = self.frame_start.map_or(Duration::ZERO, |at| now - at);
             let resizing = self.resizing.get_or_insert_with(Resizing::new);
             resizing.frames += 1;
             resizing.longest = resizing.longest.max(took);
@@ -294,6 +327,27 @@ mod tests {
                 settle: ms(25),
                 work: ms(6),
             }
+        );
+    }
+
+    #[test]
+    fn a_thumb_drag_records_its_slowest_frame_on_release() {
+        let mut trace = LayoutTrace::default();
+        let t0 = Instant::now();
+        for (at, took, held) in [(0, 2, false), (10, 5, true), (20, 30, true), (60, 4, true)] {
+            trace.frame_started(t0 + ms(at));
+            trace.thumb_held(held);
+            trace.laid_out((800., 600.), t0 + ms(at + took));
+        }
+        assert!(trace.records().is_empty(), "still held");
+        trace.frame_started(t0 + ms(70));
+        trace.thumb_held(false);
+        assert_eq!(
+            trace.records(),
+            [TraceRecord::Dragged {
+                frames: 3,
+                longest: ms(30),
+            }]
         );
     }
 

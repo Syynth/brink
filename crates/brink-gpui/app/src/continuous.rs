@@ -1749,6 +1749,28 @@ impl ContinuousView {
         }
     }
 
+    /// Hold the scrollbar's thumb at `fraction` of the way down, or let it
+    /// go with `None`, as a drag on it does, for the tests.
+    #[cfg(test)]
+    pub(crate) fn thumb_drag_for_test(&self, fraction: Option<f32>) {
+        use gpui_component::scroll::ScrollbarHandle as _;
+        let scroll = crate::manuscript_scroll::ManuscriptScroll {
+            list: self.list.clone(),
+            heights: self.bar_heights.clone(),
+            dragging: self.scroll_dragging.clone(),
+        };
+        match fraction {
+            Some(fraction) => {
+                if !self.scroll_dragging.get() {
+                    scroll.start_drag();
+                }
+                let y = scroll.total() * fraction;
+                scroll.set_offset(gpui::point(gpui::px(0.), gpui::px(-y)));
+            }
+            None => scroll.end_drag(),
+        }
+    }
+
     /// The layout bench's records so far, for the tests.
     #[cfg(test)]
     pub(crate) fn layout_trace_for_test(&self) -> Vec<crate::layout_trace::TraceRecord> {
@@ -2779,7 +2801,11 @@ impl gpui::Focusable for ContinuousView {
 
 impl Render for ContinuousView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.trace.borrow_mut().frame_started(Instant::now());
+        {
+            let mut trace = self.trace.borrow_mut();
+            trace.frame_started(Instant::now());
+            trace.thumb_held(self.scroll_dragging.get());
+        }
         self.now_y = crate::player::now_line(window);
         // While a story plays, the manuscript's end needs room for its last
         // lines to come up to NOW; the eight trailing rows are not enough.

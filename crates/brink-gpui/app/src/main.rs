@@ -7072,9 +7072,10 @@ mod modes_driven {
     /// The layout bench on the synthetic project (decision log 2026-12-03,
     /// "Large-project layout is held to a recorded budget";
     /// `docs/gpui-measured-layout-spec.md` §4): open to every file exact,
-    /// then a stepped resize, its slowest frame and its re-measure. Prints
-    /// the numbers; asserts only that each was taken, since the budget is
-    /// read against a release build:
+    /// then a stepped resize, its slowest frame and its re-measure, then a
+    /// drag of the scrollbar's thumb down and back and its slowest frame.
+    /// Prints the numbers; asserts only that each was taken, since the
+    /// budget is read against a release build:
     ///
     /// ```sh
     /// cargo test --release -p brink-gpui layout_bench -- --ignored --nocapture
@@ -7090,6 +7091,8 @@ mod modes_driven {
     #[ignore = "a bench: run in release with --ignored --nocapture"]
     fn layout_bench() {
         use crate::layout_trace::TraceRecord;
+        /// Steps of the thumb drag, each way.
+        const DRAG_STEPS: usize = 240;
         use crate::synthetic::{BENCH_FILES, BENCH_LINES, write_project};
         let dir = scratch_dir("layout_bench");
         let started = std::time::Instant::now();
@@ -7149,6 +7152,22 @@ mod modes_driven {
             );
             h.redraw(window);
         }
+        // A drag of the thumb from the top to the bottom and back, a step a
+        // frame: every frame brings files into view, the first time down
+        // each drawn for the first time.
+        for step in (0..=DRAG_STEPS).chain((0..=DRAG_STEPS).rev()) {
+            let fraction = step as f32 / DRAG_STEPS as f32;
+            h.update(|cx| manuscript.read(cx).thumb_drag_for_test(Some(fraction)));
+            h.redraw(window);
+        }
+        h.update(|cx| manuscript.read(cx).thumb_drag_for_test(None));
+        h.redraw(window);
+        assert!(
+            records(&mut h)
+                .iter()
+                .any(|r| matches!(r, TraceRecord::Dragged { .. })),
+            "the drag was recorded"
+        );
         for record in records(&mut h) {
             eprintln!("bench: {record}");
         }
