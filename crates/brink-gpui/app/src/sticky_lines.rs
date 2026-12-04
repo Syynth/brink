@@ -18,7 +18,10 @@ use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Pixels, SharedString, Window, div, prelude::*,
     px,
 };
-use gpui_component::{ActiveTheme as _, input::EditorState};
+use gpui_component::{
+    ActiveTheme as _,
+    input::{EditorState, RopeExt as _},
+};
 
 use brink_gpui_model::query::{Scope, ScopeKind};
 
@@ -225,40 +228,42 @@ pub(crate) fn rows_over(scopes: &[Scope], text: &str, offset: usize) -> usize {
 
 /// The start of the line at `content_y` in the editor's content (zero at
 /// its first line, whatever it has scrolled), looking only at lines that
-/// start inside `within` — the ones the editor has laid out.
+/// start inside `within`.
+///
+/// From the editor's wrap and fold map rather than its last layout: an
+/// editor lays out only the rows on screen, and the line under the pinned
+/// rows, or above a section's top, is often not one of them.
 pub(crate) fn line_at(
     state: &EditorState,
     content_y: Pixels,
     within: Range<usize>,
 ) -> Option<usize> {
-    let text = state.value();
-    let origin = state.text_bounds()?.top() + state.scroll_offset().y;
-    let mut starts: Vec<usize> = Vec::new();
-    let first = line_start(&text, within.start.min(text.len()));
-    starts.push(first);
-    let end = within.end.min(text.len());
-    starts.extend(
-        text[first..end]
-            .match_indices('\n')
-            .map(|(at, _)| first + at + 1)
-            .filter(|at| *at < end),
-    );
-    let top_of = |offset: usize| {
-        state
-            .range_to_bounds(&(offset..offset))
-            .map(|b| b.top() - origin)
-    };
-    let count = starts.partition_point(|start| top_of(*start).is_some_and(|y| y <= content_y));
-    count.checked_sub(1).map(|i| starts[i])
+    let row = state.line_height()?;
+    let map = state.display_map();
+    let rows = map.display_row_count();
+    if content_y < px(0.) || rows == 0 {
+        return None;
+    }
+    let text = map.text();
+    let len = text.len();
+    let line_of = |offset: usize| text.offset_to_point(offset.min(len)).row;
+    let first = line_of(within.start);
+    // The last line that starts before `within` ends.
+    let end = within.end.min(len);
+    let last = line_of(end.saturating_sub(1)).max(first);
+    let display_row = ((content_y / row).floor() as usize).min(rows - 1);
+    let line = map.display_row_to_buffer_line(display_row);
+    (line >= first).then(|| text.line_start_offset(line.min(last)))
 }
 
 /// Where the line at `offset` starts in the editor's content (zero at its
-/// first line, whatever it has scrolled); `None` when it is not laid out.
+/// first line, whatever it has scrolled), from the wrap and fold map as
+/// [`line_at`] is; `None` before the editor has laid out.
 pub(crate) fn content_top(state: &EditorState, offset: usize) -> Option<Pixels> {
-    let origin = state.text_bounds()?.top() + state.scroll_offset().y;
-    state
-        .range_to_bounds(&(offset..offset))
-        .map(|b| b.top() - origin)
+    let row = state.line_height()?;
+    let map = state.display_map();
+    let line = map.text().offset_to_point(offset.min(map.text().len())).row;
+    Some(row * map.buffer_line_to_display_row(line) as f32)
 }
 
 /// What to pin with the top of the view at `top` in the editor's content,

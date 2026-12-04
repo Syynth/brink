@@ -2308,7 +2308,10 @@ impl ContinuousView {
     fn pinned_geometry(&self, path: &str, cx: &App) -> Option<crate::sticky_lines::Geometry> {
         let (editor, _) = self.editors.borrow().get(path).cloned()?;
         let state = editor.read(cx);
-        let text_left = state.range_to_bounds(&(0..0))?.left();
+        // Any line drawn this frame has the text's left edge; the first
+        // line of the file may be above the view, and not laid out.
+        let first = state.visible_offset_range()?.start;
+        let text_left = state.range_to_bounds(&(first..first))?.left();
         let column = state.input_bounds();
         let view_left = self.list.viewport_bounds().left();
         let theme = cx.theme();
