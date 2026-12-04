@@ -25,6 +25,7 @@ mod inkt_highlight;
 mod knots;
 mod landing;
 mod layout_cache;
+mod layout_trace;
 mod manuscript_scroll;
 mod navigation;
 mod output_log;
@@ -50,6 +51,8 @@ mod sticky_lines;
 mod story_graph;
 mod structural;
 mod symbol_menu;
+#[cfg(test)]
+mod synthetic;
 mod tab_title;
 mod todos;
 mod treemap;
@@ -6991,6 +6994,91 @@ mod modes_driven {
             h.read(|cx| manuscript.read(cx).last_scrolled_for_test()),
             last
         );
+    }
+
+    /// The layout bench on the synthetic project (decision log 2026-12-03,
+    /// "Large-project layout is held to a recorded budget";
+    /// `docs/gpui-measured-layout-spec.md` §4): open to every file exact,
+    /// then a stepped resize, its slowest frame and its re-measure. Prints
+    /// the numbers; asserts only that each was taken, since the budget is
+    /// read against a release build:
+    ///
+    /// ```sh
+    /// cargo test --release -p brink-gpui layout_bench -- --ignored --nocapture
+    /// ```
+    ///
+    /// The frames here are drawn back to back, so "open" is measuring plus
+    /// drawing with no wait for the display; the real app measures 4ms a
+    /// frame at the display's rate (`BRINK_GPUI_LAYOUT_TRACE`,
+    /// `layout_trace`), and the budget is read off it. Text is shaped by
+    /// cosmic-text, not CoreText. `BRINK_BENCH_FILES`, `BRINK_BENCH_LINES`
+    /// and `BRINK_BENCH_TIMEOUT` (seconds) shrink it for trying it out.
+    #[test]
+    #[ignore = "a bench: run in release with --ignored --nocapture"]
+    fn layout_bench() {
+        use crate::layout_trace::TraceRecord;
+        use crate::synthetic::{BENCH_FILES, BENCH_LINES, write_project};
+        let dir = scratch_dir("layout_bench");
+        let started = std::time::Instant::now();
+        let size = |var: &str, default: usize| {
+            std::env::var(var)
+                .ok()
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(default)
+        };
+        let files = size("BRINK_BENCH_FILES", BENCH_FILES);
+        let lines =
+            write_project(&dir, files, size("BRINK_BENCH_LINES", BENCH_LINES), 1).expect("writing");
+        eprintln!(
+            "bench: {files} files, {lines} lines, written in {:?}",
+            started.elapsed()
+        );
+
+        let mut h = Harness::new();
+        let started = std::time::Instant::now();
+        let window = h.open(&dir);
+        let studio = h.studio(window).expect("open");
+        eprintln!("bench: project open in {:?}", started.elapsed());
+        h.resize(window, 1400., 900.);
+        h.dispatch(window, ModeWrite);
+        let manuscript = h.read(|cx| studio.read(cx).manuscript.clone());
+        let records = |h: &mut Harness| h.read(|cx| manuscript.read(cx).layout_trace_for_test());
+        let deadline = std::time::Instant::now()
+            + std::time::Duration::from_secs(size("BRINK_BENCH_TIMEOUT", 900) as u64);
+        while !records(&mut h)
+            .iter()
+            .any(|r| matches!(r, TraceRecord::Opened { .. }))
+        {
+            let late = std::time::Instant::now() > deadline;
+            let state = if late {
+                let (complete, rows) = h.read(|cx| manuscript.read(cx).layout_for_test());
+                let exact = rows.iter().filter(|r| r.is_some()).count();
+                format!("complete {complete}, {exact} of {} files exact", rows.len())
+            } else {
+                String::new()
+            };
+            assert!(!late, "the open never completed: {state}");
+            h.redraw(window);
+        }
+        // A drag narrower, a step a frame, as a live resize draws it, from
+        // wider than the manuscript's column to well inside it, so the
+        // text re-wraps.
+        for step in 0..=12 {
+            h.resize(window, 1000. - step as f32 * 40., 900.);
+        }
+        while !records(&mut h)
+            .iter()
+            .any(|r| matches!(r, TraceRecord::Resized { .. }))
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the resize re-wrapped, and the re-measure completed"
+            );
+            h.redraw(window);
+        }
+        for record in records(&mut h) {
+            eprintln!("bench: {record}");
+        }
     }
 
     /// Scrolling up from a file at the end of the project — reopened there,

@@ -393,6 +393,8 @@ pub struct ContinuousView {
     /// above it and two below. The rest are blocks of their exact height.
     near: Rc<std::cell::Cell<(usize, usize)>>,
     seen_wrap: Rc<RefCell<Option<gpui_component::input::WrapSettings>>>,
+    /// The layout bench's numbers (`layout_trace`), taken as the view runs.
+    trace: Rc<RefCell<crate::layout_trace::LayoutTrace>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -497,6 +499,11 @@ impl ContinuousView {
             .detach();
         let layout = Rc::new(RefCell::new(crate::layout_cache::LayoutCache::default()));
         layout.borrow_mut().reset(&files);
+        let trace = Rc::new(RefCell::new({
+            let mut trace = crate::layout_trace::LayoutTrace::from_env();
+            trace.opened(files.len());
+            trace
+        }));
         Self {
             list: manuscript_list(files.len(), &layout),
             project,
@@ -551,6 +558,7 @@ impl ContinuousView {
             layout,
             near: Rc::default(),
             seen_wrap: Rc::default(),
+            trace,
             _subscriptions: vec![watch],
         }
     }
@@ -574,6 +582,7 @@ impl ContinuousView {
         self.measured_line_height = None;
         self.stale_line_height = None;
         self.layout.borrow_mut().reset(&self.files);
+        self.trace.borrow_mut().opened(self.files.len());
         self.list = manuscript_list(self.files.len(), &self.layout);
         cx.notify();
     }
@@ -1682,8 +1691,11 @@ impl ContinuousView {
     /// first. Another frame is asked for while files remain.
     fn sync_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut layout = self.layout.borrow_mut();
-        if let Some(settings) = self.seen_wrap.borrow().clone() {
-            layout.set_settings(settings);
+        let mut trace = self.trace.borrow_mut();
+        if let Some(settings) = self.seen_wrap.borrow().clone()
+            && layout.set_settings(settings)
+        {
+            trace.settings_changed(Instant::now());
         }
         for (path, (editor, _)) in self.editors.borrow().iter() {
             layout.set_folds(path, editor.read(cx).display_map().folded_ranges());
@@ -1694,6 +1706,7 @@ impl ContinuousView {
                 self.files.len(),
             );
             let project = self.project.clone();
+            let started = Instant::now();
             let remaining = layout.step(
                 order,
                 LAYOUT_BUDGET,
@@ -1704,10 +1717,12 @@ impl ContinuousView {
                 },
                 cx,
             );
+            trace.measured(started.elapsed());
             if remaining {
                 window.request_animation_frame();
             }
         }
+        trace.complete(layout.is_complete(), Instant::now());
         // The list re-measures exactly the files whose rows moved, keeping
         // its place (the offset into the top item included).
         match layout.take_changed() {
@@ -1718,6 +1733,12 @@ impl ContinuousView {
                 }
             }
         }
+    }
+
+    /// The layout bench's records so far, for the tests.
+    #[cfg(test)]
+    pub(crate) fn layout_trace_for_test(&self) -> Vec<crate::layout_trace::TraceRecord> {
+        self.trace.borrow().records().to_vec()
     }
 
     /// When the marks last counted the view as moving, for the tests.
@@ -2740,6 +2761,7 @@ impl gpui::Focusable for ContinuousView {
 
 impl Render for ContinuousView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.trace.borrow_mut().frame_started(Instant::now());
         self.now_y = crate::player::now_line(window);
         // While a story plays, the manuscript's end needs room for its last
         // lines to come up to NOW; the eight trailing rows are not enough.
@@ -3027,11 +3049,16 @@ impl Render for ContinuousView {
                 let files = self.files.clone();
                 let list = self.list.clone();
                 let seen_wrap = self.seen_wrap.clone();
+                let trace = self.trace.clone();
                 let line_height = self
                     .measured_line_height
                     .unwrap_or_else(|| f32::from(cx.theme().mono_font_size) * LINE_HEIGHT_FACTOR);
                 gpui::canvas(
                     move |bounds, window, cx| {
+                        trace.borrow_mut().laid_out(
+                            (f32::from(bounds.size.width), f32::from(bounds.size.height)),
+                            Instant::now(),
+                        );
                         // The wrap settings the sections lay out with, read
                         // off the top one — drawn this frame, so a resize or
                         // a new face shows here first. A change is measured

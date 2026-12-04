@@ -6313,3 +6313,11 @@
 - **SCOPE:** minor/local
 - **WHAT:** A change in a scroll area's size counts as scroll activity. While the window is being resized, the scrollbar, and in Write mode its file marks, show steadily, then fade 2s after the size stops changing, exactly as after a scroll. The change is in the kit's scrollbar, so every kit scrollbar does the same, Script's included.
 - **WHY:** Found in hands-on testing: resizing the window made the bar flicker. The bar sits at the right edge, which is where the pointer is when dragging that edge, and in Hover mode the bar showed and hid as the pointer slipped on and off it. Making a resize count as activity keeps the bar steady for the whole drag, and it is what macOS does with its own overlay scrollbars. Weighed and declined: freezing the bar as it was when the resize began, ignoring hover until the size settles.
+
+## The layout bench runs both headless and in the real app
+- **WHEN:** 2026-12-03
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (layout performance)
+- **SCOPE:** minor/local
+- **WHAT:** The layout bench's synthetic project comes from one seeded generator (`app/src/synthetic.rs`). There are two ways to take the numbers. An ignored harness test, run in release, scripts the open and a stepped resize. In the real app, `BRINK_GPUI_LAYOUT_TRACE` logs the same three numbers to stderr while someone opens the generated project and resizes the window by hand. The budget is set from the real app's numbers; the harness test exists to catch regressions.
+- **WHY:** The harness shapes text with cosmic-text on gpui's test platform. It is repeatable and fully scripted, but its timings are not CoreText's. The real app's numbers are what an author actually feels, but they can only be taken by hand. Each covers what the other cannot. The maintainer chose the recommendation.
