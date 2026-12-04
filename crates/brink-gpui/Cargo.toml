@@ -97,6 +97,8 @@ gpui-platform = { version = "=0.3.14", package = "gpui-pre-platform", features =
 # `IconName` in the app draws nothing — which is how the fold chevrons went
 # missing while their hitboxes were there all along.
 gpui-kit-assets = { git = "https://github.com/Syynth/gpui-kit", rev = "e8f729ada22f20eb7caef724e822d4c070f7af78" }
+# The performance overlay (`perf-hud`, decision log 2026-12-04).
+gpui-fps = { git = "https://github.com/Syynth/gpui-kit", rev = "e8f729ada22f20eb7caef724e822d4c070f7af78" }
 # Must match gpui-base's lsp-types (the provider traits speak these types).
 lsp-types = "0.97"
 # Watching the project on disk (`app/src/watch.rs`). The same crate the

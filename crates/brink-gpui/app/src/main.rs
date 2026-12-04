@@ -29,6 +29,8 @@ mod layout_trace;
 mod manuscript_scroll;
 mod navigation;
 mod output_log;
+#[cfg(feature = "perf-hud")]
+mod perf_hud;
 mod player;
 mod player_stage;
 mod problems;
@@ -620,6 +622,14 @@ impl Studio {
                 "View",
                 "Stack Crowded Scrollbar Marks (internal)",
                 ToggleStackedScrollbarMarks,
+                None,
+                cx,
+            );
+            #[cfg(feature = "perf-hud")]
+            workspace.register_command(
+                "View",
+                "Performance Overlay",
+                perf_hud::TogglePerformanceOverlay,
                 None,
                 cx,
             );
@@ -2825,8 +2835,21 @@ fn quit_asking(cx: &mut App) {
     .detach();
 }
 
+/// The performance overlay's toggle and, when shown, the overlay itself
+/// (`perf_hud`); nothing without the `perf-hud` feature.
+#[cfg(feature = "perf-hud")]
+fn perf_hud_layer(root: gpui::Div, window: &mut Window, cx: &mut App) -> gpui::Div {
+    root.on_action(|_: &perf_hud::TogglePerformanceOverlay, _, cx| perf_hud::toggle(cx))
+        .children(perf_hud::overlay(window, cx))
+}
+
+#[cfg(not(feature = "perf-hud"))]
+fn perf_hud_layer(root: gpui::Div, _: &mut Window, _: &mut App) -> gpui::Div {
+    root
+}
+
 impl Render for Studio {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The window's `Root` draws the dialog, sheet and notification
         // layers itself (gpui-kit 0.7, `RootPlugin`): this view only composes
         // its own content.
@@ -2951,6 +2974,8 @@ impl Render for Studio {
             // After the workspace: later children paint on top, and a
             // dialog under the window it belongs to is no dialog at all.
             .children(self.quick_open.as_ref().map(|(p, _)| p.clone()))
+            // Last, so it paints over everything, dialogs included.
+            .map(|el| perf_hud_layer(el, window, cx))
     }
 }
 
@@ -6994,6 +7019,32 @@ mod modes_driven {
             h.read(|cx| manuscript.read(cx).last_scrolled_for_test()),
             last
         );
+    }
+
+    /// View ▸ Performance Overlay shows the kit's HUD over the window and
+    /// hides it again (decision log 2026-12-04, "The studio's performance
+    /// overlay is a build feature").
+    #[cfg(feature = "perf-hud")]
+    #[test]
+    fn the_performance_overlay_comes_and_goes() {
+        let dir = scratch_dir("perf_hud");
+        std::fs::write(dir.join("brink.toml"), "[project]\nentry = \"a.ink\"\n")
+            .expect("writing the config");
+        std::fs::write(dir.join("a.ink"), "Hello.\n-> END\n").expect("writing");
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        h.studio(window).expect("open");
+        assert!(!h.read(|cx| crate::perf_hud::shown(cx)));
+        h.dispatch(window, crate::perf_hud::TogglePerformanceOverlay);
+        h.redraw(window);
+        h.redraw(window);
+        assert!(h.read(|cx| crate::perf_hud::shown(cx)));
+        let shot = scratch_dir("shot").join("perf-hud.png");
+        h.screenshot(window, &shot);
+        eprintln!("performance overlay screenshot: {}", shot.display());
+        h.dispatch(window, crate::perf_hud::TogglePerformanceOverlay);
+        h.redraw(window);
+        assert!(!h.read(|cx| crate::perf_hud::shown(cx)));
     }
 
     /// A resize that re-wraps the text leaves the layout cache re-measuring

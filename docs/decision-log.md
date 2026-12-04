@@ -6337,3 +6337,11 @@
 - **SCOPE:** minor/local
 - **WHAT:** The layout bench records a fourth number: the longest manuscript frame while the scrollbar's thumb is dragged. The harness bench drags from the top to the bottom and back; in the real app, `BRINK_GPUI_LAYOUT_TRACE` logs each drag on release. It is held to the budget with the other three.
 - **WHY:** Found in hands-on testing on the 1,000-file synthetic project: dragging the thumb was janky, and none of the three numbers saw it. A drag brings files into view every frame, each drawn for the first time, which is a different cost from an open or a resize. The cause was in the kit: an editor sized to its whole file laid out every line of it, not only the ones in view. Fixing that took a 200-file drag's slowest frame from 123ms to 24ms. The maintainer approved the fix and asked for the number, so a regression of this kind is caught.
+
+## The studio's performance overlay is a build feature
+- **WHEN:** 2026-12-04
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui
+- **SCOPE:** minor/local
+- **WHAT:** brink-gpui gets a performance overlay: the kit's `gpui-fps` HUD (frames per second, a rolling frame-time chart, CPU, GPU and memory), toggled from the View menu. It is behind a `perf-hud` cargo feature, off by default. Without the feature, neither the menu item nor gpui's `profiler` feature is compiled in.
+- **WHY:** The maintainer wants to watch frame times while using the studio on a large project, since that is where the jank shows up. The HUD needs gpui's `profiler` feature, which does a little per-frame timing bookkeeping even while the HUD is hidden. That is instrumentation in the production path, so shipped builds leave it out and testing builds opt in.
