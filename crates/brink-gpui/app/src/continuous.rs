@@ -2330,9 +2330,12 @@ impl ContinuousView {
     fn pinned_geometry(&self, path: &str, cx: &App) -> Option<crate::sticky_lines::Geometry> {
         let (editor, _) = self.editors.borrow().get(path).cloned()?;
         let state = editor.read(cx);
-        // Any line drawn this frame has the text's left edge; the first
-        // line of the file may be above the view, and not laid out.
+        // The start of any line drawn this frame is at the text's left
+        // edge; the file's first line may be above the view, and not laid
+        // out. The first visible offset itself need not start a line
+        // (#3726), so its line's start.
         let first = state.visible_offset_range()?.start;
+        let first = crate::sticky_lines::line_start(&state.value(), first);
         let text_left = state.range_to_bounds(&(first..first))?.left();
         let column = state.input_bounds();
         let view_left = self.list.viewport_bounds().left();
