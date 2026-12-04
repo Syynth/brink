@@ -6305,3 +6305,11 @@
 - **SCOPE:** moderate
 - **WHAT:** The measured-layout work is held to a performance budget on a synthetic project of 1,000 files and 500,000 lines. A bench measures time from open to a complete, exact layout; the longest frame during a window resize; and the time to re-measure after a resize. The numbers are recorded, and the budget is set from the first recorded run.
 - **WHY:** "Feasible at large project sizes" was the maintainer's question, and it can only be answered with a number. A synthetic project keeps the maintainer's own projects out of the repo and lets the size be pushed past any real one. Maintainer agreed with the recommendation.
+
+## Resizing the window shows the scrollbar, as scrolling does
+- **WHEN:** 2026-12-03
+- **PROJECT:** brink (and the gpui kit fork, Syynth/gpui-kit)
+- **SYSTEM:** brink-gpui (Write and Script scrollbars), gpui-kit (scrollbar)
+- **SCOPE:** minor/local
+- **WHAT:** A change in a scroll area's size counts as scroll activity. While the window is being resized, the scrollbar, and in Write mode its file marks, show steadily, then fade 2s after the size stops changing, exactly as after a scroll. The change is in the kit's scrollbar, so every kit scrollbar does the same, Script's included.
+- **WHY:** Found in hands-on testing: resizing the window made the bar flicker. The bar sits at the right edge, which is where the pointer is when dragging that edge, and in Hover mode the bar showed and hid as the pointer slipped on and off it. Making a resize count as activity keeps the bar steady for the whole drag, and it is what macOS does with its own overlay scrollbars. Weighed and declined: freezing the bar as it was when the resize began, ignoring hover until the size settles.

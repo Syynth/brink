@@ -132,6 +132,18 @@ impl Harness {
         })
     }
 
+    /// Resize `window`'s content to `width` x `height`, as dragging its edge
+    /// does, and draw a frame at the new size.
+    pub fn resize(&mut self, window: AnyWindowHandle, width: f32, height: f32) {
+        self.app()
+            .update_window(window, |_, window, cx| {
+                window.resize(gpui::size(gpui::px(width), gpui::px(height)));
+                window.bounds_changed(cx);
+            })
+            .expect("the window is open");
+        self.redraw(window);
+    }
+
     /// Whether `window` is still open.
     pub fn is_open(&mut self, window: AnyWindowHandle) -> bool {
         self.app().update(|cx| cx.windows().contains(&window))

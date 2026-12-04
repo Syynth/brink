@@ -6949,6 +6949,50 @@ mod modes_driven {
         }
     }
 
+    /// Resizing the window counts as moving the view, for the file marks as
+    /// for the kit's bar (decision log 2026-12-03, "Resizing the window
+    /// shows the scrollbar"): they show for the whole drag, rather than
+    /// coming and going as the pointer dragging the edge slips on and off
+    /// them. The window stays wider than the column, so nothing re-wraps.
+    #[test]
+    fn resizing_the_window_shows_the_scrollbar_marks() {
+        let dir = scratch_dir("resize_marks");
+        std::fs::write(dir.join("brink.toml"), "[project]\nentry = \"a.ink\"\n")
+            .expect("writing the config");
+        let prose =
+            |what: &str| -> String { (0..300).map(|i| format!("{what} line {i}.\n")).collect() };
+        std::fs::write(dir.join("a.ink"), format!("-> END\n{}", prose("First"))).expect("writing");
+        std::fs::write(dir.join("b.ink"), prose("Second")).expect("writing");
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        let studio = h.studio(window).expect("open");
+        h.dispatch(window, ModeWrite);
+        let manuscript = h.read(|cx| studio.read(cx).manuscript.clone());
+        let measured = h.settle_until(std::time::Duration::from_secs(5), |h| {
+            h.redraw(window);
+            h.read(|cx| manuscript.read(cx).layout_for_test().0)
+        });
+        assert!(measured);
+        h.resize(window, 1600., 900.);
+        h.redraw(window);
+        let mut last = h.read(|cx| manuscript.read(cx).last_scrolled_for_test());
+        for step in 1..=4 {
+            h.resize(window, 1600. - step as f32 * 30., 900.);
+            let now = h.read(|cx| manuscript.read(cx).last_scrolled_for_test());
+            assert!(
+                now.is_some() && now > last,
+                "step {step}: the resize counted"
+            );
+            last = now;
+        }
+        // A frame at the same size is not a resize.
+        h.redraw(window);
+        assert_eq!(
+            h.read(|cx| manuscript.read(cx).last_scrolled_for_test()),
+            last
+        );
+    }
+
     /// Scrolling up from a file at the end of the project — reopened there,
     /// the files above it never laid out — goes into the file directly
     /// above, not past it: the list counts an unseen file as nothing, so its
