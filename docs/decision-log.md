@@ -6377,3 +6377,11 @@
 - **SCOPE:** moderate
 - **WHAT:** Prose checking in the GPUI studio runs on a thread of its own. The worker hands it a snapshot of what a check needs, and the lints come back as their own message. Definitions, hovers, completions and every other interactive query are answered without waiting on a spell check.
 - **WHY:** Found working #3730. The worker answered every query from one queue, and the macOS spell check is a blocking call the spell server can stall for seconds (3.7s for the first check in a two-file test). A ⌘-click arriving meanwhile found no definition yet and did nothing. Considered and not chosen: answering interactive queries first within each batch (cheap, but a check already running still blocks for its whole length), and fixing only ⌘-click to wait for its answer (it would still land seconds late).
+
+## GPUI completion marks a symbol it cannot reach and adds the INCLUDE
+- **WHEN:** 2026-12-04
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (completion)
+- **SCOPE:** minor/local
+- **WHAT:** In the GPUI studio, a completion for a symbol declared in a file the current file does not reach through its INCLUDEs says so on its row ("from f0020.ink"). Accepting it also inserts the missing `INCLUDE` line, as the web editor's auto-import already does (#312 F). Of several declarations of one name, the nearest file's is offered.
+- **WHY:** Maintainer, trying the ranked completions on the 1,000-file synthetic project: "it should probably also indicate whether it's reachable w/ or w/o adding an include, and add that include if it's not reachable". Without it, accepting a knot from an unincluded file writes a divert the compiler then rejects, and nothing on the row warned of it.
