@@ -583,6 +583,9 @@ pub struct Completion {
     /// label at the cursor: an argument value shows its label and inserts
     /// its literal over what was typed of it.
     pub replace: Option<(String, std::ops::Range<u32>)>,
+    /// Edits made with it elsewhere in the file, as text and byte range: the
+    /// `INCLUDE` a symbol from a file this one does not reach needs.
+    pub extra_edits: Vec<(String, std::ops::Range<u32>)>,
 }
 
 /// Kept as brink's own kind rather than an LSP one so the LSP mapping is
@@ -1328,6 +1331,7 @@ fn completions(
                         kind: CompletionKind::File,
                         detail: None,
                         replace: Some((file, range.clone())),
+                        extra_edits: Vec::new(),
                     })
                     .collect(),
             );
@@ -1370,6 +1374,14 @@ fn completions(
             2
         }
     };
+    // A symbol declared in a file this one does not reach: that file, and
+    // its path from here. A parameter or temp is never imported.
+    let from = |info: &brink_ir::SymbolInfo| {
+        (near(info.file) == 2 && !matches!(info.kind, SymbolKind::Param | SymbolKind::Temp))
+            .then(|| session.file_path(info.file))
+            .flatten()
+            .map(|target| (info.file, brink_db::compute_relative_path(path, target)))
+    };
     let mut ranked: Vec<Ranked> = Vec::new();
 
     // A dotted path is exhaustive: only that knot's members can complete,
@@ -1383,11 +1395,12 @@ fn completions(
             for def_id in ids {
                 if let Some(info) = analysis.index.symbols.get(def_id) {
                     let kind = CompletionKind::Symbol(info.kind);
-                    offer(&mut ranked, typed, suffix, kind, near(info.file));
+                    let candidate = (near(info.file), from(info));
+                    offer(&mut ranked, typed, suffix, kind, candidate);
                 }
             }
         }
-        items.extend(best(ranked));
+        items.extend(best(session, path, ranked));
         return Some(items);
     }
 
@@ -1401,7 +1414,8 @@ fn completions(
             continue;
         }
         let kind = CompletionKind::Symbol(info.kind);
-        offer(&mut ranked, typed, &info.name, kind, near(info.file));
+        let candidate = (near(info.file), from(info));
+        offer(&mut ranked, typed, &info.name, kind, candidate);
     }
     for f in stdlib_completions(&ctx, session.language_dialect()) {
         offer(
@@ -1409,7 +1423,7 @@ fn completions(
             typed,
             f.name,
             CompletionKind::StdlibFunction,
-            1,
+            (1, None),
         );
     }
     if matches!(
@@ -1417,10 +1431,16 @@ fn completions(
         CompletionContext::Divert | CompletionContext::InlineExpr
     ) {
         for label in ["DONE", "END"] {
-            offer(&mut ranked, typed, label, CompletionKind::Builtin, 0);
+            offer(
+                &mut ranked,
+                typed,
+                label,
+                CompletionKind::Builtin,
+                (0, None),
+            );
         }
     }
-    items.extend(best(ranked));
+    items.extend(best(session, path, ranked));
     Some(items)
 }
 
@@ -1428,50 +1448,101 @@ fn completions(
 /// of knots; past this many, typing another letter is quicker than reading.
 const COMPLETION_CAP: usize = 200;
 
-/// A candidate with what it is sorted by: its match (`brink_ide::match_rank`)
-/// and how near its file is (`0` this one, `1` one it includes, `2` any
-/// other).
+/// For a symbol in a file this one does not reach: that file, and its path
+/// relative to this one.
+type From = Option<(brink_ir::FileId, String)>;
+
+/// A candidate with what it is sorted by: its match (`brink_ide::match_rank`),
+/// how near its file is (`0` this one, `1` one it includes, `2` any other),
+/// and for a file out of reach, which one (a nearer declaration wins).
 struct Ranked {
     rank: u8,
     near: u8,
+    from: From,
     item: Completion,
 }
 
-/// Offer `label` if it matches `typed`.
-fn offer(ranked: &mut Vec<Ranked>, typed: &str, label: &str, kind: CompletionKind, near: u8) {
+/// Offer `label` if it matches `typed`. `candidate` is how near its file is,
+/// and which file when it is out of reach.
+fn offer(
+    ranked: &mut Vec<Ranked>,
+    typed: &str,
+    label: &str,
+    kind: CompletionKind,
+    (near, from): (u8, From),
+) {
     if let Some(rank) = brink_ide::match_rank(typed, label) {
         ranked.push(Ranked {
             rank,
             near,
+            from,
             item: Completion {
                 label: label.to_owned(),
                 kind,
                 detail: None,
                 replace: None,
+                extra_edits: Vec::new(),
             },
         });
     }
 }
 
 /// The candidates in the order the menu shows them: best match, nearest
-/// file, shortest name, then by name. One row per name and kind, at most
-/// [`COMPLETION_CAP`] of them.
-fn best(mut ranked: Vec<Ranked>) -> Vec<Completion> {
+/// file, shortest name, then by name. One row per name and kind (the
+/// nearest declaration's), at most [`COMPLETION_CAP`] of them.
+///
+/// A symbol from a file `path` does not reach says where it is from, and
+/// carries the `INCLUDE` that accepting it adds (decision log 2026-12-04,
+/// "GPUI completion marks a symbol it cannot reach and adds the INCLUDE";
+/// the web's auto-import, #312 F).
+fn best(
+    session: &brink_ide::session::IdeSession,
+    path: &str,
+    mut ranked: Vec<Ranked>,
+) -> Vec<Completion> {
+    let distance = |from: &From| {
+        from.as_ref().map(|(_, rel)| {
+            (
+                rel.split('/').filter(|part| *part == "..").count(),
+                rel.split('/').count(),
+                rel.clone(),
+            )
+        })
+    };
     ranked.sort_by(|a, b| {
-        (a.rank, a.near, a.item.label.len(), &a.item.label).cmp(&(
-            b.rank,
-            b.near,
-            b.item.label.len(),
-            &b.item.label,
-        ))
+        (
+            a.rank,
+            a.near,
+            a.item.label.len(),
+            &a.item.label,
+            distance(&a.from),
+        )
+            .cmp(&(
+                b.rank,
+                b.near,
+                b.item.label.len(),
+                &b.item.label,
+                distance(&b.from),
+            ))
     });
     let mut items: Vec<Completion> = Vec::new();
-    for Ranked { item, .. } in ranked {
+    for Ranked { mut item, from, .. } in ranked {
         if items
             .iter()
             .any(|seen| seen.label == item.label && seen.kind == item.kind)
         {
             continue;
+        }
+        if let Some((file, _)) = from
+            && let Some(target) = session.file_path(file)
+        {
+            item.detail = Some(format!("from {target}"));
+            if let Ok(brink_ide::auto_import::AutoImport {
+                edit: Some(edit), ..
+            }) = brink_ide::auto_import::ensure_include(session, path, target)
+            {
+                item.extra_edits = vec![(edit.insert, edit.from..edit.to)];
+            }
         }
         items.push(item);
         if items.len() == COMPLETION_CAP {
@@ -1518,6 +1589,7 @@ fn argument_values(
             kind: CompletionKind::Value,
             detail: v.detail,
             replace: Some((v.value, range.clone())),
+            extra_edits: Vec::new(),
         })
         .collect()
 }

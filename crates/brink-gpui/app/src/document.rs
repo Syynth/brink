@@ -237,6 +237,9 @@ impl Document {
                 let origin = cx.entity().entity_id();
                 let lsp = state.lsp_mut();
                 lsp.completion_menu.max_width = gpui::px(COMPLETION_MENU_WIDTH);
+                lsp.set_completion_highlighter(Rc::new(
+                    gpui_component::input::highlight_characters,
+                ));
                 lsp.hover_provider = Some(Rc::new(BrinkHover {
                     project: project.downgrade(),
                     path: path.clone(),
@@ -1657,6 +1660,9 @@ pub(crate) fn install_language_providers(
     // Room for a value's detail beside its label (a host's descriptions run
     // long); the kit's default truncates them.
     lsp.completion_menu.max_width = gpui::px(COMPLETION_MENU_WIDTH);
+    // The worker offers names holding the typed letters in order, not only
+    // those starting with them, so the menu paints those letters.
+    lsp.set_completion_highlighter(Rc::new(gpui_component::input::highlight_characters));
     lsp.hover_provider = Some(Rc::new(BrinkHover {
         project: project.clone(),
         path: path.clone(),
@@ -1964,8 +1970,11 @@ fn completion_item(item: &Completion, index: &LineIndex) -> lsp::CompletionItem 
         CompletionKind::Value => (lsp::CompletionItemKind::VALUE, String::new()),
         CompletionKind::File => (lsp::CompletionItemKind::FILE, "file".to_owned()),
     };
-    let detail = match item.kind {
-        CompletionKind::Value => item.detail.clone(),
+    let detail = match (item.kind, &item.detail) {
+        (CompletionKind::Value, _) => item.detail.clone(),
+        // A symbol from a file this one does not reach says so beside its
+        // kind: "knot · from f0020.ink".
+        (_, Some(from)) => Some(format!("{detail} \u{b7} {from}")),
         _ => Some(detail),
     };
     // A value writes its literal over what was typed of it, not its label
@@ -1979,11 +1988,25 @@ fn completion_item(item: &Completion, index: &LineIndex) -> lsp::CompletionItem 
             new_text: new_text.clone(),
         })
     });
+    // The INCLUDE a symbol from a file out of reach adds when accepted.
+    let additional_text_edits = (!item.extra_edits.is_empty()).then(|| {
+        item.extra_edits
+            .iter()
+            .map(|(new_text, range)| lsp::TextEdit {
+                range: lsp::Range {
+                    start: position(index, range.start),
+                    end: position(index, range.end),
+                },
+                new_text: new_text.clone(),
+            })
+            .collect()
+    });
     lsp::CompletionItem {
         label: item.label.clone(),
         kind: Some(kind),
         detail,
         text_edit,
+        additional_text_edits,
         ..Default::default()
     }
 }

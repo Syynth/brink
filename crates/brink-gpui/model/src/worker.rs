@@ -2358,6 +2358,20 @@ mod tests {
         };
         let labels: Vec<&str> = items.iter().map(|c| c.label.as_str()).collect();
         assert_eq!(labels, ["f1_kz", "f1_k2", "f1_k10", "xf1_k"]);
+
+        // c.ink is not reached from main.ink: its rows say where they are
+        // from, and carry the INCLUDE that accepting one adds, after the
+        // INCLUDE block. b.ink's, reached already, carry nothing.
+        let include_at = u32::try_from("INCLUDE b.ink\n".len()).expect("small");
+        let far = &items[2];
+        assert_eq!(far.detail.as_deref(), Some("from c.ink"));
+        assert_eq!(
+            far.extra_edits,
+            [("INCLUDE c.ink\n".to_owned(), include_at..include_at)]
+        );
+        let near = &items[1];
+        assert_eq!(near.detail, None);
+        assert!(near.extra_edits.is_empty());
     }
 
     #[test]

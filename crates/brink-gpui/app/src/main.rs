@@ -5809,6 +5809,72 @@ mod modes_driven {
         );
     }
 
+    /// A knot from a file this one does not reach says so on its row, and
+    /// accepting it adds the INCLUDE as well as the name (decision log
+    /// 2026-12-04, "GPUI completion marks a symbol it cannot reach and adds
+    /// the INCLUDE").
+    #[test]
+    fn accepting_a_knot_out_of_reach_adds_its_include() {
+        let dir = scratch_dir("auto_include");
+        std::fs::write(dir.join("brink.toml"), "[project]\nentry = \"main.ink\"\n")
+            .expect("config");
+        std::fs::write(dir.join("main.ink"), "INCLUDE b.ink\nStart.\n-> DONE\n").expect("main");
+        std::fs::write(dir.join("b.ink"), "=== near_knot ===\nB.\n-> DONE\n").expect("b");
+        std::fs::write(dir.join("c.ink"), "=== far_knot ===\nC.\n-> DONE\n").expect("c");
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        h.dispatch(window, ModeWrite);
+        analysed(&mut h, window);
+        let studio = h.studio(window).expect("open");
+        let editor = h
+            .read(|cx| {
+                studio
+                    .read(cx)
+                    .manuscript
+                    .read(cx)
+                    .section_editor("main.ink")
+            })
+            .expect("mounted");
+        h.app_window(window, |window, cx| {
+            editor.update(cx, |state, cx| {
+                state.focus(window, cx);
+                let at = "INCLUDE b.ink\nStart.\n".len();
+                state.set_selected_range(at..at, cx);
+            });
+        });
+        let menu = |h: &mut Harness| {
+            h.read(|cx| {
+                let state = editor.read(cx).completion_menu_state();
+                state.open.then(|| {
+                    state
+                        .items
+                        .iter()
+                        .map(|i| (i.label.clone(), i.detail.clone().unwrap_or_default()))
+                        .collect::<Vec<_>>()
+                })
+            })
+        };
+        h.type_text(window, "-> far_k");
+        let offered = h.settle_until(std::time::Duration::from_secs(5), |h| {
+            h.redraw(window);
+            menu(h).is_some_and(|items| items.first().is_some_and(|(l, _)| l == "far_knot"))
+        });
+        assert!(offered, "far_knot is offered: {:?}", menu(&mut h));
+        assert_eq!(
+            menu(&mut h)
+                .and_then(|items| items.into_iter().next())
+                .map(|(_, d)| d),
+            Some("knot \u{b7} from c.ink".to_owned()),
+            "its row says where it is from"
+        );
+        h.press(window, "enter");
+        let text = h.read(|cx| editor.read(cx).value().to_string());
+        assert_eq!(
+            text, "INCLUDE b.ink\nINCLUDE c.ink\nStart.\n-> far_knot-> DONE\n",
+            "the name where it was typed, and the INCLUDE after the block"
+        );
+    }
+
     /// Typing an `INCLUDE` path in Write offers the project's files, and
     /// accepting one writes the whole path over what was typed (#3731).
     #[test]
