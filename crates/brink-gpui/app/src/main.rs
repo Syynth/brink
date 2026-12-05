@@ -5632,6 +5632,57 @@ mod modes_driven {
         h.advance(std::time::Duration::from_millis(400));
     }
 
+    /// A project of two files, the first including the second and diverting
+    /// to a knot defined there (#3730).
+    fn included_knot_project() -> std::path::PathBuf {
+        let dir = scratch_dir("included_knot");
+        std::fs::write(dir.join("brink.toml"), "[project]\nentry = \"a.ink\"\n").expect("config");
+        std::fs::write(
+            dir.join("a.ink"),
+            "INCLUDE b.ink\nIn the first file.\n-> b_knot\n",
+        )
+        .expect("a");
+        std::fs::write(
+            dir.join("b.ink"),
+            "=== b_knot ===\nIn the second file.\n-> END\n",
+        )
+        .expect("b");
+        dir
+    }
+
+    /// Where `needle` is drawn in the Write view's `path` section.
+    fn text_centre(
+        h: &mut Harness,
+        window: AnyWindowHandle,
+        path: &str,
+        needle: &str,
+    ) -> (f32, f32) {
+        let studio = h.studio(window).expect("open");
+        let editor = h
+            .read(|cx| studio.read(cx).manuscript.read(cx).section_editor(path))
+            .expect("mounted");
+        let at = h.read(|cx| {
+            let state = editor.read(cx);
+            let start = state.value().find(needle).expect("the text is there");
+            state.range_to_bounds(&(start..start + needle.len()))
+        });
+        let centre = at.expect("the text is on screen").center();
+        (f32::from(centre.x), f32::from(centre.y))
+    }
+
+    /// The selected text in the Write view's `path` section.
+    fn section_selection(h: &mut Harness, window: AnyWindowHandle, path: &str) -> String {
+        let studio = h.studio(window).expect("open");
+        let editor = h
+            .read(|cx| studio.read(cx).manuscript.read(cx).section_editor(path))
+            .expect("mounted");
+        h.read(|cx| {
+            let state = editor.read(cx);
+            let range = state.selected_range();
+            state.value()[range].to_string()
+        })
+    }
+
     /// Wait for the first analysis, so the session has the project's files.
     fn analysed(h: &mut Harness, window: AnyWindowHandle) {
         let studio = h.studio(window).expect("open");
@@ -5639,6 +5690,31 @@ mod modes_driven {
             h.read(|cx| studio.read(cx).project.read(cx).has_analyzed())
         });
         assert!(done, "the first analysis finished");
+    }
+
+    /// ⌘-click on a divert to a knot in an INCLUDEd file goes there, in
+    /// Write: the knot's name is selected in its own section (#3730). The
+    /// click comes straight after the ⌘-hover, before the hover's answer,
+    /// and the first prose check (seconds, on macOS) is running meanwhile;
+    /// neither may drop it.
+    #[test]
+    fn a_cmd_click_follows_a_divert_into_an_included_file() {
+        let mut h = Harness::new();
+        let window = h.open(&included_knot_project());
+        h.dispatch(window, ModeWrite);
+        analysed(&mut h, window);
+        let (x, y) = text_centre(&mut h, window, "a.ink", "b_knot");
+        h.hover_with(window, x, y, gpui::Modifiers::command());
+        h.click_with(window, x, y, gpui::Modifiers::command());
+        let arrived = h.settle_until(std::time::Duration::from_secs(2), |h| {
+            h.redraw(window);
+            section_selection(h, window, "b.ink") == "b_knot"
+        });
+        assert!(
+            arrived,
+            "the knot is selected in b.ink; selected there: {:?}",
+            section_selection(&mut h, window, "b.ink")
+        );
     }
 
     /// Typing an `INCLUDE` path in Write offers the project's files, and
@@ -5721,6 +5797,28 @@ mod modes_driven {
             "the whole path is written once: {text:?}"
         );
         assert!(!text.contains("parts/parts"), "{text:?}");
+    }
+
+    /// F12 on the same divert goes there too: it asks the worker itself
+    /// rather than following a ⌘-hover.
+    #[test]
+    fn go_to_definition_follows_a_divert_into_an_included_file() {
+        let mut h = Harness::new();
+        let window = h.open(&included_knot_project());
+        h.dispatch(window, ModeWrite);
+        analysed(&mut h, window);
+        let (x, y) = text_centre(&mut h, window, "a.ink", "b_knot");
+        h.click_with(window, x, y, gpui::Modifiers::default());
+        h.press(window, "f12");
+        let arrived = h.settle_until(std::time::Duration::from_secs(5), |h| {
+            h.redraw(window);
+            section_selection(h, window, "b.ink") == "b_knot"
+        });
+        assert!(
+            arrived,
+            "the knot is selected in b.ink; selected there: {:?}",
+            section_selection(&mut h, window, "b.ink")
+        );
     }
 
     // `wierd` is a typo to every checker; a word one dictionary merely
