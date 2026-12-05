@@ -6369,3 +6369,11 @@
 - **SCOPE:** moderate
 - **WHAT:** Completion on an `INCLUDE` path offers every `.ink` file in the project as a path relative to the including file. It leaves out the including file itself, the files it already includes, and `std/`. It is built in `brink-ide`'s shared completion, not in brink-gpui alone (#3731).
 - **WHY:** One implementation reaches the LSP, the web studio and the GPUI studio. Offering only files not yet included keeps the list to the useful choices on a large project.
+
+## The GPUI studio checks prose on its own thread
+- **WHEN:** 2026-12-04
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (worker)
+- **SCOPE:** moderate
+- **WHAT:** Prose checking in the GPUI studio runs on a thread of its own. The worker hands it a snapshot of what a check needs, and the lints come back as their own message. Definitions, hovers, completions and every other interactive query are answered without waiting on a spell check.
+- **WHY:** Found working #3730. The worker answered every query from one queue, and the macOS spell check is a blocking call the spell server can stall for seconds (3.7s for the first check in a two-file test). A ⌘-click arriving meanwhile found no definition yet and did nothing. Considered and not chosen: answering interactive queries first within each batch (cheap, but a check already running still blocks for its whole length), and fixing only ⌘-click to wait for its answer (it would still land seconds late).
