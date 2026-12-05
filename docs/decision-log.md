@@ -6345,3 +6345,11 @@
 - **SCOPE:** minor/local
 - **WHAT:** brink-gpui gets a performance overlay: the kit's `gpui-fps` HUD (frames per second, a rolling frame-time chart, CPU, GPU and memory), toggled from the View menu. It is behind a `perf-hud` cargo feature, off by default. Without the feature, neither the menu item nor gpui's `profiler` feature is compiled in.
 - **WHY:** The maintainer wants to watch frame times while using the studio on a large project, since that is where the jank shows up. The HUD needs gpui's `profiler` feature, which does a little per-frame timing bookkeeping even while the HUD is hidden. That is instrumentation in the production path, so shipped builds leave it out and testing builds opt in.
+
+## Scrolling on a large project is good enough as it stands
+- **WHEN:** 2026-12-04
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (layout performance)
+- **SCOPE:** minor/local
+- **WHAT:** No more work on Write-mode scrolling performance for now. A temporary frame log in the release app (1,000-file synthetic project, 60Hz display) measured two cases. Wheel and trackpad scrolling: median frame 3ms, p99 11ms, slowest 16ms. Large scrollbar-thumb drags: median 5–8ms, p99 about 16ms, slowest 23ms, so a frame is dropped now and then during a big jump. Neither case gets further optimisation, so drawing rough text for files the thumb only passes over is not pursued.
+- **WHY:** Maintainer, after scrolling by hand: "performance is great". On the drags: "i was dragging past 1,000,000+ words, so i am comfortable w/ that". An occasional dropped frame while jumping that far is acceptable, and the change that would remove it is a design change to how sections draw. The earlier scroll spikes blamed on the kit's text shaping were a bad measurement (the macOS sampler was attached). A probe found the shaping cache doing its job: no rows re-shaped because their colours changed, almost none dropped from the cache.
