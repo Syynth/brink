@@ -36,6 +36,7 @@ use brink_ir::hir::projection::SpanKind;
 mod harper;
 #[cfg(target_os = "macos")]
 mod macos;
+pub(crate) mod thread;
 
 /// Which grammar the editor checks while the author types.
 ///
@@ -322,41 +323,74 @@ pub struct Checker {
     os: Option<macos::OsChecker>,
 }
 
-impl Checker {
-    /// Check one file. `None` when the file is not in the session.
-    pub fn check(
-        &mut self,
-        session: &IdeSession,
-        path: &str,
-        dictionary: &[String],
-        dialect: Option<&str>,
-        grammar: Grammar,
-    ) -> Option<Vec<ProseLint>> {
+/// What a check reads of one file, taken from the session on the worker so
+/// the check itself can run on a thread that has no session (decision log
+/// 2026-12-04, "The GPUI studio checks prose on its own thread").
+#[derive(Debug, Clone)]
+pub struct ProseText {
+    /// The file's text.
+    pub source: String,
+    /// Its prose, as byte ranges of `source` ([`prose_ranges`]).
+    pub ranges: Vec<(u32, u32)>,
+}
+
+impl ProseText {
+    /// `path`'s text and prose. `None` when the file is not in the session.
+    #[must_use]
+    pub fn of(session: &IdeSession, path: &str) -> Option<Self> {
         let id = session.file_id(path)?;
         let source = session.source(id)?.to_owned();
         let projection = session.projection(id)?;
-        let ranges = prose_ranges(&projection.spans);
+        Some(Self {
+            ranges: prose_ranges(&projection.spans),
+            source,
+        })
+    }
+
+    /// The text of each prose range `start..end` (bytes) touches, once
+    /// each, leaving out the blank ones: what a grammar-model check reads.
+    #[must_use]
+    pub fn touched(&self, start: u32, end: u32) -> Vec<String> {
+        let touched = spans_touching(&self.ranges, start, end);
+        let mut seen = BTreeSet::new();
+        touched
+            .iter()
+            .filter_map(|&(a, b)| self.source.get(a as usize..b as usize))
+            .filter(|text| !text.trim().is_empty() && seen.insert(*text))
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+impl Checker {
+    /// Check one file's prose.
+    pub fn check(
+        &mut self,
+        text: &ProseText,
+        dictionary: &[String],
+        dialect: Option<&str>,
+        grammar: Grammar,
+    ) -> Vec<ProseLint> {
+        let ProseText { source, ranges } = text;
         if ranges.is_empty() {
-            return Some(Vec::new());
+            return Vec::new();
         }
-        let units = Units::new(&source);
+        let units = Units::new(source);
         let spans: Vec<(u32, u32)> = ranges
             .iter()
             .map(|&(a, b)| (units.to_utf16(a), units.to_utf16(b)))
             .collect();
-        let found = self.run(&source, &ranges, &spans, dictionary, dialect, grammar);
-        Some(
-            found
-                .into_iter()
-                .map(|lint| ProseLint {
-                    start: units.to_byte(lint.start),
-                    end: units.to_byte(lint.end),
-                    kind: lint.kind,
-                    message: lint.message,
-                    fixes: lint.fixes,
-                })
-                .collect(),
-        )
+        let found = self.run(source, ranges, &spans, dictionary, dialect, grammar);
+        found
+            .into_iter()
+            .map(|lint| ProseLint {
+                start: units.to_byte(lint.start),
+                end: units.to_byte(lint.end),
+                kind: lint.kind,
+                message: lint.message,
+                fixes: lint.fixes,
+            })
+            .collect()
     }
 
     /// "Check Grammar with Apple Intelligence" over the prose spans that
@@ -364,33 +398,16 @@ impl Checker {
     /// a sentence at a time and the findings are kept per span (spec §7).
     /// `Some` when it is answered at once; otherwise the answer comes from
     /// [`Checker::model_chunk_done`].
-    #[allow(clippy::too_many_arguments)]
+    ///
+    /// `texts` are the spans' own text ([`ProseText::touched`]).
     pub fn check_grammar(
         &mut self,
-        session: &IdeSession,
         path: &str,
-        start: u32,
-        end: u32,
+        texts: Vec<String>,
         dictionary: &[String],
         dialect: Option<&str>,
         report: &ModelReport,
     ) -> Option<ModelCheck> {
-        // A file the session does not have holds no prose to check; `None`
-        // here would read as "started".
-        let Some((source, projection)) = session
-            .file_id(path)
-            .and_then(|id| Some((session.source(id)?.to_owned(), session.projection(id)?)))
-        else {
-            return Some(ModelCheck::NoProse);
-        };
-        let touched = spans_touching(&prose_ranges(&projection.spans), start, end);
-        let mut seen = BTreeSet::new();
-        let texts: Vec<String> = touched
-            .iter()
-            .filter_map(|&(a, b)| source.get(a as usize..b as usize))
-            .filter(|text| !text.trim().is_empty() && seen.insert(*text))
-            .map(str::to_owned)
-            .collect();
         if texts.is_empty() {
             return Some(ModelCheck::NoProse);
         }
@@ -401,7 +418,7 @@ impl Checker {
             .start_model_check(path, texts, dictionary, dialect, report);
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = (dictionary, dialect, report);
+            let _ = (path, dictionary, dialect, report);
             Some(ModelCheck::Unavailable)
         }
     }
