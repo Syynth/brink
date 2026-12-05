@@ -42,6 +42,18 @@ pub enum CompletionContext {
     /// corruption outright; completing a cue's second word onward is future
     /// work, not this issue's scope.
     CueName,
+    /// In the path of an `INCLUDE` line: complete a file to include
+    /// (#3731, decision log 2026-12-04, "INCLUDE path completion lives in
+    /// brink-ide and offers files not yet included"). The candidates come
+    /// from [`include_path_completions`], not the symbol index.
+    ///
+    /// `start` is the byte offset where the path begins. A client replaces
+    /// from there to the caret: a path holds `.` and `/`, which a
+    /// word-based replacement would split, leaving `../a` + `b.ink` behind.
+    ///
+    /// An ink construct only: the native surface has no `INCLUDE`, so a
+    /// `.brink` file's consumer treats this as [`CompletionContext::General`].
+    IncludePath { start: usize },
     /// Default — show everything.
     General,
 }
@@ -54,6 +66,18 @@ pub fn detect_completion_context(source: &str, byte_offset: usize) -> Completion
     let trimmed = line_prefix.trim_start();
 
     let is_logic_line = trimmed.starts_with('~');
+
+    // An `INCLUDE` path is a file name, not code: none of the scans below
+    // apply (its `.` would read as a dotted path). The keyword must be
+    // followed by whitespace, so the caret on the keyword itself still
+    // completes the keyword.
+    if let Some(rest) = trimmed.strip_prefix("INCLUDE")
+        && rest.starts_with(char::is_whitespace)
+    {
+        return CompletionContext::IncludePath {
+            start: byte_offset - rest.trim_start().len(),
+        };
+    }
 
     // A cue line (issue #2134): the cursor sits right after `@` at the start
     // of the line, with at most a partial **first word** of the name typed
@@ -257,7 +281,9 @@ pub fn is_visible_in_context(
         // children nor a cue name (issue #2134 — a cue is not a
         // `SymbolInfo` at all, unlike every other context here) come from
         // the ordinary symbol-index loop this function gates.
-        CompletionContext::DottedPath { .. } | CompletionContext::CueName => false,
+        CompletionContext::DottedPath { .. }
+        | CompletionContext::CueName
+        | CompletionContext::IncludePath { .. } => false,
         CompletionContext::InlineExpr => matches!(
             info.kind,
             SymbolKind::Variable
@@ -296,6 +322,101 @@ pub fn is_visible_in_context(
     }
 }
 
+/// The identifier being typed before `byte_offset`: the run of letters,
+/// digits and `_` that ends there. Empty after a space or punctuation.
+#[must_use]
+pub fn typed_word(source: &str, byte_offset: usize) -> &str {
+    let before = source.get(..byte_offset).unwrap_or_default();
+    let start = before
+        .char_indices()
+        .rev()
+        .take_while(|&(_, c)| c.is_alphanumeric() || c == '_')
+        .last()
+        .map_or(before.len(), |(i, _)| i);
+    &before[start..]
+}
+
+/// How well `label` matches `typed`, the identifier before the caret, for
+/// an editor whose menu shows items in the order given and narrows nothing
+/// itself. Lower is better: `0` exact, `1` a prefix with case kept, `2` a
+/// prefix ignoring case, `3` a substring, `4` the typed letters in order.
+/// `None` when it does not match at all. Anything matches nothing typed.
+#[must_use]
+pub fn match_rank(typed: &str, label: &str) -> Option<u8> {
+    if typed.is_empty() {
+        return Some(4);
+    }
+    if label == typed {
+        return Some(0);
+    }
+    if label.starts_with(typed) {
+        return Some(1);
+    }
+    let (typed, label) = (typed.to_lowercase(), label.to_lowercase());
+    if label.starts_with(&typed) {
+        return Some(2);
+    }
+    if label.contains(&typed) {
+        return Some(3);
+    }
+    let mut rest = label.chars();
+    typed
+        .chars()
+        .all(|c| rest.by_ref().any(|l| l == c))
+        .then_some(4)
+}
+
+/// The files an `INCLUDE` line in `including` (a project key, `/`-separated)
+/// can name, as paths relative to its folder, sorted. Every `.ink` file in
+/// `files` except the including file itself, the files it already includes,
+/// and the mounted `std/` (decision log 2026-12-04, "INCLUDE path completion
+/// lives in brink-ide and offers files not yet included").
+///
+/// `start..byte_offset` of `source` is the path typed so far
+/// ([`CompletionContext::IncludePath`]): only files whose relative path
+/// contains it are offered, ignoring case, those it starts first. The
+/// `INCLUDE` line the caret is on does not count as already including its
+/// file, so completing over an existing path still offers the file it names.
+#[must_use]
+pub fn include_path_completions<'a>(
+    including: &str,
+    source: &str,
+    start: usize,
+    byte_offset: usize,
+    files: impl IntoIterator<Item = &'a str>,
+) -> Vec<String> {
+    let typed = source
+        .get(start..byte_offset)
+        .unwrap_or_default()
+        .to_lowercase();
+    let caret_line = source[..byte_offset.min(source.len())]
+        .bytes()
+        .filter(|&b| b == b'\n')
+        .count();
+    let included: std::collections::BTreeSet<String> = source
+        .lines()
+        .enumerate()
+        .filter(|&(line, _)| line != caret_line)
+        .filter_map(|(_, text)| text.trim_start().strip_prefix("INCLUDE"))
+        .filter(|rest| rest.starts_with(char::is_whitespace))
+        .map(|rest| brink_db::resolve_include_path(including, rest.trim()))
+        .collect();
+    let mut paths: Vec<String> = files
+        .into_iter()
+        .filter(|file| {
+            std::path::Path::new(file)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("ink"))
+        })
+        .filter(|file| *file != including && !file.starts_with("std/"))
+        .filter(|file| !included.contains(*file))
+        .map(|file| brink_db::compute_relative_path(including, file))
+        .filter(|path| path.to_lowercase().contains(&typed))
+        .collect();
+    paths.sort_by_key(|path| (!path.to_lowercase().starts_with(&typed), path.clone()));
+    paths
+}
+
 /// Whether `ctx` is a call-expression position where a T1b stdlib slice 1
 /// call is legal (docs/t1b-surface-spec.md §5 — expression position only:
 /// `~` lines, block statements, call arguments, condition expressions).
@@ -331,6 +452,99 @@ pub fn stdlib_completions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_typed_word_is_the_identifier_before_the_caret() {
+        assert_eq!(typed_word("-> f1_k", 7), "f1_k");
+        assert_eq!(typed_word("-> ", 3), "");
+        assert_eq!(typed_word("{gold", 5), "gold");
+        assert_eq!(typed_word("knot.st", 7), "st");
+    }
+
+    #[test]
+    fn a_match_ranks_exact_then_prefix_then_substring_then_letters() {
+        assert_eq!(match_rank("f1_k2", "f1_k2"), Some(0));
+        assert_eq!(match_rank("f1_k", "f1_k2"), Some(1));
+        assert_eq!(match_rank("F1_K", "f1_k2"), Some(2));
+        assert_eq!(match_rank("1_k", "f1_k2"), Some(3));
+        assert_eq!(match_rank("fk2", "f1_k2"), Some(4));
+        assert_eq!(
+            match_rank("f1_k", "f79_k3"),
+            None,
+            "the letters out of order"
+        );
+        assert_eq!(match_rank("zz", "f1_k2"), None);
+        assert_eq!(match_rank("", "anything"), Some(4));
+    }
+
+    #[test]
+    fn an_include_path_is_its_own_context_starting_after_the_keyword() {
+        for src in ["INCLUDE ", "INCLUDE ../sha", "  INCLUDE  f0001.i"] {
+            let ctx = detect_completion_context(src, src.len());
+            let start = src.find("INCLUDE").expect("keyword") + "INCLUDE".len();
+            let start = start + src[start..].len() - src[start..].trim_start().len();
+            assert!(
+                matches!(ctx, CompletionContext::IncludePath { start: s } if s == start),
+                "{src:?} gave {ctx:?}"
+            );
+        }
+        // The keyword itself, or a word that only starts with it, is not.
+        for src in ["INCLUDE", "INCLUDES all"] {
+            assert!(
+                !matches!(
+                    detect_completion_context(src, src.len()),
+                    CompletionContext::IncludePath { .. }
+                ),
+                "{src:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn include_completion_offers_the_ink_files_not_yet_included() {
+        let files = [
+            "story.ink",
+            "chapters/one.ink",
+            "chapters/two.ink",
+            "notes.txt",
+            "lib.brink",
+            "std/core.ink",
+            "shared/util.ink",
+        ];
+        let source = "INCLUDE ../shared/util.ink\nINCLUDE \n";
+        let caret = source.len() - 1;
+        assert_eq!(
+            include_path_completions("chapters/one.ink", source, caret, caret, files),
+            ["../story.ink", "two.ink"],
+            "not itself, not one it includes, not std/, only .ink"
+        );
+    }
+
+    #[test]
+    fn include_completion_narrows_to_what_was_typed() {
+        let files = ["one.ink", "parts/two.ink", "parts/three.ink", "art.ink"];
+        let source = "INCLUDE ART\n";
+        let (start, caret) = (8, 11);
+        assert_eq!(
+            include_path_completions("one.ink", source, start, caret, files),
+            ["art.ink", "parts/three.ink", "parts/two.ink"],
+            "containing it, ignoring case, the ones starting with it first"
+        );
+        let source = "INCLUDE parts/tw\n";
+        assert_eq!(
+            include_path_completions("one.ink", source, 8, 16, files),
+            ["parts/two.ink"]
+        );
+    }
+
+    #[test]
+    fn include_completion_still_offers_the_file_on_the_caret_line() {
+        let source = "INCLUDE two.ink\n";
+        assert_eq!(
+            include_path_completions("one.ink", source, 8, 10, ["one.ink", "two.ink"]),
+            ["two.ink"]
+        );
+    }
 
     #[test]
     fn context_divert() {

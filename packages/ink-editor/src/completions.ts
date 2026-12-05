@@ -28,6 +28,8 @@ const KIND_MAP: Record<string, string> = {
   // Cue-name completions (#2134): matches the LSP side's
   // `CompletionItemKind::CONSTANT`.
   cue: "constant",
+  // A file an `INCLUDE` line can name (#3731).
+  file: "text",
 };
 
 /** Map a wasm completion `kind` to a CodeMirror completion `type` (its icon).
@@ -155,36 +157,49 @@ export interface CompletionsOptions {
   autoImport?: AutoImportFn;
 }
 
+/**
+ * The completion source: asks the session at the caret and maps its items.
+ *
+ * It asks only where a word is being typed, on an explicit request, or in
+ * the path of an `INCLUDE` line (#3731), where a space or a `/` leaves no
+ * word but the path still completes. The session decides what an `INCLUDE`
+ * line offers; this only needs to know to ask. Items that carry
+ * `replace_from` replace from there rather than from the word's start.
+ */
+export function brinkCompletionSource(
+  options: CompletionsOptions,
+): (ctx: CompletionContext) => CompletionResult | null | Promise<CompletionResult | null> {
+  return (ctx) => {
+    const word = ctx.matchBefore(/[\w.]+/);
+    const includePath = ctx.matchBefore(/^[ \t]*INCLUDE[ \t]+\S*/);
+    if (!word && !includePath && !ctx.explicit) return null;
+
+    const wordFrom = word ? word.from : ctx.pos;
+    const source = ctx.state.doc.toString();
+
+    const build = (items: CompletionItem[]): CompletionResult | null => {
+      if (items.length === 0) return null;
+      const from = items.find((item) => item.replace_from != null)?.replace_from ?? wordFrom;
+      return {
+        from,
+        options: items.map((item) => toCompletionOption(item, options.autoImport)),
+      };
+    };
+
+    let produced: CompletionItem[] | Promise<CompletionItem[]>;
+    try {
+      produced = options.getCompletions(source, ctx.pos);
+    } catch {
+      return null;
+    }
+    if (produced instanceof Promise) {
+      // A rejected pull (superseded/teardown) reads as "no completions".
+      return produced.then(build, () => null);
+    }
+    return build(produced);
+  };
+}
+
 export function completionsExtension(options: CompletionsOptions): Extension {
-  return autocompletion({
-    override: [
-      (ctx: CompletionContext): CompletionResult | null | Promise<CompletionResult | null> => {
-        const word = ctx.matchBefore(/[\w.]+/);
-        if (!word && !ctx.explicit) return null;
-
-        const from = word ? word.from : ctx.pos;
-        const source = ctx.state.doc.toString();
-
-        const build = (items: CompletionItem[]): CompletionResult | null => {
-          if (items.length === 0) return null;
-          return {
-            from,
-            options: items.map((item) => toCompletionOption(item, options.autoImport)),
-          };
-        };
-
-        let produced: CompletionItem[] | Promise<CompletionItem[]>;
-        try {
-          produced = options.getCompletions(source, ctx.pos);
-        } catch {
-          return null;
-        }
-        if (produced instanceof Promise) {
-          // A rejected pull (superseded/teardown) reads as "no completions".
-          return produced.then(build, () => null);
-        }
-        return build(produced);
-      },
-    ],
-  });
+  return autocompletion({ override: [brinkCompletionSource(options)] });
 }

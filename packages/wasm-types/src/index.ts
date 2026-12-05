@@ -503,6 +503,13 @@ export interface CompletionItem {
    * out-of-scope completions (the auto-import target).
    */
   source_file?: string | null;
+  /**
+   * Where the replacement starts, in the editor's coordinates, when it is
+   * not the start of the word at the caret: an `INCLUDE` path (#3731), whose
+   * `/` and `.` a word-based replacement would split. The replacement runs
+   * from here to the caret. Absent ⇒ the word at the caret.
+   */
+  replace_from?: number | null;
 }
 
 export interface HoverInfo {

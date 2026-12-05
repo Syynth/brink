@@ -26,6 +26,7 @@ mod knots;
 mod landing;
 mod layout_cache;
 mod layout_trace;
+mod manuscript_find;
 mod manuscript_scroll;
 mod navigation;
 mod output_log;
@@ -5630,6 +5631,352 @@ mod modes_driven {
         let centre = bounds.center();
         h.hover(window, f32::from(centre.x), f32::from(centre.y));
         h.advance(std::time::Duration::from_millis(400));
+    }
+
+    /// A project of two files, the first including the second and diverting
+    /// to a knot defined there (#3730).
+    fn included_knot_project() -> std::path::PathBuf {
+        let dir = scratch_dir("included_knot");
+        std::fs::write(dir.join("brink.toml"), "[project]\nentry = \"a.ink\"\n").expect("config");
+        std::fs::write(
+            dir.join("a.ink"),
+            "INCLUDE b.ink\nIn the first file.\n-> b_knot\n",
+        )
+        .expect("a");
+        std::fs::write(
+            dir.join("b.ink"),
+            "=== b_knot ===\nIn the second file.\n-> END\n",
+        )
+        .expect("b");
+        dir
+    }
+
+    /// Where `needle` is drawn in the Write view's `path` section.
+    fn text_centre(
+        h: &mut Harness,
+        window: AnyWindowHandle,
+        path: &str,
+        needle: &str,
+    ) -> (f32, f32) {
+        let studio = h.studio(window).expect("open");
+        let editor = h
+            .read(|cx| studio.read(cx).manuscript.read(cx).section_editor(path))
+            .expect("mounted");
+        let at = h.read(|cx| {
+            let state = editor.read(cx);
+            let start = state.value().find(needle).expect("the text is there");
+            state.range_to_bounds(&(start..start + needle.len()))
+        });
+        let centre = at.expect("the text is on screen").center();
+        (f32::from(centre.x), f32::from(centre.y))
+    }
+
+    /// The selected text in the Write view's `path` section.
+    fn section_selection(h: &mut Harness, window: AnyWindowHandle, path: &str) -> String {
+        let studio = h.studio(window).expect("open");
+        let editor = h
+            .read(|cx| studio.read(cx).manuscript.read(cx).section_editor(path))
+            .expect("mounted");
+        h.read(|cx| {
+            let state = editor.read(cx);
+            let range = state.selected_range();
+            state.value()[range].to_string()
+        })
+    }
+
+    /// Wait for the first analysis, so the session has the project's files.
+    fn analysed(h: &mut Harness, window: AnyWindowHandle) {
+        let studio = h.studio(window).expect("open");
+        let done = h.settle_until(std::time::Duration::from_secs(20), |h| {
+            h.read(|cx| studio.read(cx).project.read(cx).has_analyzed())
+        });
+        assert!(done, "the first analysis finished");
+    }
+
+    /// ⌘-click on a divert to a knot in an INCLUDEd file goes there, in
+    /// Write: the knot's name is selected in its own section (#3730). The
+    /// click comes straight after the ⌘-hover, before the hover's answer,
+    /// and the first prose check (seconds, on macOS) is running meanwhile;
+    /// neither may drop it.
+    #[test]
+    fn a_cmd_click_follows_a_divert_into_an_included_file() {
+        let mut h = Harness::new();
+        let window = h.open(&included_knot_project());
+        h.dispatch(window, ModeWrite);
+        analysed(&mut h, window);
+        let (x, y) = text_centre(&mut h, window, "a.ink", "b_knot");
+        h.hover_with(window, x, y, gpui::Modifiers::command());
+        h.click_with(window, x, y, gpui::Modifiers::command());
+        let arrived = h.settle_until(std::time::Duration::from_secs(2), |h| {
+            h.redraw(window);
+            section_selection(h, window, "b.ink") == "b_knot"
+        });
+        assert!(
+            arrived,
+            "the knot is selected in b.ink; selected there: {:?}",
+            section_selection(&mut h, window, "b.ink")
+        );
+    }
+
+    /// ⌘F in Write opens the manuscript's find bar, not a section's own
+    /// find panel, and its matches span every file in manuscript order:
+    /// Enter steps from one file into the next, ⇧Enter steps back, Escape
+    /// closes it and leaves the caret on the match (#3729).
+    #[test]
+    fn cmd_f_in_write_finds_across_the_whole_manuscript() {
+        let dir = scratch_dir("manuscript_find");
+        std::fs::write(dir.join("brink.toml"), "[project]\nentry = \"a.ink\"\n").expect("config");
+        std::fs::write(
+            dir.join("a.ink"),
+            "INCLUDE b.ink\nThe lamp is lit.\n-> b_knot\n",
+        )
+        .expect("a");
+        std::fs::write(
+            dir.join("b.ink"),
+            "=== b_knot ===\nA second Lamp.\n-> END\n",
+        )
+        .expect("b");
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        h.dispatch(window, ModeWrite);
+        analysed(&mut h, window);
+        let studio = h.studio(window).expect("open");
+        let manuscript = h.read(|cx| studio.read(cx).manuscript.clone());
+        let (x, y) = text_centre(&mut h, window, "a.ink", "INCLUDE");
+        h.click_with(window, x, y, gpui::Modifiers::default());
+
+        h.press(window, "cmd-f");
+        let find = |h: &mut Harness| h.read(|cx| manuscript.read(cx).find_for_test(cx));
+        assert_eq!(
+            find(&mut h),
+            Some((String::new(), 0, None)),
+            "the bar opened"
+        );
+        h.type_text(window, "lamp");
+        assert_eq!(
+            find(&mut h),
+            Some(("lamp".to_owned(), 2, Some(0))),
+            "both files' lamps, case aside, the first after the caret current"
+        );
+        let selected = |h: &mut Harness, path: &str| section_selection(h, window, path);
+        let shown = h.settle_until(std::time::Duration::from_secs(2), |h| {
+            h.redraw(window);
+            selected(h, "a.ink") == "lamp"
+        });
+        assert!(
+            shown,
+            "a.ink's lamp is selected: {:?}",
+            selected(&mut h, "a.ink")
+        );
+
+        h.press(window, "enter");
+        let next = h.settle_until(std::time::Duration::from_secs(2), |h| {
+            h.redraw(window);
+            selected(h, "b.ink") == "Lamp"
+        });
+        assert!(
+            next,
+            "Enter goes on into b.ink: {:?}",
+            selected(&mut h, "b.ink")
+        );
+        assert_eq!(find(&mut h).map(|f| f.2), Some(Some(1)));
+        h.press(window, "shift-enter");
+        assert_eq!(
+            find(&mut h).map(|f| f.2),
+            Some(Some(0)),
+            "⇧Enter steps back"
+        );
+        h.press(window, "enter");
+
+        let shot = scratch_dir("shot").join("manuscript-find.png");
+        h.screenshot(window, &shot);
+        eprintln!("manuscript find screenshot: {}", shot.display());
+        h.press(window, "escape");
+        assert_eq!(find(&mut h), None, "Escape closes the bar");
+        h.type_text(window, "!");
+        let text = h.read(|cx| {
+            manuscript
+                .read(cx)
+                .section_editor("b.ink")
+                .expect("mounted")
+                .read(cx)
+                .value()
+                .to_string()
+        });
+        assert!(
+            text.contains("A second !."),
+            "the caret was left on the match in b.ink, which typing replaces: {text:?}"
+        );
+    }
+
+    /// A knot from a file this one does not reach says so on its row, and
+    /// accepting it adds the INCLUDE as well as the name (decision log
+    /// 2026-12-04, "GPUI completion marks a symbol it cannot reach and adds
+    /// the INCLUDE").
+    #[test]
+    fn accepting_a_knot_out_of_reach_adds_its_include() {
+        let dir = scratch_dir("auto_include");
+        std::fs::write(dir.join("brink.toml"), "[project]\nentry = \"main.ink\"\n")
+            .expect("config");
+        std::fs::write(dir.join("main.ink"), "INCLUDE b.ink\nStart.\n-> DONE\n").expect("main");
+        std::fs::write(dir.join("b.ink"), "=== near_knot ===\nB.\n-> DONE\n").expect("b");
+        std::fs::write(dir.join("c.ink"), "=== far_knot ===\nC.\n-> DONE\n").expect("c");
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        h.dispatch(window, ModeWrite);
+        analysed(&mut h, window);
+        let studio = h.studio(window).expect("open");
+        let editor = h
+            .read(|cx| {
+                studio
+                    .read(cx)
+                    .manuscript
+                    .read(cx)
+                    .section_editor("main.ink")
+            })
+            .expect("mounted");
+        h.app_window(window, |window, cx| {
+            editor.update(cx, |state, cx| {
+                state.focus(window, cx);
+                let at = "INCLUDE b.ink\nStart.\n".len();
+                state.set_selected_range(at..at, cx);
+            });
+        });
+        let menu = |h: &mut Harness| {
+            h.read(|cx| {
+                let state = editor.read(cx).completion_menu_state();
+                state.open.then(|| {
+                    state
+                        .items
+                        .iter()
+                        .map(|i| (i.label.clone(), i.detail.clone().unwrap_or_default()))
+                        .collect::<Vec<_>>()
+                })
+            })
+        };
+        h.type_text(window, "-> far_k");
+        let offered = h.settle_until(std::time::Duration::from_secs(5), |h| {
+            h.redraw(window);
+            menu(h).is_some_and(|items| items.first().is_some_and(|(l, _)| l == "far_knot"))
+        });
+        assert!(offered, "far_knot is offered: {:?}", menu(&mut h));
+        assert_eq!(
+            menu(&mut h)
+                .and_then(|items| items.into_iter().next())
+                .map(|(_, d)| d),
+            Some("knot \u{b7} from c.ink".to_owned()),
+            "its row says where it is from"
+        );
+        h.press(window, "enter");
+        let text = h.read(|cx| editor.read(cx).value().to_string());
+        assert_eq!(
+            text, "INCLUDE b.ink\nINCLUDE c.ink\nStart.\n-> far_knot-> DONE\n",
+            "the name where it was typed, and the INCLUDE after the block"
+        );
+    }
+
+    /// Typing an `INCLUDE` path in Write offers the project's files, and
+    /// accepting one writes the whole path over what was typed (#3731).
+    #[test]
+    fn an_include_line_completes_the_file_to_include() {
+        let dir = scratch_dir("include_completion");
+        std::fs::write(dir.join("brink.toml"), "[project]\nentry = \"main.ink\"\n")
+            .expect("config");
+        std::fs::write(
+            dir.join("main.ink"),
+            "INCLUDE parts/a.ink\nStart.\n-> DONE\n",
+        )
+        .expect("main");
+        std::fs::create_dir_all(dir.join("parts")).expect("folder");
+        std::fs::write(dir.join("parts/a.ink"), "A.\n").expect("a");
+        std::fs::write(dir.join("parts/b.ink"), "B.\n").expect("b");
+        std::fs::write(dir.join("other.ink"), "O.\n").expect("other");
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        h.dispatch(window, ModeWrite);
+        analysed(&mut h, window);
+        let studio = h.studio(window).expect("open");
+        let editor = h
+            .read(|cx| {
+                studio
+                    .read(cx)
+                    .manuscript
+                    .read(cx)
+                    .section_editor("main.ink")
+            })
+            .expect("mounted");
+        // A new line after the existing INCLUDE.
+        h.app_window(window, |window, cx| {
+            editor.update(cx, |state, cx| {
+                state.focus(window, cx);
+                let at = "INCLUDE parts/a.ink\n".len();
+                state.set_selected_range(at..at, cx);
+            });
+        });
+        let menu = |h: &mut Harness| {
+            h.read(|cx| {
+                let state = editor.read(cx).completion_menu_state();
+                state.open.then(|| {
+                    state
+                        .items
+                        .iter()
+                        .map(|i| i.label.clone())
+                        .collect::<Vec<_>>()
+                })
+            })
+        };
+        h.type_text(window, "INCLUDE pa");
+        let offered = h.settle_until(std::time::Duration::from_secs(5), |h| {
+            h.redraw(window);
+            menu(h).is_some_and(|items| items.contains(&"parts/b.ink".to_owned()))
+        });
+        assert!(offered, "the files are offered: {:?}", menu(&mut h));
+        assert!(
+            !menu(&mut h)
+                .unwrap_or_default()
+                .contains(&"parts/a.ink".to_owned()),
+            "not the file already included"
+        );
+        h.type_text(window, "rts/b");
+        let still = h.settle_until(std::time::Duration::from_secs(5), |h| {
+            h.redraw(window);
+            menu(h).is_some_and(|items| items.first().is_some_and(|l| l == "parts/b.ink"))
+        });
+        assert!(
+            still,
+            "a `/` keeps the menu, on the file: {:?}",
+            menu(&mut h)
+        );
+        h.press(window, "enter");
+        let text = h.read(|cx| editor.read(cx).value().to_string());
+        assert!(
+            text.contains("\nINCLUDE parts/b.ink\n")
+                || text.contains("\nINCLUDE parts/b.inkStart."),
+            "the whole path is written once: {text:?}"
+        );
+        assert!(!text.contains("parts/parts"), "{text:?}");
+    }
+
+    /// F12 on the same divert goes there too: it asks the worker itself
+    /// rather than following a ⌘-hover.
+    #[test]
+    fn go_to_definition_follows_a_divert_into_an_included_file() {
+        let mut h = Harness::new();
+        let window = h.open(&included_knot_project());
+        h.dispatch(window, ModeWrite);
+        analysed(&mut h, window);
+        let (x, y) = text_centre(&mut h, window, "a.ink", "b_knot");
+        h.click_with(window, x, y, gpui::Modifiers::default());
+        h.press(window, "f12");
+        let arrived = h.settle_until(std::time::Duration::from_secs(5), |h| {
+            h.redraw(window);
+            section_selection(h, window, "b.ink") == "b_knot"
+        });
+        assert!(
+            arrived,
+            "the knot is selected in b.ink; selected there: {:?}",
+            section_selection(&mut h, window, "b.ink")
+        );
     }
 
     // `wierd` is a typo to every checker; a word one dictionary merely

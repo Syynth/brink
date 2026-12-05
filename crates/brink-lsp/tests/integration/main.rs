@@ -2814,6 +2814,76 @@ fn market_vendor_cue_completes_across_files_without_opening_the_declaring_file()
     );
 }
 
+/// `INCLUDE` path completion (#3731, decision log 2026-12-04): an ink file's
+/// `INCLUDE` line offers the project's other `.ink` files, relative to it,
+/// leaving out the ones it already includes and narrowed to what was typed,
+/// each an edit over the whole path typed so far rather than the word at the
+/// caret, which a path's `/` would split.
+#[test]
+fn an_include_path_completes_the_files_not_yet_included() {
+    const MAX_MESSAGES: u64 = 2000;
+    const MAIN: &str = "INCLUDE parts/a.ink\nINCLUDE pa\n";
+
+    let root = unique_tmp_dir("include-path-completion");
+    std::fs::create_dir_all(root.join("parts")).unwrap();
+    std::fs::write(root.join("main.ink"), MAIN).unwrap();
+    std::fs::write(root.join("parts/a.ink"), "A.\n").unwrap();
+    std::fs::write(root.join("parts/b.ink"), "B.\n").unwrap();
+    std::fs::write(root.join("other.ink"), "O.\n").unwrap();
+
+    let (mut child, mut stdin, mut stdout) = start_server_at(&root, None);
+    let main_uri = format!("file://{}", root.join("main.ink").display());
+    send(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {"textDocument": {
+                "uri": main_uri, "languageId": "ink", "version": 1, "text": MAIN,
+            }},
+        }),
+    );
+    let _ = wait_for_next_analysis_pass(&mut stdout, &main_uri, MAX_MESSAGES);
+
+    // Retried: the workspace scan that loads the other files races this
+    // file's own `didOpen`.
+    let mut completion_resp = Value::Null;
+    for attempt in 0..20u64 {
+        completion_resp = completion_at(&mut stdin, &mut stdout, 500 + attempt, &main_uri, 1, 10);
+        let offered = completion_resp["result"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|it| it["label"] == "parts/b.ink"));
+        if offered {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+
+    drop(stdin);
+    drop(stdout);
+    let _ = child.wait();
+    std::fs::remove_dir_all(&root).unwrap();
+
+    let items = completion_resp["result"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let labels: Vec<&str> = items.iter().filter_map(|it| it["label"].as_str()).collect();
+    assert_eq!(
+        labels,
+        ["parts/b.ink"],
+        "not the included file, not one without `pa`: {completion_resp}"
+    );
+    assert_eq!(
+        items[0]["textEdit"],
+        json!({
+            "range": {"start": {"line": 1, "character": 8}, "end": {"line": 1, "character": 10}},
+            "newText": "parts/b.ink",
+        }),
+        "the edit covers the whole path typed so far"
+    );
+}
+
 /// A two-word cue name (`MARKET VENDOR`), declared once in a sibling file —
 /// `cue_name()` allows internal whitespace (only `#`/`:`/newline end the
 /// name), so this is a legal declaration, not a malformed one.

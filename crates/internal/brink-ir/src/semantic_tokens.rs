@@ -117,6 +117,21 @@ pub fn classify_token(
 ) -> Option<Classification> {
     let kind = token.kind();
 
+    // An `INCLUDE` path is one file name, however the shared lexer splits
+    // it (`f0001.ink` is IDENT, DOT, IDENT; `../a/b.ink` adds operators).
+    // So every lexeme in it carries the same token, the dots and slashes
+    // too, and the name reads as one (#3732). Whitespace stays bare, as it
+    // does everywhere.
+    if token
+        .parent()
+        .is_some_and(|p| p.kind() == SyntaxKind::FILE_PATH)
+    {
+        return (kind != SyntaxKind::WHITESPACE).then_some(Classification {
+            token_type: TT_STRING,
+            modifiers: 0,
+        });
+    }
+
     // The escape's backslash is the ONE thing inside an `ESCAPE` that is
     // not prose (#3142): it is an authoring mark, so it gets its own token
     // type and the editor dims it, while the character it protects carries

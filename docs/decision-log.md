@@ -6345,3 +6345,43 @@
 - **SCOPE:** minor/local
 - **WHAT:** brink-gpui gets a performance overlay: the kit's `gpui-fps` HUD (frames per second, a rolling frame-time chart, CPU, GPU and memory), toggled from the View menu. It is behind a `perf-hud` cargo feature, off by default. Without the feature, neither the menu item nor gpui's `profiler` feature is compiled in.
 - **WHY:** The maintainer wants to watch frame times while using the studio on a large project, since that is where the jank shows up. The HUD needs gpui's `profiler` feature, which does a little per-frame timing bookkeeping even while the HUD is hidden. That is instrumentation in the production path, so shipped builds leave it out and testing builds opt in.
+
+## Scrolling on a large project is good enough as it stands
+- **WHEN:** 2026-12-04
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (layout performance)
+- **SCOPE:** minor/local
+- **WHAT:** No more work on Write-mode scrolling performance for now. A temporary frame log in the release app (1,000-file synthetic project, 60Hz display) measured two cases. Wheel and trackpad scrolling: median frame 3ms, p99 11ms, slowest 16ms. Large scrollbar-thumb drags: median 5–8ms, p99 about 16ms, slowest 23ms, so a frame is dropped now and then during a big jump. Neither case gets further optimisation, so drawing rough text for files the thumb only passes over is not pursued.
+- **WHY:** Maintainer, after scrolling by hand: "performance is great". On the drags: "i was dragging past 1,000,000+ words, so i am comfortable w/ that". An occasional dropped frame while jumping that far is acceptable, and the change that would remove it is a design change to how sections draw. The earlier scroll spikes blamed on the kit's text shaping were a bad measurement (the macOS sampler was attached). A probe found the shaping cache doing its job: no rows re-shaped because their colours changed, almost none dropped from the cache.
+
+## ⌘F in Write opens a find bar for the whole manuscript
+- **WHEN:** 2026-12-04
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (Write mode)
+- **SCOPE:** moderate
+- **WHAT:** In Write mode, ⌘F opens a find bar at the top of the manuscript, outside every section, and searches every file in manuscript order. Enter and ⇧Enter step through the matches, scrolling the manuscript to each. A section never opens its own file's find bar inside itself. Script mode keeps the kit's per-editor find (#3729).
+- **WHY:** Write reads as one continuous document, so find should work like a document's find. Considered and not chosen: handing ⌘F to the project Search tool window (cheaper, but it moves you out of the manuscript to a side panel), and keeping one file's find bar but floating it over the manuscript (smallest change, but it searches one file of many).
+
+## INCLUDE path completion lives in brink-ide and offers files not yet included
+- **WHEN:** 2026-12-04
+- **PROJECT:** brink
+- **SYSTEM:** brink-ide (completion)
+- **SCOPE:** moderate
+- **WHAT:** Completion on an `INCLUDE` path offers every `.ink` file in the project as a path relative to the including file. It leaves out the including file itself, the files it already includes, and `std/`. It is built in `brink-ide`'s shared completion, not in brink-gpui alone (#3731).
+- **WHY:** One implementation reaches the LSP, the web studio and the GPUI studio. Offering only files not yet included keeps the list to the useful choices on a large project.
+
+## The GPUI studio checks prose on its own thread
+- **WHEN:** 2026-12-04
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (worker)
+- **SCOPE:** moderate
+- **WHAT:** Prose checking in the GPUI studio runs on a thread of its own. The worker hands it a snapshot of what a check needs, and the lints come back as their own message. Definitions, hovers, completions and every other interactive query are answered without waiting on a spell check.
+- **WHY:** Found working #3730. The worker answered every query from one queue, and the macOS spell check is a blocking call the spell server can stall for seconds (3.7s for the first check in a two-file test). A ⌘-click arriving meanwhile found no definition yet and did nothing. Considered and not chosen: answering interactive queries first within each batch (cheap, but a check already running still blocks for its whole length), and fixing only ⌘-click to wait for its answer (it would still land seconds late).
+
+## GPUI completion marks a symbol it cannot reach and adds the INCLUDE
+- **WHEN:** 2026-12-04
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (completion)
+- **SCOPE:** minor/local
+- **WHAT:** In the GPUI studio, a completion for a symbol declared in a file the current file does not reach through its INCLUDEs says so on its row ("from f0020.ink"). Accepting it also inserts the missing `INCLUDE` line, as the web editor's auto-import already does (#312 F). Of several declarations of one name, the nearest file's is offered.
+- **WHY:** Maintainer, trying the ranked completions on the 1,000-file synthetic project: "it should probably also indicate whether it's reachable w/ or w/o adding an include, and add that include if it's not reachable". Without it, accepting a knot from an unincluded file writes a divert the compiler then rejects, and nothing on the row warned of it.

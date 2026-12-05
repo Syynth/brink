@@ -143,8 +143,16 @@ block2 = "0.6"
 
 ### 4.2 Who owns what
 
-The **worker loop** owns a `ProseEngines` value, created on first use and
-dropped on `Request::Open`. It holds:
+The **prose thread** owns the checker (`model/src/prose/thread.rs`). It is a
+thread of its own beside the worker, so a spell check, which the spell server
+can stall for seconds, never holds up a definition, hover or completion queued
+behind it (decision log 2026-12-04, "The GPUI studio checks prose on its own
+thread", #3730). The worker reads what a check needs from its session (the
+file's text and its prose ranges, the dictionary, the dialect) and hands it
+over with the query's reply channel; the prose thread answers the asker
+directly. Jobs keep the order they were sent in, so a check reads the text of
+the edits queued before it. The checker is created on first use and replaced
+on `Request::Open`. It holds:
 
 - the macOS engine (macOS only): the spell-document tag
   (`uniqueSpellDocumentTag`, closed with `closeSpellDocumentWithTag` on drop),
@@ -152,8 +160,8 @@ dropped on `Request::Open`. It holds:
   suggestion cache (§5.2), the model-results store and the in-flight model
   jobs (§7);
 - the grammar-while-typing choice, sent by the app (§6.1);
-- a clone of the worker's own `Request` sender, which the model command's
-  completion handlers report back through (§7.3).
+- a weak clone of the prose thread's own job sender, which the model
+  command's completion handlers report back through (§7.3).
 
 Harper keeps its own thread-local cache inside `brink_prose`, as today.
 
@@ -191,7 +199,7 @@ For each prose span:
    over the whole of it. The types are `Spelling`, or `Spelling | Grammar`
    when the grammar setting is macOS (§6). Decode the results and store them.
 
-The whole check runs inside one `objc2::rc::autoreleasepool`. The worker
+The whole check runs inside one `objc2::rc::autoreleasepool`. The prose
 thread has no pool of its own, so without one every check would leak its
 autoreleased objects.
 
@@ -317,20 +325,21 @@ answers inside its loop. It is a fire-and-report request:
 
 1. The app sends `Request::CheckGrammar { path, start, end }` and says it
    has started.
-2. The worker computes the chunks, sends the first requests, and returns to
-   its loop.
+2. The worker takes the touched spans' text from its session and hands
+   them to the prose thread, which computes the chunks, sends the first
+   requests, and returns to its loop.
 3. Each completion handler runs "in an arbitrary context", per the header.
-   It **makes no ObjC calls**. It tells a waiting thread, which sends
-   `Request::GrammarChunkDone` on a **weak** clone of the worker's own request
-   sender. (Weak, because a strong sender held for the worker would keep its
-   request channel open, and the worker thread would never end.)
-4. On `GrammarChunkDone`, the worker re-checks each span text in that chunk
+   It **makes no ObjC calls**. It tells a waiting thread, which sends a
+   chunk-done job on a **weak** clone of the prose thread's own job sender.
+   (Weak, because a strong sender held for the thread would keep its job
+   channel open, and the thread would never end.)
+4. On a chunk-done job, the prose thread re-checks each span text in that chunk
    with a **synchronous** call. The system cache now holds the model's
    results, so this takes about 2 ms per span, and decoding happens on the
-   worker thread like every other ObjC call. It keeps the grammar findings,
+   prose thread like every other ObjC call. It keeps the grammar findings,
    relative to each span, in the **model-results store**: span text →
    findings, bounded LRU, for the session's lifetime.
-5. When the job's last chunk is in, the worker sends
+5. When the job's last chunk is in, the prose thread sends
    `Response::GrammarChecked { path, outcome }`. The outcome is
    `Checked { found, timed_out }`, `NoProse`, `ProseOff` or `Unavailable`;
    the last three come back at once, without asking any model.
@@ -393,7 +402,7 @@ is there on macOS 27, and the fallbacks above cover it missing.
 
 ## 9. Threads
 
-- All ObjC calls happen on the worker thread, inside an autorelease pool.
+- All ObjC calls happen on the prose thread, inside an autorelease pool.
 - Completion handlers make no ObjC calls; they only send on a channel.
 - Apple does not document `NSSpellChecker`'s thread-safety for synchronous
   calls off the main thread. The probe made over a thousand without

@@ -116,9 +116,6 @@ pub enum Request {
     /// [`Response::GrammarChecked`] — at once when there is nothing to
     /// ask, otherwise seconds later, when the model has read all of it.
     CheckGrammar { path: String, start: u32, end: u32 },
-    /// Sent by the worker to itself, from the thread that waited on one
-    /// chunk of a model check. Not for the UI.
-    GrammarChunkDone(crate::prose::ModelChunk),
     /// Drive the play session — see [`crate::play`]. Answered after the
     /// queries of the same drain, against the same text.
     Play {
@@ -416,12 +413,9 @@ impl Worker {
     pub fn spawn() -> Self {
         let (req_tx, req_rx) = async_channel::unbounded::<Request>();
         let (res_tx, res_rx) = async_channel::unbounded::<Response>();
-        // Weak, so the worker's own handle does not keep its request
-        // channel open: the thread still ends when `self` drops.
-        let to_self = req_tx.downgrade();
         std::thread::Builder::new()
             .name("brink-analysis".to_owned())
-            .spawn(move || run(&req_rx, &res_tx, &to_self))
+            .spawn(move || run(&req_rx, &res_tx))
             .expect("spawning the analysis worker");
         Self {
             requests: req_tx,
@@ -462,11 +456,7 @@ fn session_with_stdlib() -> IdeSession {
     session
 }
 
-fn run(
-    requests: &async_channel::Receiver<Request>,
-    responses: &async_channel::Sender<Response>,
-    to_self: &async_channel::WeakSender<Request>,
-) {
+fn run(requests: &async_channel::Receiver<Request>, responses: &async_channel::Sender<Response>) {
     let mut session = session_with_stdlib();
     let mut config = ConfigState::default();
     let mut revision = 0_u64;
@@ -477,20 +467,9 @@ fn run(
     let mut play = PlaySlot::default();
     // The app's prose options, which outlive any one project.
     let mut grammar = crate::prose::Grammar::default();
-    // The checkers and their caches, which do not: a project's spell
-    // document is its own.
-    let mut prose = crate::prose::Checker::default();
-    // How a model check's waiting threads hand their chunk back to this
-    // loop: a request like any other, so it is handled in order with the
-    // edits around it.
-    let report: crate::prose::ModelReport = {
-        let to_self = to_self.clone();
-        std::sync::Arc::new(move |chunk| {
-            if let Some(tx) = to_self.upgrade() {
-                let _ = tx.send_blocking(Request::GrammarChunkDone(chunk));
-            }
-        })
-    };
+    // The prose checkers, on a thread of their own so a spell check never
+    // holds up a query (decision log 2026-12-04). It ends with this loop.
+    let prose = crate::prose::thread::ProseThread::spawn(responses.clone());
 
     while let Ok(first) = requests.recv_blocking() {
         // Drain what is already queued. See the module doc: this declines
@@ -505,7 +484,6 @@ fn run(
         let mut queries = Vec::new();
         let mut plays = Vec::new();
         let mut grammar_checks = Vec::new();
-        let mut chunks_done = Vec::new();
         for request in batch {
             match request {
                 Request::Query { kind, reply } => queries.push((kind, reply)),
@@ -514,7 +492,7 @@ fn run(
                     session = session_with_stdlib();
                     config = ConfigState::default();
                     play = PlaySlot::default();
-                    prose = crate::prose::Checker::default();
+                    prose.send(crate::prose::thread::Job::Reset);
                     files.clear();
                     let opened = match open(&mut session, root, entry) {
                         Ok((opened, state)) => {
@@ -580,7 +558,6 @@ fn run(
                 Request::CheckGrammar { path, start, end } => {
                     grammar_checks.push((path, start, end));
                 }
-                Request::GrammarChunkDone(chunk) => chunks_done.push(chunk),
             }
         }
 
@@ -622,6 +599,25 @@ fn run(
 
         // Queries last, so they read the analysis the same drain produced.
         for (kind, reply) in queries {
+            // A prose check is handed to the prose thread, which answers
+            // `reply` itself; the queries after it do not wait for it.
+            if usable
+                && config.prose_enabled()
+                && let QueryKind::Prose { path } = &kind
+                && let Some(text) = crate::prose::ProseText::of(&session, path)
+            {
+                prose.send(crate::prose::thread::Job::Check {
+                    text,
+                    dictionary: crate::prose::project_dictionary(
+                        &session,
+                        config.prose_dictionary(),
+                    ),
+                    dialect: config.prose_dialect().map(str::to_owned),
+                    grammar,
+                    reply,
+                });
+                continue;
+            }
             let result = if !usable {
                 QueryResult::Unavailable
             } else if matches!(kind, QueryKind::Program) {
@@ -632,21 +628,10 @@ fn run(
                     config.entry.as_deref(),
                     &files,
                 )))
-            } else if let QueryKind::Prose { path } = &kind {
-                // The config decides whether it runs at all, in which
-                // English, and which invented names are words; the app's
-                // own setting decides which grammar comes with it.
-                if config.prose_enabled() {
-                    let dictionary =
-                        crate::prose::project_dictionary(&session, config.prose_dictionary());
-                    QueryResult::Prose(
-                        prose
-                            .check(&session, path, &dictionary, config.prose_dialect(), grammar)
-                            .unwrap_or_default(),
-                    )
-                } else {
-                    QueryResult::Prose(Vec::new())
-                }
+            } else if matches!(kind, QueryKind::Prose { .. }) {
+                // Prose checking is off, or the file is not in the session:
+                // nothing to report.
+                QueryResult::Prose(Vec::new())
             } else if matches!(kind, QueryKind::StoryGraph) {
                 // Same reason as `Program`: the entry and the file list
                 // live in this loop.
@@ -670,35 +655,27 @@ fn run(
         }
 
         // Model checks after the queries, so a new one reads the text this
-        // drain left. A chunk coming back is checked into the prose lints;
-        // the response that ends a check is what tells the editors to ask
-        // for them again.
-        for chunk in chunks_done {
-            if let Some((path, outcome)) = prose.model_chunk_done(chunk, &report)
-                && responses
-                    .send_blocking(Response::GrammarChecked { path, outcome })
-                    .is_err()
-            {
-                return;
-            }
-        }
+        // drain left. The prose thread runs them; the response that ends one
+        // is what tells the editors to ask for their lints again.
         for (path, start, end) in grammar_checks {
             let outcome = if !usable {
                 Some(crate::prose::ModelCheck::NoProse)
             } else if !config.prose_enabled() {
                 Some(crate::prose::ModelCheck::ProseOff)
+            } else if let Some(text) = crate::prose::ProseText::of(&session, &path) {
+                prose.send(crate::prose::thread::Job::CheckGrammar {
+                    texts: text.touched(start, end),
+                    path,
+                    dictionary: crate::prose::project_dictionary(
+                        &session,
+                        config.prose_dictionary(),
+                    ),
+                    dialect: config.prose_dialect().map(str::to_owned),
+                });
+                continue;
             } else {
-                let dictionary =
-                    crate::prose::project_dictionary(&session, config.prose_dictionary());
-                prose.check_grammar(
-                    &session,
-                    &path,
-                    start,
-                    end,
-                    &dictionary,
-                    config.prose_dialect(),
-                    &report,
-                )
+                // A file the session does not have holds no prose.
+                Some(crate::prose::ModelCheck::NoProse)
             };
             if let Some(outcome) = outcome
                 && responses
@@ -1614,6 +1591,53 @@ mod tests {
     }
 
     #[test]
+    fn a_query_is_answered_while_a_prose_check_runs() {
+        // Decision log 2026-12-04, "The GPUI studio checks prose on its own
+        // thread" (#3730): a definition queued behind a spell check used to
+        // wait for it, seconds on macOS, so a ⌘-click found no answer yet.
+        // A long manuscript makes the check slow enough to still be running
+        // when a query sent after it is answered.
+        let prose: String = (0..150)
+            .map(|i| format!("The lanturn {i} flickred in the hallway as the rain fell.\n"))
+            .collect();
+        let main = format!("-> far\n=== far ===\n{prose}-> DONE\n");
+        let tree = Tree::new("prose_thread", &[("main.ink", main.as_str())]);
+        let worker = drive(&tree);
+        let _ = next(&worker);
+        let _ = next(&worker);
+
+        let (prose_tx, prose_rx) = async_channel::bounded(1);
+        worker.send(Request::Query {
+            kind: QueryKind::Prose {
+                path: "main.ink".to_owned(),
+            },
+            reply: prose_tx,
+        });
+        let (tx, rx) = async_channel::bounded(1);
+        worker.send(Request::Query {
+            kind: QueryKind::Definition {
+                path: "main.ink".to_owned(),
+                offset: 4,
+            },
+            reply: tx,
+        });
+
+        let result = rx.recv_blocking().expect("the definition must be answered");
+        assert!(
+            prose_rx.is_empty(),
+            "the definition was answered before the prose check finished"
+        );
+        let QueryResult::Definition(Some(loc)) = result else {
+            panic!("expected a definition, got {result:?}");
+        };
+        assert_eq!(&main[loc.start as usize..loc.end as usize], "far");
+        let QueryResult::Prose(lints) = prose_rx.recv_blocking().expect("answered") else {
+            panic!("expected prose lints");
+        };
+        assert!(!lints.is_empty(), "the check still runs and reports");
+    }
+
+    #[test]
     fn a_query_alone_does_not_produce_an_analysis_response() {
         // Otherwise every hover would repaint the diagnostics.
         let tree = Tree::new("quiet", &[("main.ink", "Hello.\n-> DONE\n")]);
@@ -2301,6 +2325,97 @@ mod tests {
             text.replace_range(e.start as usize..e.end as usize, &e.new_text);
         }
         assert_eq!(text, FIXED);
+    }
+
+    #[test]
+    fn completions_are_narrowed_to_what_was_typed_and_ranked() {
+        // The kit's menu shows items in the order given and narrows nothing:
+        // best match first, then this file, then the files it includes,
+        // then the rest; a name without the typed letters in order is gone.
+        let main = "INCLUDE b.ink\n-> f1_k\n=== f1_kz ===\n-> DONE\n";
+        let tree = Tree::new(
+            "ranked_completions",
+            &[
+                ("main.ink", main),
+                ("b.ink", "=== f1_k2 ===\n-> DONE\n"),
+                (
+                    "c.ink",
+                    "=== f1_k10 ===\n-> DONE\n=== f79_k3 ===\n-> DONE\n=== xf1_k ===\n-> DONE\n",
+                ),
+            ],
+        );
+        let (mut session, _, config) = open_tree_with_config(&tree);
+        let _ = analyze(&mut session, &config, 1);
+        let offset = main.find("f1_k\n").expect("typed") + 4;
+        let QueryResult::Completions(items) = answer(
+            &mut session,
+            &QueryKind::Completions {
+                path: "main.ink".to_owned(),
+                offset: u32::try_from(offset).expect("small"),
+            },
+        ) else {
+            panic!("completions must answer");
+        };
+        let labels: Vec<&str> = items.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, ["f1_kz", "f1_k2", "f1_k10", "xf1_k"]);
+
+        // c.ink is not reached from main.ink: its rows say where they are
+        // from, and carry the INCLUDE that accepting one adds, after the
+        // INCLUDE block. b.ink's, reached already, carry nothing.
+        let include_at = u32::try_from("INCLUDE b.ink\n".len()).expect("small");
+        let far = &items[2];
+        assert_eq!(far.detail.as_deref(), Some("from c.ink"));
+        assert_eq!(
+            far.extra_edits,
+            [("INCLUDE c.ink\n".to_owned(), include_at..include_at)]
+        );
+        let near = &items[1];
+        assert_eq!(near.detail, None);
+        assert!(near.extra_edits.is_empty());
+    }
+
+    #[test]
+    fn an_include_path_completes_the_files_not_yet_included() {
+        // #3731: relative to the including file, not itself, not one it
+        // includes already, not std/, narrowed to what was typed, and each
+        // replacing the whole path.
+        let tree = Tree::new(
+            "include_complete",
+            &[
+                ("main.ink", "INCLUDE parts/a.ink\nINCLUDE pa\n-> DONE\n"),
+                ("parts/a.ink", "A.\n"),
+                ("parts/b.ink", "B.\n"),
+                ("other.ink", "O.\n"),
+            ],
+        );
+        let (mut session, _, config) = open_tree_with_config(&tree);
+        let _ = analyze(&mut session, &config, 1);
+        let source = "INCLUDE parts/a.ink\nINCLUDE pa\n-> DONE\n";
+        let offset = source.find("pa\n").expect("typed") + 2;
+        let QueryResult::Completions(items) = answer(
+            &mut session,
+            &QueryKind::Completions {
+                path: "main.ink".to_owned(),
+                offset: u32::try_from(offset).expect("small"),
+            },
+        ) else {
+            panic!("completions must answer");
+        };
+        let start = u32::try_from(offset - 2).expect("small");
+        let end = u32::try_from(offset).expect("small");
+        let got: Vec<_> = items
+            .iter()
+            .map(|c| (c.label.as_str(), c.kind, c.replace.clone()))
+            .collect();
+        assert_eq!(
+            got,
+            [(
+                "parts/b.ink",
+                crate::query::CompletionKind::File,
+                Some(("parts/b.ink".to_owned(), start..end))
+            )],
+            "narrowed to what was typed: `other.ink` has no `pa` in it"
+        );
     }
 
     #[test]

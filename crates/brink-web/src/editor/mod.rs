@@ -3156,6 +3156,34 @@ mod tests {
     }
 
     #[test]
+    fn an_include_path_completes_the_files_not_yet_included() {
+        // #3731: the project's other `.ink` files, relative to this one,
+        // without the ones it includes already, narrowed to what was typed,
+        // each replacing from where the path starts.
+        let mut s = EditorSession::new();
+        s.update_file("parts/a.ink", "A.\n");
+        s.update_file("parts/b.ink", "B.\n");
+        s.update_file("other.ink", "O.\n");
+        let main = "INCLUDE parts/a.ink\nINCLUDE parts/\n";
+        s.update_file("main.ink", main);
+        assert!(s.set_active_file("main.ink"));
+
+        let offset = u32::try_from(main.len() - 1).expect("offset fits u32");
+        let items: serde_json::Value =
+            serde_json::from_str(&s.completions(offset)).expect("valid completions JSON");
+        let path_start = main.rfind("parts/").expect("typed");
+        assert_eq!(
+            items,
+            serde_json::json!([{
+                "name": "parts/b.ink",
+                "kind": "file",
+                "detail": null,
+                "replace_from": path_start,
+            }]),
+        );
+    }
+
+    #[test]
     fn completions_after_ref_keyword_offers_only_durable_variables() {
         // T1e (docs/t1e-spec.md §2, issue #850): right after `ref `, only a
         // `VAR` is a legal `ref lvalue-path` root (E080) — a CONST, param,

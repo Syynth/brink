@@ -319,10 +319,22 @@ impl Harness {
     /// Move the pointer to `(x, y)` (logical pixels) in `window`, so hover
     /// styles apply, then settle.
     pub fn hover(&mut self, window: AnyWindowHandle, x: f32, y: f32) {
+        self.hover_with(window, x, y, gpui::Modifiers::default());
+    }
+
+    /// Move the pointer to `(x, y)` with `modifiers` held (a ⌘-hover, which
+    /// is how an editor finds the definition it would follow), then settle.
+    pub fn hover_with(
+        &mut self,
+        window: AnyWindowHandle,
+        x: f32,
+        y: f32,
+        modifiers: gpui::Modifiers,
+    ) {
         let event = gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
             position: gpui::point(px(x), px(y)),
             pressed_button: None,
-            modifiers: gpui::Modifiers::default(),
+            modifiers,
         });
         self.app()
             .update_window(window, |_, window, cx| {
