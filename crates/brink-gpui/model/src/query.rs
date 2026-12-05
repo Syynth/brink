@@ -596,6 +596,8 @@ pub enum CompletionKind {
     /// A value from the host manifest for the argument being written: a
     /// type's static `values`, or its `enum` members.
     Value,
+    /// A file an `INCLUDE` line can name (#3731).
+    File,
 }
 
 /// One declaration in a file's outline — a knot (with its stitches), a
@@ -1296,8 +1298,8 @@ fn completions(
     offset: u32,
 ) -> Option<Vec<Completion>> {
     use brink_ide::{
-        CompletionContext, cursor_scope, detect_completion_context, is_visible_in_context,
-        ref_arg_root_prefix, stdlib_completions,
+        CompletionContext, cursor_scope, detect_completion_context, include_path_completions,
+        is_visible_in_context, ref_arg_root_prefix, stdlib_completions,
     };
 
     let id = session.file_id(path)?;
@@ -1305,7 +1307,33 @@ fn completions(
     let source = session.source(id)?;
     let offset = clamp_offset(source, offset) as usize;
 
-    let ctx = detect_completion_context(source, offset);
+    let mut ctx = detect_completion_context(source, offset);
+    // An `INCLUDE` path completes the files it can name, each replacing the
+    // whole path typed so far (#3731). The native surface has no `INCLUDE`,
+    // so there the line is ordinary text.
+    if let CompletionContext::IncludePath { start } = ctx {
+        if !session.is_native(id) {
+            let files = session
+                .db()
+                .file_ids()
+                .filter(|&file| !session.is_mounted_std(file))
+                .filter_map(|file| session.file_path(file));
+            let range =
+                u32::try_from(start).unwrap_or(u32::MAX)..u32::try_from(offset).unwrap_or(u32::MAX);
+            return Some(
+                include_path_completions(path, source, start, offset, files)
+                    .into_iter()
+                    .map(|file| Completion {
+                        label: file.clone(),
+                        kind: CompletionKind::File,
+                        detail: None,
+                        replace: Some((file, range.clone())),
+                    })
+                    .collect(),
+            );
+        }
+        ctx = CompletionContext::General;
+    }
     let scope = cursor_scope(source, offset);
     let ref_root = ref_arg_root_prefix(source, offset);
     let mut items = Vec::new();
@@ -1317,12 +1345,13 @@ fn completions(
         items.extend(argument_values(analysis, source, offset, true));
     }
     // Punctuation and spaces open the menu only for argument values (`(`,
-    // `,`, `"` and a space are triggers for exactly that); everything else
-    // waits for an identifier character, as it always did.
+    // `,`, `"` and a space are triggers for exactly that) and for an
+    // `INCLUDE` path (answered above; `/` is a trigger for that alone);
+    // everything else waits for an identifier character, as it always did.
     if source[..offset]
         .chars()
         .next_back()
-        .is_some_and(|c| matches!(c, '(' | ',' | '"') || c.is_whitespace())
+        .is_some_and(|c| matches!(c, '(' | ',' | '"' | '/') || c.is_whitespace())
     {
         return Some(items);
     }

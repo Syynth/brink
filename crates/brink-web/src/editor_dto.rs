@@ -102,7 +102,7 @@ pub(crate) struct StoryGraphEdgeOccurrenceJs {
     pub(crate) end: u32,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Default)]
 pub(crate) struct CompletionItemJs {
     pub(crate) name: String,
     pub(crate) kind: String,
@@ -120,6 +120,12 @@ pub(crate) struct CompletionItemJs {
     /// only for out-of-scope completions — the auto-import target.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) source_file: Option<String>,
+    /// Where the replacement starts, as an offset in the editor's own
+    /// coordinates, when it is not the start of the word at the caret: an
+    /// `INCLUDE` path (#3731), whose `/` and `.` a word-based replacement
+    /// would split. The replacement runs from here to the caret.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) replace_from: Option<u32>,
 }
 
 /// Relative-path distance from `current` to `target` (#312 F). Lower is nearer:

@@ -5,6 +5,38 @@ use crate::editor_dto::{CompletionItemJs, dedupe_out_of_scope, symbol_kind_str, 
 
 #[wasm_bindgen]
 impl EditorSession {
+    /// The files an `INCLUDE` path in `path` can name (#3731), as the JSON
+    /// [`Self::completions_impl`] returns. Each replaces from where the path
+    /// starts (`start`, a session offset; the caret is `offset` in the
+    /// editor's coordinates and `abs_offset` in the session's).
+    fn include_completions(
+        &self,
+        path: &str,
+        source: &str,
+        start: usize,
+        offset: u32,
+        abs_offset: u32,
+    ) -> String {
+        let db = self.session.db();
+        let files = db
+            .file_ids()
+            .filter(|&file| !self.session.is_mounted_std(file))
+            .filter_map(|file| db.file_path(file));
+        let typed = abs_offset.saturating_sub(u32::try_from(start).unwrap_or(u32::MAX));
+        let replace_from = Some(offset.saturating_sub(typed));
+        let items: Vec<CompletionItemJs> =
+            brink_ide::include_path_completions(path, source, start, abs_offset as usize, files)
+                .into_iter()
+                .map(|file| CompletionItemJs {
+                    name: file,
+                    kind: "file".to_owned(),
+                    replace_from,
+                    ..Default::default()
+                })
+                .collect();
+        serde_json::to_string(&items).unwrap_or_default()
+    }
+
     /// Compute completions for a document handle at the given offset. Returns JSON array.
     pub fn completions_doc(&self, doc: u32, offset: u32) -> String {
         let Some(d) = self.docs.get(&doc) else {
@@ -70,13 +102,19 @@ impl EditorSession {
                     .map(|name| CompletionItemJs {
                         name: name.clone(),
                         kind: "cue".to_owned(),
-                        detail: None,
-                        insert: None,
-                        out_of_scope: false,
-                        source_file: None,
+                        ..Default::default()
                     })
                     .collect();
                 return serde_json::to_string(&items).unwrap_or_default();
+            }
+            ctx = brink_ide::CompletionContext::General;
+        }
+
+        // An `INCLUDE` path (#3731) completes the files it can name; the
+        // native surface has no `INCLUDE`, so there it is ordinary text.
+        if let brink_ide::CompletionContext::IncludePath { start } = ctx {
+            if !is_native_path(path) {
+                return self.include_completions(path, source, start, offset, abs_offset);
             }
             ctx = brink_ide::CompletionContext::General;
         }
@@ -134,6 +172,7 @@ impl EditorSession {
                     insert: None,
                     out_of_scope,
                     source_file,
+                    replace_from: None,
                 }
             });
 
@@ -158,8 +197,7 @@ impl EditorSession {
                     kind: "value".to_owned(),
                     detail: v.detail,
                     insert: Some(v.value),
-                    out_of_scope: false,
-                    source_file: None,
+                    ..Default::default()
                 }),
             );
         }
@@ -183,9 +221,7 @@ impl EditorSession {
                     name: f.name.to_owned(),
                     kind: "stdlib".to_owned(),
                     detail: Some(f.signature_label()),
-                    insert: None,
-                    out_of_scope: false,
-                    source_file: None,
+                    ..Default::default()
                 }),
         );
 

@@ -1897,7 +1897,7 @@ impl CompletionProvider for BrinkCompletion {
         new_text.chars().last().is_some_and(|c| {
             c.is_alphanumeric()
                 || c.is_whitespace()
-                || matches!(c, '_' | '.' | '>' | '@' | '(' | ',' | '"')
+                || matches!(c, '_' | '.' | '>' | '@' | '(' | ',' | '"' | '/')
         })
     }
 }
@@ -1962,6 +1962,7 @@ fn completion_item(item: &Completion, index: &LineIndex) -> lsp::CompletionItem 
         // A value's detail is the host's own text, or nothing: its kind is
         // plain from where the menu opened.
         CompletionKind::Value => (lsp::CompletionItemKind::VALUE, String::new()),
+        CompletionKind::File => (lsp::CompletionItemKind::FILE, "file".to_owned()),
     };
     let detail = match item.kind {
         CompletionKind::Value => item.detail.clone(),

@@ -630,6 +630,18 @@ impl NativeProjects {
         Some(&self.entries[idx].db)
     }
 
+    /// Every file in `path`'s project except the mounted stdlib: what an
+    /// `INCLUDE` line there can name (#3731). Unordered; the caller sorts.
+    pub(crate) fn author_files_for_path(&self, path: &str) -> Vec<String> {
+        let Some(db) = self.project_for_path(path) else {
+            return Vec::new();
+        };
+        db.file_ids()
+            .filter(|id| !self.mounted_std_ids.contains(id))
+            .filter_map(|id| db.file_path(id).map(str::to_owned))
+            .collect()
+    }
+
     /// The project db that owns an already-minted `FileId` (disjoint id
     /// ranges — see [`ID_STRIDE`]).
     fn project_for_file(&self, id: FileId) -> Option<&brink_db::ProjectDb> {

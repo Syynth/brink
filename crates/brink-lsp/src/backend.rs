@@ -11,29 +11,29 @@ use tower_lsp::lsp_types::{
     CodeAction, CodeActionKind, CodeActionOptions, CodeActionParams, CodeActionProviderCapability,
     CodeActionResponse, CodeLens, CodeLensOptions, CodeLensParams, CompletionItem,
     CompletionItemKind, CompletionOptions, CompletionParams, CompletionResponse,
-    DidChangeConfigurationParams, DidChangeTextDocumentParams, DidChangeWatchedFilesParams,
-    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams,
-    DocumentFormattingParams, DocumentRangeFormattingParams, DocumentSymbolParams,
-    DocumentSymbolResponse, FileChangeType, FileSystemWatcher, FoldingRange, FoldingRangeKind,
-    FoldingRangeParams, FoldingRangeProviderCapability, GlobPattern, GotoDefinitionParams,
-    GotoDefinitionResponse, Hover, HoverParams, HoverProviderCapability, InitializeParams,
-    InitializeResult, InitializedParams, InlayHint as LspInlayHint, InlayHintLabel,
-    InlayHintParams, Location, MarkupContent, MarkupKind, OneOf, ParameterInformation,
-    ParameterLabel, Position, PrepareRenameResponse, Range, ReferenceParams, Registration,
-    RenameOptions, RenameParams, SaveOptions, SemanticTokens, SemanticTokensFullOptions,
-    SemanticTokensOptions, SemanticTokensParams, SemanticTokensRangeParams,
-    SemanticTokensRangeResult, SemanticTokensResult, SemanticTokensServerCapabilities,
-    ServerCapabilities, ServerInfo, SignatureHelp, SignatureHelpOptions, SignatureHelpParams,
-    SignatureInformation, SymbolInformation, TextDocumentPositionParams,
-    TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions,
-    TextDocumentSyncSaveOptions, TextEdit, Url, WorkDoneProgressOptions, WorkspaceEdit,
-    WorkspaceSymbolParams,
+    CompletionTextEdit, DidChangeConfigurationParams, DidChangeTextDocumentParams,
+    DidChangeWatchedFilesParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    DidSaveTextDocumentParams, DocumentFormattingParams, DocumentRangeFormattingParams,
+    DocumentSymbolParams, DocumentSymbolResponse, FileChangeType, FileSystemWatcher, FoldingRange,
+    FoldingRangeKind, FoldingRangeParams, FoldingRangeProviderCapability, GlobPattern,
+    GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverParams, HoverProviderCapability,
+    InitializeParams, InitializeResult, InitializedParams, InlayHint as LspInlayHint,
+    InlayHintLabel, InlayHintParams, Location, MarkupContent, MarkupKind, OneOf,
+    ParameterInformation, ParameterLabel, Position, PrepareRenameResponse, Range, ReferenceParams,
+    Registration, RenameOptions, RenameParams, SaveOptions, SemanticTokens,
+    SemanticTokensFullOptions, SemanticTokensOptions, SemanticTokensParams,
+    SemanticTokensRangeParams, SemanticTokensRangeResult, SemanticTokensResult,
+    SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo, SignatureHelp,
+    SignatureHelpOptions, SignatureHelpParams, SignatureInformation, SymbolInformation,
+    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
+    TextDocumentSyncOptions, TextDocumentSyncSaveOptions, TextEdit, Url, WorkDoneProgressOptions,
+    WorkspaceEdit, WorkspaceSymbolParams,
 };
 use tower_lsp::{Client, LanguageServer};
 
 use brink_ide::{
-    CompletionContext, cursor_scope, detect_completion_context, is_visible_in_context,
-    ref_arg_root_prefix,
+    CompletionContext, cursor_scope, detect_completion_context, include_path_completions,
+    is_visible_in_context, ref_arg_root_prefix,
 };
 
 use crate::backend::adapters::{
@@ -1059,6 +1059,47 @@ fn is_source_path(path: &std::path::Path) -> bool {
         .is_some_and(brink_db::has_recognized_source_extension)
 }
 
+/// The files an `INCLUDE` path in `path` can name (#3731), each an edit over
+/// the whole path typed so far (`start..byte_offset` of `source`): clients
+/// replace only the word at the caret otherwise, and a path's `/` and `.`
+/// split it.
+fn include_completion_items(
+    path: &str,
+    source: &str,
+    start: usize,
+    byte_offset: usize,
+    files: &[String],
+) -> Vec<CompletionItem> {
+    let idx = LineIndex::new(source);
+    let range = convert::to_lsp_range(
+        rowan::TextRange::new(
+            rowan::TextSize::from(u32::try_from(start).unwrap_or(u32::MAX)),
+            rowan::TextSize::from(u32::try_from(byte_offset).unwrap_or(u32::MAX)),
+        ),
+        &idx,
+    );
+    include_path_completions(
+        path,
+        source,
+        start,
+        byte_offset,
+        files.iter().map(String::as_str),
+    )
+    .into_iter()
+    .map(|file| CompletionItem {
+        label: file.clone(),
+        kind: Some(CompletionItemKind::FILE),
+        detail: Some("file".to_owned()),
+        filter_text: Some(file.clone()),
+        text_edit: Some(CompletionTextEdit::Edit(TextEdit {
+            range,
+            new_text: file,
+        })),
+        ..Default::default()
+    })
+    .collect()
+}
+
 /// Whether `path` names a native `.brink` file — the only frontend whose
 /// grammar has cue (`@NAME`) syntax at all
 /// (`cue_names_are_never_harvested_from_the_ink_frontend`, `brink-analyzer`).
@@ -1766,7 +1807,8 @@ impl LanguageServer for Backend {
                     // than on every keystroke) never requests them at that
                     // position, contradicting the "a real user hits this by
                     // typing `@`" reachability claim.
-                    trigger_characters: Some(vec!["->".into(), ".".into(), "@".into()]),
+                    // `/` continues an `INCLUDE` path (#3731).
+                    trigger_characters: Some(vec!["->".into(), ".".into(), "@".into(), "/".into()]),
                     resolve_provider: Some(true),
                     ..Default::default()
                 }),
@@ -2412,6 +2454,20 @@ impl LanguageServer for Backend {
                         });
                     }
                 }
+                return Ok(Some(CompletionResponse::Array(items)));
+            }
+            ctx = CompletionContext::General;
+        }
+
+        // An `INCLUDE` path completes the files it can name (#3731), each an
+        // edit over the whole path typed so far: clients replace only the
+        // word at the caret otherwise, and a path's `/` and `.` split it.
+        // The native surface has no `INCLUDE`.
+        if let CompletionContext::IncludePath { start } = ctx {
+            if !is_native_path(&path) {
+                let files = lock_db(&self.db).author_files_for_path(&path);
+                let items =
+                    include_completion_items(&path, &snap.source, start, byte_offset, &files);
                 return Ok(Some(CompletionResponse::Array(items)));
             }
             ctx = CompletionContext::General;

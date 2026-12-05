@@ -2328,6 +2328,50 @@ mod tests {
     }
 
     #[test]
+    fn an_include_path_completes_the_files_not_yet_included() {
+        // #3731: relative to the including file, not itself, not one it
+        // includes already, not std/, narrowed to what was typed, and each
+        // replacing the whole path.
+        let tree = Tree::new(
+            "include_complete",
+            &[
+                ("main.ink", "INCLUDE parts/a.ink\nINCLUDE pa\n-> DONE\n"),
+                ("parts/a.ink", "A.\n"),
+                ("parts/b.ink", "B.\n"),
+                ("other.ink", "O.\n"),
+            ],
+        );
+        let (mut session, _, config) = open_tree_with_config(&tree);
+        let _ = analyze(&mut session, &config, 1);
+        let source = "INCLUDE parts/a.ink\nINCLUDE pa\n-> DONE\n";
+        let offset = source.find("pa\n").expect("typed") + 2;
+        let QueryResult::Completions(items) = answer(
+            &mut session,
+            &QueryKind::Completions {
+                path: "main.ink".to_owned(),
+                offset: u32::try_from(offset).expect("small"),
+            },
+        ) else {
+            panic!("completions must answer");
+        };
+        let start = u32::try_from(offset - 2).expect("small");
+        let end = u32::try_from(offset).expect("small");
+        let got: Vec<_> = items
+            .iter()
+            .map(|c| (c.label.as_str(), c.kind, c.replace.clone()))
+            .collect();
+        assert_eq!(
+            got,
+            [(
+                "parts/b.ink",
+                crate::query::CompletionKind::File,
+                Some(("parts/b.ink".to_owned(), start..end))
+            )],
+            "narrowed to what was typed: `other.ink` has no `pa` in it"
+        );
+    }
+
+    #[test]
     fn offers_pair_each_fix_with_its_diagnostic_and_count_the_batch() {
         let tree = fixable_tree("offers");
         let (mut session, _, config) = open_tree_with_config(&tree);

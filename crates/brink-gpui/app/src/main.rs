@@ -5632,6 +5632,97 @@ mod modes_driven {
         h.advance(std::time::Duration::from_millis(400));
     }
 
+    /// Wait for the first analysis, so the session has the project's files.
+    fn analysed(h: &mut Harness, window: AnyWindowHandle) {
+        let studio = h.studio(window).expect("open");
+        let done = h.settle_until(std::time::Duration::from_secs(20), |h| {
+            h.read(|cx| studio.read(cx).project.read(cx).has_analyzed())
+        });
+        assert!(done, "the first analysis finished");
+    }
+
+    /// Typing an `INCLUDE` path in Write offers the project's files, and
+    /// accepting one writes the whole path over what was typed (#3731).
+    #[test]
+    fn an_include_line_completes_the_file_to_include() {
+        let dir = scratch_dir("include_completion");
+        std::fs::write(dir.join("brink.toml"), "[project]\nentry = \"main.ink\"\n")
+            .expect("config");
+        std::fs::write(
+            dir.join("main.ink"),
+            "INCLUDE parts/a.ink\nStart.\n-> DONE\n",
+        )
+        .expect("main");
+        std::fs::create_dir_all(dir.join("parts")).expect("folder");
+        std::fs::write(dir.join("parts/a.ink"), "A.\n").expect("a");
+        std::fs::write(dir.join("parts/b.ink"), "B.\n").expect("b");
+        std::fs::write(dir.join("other.ink"), "O.\n").expect("other");
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        h.dispatch(window, ModeWrite);
+        analysed(&mut h, window);
+        let studio = h.studio(window).expect("open");
+        let editor = h
+            .read(|cx| {
+                studio
+                    .read(cx)
+                    .manuscript
+                    .read(cx)
+                    .section_editor("main.ink")
+            })
+            .expect("mounted");
+        // A new line after the existing INCLUDE.
+        h.app_window(window, |window, cx| {
+            editor.update(cx, |state, cx| {
+                state.focus(window, cx);
+                let at = "INCLUDE parts/a.ink\n".len();
+                state.set_selected_range(at..at, cx);
+            });
+        });
+        let menu = |h: &mut Harness| {
+            h.read(|cx| {
+                let state = editor.read(cx).completion_menu_state();
+                state.open.then(|| {
+                    state
+                        .items
+                        .iter()
+                        .map(|i| i.label.clone())
+                        .collect::<Vec<_>>()
+                })
+            })
+        };
+        h.type_text(window, "INCLUDE pa");
+        let offered = h.settle_until(std::time::Duration::from_secs(5), |h| {
+            h.redraw(window);
+            menu(h).is_some_and(|items| items.contains(&"parts/b.ink".to_owned()))
+        });
+        assert!(offered, "the files are offered: {:?}", menu(&mut h));
+        assert!(
+            !menu(&mut h)
+                .unwrap_or_default()
+                .contains(&"parts/a.ink".to_owned()),
+            "not the file already included"
+        );
+        h.type_text(window, "rts/b");
+        let still = h.settle_until(std::time::Duration::from_secs(5), |h| {
+            h.redraw(window);
+            menu(h).is_some_and(|items| items.first().is_some_and(|l| l == "parts/b.ink"))
+        });
+        assert!(
+            still,
+            "a `/` keeps the menu, on the file: {:?}",
+            menu(&mut h)
+        );
+        h.press(window, "enter");
+        let text = h.read(|cx| editor.read(cx).value().to_string());
+        assert!(
+            text.contains("\nINCLUDE parts/b.ink\n")
+                || text.contains("\nINCLUDE parts/b.inkStart."),
+            "the whole path is written once: {text:?}"
+        );
+        assert!(!text.contains("parts/parts"), "{text:?}");
+    }
+
     // `wierd` is a typo to every checker; a word one dictionary merely
     // lacks (`noir` is missing from Harper's, present in macOS's) makes
     // the test about the dictionary instead of the card.
