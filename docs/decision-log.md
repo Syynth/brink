@@ -6353,3 +6353,19 @@
 - **SCOPE:** minor/local
 - **WHAT:** No more work on Write-mode scrolling performance for now. A temporary frame log in the release app (1,000-file synthetic project, 60Hz display) measured two cases. Wheel and trackpad scrolling: median frame 3ms, p99 11ms, slowest 16ms. Large scrollbar-thumb drags: median 5–8ms, p99 about 16ms, slowest 23ms, so a frame is dropped now and then during a big jump. Neither case gets further optimisation, so drawing rough text for files the thumb only passes over is not pursued.
 - **WHY:** Maintainer, after scrolling by hand: "performance is great". On the drags: "i was dragging past 1,000,000+ words, so i am comfortable w/ that". An occasional dropped frame while jumping that far is acceptable, and the change that would remove it is a design change to how sections draw. The earlier scroll spikes blamed on the kit's text shaping were a bad measurement (the macOS sampler was attached). A probe found the shaping cache doing its job: no rows re-shaped because their colours changed, almost none dropped from the cache.
+
+## ⌘F in Write opens a find bar for the whole manuscript
+- **WHEN:** 2026-12-04
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (Write mode)
+- **SCOPE:** moderate
+- **WHAT:** In Write mode, ⌘F opens a find bar at the top of the manuscript, outside every section, and searches every file in manuscript order. Enter and ⇧Enter step through the matches, scrolling the manuscript to each. A section never opens its own file's find bar inside itself. Script mode keeps the kit's per-editor find (#3729).
+- **WHY:** Write reads as one continuous document, so find should work like a document's find. Considered and not chosen: handing ⌘F to the project Search tool window (cheaper, but it moves you out of the manuscript to a side panel), and keeping one file's find bar but floating it over the manuscript (smallest change, but it searches one file of many).
+
+## INCLUDE path completion lives in brink-ide and offers files not yet included
+- **WHEN:** 2026-12-04
+- **PROJECT:** brink
+- **SYSTEM:** brink-ide (completion)
+- **SCOPE:** moderate
+- **WHAT:** Completion on an `INCLUDE` path offers every `.ink` file in the project as a path relative to the including file. It leaves out the including file itself, the files it already includes, and `std/`. It is built in `brink-ide`'s shared completion, not in brink-gpui alone (#3731).
+- **WHY:** One implementation reaches the LSP, the web studio and the GPUI studio. Offering only files not yet included keeps the list to the useful choices on a large project.
