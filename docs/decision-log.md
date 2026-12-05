@@ -6313,3 +6313,35 @@
 - **SCOPE:** minor/local
 - **WHAT:** A change in a scroll area's size counts as scroll activity. While the window is being resized, the scrollbar, and in Write mode its file marks, show steadily, then fade 2s after the size stops changing, exactly as after a scroll. The change is in the kit's scrollbar, so every kit scrollbar does the same, Script's included.
 - **WHY:** Found in hands-on testing: resizing the window made the bar flicker. The bar sits at the right edge, which is where the pointer is when dragging that edge, and in Hover mode the bar showed and hid as the pointer slipped on and off it. Making a resize count as activity keeps the bar steady for the whole drag, and it is what macOS does with its own overlay scrollbars. Weighed and declined: freezing the bar as it was when the resize began, ignoring hover until the size settles.
+
+## The layout bench runs both headless and in the real app
+- **WHEN:** 2026-12-03
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (layout performance)
+- **SCOPE:** minor/local
+- **WHAT:** The layout bench's synthetic project comes from one seeded generator (`app/src/synthetic.rs`). There are two ways to take the numbers. An ignored harness test, run in release, scripts the open and a stepped resize. In the real app, `BRINK_GPUI_LAYOUT_TRACE` logs the same three numbers to stderr while someone opens the generated project and resizes the window by hand. The budget is set from the real app's numbers; the harness test exists to catch regressions.
+- **WHY:** The harness shapes text with cosmic-text on gpui's test platform. It is repeatable and fully scripted, but its timings are not CoreText's. The real app's numbers are what an author actually feels, but they can only be taken by hand. Each covers what the other cannot. The maintainer chose the recommendation.
+
+## The scrollbar holds the last complete layout while files re-measure
+- **WHEN:** 2026-12-03
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (Write mode scrollbar)
+- **SCOPE:** minor/local
+- **WHAT:** While the layout cache re-measures (after a resize that re-wraps the text, or a font-size change), Write's scrollbar and its file marks stay up. They are drawn from the item heights of the last complete layout, and move to the new layout in one step once every file is exact again. They are hidden only while a project opens, before it has had a complete layout. This revises "shown once every file is measured", which hid the bar through every re-measure.
+- **WHY:** Found in hands-on testing on the 1,000-file synthetic project. A re-measure there finishes 1.5–2s after the last size change, and the bar vanished for all of it as well as for the whole drag. Maintainer: "it should probably hold onto the last measurement while it's churning". Holding the old heights keeps what the original rule was for, so the thumb and marks still don't creep as files are measured, and the bar no longer disappears.
+
+## The layout bench also times a scrollbar thumb drag
+- **WHEN:** 2026-12-04
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui (layout performance)
+- **SCOPE:** minor/local
+- **WHAT:** The layout bench records a fourth number: the longest manuscript frame while the scrollbar's thumb is dragged. The harness bench drags from the top to the bottom and back; in the real app, `BRINK_GPUI_LAYOUT_TRACE` logs each drag on release. It is held to the budget with the other three.
+- **WHY:** Found in hands-on testing on the 1,000-file synthetic project: dragging the thumb was janky, and none of the three numbers saw it. A drag brings files into view every frame, each drawn for the first time, which is a different cost from an open or a resize. The cause was in the kit: an editor sized to its whole file laid out every line of it, not only the ones in view. Fixing that took a 200-file drag's slowest frame from 123ms to 24ms. The maintainer approved the fix and asked for the number, so a regression of this kind is caught.
+
+## The studio's performance overlay is a build feature
+- **WHEN:** 2026-12-04
+- **PROJECT:** brink
+- **SYSTEM:** brink-gpui
+- **SCOPE:** minor/local
+- **WHAT:** brink-gpui gets a performance overlay: the kit's `gpui-fps` HUD (frames per second, a rolling frame-time chart, CPU, GPU and memory), toggled from the View menu. It is behind a `perf-hud` cargo feature, off by default. Without the feature, neither the menu item nor gpui's `profiler` feature is compiled in.
+- **WHY:** The maintainer wants to watch frame times while using the studio on a large project, since that is where the jank shows up. The HUD needs gpui's `profiler` feature, which does a little per-frame timing bookkeeping even while the HUD is hidden. That is instrumentation in the production path, so shipped builds leave it out and testing builds opt in.

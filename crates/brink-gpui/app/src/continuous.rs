@@ -361,6 +361,12 @@ pub struct ContinuousView {
     /// Write mode's scrollbar (`manuscript_scroll`): each file's item
     /// height as best known, and whether its thumb is being dragged.
     scroll_heights: Rc<RefCell<Vec<f32>>>,
+    /// The heights the bar and its marks are drawn from: `scroll_heights`
+    /// as of the last frame the layout cache was complete. Held while it
+    /// re-measures (after a resize, say), so the bar stays up and still
+    /// rather than vanishing or creeping as files are measured. Empty until
+    /// the open's first complete layout.
+    bar_heights: Rc<RefCell<Vec<f32>>>,
     scroll_dragging: Rc<std::cell::Cell<bool>>,
     /// The pointer is on the scrollbar's edge: the bar and its marks show.
     edge_hovered: bool,
@@ -393,6 +399,8 @@ pub struct ContinuousView {
     /// above it and two below. The rest are blocks of their exact height.
     near: Rc<std::cell::Cell<(usize, usize)>>,
     seen_wrap: Rc<RefCell<Option<gpui_component::input::WrapSettings>>>,
+    /// The layout bench's numbers (`layout_trace`), taken as the view runs.
+    trace: Rc<RefCell<crate::layout_trace::LayoutTrace>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -497,6 +505,11 @@ impl ContinuousView {
             .detach();
         let layout = Rc::new(RefCell::new(crate::layout_cache::LayoutCache::default()));
         layout.borrow_mut().reset(&files);
+        let trace = Rc::new(RefCell::new({
+            let mut trace = crate::layout_trace::LayoutTrace::from_env();
+            trace.opened(files.len());
+            trace
+        }));
         Self {
             list: manuscript_list(files.len(), &layout),
             project,
@@ -538,6 +551,7 @@ impl ContinuousView {
             anchor_retries: 0,
             opening: false,
             scroll_heights: Rc::default(),
+            bar_heights: Rc::default(),
             scroll_dragging: Rc::default(),
             edge_hovered: false,
             last_scrolled: None,
@@ -551,6 +565,7 @@ impl ContinuousView {
             layout,
             near: Rc::default(),
             seen_wrap: Rc::default(),
+            trace,
             _subscriptions: vec![watch],
         }
     }
@@ -574,6 +589,8 @@ impl ContinuousView {
         self.measured_line_height = None;
         self.stale_line_height = None;
         self.layout.borrow_mut().reset(&self.files);
+        self.bar_heights.borrow_mut().clear();
+        self.trace.borrow_mut().opened(self.files.len());
         self.list = manuscript_list(self.files.len(), &self.layout);
         cx.notify();
     }
@@ -1674,6 +1691,12 @@ impl ContinuousView {
             .map_or(800., |v| f32::from(v.size.height));
         self.near
             .set(near_items(&heights, self.list.logical_scroll_top(), view));
+        let mut bar = self.bar_heights.borrow_mut();
+        if layout.is_complete() {
+            bar.clone_from(&heights);
+        } else if bar.len() != count {
+            bar.clear();
+        }
         *self.scroll_heights.borrow_mut() = heights;
     }
 
@@ -1682,8 +1705,11 @@ impl ContinuousView {
     /// first. Another frame is asked for while files remain.
     fn sync_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut layout = self.layout.borrow_mut();
-        if let Some(settings) = self.seen_wrap.borrow().clone() {
-            layout.set_settings(settings);
+        let mut trace = self.trace.borrow_mut();
+        if let Some(settings) = self.seen_wrap.borrow().clone()
+            && layout.set_settings(settings)
+        {
+            trace.settings_changed(Instant::now());
         }
         for (path, (editor, _)) in self.editors.borrow().iter() {
             layout.set_folds(path, editor.read(cx).display_map().folded_ranges());
@@ -1694,6 +1720,7 @@ impl ContinuousView {
                 self.files.len(),
             );
             let project = self.project.clone();
+            let started = Instant::now();
             let remaining = layout.step(
                 order,
                 LAYOUT_BUDGET,
@@ -1704,10 +1731,12 @@ impl ContinuousView {
                 },
                 cx,
             );
+            trace.measured(started.elapsed());
             if remaining {
                 window.request_animation_frame();
             }
         }
+        trace.complete(layout.is_complete(), Instant::now());
         // The list re-measures exactly the files whose rows moved, keeping
         // its place (the offset into the top item included).
         match layout.take_changed() {
@@ -1718,6 +1747,34 @@ impl ContinuousView {
                 }
             }
         }
+    }
+
+    /// Hold the scrollbar's thumb at `fraction` of the way down, or let it
+    /// go with `None`, as a drag on it does, for the tests.
+    #[cfg(test)]
+    pub(crate) fn thumb_drag_for_test(&self, fraction: Option<f32>) {
+        use gpui_component::scroll::ScrollbarHandle as _;
+        let scroll = crate::manuscript_scroll::ManuscriptScroll {
+            list: self.list.clone(),
+            heights: self.bar_heights.clone(),
+            dragging: self.scroll_dragging.clone(),
+        };
+        match fraction {
+            Some(fraction) => {
+                if !self.scroll_dragging.get() {
+                    scroll.start_drag();
+                }
+                let y = scroll.total() * fraction;
+                scroll.set_offset(gpui::point(gpui::px(0.), gpui::px(-y)));
+            }
+            None => scroll.end_drag(),
+        }
+    }
+
+    /// The layout bench's records so far, for the tests.
+    #[cfg(test)]
+    pub(crate) fn layout_trace_for_test(&self) -> Vec<crate::layout_trace::TraceRecord> {
+        self.trace.borrow().records().to_vec()
     }
 
     /// When the marks last counted the view as moving, for the tests.
@@ -1785,7 +1842,7 @@ impl ContinuousView {
     pub(crate) fn scroll_marks_for_test(&self, cx: &App) -> Vec<(Vec<String>, (f32, f32))> {
         let viewport = self.list.viewport_bounds();
         let track = f32::from(viewport.size.height);
-        let heights = self.scroll_heights.borrow();
+        let heights = self.bar_heights.borrow();
         let total = heights.iter().sum::<f32>().max(track);
         let at: Vec<f32> = crate::manuscript_scroll::starts(&heights)
             .iter()
@@ -1832,13 +1889,14 @@ impl ContinuousView {
     fn scrollbar(&mut self, opening: bool, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         use crate::manuscript_scroll::{ManuscriptScroll, StackMarks, group_marks, marks_visible};
         // Shown once every file is measured, so neither the thumb nor the
-        // marks move as files are measured (decision log 2026-12-03).
-        if opening || self.files.is_empty() || !self.layout.borrow().is_complete() {
+        // marks move as files are measured (decision log 2026-12-03); and
+        // through a re-measure, on the last complete layout's heights.
+        if opening || self.files.is_empty() || self.bar_heights.borrow().is_empty() {
             return Vec::new();
         }
         let scroll = ManuscriptScroll {
             list: self.list.clone(),
-            heights: self.scroll_heights.clone(),
+            heights: self.bar_heights.clone(),
             dragging: self.scroll_dragging.clone(),
         };
         // The view moved: the marks show, and a frame after the idle hold
@@ -2272,7 +2330,13 @@ impl ContinuousView {
     fn pinned_geometry(&self, path: &str, cx: &App) -> Option<crate::sticky_lines::Geometry> {
         let (editor, _) = self.editors.borrow().get(path).cloned()?;
         let state = editor.read(cx);
-        let text_left = state.range_to_bounds(&(0..0))?.left();
+        // The start of any line drawn this frame is at the text's left
+        // edge; the file's first line may be above the view, and not laid
+        // out. The first visible offset itself need not start a line
+        // (#3726), so its line's start.
+        let first = state.visible_offset_range()?.start;
+        let first = crate::sticky_lines::line_start(&state.value(), first);
+        let text_left = state.range_to_bounds(&(first..first))?.left();
         let column = state.input_bounds();
         let view_left = self.list.viewport_bounds().left();
         let theme = cx.theme();
@@ -2740,6 +2804,11 @@ impl gpui::Focusable for ContinuousView {
 
 impl Render for ContinuousView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        {
+            let mut trace = self.trace.borrow_mut();
+            trace.frame_started(Instant::now());
+            trace.thumb_held(self.scroll_dragging.get());
+        }
         self.now_y = crate::player::now_line(window);
         // While a story plays, the manuscript's end needs room for its last
         // lines to come up to NOW; the eight trailing rows are not enough.
@@ -3027,11 +3096,16 @@ impl Render for ContinuousView {
                 let files = self.files.clone();
                 let list = self.list.clone();
                 let seen_wrap = self.seen_wrap.clone();
+                let trace = self.trace.clone();
                 let line_height = self
                     .measured_line_height
                     .unwrap_or_else(|| f32::from(cx.theme().mono_font_size) * LINE_HEIGHT_FACTOR);
                 gpui::canvas(
                     move |bounds, window, cx| {
+                        trace.borrow_mut().laid_out(
+                            (f32::from(bounds.size.width), f32::from(bounds.size.height)),
+                            Instant::now(),
+                        );
                         // The wrap settings the sections lay out with, read
                         // off the top one — drawn this frame, so a resize or
                         // a new face shows here first. A change is measured

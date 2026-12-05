@@ -81,15 +81,17 @@ impl LayoutCache {
 
     /// The settings the sections wrap with now, read off one that has laid
     /// out. A change makes every file stale; it is re-wrapped by [`Self::step`].
-    pub(crate) fn set_settings(&mut self, settings: WrapSettings) {
+    /// Answers whether they changed.
+    pub(crate) fn set_settings(&mut self, settings: WrapSettings) -> bool {
         if self.settings.as_ref() == Some(&settings) {
-            return;
+            return false;
         }
         self.settings = Some(settings);
         for file in &mut self.files {
             file.exact = false;
         }
         self.all_changed = true;
+        true
     }
 
     /// The settings files are measured with, once a section has reported

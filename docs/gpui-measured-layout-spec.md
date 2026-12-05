@@ -221,11 +221,34 @@ manuscript.
 - **Budget (decision log, "held to a recorded budget"):**
   - The fixture is a synthetic project of 1,000 files and 500,000 lines,
     generated with invented prose and no real project's text.
-  - The bench records three numbers: open to complete exact layout; the
-    longest frame during a live resize; and resize to complete
-    re-measurement.
-  - The first run's numbers are recorded here, and the budget is set from
-    them.
+  - The bench records four numbers: open to complete exact layout; the
+    longest frame during a live resize; resize to complete
+    re-measurement; and the longest frame of a scrollbar thumb drag (added
+    2026-12-04, decision log "The layout bench also times a scrollbar thumb
+    drag").
+  - Two ways to take them (decision log, "The layout bench runs both
+    headless and in the real app"): the ignored `layout_bench` harness test
+    in release, and the real app with `BRINK_GPUI_LAYOUT_TRACE=1` on a
+    project from `cargo run --release --example synthetic_project`.
+  - The first runs' numbers, on 1,000 files and 499,984 lines (Apple
+    silicon, release). "Before" is the kit at `e8f729ad`, where an editor
+    laid out every line of its file; "after" is with §7.
+
+    | | Harness before | Harness after | Real app before | Real app after |
+    |---|---|---|---|---|
+    | Open to exact | 3.0s (0.57s measuring) | 4.3s (0.78s) | 3.2–3.6s (0.56–0.61s) | 4.7s (0.77s) |
+    | Resize, longest frame | 18.1ms | 7.3ms | 42–98ms | 3.9–10.4ms |
+    | Resize to exact | 1.43s (0.63s measuring) | 1.31s (0.83s) | 1.5–3.0s (0.38–0.70s) | 25ms–0.6s of work; see below |
+    | Thumb drag, longest frame | not taken | 39.6ms | not taken | 22.0ms |
+
+    The re-measure advances only on frames (4ms of work each), so a window
+    that stops getting frames stops re-measuring: one real-app resize took
+    118s to complete for 0.55s of work, the window behind another. The
+    open's spread between runs is the worker's first analysis competing
+    for the machine. On a 200-file project the harness's thumb drag went
+    from 123ms to 24ms at its slowest with §7.
+  - **The budget is not yet set.** It is the maintainer's, from these
+    numbers.
 
 ## 5. Slices
 
@@ -273,8 +296,23 @@ manuscript.
 
    The scrollbar branch (`bronch/gpui-write-scrollbar`) lands after this
    slice, on top of it, rather than shipping the estimate model first.
-4. **Bench:** the synthetic project generator and the three numbers,
-   recorded.
+4. **Bench (done, budget pending):** `app/src/synthetic.rs` (with
+   `examples/synthetic_project.rs`) writes the project; `layout_trace.rs`
+   takes the numbers, logged in the real app with
+   `BRINK_GPUI_LAYOUT_TRACE=1`; `layout_bench` is the harness run. As
+   built:
+   - **The bar holds through a re-measure.** Gating it on a complete pass
+     hid it for the 1.5–3s a resize re-measures on this project; it now
+     keeps the last complete layout's heights until the new one is done
+     (decision log, "The scrollbar holds the last complete layout while
+     files re-measure").
+   - **A kit cost the bench found** (its fix is §7): every section laid
+     out all of its file's lines, which was most of a resize's and a thumb
+     drag's frame.
+   - **Line positions come from the wrap map.** With §7, an editor's last
+     layout holds only the rows on screen, so the pinned lines and the
+     place kept at the top read rows from the editor's display map, as the
+     layout cache does.
 5. **Overview ruler:** separate, on the same marks layer (decision log,
    "Write mode gets a scrollbar with file marks").
 
@@ -288,7 +326,15 @@ mismatch at any length dropped the table altogether. Menlo at 14px keeps
 same 300-line file goes from about 920ms to about 4ms in a debug build,
 with identical rows. Every soft-wrapping editor gains the same.
 
-## 7. Open, for the implementer to report rather than decide
+## 7. Kit fix: an editor lays out only the rows shown
+
+Kit commit `72a887a1`, pinned. An input picked the rows to lay out from its own
+height, so a section as tall as its file shaped every line of it whenever
+it drew with a cold line cache. It now takes them from the part of it
+inside the content mask, which the list sets to its viewport. The kit's
+`an_editor_taller_than_its_area_lays_out_only_the_rows_shown` pins it.
+
+## 8. Open, for the implementer to report rather than decide
 
 - Whether gpui's text system can be used from a background task. If it can,
   the bulk pass moves off the foreground (§3.2).

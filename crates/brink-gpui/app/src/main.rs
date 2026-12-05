@@ -25,9 +25,12 @@ mod inkt_highlight;
 mod knots;
 mod landing;
 mod layout_cache;
+mod layout_trace;
 mod manuscript_scroll;
 mod navigation;
 mod output_log;
+#[cfg(feature = "perf-hud")]
+mod perf_hud;
 mod player;
 mod player_stage;
 mod problems;
@@ -50,6 +53,8 @@ mod sticky_lines;
 mod story_graph;
 mod structural;
 mod symbol_menu;
+#[cfg(test)]
+mod synthetic;
 mod tab_title;
 mod todos;
 mod treemap;
@@ -617,6 +622,14 @@ impl Studio {
                 "View",
                 "Stack Crowded Scrollbar Marks (internal)",
                 ToggleStackedScrollbarMarks,
+                None,
+                cx,
+            );
+            #[cfg(feature = "perf-hud")]
+            workspace.register_command(
+                "View",
+                "Performance Overlay",
+                perf_hud::TogglePerformanceOverlay,
                 None,
                 cx,
             );
@@ -2822,8 +2835,21 @@ fn quit_asking(cx: &mut App) {
     .detach();
 }
 
+/// The performance overlay's toggle and, when shown, the overlay itself
+/// (`perf_hud`); nothing without the `perf-hud` feature.
+#[cfg(feature = "perf-hud")]
+fn perf_hud_layer(root: gpui::Div, window: &mut Window, cx: &mut App) -> gpui::Div {
+    root.on_action(|_: &perf_hud::TogglePerformanceOverlay, _, cx| perf_hud::toggle(cx))
+        .children(perf_hud::overlay(window, cx))
+}
+
+#[cfg(not(feature = "perf-hud"))]
+fn perf_hud_layer(root: gpui::Div, _: &mut Window, _: &mut App) -> gpui::Div {
+    root
+}
+
 impl Render for Studio {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The window's `Root` draws the dialog, sheet and notification
         // layers itself (gpui-kit 0.7, `RootPlugin`): this view only composes
         // its own content.
@@ -2948,6 +2974,8 @@ impl Render for Studio {
             // After the workspace: later children paint on top, and a
             // dialog under the window it belongs to is no dialog at all.
             .children(self.quick_open.as_ref().map(|(p, _)| p.clone()))
+            // Last, so it paints over everything, dialogs included.
+            .map(|el| perf_hud_layer(el, window, cx))
     }
 }
 
@@ -6991,6 +7019,209 @@ mod modes_driven {
             h.read(|cx| manuscript.read(cx).last_scrolled_for_test()),
             last
         );
+    }
+
+    /// View ▸ Performance Overlay shows the kit's HUD over the window and
+    /// hides it again (decision log 2026-12-04, "The studio's performance
+    /// overlay is a build feature").
+    #[cfg(feature = "perf-hud")]
+    #[test]
+    fn the_performance_overlay_comes_and_goes() {
+        let dir = scratch_dir("perf_hud");
+        std::fs::write(dir.join("brink.toml"), "[project]\nentry = \"a.ink\"\n")
+            .expect("writing the config");
+        std::fs::write(dir.join("a.ink"), "Hello.\n-> END\n").expect("writing");
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        h.studio(window).expect("open");
+        assert!(!h.read(|cx| crate::perf_hud::shown(cx)));
+        h.dispatch(window, crate::perf_hud::TogglePerformanceOverlay);
+        h.redraw(window);
+        h.redraw(window);
+        assert!(h.read(|cx| crate::perf_hud::shown(cx)));
+        let shot = scratch_dir("shot").join("perf-hud.png");
+        h.screenshot(window, &shot);
+        eprintln!("performance overlay screenshot: {}", shot.display());
+        h.dispatch(window, crate::perf_hud::TogglePerformanceOverlay);
+        h.redraw(window);
+        assert!(!h.read(|cx| crate::perf_hud::shown(cx)));
+    }
+
+    /// A resize that re-wraps the text leaves the layout cache re-measuring
+    /// for many frames on a large project. The bar holds the last complete
+    /// layout through them: its marks stay drawn, where they were, until
+    /// every file is exact again (decision log 2026-12-03, "The scrollbar
+    /// holds the last complete layout while files re-measure").
+    #[test]
+    fn the_scrollbar_holds_its_marks_while_files_re_measure() {
+        const FILES: usize = 16;
+        let dir = scratch_dir("marks_held");
+        std::fs::write(dir.join("brink.toml"), "[project]\nentry = \"f0.ink\"\n")
+            .expect("writing the config");
+        let prose = |what: usize| -> String {
+            (0..300)
+                .map(|i| format!("File {what}, line {i}: a sentence that runs on well past the width of the column, so that it wraps at least once.\n"))
+                .collect()
+        };
+        for ix in 0..FILES {
+            let end = if ix == 0 { "-> END\n" } else { "" };
+            std::fs::write(
+                dir.join(format!("f{ix}.ink")),
+                format!("{end}{}", prose(ix)),
+            )
+            .expect("writing");
+        }
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        h.resize(window, 1400., 900.);
+        let studio = h.studio(window).expect("open");
+        h.dispatch(window, ModeWrite);
+        let manuscript = h.read(|cx| studio.read(cx).manuscript.clone());
+        let measured = h.settle_until(std::time::Duration::from_secs(60), |h| {
+            h.redraw(window);
+            h.read(|cx| manuscript.read(cx).layout_for_test().0)
+        });
+        assert!(measured, "every file measured");
+        let marks = |h: &mut Harness| {
+            h.read(|cx| manuscript.read(cx).scroll_marks_for_test(cx))
+                .into_iter()
+                .map(|(files, (_, y))| (files, y))
+                .collect::<Vec<_>>()
+        };
+        let before = marks(&mut h);
+        assert!(!before.is_empty());
+
+        // Narrower than the column, so every file re-wraps.
+        h.resize(window, 600., 900.);
+        let mut held = 0;
+        let complete = h.settle_until(std::time::Duration::from_secs(60), |h| {
+            h.redraw(window);
+            let complete = h.read(|cx| manuscript.read(cx).layout_for_test().0);
+            let now = marks(h);
+            if !complete {
+                held += 1;
+                assert_eq!(now.len(), before.len(), "the marks are drawn");
+                for ((files, y), (files2, y2)) in before.iter().zip(&now) {
+                    assert!(
+                        files == files2 && (y - y2).abs() < 0.5,
+                        "{files:?} at {y} became {files2:?} at {y2}"
+                    );
+                }
+            }
+            complete
+        });
+        assert!(complete, "the re-measure completed");
+        assert!(held > 0, "the re-measure took more than a frame");
+        // Done: the bar moves to the new layout, every file still marked.
+        let after = marks(&mut h);
+        assert_eq!(
+            after.iter().map(|(files, _)| files.len()).sum::<usize>(),
+            FILES
+        );
+    }
+
+    /// The layout bench on the synthetic project (decision log 2026-12-03,
+    /// "Large-project layout is held to a recorded budget";
+    /// `docs/gpui-measured-layout-spec.md` §4): open to every file exact,
+    /// then a stepped resize, its slowest frame and its re-measure, then a
+    /// drag of the scrollbar's thumb down and back and its slowest frame.
+    /// Prints the numbers; asserts only that each was taken, since the
+    /// budget is read against a release build:
+    ///
+    /// ```sh
+    /// cargo test --release -p brink-gpui layout_bench -- --ignored --nocapture
+    /// ```
+    ///
+    /// The frames here are drawn back to back, so "open" is measuring plus
+    /// drawing with no wait for the display; the real app measures 4ms a
+    /// frame at the display's rate (`BRINK_GPUI_LAYOUT_TRACE`,
+    /// `layout_trace`), and the budget is read off it. Text is shaped by
+    /// cosmic-text, not CoreText. `BRINK_BENCH_FILES`, `BRINK_BENCH_LINES`
+    /// and `BRINK_BENCH_TIMEOUT` (seconds) shrink it for trying it out.
+    #[test]
+    #[ignore = "a bench: run in release with --ignored --nocapture"]
+    fn layout_bench() {
+        use crate::layout_trace::TraceRecord;
+        /// Steps of the thumb drag, each way.
+        const DRAG_STEPS: usize = 240;
+        use crate::synthetic::{BENCH_FILES, BENCH_LINES, write_project};
+        let dir = scratch_dir("layout_bench");
+        let started = std::time::Instant::now();
+        let size = |var: &str, default: usize| {
+            std::env::var(var)
+                .ok()
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(default)
+        };
+        let files = size("BRINK_BENCH_FILES", BENCH_FILES);
+        let lines =
+            write_project(&dir, files, size("BRINK_BENCH_LINES", BENCH_LINES), 1).expect("writing");
+        eprintln!(
+            "bench: {files} files, {lines} lines, written in {:?}",
+            started.elapsed()
+        );
+
+        let mut h = Harness::new();
+        let started = std::time::Instant::now();
+        let window = h.open(&dir);
+        let studio = h.studio(window).expect("open");
+        eprintln!("bench: project open in {:?}", started.elapsed());
+        h.resize(window, 1400., 900.);
+        h.dispatch(window, ModeWrite);
+        let manuscript = h.read(|cx| studio.read(cx).manuscript.clone());
+        let records = |h: &mut Harness| h.read(|cx| manuscript.read(cx).layout_trace_for_test());
+        let deadline = std::time::Instant::now()
+            + std::time::Duration::from_secs(size("BRINK_BENCH_TIMEOUT", 900) as u64);
+        while !records(&mut h)
+            .iter()
+            .any(|r| matches!(r, TraceRecord::Opened { .. }))
+        {
+            let late = std::time::Instant::now() > deadline;
+            let state = if late {
+                let (complete, rows) = h.read(|cx| manuscript.read(cx).layout_for_test());
+                let exact = rows.iter().filter(|r| r.is_some()).count();
+                format!("complete {complete}, {exact} of {} files exact", rows.len())
+            } else {
+                String::new()
+            };
+            assert!(!late, "the open never completed: {state}");
+            h.redraw(window);
+        }
+        // A drag narrower, a step a frame, as a live resize draws it, from
+        // wider than the manuscript's column to well inside it, so the
+        // text re-wraps.
+        for step in 0..=12 {
+            h.resize(window, 1000. - step as f32 * 40., 900.);
+        }
+        while !records(&mut h)
+            .iter()
+            .any(|r| matches!(r, TraceRecord::Resized { .. }))
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the resize re-wrapped, and the re-measure completed"
+            );
+            h.redraw(window);
+        }
+        // A drag of the thumb from the top to the bottom and back, a step a
+        // frame: every frame brings files into view, the first time down
+        // each drawn for the first time.
+        for step in (0..=DRAG_STEPS).chain((0..=DRAG_STEPS).rev()) {
+            let fraction = step as f32 / DRAG_STEPS as f32;
+            h.update(|cx| manuscript.read(cx).thumb_drag_for_test(Some(fraction)));
+            h.redraw(window);
+        }
+        h.update(|cx| manuscript.read(cx).thumb_drag_for_test(None));
+        h.redraw(window);
+        assert!(
+            records(&mut h)
+                .iter()
+                .any(|r| matches!(r, TraceRecord::Dragged { .. })),
+            "the drag was recorded"
+        );
+        for record in records(&mut h) {
+            eprintln!("bench: {record}");
+        }
     }
 
     /// Scrolling up from a file at the end of the project — reopened there,

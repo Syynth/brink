@@ -835,6 +835,7 @@ dependencies = [
  "brink-project-config",
  "brink-syntax",
  "gpui-component",
+ "gpui-fps",
  "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-platform",
@@ -1701,7 +1702,7 @@ version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2739,6 +2740,12 @@ checksum = "d4b8a88685455ed29a21542a33abd9cb6510b6b129abadabdcef0f4c55bc8f61"
 dependencies = [
  "litrs",
 ]
+
+[[package]]
+name = "downcast-rs"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 
 [[package]]
 name = "dtoa"
@@ -3818,7 +3825,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "0.11.0"
-source = "git+https://github.com/Syynth/gpui-kit?rev=e8f729ada22f20eb7caef724e822d4c070f7af78#e8f729ada22f20eb7caef724e822d4c070f7af78"
+source = "git+https://github.com/Syynth/gpui-kit?rev=72a887a103254f9887cefcb9cea4655f58888985#72a887a103254f9887cefcb9cea4655f58888985"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -3860,7 +3867,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "0.11.0"
-source = "git+https://github.com/Syynth/gpui-kit?rev=e8f729ada22f20eb7caef724e822d4c070f7af78#e8f729ada22f20eb7caef724e822d4c070f7af78"
+source = "git+https://github.com/Syynth/gpui-kit?rev=72a887a103254f9887cefcb9cea4655f58888985#72a887a103254f9887cefcb9cea4655f58888985"
 dependencies = [
  "anyhow",
  "core-text",
@@ -3909,7 +3916,7 @@ dependencies = [
 [[package]]
 name = "gpui-component-macros"
 version = "0.11.0"
-source = "git+https://github.com/Syynth/gpui-kit?rev=e8f729ada22f20eb7caef724e822d4c070f7af78#e8f729ada22f20eb7caef724e822d4c070f7af78"
+source = "git+https://github.com/Syynth/gpui-kit?rev=72a887a103254f9887cefcb9cea4655f58888985#72a887a103254f9887cefcb9cea4655f58888985"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -3918,9 +3925,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpui-fps"
+version = "0.11.0"
+source = "git+https://github.com/Syynth/gpui-kit?rev=72a887a103254f9887cefcb9cea4655f58888985#72a887a103254f9887cefcb9cea4655f58888985"
+dependencies = [
+ "core-graphics 0.24.0",
+ "gpui-pre",
+ "libc",
+ "objc2-core-foundation",
+ "objc2-io-kit",
+ "sysinfo 0.37.2",
+ "uuid",
+ "wayland-client",
+ "web-time",
+ "windows 0.58.0",
+]
+
+[[package]]
 name = "gpui-kit-assets"
 version = "0.11.0"
-source = "git+https://github.com/Syynth/gpui-kit?rev=e8f729ada22f20eb7caef724e822d4c070f7af78#e8f729ada22f20eb7caef724e822d4c070f7af78"
+source = "git+https://github.com/Syynth/gpui-kit?rev=72a887a103254f9887cefcb9cea4655f58888985#72a887a103254f9887cefcb9cea4655f58888985"
 dependencies = [
  "anyhow",
  "gpui-pre",
@@ -3959,6 +3983,7 @@ dependencies = [
  "gpui-pre-shared-string",
  "gpui-pre-sum-tree",
  "gpui-pre-util",
+ "hdrhistogram",
  "heapless",
  "icu_segmenter",
  "image",
@@ -4635,6 +4660,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32069d97bb81e38fa67eab65e3393bf804bb85969f2bc06bf13f64aef5aba248"
 dependencies = [
  "hashbrown 0.17.1",
+]
+
+[[package]]
+name = "hdrhistogram"
+version = "7.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f49d1053f4708f0af3cf9fc5bffc7e68a914a3c45becb231c80068c9c3f78bea"
+dependencies = [
+ "byteorder",
+ "num-traits",
 ]
 
 [[package]]
@@ -8395,7 +8430,7 @@ version = "3.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32824fab5e16e6c4d86dc1ba84489390419a39f97699852b66480bb87d297ed8"
 dependencies = [
- "dirs 5.0.1",
+ "dirs 6.0.0",
 ]
 
 [[package]]
@@ -8840,6 +8875,20 @@ name = "sysinfo"
 version = "0.36.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "252800745060e7b9ffb7b2badbd8b31cfa4aa2e61af879d0a3bf2a317c20217d"
+dependencies = [
+ "libc",
+ "memchr",
+ "ntapi",
+ "objc2-core-foundation",
+ "objc2-io-kit",
+ "windows 0.61.3",
+]
+
+[[package]]
+name = "sysinfo"
+version = "0.37.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "16607d5caffd1c07ce073528f9ed972d88db15dd44023fa57142963be3feb11f"
 dependencies = [
  "libc",
  "memchr",
@@ -9976,6 +10025,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "wayland-backend"
+version = "0.3.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "38a91b4eaddff87b1cd1074985e3713da4af2c49742d1b356b2c01670a67a078"
+dependencies = [
+ "cc",
+ "downcast-rs",
+ "rustix",
+ "smallvec",
+ "wayland-sys",
+]
+
+[[package]]
+name = "wayland-client"
+version = "0.31.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e3c36a0f861ad76d0901f2800b46321410d9f73f2ea88aac0650d86c32688073"
+dependencies = [
+ "bitflags 2.13.1",
+ "rustix",
+ "wayland-backend",
+ "wayland-scanner",
+]
+
+[[package]]
+name = "wayland-scanner"
+version = "0.31.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "338e30461b3a2b67d70eb30a6d89f8e0c93a833e07d2ae89085cd070c4a00ac0"
+dependencies = [
+ "proc-macro2",
+ "quick-xml",
+ "quote",
+]
+
+[[package]]
 name = "wayland-sys"
 version = "0.31.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10397,7 +10482,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
