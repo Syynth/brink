@@ -26,6 +26,7 @@ mod knots;
 mod landing;
 mod layout_cache;
 mod layout_trace;
+mod manuscript_find;
 mod manuscript_scroll;
 mod navigation;
 mod output_log;
@@ -5714,6 +5715,97 @@ mod modes_driven {
             arrived,
             "the knot is selected in b.ink; selected there: {:?}",
             section_selection(&mut h, window, "b.ink")
+        );
+    }
+
+    /// ⌘F in Write opens the manuscript's find bar, not a section's own
+    /// find panel, and its matches span every file in manuscript order:
+    /// Enter steps from one file into the next, ⇧Enter steps back, Escape
+    /// closes it and leaves the caret on the match (#3729).
+    #[test]
+    fn cmd_f_in_write_finds_across_the_whole_manuscript() {
+        let dir = scratch_dir("manuscript_find");
+        std::fs::write(dir.join("brink.toml"), "[project]\nentry = \"a.ink\"\n").expect("config");
+        std::fs::write(
+            dir.join("a.ink"),
+            "INCLUDE b.ink\nThe lamp is lit.\n-> b_knot\n",
+        )
+        .expect("a");
+        std::fs::write(
+            dir.join("b.ink"),
+            "=== b_knot ===\nA second Lamp.\n-> END\n",
+        )
+        .expect("b");
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        h.dispatch(window, ModeWrite);
+        analysed(&mut h, window);
+        let studio = h.studio(window).expect("open");
+        let manuscript = h.read(|cx| studio.read(cx).manuscript.clone());
+        let (x, y) = text_centre(&mut h, window, "a.ink", "INCLUDE");
+        h.click_with(window, x, y, gpui::Modifiers::default());
+
+        h.press(window, "cmd-f");
+        let find = |h: &mut Harness| h.read(|cx| manuscript.read(cx).find_for_test(cx));
+        assert_eq!(
+            find(&mut h),
+            Some((String::new(), 0, None)),
+            "the bar opened"
+        );
+        h.type_text(window, "lamp");
+        assert_eq!(
+            find(&mut h),
+            Some(("lamp".to_owned(), 2, Some(0))),
+            "both files' lamps, case aside, the first after the caret current"
+        );
+        let selected = |h: &mut Harness, path: &str| section_selection(h, window, path);
+        let shown = h.settle_until(std::time::Duration::from_secs(2), |h| {
+            h.redraw(window);
+            selected(h, "a.ink") == "lamp"
+        });
+        assert!(
+            shown,
+            "a.ink's lamp is selected: {:?}",
+            selected(&mut h, "a.ink")
+        );
+
+        h.press(window, "enter");
+        let next = h.settle_until(std::time::Duration::from_secs(2), |h| {
+            h.redraw(window);
+            selected(h, "b.ink") == "Lamp"
+        });
+        assert!(
+            next,
+            "Enter goes on into b.ink: {:?}",
+            selected(&mut h, "b.ink")
+        );
+        assert_eq!(find(&mut h).map(|f| f.2), Some(Some(1)));
+        h.press(window, "shift-enter");
+        assert_eq!(
+            find(&mut h).map(|f| f.2),
+            Some(Some(0)),
+            "⇧Enter steps back"
+        );
+        h.press(window, "enter");
+
+        let shot = scratch_dir("shot").join("manuscript-find.png");
+        h.screenshot(window, &shot);
+        eprintln!("manuscript find screenshot: {}", shot.display());
+        h.press(window, "escape");
+        assert_eq!(find(&mut h), None, "Escape closes the bar");
+        h.type_text(window, "!");
+        let text = h.read(|cx| {
+            manuscript
+                .read(cx)
+                .section_editor("b.ink")
+                .expect("mounted")
+                .read(cx)
+                .value()
+                .to_string()
+        });
+        assert!(
+            text.contains("A second !."),
+            "the caret was left on the match in b.ink, which typing replaces: {text:?}"
         );
     }
 

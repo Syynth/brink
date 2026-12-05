@@ -46,7 +46,10 @@ use gpui_component::{
     ActiveTheme as _, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
-    input::{Editor, EditorState, GutterStyle, InputEvent, MoveDown, MoveLeft, MoveRight, MoveUp},
+    input::{
+        Editor, EditorState, GutterStyle, Input, InputEvent, InputState, MoveDown, MoveLeft,
+        MoveRight, MoveUp,
+    },
     menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
@@ -297,6 +300,8 @@ pub struct ContinuousView {
     prose: ProseCache,
     /// Parameter hints while a call is being typed, in whichever section.
     signature: crate::signature_help::SignatureHint,
+    /// The find bar, while it is open (#3729).
+    find: Option<crate::manuscript_find::FindBar>,
     /// Where the title bar's crumb starts: written with the window x the
     /// text starts at, each time that moves (`set_crumb_anchor`).
     crumb_anchor: Option<Rc<std::cell::Cell<Option<gpui::Pixels>>>>,
@@ -520,6 +525,7 @@ impl ContinuousView {
             measured_line_height: None,
             stale_line_height: None,
             pending_reveal: None,
+            find: None,
             reveal_select: true,
             peeking: false,
             read: std::rc::Rc::new(ReadView::default()),
@@ -919,9 +925,206 @@ impl ContinuousView {
             });
             // The caret is where the reveal put it, focused or not: the
             // sidebar and the title bar's knot › stitch follow from here.
+            self.mark_find_target(&editor, cx);
             self.follow_caret(path, editor, cx);
         }
         cx.notify();
+    }
+
+    /// ⌘F in Write (#3729): open the find bar over the manuscript, or put
+    /// the caret back in it. A selection on one line in the caret's section
+    /// becomes the query, as a code editor's find takes it.
+    fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self
+            .caret
+            .as_ref()
+            .and_then(|(path, _)| self.section_editor(path))
+            .map(|editor| editor.read(cx).selected_value().to_string())
+            .filter(|text| !text.is_empty() && !text.contains('\n'));
+        if self.find.is_none() {
+            let input =
+                cx.new(|cx| InputState::new(window, cx).placeholder("Find in manuscript\u{2026}"));
+            let subscription = cx.subscribe(
+                &input,
+                |this: &mut Self, _, event: &InputEvent, cx| match event {
+                    InputEvent::Change => this.refind(cx),
+                    InputEvent::PressEnter { shift, .. } => this.step_find(*shift, cx),
+                    _ => {}
+                },
+            );
+            self.find = Some(crate::manuscript_find::FindBar {
+                input,
+                matches: Vec::new(),
+                capped: false,
+                current: None,
+                error: None,
+                target: None,
+                _subscription: subscription,
+            });
+        }
+        let Some(input) = self.find.as_ref().map(|find| find.input.clone()) else {
+            return;
+        };
+        input.update(cx, |state, cx| {
+            if let Some(text) = selected {
+                state.set_value(text, window, cx);
+            }
+            state.focus(window, cx);
+            state.select_all(window, cx);
+        });
+        self.refind(cx);
+        cx.notify();
+    }
+
+    /// Run the bar's query over every file, in manuscript order, and select
+    /// the first match at or after the caret.
+    fn refind(&mut self, cx: &mut Context<Self>) {
+        let from = self
+            .caret
+            .as_ref()
+            .map_or((self.list.logical_scroll_top().item_ix, 0), |(path, at)| {
+                (self.files.iter().position(|p| p == path).unwrap_or(0), *at)
+            });
+        let Some(find) = self.find.as_mut() else {
+            return;
+        };
+        let query = find.input.read(cx).value().to_string();
+        find.error = None;
+        find.current = None;
+        (find.matches, find.capped) = (Vec::new(), false);
+        if !query.is_empty() {
+            match crate::search::build_pattern(&query, crate::search::SearchOptions::default()) {
+                Ok(pattern) => {
+                    let project = self.project.read(cx);
+                    let files = self
+                        .files
+                        .iter()
+                        .filter_map(|path| project.loaded_source(path).map(|s| (path.as_str(), s)));
+                    (find.matches, find.capped) = crate::manuscript_find::find_all(
+                        files,
+                        &pattern,
+                        crate::search::RESULT_CAP,
+                    );
+                    find.current =
+                        crate::manuscript_find::first_from(&find.matches, &self.files, from);
+                }
+                Err(error) => find.error = Some(error),
+            }
+        }
+        self.show_find_match(cx);
+        cx.notify();
+    }
+
+    /// Enter: the next match. ⇧Enter: the one before. Both wrap.
+    fn step_find(&mut self, back: bool, cx: &mut Context<Self>) {
+        let Some(find) = self.find.as_mut() else {
+            return;
+        };
+        find.current = crate::manuscript_find::step(find.current, find.matches.len(), back);
+        self.show_find_match(cx);
+        cx.notify();
+    }
+
+    /// Select the current match in its section and scroll to it, leaving
+    /// the caret in the bar.
+    fn show_find_match(&mut self, cx: &mut Context<Self>) {
+        let Some((path, range)) = self
+            .find
+            .as_ref()
+            .and_then(|find| find.matches.get(find.current?))
+            .cloned()
+        else {
+            return;
+        };
+        self.reveal_span(&path, range, cx);
+    }
+
+    /// While the bar is open, the section a reveal selected in draws its
+    /// selection though the bar has focus.
+    fn mark_find_target(&mut self, editor: &Entity<EditorState>, cx: &mut Context<Self>) {
+        let Some(find) = self.find.as_mut() else {
+            return;
+        };
+        let bar = find.input.read(cx).focus_handle(cx);
+        if let Some(old) = find.target.take().filter(|old| old != editor) {
+            old.update(cx, |state, cx| state.set_selection_focus(None, cx));
+        }
+        editor.update(cx, |state, cx| state.set_selection_focus(Some(bar), cx));
+        find.target = Some(editor.clone());
+    }
+
+    /// Escape, or the bar's ×: close it, leaving the caret on the match.
+    fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(find) = self.find.take() else {
+            return;
+        };
+        if let Some(target) = find.target {
+            target.update(cx, |state, cx| {
+                state.set_selection_focus(None, cx);
+                if find.current.is_some() {
+                    state.focus(window, cx);
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    /// The find bar, drawn over the manuscript's top-right corner.
+    fn render_find(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let find = self.find.as_ref()?;
+        let theme = cx.theme();
+        let (label, colour) = match &find.error {
+            Some(error) => (error.clone(), theme.danger),
+            None if find.input.read(cx).value().is_empty() => {
+                (String::new(), theme.muted_foreground)
+            }
+            None => (
+                crate::manuscript_find::count_label(find.current, find.matches.len(), find.capped),
+                theme.muted_foreground,
+            ),
+        };
+        Some(
+            h_flex()
+                .id("manuscript-find")
+                .absolute()
+                .top_2()
+                .right(px(24.))
+                .w(px(380.))
+                .gap_1()
+                .p_1()
+                .bg(theme.popover)
+                .border_1()
+                .border_color(theme.border)
+                .rounded(px(8.))
+                .shadow_lg()
+                .child(div().flex_1().child(Input::new(&find.input).small()))
+                .child(div().text_xs().text_color(colour).child(label))
+                .child(
+                    Button::new("manuscript-find-previous")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::ArrowUp)
+                        .tooltip("Previous match (\u{21e7}Enter)")
+                        .on_click(cx.listener(|this, _, _, cx| this.step_find(true, cx))),
+                )
+                .child(
+                    Button::new("manuscript-find-next")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::ArrowDown)
+                        .tooltip("Next match (Enter)")
+                        .on_click(cx.listener(|this, _, _, cx| this.step_find(false, cx))),
+                )
+                .child(
+                    Button::new("manuscript-find-close")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Close)
+                        .tooltip("Close (Escape)")
+                        .on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
+                )
+                .into_any_element(),
+        )
     }
 
     /// Where the view is scrolled, as text (#3689): the file at the top,
@@ -2364,6 +2567,19 @@ impl ContinuousView {
 
     /// `path`'s section's editor.
     #[cfg(test)]
+    /// The find bar's query, how many matches it found and which is
+    /// current, for the tests. `None` while it is closed.
+    #[cfg(test)]
+    pub(crate) fn find_for_test(&self, cx: &App) -> Option<(String, usize, Option<usize>)> {
+        self.find.as_ref().map(|find| {
+            (
+                find.input.read(cx).value().to_string(),
+                find.matches.len(),
+                find.current,
+            )
+        })
+    }
+
     pub fn section_editor(&self, path: &str) -> Option<Entity<EditorState>> {
         self.editors
             .borrow()
@@ -3190,6 +3406,7 @@ impl Render for ContinuousView {
             // Over the pinned rows: the bar and its marks run the full
             // height of the view, the strip included.
             .children(scrollbar)
+            .children(self.render_find(cx))
             .children(self.signature.render(cx))
             // Escape puts the parameter hint away, as the web's does.
             // The arrow keys at a file's edge carry on into the next file.
@@ -3214,11 +3431,29 @@ impl Render for ContinuousView {
                     cx.stop_propagation();
                 }
             }))
-            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" && this.signature.dismiss() {
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key != "escape" {
+                    return;
+                }
+                if this.signature.dismiss() {
                     cx.notify();
+                } else if this
+                    .find
+                    .as_ref()
+                    .is_some_and(|find| find.input.read(cx).focus_handle(cx).is_focused(window))
+                {
+                    this.close_find(window, cx);
+                    cx.stop_propagation();
                 }
             }))
+            // ⌘F in Write: the manuscript's find bar, never a section's own
+            // find panel, which opened inside the section (#3729).
+            .capture_action(
+                cx.listener(|this, _: &gpui_component::input::Search, window, cx| {
+                    this.open_find(window, cx);
+                    cx.stop_propagation();
+                }),
+            )
     }
 }
 
