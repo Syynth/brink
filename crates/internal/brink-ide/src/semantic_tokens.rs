@@ -293,6 +293,25 @@ mod tests {
         );
     }
 
+    /// An `INCLUDE` path is one file name, so it is one colour: its `.` and
+    /// `/` carry the same token as the names around them (#3732), where the
+    /// `.` used to carry none and split `f0001.ink` into three.
+    #[test]
+    fn an_include_path_is_one_string() {
+        let source = "INCLUDE ../shared/f0001.ink\n";
+        let tokens = parse_and_tokens(source);
+        let path: Vec<_> = tokens.iter().filter(|t| t.start_char >= 8).collect();
+        assert!(
+            path.iter().all(|t| t.token_type == TT_STRING),
+            "every token in the path is a string: {path:?}"
+        );
+        let covered: String = path.iter().map(|t| token_text(source, t)).collect();
+        assert_eq!(
+            covered, "../shared/f0001.ink",
+            "no character left uncoloured"
+        );
+    }
+
     #[test]
     fn keywords_are_classified() {
         let tokens = parse_and_tokens("VAR x = 5\n");
