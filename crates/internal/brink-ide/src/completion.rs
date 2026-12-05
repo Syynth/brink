@@ -322,6 +322,50 @@ pub fn is_visible_in_context(
     }
 }
 
+/// The identifier being typed before `byte_offset`: the run of letters,
+/// digits and `_` that ends there. Empty after a space or punctuation.
+#[must_use]
+pub fn typed_word(source: &str, byte_offset: usize) -> &str {
+    let before = source.get(..byte_offset).unwrap_or_default();
+    let start = before
+        .char_indices()
+        .rev()
+        .take_while(|&(_, c)| c.is_alphanumeric() || c == '_')
+        .last()
+        .map_or(before.len(), |(i, _)| i);
+    &before[start..]
+}
+
+/// How well `label` matches `typed`, the identifier before the caret, for
+/// an editor whose menu shows items in the order given and narrows nothing
+/// itself. Lower is better: `0` exact, `1` a prefix with case kept, `2` a
+/// prefix ignoring case, `3` a substring, `4` the typed letters in order.
+/// `None` when it does not match at all. Anything matches nothing typed.
+#[must_use]
+pub fn match_rank(typed: &str, label: &str) -> Option<u8> {
+    if typed.is_empty() {
+        return Some(4);
+    }
+    if label == typed {
+        return Some(0);
+    }
+    if label.starts_with(typed) {
+        return Some(1);
+    }
+    let (typed, label) = (typed.to_lowercase(), label.to_lowercase());
+    if label.starts_with(&typed) {
+        return Some(2);
+    }
+    if label.contains(&typed) {
+        return Some(3);
+    }
+    let mut rest = label.chars();
+    typed
+        .chars()
+        .all(|c| rest.by_ref().any(|l| l == c))
+        .then_some(4)
+}
+
 /// The files an `INCLUDE` line in `including` (a project key, `/`-separated)
 /// can name, as paths relative to its folder, sorted. Every `.ink` file in
 /// `files` except the including file itself, the files it already includes,
@@ -408,6 +452,30 @@ pub fn stdlib_completions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_typed_word_is_the_identifier_before_the_caret() {
+        assert_eq!(typed_word("-> f1_k", 7), "f1_k");
+        assert_eq!(typed_word("-> ", 3), "");
+        assert_eq!(typed_word("{gold", 5), "gold");
+        assert_eq!(typed_word("knot.st", 7), "st");
+    }
+
+    #[test]
+    fn a_match_ranks_exact_then_prefix_then_substring_then_letters() {
+        assert_eq!(match_rank("f1_k2", "f1_k2"), Some(0));
+        assert_eq!(match_rank("f1_k", "f1_k2"), Some(1));
+        assert_eq!(match_rank("F1_K", "f1_k2"), Some(2));
+        assert_eq!(match_rank("1_k", "f1_k2"), Some(3));
+        assert_eq!(match_rank("fk2", "f1_k2"), Some(4));
+        assert_eq!(
+            match_rank("f1_k", "f79_k3"),
+            None,
+            "the letters out of order"
+        );
+        assert_eq!(match_rank("zz", "f1_k2"), None);
+        assert_eq!(match_rank("", "anything"), Some(4));
+    }
 
     #[test]
     fn an_include_path_is_its_own_context_starting_after_the_keyword() {

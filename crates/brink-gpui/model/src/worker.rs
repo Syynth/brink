@@ -2328,6 +2328,39 @@ mod tests {
     }
 
     #[test]
+    fn completions_are_narrowed_to_what_was_typed_and_ranked() {
+        // The kit's menu shows items in the order given and narrows nothing:
+        // best match first, then this file, then the files it includes,
+        // then the rest; a name without the typed letters in order is gone.
+        let main = "INCLUDE b.ink\n-> f1_k\n=== f1_kz ===\n-> DONE\n";
+        let tree = Tree::new(
+            "ranked_completions",
+            &[
+                ("main.ink", main),
+                ("b.ink", "=== f1_k2 ===\n-> DONE\n"),
+                (
+                    "c.ink",
+                    "=== f1_k10 ===\n-> DONE\n=== f79_k3 ===\n-> DONE\n=== xf1_k ===\n-> DONE\n",
+                ),
+            ],
+        );
+        let (mut session, _, config) = open_tree_with_config(&tree);
+        let _ = analyze(&mut session, &config, 1);
+        let offset = main.find("f1_k\n").expect("typed") + 4;
+        let QueryResult::Completions(items) = answer(
+            &mut session,
+            &QueryKind::Completions {
+                path: "main.ink".to_owned(),
+                offset: u32::try_from(offset).expect("small"),
+            },
+        ) else {
+            panic!("completions must answer");
+        };
+        let labels: Vec<&str> = items.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, ["f1_kz", "f1_k2", "f1_k10", "xf1_k"]);
+    }
+
+    #[test]
     fn an_include_path_completes_the_files_not_yet_included() {
         // #3731: relative to the including file, not itself, not one it
         // includes already, not std/, narrowed to what was typed, and each

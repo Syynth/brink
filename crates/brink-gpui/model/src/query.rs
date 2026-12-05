@@ -1356,6 +1356,22 @@ fn completions(
         return Some(items);
     }
 
+    // The kit's menu shows items in the order given and narrows nothing, so
+    // the list is narrowed and ranked here: by how well each matches what
+    // is typed, then by how near its file is, then by name.
+    let typed = brink_ide::typed_word(source, offset);
+    let reachable = session.db().reachable_from(id);
+    let near = |file| {
+        if file == id {
+            0
+        } else if reachable.contains(&file) {
+            1
+        } else {
+            2
+        }
+    };
+    let mut ranked: Vec<Ranked> = Vec::new();
+
     // A dotted path is exhaustive: only that knot's members can complete,
     // so this returns rather than falling through to the general sweep.
     if let CompletionContext::DottedPath { ref knot } = ctx {
@@ -1366,15 +1382,12 @@ fn completions(
             };
             for def_id in ids {
                 if let Some(info) = analysis.index.symbols.get(def_id) {
-                    items.push(Completion {
-                        label: suffix.to_owned(),
-                        kind: CompletionKind::Symbol(info.kind),
-                        detail: None,
-                        replace: None,
-                    });
+                    let kind = CompletionKind::Symbol(info.kind);
+                    offer(&mut ranked, typed, suffix, kind, near(info.file));
                 }
             }
         }
+        items.extend(best(ranked));
         return Some(items);
     }
 
@@ -1387,35 +1400,85 @@ fn completions(
         if ref_root.is_some() && info.kind != SymbolKind::Variable {
             continue;
         }
-        items.push(Completion {
-            label: info.name.clone(),
-            kind: CompletionKind::Symbol(info.kind),
-            detail: None,
-            replace: None,
-        });
+        let kind = CompletionKind::Symbol(info.kind);
+        offer(&mut ranked, typed, &info.name, kind, near(info.file));
     }
     for f in stdlib_completions(&ctx, session.language_dialect()) {
-        items.push(Completion {
-            label: f.name.to_owned(),
-            kind: CompletionKind::StdlibFunction,
-            detail: None,
-            replace: None,
-        });
+        offer(
+            &mut ranked,
+            typed,
+            f.name,
+            CompletionKind::StdlibFunction,
+            1,
+        );
     }
     if matches!(
         ctx,
         CompletionContext::Divert | CompletionContext::InlineExpr
     ) {
         for label in ["DONE", "END"] {
-            items.push(Completion {
-                label: label.to_owned(),
-                kind: CompletionKind::Builtin,
-                detail: None,
-                replace: None,
-            });
+            offer(&mut ranked, typed, label, CompletionKind::Builtin, 0);
         }
     }
+    items.extend(best(ranked));
     Some(items)
+}
+
+/// Most completions offered at once. A 1,000-file project holds thousands
+/// of knots; past this many, typing another letter is quicker than reading.
+const COMPLETION_CAP: usize = 200;
+
+/// A candidate with what it is sorted by: its match (`brink_ide::match_rank`)
+/// and how near its file is (`0` this one, `1` one it includes, `2` any
+/// other).
+struct Ranked {
+    rank: u8,
+    near: u8,
+    item: Completion,
+}
+
+/// Offer `label` if it matches `typed`.
+fn offer(ranked: &mut Vec<Ranked>, typed: &str, label: &str, kind: CompletionKind, near: u8) {
+    if let Some(rank) = brink_ide::match_rank(typed, label) {
+        ranked.push(Ranked {
+            rank,
+            near,
+            item: Completion {
+                label: label.to_owned(),
+                kind,
+                detail: None,
+                replace: None,
+            },
+        });
+    }
+}
+
+/// The candidates in the order the menu shows them: best match, nearest
+/// file, shortest name, then by name. One row per name and kind, at most
+/// [`COMPLETION_CAP`] of them.
+fn best(mut ranked: Vec<Ranked>) -> Vec<Completion> {
+    ranked.sort_by(|a, b| {
+        (a.rank, a.near, a.item.label.len(), &a.item.label).cmp(&(
+            b.rank,
+            b.near,
+            b.item.label.len(),
+            &b.item.label,
+        ))
+    });
+    let mut items: Vec<Completion> = Vec::new();
+    for Ranked { item, .. } in ranked {
+        if items
+            .iter()
+            .any(|seen| seen.label == item.label && seen.kind == item.kind)
+        {
+            continue;
+        }
+        items.push(item);
+        if items.len() == COMPLETION_CAP {
+            break;
+        }
+    }
+    items
 }
 
 /// The host manifest's values for the argument at `offset`, narrowed to
