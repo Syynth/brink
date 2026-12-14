@@ -1,6 +1,6 @@
 //! Engine→ink batch entry point benchmark (#1058, BH-5).
 //!
-//! The alarm write-seam (`demos/compound/src/ink_alarm.rs`) folds a frame's
+//! An alarm-style write-seam folds a frame's
 //! events into ink by calling ink functions — `decay(dt)` then one
 //! `escalate_spotting(amount)` **per sighting**. Each is a separate
 //! [`call_ink_function`](bevy_brink::call_ink_function), and each pays the full

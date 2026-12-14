@@ -98,7 +98,7 @@ const RULES = "";
 //    (via gate override) a cheaper gate, e.g. typecheck-only. Default lane: full.
 //  - gate / rustOnly: EVERY entry needs one or the other — the misgating guard
 //    below refuses to launch otherwise. `rustOnly: true` opts into the default
-//    Rust GATE and asserts the entry touches no TypeScript, no `demos/*`, no
+//    Rust GATE and asserts the entry touches no TypeScript, no
 //    `packages/brink-desktop/src-tauri`, and nothing needing the wasm32 leg;
 //    anything else supplies an explicit `gate:`.
 const BATCH = [];
@@ -661,7 +661,6 @@ if (!BATCH.length) { log("CONFIG.BATCH is empty — fill the CONFIG block."); re
 // The default's blind spots are wider than TypeScript, and an enumeration that
 // stops there reads as complete when it is not. `cargo nextest run --workspace`
 // covers ROOT-workspace members only, so `rustOnly: true` still does NOT cover:
-//   • `demos/*` — excluded from the root workspace; BRINK-CONFIG has a DEMO_GATE
 //   • `packages/brink-desktop/src-tauri` — its own workspace, run its gates directly
 //   • the wasm32 leg — `wasm-pack test --node` exists because a real bug (#1017)
 //     passed both native cargo test and mocked vitest
