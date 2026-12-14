@@ -1,6 +1,4 @@
 use std::borrow::Cow;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 
 use brink_format::{DefinitionId, DefinitionTag, NameId};
 use rowan::TextRange;
@@ -441,8 +439,7 @@ impl IdAllocator {
         if let Some(&id) = self.used.get(qualified.as_ref()) {
             return id;
         }
-        let hash = hash_path(&qualified);
-        let id = DefinitionId::new(DefinitionTag::Address, hash);
+        let id = DefinitionId::from_path(DefinitionTag::Address, &qualified);
         self.used.insert(qualified.into_owned(), id);
         id
     }
@@ -523,16 +520,6 @@ fn qualify_path<'a>(prefix: &str, path: &'a str) -> Cow<'a, str> {
     } else {
         Cow::Owned(format!("{prefix}.{path}"))
     }
-}
-
-/// Hash a path string using `DefaultHasher`, matching the converter/linker convention.
-///
-/// Collisions between container IDs and other definition types are already
-/// impossible because `DefinitionId` encodes the tag in its top 8 bits.
-fn hash_path(path: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    path.hash(&mut hasher);
-    hasher.finish()
 }
 
 // ─── TM-4c struct-shape context ─────────────────────────────────────

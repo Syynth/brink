@@ -871,12 +871,8 @@ fn lower_path(path: &hir::Path, ctx: &mut LowerCtx<'_>) -> lir::Expr {
                     let name_id = ctx.names.intern(&name);
                     lir::ExprKind::GetTemp(slot, name_id).at(ctx.current_stmt_provenance)
                 } else {
-                    use brink_format::DefinitionTag;
-                    use std::collections::hash_map::DefaultHasher;
-                    use std::hash::{Hash, Hasher};
-                    let mut hasher = DefaultHasher::new();
-                    name.hash(&mut hasher);
-                    let global_id = DefinitionId::new(DefinitionTag::GlobalVar, hasher.finish());
+                    let global_id =
+                        DefinitionId::from_path(brink_format::DefinitionTag::GlobalVar, &name);
                     lir::ExprKind::GetGlobal(global_id).at(ctx.current_stmt_provenance)
                 }
             }
