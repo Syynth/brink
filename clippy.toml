@@ -6,6 +6,8 @@ allow-print-in-tests = true
 # `DefaultHasher`'s algorithm may change between Rust releases, so nothing it
 # computes may be persisted or compared across builds. DefinitionIds are minted
 # with the pinned `brink_format::IdHasher` instead (#3740).
+# clippy uses the nearest clippy.toml and does not merge, so brink-ir,
+# brink-analyzer, brink-db and packages/brink-desktop/src-tauri repeat this entry.
 disallowed-types = [
     { path = "std::hash::DefaultHasher", reason = "not stable across Rust releases; mint persisted hashes with brink_format::IdHasher (or content_hash for text), #3740" },
 ]
