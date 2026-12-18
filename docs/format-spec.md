@@ -22,6 +22,8 @@ This is distinct from the **save format** (`SAVE_FORMAT_VERSION`, `save.rs`), wh
 
 All named things in the format — addresses (containers + intra-container labels), global variables, list definitions, list items, external functions, and local variables — use a single `DefinitionId(u64)` type. The high 8 bits are a type tag identifying which table the definition belongs to; the low 56 bits are a hash of the fully qualified name/path.
 
+That hash is `brink_format::IdHasher`: SipHash-1-3 with an all-zero key, fed an explicit byte encoding (a tag as its one `u8`, a `u64` as 8 little-endian bytes, a string as its UTF-8 bytes followed by `0xFF`). It is part of the format contract: `DefinitionId`s are the linker's address keys and the keys a `SaveState` stores visit and turn counts under, so changing any output re-keys every definition and orphans existing saves. Ids were originally minted with `std`'s `DefaultHasher`, whose algorithm Rust may change between releases; `IdHasher` reproduces what it computed for these writes, so pinning it changed no id (#3740). `crates/internal/brink-format/src/id_hash.rs` holds fixed test vectors, and `clippy.toml` disallows `DefaultHasher` in the workspace.
+
 ```
 DefinitionId (u64):
 ┌──────────┬──────────────────────────────────────────────────┐

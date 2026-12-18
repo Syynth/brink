@@ -609,10 +609,7 @@ mod tests {
     use super::*;
     use crate::lir::lower::context::NameTable;
 
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-
-    use brink_format::DefinitionTag;
+    use brink_format::{DefinitionTag, IdHasher};
 
     use crate::symbols::{ResolvedRef, SymbolInfo, Visibility};
 
@@ -630,10 +627,11 @@ mod tests {
     /// `DefinitionId`-only surface production code uses, so a test needs
     /// this to reproduce the id `index_for_structs` assigned).
     fn struct_def_id(file: FileId, name: &str) -> DefinitionId {
-        let mut hasher = DefaultHasher::new();
-        file.0.hash(&mut hasher);
-        name.hash(&mut hasher);
-        DefinitionId::new(DefinitionTag::StructDef, hasher.finish())
+        let hash = IdHasher::new()
+            .write_u64(u64::from(file.0))
+            .write_str(name)
+            .finish();
+        DefinitionId::new(DefinitionTag::StructDef, hash)
     }
 
     /// Build a minimal [`SymbolIndex`] with exactly `hir`'s `STRUCT`

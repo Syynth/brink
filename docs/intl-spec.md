@@ -137,7 +137,7 @@ struct SourceLocation {
 
 **`content`** — `Plain` for simple text, `Template` for interpolated text. The compiler's LIR recognizer (`recognize.rs`) identifies interpolation patterns and produces templates with `Literal` and `Slot` parts.
 
-**`source_hash`** — computed via `brink_format::content_hash()` (64-bit, Rust `DefaultHasher`). For plain text, hashes the text directly. For templates, hashes a normalized form with `"{…}"` placeholders for interpolations. Computed during LIR recognition where source text is still available via `AstPtr`.
+**`source_hash`** — computed via `brink_format::content_hash()` (64-bit FNV-1a, a specified algorithm that is part of the wire contract, #3261). For plain text, hashes the text directly. For templates, hashes a normalized form with `"{…}"` placeholders for interpolations. Computed during LIR recognition where source text is still available via `AstPtr`.
 
 **`slot_info`** — for each `Slot(n)` in a template, the compiler records the source expression that produced that slot value. This lets tooling display `{player_name}` instead of `{slot 0}`. Populated during LIR lowering. The runtime ignores this field. **Known cosmetic gap (#3395):** an interpolation the lift-order hoist moved into a synthetic temp (`docs/compiler-spec.md`, "Normalization pass") is recorded as its temp's read, so its display name reads `$lift{n}` rather than the authored expression — only on a line that also carries a lifted inline conditional/sequence, and only for the interpolations left of it. Line identity is untouched: `source_hash` canonicalizes every interpolation to `{…}` regardless of the expression.
 
@@ -415,7 +415,7 @@ The `source_hash` field on each `LineEntry` enables the regeneration workflow. I
 
 ### Hash computation
 
-The hash is a 64-bit value computed via `brink_format::content_hash()` using Rust's `DefaultHasher`. The input depends on the line type:
+The hash is a 64-bit value computed via `brink_format::content_hash()`, which is FNV-1a over the UTF-8 bytes (#3261). The input depends on the line type:
 
 - **Plain text:** hashes the text string directly.
 - **Templates:** hashes a normalized form where literal text is preserved and each interpolation is replaced with `"{…}"`. This means refactoring the compiler's decomposition strategy (e.g., changing what becomes a slot vs literal) does NOT change the hash.
