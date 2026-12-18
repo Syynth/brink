@@ -6385,3 +6385,11 @@
 - **SCOPE:** minor/local
 - **WHAT:** In the GPUI studio, a completion for a symbol declared in a file the current file does not reach through its INCLUDEs says so on its row ("from f0020.ink"). Accepting it also inserts the missing `INCLUDE` line, as the web editor's auto-import already does (#312 F). Of several declarations of one name, the nearest file's is offered.
 - **WHY:** Maintainer, trying the ranked completions on the 1,000-file synthetic project: "it should probably also indicate whether it's reachable w/ or w/o adding an include, and add that include if it's not reachable". Without it, accepting a knot from an unincluded file writes a divert the compiler then rejects, and nothing on the row warned of it.
+
+## Remove the compound demo
+- **WHEN:** 2026-12-14
+- **PROJECT:** brink
+- **SYSTEM:** demos/compound (drive-app rig)
+- **SCOPE:** moderate
+- **WHAT:** Delete `demos/compound` and `docs/drive-app-plan.md`, with everything that existed only for them: the `demo.yml` workflow (DEMO_GATE), the demo's leg of `satellites.yml`, its path filter in `release-plz.yml`, the pump's demo lane, and code comments that pointed into the demo. This reverses the 2026-07-18 ratification of the drive-app plan. The dated decision-log entries about the demo stay as history; the ruling-ledger row for compound gameplay v2 is marked RETIRED.
+- **WHY:** Upkeep outweighs value. The demo is its own cargo workspace with its own lockfile and a direct Bevy dependency, so every Bevy upgrade, root dependency bump and security advisory has to be carried into it by hand, with its own CI lanes to keep green. The 2026-12-14 owned_ttf_parser/ab_glyph break was the latest instance. The evidence it was built to produce no longer justifies that cost.

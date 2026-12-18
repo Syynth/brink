@@ -185,9 +185,7 @@ pub enum CompileStoryInlineError {
     ///
     /// The `#[error]` message carries the same authoring guidance the old
     /// (pre-#1372) read closure used to surface directly, since this is
-    /// often the only diagnostic a caller sees — all three demo call sites
-    /// (`demos/compound/src/ink_{doors,cameras,alarm}.rs`) `.expect()` on
-    /// this function's result.
+    /// often the only diagnostic a caller sees.
     #[error(
         "load environment: {0} (compile_story_inline compiles a single in-memory source; use InkLoader/AssetServer for multi-file stories)"
     )]
