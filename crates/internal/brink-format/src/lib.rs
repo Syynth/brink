@@ -19,6 +19,7 @@ mod conventions;
 mod counting;
 mod definition;
 mod id;
+mod id_hash;
 mod inkb;
 mod inkl;
 mod line;
@@ -47,6 +48,7 @@ pub use definition::{
     content_hash,
 };
 pub use id::{DefinitionId, DefinitionTag, LineId, NameId};
+pub use id_hash::IdHasher;
 pub use inkb::{
     InkbIndex, SectionEntry, SectionKind, assemble_inkb, read_inkb, read_inkb_index,
     read_section_address_paths, read_section_addresses, read_section_alias_table,

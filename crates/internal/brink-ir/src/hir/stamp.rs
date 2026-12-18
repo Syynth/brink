@@ -30,10 +30,7 @@
 //! path, so naming a container makes everything inside it independent of
 //! sibling edits — the strongest form of the E157 remediation.
 
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
-
-use brink_format::{DefinitionId, DefinitionTag};
+use brink_format::{DefinitionId, DefinitionTag, IdHasher};
 
 use crate::FileId;
 use crate::determinism::LookupMap;
@@ -744,16 +741,17 @@ fn stamp_inline_part(
 //   stamped id stays live on exactly one container and derivation only
 //   touches genuine duplicates.
 
-/// Derive a deterministic child id from a stamped one. Same
-/// `DefaultHasher` scheme as [`alloc_address`], so derived ids live in the
-/// same address space and are stable across recompiles.
+/// Derive a deterministic child id from a stamped one: the [`IdHasher`]
+/// hash of the base id, `kind` and `salt`, tagged as an address like the
+/// ids [`alloc_address`] mints.
 #[must_use]
 pub(crate) fn derive_id(base: DefinitionId, kind: &str, salt: u64) -> DefinitionId {
-    let mut hasher = DefaultHasher::new();
-    Hash::hash(&base, &mut hasher);
-    Hash::hash(kind, &mut hasher);
-    Hash::hash(&salt, &mut hasher);
-    DefinitionId::new(DefinitionTag::Address, hasher.finish())
+    let hash = IdHasher::new()
+        .write_id(base)
+        .write_str(kind)
+        .write_u64(salt)
+        .finish();
+    DefinitionId::new(DefinitionTag::Address, hash)
 }
 
 /// Re-derive every container/lambda id in a cloned run of content parts
@@ -1411,11 +1409,9 @@ fn stamp_lambdas_in_content_part(
 
 /// Create a `DefinitionId` for a synthetic container from its scope path.
 ///
-/// Uses the same `DefaultHasher` scheme as the LIR planner's `IdAllocator`.
+/// The LIR planner's `IdAllocator` mints the same id for the same path.
 fn alloc_address(path: &str) -> DefinitionId {
-    let mut hasher = DefaultHasher::new();
-    path.hash(&mut hasher);
-    DefinitionId::new(DefinitionTag::Address, hasher.finish())
+    DefinitionId::from_path(DefinitionTag::Address, path)
 }
 
 /// Look up a labeled container in the analyzer's `SymbolIndex`.
