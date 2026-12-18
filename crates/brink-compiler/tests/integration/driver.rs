@@ -1772,7 +1772,7 @@ fn native_choice_guard_as_false_condition_hides_the_choice() {
 /// `bracket_content`/`inner_content` *before* `ctx.push_block_scope()`, so
 /// the block scope only ever covered the condition + braced body — a
 /// `{n}` read here fell through `lower_path`'s `SymbolKind::Temp`
-/// fallback (`GetGlobal(DefaultHasher(name))` for a nonexistent global)
+/// fallback (`GetGlobal` on a hashed name, a global that does not exist)
 /// and faulted with `UnresolvedGlobal` on the very first
 /// `continue_maximally()`, before the choice ever presented. Verified to
 /// fail this way with the `push_block_scope` reordering reverted.

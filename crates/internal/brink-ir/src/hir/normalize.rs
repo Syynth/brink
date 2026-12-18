@@ -637,10 +637,11 @@ fn lift_salt(nonce: u64, branch_idx: usize) -> u64 {
     if branch_idx == 0 {
         return 0;
     }
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    std::hash::Hash::hash(&nonce, &mut hasher);
-    std::hash::Hash::hash(&(branch_idx as u64), &mut hasher);
-    std::hash::Hasher::finish(&hasher).max(1)
+    brink_format::IdHasher::new()
+        .write_u64(nonce)
+        .write_u64(branch_idx as u64)
+        .finish()
+        .max(1)
 }
 
 /// Clone the spliced prefix/suffix/tags for the branch at `salt`,

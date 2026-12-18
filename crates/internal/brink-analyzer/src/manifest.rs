@@ -1,12 +1,9 @@
-use std::collections::BTreeMap;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
-
-use brink_format::{DefinitionId, DefinitionTag};
+use brink_format::{DefinitionId, DefinitionTag, IdHasher};
 use brink_ir::{
     Diagnostic, DiagnosticCode, FileId, LocalSymbol, Scope, SymbolIndex, SymbolInfo, SymbolKind,
     SymbolManifest, Visibility, VisibilityMark,
 };
+use std::collections::BTreeMap;
 
 /// Apply declaration-flips-default (modules-spec §4) to an explicit
 /// `#@private`/`#@public` override, returning the effective [`Visibility`]
@@ -502,21 +499,17 @@ fn hash_name(name: &str, tag: DefinitionTag) -> u64 {
 /// Hash a symbol name, optionally qualified by its **declared** module
 /// (M-1, docs/modules-spec.md §5).
 ///
-/// The identity gate: `hash_qualified_name(None, name, tag)` writes the
-/// hasher in the exact order the pre-modules `hash_name` did — `tag` then
-/// `name` — so every undeclared stem-module symbol hashes to a
-/// byte-identical `DefinitionId`. A declared module folds its name in
-/// *before* the symbol name; `str`'s `Hash` impl self-delimits (a `0xff`
-/// sentinel after the bytes), so `(module="ab", name="c")` can never
-/// collide with `(module="a", name="bc")`.
+/// Writes the tag, then the declared module (if any), then the name. A
+/// symbol with no declared module therefore hashes as `tag` then `name`.
+/// String writes are prefix-free ([`IdHasher::write_str`]), so
+/// `(module="ab", name="c")` can never collide with `(module="a", name="bc")`.
 fn hash_qualified_name(module: Option<&str>, name: &str, tag: DefinitionTag) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    tag.hash(&mut hasher);
+    let mut hasher = IdHasher::new();
+    hasher.write_tag(tag);
     if let Some(module) = module {
-        module.hash(&mut hasher);
+        hasher.write_str(module);
     }
-    name.hash(&mut hasher);
-    hasher.finish()
+    hasher.write_str(name).finish()
 }
 
 /// Compute the `DefinitionId` for a scoped local (param/temp).

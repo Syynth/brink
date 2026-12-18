@@ -18,4 +18,5 @@ allow-print-in-tests = true
 disallowed-types = [
     { path = "std::collections::HashMap", reason = "HashMap iteration order is nondeterministic across processes (issue #801, #795 regression) — use BTreeMap, sort at the point of consumption, or (once audited order-free) this crate's determinism::LookupMap." },
     { path = "std::collections::HashSet", reason = "HashSet iteration order is nondeterministic across processes (issue #801, #795 regression) — use BTreeSet, sort at the point of consumption, or (once audited order-free) this crate's determinism::LookupSet." },
+    { path = "std::hash::DefaultHasher", reason = "not stable across Rust releases; mint persisted hashes with brink_format::IdHasher (or content_hash for text), #3740" },
 ]
