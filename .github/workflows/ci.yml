@@ -525,9 +525,9 @@ jobs:
   # leg re-installed cargo-fuzz and claimed its own runner slot, so the matrix
   # alone consumed 9 of the account's 20 concurrent jobs — 45% of total CI
   # capacity for ~17 minutes of work. One job installs cargo-fuzz once and
-  # loops the targets.
+  # runs every target.
   #
-  # The loop records failures and reports ALL of them at the end rather than
+  # It records failures and reports ALL of them at the end rather than
   # stopping at the first, preserving the old matrix's `fail-fast: false`
   # semantics — without that, consolidating would hide every target after the
   # first failure.
@@ -535,7 +535,7 @@ jobs:
     name: Fuzz (smoke)
     runs-on: ubuntu-latest
     # Hard backstop independent of each target's own `-max_total_time` budget
-    # (30s of intended fuzz time apiece) — if a target ever fails to
+    # (45s of intended fuzz time apiece) — if a target ever fails to
     # self-terminate, the job dies here instead of burning CI minutes silently.
     # Scaled for the whole set now that they share one job.
     timeout-minutes: 30
@@ -581,6 +581,14 @@ jobs:
             echo "::error::stale fuzz lockfiles:${failed}"
             exit 1
           fi
+      # Build first, one crate at a time (each crate's targets share a target
+      # dir, so parallel builds would only queue on its lock), then run the
+      # targets in parallel, one per core. Serially this was 11 x 30s of
+      # single-threaded waiting, and the longest job in the workflow.
+      #
+      # 45s each rather than 30s: the runner's 4 vCPUs are 2 physical cores,
+      # so a target gets less of a core than when it ran alone. The longer
+      # budget keeps the number of inputs tried per target about the same.
       - name: Fuzz all targets
         run: |
           set -uo pipefail
@@ -602,24 +610,47 @@ jobs:
           read_inkt_no_panic|crates/internal/brink-format/fuzz|seeds/inkt
           inkt_write_read_roundtrip|crates/internal/brink-format/fuzz|seeds/inkt
           "
-          failed=""
-          root="$PWD"
-          for entry in $targets; do
-            target="${entry%%|*}"; rest="${entry#*|}"
-            crate_dir="${rest%%|*}"; seed_dir="${rest#*|}"
-            echo "::group::fuzz ${target}"
-            cd "$root/$crate_dir"
-            mkdir -p "corpus/${target}"
-            if cargo +nightly fuzz run "${target}" "corpus/${target}" "${seed_dir}" \
-                 -- -seed=1 -max_total_time=30 -max_len=8192; then
-              echo "ok: ${target}"
-            else
-              echo "::error::fuzz target ${target} FAILED"
-              failed="${failed} ${target}"
-            fi
+          export FUZZ_LOGS="${RUNNER_TEMP}/fuzz-logs"
+          mkdir -p "$FUZZ_LOGS"
+
+          # A crate that fails to build is not fatal here: its targets rebuild
+          # below, fail there, and are reported by name with the rest.
+          for crate_dir in $(printf '%s\n' $targets | cut -d'|' -f2 | sort -u); do
+            echo "::group::build ${crate_dir}"
+            (cd "$crate_dir" && cargo +nightly fuzz build) || echo "::error::fuzz build failed in ${crate_dir}"
             echo "::endgroup::"
           done
-          cd "$root"
+
+          fuzz_one() {
+            IFS='|' read -r target crate_dir seed_dir <<< "$1"
+            name="$(echo "${crate_dir%/fuzz}/${target}" | tr '/' '_')"
+            cd "$crate_dir" || exit 1
+            mkdir -p "corpus/${target}"
+            if cargo +nightly fuzz run "${target}" "corpus/${target}" "${seed_dir}" \
+                 -- -seed=1 -max_total_time=45 -max_len=8192 > "${FUZZ_LOGS}/${name}.log" 2>&1; then
+              echo "ok: ${name}"
+              touch "${FUZZ_LOGS}/${name}.ok"
+            else
+              echo "FAILED: ${name}"
+            fi
+          }
+          export -f fuzz_one
+          printf '%s\n' $targets | xargs -P "$(nproc)" -I{} bash -c 'fuzz_one "$1"' _ {}
+
+          # Judge by the marker each passing target leaves, counted against the
+          # list above, so a target that never ran cannot pass by silence.
+          failed=""
+          for entry in $targets; do
+            IFS='|' read -r target crate_dir _ <<< "$entry"
+            name="$(echo "${crate_dir%/fuzz}/${target}" | tr '/' '_')"
+            echo "::group::fuzz ${name}"
+            cat "${FUZZ_LOGS}/${name}.log" || true
+            echo "::endgroup::"
+            if [ ! -f "${FUZZ_LOGS}/${name}.ok" ]; then
+              echo "::error::fuzz target ${name} FAILED"
+              failed="${failed} ${name}"
+            fi
+          done
           if [ -n "${failed}" ]; then
             echo "::error::failing fuzz targets:${failed}"
             exit 1
