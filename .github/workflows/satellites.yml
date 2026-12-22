@@ -32,6 +32,8 @@ on:
       - 'benchmarks/tools/gen-input/**'
       - 'benchmarks/drivers/brink-loop/**'
       - 'crates/brink-*/**'
+      # Its own workspace; nothing built here depends on it.
+      - '!crates/brink-gpui/**'
       - 'crates/internal/**'
       - 'Cargo.toml'
       - '.github/workflows/satellites.yml'
@@ -41,6 +43,8 @@ on:
       - 'benchmarks/tools/gen-input/**'
       - 'benchmarks/drivers/brink-loop/**'
       - 'crates/brink-*/**'
+      # Its own workspace; nothing built here depends on it.
+      - '!crates/brink-gpui/**'
       - 'crates/internal/**'
       - 'Cargo.toml'
       - '.github/workflows/satellites.yml'

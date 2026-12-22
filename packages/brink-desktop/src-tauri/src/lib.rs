@@ -4059,6 +4059,7 @@ on:
         assert_eq!(
             ids,
             vec![
+                "plan".to_owned(),
                 "studio-changeset-guard".to_owned(),
                 "check".to_owned(),
                 "inkjs-sanction".to_owned(),
@@ -4071,6 +4072,7 @@ on:
                 "fuzz".to_owned(),
                 "determinism-law".to_owned(),
                 "book".to_owned(),
+                "gpui".to_owned(),
                 "wasm".to_owned(),
                 "frontend".to_owned(),
                 "e2e".to_owned(),

@@ -46,15 +46,19 @@ const SKIPPED_DIRS = new Set(["tests", "benches", "examples", "fuzz", "target", 
 /**
  * The text of a manifest's normal and build dependency tables, headers
  * included (`[dependencies.brink-ir]` names its crate only there), without
- * comments. Dev-dependencies are not part of a `wasm-pack build`.
+ * comments. Dev-dependencies are not part of a `wasm-pack build`, so they
+ * are left out unless `dev` asks for them (`scripts/ci-plan.mjs` does: a
+ * `cargo test` builds them).
  */
-export function dependencyTables(text) {
+export function dependencyTables(text, { dev = false } = {}) {
   const kept = [];
   let inside = false;
   for (const line of text.split("\n")) {
     const header = line.match(/^\s*\[+([^\]]+)\]+\s*(#.*)?$/);
     if (header) {
-      inside = /(^|\.)(build-)?dependencies(\.|$)/.test(header[1].trim());
+      const table = header[1].trim();
+      inside =
+        /(^|\.)(build-)?dependencies(\.|$)/.test(table) || (dev && /(^|\.)dev-dependencies(\.|$)/.test(table));
     }
     if (inside) kept.push(line.replace(/(^|\s)#.*$/, ""));
   }
