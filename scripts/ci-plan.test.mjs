@@ -103,7 +103,9 @@ describe("declarations", () => {
         stdio: ["ignore", "pipe", "ignore"],
       });
       metadata = JSON.parse(text);
-    } catch {
+    } catch (error) {
+      // CI always has cargo, so a failure to run it there is not a skip.
+      assert.ok(!process.env.CI, `cargo metadata should run in CI: ${error.message}`);
       t.skip("cargo is not available");
       return;
     }
@@ -193,6 +195,8 @@ describe("ci.yml", () => {
     const steps = jobs.get("frontend").split(/^ {6}- /m).slice(1);
     const planned = (step) => step.includes(`if: \${{ ${runsUnless("frontend")} }}`);
     const find = (text) => steps.filter((step) => step.includes(text));
+    assert.ok(!planned(find("cargo --version")[0]), "the script tests need the toolchain");
+    assert.ok(steps.indexOf(find("cargo --version")[0]) < steps.indexOf(find("test:scripts")[0]));
     for (const text of ["test:scripts", "test:setup-dev", "test:refresh-lockfiles"]) {
       assert.equal(find(text).length, 1, text);
       assert.ok(!planned(find(text)[0]), `${text} must always run`);

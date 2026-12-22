@@ -949,8 +949,13 @@ jobs:
           node-version: 22
           # No cache when nothing is installed: there is no store to save.
           cache: ${{ !contains(needs.plan.outputs.skip, ',frontend,') && 'pnpm' || '' }}
-      # Needs only Node — no install, no wasm build — so it runs before
-      # either. The structurally parallel sibling gate for
+      # The first `cargo` call on a runner makes rustup install the pinned
+      # toolchain. `node --test` runs files in parallel and more than one calls
+      # `cargo metadata`; two of those installs at once collide and fail.
+      - name: Install the pinned Rust toolchain
+        run: cargo --version
+      # Needs only Node and that toolchain — no install, no wasm build — so it
+      # runs before either. The structurally parallel sibling gate for
       # packages/brink-desktop's own preflight pair is
       # packages/brink-desktop/src/__tests__/ensure-wasm.test.ts, run below
       # via `pnpm --filter @brink/desktop test`.
