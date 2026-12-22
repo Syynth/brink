@@ -21,7 +21,7 @@
 use std::cell::Cell;
 use std::sync::Arc;
 
-use brink_format::Value;
+use brink_format::{LineContent, LinePart, PluralCategory, PluralResolver, SelectKey, Value};
 use brink_runtime::{
     Budget, ExternalFnHandler, ExternalResult, FallbackHandler, FunctionEval, Program,
     RuntimeError, SpeculationStep, Step, Story,
@@ -402,4 +402,88 @@ fn speculation_resume_function_eval_errors_when_nothing_pending() {
         matches!(err, RuntimeError::NotEvaluatingFunction),
         "expected NotEvaluatingFunction, got {err:?}"
     );
+}
+
+// ── Plural resolution (#3747) ───────────────────────────────────────
+
+/// Puts every number in one category, so a line that falls back to its
+/// default text can only mean the resolver was not consulted.
+struct AlwaysFew;
+
+impl PluralResolver for AlwaysFew {
+    fn cardinal(&self, _n: i64, _locale_override: Option<&str>) -> PluralCategory {
+        PluralCategory::Few
+    }
+
+    fn ordinal(&self, _n: i64) -> PluralCategory {
+        PluralCategory::Few
+    }
+}
+
+/// A story with a plural resolver installed, whose one interpolation is a
+/// plural select — the shape a translated line table carries.
+fn plural_story() -> Story<brink_runtime::DotNetRng> {
+    let (program, mut line_tables) = compile_and_link(
+        "VAR n = 3\n-> start\n=== start ===\nYou see {n} here.\n-> END\n\n\
+         === function describe() ===\n~ return \"{say()}\"\n\n\
+         === function say() ===\n{n} of them\n",
+    );
+    let mut replaced = 0;
+    for entry in line_tables.iter_mut().flatten() {
+        if let LineContent::Template(parts) = &mut entry.content {
+            for part in parts {
+                if let LinePart::Slot(slot) = *part {
+                    *part = LinePart::Select {
+                        slot,
+                        variants: vec![(
+                            SelectKey::Cardinal(PluralCategory::Few),
+                            "a few".to_owned(),
+                        )],
+                        default: "unresolved".to_owned(),
+                    };
+                    replaced += 1;
+                }
+            }
+        }
+    }
+    assert!(replaced > 0, "the fixture should have a slot to replace");
+    let mut story = Story::new(program, line_tables);
+    story.set_plural_resolver(Box::new(AlwaysFew));
+    story
+}
+
+#[test]
+fn a_cloned_story_resolves_plurals_like_the_original() {
+    let mut story = plural_story();
+    let mut cloned = story.clone();
+    let live = drive_live(&mut story);
+    assert!(live[0].0.contains("a few"), "{live:?}");
+    assert_eq!(drive_live(&mut cloned), live);
+}
+
+#[test]
+fn a_speculation_resolves_plurals_like_the_story_it_forked_from() {
+    let mut story = plural_story();
+    let mut spec = story.speculate();
+    let live = drive_live(&mut story);
+    assert!(live[0].0.contains("a few"), "{live:?}");
+    assert_eq!(drive_speculation(&mut spec), live);
+}
+
+/// Function evaluation takes its own path to the resolver.
+#[test]
+fn a_speculative_function_call_resolves_plurals_like_the_story() {
+    let mut story = plural_story();
+    let mut spec = story.speculate();
+    let live = story
+        .call_function("describe", &[], &FallbackHandler)
+        .unwrap();
+    let FunctionEval::Returned(speculated) = spec
+        .eval_function("describe", &[], Budget::default(), &FallbackHandler)
+        .unwrap()
+    else {
+        panic!("no externals in this story");
+    };
+    assert!(format!("{live:?}").contains("a few"), "{live:?}");
+    assert_eq!(speculated, live);
 }

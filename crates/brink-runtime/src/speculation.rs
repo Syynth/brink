@@ -33,7 +33,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use brink_format::Value;
+use brink_format::{PluralResolver, Value};
 
 use crate::error::RuntimeError;
 use crate::program::Program;
@@ -124,6 +124,7 @@ pub struct Speculation<R: StoryRng = FastRng> {
     /// knowing if a speculative probe's line budget is ever tuned tightly
     /// against a real story.
     lines_advanced: usize,
+    pub(crate) resolver: Option<Arc<dyn PluralResolver>>,
     _rng: PhantomData<R>,
 }
 
@@ -156,8 +157,18 @@ impl<R: StoryRng> Speculation<R> {
             local: local.fork(Mode::Sandbox),
             flow: flow.clone(),
             lines_advanced: 0,
+            resolver: None,
             _rng: PhantomData,
         }
+    }
+
+    /// Set the plural resolver for Select resolution in localized lines.
+    ///
+    /// [`Story::speculate`](crate::Story::speculate) already shares the
+    /// story's own. [`fork_from`](Self::fork_from) has no story to take one
+    /// from, so its caller sets the resolver the source flow is driven with.
+    pub fn set_plural_resolver(&mut self, resolver: Box<dyn PluralResolver>) {
+        self.resolver = Some(Arc::from(resolver));
     }
 
     /// Move this speculation's play head to a named knot/stitch path —
@@ -231,7 +242,7 @@ impl<R: StoryRng> Speculation<R> {
             &self.line_tables,
             &mut view,
             handler,
-            None,
+            self.resolver.as_deref(),
             budget.steps,
         )?;
 
@@ -291,7 +302,7 @@ impl<R: StoryRng> Speculation<R> {
             handler,
             container_idx,
             args,
-            None,
+            self.resolver.as_deref(),
             budget.steps,
         )
     }
@@ -328,7 +339,7 @@ impl<R: StoryRng> Speculation<R> {
             &self.line_tables,
             &mut view,
             handler,
-            None,
+            self.resolver.as_deref(),
             budget.steps,
         )
     }
@@ -368,7 +379,7 @@ impl<R: StoryRng> Speculation<R> {
             self.flow.transcript(),
             &self.program,
             &self.line_tables,
-            None,
+            self.resolver.as_deref(),
             self.flow.fragments(),
         )
     }

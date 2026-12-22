@@ -138,7 +138,10 @@ pub enum PluralCategory {
 ///
 /// Implementors provide locale-aware plural resolution. The `brink-intl` crate
 /// ships a batteries-included implementation backed by ICU4X baked data.
-pub trait PluralResolver {
+///
+/// `Send + Sync` because a story shares its resolver with its clones and
+/// speculations, which a host may run on other threads.
+pub trait PluralResolver: Send + Sync {
     /// Resolve the cardinal plural category for the given integer.
     ///
     /// `locale_override` allows overriding the resolver's default locale.
