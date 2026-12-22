@@ -457,7 +457,7 @@ asserted by tests in `src-tauri/src/lib.rs` rather than left to review:
 ### The `dev` preflight (#2452, #2468)
 
 `pnpm --filter @brink/desktop dev` runs `scripts/ensure-wasm.mjs`. It
-exports its logic — `ensureWasm` / `newestSource` — behind an
+exports its logic — `ensureWasm` — behind an
 `import.meta.url === pathToFileURL(argv[1])` main-guard, takes every input
 as an option defaulting to the real one, and routes external commands
 through an injectable `runCommand`. Running it standalone still does the

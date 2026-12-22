@@ -3,7 +3,7 @@
 # every workspace-excluded crate, so a workspace version bump (release-plz)
 # doesn't leave them stale. Without this, the NEXT release would leave those
 # lockfiles pointing at a version older than what root Cargo.toml now
-# specifies, and any `--locked` check over them (demo.yml, benchmarks.yml,
+# specifies, and any `--locked` check over them (benchmarks.yml,
 # desktop-smoke.yml) would go red the moment a PR touches those crates
 # (#1418, priority item 3 — release.yml is cargo-dist-generated, house
 # rule 5, so this lives here instead).

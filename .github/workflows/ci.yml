@@ -90,7 +90,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo check --workspace
       # The wasm-side test modules (`wasm_bindgen_test`) were compiled by no
       # CI job — only the lib was ever checked for wasm32 — so they bitrotted
@@ -134,7 +134,7 @@ jobs:
       - name: Test inkjs oracle (.NET Random port, explorer)
         working-directory: tools/inkjs-oracle
         run: node --test
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Sanction inkjs against every C# oracle golden
         run: 'cargo test -p brink-test-harness --test integration inkjs_sanction:: -- --nocapture'
         env:
@@ -160,7 +160,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install wasm-pack
         uses: jetli/wasm-pack-action@0d096b08b4e5a7de8c28de67e11e945404e9eefa # v0.4.0
         # Pin the version (matching the `frontend` job below): the default
@@ -194,7 +194,7 @@ jobs:
       # genuinely need these system libs — because they build or test
       # bevy-brink directly — are `test-bench-counters`, `determinism-law`,
       # and `book`; each installs them itself.
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # bevy-brink is EXCLUDED from THIS job: the bevy dependency graph is
       # the dominant build cost and `cargo test` LINKS the examples — a
       # 300+ rlib binary that intermittently crashed the runner's linker
@@ -286,7 +286,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: bench-counters
       # Cheapest first: brink-runtime's bench-counters coverage is bevy-free.
@@ -338,7 +338,7 @@ jobs:
       # No "Install Linux dependencies (bevy)" step here either, for the same
       # reason as the `test` job above: this job also excludes bevy-brink
       # (below), so nothing it builds touches bevy's system libs.
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: all-features
       # Same bevy-brink exclusion as the `test` job (build cost + the example
@@ -378,7 +378,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: static-checks
 
@@ -524,9 +524,9 @@ jobs:
   # leg re-installed cargo-fuzz and claimed its own runner slot, so the matrix
   # alone consumed 9 of the account's 20 concurrent jobs — 45% of total CI
   # capacity for ~17 minutes of work. One job installs cargo-fuzz once and
-  # loops the targets.
+  # runs every target.
   #
-  # The loop records failures and reports ALL of them at the end rather than
+  # It records failures and reports ALL of them at the end rather than
   # stopping at the first, preserving the old matrix's `fail-fast: false`
   # semantics — without that, consolidating would hide every target after the
   # first failure.
@@ -534,7 +534,7 @@ jobs:
     name: Fuzz (smoke)
     runs-on: ubuntu-latest
     # Hard backstop independent of each target's own `-max_total_time` budget
-    # (30s of intended fuzz time apiece) — if a target ever fails to
+    # (45s of intended fuzz time apiece) — if a target ever fails to
     # self-terminate, the job dies here instead of burning CI minutes silently.
     # Scaled for the whole set now that they share one job.
     timeout-minutes: 30
@@ -544,7 +544,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: fuzz
       - name: Install nightly + cargo-fuzz
@@ -580,6 +580,14 @@ jobs:
             echo "::error::stale fuzz lockfiles:${failed}"
             exit 1
           fi
+      # Build first, one crate at a time (each crate's targets share a target
+      # dir, so parallel builds would only queue on its lock), then run the
+      # targets in parallel, one per core. Serially this was 11 x 30s of
+      # single-threaded waiting, and the longest job in the workflow.
+      #
+      # 45s each rather than 30s: the runner's 4 vCPUs are 2 physical cores,
+      # so a target gets less of a core than when it ran alone. The longer
+      # budget keeps the number of inputs tried per target about the same.
       - name: Fuzz all targets
         run: |
           set -uo pipefail
@@ -601,24 +609,47 @@ jobs:
           read_inkt_no_panic|crates/internal/brink-format/fuzz|seeds/inkt
           inkt_write_read_roundtrip|crates/internal/brink-format/fuzz|seeds/inkt
           "
-          failed=""
-          root="$PWD"
-          for entry in $targets; do
-            target="${entry%%|*}"; rest="${entry#*|}"
-            crate_dir="${rest%%|*}"; seed_dir="${rest#*|}"
-            echo "::group::fuzz ${target}"
-            cd "$root/$crate_dir"
-            mkdir -p "corpus/${target}"
-            if cargo +nightly fuzz run "${target}" "corpus/${target}" "${seed_dir}" \
-                 -- -seed=1 -max_total_time=30 -max_len=8192; then
-              echo "ok: ${target}"
-            else
-              echo "::error::fuzz target ${target} FAILED"
-              failed="${failed} ${target}"
-            fi
+          export FUZZ_LOGS="${RUNNER_TEMP}/fuzz-logs"
+          mkdir -p "$FUZZ_LOGS"
+
+          # A crate that fails to build is not fatal here: its targets rebuild
+          # below, fail there, and are reported by name with the rest.
+          for crate_dir in $(printf '%s\n' $targets | cut -d'|' -f2 | sort -u); do
+            echo "::group::build ${crate_dir}"
+            (cd "$crate_dir" && cargo +nightly fuzz build) || echo "::error::fuzz build failed in ${crate_dir}"
             echo "::endgroup::"
           done
-          cd "$root"
+
+          fuzz_one() {
+            IFS='|' read -r target crate_dir seed_dir <<< "$1"
+            name="$(echo "${crate_dir%/fuzz}/${target}" | tr '/' '_')"
+            cd "$crate_dir" || exit 1
+            mkdir -p "corpus/${target}"
+            if cargo +nightly fuzz run "${target}" "corpus/${target}" "${seed_dir}" \
+                 -- -seed=1 -max_total_time=45 -max_len=8192 > "${FUZZ_LOGS}/${name}.log" 2>&1; then
+              echo "ok: ${name}"
+              touch "${FUZZ_LOGS}/${name}.ok"
+            else
+              echo "FAILED: ${name}"
+            fi
+          }
+          export -f fuzz_one
+          printf '%s\n' $targets | xargs -P "$(nproc)" -I{} bash -c 'fuzz_one "$1"' _ {}
+
+          # Judge by the marker each passing target leaves, counted against the
+          # list above, so a target that never ran cannot pass by silence.
+          failed=""
+          for entry in $targets; do
+            IFS='|' read -r target crate_dir _ <<< "$entry"
+            name="$(echo "${crate_dir%/fuzz}/${target}" | tr '/' '_')"
+            echo "::group::fuzz ${name}"
+            cat "${FUZZ_LOGS}/${name}.log" || true
+            echo "::endgroup::"
+            if [ ! -f "${FUZZ_LOGS}/${name}.ok" ]; then
+              echo "::error::fuzz target ${name} FAILED"
+              failed="${failed} ${name}"
+            fi
+          done
           if [ -n "${failed}" ]; then
             echo "::error::failing fuzz targets:${failed}"
             exit 1
@@ -668,7 +699,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: determinism-law-${{ matrix.seed }}
       - name: Determinism law (pinned seed ${{ matrix.seed }}, ${{ matrix.iterations }} iterations)
@@ -705,7 +736,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
-      - run: cargo install mdbook --locked
+      # Prebuilt, as book.yml already does for its other tools: compiling
+      # mdbook was half of this job. The doctests below still run under the
+      # pinned toolchain; mdbook only shells out to it.
+      - uses: taiki-e/install-action@682e7d9e49c5e653d371fc6adbda67653461378a # v2
+        with:
+          tool: mdbook
       - run: mdbook build docs/book
       # Compile the book's Rust examples as doctests. Without this, a signature
       # change can silently rot every example in the book — which is exactly
@@ -760,12 +796,34 @@ jobs:
       - run: npm run check
         working-directory: docs/book/ts-check
 
+  # Fills the wasm cache once, so `frontend` and the four E2E shards restore
+  # one build instead of each making their own (.github/actions/wasm-packages).
+  wasm:
+    name: Wasm packages
+    runs-on: ubuntu-latest
+    # Hard backstop against the 360-minute Actions default (#2697): two
+    # release wasm builds plus wasm-opt, on a cache miss.
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/wasm-packages
+
   frontend:
     name: Frontend (brink-studio)
     runs-on: ubuntu-latest
+    needs: wasm
+    # ⚠ `!cancelled()`, not the default `success()`: with the default, a broken
+    # wasm build would SKIP this job, and branch protection counts a skipped
+    # required check as passing. Running anyway makes it hit the same broken
+    # build itself and go red.
+    if: ${{ !cancelled() }}
     # Hard backstop against the 360-minute Actions default (#2697): the
-    # wasm build plus the full pnpm test/typecheck/vitest sequence — the
-    # heaviest single job in this file outside the bevy/e2e lanes.
+    # full pnpm test/typecheck/vitest sequence, plus both wasm builds if the
+    # `wasm` job's cache entry is unavailable.
     timeout-minutes: 30
     permissions:
       contents: read
@@ -773,36 +831,14 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
-      - name: Install wasm-pack
-        uses: jetli/wasm-pack-action@0d096b08b4e5a7de8c28de67e11e945404e9eefa # v0.4.0
-        # Pin the version (matching npm-release.yml): the default `latest`
-        # queries the GitHub API for the newest release and breaks under API
-        # rate limiting (HTML, not JSON).
-        with:
-          version: v0.14.0
-        # The action extracts under os.tmpdir() and then rename()s into
-        # ~/.cargo/bin; Ubuntu 26 runners mount /tmp separately, so that
-        # rename fails with EXDEV. runner.temp shares the home directory's disk.
-        env:
-          TMPDIR: ${{ runner.temp }}
-      # The @brink-lang/web package is a file: dependency on the wasm-pack output,
-      # so the bundle must be built BEFORE `pnpm install` can link it (#2479).
-      # This ordering is CI-self-enforcing: `every_pnpm_install_lane_builds_wasm_first_in_the_same_job`
+      # The @brink-lang/web and @brink-lang/studio packages carry `file:`
+      # dependencies on the wasm-pack outputs, so they must exist BEFORE
+      # `pnpm install` can link them (#2479, #3208). That ordering is
+      # CI-self-enforcing: `every_pnpm_install_lane_builds_wasm_first_in_the_same_job`
       # (packages/brink-desktop/src-tauri/src/lib.rs, #2504) fails if this
       # step ever moves after "Install dependencies" below.
-      - name: Build brink-web wasm package
-        run: wasm-pack build crates/brink-web --target web --out-dir www/pkg
-
-      # brink-prose's wasm is a SECOND `file:` link (packages/brink-studio
-      # -> crates/brink-prose/www/pkg), so the install below fails with
-      # ENOENT without it — the same #2479 shape brink-web has. Every
-      # registered package in scripts/check-wasm-pkg.mjs's WASM_PACKAGES
-      # must be built before any `pnpm install` in the same job;
-      # `every_pnpm_install_lane_builds_wasm_first_in_the_same_job` reads
-      # that registry and fails this lane if one is missing.
-      - name: Build prose wasm package
-        run: wasm-pack build crates/brink-prose --target web --out-dir www/pkg
+      - name: Wasm packages (restore, or build on a miss)
+        uses: ./.github/actions/wasm-packages
 
       # No `version:` input on purpose (#2604): with it omitted the action reads
       # root package.json's `packageManager` field, so corepack, this lane and
@@ -872,15 +908,19 @@ jobs:
         run: pnpm --filter @brink/desktop test
 
   # The Playwright suite is the CI wall-clock long pole (#402): ~384 tests at
-  # ~5m40s serial. Sharded across independent runners; each shard rebuilds the
-  # wasm bundle itself (rust-cache makes that ~1m) rather than waiting on an
-  # artifact handoff, so shards start at t=0 and the job is pure fan-out.
+  # ~5m40s serial. Sharded across independent runners. The shards wait for the
+  # `wasm` job rather than each building the bundle at t=0: that build had
+  # grown to ~6m per shard, three times the ~2m of tests it was there to serve.
   e2e:
     name: E2E (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
+    needs: wasm
+    # Same reason as `frontend`: a failed wasm build must turn this red, not
+    # skip it.
+    if: ${{ !cancelled() }}
     # Hard backstop against the 360-minute Actions default (#2697): each
-    # shard rebuilds wasm, installs Playwright's browser, then runs its
-    # quarter of the ~5m40s serial suite.
+    # shard installs Playwright's browser and runs its quarter of the ~5m40s
+    # serial suite, plus both wasm builds if the cache entry is unavailable.
     timeout-minutes: 20
     permissions:
       contents: read
@@ -892,31 +932,14 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
-      - name: Install wasm-pack
-        uses: jetli/wasm-pack-action@0d096b08b4e5a7de8c28de67e11e945404e9eefa # v0.4.0
-        with:
-          version: v0.14.0
-        # The action extracts under os.tmpdir() and then rename()s into
-        # ~/.cargo/bin; Ubuntu 26 runners mount /tmp separately, so that
-        # rename fails with EXDEV. runner.temp shares the home directory's disk.
-        env:
-          TMPDIR: ${{ runner.temp }}
-      # Same file: dependency ordering as the `frontend` job above (#2479);
-      # `every_pnpm_install_lane_builds_wasm_first_in_the_same_job`
-      # (packages/brink-desktop/src-tauri/src/lib.rs, #2504) covers this job too.
-      - name: Build brink-web wasm package
-        run: wasm-pack build crates/brink-web --target web --out-dir www/pkg
-
-      # brink-prose's wasm is a SECOND `file:` link (packages/brink-studio
-      # -> crates/brink-prose/www/pkg), so the install below fails with
-      # ENOENT without it — the same #2479 shape brink-web has. Every
-      # registered package in scripts/check-wasm-pkg.mjs's WASM_PACKAGES
-      # must be built before any `pnpm install` in the same job;
-      # `every_pnpm_install_lane_builds_wasm_first_in_the_same_job` reads
-      # that registry and fails this lane if one is missing.
-      - name: Build prose wasm package
-        run: wasm-pack build crates/brink-prose --target web --out-dir www/pkg
+      # The @brink-lang/web and @brink-lang/studio packages carry `file:`
+      # dependencies on the wasm-pack outputs, so they must exist BEFORE
+      # `pnpm install` can link them (#2479, #3208). That ordering is
+      # CI-self-enforcing: `every_pnpm_install_lane_builds_wasm_first_in_the_same_job`
+      # (packages/brink-desktop/src-tauri/src/lib.rs, #2504) fails if this
+      # step ever moves after "Install dependencies" below.
+      - name: Wasm packages (restore, or build on a miss)
+        uses: ./.github/actions/wasm-packages
 
       # No `version:` input on purpose (#2604): with it omitted the action reads
       # root package.json's `packageManager` field, so corepack, this lane and

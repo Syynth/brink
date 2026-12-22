@@ -1,0 +1,87 @@
+# The two wasm-pack outputs `pnpm install` links against (`WASM_PACKAGES` in
+# scripts/check-wasm-pkg.mjs): restored when nothing they are built from has
+# changed, built when something has.
+#
+# Why: together they cost about 6 minutes, and one PR used to build them in
+# up to seven jobs (ci.yml's `frontend` and four E2E shards, plus the two
+# desktop lanes) with byte-identical inputs. Most PRs do not touch them at all.
+#
+# The key is a hash of the real inputs (scripts/wasm-inputs.mjs: the crate and
+# every path crate it builds, its slice of Cargo.lock, the root manifest,
+# toolchain and cargo config) plus this file, which pins wasm-pack. There is
+# deliberately no `restore-keys` fallback: a near-miss would be a STALE wasm,
+# and every consumer would go green against yesterday's compiler.
+#
+# A miss builds, so no caller depends on another job having filled the cache.
+#
+# ⚠ Not for release lanes. npm-release.yml, bundle-release.yml and
+# desktop-release.yml build from source in their own job on purpose: what
+# ships must not come out of a cache.
+#
+# `every_pnpm_install_lane_builds_wasm_first_in_the_same_job`
+# (packages/brink-desktop/src-tauri/src/lib.rs) reads the `run:` lines below,
+# so a crate added to WASM_PACKAGES and not built here fails that guard.
+name: Wasm packages
+description: Restore or build the wasm-pack outputs the pnpm workspace links against
+inputs:
+  rust-cache:
+    description: >-
+      Restore a cargo cache before building on a miss. Pass 'false' when the
+      job already runs rust-cache over the root workspace.
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - name: Hash the wasm inputs
+      id: inputs
+      shell: bash
+      run: |
+        set -euo pipefail
+        web="$(node scripts/wasm-inputs.mjs crates/brink-web)"
+        prose="$(node scripts/wasm-inputs.mjs crates/brink-prose)"
+        echo "web=${web}" >> "$GITHUB_OUTPUT"
+        echo "prose=${prose}" >> "$GITHUB_OUTPUT"
+
+    - name: Restore brink-web wasm package
+      id: web
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: crates/brink-web/www/pkg
+        key: wasm-pkg-brink-web-${{ hashFiles('.github/actions/wasm-packages/action.yml') }}-${{ steps.inputs.outputs.web }}
+
+    - name: Restore prose wasm package
+      id: prose
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: crates/brink-prose/www/pkg
+        key: wasm-pkg-brink-prose-${{ hashFiles('.github/actions/wasm-packages/action.yml') }}-${{ steps.inputs.outputs.prose }}
+
+    - name: Restore cargo cache
+      if: inputs.rust-cache == 'true' && (steps.web.outputs.cache-hit != 'true' || steps.prose.outputs.cache-hit != 'true')
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: wasm
+
+    - name: Install wasm-pack
+      if: steps.web.outputs.cache-hit != 'true' || steps.prose.outputs.cache-hit != 'true'
+      uses: jetli/wasm-pack-action@0d096b08b4e5a7de8c28de67e11e945404e9eefa # v0.4.0
+      # Pin the version (matching npm-release.yml): the default `latest`
+      # queries the GitHub API for the newest release and breaks under API
+      # rate limiting (HTML, not JSON).
+      with:
+        version: v0.14.0
+      # The action extracts under os.tmpdir() and then rename()s into
+      # ~/.cargo/bin; Ubuntu 26 runners mount /tmp separately, so that
+      # rename fails with EXDEV. runner.temp shares the home directory's disk.
+      env:
+        TMPDIR: ${{ runner.temp }}
+
+    - name: Build brink-web wasm package
+      if: steps.web.outputs.cache-hit != 'true'
+      shell: bash
+      run: wasm-pack build crates/brink-web --target web --out-dir www/pkg
+
+    - name: Build prose wasm package
+      if: steps.prose.outputs.cache-hit != 'true'
+      shell: bash
+      run: wasm-pack build crates/brink-prose --target web --out-dir www/pkg
