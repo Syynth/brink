@@ -3574,6 +3574,40 @@ on:
         out
     }
 
+    /// Both desktop lanes install the same packages through
+    /// `.github/actions/apt-packages`, whose cache key includes the list. If
+    /// the lists drift, `desktop-bundle-smoke.yml` loses the entry that
+    /// `desktop-smoke.yml` saves on every push to `main`, and goes back to
+    /// downloading from a mirror that has taken 41 minutes.
+    #[test]
+    fn the_desktop_smoke_lanes_share_one_apt_cache() {
+        const STEP: &str = "Install Linux dependencies (Tauri)";
+        let packages = |file: &str| -> std::collections::BTreeSet<String> {
+            let block = step_block(&workflow(file), STEP);
+            assert!(
+                block.contains(&"uses: ./.github/actions/apt-packages".to_owned()),
+                "{file}'s {STEP:?} step should use the cached apt action; it is {block:?}"
+            );
+            block
+                .iter()
+                .skip_while(|line| !line.starts_with("packages:"))
+                .skip(1)
+                .take_while(|line| !line.is_empty() && !line.starts_with('#'))
+                .flat_map(|line| line.split_whitespace().map(str::to_owned))
+                .collect()
+        };
+        let smoke = packages("desktop-smoke.yml");
+        assert!(
+            smoke.contains("libwebkit2gtk-4.1-dev"),
+            "the package list should have been read from desktop-smoke.yml; got {smoke:?}"
+        );
+        assert_eq!(
+            smoke,
+            packages("desktop-bundle-smoke.yml"),
+            "the two desktop lanes should install the same packages, so they share a cache"
+        );
+    }
+
     /// The commit SHA an `EmbarkStudios/cargo-deny-action` pin names, from
     /// whichever workflow line pins it.
     fn cargo_deny_action_pin(workflow: &str) -> Option<String> {

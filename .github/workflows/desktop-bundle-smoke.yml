@@ -144,12 +144,14 @@ jobs:
       # src-tauri links webkit2gtk/gdk/appindicator on Linux; without these
       # dev packages, even `cargo check` fails in gdk-sys's build script
       # before a single line of the crate itself compiles. Same list
-      # desktop-smoke.yml installs.
+      # as desktop-smoke.yml, so the two lanes share one cache entry;
+      # `the_desktop_smoke_lanes_share_one_apt_cache`
+      # (packages/brink-desktop/src-tauri/src/lib.rs) keeps it that way.
       - name: Install Linux dependencies (Tauri)
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y \
-            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev \
+        uses: ./.github/actions/apt-packages
+        with:
+          packages: >-
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev
             libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev patchelf
 
       # Caches BOTH the root workspace (a wasm cache miss below runs
