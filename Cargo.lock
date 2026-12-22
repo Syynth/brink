@@ -2427,6 +2427,7 @@ version = "0.0.17"
 dependencies = [
  "bitflags 2.13.0",
  "brink-compiler",
+ "brink-format",
  "glam",
  "insta",
  "pest",
