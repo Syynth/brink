@@ -1,0 +1,116 @@
+# Install apt packages from cached .deb files, going to the Ubuntu mirror only
+# when the runner image has changed.
+#
+# Why: the mirror is sometimes extremely slow. The Tauri packages are 65 MB,
+# and "Desktop bundle smoke" has spent 41 of its 43 minutes downloading them.
+#
+# The key covers every package already installed on the runner, because that
+# decides which .debs a request needs. The same key therefore means exactly the
+# right set, and a new runner image (about weekly) means a new key, which is
+# also what picks up package updates. On a new image the previous set is
+# restored as a starting point and only the .debs that changed are downloaded.
+#
+# ⚠ Not for release lanes: desktop-release.yml installs from the mirror.
+name: Apt packages
+description: Install apt packages from a cache of their .deb files
+inputs:
+  packages:
+    description: Package names, separated by whitespace
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Identify the request and the runner image
+      id: key
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        set -euo pipefail
+        packages="$(tr -s '[:space:]' '\n' <<< "$PACKAGES" | sed '/^$/d' | sort -u | paste -sd ' ' -)"
+        requested="$(sha256sum <<< "$packages" | cut -c1-16)"
+        installed="$(dpkg-query -W -f '${Package} ${Version} ${Architecture} ${Status}\n' | LC_ALL=C sort | sha256sum | cut -c1-16)"
+        {
+          echo "packages=${packages}"
+          echo "requested=${requested}"
+          echo "installed=${installed}"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore the .deb files
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/apt-debs
+        key: apt-debs-${{ steps.key.outputs.requested }}-${{ steps.key.outputs.installed }}
+        restore-keys: apt-debs-${{ steps.key.outputs.requested }}-
+
+    - name: Download the .deb files
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        PACKAGES: ${{ steps.key.outputs.packages }}
+        DEBS: ${{ runner.temp }}/apt-debs
+      run: |
+        set -euo pipefail
+        read -ra packages <<< "$PACKAGES"
+        archives=/var/cache/apt/archives
+        previous="${DEBS}.previous"
+        list="${DEBS}.list"
+        mkdir -p "$DEBS"
+        rm -rf "$previous"
+        mv "$DEBS" "$previous"
+        mkdir "$DEBS"
+
+        sudo apt-get clean
+        sudo apt-get update
+        # One line per .deb needed: 'uri' filename size SHA256:hash
+        sudo apt-get install --no-install-recommends -qq -y --print-uris \
+          -o Acquire::ForceHash=SHA256 "${packages[@]}" > "$list"
+
+        # apt trusts a file already in its archive on size alone, so check the
+        # hash before handing it one from the previous set.
+        reused=0
+        while read -r _ file _ hash; do
+          if [ -f "$previous/$file" ] &&
+            [ "SHA256:$(sha256sum "$previous/$file" | cut -d' ' -f1)" = "$hash" ]; then
+            sudo cp "$previous/$file" "$archives/"
+            reused=$((reused + 1))
+          fi
+        done < "$list"
+        echo "reusing ${reused} of $(wc -l < "$list") .deb files"
+
+        sudo apt-get install --no-install-recommends -y --download-only "${packages[@]}"
+        while read -r _ file _; do
+          cp "$archives/$file" "$DEBS/"
+        done < "$list"
+
+    # Saved here rather than when the job ends, so a slow download is kept even
+    # if a later step fails.
+    - name: Save the .deb files
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/apt-debs
+        key: apt-debs-${{ steps.key.outputs.requested }}-${{ steps.key.outputs.installed }}
+
+    # The same offline install either way, so a set that is missing something
+    # fails on the run that saves it, not on a later one.
+    - name: Install the .deb files
+      shell: bash
+      env:
+        PACKAGES: ${{ steps.key.outputs.packages }}
+        DEBS: ${{ runner.temp }}/apt-debs
+      run: |
+        set -euo pipefail
+        shopt -s nullglob
+        read -ra packages <<< "$PACKAGES"
+        # With an empty archive and no package sources, these files are all apt
+        # has, so it cannot quietly fill a gap in the set from elsewhere.
+        sudo apt-get clean
+        debs=("$DEBS"/*.deb)
+        if [ ${#debs[@]} -gt 0 ]; then
+          sudo apt-get install --no-install-recommends -y \
+            -o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=/dev/null \
+            "${debs[@]}"
+        fi
+        dpkg-query -W "${packages[@]}"
