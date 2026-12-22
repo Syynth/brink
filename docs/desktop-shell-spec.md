@@ -465,6 +465,11 @@ whole job; importing it does nothing but hand over the functions, so
 `src/__tests__/ensure-wasm.test.ts` drives the real decisions without a
 toolchain.
 
+It builds with `--no-opt`, so a dev session runs wasm that has not been
+through `wasm-opt`. Every shipped build makes its own optimised pkg. To
+develop against one, run `just wasm`: the preflight keeps it until a source
+changes.
+
 This was a *pair* until `docs/desktop-ota-spec.md` Stage 1 — the second
 script, `ensure-cli-sidecar.mjs`, staged the `brink-cli` sidecar, and is
 deleted with it. Everything below is stated as an invariant of the class,

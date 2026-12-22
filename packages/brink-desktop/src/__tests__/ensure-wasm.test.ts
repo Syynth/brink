@@ -117,7 +117,7 @@ describe("ensureWasm", () => {
     expect(rebuilt).toBe(true);
     expect(commands).toHaveLength(1);
     expect(commands[0][0]).toBe(
-      "wasm-pack build crates/brink-web --target web --out-dir www/pkg",
+      "wasm-pack build crates/brink-web --target web --out-dir www/pkg --no-opt",
     );
     // The command names its crate path relative to the repo root, so it can
     // only run from there.
@@ -295,7 +295,7 @@ describe("the main-guard", () => {
       });
 
       expect(readFileSync(marker, "utf8").trim()).toBe(
-        "build crates/brink-web --target web --out-dir www/pkg",
+        "build crates/brink-web --target web --out-dir www/pkg --no-opt",
       );
     },
   );
