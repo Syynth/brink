@@ -6,9 +6,15 @@
 // within hours of the first D1 session (the app faithfully showed
 // diagnostics main had fixed the night before — the same
 // stale-instrument failure mode as the shared-cargo-target phantoms).
-// Ruled 2026-08-06: just rebuild. If any Rust source or manifest under
-// crates/ is newer than the built wasm, run wasm-pack before vite starts;
-// fail the dev command rather than serve stale.
+// Ruled 2026-08-06: just rebuild. If anything brink-web is built from is
+// newer than the built wasm, run wasm-pack before vite starts; fail the dev
+// command rather than serve stale.
+//
+// "Built from" is `newestWasmInput` (scripts/wasm-inputs.mjs): brink-web, the
+// crates it depends on, and the shared manifests. It used to be every .rs
+// under crates/, which was wrong both ways: an edit to brink-gpui or
+// bevy-brink cost a full release rebuild of an identical wasm, while an edit
+// to an embedded std/*.brink file did not trigger one at all.
 //
 // CARGO_TARGET_DIR is passed through from the environment untouched — the
 // repo's shared-target conventions are a session concern, not this
@@ -34,9 +40,11 @@
 // below fails that scan as well as this script's own tests.
 
 import { execSync } from "node:child_process";
-import { readdirSync, statSync, existsSync, realpathSync } from "node:fs";
+import { statSync, existsSync, realpathSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { newestWasmInput } from "../../../scripts/wasm-inputs.mjs";
 
 const here = resolve(fileURLToPath(import.meta.url), "..");
 const defaultRepoRoot = resolve(here, "../../..");
@@ -117,33 +125,9 @@ export function defaultRunCommand(command, options = {}) {
   }
 }
 
-/** Newest mtime of any .rs / Cargo.toml under `dir`, skipping build output. */
-export function newestSource(dir) {
-  let newest = 0;
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      // `pkg` is the OUTPUT this check exists to compare against; `target`
-      // and `node_modules` are build state; dotdirs are never sources.
-      if (
-        entry.name === "pkg" ||
-        entry.name === "target" ||
-        entry.name === "node_modules" ||
-        entry.name.startsWith(".")
-      ) {
-        continue;
-      }
-      newest = Math.max(newest, newestSource(path));
-    } else if (entry.name.endsWith(".rs") || entry.name === "Cargo.toml") {
-      newest = Math.max(newest, statSync(path).mtimeMs);
-    }
-  }
-  return newest;
-}
-
 /**
- * Rebuild the wasm pkg the dev server serves if any Rust source under
- * `cratesDir` is newer than the built artifact. Returns true when it
+ * Rebuild the wasm pkg the dev server serves if anything it is built from
+ * is newer than the built artifact. Returns true when it
  * rebuilt, false when the pkg was already fresh.
  *
  * Every input defaults to the real one this script has always used, so the
@@ -151,13 +135,12 @@ export function newestSource(dir) {
  */
 export function ensureWasm({
   repoRoot = defaultRepoRoot,
-  cratesDir = join(repoRoot, "crates"),
-  pkgWasm = join(cratesDir, "brink-web/www/pkg/brink_web_bg.wasm"),
+  pkgWasm = join(repoRoot, "crates/brink-web/www/pkg/brink_web_bg.wasm"),
   runCommand = defaultRunCommand,
   log = console.log,
 } = {}) {
   const built = existsSync(pkgWasm) ? statSync(pkgWasm).mtimeMs : 0;
-  const sources = newestSource(cratesDir);
+  const sources = newestWasmInput("crates/brink-web", repoRoot);
 
   if (built >= sources) {
     log("[ensure-wasm] pkg is fresh");
@@ -167,7 +150,7 @@ export function ensureWasm({
   log(
     built === 0
       ? "[ensure-wasm] no wasm pkg found — building"
-      : "[ensure-wasm] crates/ sources are newer than the built pkg — rebuilding",
+      : "[ensure-wasm] brink-web sources are newer than the built pkg — rebuilding",
   );
   runCommand("wasm-pack build crates/brink-web --target web --out-dir www/pkg", {
     cwd: repoRoot,

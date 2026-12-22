@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { DEFAULT_EXEC_TIMEOUT_MS, defaultRunCommand, ensureWasm, newestSource } from "../../scripts/ensure-wasm.mjs";
+import { DEFAULT_EXEC_TIMEOUT_MS, defaultRunCommand, ensureWasm } from "../../scripts/ensure-wasm.mjs";
 
 // `ensure-wasm.mjs` was top-level imperative script code until #2468 — the
 // structurally parallel sibling of the since-deleted
@@ -55,6 +55,7 @@ function repoWith({
   const repoRoot = scratch();
   const cratesDir = join(repoRoot, "crates");
   const pkgWasm = join(cratesDir, "brink-web/www/pkg/brink_web_bg.wasm");
+  writeAt(join(cratesDir, "brink-web/Cargo.toml"), '[package]\nname = "brink-web"\n', 1_000);
   writeAt(join(cratesDir, "brink-web/src/lib.rs"), "// source\n", sourceMtime);
   if (pkgMtime !== undefined) {
     writeAt(pkgWasm, "\0asm", pkgMtime);
@@ -71,39 +72,9 @@ afterEach(() => {
   }
 });
 
-describe("newestSource", () => {
-  it("takes the newest .rs / Cargo.toml mtime under the tree", () => {
-    const cratesDir = scratch();
-    writeAt(join(cratesDir, "a/src/lib.rs"), "// a\n", 1_000);
-    writeAt(join(cratesDir, "b/Cargo.toml"), "[package]\n", 3_000);
-    writeAt(join(cratesDir, "b/src/main.rs"), "// b\n", 2_000);
-    expect(newestSource(cratesDir)).toBe(3_000_000);
-  });
-
-  it("ignores files that are neither .rs nor Cargo.toml", () => {
-    const cratesDir = scratch();
-    writeAt(join(cratesDir, "a/src/lib.rs"), "// a\n", 1_000);
-    writeAt(join(cratesDir, "a/README.md"), "# a\n", 9_000);
-    writeAt(join(cratesDir, "a/Cargo.lock"), "# lock\n", 9_000);
-    expect(newestSource(cratesDir)).toBe(1_000_000);
-  });
-
-  it("skips pkg, target, node_modules and dotdirs — build output is not a source", () => {
-    const cratesDir = scratch();
-    writeAt(join(cratesDir, "a/src/lib.rs"), "// a\n", 1_000);
-    // `pkg` is the OUTPUT the freshness check compares against: counting it
-    // as a source would make every rebuild immediately look stale again.
-    writeAt(join(cratesDir, "a/www/pkg/snippets/glue.rs"), "// glue\n", 9_000);
-    writeAt(join(cratesDir, "a/target/debug/build/generated.rs"), "// gen\n", 9_000);
-    writeAt(join(cratesDir, "a/node_modules/dep/Cargo.toml"), "[package]\n", 9_000);
-    writeAt(join(cratesDir, "a/.git/hook.rs"), "// hook\n", 9_000);
-    expect(newestSource(cratesDir)).toBe(1_000_000);
-  });
-});
-
 describe("ensureWasm", () => {
   it("leaves a fresh pkg alone and runs no command", () => {
-    const { repoRoot, cratesDir, pkgWasm } = repoWith({
+    const { repoRoot, pkgWasm } = repoWith({
       sourceMtime: 1_000,
       pkgMtime: 2_000,
     });
@@ -112,7 +83,6 @@ describe("ensureWasm", () => {
 
     const rebuilt = ensureWasm({
       repoRoot,
-      cratesDir,
       pkgWasm,
       runCommand: (command: string) => {
         commands.push(command);
@@ -127,7 +97,7 @@ describe("ensureWasm", () => {
   });
 
   it("rebuilds from the repo root when a crate source is newer than the pkg", () => {
-    const { repoRoot, cratesDir, pkgWasm } = repoWith({
+    const { repoRoot, pkgWasm } = repoWith({
       sourceMtime: 2_000,
       pkgMtime: 1_000,
     });
@@ -136,7 +106,6 @@ describe("ensureWasm", () => {
 
     const rebuilt = ensureWasm({
       repoRoot,
-      cratesDir,
       pkgWasm,
       runCommand: (command: string, options?: Record<string, unknown>) => {
         commands.push([command, options]);
@@ -154,17 +123,16 @@ describe("ensureWasm", () => {
     // only run from there.
     expect(commands[0][1]?.cwd).toBe(repoRoot);
     expect(logs).toContain(
-      "[ensure-wasm] crates/ sources are newer than the built pkg — rebuilding",
+      "[ensure-wasm] brink-web sources are newer than the built pkg — rebuilding",
     );
   });
 
   it("builds, and says so differently, when there is no pkg at all", () => {
-    const { repoRoot, cratesDir, pkgWasm } = repoWith({ sourceMtime: 2_000 });
+    const { repoRoot, pkgWasm } = repoWith({ sourceMtime: 2_000 });
     const logs: string[] = [];
 
     const rebuilt = ensureWasm({
       repoRoot,
-      cratesDir,
       pkgWasm,
       runCommand: () => "",
       log: (line: string) => logs.push(line),
@@ -175,8 +143,8 @@ describe("ensureWasm", () => {
   });
 
   it("does not treat its own output as a source that makes it stale", () => {
-    // The pkg directory sits UNDER crates/, so without the `pkg` skip in
-    // `newestSource` the freshly written glue next to the wasm would always
+    // The pkg directory sits INSIDE the crate, so without the `pkg` skip in
+    // `sourceFiles` (scripts/wasm-inputs.mjs) the freshly written glue next to the wasm would always
     // out-date the wasm itself and `dev` would rebuild on every run.
     const { repoRoot, cratesDir, pkgWasm } = repoWith({
       sourceMtime: 1_000,
@@ -191,7 +159,6 @@ describe("ensureWasm", () => {
 
     const rebuilt = ensureWasm({
       repoRoot,
-      cratesDir,
       pkgWasm,
       runCommand: (command: string) => {
         commands.push(command);
@@ -202,6 +169,31 @@ describe("ensureWasm", () => {
 
     expect(rebuilt).toBe(false);
     expect(commands).toEqual([]);
+  });
+});
+
+describe("ensureWasm — what counts as a source", () => {
+  function rebuildsAfter(path: string): boolean {
+    const { repoRoot, cratesDir, pkgWasm } = repoWith({ sourceMtime: 1_000, pkgMtime: 2_000 });
+    writeAt(
+      join(cratesDir, "brink-web/Cargo.toml"),
+      '[package]\nname = "brink-web"\n[dependencies]\nbrink-ir = { workspace = true }\n',
+      1_000,
+    );
+    writeAt(join(cratesDir, "internal/brink-ir/Cargo.toml"), '[package]\nname = "brink-ir"\n', 1_000);
+    writeAt(join(cratesDir, "brink-gpui/Cargo.toml"), '[package]\nname = "brink-gpui"\n', 1_000);
+    writeAt(join(repoRoot, path), "// edited\n", 3_000);
+    return ensureWasm({ repoRoot, pkgWasm, runCommand: () => "", log: () => {} });
+  }
+
+  it("rebuilds for a dependency's source, and for a non-Rust file it embeds", () => {
+    expect(rebuildsAfter("crates/internal/brink-ir/src/lib.rs")).toBe(true);
+    expect(rebuildsAfter("crates/internal/brink-ir/std/prelude.brink")).toBe(true);
+  });
+
+  it("does not rebuild for a crate brink-web does not depend on, or for tests", () => {
+    expect(rebuildsAfter("crates/brink-gpui/src/lib.rs")).toBe(false);
+    expect(rebuildsAfter("crates/internal/brink-ir/tests/integration/main.rs")).toBe(false);
   });
 });
 
@@ -275,6 +267,16 @@ describe("the main-guard", () => {
       writeFileSync(
         join(packageDir, "scripts", "ensure-wasm.mjs"),
         readFileSync(scriptPath, "utf8"),
+      );
+      mkdirSync(join(base, "scripts"), { recursive: true });
+      writeFileSync(
+        join(base, "scripts", "wasm-inputs.mjs"),
+        readFileSync(resolve(scriptPath, "../../../../scripts/wasm-inputs.mjs"), "utf8"),
+      );
+      writeAt(
+        join(base, "crates", "brink-web", "Cargo.toml"),
+        '[package]\nname = "brink-web"\n',
+        1_000,
       );
       // A source but no pkg: the freshness check must decide "rebuild".
       writeAt(join(base, "crates", "brink-web", "src", "lib.rs"), "// source\n", 2_000);
