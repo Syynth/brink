@@ -554,6 +554,7 @@ fn caller() {
         &analysis.index,
         &analysis.resolutions,
         &inferable,
+        &brink_analyzer::IndexNames::from_index(&analysis.index),
         None,
     );
     assert!(
