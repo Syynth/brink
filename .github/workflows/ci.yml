@@ -797,12 +797,34 @@ jobs:
       - run: npm run check
         working-directory: docs/book/ts-check
 
+  # Fills the wasm cache once, so `frontend` and the four E2E shards restore
+  # one build instead of each making their own (.github/actions/wasm-packages).
+  wasm:
+    name: Wasm packages
+    runs-on: ubuntu-latest
+    # Hard backstop against the 360-minute Actions default (#2697): two
+    # release wasm builds plus wasm-opt, on a cache miss.
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/wasm-packages
+
   frontend:
     name: Frontend (brink-studio)
     runs-on: ubuntu-latest
+    needs: wasm
+    # ⚠ `!cancelled()`, not the default `success()`: with the default, a broken
+    # wasm build would SKIP this job, and branch protection counts a skipped
+    # required check as passing. Running anyway makes it hit the same broken
+    # build itself and go red.
+    if: ${{ !cancelled() }}
     # Hard backstop against the 360-minute Actions default (#2697): the
-    # wasm build plus the full pnpm test/typecheck/vitest sequence — the
-    # heaviest single job in this file outside the bevy/e2e lanes.
+    # full pnpm test/typecheck/vitest sequence, plus both wasm builds if the
+    # `wasm` job's cache entry is unavailable.
     timeout-minutes: 30
     permissions:
       contents: read
@@ -810,36 +832,14 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Install wasm-pack
-        uses: jetli/wasm-pack-action@0d096b08b4e5a7de8c28de67e11e945404e9eefa # v0.4.0
-        # Pin the version (matching npm-release.yml): the default `latest`
-        # queries the GitHub API for the newest release and breaks under API
-        # rate limiting (HTML, not JSON).
-        with:
-          version: v0.14.0
-        # The action extracts under os.tmpdir() and then rename()s into
-        # ~/.cargo/bin; Ubuntu 26 runners mount /tmp separately, so that
-        # rename fails with EXDEV. runner.temp shares the home directory's disk.
-        env:
-          TMPDIR: ${{ runner.temp }}
-      # The @brink-lang/web package is a file: dependency on the wasm-pack output,
-      # so the bundle must be built BEFORE `pnpm install` can link it (#2479).
-      # This ordering is CI-self-enforcing: `every_pnpm_install_lane_builds_wasm_first_in_the_same_job`
+      # The @brink-lang/web and @brink-lang/studio packages carry `file:`
+      # dependencies on the wasm-pack outputs, so they must exist BEFORE
+      # `pnpm install` can link them (#2479, #3208). That ordering is
+      # CI-self-enforcing: `every_pnpm_install_lane_builds_wasm_first_in_the_same_job`
       # (packages/brink-desktop/src-tauri/src/lib.rs, #2504) fails if this
       # step ever moves after "Install dependencies" below.
-      - name: Build brink-web wasm package
-        run: wasm-pack build crates/brink-web --target web --out-dir www/pkg
-
-      # brink-prose's wasm is a SECOND `file:` link (packages/brink-studio
-      # -> crates/brink-prose/www/pkg), so the install below fails with
-      # ENOENT without it — the same #2479 shape brink-web has. Every
-      # registered package in scripts/check-wasm-pkg.mjs's WASM_PACKAGES
-      # must be built before any `pnpm install` in the same job;
-      # `every_pnpm_install_lane_builds_wasm_first_in_the_same_job` reads
-      # that registry and fails this lane if one is missing.
-      - name: Build prose wasm package
-        run: wasm-pack build crates/brink-prose --target web --out-dir www/pkg
+      - name: Wasm packages (restore, or build on a miss)
+        uses: ./.github/actions/wasm-packages
 
       # No `version:` input on purpose (#2604): with it omitted the action reads
       # root package.json's `packageManager` field, so corepack, this lane and
@@ -909,15 +909,19 @@ jobs:
         run: pnpm --filter @brink/desktop test
 
   # The Playwright suite is the CI wall-clock long pole (#402): ~384 tests at
-  # ~5m40s serial. Sharded across independent runners; each shard rebuilds the
-  # wasm bundle itself (rust-cache makes that ~1m) rather than waiting on an
-  # artifact handoff, so shards start at t=0 and the job is pure fan-out.
+  # ~5m40s serial. Sharded across independent runners. The shards wait for the
+  # `wasm` job rather than each building the bundle at t=0: that build had
+  # grown to ~6m per shard, three times the ~2m of tests it was there to serve.
   e2e:
     name: E2E (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
+    needs: wasm
+    # Same reason as `frontend`: a failed wasm build must turn this red, not
+    # skip it.
+    if: ${{ !cancelled() }}
     # Hard backstop against the 360-minute Actions default (#2697): each
-    # shard rebuilds wasm, installs Playwright's browser, then runs its
-    # quarter of the ~5m40s serial suite.
+    # shard installs Playwright's browser and runs its quarter of the ~5m40s
+    # serial suite, plus both wasm builds if the cache entry is unavailable.
     timeout-minutes: 20
     permissions:
       contents: read
@@ -929,31 +933,14 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Install wasm-pack
-        uses: jetli/wasm-pack-action@0d096b08b4e5a7de8c28de67e11e945404e9eefa # v0.4.0
-        with:
-          version: v0.14.0
-        # The action extracts under os.tmpdir() and then rename()s into
-        # ~/.cargo/bin; Ubuntu 26 runners mount /tmp separately, so that
-        # rename fails with EXDEV. runner.temp shares the home directory's disk.
-        env:
-          TMPDIR: ${{ runner.temp }}
-      # Same file: dependency ordering as the `frontend` job above (#2479);
-      # `every_pnpm_install_lane_builds_wasm_first_in_the_same_job`
-      # (packages/brink-desktop/src-tauri/src/lib.rs, #2504) covers this job too.
-      - name: Build brink-web wasm package
-        run: wasm-pack build crates/brink-web --target web --out-dir www/pkg
-
-      # brink-prose's wasm is a SECOND `file:` link (packages/brink-studio
-      # -> crates/brink-prose/www/pkg), so the install below fails with
-      # ENOENT without it — the same #2479 shape brink-web has. Every
-      # registered package in scripts/check-wasm-pkg.mjs's WASM_PACKAGES
-      # must be built before any `pnpm install` in the same job;
-      # `every_pnpm_install_lane_builds_wasm_first_in_the_same_job` reads
-      # that registry and fails this lane if one is missing.
-      - name: Build prose wasm package
-        run: wasm-pack build crates/brink-prose --target web --out-dir www/pkg
+      # The @brink-lang/web and @brink-lang/studio packages carry `file:`
+      # dependencies on the wasm-pack outputs, so they must exist BEFORE
+      # `pnpm install` can link them (#2479, #3208). That ordering is
+      # CI-self-enforcing: `every_pnpm_install_lane_builds_wasm_first_in_the_same_job`
+      # (packages/brink-desktop/src-tauri/src/lib.rs, #2504) fails if this
+      # step ever moves after "Install dependencies" below.
+      - name: Wasm packages (restore, or build on a miss)
+        uses: ./.github/actions/wasm-packages
 
       # No `version:` input on purpose (#2604): with it omitted the action reads
       # root package.json's `packageManager` field, so corepack, this lane and

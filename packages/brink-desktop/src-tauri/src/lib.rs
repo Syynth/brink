@@ -3335,6 +3335,12 @@ mod tests {
             // otherwise trigger this lane only on the post-merge push to
             // `main`. See `every_pnpm_install_lane_builds_wasm_first_in_the_same_job`.
             ".github/workflows/**",
+            // The composite action the wasm lanes share, and the script its
+            // cache key comes from: `install_order_commands` below reads the
+            // first, and a wrong hash from the second serves this lane a
+            // stale wasm.
+            ".github/actions/**",
+            "scripts/wasm-inputs.mjs",
         ] {
             assert!(
                 entries.iter().any(|entry| entry == required),
@@ -4065,6 +4071,7 @@ on:
                 "fuzz".to_owned(),
                 "determinism-law".to_owned(),
                 "book".to_owned(),
+                "wasm".to_owned(),
                 "frontend".to_owned(),
                 "e2e".to_owned(),
                 "e2e-gate".to_owned(),
@@ -4212,6 +4219,81 @@ on:
         commands
     }
 
+    /// A job's shell commands in order, with each `uses:` of the
+    /// `wasm-packages` composite action replaced by the commands that action
+    /// itself runs.
+    ///
+    /// Read from the action file rather than taken on trust: a lane using the
+    /// action satisfies the ordering guard below only because the action
+    /// really contains every registered build, so dropping one there, or
+    /// registering a third crate without adding it, fails every lane that
+    /// relies on it.
+    fn install_order_commands(job_body: &str) -> Vec<String> {
+        const ACTION: &str = "./.github/actions/wasm-packages";
+        let action =
+            std::fs::read_to_string(repo_root().join(".github/actions/wasm-packages/action.yml"))
+                .expect("the wasm-packages composite action should be readable");
+        let builds = run_commands(&action);
+
+        let mut expanded = String::new();
+        for line in job_body.lines() {
+            let trimmed = line.trim();
+            let used = trimmed
+                .strip_prefix("- uses: ")
+                .or_else(|| trimmed.strip_prefix("uses: "));
+            if used == Some(ACTION) {
+                for command in &builds {
+                    expanded.push_str("        run: ");
+                    expanded.push_str(command);
+                    expanded.push('\n');
+                }
+            } else {
+                expanded.push_str(line);
+                expanded.push('\n');
+            }
+        }
+        run_commands(&expanded)
+    }
+
+    /// The expansion has to keep the action's position: a lane that installs
+    /// first and restores the wasm afterwards is exactly the #2479 ordering
+    /// bug, and must not pass because the action appears somewhere in it.
+    #[test]
+    fn install_order_commands_puts_the_action_where_the_job_uses_it() {
+        let position = |commands: &[String], prefix: &str| {
+            commands
+                .iter()
+                .position(|c| c.starts_with(prefix))
+                .expect("both commands should be present in either order")
+        };
+        let action = "      - name: Wasm packages\n        uses: ./.github/actions/wasm-packages\n";
+        let install = "      - run: pnpm install --frozen-lockfile\n";
+
+        for build in registered_wasm_build_commands() {
+            let good = install_order_commands(&format!("{action}{install}"));
+            assert!(position(&good, &build) < position(&good, "pnpm install"));
+            let bad = install_order_commands(&format!("{install}{action}"));
+            assert!(position(&bad, &build) > position(&bad, "pnpm install"));
+        }
+    }
+
+    /// What ships is built from source in the job that ships it. The cached
+    /// wasm the test lanes share is keyed on its inputs, but a release must
+    /// not depend on that key being right.
+    #[test]
+    fn release_lanes_do_not_ship_cached_wasm() {
+        for file in [
+            "npm-release.yml",
+            "bundle-release.yml",
+            "desktop-release.yml",
+        ] {
+            assert!(
+                !workflow(file).contains(".github/actions/wasm-packages"),
+                "{file} must run `wasm-pack build` itself rather than use the caching action"
+            );
+        }
+    }
+
     /// #2504 (follow-up to #2479/#2492): nothing made the
     /// wasm-build-before-install ordering self-enforcing. All four `pnpm
     /// install --frozen-lockfile` lanes (`ci.yml`'s `frontend` and `e2e`
@@ -4227,6 +4309,10 @@ on:
     /// future reorder, or a new lane that adds the install step without
     /// the wasm build first, would re-open #2479 with no lane catching it
     /// either way.
+    ///
+    /// A lane satisfies this either by running the builds itself or by using
+    /// the `wasm-packages` composite action, whose own commands
+    /// `install_order_commands` substitutes in place.
     ///
     /// Enumerated from the workflow files themselves — every workflow file
     /// under `.github/workflows` via `workflow_files()`, every job in each
@@ -4292,7 +4378,7 @@ on:
                 let lane = format!("{file}:{job_id}");
                 checked_jobs.push(lane.clone());
 
-                let commands = run_commands(&body);
+                let commands = install_order_commands(&body);
                 let Some(install_pos) = commands
                     .iter()
                     .position(|c| c.starts_with(PNPM_INSTALL_PREFIX))

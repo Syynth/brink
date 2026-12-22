@@ -88,6 +88,8 @@ on:
       - ".github/workflows/ci.yml"
       - ".github/workflows/desktop-bundle-smoke.yml"
       - ".github/workflows/**"
+      - ".github/actions/**"
+      - "scripts/wasm-inputs.mjs"
   pull_request:
     # Kept identical to `push`'s list above on purpose (#2716) — if one
     # changes, mirror the edit onto the other, or the two triggers drift
@@ -111,6 +113,8 @@ on:
       - ".github/workflows/ci.yml"
       - ".github/workflows/desktop-bundle-smoke.yml"
       - ".github/workflows/**"
+      - ".github/actions/**"
+      - "scripts/wasm-inputs.mjs"
 
 permissions: {}
 
@@ -148,41 +152,26 @@ jobs:
             libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev \
             libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev patchelf
 
-      # Caches BOTH the root workspace (the wasm-pack builds below each run
-      # a root-workspace cargo build) and src-tauri's own excluded workspace.
+      # Caches BOTH the root workspace (a wasm cache miss below runs
+      # root-workspace cargo builds) and src-tauri's own excluded workspace.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
             .
             packages/brink-desktop/src-tauri
 
-      - name: Install wasm-pack
-        uses: jetli/wasm-pack-action@0d096b08b4e5a7de8c28de67e11e945404e9eefa # v0.4.0
-        with:
-          version: v0.14.0
-        # The action extracts under os.tmpdir() and then rename()s into
-        # ~/.cargo/bin; Ubuntu 26 runners mount /tmp separately, so that
-        # rename fails with EXDEV. runner.temp shares the home directory's disk.
-        env:
-          TMPDIR: ${{ runner.temp }}
-
-      # Must precede "Install dependencies" below — @brink-lang/web is a
-      # file: dependency on this output.
+      # The @brink-lang/web and @brink-lang/studio packages carry `file:`
+      # dependencies on these outputs, so this must precede "Install
+      # dependencies" below (#2479, #3208);
       # `every_pnpm_install_lane_builds_wasm_first_in_the_same_job`
       # (packages/brink-desktop/src-tauri/src/lib.rs, #2504) enforces that
       # ordering for every job in every workflow file, this one included.
-      - name: Build brink-web wasm package
-        run: wasm-pack build crates/brink-web --target web --out-dir www/pkg
-
-      # brink-prose's wasm is a SECOND `file:` link (packages/brink-studio
-      # -> crates/brink-prose/www/pkg), so the install below fails with
-      # ENOENT without it — the same #2479 shape brink-web has. Every
-      # registered package in scripts/check-wasm-pkg.mjs's WASM_PACKAGES
-      # must be built before any `pnpm install` in the same job;
-      # `every_pnpm_install_lane_builds_wasm_first_in_the_same_job` reads
-      # that registry and fails this lane if one is missing.
-      - name: Build prose wasm package
-        run: wasm-pack build crates/brink-prose --target web --out-dir www/pkg
+      # Restored from cache unless this change alters the wasm. `rust-cache:
+      # false` because the step above already covers the root workspace.
+      - name: Wasm packages (restore, or build on a miss)
+        uses: ./.github/actions/wasm-packages
+        with:
+          rust-cache: "false"
 
       # No `version:` input (#2604): the action reads root package.json's
       # `packageManager` field, matching every other pnpm lane.
