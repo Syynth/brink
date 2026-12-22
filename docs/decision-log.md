@@ -6385,3 +6385,11 @@
 - **SCOPE:** minor/local
 - **WHAT:** In the GPUI studio, a completion for a symbol declared in a file the current file does not reach through its INCLUDEs says so on its row ("from f0020.ink"). Accepting it also inserts the missing `INCLUDE` line, as the web editor's auto-import already does (#312 F). Of several declarations of one name, the nearest file's is offered.
 - **WHY:** Maintainer, trying the ranked completions on the 1,000-file synthetic project: "it should probably also indicate whether it's reachable w/ or w/o adding an include, and add that include if it's not reachable". Without it, accepting a knot from an unincluded file writes a divert the compiler then rejects, and nothing on the row warned of it.
+
+## A PR runs only the CI jobs its diff can affect; `main` always runs all of them
+- **WHEN:** 2026-12-22
+- **PROJECT:** brink
+- **SYSTEM:** repo infrastructure (`.github/workflows/ci.yml`)
+- **SCOPE:** moderate (changes what gates a merge)
+- **WHAT:** `ci.yml` starts with a `plan` job that reads the PR's diff and skips the jobs it cannot affect. Each job declares the crates it tests and the non-crate files it reads (`scripts/ci-plan.mjs`); what those crates depend on comes from the manifests. A file nothing recognises, a change to how CI runs, or a failed plan runs everything, and so does every push to `main`. The Linux tier of the native studio's CI (2026-12-01) lands with it as the `gpui` job, so a PR touching only `crates/brink-gpui` still has a gate. The macOS tier is still to be built.
+- **WHY:** The maintainer has been iterating on brink-gpui, which the root workspace excludes, and every such PR ran the whole matrix without testing a line of it. Asked for "a general strategy/solution to 'only do the CI for X if Y changes'" rather than a gpui special case. Replayed over the previous 100 merges, it roughly halves machine time: 39 run only the gpui job, 14 only the frontend jobs, and 33 still run everything, mostly core crates that almost all jobs build. Accepted cost: GitHub counts a skipped required check as passing, so a job that forgets to declare an input can let a change merge untested, and it then shows up on `main`. Hand-written per-job path filters were declined because they drift from the dependency graph without anyone noticing.

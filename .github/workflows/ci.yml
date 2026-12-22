@@ -41,6 +41,39 @@ env:
 # repointed at malicious code). The trailing comment tracks the version;
 # Dependabot bumps both together.
 jobs:
+  # Which jobs below this change can affect (scripts/ci-plan.mjs, which also
+  # holds what each job reads). Every other job `needs` this one and checks
+  # its own id against `skip`.
+  #
+  # ⚠ The `if:` those jobs carry is written to fail towards RUNNING, because
+  # branch protection counts a skipped required check as passing:
+  #   - `!cancelled()` rather than the default `success()`, so this job failing
+  #     does not skip them;
+  #   - `!contains(…skip, ',id,')`, which is true when `skip` is empty, as it is
+  #     when this job failed, and on every push to `main`.
+  #
+  # `scripts/ci-plan.test.mjs` holds each job to that, and to having an entry
+  # in the script. Add a job here and that test tells you what is missing.
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    # Hard backstop against the 360-minute Actions default (#2697): one git
+    # diff. Everything waits on this, so it must never be slow.
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      skip: ${{ steps.plan.outputs.skip }}
+    steps:
+      # Depth 2: a pull request checks out GitHub's merge commit, and its first
+      # parent is the base branch.
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: plan
+        run: node scripts/ci-plan.mjs
+
   # CI-self-enforcing counterpart to `every_pnpm_install_lane_builds_wasm_first_
   # in_the_same_job` (#2504), for a different recurring defect (#2820): a PR
   # touching packages/{brink-studio,studio-ui,studio-shell,ink-operations,
@@ -80,6 +113,8 @@ jobs:
 
   check:
     name: Check
+    needs: plan
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',check,') }}
     runs-on: ubuntu-latest
     # Hard backstop against the 360-minute Actions default (#2697): a
     # workspace type-check plus one wasm32 target check.
@@ -115,6 +150,8 @@ jobs:
   # plain npm project outside the pnpm workspace, like benchmarks/drivers/inkjs.
   inkjs-sanction:
     name: inkjs sanction
+    needs: plan
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',inkjs-sanction,') }}
     runs-on: ubuntu-latest
     # Hard backstop against the 360-minute Actions default (#2697): a
     # harness build plus a few seconds of node.
@@ -150,6 +187,8 @@ jobs:
   # list rather than deleting it (#672 workstream D).
   wasm-test:
     name: Wasm Tests (brink-web)
+    needs: plan
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',wasm-test,') }}
     runs-on: ubuntu-latest
     # Hard backstop against the 360-minute Actions default (#2697): 49
     # wasm_bindgen_test cases under Node.
@@ -177,6 +216,8 @@ jobs:
 
   test:
     name: Test
+    needs: plan
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',test,') }}
     runs-on: ubuntu-latest
     # Hard backstop against the 360-minute Actions default (#2697):
     # `cargo test --workspace --exclude bevy-brink`.
@@ -271,6 +312,8 @@ jobs:
   # clippy failure must not hide a test failure behind it.
   test-bench-counters:
     name: Test (bench-counters)
+    needs: plan
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',test-bench-counters,') }}
     runs-on: ubuntu-latest
     # Hard backstop against the 360-minute Actions default (#2697): the
     # bevy-brink dependency graph build plus its clippy/test/doc legs.
@@ -326,6 +369,8 @@ jobs:
   # tests), so it runs `cargo test`, not just clippy.
   test-all-features:
     name: Test (all features)
+    needs: plan
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',test-all-features,') }}
     runs-on: ubuntu-latest
     # Hard backstop against the 360-minute Actions default (#2697):
     # `cargo test --workspace --all-features --exclude bevy-brink`.
@@ -361,6 +406,8 @@ jobs:
   # exactly the granularity loss worth avoiding.
   static-checks:
     name: Static checks (fmt, clippy, no_std, publishable)
+    needs: plan
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',static-checks,') }}
     runs-on: ubuntu-latest
     # Hard backstop against the 360-minute Actions default (#2697): seven
     # cheap-by-design steps (fmt, two clippy legs, two no_std checks, the
@@ -533,6 +580,8 @@ jobs:
   # first failure.
   fuzz:
     name: Fuzz (smoke)
+    needs: plan
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',fuzz,') }}
     runs-on: ubuntu-latest
     # Hard backstop independent of each target's own `-max_total_time` budget
     # (45s of intended fuzz time apiece) — if a target ever fails to
@@ -672,6 +721,8 @@ jobs:
   # PR, not a soak/fuzz campaign.
   determinism-law:
     name: Determinism law (BH-3) — seed ${{ matrix.seed }}
+    needs: plan
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',determinism-law,') }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -708,6 +759,8 @@ jobs:
 
   book:
     name: Book
+    needs: plan
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',book,') }}
     runs-on: ubuntu-latest
     # Hard backstop against the 360-minute Actions default (#2697): mdbook
     # build/test plus the doctest dependency build and the TS type-check.
@@ -797,10 +850,47 @@ jobs:
       - run: npm run check
         working-directory: docs/book/ts-check
 
+  # The native studio (`crates/brink-gpui`, its own cargo workspace), tier one
+  # of its ruled CI (decision log 2026-12-01, "The native studio gets CI in two
+  # tiers"). Tier two, a real Metal window on macOS, is not built yet.
+  gpui:
+    name: Native studio (fmt, clippy, model and shell tests)
+    needs: plan
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',gpui,') }}
+    runs-on: ubuntu-latest
+    # Hard backstop against the 360-minute Actions default (#2697).
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: crates/brink-gpui
+    env:
+      # Nothing here reads debug info, and gpui's is most of the target size.
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: crates/brink-gpui
+      # Each step reports on its own, as in `static-checks`.
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        if: '!cancelled()'
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Test (model, shell)
+        if: '!cancelled()'
+        run: cargo test --locked -p brink-gpui-model -p brink-gpui-shell
+
   # Fills the wasm cache once, so `frontend` and the four E2E shards restore
   # one build instead of each making their own (.github/actions/wasm-packages).
   wasm:
     name: Wasm packages
+    needs: plan
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',wasm,') }}
     runs-on: ubuntu-latest
     # Hard backstop against the 360-minute Actions default (#2697): two
     # release wasm builds plus wasm-opt, on a cache miss.
@@ -816,11 +906,14 @@ jobs:
   frontend:
     name: Frontend (brink-studio)
     runs-on: ubuntu-latest
-    needs: wasm
+    needs: [plan, wasm]
     # ⚠ `!cancelled()`, not the default `success()`: with the default, a broken
     # wasm build would SKIP this job, and branch protection counts a skipped
     # required check as passing. Running anyway makes it hit the same broken
     # build itself and go red.
+    #
+    # Never skipped as a whole: the first steps run guards that read the whole
+    # repo. The plan decides the rest, step by step.
     if: ${{ !cancelled() }}
     # Hard backstop against the 360-minute Actions default (#2697): the
     # full pnpm test/typecheck/vitest sequence, plus both wasm builds if the
@@ -839,6 +932,7 @@ jobs:
       # (packages/brink-desktop/src-tauri/src/lib.rs, #2504) fails if this
       # step ever moves after "Install dependencies" below.
       - name: Wasm packages (restore, or build on a miss)
+        if: ${{ !contains(needs.plan.outputs.skip, ',frontend,') }}
         uses: ./.github/actions/wasm-packages
 
       # No `version:` input on purpose (#2604): with it omitted the action reads
@@ -853,7 +947,8 @@ jobs:
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version: 22
-          cache: pnpm
+          # No cache when nothing is installed: there is no store to save.
+          cache: ${{ !contains(needs.plan.outputs.skip, ',frontend,') && 'pnpm' || '' }}
       # Needs only Node — no install, no wasm build — so it runs before
       # either. The structurally parallel sibling gate for
       # packages/brink-desktop's own preflight pair is
@@ -879,6 +974,7 @@ jobs:
       - name: Unit tests (scripts/refresh-excluded-lockfiles.test.sh)
         run: pnpm run test:refresh-lockfiles
       - name: Install dependencies
+        if: ${{ !contains(needs.plan.outputs.skip, ',frontend,') }}
         run: pnpm install --frozen-lockfile
       # `pnpm install --frozen-lockfile` exits 0 even when the file: link
       # above silently failed to resolve (#2479), so this checks the
@@ -888,10 +984,13 @@ jobs:
       # `every_pnpm_install_lane_builds_wasm_first_in_the_same_job`, which
       # only checks the workflow's step ORDER, not that the install
       # actually linked correctly at that order.
-      - run: pnpm run check:wasm-pkg
+      - if: ${{ !contains(needs.plan.outputs.skip, ',frontend,') }}
+        run: pnpm run check:wasm-pkg
       - name: Typecheck (@brink-lang/editor)
+        if: ${{ !contains(needs.plan.outputs.skip, ',frontend,') }}
         run: pnpm --filter @brink-lang/editor typecheck
       - name: Typecheck
+        if: ${{ !contains(needs.plan.outputs.skip, ',frontend,') }}
         run: pnpm --filter @brink-lang/studio typecheck
       # ink-editor's own suite (#2559) — runs before the studio suite so a
       # regression in the published editor package is attributed to the
@@ -900,12 +999,16 @@ jobs:
       # header comment), so this step needs no built wasm AT TEST-RUN TIME;
       # the workspace install in this job still does (#2479).
       - name: Unit tests (vitest, @brink-lang/editor)
+        if: ${{ !contains(needs.plan.outputs.skip, ',frontend,') }}
         run: pnpm --filter @brink-lang/editor test
       - name: Unit tests (vitest)
+        if: ${{ !contains(needs.plan.outputs.skip, ',frontend,') }}
         run: pnpm --filter @brink-lang/studio test
       - name: Unit tests (vitest, @brink-lang/web wrapper)
+        if: ${{ !contains(needs.plan.outputs.skip, ',frontend,') }}
         run: pnpm --filter @brink-lang/web test
       - name: Unit tests (vitest, @brink/desktop)
+        if: ${{ !contains(needs.plan.outputs.skip, ',frontend,') }}
         run: pnpm --filter @brink/desktop test
 
   # The Playwright suite is the CI wall-clock long pole (#402): ~384 tests at
@@ -915,10 +1018,10 @@ jobs:
   e2e:
     name: E2E (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
-    needs: wasm
+    needs: [plan, wasm]
     # Same reason as `frontend`: a failed wasm build must turn this red, not
     # skip it.
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',e2e,') }}
     # Hard backstop against the 360-minute Actions default (#2697): each
     # shard installs Playwright's browser and runs its quarter of the ~5m40s
     # serial suite, plus both wasm builds if the cache entry is unavailable.
@@ -970,11 +1073,17 @@ jobs:
   e2e-gate:
     name: E2E
     runs-on: ubuntu-latest
-    needs: e2e
+    needs: [plan, e2e]
     if: always()
     # Hard backstop against the 360-minute Actions default (#2697): a
     # trivial fan-in check of the matrix result above.
     timeout-minutes: 5
     steps:
-      - name: All shards passed
-        run: test "${{ needs.e2e.result }}" = "success"
+      # `skipped` passes only when the plan asked for it.
+      - name: All shards passed, or the plan skipped them
+        env:
+          RESULT: ${{ needs.e2e.result }}
+          PLANNED_SKIP: ${{ contains(needs.plan.outputs.skip, ',e2e,') }}
+        run: |
+          echo "e2e: ${RESULT} (skipped by the plan: ${PLANNED_SKIP})"
+          test "${RESULT}" = "success" || { test "${RESULT}" = "skipped" && test "${PLANNED_SKIP}" = "true"; }
