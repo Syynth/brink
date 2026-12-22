@@ -12,18 +12,13 @@
 //! means "this SCC's current fixpoint estimate", which is exactly what a
 //! Haskell-style monomorphic binding-group solves.
 //!
-//! ## Why reachability sets, not Tarjan/Kosaraju
+//! ## Cost
 //!
-//! A linear-time SCC algorithm earns its keep on graphs with thousands of
-//! nodes. Ink call graphs (knots + stitches in a single project) are
-//! reliably small — the corpus tops out in the hundreds — and this query is
-//! not on any hot path yet (nothing calls it: see the module doc on
-//! `infer_project`'s laziness). Correctness under review is worth far more
-//! here than an asymptotic win nothing exercises: computing forward- and
-//! backward-reachability per node via `BTreeSet` (`O(V * (V + E))`) is
-//! straightforward to read, has no recursion-depth risk on deep call chains,
-//! and is dead simple to verify against a handful of shape tests (linear
-//! chain, mutual pair, self-loop, disconnected diamond).
+//! Every project-wide analysis builds this graph, and a large project has tens
+//! of thousands of nodes (issue #3735). Partitioning is therefore linear in
+//! nodes and edges (Kosaraju's two depth-first passes), with explicit stacks so
+//! a deep call chain cannot overflow. The tests check the partition against
+//! the definition itself, by comparing which nodes reach each other.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -64,35 +59,8 @@ impl CallGraph {
         self.edges.entry(from).or_default().insert(to);
     }
 
-    /// Nodes reachable from `start` via forward edges, `start` included.
-    fn reachable_forward(&self, start: DefinitionId) -> BTreeSet<DefinitionId> {
-        let mut seen = BTreeSet::new();
-        let mut stack = vec![start];
-        while let Some(n) = stack.pop() {
-            if seen.insert(n)
-                && let Some(callees) = self.edges.get(&n)
-            {
-                stack.extend(callees.iter().copied());
-            }
-        }
-        seen
-    }
-
-    /// Nodes that reach `target` via forward edges, `target` included
-    /// (forward reachability on the transposed graph).
-    fn reachable_backward(&self, target: DefinitionId) -> BTreeSet<DefinitionId> {
-        let mut seen = BTreeSet::new();
-        let mut stack = vec![target];
-        while let Some(n) = stack.pop() {
-            if seen.insert(n) {
-                for (caller, callees) in &self.edges {
-                    if callees.contains(&n) {
-                        stack.push(*caller);
-                    }
-                }
-            }
-        }
-        seen
+    fn callees(&self, def: DefinitionId) -> impl Iterator<Item = DefinitionId> + '_ {
+        self.edges.get(&def).into_iter().flatten().copied()
     }
 }
 
@@ -107,17 +75,50 @@ impl CallGraph {
 /// of insertion history.
 #[must_use]
 pub fn strongly_connected_components(graph: &CallGraph) -> Vec<BTreeSet<DefinitionId>> {
-    let mut assigned: BTreeSet<DefinitionId> = BTreeSet::new();
-    let mut components: Vec<BTreeSet<DefinitionId>> = Vec::new();
-
-    for &node in &graph.nodes {
-        if assigned.contains(&node) {
+    // First pass: list every node after all the nodes it leads to.
+    let mut finished: Vec<DefinitionId> = Vec::with_capacity(graph.nodes.len());
+    let mut seen: BTreeSet<DefinitionId> = BTreeSet::new();
+    for &root in &graph.nodes {
+        if !seen.insert(root) {
             continue;
         }
-        let fwd = graph.reachable_forward(node);
-        let bwd = graph.reachable_backward(node);
-        let component: BTreeSet<DefinitionId> = fwd.intersection(&bwd).copied().collect();
-        assigned.extend(component.iter().copied());
+        let mut stack = vec![(root, graph.callees(root))];
+        while let Some((node, callees)) = stack.last_mut() {
+            if let Some(next) = callees.next() {
+                if seen.insert(next) {
+                    stack.push((next, graph.callees(next)));
+                }
+            } else {
+                finished.push(*node);
+                stack.pop();
+            }
+        }
+    }
+
+    // Second pass: walk the edges backwards, starting from the last node
+    // finished. Whatever each walk still finds is one component.
+    let mut callers: BTreeMap<DefinitionId, Vec<DefinitionId>> = BTreeMap::new();
+    for (&caller, callees) in &graph.edges {
+        for &callee in callees {
+            callers.entry(callee).or_default().push(caller);
+        }
+    }
+    let mut assigned: BTreeSet<DefinitionId> = BTreeSet::new();
+    let mut components: Vec<BTreeSet<DefinitionId>> = Vec::new();
+    for &root in finished.iter().rev() {
+        if !assigned.insert(root) {
+            continue;
+        }
+        let mut component = BTreeSet::from([root]);
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            for &caller in callers.get(&node).into_iter().flatten() {
+                if assigned.insert(caller) {
+                    component.insert(caller);
+                    stack.push(caller);
+                }
+            }
+        }
         components.push(component);
     }
 
@@ -358,6 +359,75 @@ mod tests {
             ab_idx < c_idx,
             "the mutually-recursive pair solves before its caller"
         );
+    }
+
+    /// The definition, computed directly: two nodes share a component when each
+    /// reaches the other.
+    fn components_by_reachability(g: &CallGraph) -> Vec<BTreeSet<DefinitionId>> {
+        let reach: BTreeMap<DefinitionId, BTreeSet<DefinitionId>> = g
+            .nodes
+            .iter()
+            .map(|&start| {
+                let mut seen = BTreeSet::new();
+                let mut stack = vec![start];
+                while let Some(n) = stack.pop() {
+                    if seen.insert(n) {
+                        stack.extend(g.callees(n));
+                    }
+                }
+                (start, seen)
+            })
+            .collect();
+        let components: BTreeSet<BTreeSet<DefinitionId>> = g
+            .nodes
+            .iter()
+            .map(|a| {
+                reach[a]
+                    .iter()
+                    .filter(|b| reach[*b].contains(a))
+                    .copied()
+                    .collect()
+            })
+            .collect();
+        // Ordered by smallest member, because the components are disjoint.
+        components.into_iter().collect()
+    }
+
+    #[test]
+    fn components_match_the_definition_on_many_graphs() {
+        // A small fixed generator: the same graphs on every run.
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = |bound: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % bound
+        };
+        let mut with_cycles = 0;
+        for _ in 0..2000 {
+            let nodes = 1 + next(12);
+            let mut g = CallGraph::new();
+            for n in 0..nodes {
+                g.add_node(def(n));
+            }
+            for _ in 0..next(2 * nodes + 1) {
+                g.add_edge(def(next(nodes)), def(next(nodes)));
+            }
+            let found = strongly_connected_components(&g);
+            assert_eq!(found, components_by_reachability(&g), "{g:?}");
+            with_cycles += usize::from(found.iter().any(|c| c.len() > 1));
+        }
+        assert!(with_cycles > 500, "only {with_cycles} graphs had a cycle");
+    }
+
+    #[test]
+    fn a_very_long_cycle_is_one_component() {
+        let len = 100_000;
+        let mut g = CallGraph::new();
+        for n in 0..len {
+            g.add_edge(def(n), def((n + 1) % len));
+        }
+        assert_eq!(strongly_connected_components(&g).len(), 1);
     }
 
     #[test]
