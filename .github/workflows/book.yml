@@ -64,8 +64,7 @@ jobs:
           cache: pnpm
       - uses: taiki-e/install-action@682e7d9e49c5e653d371fc6adbda67653461378a # v2
         with:
-          tool: just,wasm-pack
-      - run: cargo install mdbook --locked
+          tool: just,wasm-pack,mdbook
       - run: just book-assets   # build brink-web wasm + studio app, stage into docs/book/src/playground
       - run: mdbook build docs/book
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

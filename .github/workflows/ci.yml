@@ -706,7 +706,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
-      - run: cargo install mdbook --locked
+      # Prebuilt, as book.yml already does for its other tools: compiling
+      # mdbook was half of this job. The doctests below still run under the
+      # pinned toolchain; mdbook only shells out to it.
+      - uses: taiki-e/install-action@682e7d9e49c5e653d371fc6adbda67653461378a # v2
+        with:
+          tool: mdbook
       - run: mdbook build docs/book
       # Compile the book's Rust examples as doctests. Without this, a signature
       # change can silently rot every example in the book — which is exactly
