@@ -188,6 +188,14 @@ The `cargo fmt` half of the `src-tauri` row cost its own CI failure (#2724), *af
 
 The `packages/*/scripts/` row is here because it cost a CI failure (#2702): a change to `ensure-wasm.mjs` (and the since-deleted `ensure-cli-sidecar.mjs`) ran a gate of `test:scripts` + `src-tauri cargo test` — neither of which executes those files' tests — and a dead-code predicate (`error.killed`, which `execSync` never sets on a timeout) reached CI. **A gate scoped narrower than the diff is not a green gate.** After writing a gate, list the files the diff touches and confirm each one has a row above.
 
+### Which CI jobs a PR runs
+
+`ci.yml`'s `plan` job reads the PR's diff and skips the jobs it cannot affect (`scripts/ci-plan.mjs`; run `node scripts/ci-plan.mjs origin/main HEAD` to see the answer for your branch). A push to `main` runs everything. Three things to know when you touch it:
+
+- **A new `ci.yml` job needs an entry in `CI_JOBS`** (or a reason in `ALWAYS_RUN`) and the same `needs:`/`if:` as its neighbours. `scripts/ci-plan.test.mjs` fails until it has both.
+- **Dependencies between crates are worked out from the manifests; other inputs are declared.** A test that starts reading a directory outside `crates/` needs that directory in the job's `paths`. The guard sees a literal `"../../docs/x"`, not a path joined at runtime, and a missed one means a PR whose tests were skipped shows green.
+- **A file nothing recognises runs every job.** That is the safe default, so prefer it over adding to `INERT`.
+
 ## Key commands
 
 ```sh

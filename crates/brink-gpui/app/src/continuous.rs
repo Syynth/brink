@@ -3473,6 +3473,10 @@ struct ProseCache(Rc<RefCell<HashMap<String, CheckedProse>>>);
 type CheckedProse = (u64, Vec<brink_gpui_model::prose::ProseLint>);
 
 /// A fingerprint of a section's text, to tell whether its lints still fit.
+#[expect(
+    clippy::disallowed_types,
+    reason = "compared only with fingerprints this process made, never stored"
+)]
 fn fingerprint(source: &str) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();

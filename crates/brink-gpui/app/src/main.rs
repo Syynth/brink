@@ -5475,7 +5475,9 @@ mod modes_driven {
     /// the section reads.
     #[test]
     fn the_spelling_settings_show_the_choice_and_the_model() {
-        use brink_gpui_model::prose::{Grammar, ModelState, model_state};
+        #[cfg(target_os = "macos")]
+        use brink_gpui_model::prose::Grammar;
+        use brink_gpui_model::prose::{ModelState, model_state};
         let mut h = Harness::new();
         let window = h.open(&outline_project());
         let studio = h.studio(window).expect("open");
