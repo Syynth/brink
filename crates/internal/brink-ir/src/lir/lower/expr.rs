@@ -687,7 +687,12 @@ fn lower_ambiguous_dotted_path(
             ctx.global_shape(head_info.id),
         ),
         SymbolKind::Param | SymbolKind::Temp => {
-            let Some(slot) = ctx.temp_slot(&head_name) else {
+            // `temp_slot_raw`: a classic temp used before its declaration
+            // still has this frame's slot (#3362).
+            let Some(slot) = ctx
+                .temp_slot(&head_name)
+                .or_else(|| ctx.temp_slot_raw(&head_name))
+            else {
                 return lir::ExprKind::Null.at(ctx.current_stmt_provenance);
             };
             let name_id = ctx.names.intern(&head_name);
