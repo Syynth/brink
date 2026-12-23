@@ -1416,7 +1416,9 @@ fn decode_lists(raw: &[RawList]) -> Vec<ListDecl> {
         .collect()
 }
 
-/// Turn a raw skeleton into a valid [`Story`]: names made unique, every
+/// Turn a raw skeleton into a valid [`Story`]: names made unique (each
+/// category's own prefix, then an index, then the raw name, so no raw name
+/// can imitate another category's), every
 /// exit resolved into the legal range for its site, every expression typed
 /// for its position against the names in scope, every rule of
 /// `crate::model` satisfied by construction.
@@ -1487,15 +1489,15 @@ pub fn decode(raw: &RawStory) -> Story {
                     flow += 1;
                     let mut temps = 0;
                     Stitch {
-                        name: format!("{base}_s{si}"),
+                        name: format!("s{si}_{base}"),
                         body: decode_weave(body, site, table, &env, &mut temps),
                     }
                 })
                 .collect();
             let name = match kind {
-                FlowKind::Knot => format!("{}_k{ki}", k.name),
-                FlowKind::Tunnel => format!("{}_t{ki}", k.name),
-                FlowKind::Thread => format!("{}_th{ki}", k.name),
+                FlowKind::Knot => format!("k{ki}_{}", k.name),
+                FlowKind::Tunnel => format!("t{ki}_{}", k.name),
+                FlowKind::Thread => format!("th{ki}_{}", k.name),
             };
             Knot {
                 name,
@@ -1530,6 +1532,54 @@ pub fn arb_story() -> impl Strategy<Value = Story> {
 mod tests {
     use super::*;
     use crate::model::validate;
+
+    /// #3753: raw names are free to look like another category's wrapping.
+    /// With variables wrapped `v{i}_{raw}` and knots `{raw}_k{i}`, a variable
+    /// `k0` and a knot `v0` both decoded to `v0_k0`.
+    #[test]
+    fn raw_names_that_imitate_a_wrapping_stay_unique() {
+        const TAGS: [&str; 8] = ["v0", "l0", "f0", "k0", "t0", "th0", "s0", "p0"];
+        let flow = |name: &str, stitch: &str| RawKnot {
+            name: name.to_owned(),
+            root: RawWeave {
+                items: Vec::new(),
+                tail: RawTail::Exit(RawExit::End),
+            },
+            stitches: vec![(
+                stitch.to_owned(),
+                RawWeave {
+                    items: Vec::new(),
+                    tail: RawTail::Exit(RawExit::End),
+                },
+            )],
+        };
+        for a in TAGS {
+            for b in TAGS {
+                let story = decode(&RawStory {
+                    vars: vec![RawVar {
+                        name: a.to_owned(),
+                        ty: 0,
+                        init: 0,
+                    }],
+                    lists: vec![RawList {
+                        name: a.to_owned(),
+                        item_count: 1,
+                        initial: 0,
+                    }],
+                    functions: vec![RawFunction {
+                        name: a.to_owned(),
+                        params: Vec::new(),
+                        body: Vec::new(),
+                        ret: None,
+                    }],
+                    knots: vec![flow(b, a)],
+                    tunnels: vec![flow(b, a)],
+                    threads: vec![flow(b, a)],
+                });
+                assert_eq!(validate(&story), Ok(()), "raw names {a:?} and {b:?}");
+            }
+        }
+    }
 
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(256))]

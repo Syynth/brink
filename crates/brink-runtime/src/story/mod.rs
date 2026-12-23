@@ -69,7 +69,9 @@ pub struct Story<R: StoryRng = FastRng> {
     /// each own an isolated `World` (bevy-brink's per-entity model). Transient
     /// studio/host state — not persisted in a [`StorySnapshot`].
     shared_instances: HashMap<String, FlowInstance>,
-    resolver: Option<Box<dyn PluralResolver>>,
+    /// Shared, so a clone and a [`Speculation`](crate::Speculation) resolve
+    /// plurals exactly as this story does.
+    resolver: Option<Arc<dyn PluralResolver>>,
     /// Whether host **semantic** access to `#@private` definitions is refused
     /// (M-2b, `docs/modules-spec.md` §4 boundary rule 2). `true` by default —
     /// production hosts respect visibility. Dev tooling (play-from-here) sets
@@ -96,7 +98,7 @@ impl<R: StoryRng> Clone for Story<R> {
             line_tables: self.line_tables.clone(),
             instances: self.instances.clone(),
             shared_instances: self.shared_instances.clone(),
-            resolver: None,
+            resolver: self.resolver.clone(),
             enforce_visibility: self.enforce_visibility,
             exec_mode: self.exec_mode,
             _rng: PhantomData,
@@ -295,8 +297,10 @@ impl<R: StoryRng> Story<R> {
     }
 
     /// Set the plural resolver for Select resolution in localized lines.
+    ///
+    /// Clones of this story, and speculations forked from it, share it.
     pub fn set_plural_resolver(&mut self, resolver: Box<dyn PluralResolver>) {
-        self.resolver = Some(resolver);
+        self.resolver = Some(Arc::from(resolver));
     }
 
     /// Replace the active line tables (e.g. for locale swapping).
@@ -606,13 +610,15 @@ impl<R: StoryRng> Story<R> {
     /// (e.g. a named flow spawned via [`spawn_flow`](Self::spawn_flow)).
     #[must_use]
     pub fn speculate(&self) -> crate::Speculation<R> {
-        crate::Speculation::fork_from(
+        let mut speculation = crate::Speculation::fork_from(
             Arc::clone(&self.program),
             &self.default_context,
             &self.default_local,
             &self.default,
             &self.line_tables,
-        )
+        );
+        speculation.resolver.clone_from(&self.resolver);
+        speculation
     }
 
     /// Detach story state from the program, consuming the story.

@@ -315,6 +315,7 @@ impl Default for BrinkDatabase {
                 // project file's HIR.
                 .ingredient::<inference_index_query>()
                 .ingredient::<inferable_defs_query>()
+                .ingredient::<index_names_query>()
                 .ingredient::<def_body_query>()
                 .ingredient::<referenced_globals_query>()
                 .ingredient::<call_edges_query>()
@@ -1459,6 +1460,18 @@ pub(crate) fn inferable_defs_query(
     brink_analyzer::inferable_defs_from_index(index)
 }
 
+/// The declared list, struct and module names every per-def inference query
+/// below needs. Its only input is [`inference_index_query`], which those
+/// queries already read, so sharing it adds no invalidation. Each of them
+/// used to collect these names from the whole index itself (issue #3735).
+#[salsa::tracked(returns(ref))]
+pub(crate) fn index_names_query(
+    db: &dyn salsa::Database,
+    project: ProjectInput,
+) -> brink_analyzer::IndexNames {
+    brink_analyzer::IndexNames::from_index(inference_index_query(db, project))
+}
+
 /// One inferable def's own params + body, read from its declaring file's
 /// HIR alone (FG-2.1, issue #638, Ruling 2b — `def_body_query(def)`, the
 /// per-def HIR projection `solve_scc_query` reads instead of every
@@ -1552,6 +1565,7 @@ pub(crate) fn referenced_globals_query<'db>(
         &[(declaring_file, hir)],
         index,
         resolutions,
+        index_names_query(db, project),
         None,
     ))
 }
@@ -1603,6 +1617,7 @@ pub(crate) fn call_edges_query<'db>(
         index,
         resolutions,
         inferable,
+        index_names_query(db, project),
         None,
     ))
 }
@@ -1812,6 +1827,7 @@ pub(crate) fn solve_scc_query<'db>(
         &globals,
         inferable,
         known_sigs,
+        index_names_query(db, project),
         opts.host_manifest.as_ref(),
         inline_docs,
     );
@@ -1875,6 +1891,7 @@ pub(crate) fn def_effect_atoms_query<'db>(
         index,
         resolutions,
         inferable,
+        index_names_query(db, project),
         None,
     ))
 }

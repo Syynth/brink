@@ -42,6 +42,10 @@ pest_derive = { workspace = true, optional = true }
 serde = { version = "1", default-features = false, features = ["alloc", "derive", "rc"] }
 
 [dev-dependencies]
+# The tests cover the `.inkt` reader and writer, so they need the feature on.
+# A workspace build turns it on through another member, which hid that
+# `cargo test -p brink-format` did not compile.
+brink-format = { path = ".", features = ["inkt"] }
 # `test-util` (issue #2168): the `tests/` suite compiles inline/fixture ink
 # source directly, bypassing `brink_environment::compile(&Environment)`
 # (#1306, the production road) — gated the same way every such target is.

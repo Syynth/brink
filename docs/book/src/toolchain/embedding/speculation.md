@@ -52,7 +52,9 @@ but act only on the sandboxed copy.
 
 For orchestration layers juggling many flows over distinct worlds (bevy-brink),
 `Speculation::fork_from(program, &world, &local, &flow, &line_tables)` is the
-flow-level constructor `speculate()` wraps.
+flow-level constructor `speculate()` wraps. `speculate()` also shares the story's
+plural resolver; after `fork_from`, pass one to `set_plural_resolver` if the flow is
+driven with one.
 
 ## Budgets
 
