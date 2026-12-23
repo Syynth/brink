@@ -467,7 +467,7 @@ through the real native driver.
 | [`E057`](diagnostics/E057.md) | `break`/`continue` used outside any enclosing `while`/`for` loop. |
 | [`E058`](diagnostics/E058.md) | Collection mutator (`push`/`insert`/`remove`) called with the wrong number of arguments — a targeted... |
 | [`E059`](diagnostics/E059.md) | A choice set, labeled gather block, multi-line conditional, or sequence was found nested inside inline... |
-| [`E060`](diagnostics/E060.md) | `brink-codegen-inkb` refused to emit bytecode for a `Program` that violates an invariant an earlier,... |
+| [`E060`](diagnostics/E060.md) | Internal compiler error: LIR lowering found a local with no slot, or codegen was handed a program that breaks one of its invariants. |
 | [`E061`](diagnostics/E061.md) | A type annotation names something that isn't a recognized nominal type... |
 | [`E062`](diagnostics/E062.md) | RETIRED — : |
 | [`E063`](diagnostics/E063.md) | A param/return/`VAR`/`CONST`/`~ temp` type annotation disagrees with the type TM-1's body inference would otherwise derive, or (issue #1877) a `VAR`/`CONST`/`~ temp` declaration initializer or a plain assignment disagrees with its target's already-known declared type, or (issue #1881) a UFCS-desugared call's receiver or written argument disagrees with the desugared free function's already-known declared param type, or (issue #1918) a UFCS `FieldCall` — a call through a struct's own fn-typed field — is called with the wrong arity or a mismatched argument type against the field's own declared `fn(T…): R` row (no receiver-prepending desugar, unlike the #1881 producer above — the field's value is called directly with the written arguments only), or (issue #2872, `strict::check_value_calls`) a call through a `temp`/param value inside a named knot or stitch has a known (non-`Unknown`, non-`Conflicted`) type that isn't callable, or is called with the wrong arity or a mismatched argument type — this last producer, like the others, fires only under the effective `types = strict` policy — and, unlike the others, only inside named knots/stitches (never the file's root/entry flow, issue #2880). |
@@ -489,7 +489,7 @@ through the real native driver.
 | [`E079`](diagnostics/E079.md) | `#fn(name, …)`'s target does not resolve to a statically-named function definition (`=== function name... |
 | [`E080`](diagnostics/E080.md) | A `ref` param of a `#fn` target is not bound in the creation-site prefix, or is bound to a non-durable lvalue. |
 | [`E081`](diagnostics/E081.md) | `#fn(name, args…)` binds more arguments than the target declares — the bound-arg row is a *prefix* of the... |
-| [`E082`](diagnostics/E082.md) | A T1b block-scoped `temp` (`~ { … }`) — or a `for`-loop variable, which desugars the same way — was... |
+| [`E082`](diagnostics/E082.md) | A T1b block-scoped `temp` (`~ { … }`) or native `let` was used outside its scope: after its block closed, before its declaration, or outside the lambda that declares it. |
 | [`E083`](diagnostics/E083.md) | A scalar `VAR`/`CONST` declaration default whose *source expression kind* can never be a compile-time... |
 | [`E084`](diagnostics/E084.md) | A struct construction literal (`Name#{…}`) supplies the same field name more than once. |
 | [`E085`](diagnostics/E085.md) | An *undeclared* file whose module (its file stem) collides with a *declared* module's name... |

@@ -88,6 +88,15 @@ attach to resolved definitions, never names" ruling (`docs/decision-log.md`,
 2026-07-12). This page documents the rule as it now actually behaves."#,
     ),
     (
+        DiagnosticCode::E060,
+        r"A diagnostic normally tells you about something you wrote. This one does not: a late compiler stage met something an earlier stage is supposed to rule out, and stopped instead of producing a broken story. Two stages report it.
+
+- **LIR lowering** found a local with no slot in its frame, and no mistake in the source that explains it (that would be [E082](E082.md) or [E158](E158.md)). The likely cause is a lambda: lowering lists the outer locals a lambda uses so it can capture them, and a use missing from that list has no slot inside the lambda. The message names the variable (#3744).
+- **`brink-codegen-inkb`** was handed a program that breaks one of its invariants, such as a `break` outside any loop (normally rejected as [E057](E057.md)) or two containers sharing one `DefinitionId` (#586, #1673).
+
+It cannot be suppressed.",
+    ),
+    (
         DiagnosticCode::E061,
         r#"A bare struct-name annotation is checked against the same referrer-scoped `ImportScope`/import-visibility rules an ordinary reference is, so a struct declared in a module this file has not imported does not count as "recognized" even though the name exists elsewhere in the project."#,
     ),
@@ -130,7 +139,15 @@ It is an `Error`. The boundary is permanent for chained writes
         DiagnosticCode::E082,
         r#"A block-scoped `temp` — one declared inside a `~ { … }` multi-line logic block, or inside the block a `while`/`for`/`if` opens (`docs/t1b-surface-spec.md` §2) — is visible only for the rest of *that* block. Once the block's closing `}` (or, for `for`/`while`/`if`, the end of the construct it desugars into) is reached, the name goes out of scope, exactly like a local variable leaving a `{ … }` scope in a C-family language. This is a **brink-extension (T1b) construct**: it exists under `--dialect brink` (or `[project] dialect = "brink"` in `brink.toml`); under the default `strict-ink` dialect, `~ { … }` itself is rejected first, by [E051](E051.md), so E082 can never fire there.
 
-The confusing part is that the declaration is still sitting right there in the source, a few lines up — nothing about the shape of the code signals that it stopped applying. `lower_path` (the by-value/`ref`-argument read path) and `lower_call` (the call-position path, added by #2848 for issue #2837) both resolve a bare name to a `Temp` symbol first via `LowerCtx::temp_slot`, which only consults currently-*open* block scopes. When a name was *at some point* declared with `declare_block_local` (i.e. it really is a block-scoped temp, not a classic one) but has nothing open for it right now, that is unambiguous: the block it belonged to already closed, and this diagnostic fires — naming the block-close, not silently falling through.
+There are three ways to use one outside its scope:
+
+- **After its block has closed.** The confusing part is that the declaration is still sitting right there in the source, a few lines up — nothing about the shape of the code signals that it stopped applying.
+- **Before its declaration.** The name is visible from its declaration onwards, so `let a = w; let w = 9;` reads a `w` that does not exist yet. So does `let w = w;` when there is no outer `w`.
+- **Outside the lambda that declares it.** A lambda's parameters and the `let`s in its body belong to that lambda alone.
+
+All three used to compile with no diagnostic. The local has no slot at that point, so the compiler emitted an id that names nothing (and dropped a field write such as `p.n = 5` altogether), and the story failed or misbehaved at runtime (#680, #3744).
+
+Every lookup of a local goes through `LowerCtx::temp_slot`, which only consults currently-*open* block scopes. When that misses and no classic temp of the name exists in the frame, `LowerCtx::refuse_missing_local` reports it, and the message says which of the three cases it is. A miss that is none of them is a compiler bug, reported as [E060](E060.md).
 
 This mechanism is shared LIR lowering, reached from both source surfaces: ink's own `~ { … }` block syntax, and the native `.brink` surface's own code-ground logic blocks, which lower through the identical scope-tracking pass (see the native lowering's own cross-reference to this exact E082 arm in `hir::lower_native::body::mark_split_logic_block_scopes`'s doc comment, guarding a `> text` prose-line split against attributing a later read to the wrong block).
 

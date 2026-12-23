@@ -488,6 +488,11 @@ pub(super) fn lower_assign_target(
                     let name_id = ctx.names.intern(&name);
                     return Some(lir::AssignTarget::Temp(slot, name_id));
                 }
+                if matches!(info.kind, SymbolKind::Param | SymbolKind::Temp) {
+                    let head = path.segments.first().map_or(name.as_str(), |n| &n.text);
+                    ctx.refuse_missing_local(head, path.range);
+                    return None;
+                }
                 let id = if info.kind == SymbolKind::List {
                     super::decls::list_def_to_global_var(info.id)
                 } else {

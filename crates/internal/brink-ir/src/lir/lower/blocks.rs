@@ -653,12 +653,7 @@ fn lower_single_level_field_write(
             )
         }
         SymbolKind::Param | SymbolKind::Temp => {
-            // `temp_slot_raw`: a classic temp used before its declaration
-            // still has this frame's slot (#3362).
-            let Some(slot) = ctx
-                .temp_slot(&head_name)
-                .or_else(|| ctx.temp_slot_raw(&head_name))
-            else {
+            let Some(slot) = ctx.local_slot_or_refuse(&head_name, path.range) else {
                 return;
             };
             // Issue #2122: `if get(bag) as b { b.field = v }` — `b`'s slot
@@ -2331,12 +2326,7 @@ fn lower_field_mutator(
             )
         }
         SymbolKind::Param | SymbolKind::Temp => {
-            // `temp_slot_raw`: a classic temp used before its declaration
-            // still has this frame's slot (#3362).
-            let Some(slot) = ctx
-                .temp_slot(&head_name)
-                .or_else(|| ctx.temp_slot_raw(&head_name))
-            else {
+            let Some(slot) = ctx.local_slot_or_refuse(&head_name, path.range) else {
                 return;
             };
             // Issue #2122: `if get(bag) as b { push(b.items, 1) }` — same

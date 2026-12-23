@@ -86,11 +86,12 @@
 use brink_format::CountingFlags;
 use rowan::TextRange;
 
+use crate::determinism::LookupSet;
 use crate::hir;
 use crate::symbols::SymbolKind;
 use crate::{Diagnostic, DiagnosticCode};
 
-use super::context::{LowerCtx, TempMap};
+use super::context::{LambdaNames, LowerCtx, TempMap};
 use super::lir;
 
 /// Lower `|params| body` to a function value (issue #1709).
@@ -98,8 +99,25 @@ use super::lir;
 /// Synthesizes the lifted function into [`LowerCtx::lifted`] and returns
 /// the creation-site expression — see the module doc for the shape.
 pub(super) fn lower_lambda(l: &hir::LambdaExpr, ctx: &mut LowerCtx<'_>) -> lir::Expr {
-    let captures = captured_locals(l, ctx);
+    let (captures, lambda_names) = captured_locals(l, ctx);
+    ctx.lifted_lambda_names
+        .extend(l.params.iter().map(|p| p.name.text.clone()));
+    ctx.lifted_lambda_names
+        .extend(lambda_names.declared.iter().cloned());
+    lift(l, captures, lambda_names, ctx)
+}
 
+/// Synthesize the lifted function for `l` and the fn value that binds
+/// `captures` to it.
+///
+/// Separate from the capture scan so a test can lift with a capture missing:
+/// no known program makes the scan miss one.
+fn lift(
+    l: &hir::LambdaExpr,
+    captures: Vec<(String, u16)>,
+    lambda_names: LambdaNames,
+    ctx: &mut LowerCtx<'_>,
+) -> lir::Expr {
     // The lifted param row: captures (the bound prefix `MakeClosure`
     // fills) then the lambda's own params, in source order.
     let mut param_names: Vec<String> = captures.iter().map(|(n, _)| n.clone()).collect();
@@ -198,8 +216,10 @@ pub(super) fn lower_lambda(l: &hir::LambdaExpr, ctx: &mut LowerCtx<'_>) -> lir::
             choice_gather_target: None,
             next_block_slot: &mut block_slot,
             block_scopes: Vec::new(),
-            as_binding_slots: crate::determinism::LookupSet::new(),
-            block_scoped_temp_names: crate::determinism::LookupSet::new(),
+            as_binding_slots: LookupSet::new(),
+            block_scoped_temp_names: LookupSet::new(),
+            lifted_lambda_names: LookupSet::new(),
+            lambda: Some(lambda_names),
             diagnostics: ctx.diagnostics,
             loop_depth: 0,
             structs: ctx.structs,
@@ -335,22 +355,34 @@ fn value_return(value: lir::Expr, provenance: crate::Provenance) -> lir::Stmt {
 /// leave `lower_call` to target that temp's own `DefinitionId` as a
 /// callee — a container that does not exist. `E158` refuses that case
 /// loudly instead (issue #1709 review).
-fn captured_locals(l: &hir::LambdaExpr, ctx: &mut LowerCtx<'_>) -> Vec<(String, u16)> {
+///
+/// A free name the lambda also declares itself was read outside that
+/// declaration's scope. It is not a capture at all, so lowering the body
+/// reports it (`E082`).
+fn captured_locals(
+    l: &hir::LambdaExpr,
+    ctx: &mut LowerCtx<'_>,
+) -> (Vec<(String, u16)>, LambdaNames) {
     let mut scan = FreeScan {
         bound: vec![l.params.iter().map(|p| p.name.text.clone()).collect()],
         free: Vec::new(),
+        declared: LookupSet::new(),
     };
     scan.body(&l.body);
-    scan.free
-        .into_iter()
-        .filter_map(|(name, range)| {
-            if let Some(slot) = ctx.temp_slot(&name) {
-                return Some((name, slot));
-            }
-            reject_unliftable_capture(&name, range, ctx);
-            None
-        })
-        .collect()
+
+    let mut captures = Vec::new();
+    let mut names = LambdaNames {
+        refused: LookupSet::new(),
+        declared: scan.declared,
+    };
+    for (name, range) in scan.free {
+        if let Some(slot) = ctx.temp_slot(&name) {
+            captures.push((name, slot));
+        } else if !names.declared.contains(&name) && reject_unliftable_capture(&name, range, ctx) {
+            names.refused.insert(name);
+        }
+    }
+    (captures, names)
 }
 
 /// `E158`: a free name the analyzer resolved to a `Temp`/`Param` of the
@@ -359,12 +391,22 @@ fn captured_locals(l: &hir::LambdaExpr, ctx: &mut LowerCtx<'_>) -> Vec<(String, 
 /// reference). Everything else that misses `ctx.temp_slot` is a
 /// legitimate non-local (a global `var` cell, a knot/function name) and is
 /// left alone silently, per `captured_locals`'s own doc.
-fn reject_unliftable_capture(name: &str, range: TextRange, ctx: &mut LowerCtx<'_>) {
-    let Some(info) = ctx.resolve_path(range) else {
-        return;
-    };
-    if !matches!(info.kind, SymbolKind::Temp | SymbolKind::Param) {
-        return;
+///
+/// Returns whether `name` was refused. A lambda nested in one that already
+/// reported the name refuses it again without a second diagnostic.
+fn reject_unliftable_capture(name: &str, range: TextRange, ctx: &mut LowerCtx<'_>) -> bool {
+    let is_local = ctx
+        .resolve_path(range)
+        .is_some_and(|info| matches!(info.kind, SymbolKind::Temp | SymbolKind::Param));
+    if !is_local {
+        return false;
+    }
+    let already_reported = ctx
+        .lambda
+        .as_ref()
+        .is_some_and(|l| l.refused.contains(name));
+    if already_reported {
+        return true;
     }
     ctx.diagnostics.push(Diagnostic {
         file: ctx.file,
@@ -376,6 +418,7 @@ fn reject_unliftable_capture(name: &str, range: TextRange, ctx: &mut LowerCtx<'_
         ),
         code: DiagnosticCode::E158,
     });
+    true
 }
 
 /// Free-name collection over a lambda body, with a binder scope stack.
@@ -384,8 +427,8 @@ fn reject_unliftable_capture(name: &str, range: TextRange, ctx: &mut LowerCtx<'_
 /// construct *binds* so an inner `let`/`for`/`as`/nested-lambda param is
 /// not mistaken for a capture of a same-named outer local. Both halves
 /// matter: missing a binder invents a spurious capture parameter (and, with
-/// it, a bogus shadow warning), while missing a read drops a real capture
-/// and silently reads a global instead.
+/// it, a bogus shadow warning), while missing a read drops a real capture,
+/// which is an `E060` compile error where the body uses it (#3744).
 struct FreeScan {
     /// Innermost-last stack of binder frames.
     bound: Vec<Vec<String>>,
@@ -393,6 +436,8 @@ struct FreeScan {
     /// where that first occurrence was read — `captured_locals` needs it
     /// to resolve an unliftable capture (`E158`) back to a source span.
     free: Vec<(String, TextRange)>,
+    /// Every name bound anywhere in the body, in scope or not.
+    declared: LookupSet<String>,
 }
 
 impl FreeScan {
@@ -407,6 +452,7 @@ impl FreeScan {
     }
 
     fn bind(&mut self, name: &str) {
+        self.declared.insert(name.to_string());
         if let Some(frame) = self.bound.last_mut() {
             frame.push(name.to_string());
         }
@@ -583,8 +629,10 @@ impl FreeScan {
             // reads beyond them is a read of *this* lambda's frame, and so
             // transitively a capture of this one too.
             hir::Expr::Lambda(inner) => {
-                self.bound
-                    .push(inner.params.iter().map(|p| p.name.text.clone()).collect());
+                self.bound.push(Vec::new());
+                for p in &inner.params {
+                    self.bind(&p.name.text);
+                }
                 self.body(&inner.body);
                 self.bound.pop();
             }
@@ -605,6 +653,175 @@ impl FreeScan {
             | hir::Expr::DivertTarget(_)
             | hir::Expr::ListLiteral(_)
             | hir::Expr::Fragment(_) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use brink_format::{DefinitionId, DefinitionTag};
+
+    use super::*;
+    use crate::FileId;
+    use crate::hir::visit::{self, HirVisitor};
+    use crate::lir::lower::context::{
+        self, AnalyzerTables, CoalesceLookup, IdAllocator, NameTable, ResolutionLookup, StructCtx,
+        UfcsLookup,
+    };
+    use crate::lir::lower::make_ctx;
+    use crate::lir::lower::structs::{GlobalShapeMap, ShapeTable};
+    use crate::symbols::{ParamInfo, ResolvedRef, SymbolIndex, SymbolInfo, Visibility};
+
+    const FILE: FileId = FileId(0);
+
+    fn first_lambda(hir: &hir::HirFile) -> hir::LambdaExpr {
+        struct Find(Option<hir::LambdaExpr>);
+        impl HirVisitor for Find {
+            fn visit_exprs(&self) -> bool {
+                true
+            }
+            fn enter_expr(&mut self, e: &hir::Expr) {
+                if let hir::Expr::Lambda(l) = e
+                    && self.0.is_none()
+                {
+                    self.0 = Some((**l).clone());
+                }
+            }
+        }
+        let mut find = Find(None);
+        visit::visit_with_decl_initializers(hir, &mut find);
+        find.0.expect("a lambda in the fixture")
+    }
+
+    /// Lower `lambda` inside a function whose locals `v` and `p` are of kind
+    /// `kind`, and return what it reports. With `drop_captures`, the lifted
+    /// body is lowered as if the capture scan had found nothing.
+    fn lower_with(lambda: &str, kind: SymbolKind, drop_captures: bool) -> Vec<Diagnostic> {
+        let parsed =
+            brink_syntax_native::parse(&format!("fn t(v, p) {{\n  let f = {lambda};\n}}\n"));
+        assert!(
+            parsed.errors().is_empty(),
+            "{lambda}: {:?}",
+            parsed.errors()
+        );
+        let (hir, manifest, _) = hir::lower_native::lower(FILE, &parsed.tree());
+        let l = first_lambda(&hir);
+
+        // `bump` takes its argument by `ref`. Everything else a fixture names
+        // is a local, or a builtin that must stay unresolved.
+        let symbol = |name: &str, kind: SymbolKind, tag: DefinitionTag| SymbolInfo {
+            kind,
+            file: FILE,
+            range: TextRange::default(),
+            id: DefinitionId::from_path(tag, name),
+            name: name.to_owned(),
+            params: vec![ParamInfo {
+                name: "r".to_owned(),
+                is_ref: kind == SymbolKind::Knot,
+                is_divert: false,
+            }],
+            detail: None,
+            scope: None,
+            param_detail: None,
+            module: None,
+            visibility: Visibility::Public,
+        };
+        let symbols = [
+            symbol("v", kind, DefinitionTag::LocalVar),
+            symbol("p", kind, DefinitionTag::LocalVar),
+            symbol("bump", SymbolKind::Knot, DefinitionTag::Address),
+        ];
+        let resolved: Vec<ResolvedRef> = manifest
+            .unresolved
+            .iter()
+            .filter_map(|r| {
+                let head = r.path.split('.').next()?;
+                let target = symbols.iter().find(|s| s.name == head)?.id;
+                Some(ResolvedRef {
+                    file: FILE,
+                    range: r.range,
+                    target,
+                })
+            })
+            .collect();
+        let mut index = SymbolIndex::default();
+        for info in symbols {
+            index.symbols.insert(info.id, info);
+        }
+
+        let mut temps = TempMap::new();
+        temps.insert("v".to_owned(), 0);
+        temps.insert("p".to_owned(), 1);
+        let (shapes, global_shapes) = (ShapeTable::default(), GlobalShapeMap::default());
+        let structs = StructCtx {
+            shapes: &shapes,
+            global_shapes: &global_shapes,
+            type_mode: crate::lir::TypeMode::Gradual,
+        };
+        let (ufcs, coalesce) = (UfcsLookup::new(), CoalesceLookup::new());
+        let resolutions = ResolutionLookup::build(&resolved);
+        let file_paths = crate::determinism::LookupMap::default();
+        let (mut names, mut ids) = (NameTable::new(), IdAllocator::new());
+        let (mut next_slot, mut diagnostics, mut lifted) = (2, Vec::new(), Vec::new());
+        let mut ctx = make_ctx(
+            FILE,
+            true,
+            &resolutions,
+            &index,
+            &temps,
+            &mut names,
+            &mut ids,
+            context::root_definition_id(),
+            "t".to_owned(),
+            false,
+            &["v", "p"],
+            &file_paths,
+            &mut next_slot,
+            &mut diagnostics,
+            &structs,
+            AnalyzerTables {
+                ufcs: &ufcs,
+                coalesce: &coalesce,
+            },
+            &mut lifted,
+        );
+        if drop_captures {
+            lift(&l, Vec::new(), LambdaNames::default(), &mut ctx);
+        } else {
+            lower_lambda(&l, &mut ctx);
+        }
+        diagnostics
+    }
+
+    /// #3744: a read the capture scan misses is a compile error naming the
+    /// variable, wherever the body uses it. Each shape has its own slot
+    /// lookup, and each used to emit something that failed (or silently did
+    /// nothing) at runtime.
+    #[test]
+    fn a_missed_capture_is_an_internal_compiler_error() {
+        for (lambda, name) in [
+            ("|x| v", "v"),
+            ("|x| \"{v}\"", "v"),
+            ("|x| p.n", "p"),
+            ("|x| { bump(v); 0 }", "v"),
+            ("|x| { v = 1; 0 }", "v"),
+            ("|x| { push(v, 1); 0 }", "v"),
+            ("|x| { p.n = 1; 0 }", "p"),
+            ("|x| { push(p.items, 1); 0 }", "p"),
+        ] {
+            for kind in [SymbolKind::Temp, SymbolKind::Param] {
+                let found = lower_with(lambda, kind, true);
+                assert_eq!(found.len(), 1, "{lambda} ({kind:?}): {found:?}");
+                assert_eq!(found[0].code, DiagnosticCode::E060, "{lambda} ({kind:?})");
+                assert!(
+                    found[0].message.contains(&format!("`{name}`")),
+                    "{lambda} ({kind:?}): {}",
+                    found[0].message
+                );
+
+                let clean = lower_with(lambda, kind, false);
+                assert!(clean.is_empty(), "{lambda} ({kind:?}): {clean:?}");
+            }
         }
     }
 }
