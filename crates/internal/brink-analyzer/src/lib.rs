@@ -83,7 +83,7 @@ pub use harvest::{
 };
 pub use infer::{
     BodyTypes, CallGraph, CoalesceError, Def, DirectCallArgMismatch, EffectAtoms, EffectRow,
-    FieldAssignMismatch, FnRow, InferenceResult, InferredSig, LambdaAnnotationMismatch,
+    FieldAssignMismatch, FnRow, IndexNames, InferenceResult, InferredSig, LambdaAnnotationMismatch,
     LambdaEscapeSlot, SccGraph, Ty, TypedAssignMismatch, UfcsCallArgs, ValueCallFact,
     ValueCallKind, assignable, call_edges, coalesce, collect_external_sigs, def_body,
     def_effect_atoms, effects_project, erase_fn_rows, infer_project, inferable_defs,

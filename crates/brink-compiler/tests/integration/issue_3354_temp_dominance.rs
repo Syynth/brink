@@ -455,6 +455,29 @@ fn textually_early_ref_argument_binds_the_temp_slot_and_plays() {
 
 // ─── The runtime fallback ───────────────────────────────────────────
 
+/// The field half of #3362: `p.n` before `~ temp p` names the frame's own
+/// slot too. The slot is still unset (`0`), so touching a field of it is a
+/// runtime fault that says so. The read used to give nothing, and both
+/// writes vanished without a trace.
+#[test]
+fn textually_early_field_access_uses_the_temp_slot() {
+    for early in ["{p.n}", "~ p.n = 4", "~ {\n  push(p.items, 5)\n}"] {
+        let output = compile(&format!(
+            "STRUCT Bag = #{{\n  n: int,\n  items: Array<int>\n}}\n-> k\n=== k ===\n{early}\n\
+             ~ temp p: Bag = Bag#{{n: 1, items: #[1]}}\nAfter: {{p.n}}.\n-> END\n"
+        ));
+        let (program, line_tables) = brink_runtime::link(&output.data).expect("link");
+        let mut story = Story::<DotNetRng>::new(Arc::new(program), line_tables);
+        let played = story.continue_maximally();
+        assert!(
+            played.is_err(),
+            "`{early}` must not pass silently: {played:?}"
+        );
+        let message = played.expect_err("just asserted above").to_string();
+        assert!(message.contains("on a int value"), "`{early}`: {message}");
+    }
+}
+
 /// #3354's own repro, played the way the reporter did: pick `peek` first.
 /// The C# runtime prints `Peek: 1.` plus a missing-variable warning; brink
 /// used to die with `type error: cannot apply Add to Null and Int`.

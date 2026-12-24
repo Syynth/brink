@@ -191,6 +191,7 @@ fn a_native_bare_name_reference_is_harvested_as_a_creation_site() {
         &index,
         &resolutions,
         &inferable,
+        &brink_analyzer::IndexNames::from_index(&index),
         None,
     );
     assert!(

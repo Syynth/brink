@@ -3,10 +3,10 @@ use std::borrow::Cow;
 use brink_format::{DefinitionId, DefinitionTag, NameId};
 use rowan::TextRange;
 
-use crate::FileId;
 use crate::determinism::{LookupMap, LookupSet};
 use crate::provenance::{NodeClass, Provenance};
-use crate::symbols::{ResolutionMap, SymbolIndex, SymbolInfo};
+use crate::symbols::{ResolutionMap, SymbolIndex, SymbolInfo, SymbolKind};
+use crate::{Diagnostic, DiagnosticCode, FileId};
 
 use super::structs::{GlobalShapeMap, ShapeTable};
 
@@ -550,6 +550,19 @@ pub struct StructCtx<'a> {
 
 // ─── Lower context ──────────────────────────────────────────────────
 
+/// What the capture scan learned about a lambda's names, for explaining a
+/// local its lifted body has no slot for
+/// ([`LowerCtx::refuse_missing_local`]).
+#[derive(Default)]
+pub struct LambdaNames {
+    /// Enclosing locals the lambda uses but cannot capture, already
+    /// reported as `E158`.
+    pub refused: LookupSet<String>,
+    /// Names bound anywhere inside the body, nested lambdas' parameters
+    /// included.
+    pub declared: LookupSet<String>,
+}
+
 /// Shared context threaded through all lowering functions.
 pub struct LowerCtx<'a> {
     pub file: FileId,
@@ -587,9 +600,10 @@ pub struct LowerCtx<'a> {
     /// Child containers created during content lowering (inline sequences).
     /// Drained by the caller after each statement.
     pub pending_children: Vec<super::lir::Container>,
-    /// Temps that have been declared so far in source order.
-    /// Forward-referenced temps (used before declaration) should resolve as
-    /// globals, matching inklecate's behavior.
+    /// Classic temps declared so far, in source order. A classic temp used
+    /// before its declaration still has a slot in this frame
+    /// ([`LowerCtx::temp_slot_raw`], #3362); this set is what says the
+    /// declaration has not been reached yet.
     pub visible_temps: LookupSet<String>,
     /// Mapping from `FileId` to source file path, for populating `SourceLocation`.
     pub file_paths: &'a LookupMap<FileId, String>,
@@ -652,15 +666,17 @@ pub struct LowerCtx<'a> {
     /// name, whether or not its `~ { … }` block is still open. Unlike
     /// `block_scopes`, entries are never removed on `pop_block_scope`.
     ///
-    /// Distinguishes, at the point `lower_path`/`lower_call_args` fall
-    /// through to the "temp not currently visible" case, a genuine classic
-    /// (non-block) forward reference (used before its declaring `~ temp`
-    /// statement — inklecate-compat: emits a phantom `get_global` that
-    /// faults at link time) from a block-scoped temp referenced *after* its
-    /// own block has already closed (#680 RCA) — the latter is a real
-    /// authoring error and gets its own diagnostic (E082) instead of
-    /// silently resolving to the wrong global slot.
+    /// Distinguishes a classic (non-block) forward reference, which still
+    /// has a slot in this frame, from a block-scoped temp referenced *after*
+    /// its own block has closed (#680 RCA), which is `E082`
+    /// ([`LowerCtx::refuse_missing_local`]).
     pub block_scoped_temp_names: LookupSet<String>,
+    /// Parameters and `let`s of the lambdas already lifted out of this
+    /// frame. The analyzer scopes locals to the whole knot, so a use of one
+    /// *outside* its lambda resolves, but it has no slot here (#3744).
+    pub lifted_lambda_names: LookupSet<String>,
+    /// Set only while lowering a lifted lambda body. See [`LambdaNames`].
+    pub lambda: Option<LambdaNames>,
     /// Diagnostics produced during lowering — historically just warnings
     /// (the T1b block-scoped-temp shadow warning, E054), but also
     /// Error-severity ones now (E055/E056 mutator checks, E057
@@ -859,6 +875,102 @@ impl<'a> LowerCtx<'a> {
     /// though the temp hasn't been marked visible yet.
     pub fn temp_slot_raw(&self, name: &str) -> Option<u16> {
         self.temps.get(name)
+    }
+
+    /// The slot of a name the analyzer resolved to a `Temp`/`Param`, or
+    /// `None` once the miss has been reported.
+    ///
+    /// A classic temp used before its declaration has a slot (#3362). A
+    /// block-scoped one does not, on either side of its scope, even when a
+    /// classic temp of the same name exists in the frame.
+    pub fn local_slot_or_refuse(&mut self, name: &str, range: TextRange) -> Option<u16> {
+        let slot = self.temp_slot(name).or_else(|| {
+            if self.block_scoped_temp_names.contains(name) {
+                None
+            } else {
+                self.temp_slot_raw(name)
+            }
+        });
+        if slot.is_none() {
+            self.refuse_missing_local(name, range);
+        }
+        slot
+    }
+
+    /// Whether a missing slot for `name` already has a more specific
+    /// explanation than "not callable here" (`E183`).
+    pub fn missing_local_is_explained(&self, name: &str) -> bool {
+        self.block_scoped_temp_names.contains(name)
+            || self.lifted_lambda_names.contains(name)
+            || self
+                .lambda
+                .as_ref()
+                .is_some_and(|l| l.refused.contains(name))
+    }
+
+    /// Report a `Temp`/`Param` that has no slot in this frame (#3744).
+    ///
+    /// Emitting anything else for one compiles clean and then faults, or
+    /// prints the wrong thing, at runtime. Using a block-scoped local
+    /// outside its scope is the author's mistake (`E082`). A miss with no
+    /// such explanation is a compiler bug (`E060`): most likely the lambda
+    /// capture scan overlooked a read.
+    pub fn refuse_missing_local(&mut self, name: &str, range: TextRange) {
+        // `E158` already reported this name for this lambda.
+        if self
+            .lambda
+            .as_ref()
+            .is_some_and(|l| l.refused.contains(name))
+        {
+            return;
+        }
+        let is_param = self
+            .resolve_path(range)
+            .is_some_and(|info| info.kind == SymbolKind::Param);
+        let declared_here = match &self.lambda {
+            Some(l) => l.declared.contains(name),
+            None => !is_param,
+        };
+        let (code, detail) = if self.block_scoped_temp_names.contains(name) {
+            (
+                DiagnosticCode::E082,
+                format!(
+                    "`{name}` was declared in a `~ {{ … }}` block that has already closed — \
+                     block-scoped temps (docs/t1b-surface-spec.md §2) are only visible for the \
+                     rest of their own block"
+                ),
+            )
+        } else if self.lifted_lambda_names.contains(name) {
+            (
+                DiagnosticCode::E082,
+                format!(
+                    "`{name}` is declared inside a lambda, so it is only visible in that \
+                     lambda's own body"
+                ),
+            )
+        } else if declared_here {
+            (
+                DiagnosticCode::E082,
+                format!(
+                    "`{name}` is used before its declaration — a block-scoped local is only \
+                     visible from its declaration to the end of its block"
+                ),
+            )
+        } else {
+            (
+                DiagnosticCode::E060,
+                format!(
+                    "no slot was allocated for the local `{name}` — this is a bug in the \
+                     compiler, not a mistake in your story"
+                ),
+            )
+        };
+        self.diagnostics.push(Diagnostic {
+            file: self.file,
+            range,
+            message: format!("{}: {detail}", code.title()),
+            code,
+        });
     }
 
     /// TM-4c: record that temp `slot` was declared with a TM-2 annotation

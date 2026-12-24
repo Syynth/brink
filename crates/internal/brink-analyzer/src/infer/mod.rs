@@ -591,7 +591,7 @@ pub(crate) fn index_resolutions_by_file(
 /// `insert_file_symbols` inserts for a given file carries the identical
 /// `SymbolInfo::module`, since it is computed once per file from that
 /// file's own resolved `ModuleMap` entry, not re-derived per symbol). Feeds
-/// [`ProjectCtx::file_modules`] — see that field's own doc for why keying by
+/// [`IndexNames::file_modules`] — see that field's own doc for why keying by
 /// [`FileId`] (rather than the def's own [`DefinitionId`], which the
 /// synthetic root-content def never has an index entry for) is required.
 ///
@@ -910,27 +910,83 @@ pub(crate) fn collect_defs<'a>(
     defs
 }
 
-/// Shared read-only context every pass over `defs` needs.
-struct ProjectCtx<'a> {
-    index: &'a SymbolIndex,
-    globals: &'a BTreeMap<DefinitionId, Ty>,
-    by_file: &'a BTreeMap<FileId, BTreeMap<(u32, u32), DefinitionId>>,
-    inferable: &'a BTreeSet<DefinitionId>,
-    /// Declared `LIST`/`STRUCT` names, computed once per context — needed
-    /// by the T1c annotation-firewall overlay (`annotations::resolve` of
-    /// param/return/temp annotations inside [`body::infer_def_body`]).
-    list_names: BTreeSet<String>,
-    struct_names: BTreeSet<String>,
-    /// Declared handle-kind names from the registered `HostManifest`
-    /// (T1d-2b, issue #774, docs/t1d-spec.md §3) — computed once per
-    /// context, same shape as `list_names`/`struct_names`, so `Handle<K>`
-    /// param/return/temp annotations resolve during body inference too, not
-    /// just at the `signature()`/annotation-firewall seam.
-    handle_names: BTreeSet<String>,
+/// The one def of [`collect_defs`]'s result whose id is `def`.
+///
+/// The per-def query functions below each need a single def. Going through
+/// [`collect_defs`] for it would index every symbol in the project once per
+/// def, which is quadratic over a project (issue #3735). The index already
+/// names the def's file, kind and name, so only the tree walk is left.
+fn find_def<'a>(
+    def: DefinitionId,
+    files: &[(FileId, &'a HirFile)],
+    index: &SymbolIndex,
+) -> Option<Def<'a>> {
+    let Some(info) = index.symbols.get(&def) else {
+        // Root content's synthetic id is the one def with no symbol.
+        return files
+            .iter()
+            .find(|(file, hir)| {
+                root_content_def_id(*file) == def && !hir.root_content.stmts.is_empty()
+            })
+            .map(|&(file, hir)| Def {
+                id: def,
+                file,
+                params: &[],
+                body: &hir.root_content,
+                return_annotation: None,
+                native: hir.native,
+            });
+    };
+    let &(file, hir) = files.iter().find(|(file, _)| *file == info.file)?;
+    for knot in &hir.knots {
+        if knot.symbol_kind() == info.kind && knot.name.text == info.name {
+            return Some(Def {
+                id: def,
+                file,
+                params: &knot.params,
+                body: &knot.body,
+                return_annotation: knot.return_type.as_ref(),
+                native: hir.native,
+            });
+        }
+        if info.kind != SymbolKind::Stitch {
+            continue;
+        }
+        let Some(name) = info
+            .name
+            .strip_prefix(knot.name.text.as_str())
+            .and_then(|rest| rest.strip_prefix('.'))
+        else {
+            continue;
+        };
+        if let Some(stitch) = knot.stitches.iter().find(|s| s.name.text == name) {
+            return Some(Def {
+                id: def,
+                file,
+                params: &stitch.params,
+                body: &stitch.body,
+                return_annotation: stitch.return_type.as_ref(),
+                native: hir.native,
+            });
+        }
+    }
+    None
+}
+
+/// The project-wide facts every def's inference reads off the index, and
+/// which no def changes. Collecting them walks every symbol, so a caller that
+/// solves defs one at a time computes this once and shares it (issue #3735).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IndexNames {
+    /// Declared `LIST`/`STRUCT` names, needed by the T1c annotation-firewall
+    /// overlay (`annotations::resolve` of param/return/temp annotations inside
+    /// [`body::infer_def_body`]).
+    lists: BTreeSet<String>,
+    structs: BTreeSet<String>,
     /// Every file's own declared module (`None` for an undeclared
     /// stem-module or a file with no indexed symbols at all), keyed by
-    /// [`FileId`] rather than [`DefinitionId`] — module is a per-*file*
-    /// fact, not a per-symbol one: every symbol `insert_file_symbols`
+    /// [`FileId`] rather than [`DefinitionId`]: module is a per-*file*
+    /// fact, not a per-symbol one. Every symbol `insert_file_symbols`
     /// (`brink-analyzer::manifest`) inserts for one file carries the
     /// identical [`brink_ir::SymbolInfo::module`], derived once from that
     /// file's own resolved [`crate::ModuleMap`] entry.
@@ -942,10 +998,36 @@ struct ProjectCtx<'a> {
     /// up in the symbol table" by its own doc), silently leaving
     /// `referrer_module: None` for *every* file with non-empty top-level ink
     /// content, including one declared inside `std…` — exactly the #2233
-    /// disagreement this ctx exists to close. Keying by [`FileId`] instead
+    /// disagreement this exists to close. Keying by [`FileId`] instead
     /// covers both the real and the synthetic def uniformly, since both
     /// carry [`Def::file`].
     file_modules: BTreeMap<FileId, Option<String>>,
+}
+
+impl IndexNames {
+    #[must_use]
+    pub fn from_index(index: &SymbolIndex) -> Self {
+        Self {
+            lists: crate::annotations::declared_list_names(index),
+            structs: crate::annotations::declared_struct_names(index),
+            file_modules: index_module_by_file(index),
+        }
+    }
+}
+
+/// Shared read-only context every pass over `defs` needs.
+struct ProjectCtx<'a> {
+    index: &'a SymbolIndex,
+    globals: &'a BTreeMap<DefinitionId, Ty>,
+    by_file: &'a BTreeMap<FileId, BTreeMap<(u32, u32), DefinitionId>>,
+    inferable: &'a BTreeSet<DefinitionId>,
+    names: &'a IndexNames,
+    /// Declared handle-kind names from the registered `HostManifest`
+    /// (T1d-2b, issue #774, docs/t1d-spec.md §3) — computed once per
+    /// context, same shape as [`IndexNames`]'s lists and structs, so `Handle<K>`
+    /// param/return/temp annotations resolve during body inference too, not
+    /// just at the `signature()`/annotation-firewall seam.
+    handle_names: BTreeSet<String>,
 }
 
 impl<'a> ProjectCtx<'a> {
@@ -954,6 +1036,7 @@ impl<'a> ProjectCtx<'a> {
         globals: &'a BTreeMap<DefinitionId, Ty>,
         by_file: &'a BTreeMap<FileId, BTreeMap<(u32, u32), DefinitionId>>,
         inferable: &'a BTreeSet<DefinitionId>,
+        names: &'a IndexNames,
         manifest: Option<&HostManifest>,
     ) -> Self {
         Self {
@@ -961,10 +1044,8 @@ impl<'a> ProjectCtx<'a> {
             globals,
             by_file,
             inferable,
-            list_names: crate::annotations::declared_list_names(index),
-            struct_names: crate::annotations::declared_struct_names(index),
+            names,
             handle_names: crate::annotations::declared_handle_kinds(manifest),
-            file_modules: index_module_by_file(index),
         }
     }
 
@@ -980,8 +1061,8 @@ impl<'a> ProjectCtx<'a> {
             globals: self.globals,
             known_sigs,
             inferable: self.inferable,
-            list_names: &self.list_names,
-            struct_names: &self.struct_names,
+            list_names: &self.names.lists,
+            struct_names: &self.names.structs,
             handle_names: &self.handle_names,
             // Per *def*, not per project: `ProjectCtx` is shared across
             // every batch, and a project can mix `.ink` and `.brink` files
@@ -989,11 +1070,12 @@ impl<'a> ProjectCtx<'a> {
             // follow the body being walked — issue #1876.
             native: def.native,
             // Issue #2233 (review finding: keyed by file, not by the def's
-            // own id — see `ProjectCtx::file_modules`'s doc for why the
+            // own id — see `IndexNames::file_modules`'s doc for why the
             // synthetic root-content def needs this). `None` for a file with
             // no `file_modules` entry (no indexed symbols at all) or whose
             // own module is the legacy undeclared-stem-module `None`.
             referrer_module: self
+                .names
                 .file_modules
                 .get(&def.file)
                 .and_then(|module| module.as_deref()),
@@ -1159,7 +1241,8 @@ pub fn infer_project(
     let inferable: BTreeSet<DefinitionId> = defs.iter().map(|d| d.id).collect();
     let by_id: BTreeMap<DefinitionId, &Def<'_>> = defs.iter().map(|d| (d.id, d)).collect();
 
-    let ctx = ProjectCtx::new(index, &globals, &by_file, &inferable, manifest);
+    let names = IndexNames::from_index(index);
+    let ctx = ProjectCtx::new(index, &globals, &by_file, &inferable, &names, manifest);
     let external_sigs = collect_external_sigs(index, manifest, inline_docs);
 
     let graph = build_call_graph(&defs, &ctx);
@@ -1228,16 +1311,13 @@ pub fn def_body(
     declaring_file_hir: &[(FileId, &HirFile)],
     index: &SymbolIndex,
 ) -> Option<(Vec<Param>, Option<TypeExpr>, Block)> {
-    collect_defs(declaring_file_hir, index)
-        .into_iter()
-        .find(|d| d.id == def)
-        .map(|d| {
-            (
-                d.params.to_vec(),
-                d.return_annotation.cloned(),
-                d.body.clone(),
-            )
-        })
+    find_def(def, declaring_file_hir, index).map(|d| {
+        (
+            d.params.to_vec(),
+            d.return_annotation.cloned(),
+            d.body.clone(),
+        )
+    })
 }
 
 /// Pass 1, exposed per one definition (FG-2, issue #631 — `call_edges(def)`).
@@ -1273,18 +1353,18 @@ pub fn call_edges(
     index: &SymbolIndex,
     resolutions: &ResolutionMap,
     inferable: &BTreeSet<DefinitionId>,
+    names: &IndexNames,
     manifest: Option<&HostManifest>,
 ) -> BTreeSet<DefinitionId> {
     let by_file = index_resolutions_by_file(resolutions);
-    let defs = collect_defs(declaring_file_hir, index);
-    let Some(d) = defs.iter().find(|d| d.id == def) else {
+    let Some(d) = find_def(def, declaring_file_hir, index) else {
         return BTreeSet::new();
     };
     let empty_globals: BTreeMap<DefinitionId, Ty> = BTreeMap::new();
-    let ctx = ProjectCtx::new(index, &empty_globals, &by_file, inferable, manifest);
+    let ctx = ProjectCtx::new(index, &empty_globals, &by_file, inferable, names, manifest);
     let no_sigs: BTreeMap<DefinitionId, InferredSig> = BTreeMap::new();
-    let body_ctx = ctx.body_ctx(d, &no_sigs);
-    infer_def_body(d, &body_ctx).calls
+    let body_ctx = ctx.body_ctx(&d, &no_sigs);
+    infer_def_body(&d, &body_ctx).calls
 }
 
 /// Pass 1b, exposed per one definition (FG-2.1, issue #638, Ruling 1 —
@@ -1312,19 +1392,26 @@ pub fn referenced_globals(
     declaring_file_hir: &[(FileId, &HirFile)],
     index: &SymbolIndex,
     resolutions: &ResolutionMap,
+    names: &IndexNames,
     manifest: Option<&HostManifest>,
 ) -> BTreeSet<DefinitionId> {
     let by_file = index_resolutions_by_file(resolutions);
-    let defs = collect_defs(declaring_file_hir, index);
-    let Some(d) = defs.iter().find(|d| d.id == def) else {
+    let Some(d) = find_def(def, declaring_file_hir, index) else {
         return BTreeSet::new();
     };
     let empty_globals: BTreeMap<DefinitionId, Ty> = BTreeMap::new();
     let empty_inferable: BTreeSet<DefinitionId> = BTreeSet::new();
-    let ctx = ProjectCtx::new(index, &empty_globals, &by_file, &empty_inferable, manifest);
+    let ctx = ProjectCtx::new(
+        index,
+        &empty_globals,
+        &by_file,
+        &empty_inferable,
+        names,
+        manifest,
+    );
     let no_sigs: BTreeMap<DefinitionId, InferredSig> = BTreeMap::new();
-    let body_ctx = ctx.body_ctx(d, &no_sigs);
-    infer_def_body(d, &body_ctx).referenced_globals
+    let body_ctx = ctx.body_ctx(&d, &no_sigs);
+    infer_def_body(&d, &body_ctx).referenced_globals
 }
 
 /// T2-1 (docs/effects-spec.md §2/§4, issue #860 — `def_effect_atoms(def)`).
@@ -1353,18 +1440,18 @@ pub fn def_effect_atoms(
     index: &SymbolIndex,
     resolutions: &ResolutionMap,
     inferable: &BTreeSet<DefinitionId>,
+    names: &IndexNames,
     manifest: Option<&HostManifest>,
 ) -> EffectAtoms {
     let by_file = index_resolutions_by_file(resolutions);
-    let defs = collect_defs(declaring_file_hir, index);
-    let Some(d) = defs.iter().find(|d| d.id == def) else {
+    let Some(d) = find_def(def, declaring_file_hir, index) else {
         return EffectAtoms::default();
     };
     let empty_globals: BTreeMap<DefinitionId, Ty> = BTreeMap::new();
-    let ctx = ProjectCtx::new(index, &empty_globals, &by_file, inferable, manifest);
+    let ctx = ProjectCtx::new(index, &empty_globals, &by_file, inferable, names, manifest);
     let no_sigs: BTreeMap<DefinitionId, InferredSig> = BTreeMap::new();
-    let body_ctx = ctx.body_ctx(d, &no_sigs);
-    let result = infer_def_body(d, &body_ctx);
+    let body_ctx = ctx.body_ctx(&d, &no_sigs);
+    let result = infer_def_body(&d, &body_ctx);
     EffectAtoms {
         reads: result.referenced_globals,
         writes: result.effect_writes,
@@ -1399,6 +1486,8 @@ pub fn effects_project(
     let defs = collect_defs(files, index);
     let inferable: BTreeSet<DefinitionId> = defs.iter().map(|d| d.id).collect();
 
+    let names = IndexNames::from_index(index);
+
     // Harvest each def's atoms once; the direct-call edges double as the call
     // graph the SCC batching needs.
     let atoms: BTreeMap<DefinitionId, EffectAtoms> = defs
@@ -1406,7 +1495,15 @@ pub fn effects_project(
         .map(|d| {
             (
                 d.id,
-                def_effect_atoms(d.id, files, index, resolutions, &inferable, manifest),
+                def_effect_atoms(
+                    d.id,
+                    files,
+                    index,
+                    resolutions,
+                    &inferable,
+                    &names,
+                    manifest,
+                ),
             )
         })
         .collect();
@@ -1527,6 +1624,7 @@ pub fn solve_scc(
     globals: &BTreeMap<DefinitionId, Ty>,
     inferable: &BTreeSet<DefinitionId>,
     mut known_sigs: BTreeMap<DefinitionId, InferredSig>,
+    names: &IndexNames,
     manifest: Option<&HostManifest>,
     inline_docs: &BTreeMap<(SymbolKind, String), DocBlock>,
 ) -> (
@@ -1536,7 +1634,7 @@ pub fn solve_scc(
     known_sigs.extend(collect_external_sigs(index, manifest, inline_docs));
     let by_file = index_resolutions_by_file(resolutions);
     let by_id: BTreeMap<DefinitionId, &Def<'_>> = defs.iter().map(|d| (d.id, d)).collect();
-    let ctx = ProjectCtx::new(index, globals, &by_file, inferable, manifest);
+    let ctx = ProjectCtx::new(index, globals, &by_file, inferable, names, manifest);
 
     let bodies = solve_one_batch(batch, &by_id, &ctx, &mut known_sigs);
     let signatures: BTreeMap<DefinitionId, InferredSig> = batch
@@ -1550,6 +1648,43 @@ pub fn solve_scc(
 mod tests {
     use super::*;
     use brink_ir::lower;
+
+    /// [`find_def`] is a shortcut for one entry of [`collect_defs`], so it has
+    /// to agree with it on every shape of def, and on an id that is no def.
+    #[test]
+    fn find_def_agrees_with_collect_defs() {
+        let key = |d: &Def<'_>| {
+            (
+                d.id,
+                d.file,
+                d.params.to_vec(),
+                d.body.clone(),
+                d.return_annotation.cloned(),
+                d.native,
+            )
+        };
+        let (hir, index, _) = build(
+            "Root text.\n= floating\nFloating.\n-> DONE\n\
+             == a ==\nA.\n= one\nOne.\n-> DONE\n= two(x)\nTwo {x}.\n-> DONE\n\
+             == a_b(y) ==\nAB {y}.\n= one\nOther one.\n-> DONE\n\
+             == function f(z) ==\n~ return z\n\
+             VAR v = 1\n",
+        );
+        let files = [(FileId(0), &hir)];
+        let defs = collect_defs(&files, &index);
+        assert_eq!(defs.len(), 8, "root, floating stitch, 3 knots, 3 stitches");
+        for d in &defs {
+            let found = find_def(d.id, &files, &index).expect("a collected def is found");
+            assert_eq!(key(&found), key(d));
+        }
+        for id in index.symbols.keys() {
+            assert_eq!(
+                find_def(*id, &files, &index).is_some(),
+                defs.iter().any(|d| d.id == *id)
+            );
+        }
+        assert!(find_def(root_content_def_id(FileId(9)), &files, &index).is_none());
+    }
 
     fn build(src: &str) -> (HirFile, SymbolIndex, ResolutionMap) {
         let parsed = brink_syntax::parse(src);
@@ -1704,7 +1839,8 @@ mod tests {
         let empty_globals: BTreeMap<DefinitionId, Ty> = BTreeMap::new();
         let by_file: BTreeMap<FileId, BTreeMap<(u32, u32), DefinitionId>> = BTreeMap::new();
         let inferable: BTreeSet<DefinitionId> = [id].into_iter().collect();
-        let ctx = ProjectCtx::new(&index, &empty_globals, &by_file, &inferable, None);
+        let names = IndexNames::from_index(&index);
+        let ctx = ProjectCtx::new(&index, &empty_globals, &by_file, &inferable, &names, None);
         let defs = collect_defs(&[(FileId(0), &hir)], &index);
         let def = defs.iter().find(|d| d.id == id).expect("def found");
         let no_sigs: BTreeMap<DefinitionId, InferredSig> = BTreeMap::new();
@@ -1722,12 +1858,12 @@ mod tests {
     /// `body_ctx`'s `index.symbols.get(&def.id)` lookup always missed for
     /// it, silently leaving `referrer_module: None` even for a file declared
     /// inside `std…` — exactly the #2233 disagreement this PR closes.
-    /// `ProjectCtx::file_modules` keys by `def.file` instead, which this def
+    /// `IndexNames::file_modules` keys by `def.file` instead, which this def
     /// carries just like a real one, so it must resolve too.
     #[test]
     fn body_ctx_threads_referrer_module_for_the_synthetic_root_content_def() {
         // The file also needs at least one *named* declaration (`knot_a`
-        // here) — `ProjectCtx::file_modules` derives a file's module from
+        // here) — `IndexNames::file_modules` derives a file's module from
         // any symbol the index already has for it, so a file with zero
         // indexed symbols at all has no entry to derive from at all (the
         // same "absent data reads as empty" default every other
@@ -1746,7 +1882,8 @@ mod tests {
         let empty_globals: BTreeMap<DefinitionId, Ty> = BTreeMap::new();
         let by_file: BTreeMap<FileId, BTreeMap<(u32, u32), DefinitionId>> = BTreeMap::new();
         let inferable: BTreeSet<DefinitionId> = BTreeSet::new();
-        let ctx = ProjectCtx::new(&index, &empty_globals, &by_file, &inferable, None);
+        let names = IndexNames::from_index(&index);
+        let ctx = ProjectCtx::new(&index, &empty_globals, &by_file, &inferable, &names, None);
         let defs = collect_defs(&[(FileId(0), &hir)], &index);
         let synthetic = defs
             .iter()
@@ -2902,13 +3039,29 @@ mod tests {
             .expect("use_it");
 
         let inferable = inferable_defs_from_index(&index);
-        let edges = call_edges(main_id, &files, &index, &res, &inferable, None);
+        let edges = call_edges(
+            main_id,
+            &files,
+            &index,
+            &res,
+            &inferable,
+            &IndexNames::from_index(&index),
+            None,
+        );
         assert_eq!(
             edges,
             BTreeSet::from([use_it_id]),
             "main's only call edge is to use_it"
         );
-        let leaf_edges = call_edges(use_it_id, &files, &index, &res, &inferable, None);
+        let leaf_edges = call_edges(
+            use_it_id,
+            &files,
+            &index,
+            &res,
+            &inferable,
+            &IndexNames::from_index(&index),
+            None,
+        );
         assert!(leaf_edges.is_empty(), "use_it calls nothing");
     }
 
@@ -2918,7 +3071,18 @@ mod tests {
         let files = [(FileId(0), &hir)];
         let bogus = DefinitionId::new(brink_format::DefinitionTag::Address, 0xDEAD_BEEF);
         let inferable = inferable_defs_from_index(&index);
-        assert!(call_edges(bogus, &files, &index, &res, &inferable, None).is_empty());
+        assert!(
+            call_edges(
+                bogus,
+                &files,
+                &index,
+                &res,
+                &inferable,
+                &IndexNames::from_index(&index),
+                None
+            )
+            .is_empty()
+        );
     }
 
     // ─── Lazy per-reference globals (FG-2.1, issue #638) ───────────────
@@ -2973,7 +3137,14 @@ mod tests {
             .copied()
             .expect("max_gold");
 
-        let global_refs = referenced_globals(spend_id, &files, &index, &res, None);
+        let global_refs = referenced_globals(
+            spend_id,
+            &files,
+            &index,
+            &res,
+            &IndexNames::from_index(&index),
+            None,
+        );
         assert_eq!(
             global_refs,
             BTreeSet::from([gold_id, max_gold_id]),
@@ -2991,7 +3162,17 @@ mod tests {
             .and_then(|ids| ids.first())
             .copied()
             .expect("main");
-        assert!(referenced_globals(main_id, &files, &index, &res, None).is_empty());
+        assert!(
+            referenced_globals(
+                main_id,
+                &files,
+                &index,
+                &res,
+                &IndexNames::from_index(&index),
+                None
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -3044,7 +3225,15 @@ mod tests {
         let mut graph = CallGraph::new();
         for &def in &defs {
             graph.add_node(def);
-            for callee in call_edges(def, &files, &index, &res, &defs, None) {
+            for callee in call_edges(
+                def,
+                &files,
+                &index,
+                &res,
+                &defs,
+                &IndexNames::from_index(&index),
+                None,
+            ) {
                 graph.add_edge(def, callee);
             }
         }
@@ -3077,7 +3266,14 @@ mod tests {
             // collect_globals's whole-project scan.
             let mut global_ids: BTreeSet<DefinitionId> = BTreeSet::new();
             for &id in batch {
-                global_ids.extend(referenced_globals(id, &files, &index, &res, None));
+                global_ids.extend(referenced_globals(
+                    id,
+                    &files,
+                    &index,
+                    &res,
+                    &IndexNames::from_index(&index),
+                    None,
+                ));
             }
             let mut globals: BTreeMap<DefinitionId, Ty> = BTreeMap::new();
             for gid in global_ids {
@@ -3096,6 +3292,7 @@ mod tests {
                 &globals,
                 &defs,
                 known_sigs.clone(),
+                &IndexNames::from_index(&index),
                 None,
                 &BTreeMap::new(),
             );
@@ -3148,7 +3345,15 @@ mod tests {
 
         for &def in &inferable {
             let row = rows.get(&def).cloned().unwrap_or_default();
-            let atoms = def_effect_atoms(def, &files, &index, &res, &inferable, None);
+            let atoms = def_effect_atoms(
+                def,
+                &files,
+                &index,
+                &res,
+                &inferable,
+                &IndexNames::from_index(&index),
+                None,
+            );
 
             // (1) covers its own body atoms.
             assert!(
@@ -4002,7 +4207,15 @@ mod tests {
         let baz = id_of(&index, "baz");
 
         let atoms = |name: &str| {
-            def_effect_atoms(id_of(&index, name), &files, &index, &res, &inferable, None)
+            def_effect_atoms(
+                id_of(&index, name),
+                &files,
+                &index,
+                &res,
+                &inferable,
+                &IndexNames::from_index(&index),
+                None,
+            )
         };
 
         assert!(
@@ -4044,6 +4257,7 @@ mod tests {
             &index,
             &res,
             &inferable,
+            &IndexNames::from_index(&index),
             None,
         );
         assert!(
@@ -4071,6 +4285,7 @@ mod tests {
             &index,
             &res,
             &inferable,
+            &IndexNames::from_index(&index),
             None,
         );
         assert!(

@@ -16,6 +16,11 @@
 // bevy-brink cost a full release rebuild of an identical wasm, while an edit
 // to an embedded std/*.brink file did not trigger one at all.
 //
+// `--no-opt` skips wasm-pack's `wasm-opt` pass: it is most of the wait on a
+// rebuild, and this pkg is only for the dev server. The Rust is still a
+// release build. Anything that ships builds its own optimised pkg; run
+// `just wasm` for one locally, and this script keeps it while it is fresh.
+//
 // CARGO_TARGET_DIR is passed through from the environment untouched — the
 // repo's shared-target conventions are a session concern, not this
 // script's.
@@ -54,7 +59,7 @@ const defaultRepoRoot = resolve(here, "../../..");
  * this, `wasm-pack build` ran on no clock at all on the `pnpm --filter
  * @brink/desktop dev` preflight path — the same wedged-proxy hang class
  * scripts/check-scripts.mjs bounds for shell scripts via `run_with_timeout`,
- * one language over: `wasm-pack build` fetches binaryen/wasm-opt from GitHub
+ * one language over: `wasm-pack build` fetches wasm-bindgen from GitHub
  * releases on a cache miss, and a stalled fetch there hung the whole preflight
  * forever with no diagnostic. Baked into `defaultRunCommand`'s own `execSync`
  * call (before `...options`) rather than into each call site, so it is the
@@ -78,7 +83,7 @@ const defaultRepoRoot = resolve(here, "../../..");
  * Sized against the COLD case, not the warm one it used to be defended
  * against alone: `ensureWasm`'s `built === 0` branch ("no wasm pkg found —
  * building") is exactly the fresh-clone path, where a release-mode
- * `wasm-pack build` of the whole compiler graph plus `wasm-opt` is the slow
+ * `wasm-pack build` of the whole compiler graph is the slow
  * case, not an incremental rebuild on a warm toolchain cache. 20 minutes is
  * an estimate — no measured cold-build number was available at review time
  * (#2702) — sized to at least match a real `cargo build --release` of a
@@ -115,7 +120,7 @@ export function defaultRunCommand(command, options = {}) {
       const effectiveTimeout = options.timeout ?? DEFAULT_EXEC_TIMEOUT_MS;
       throw new Error(
         `[ensure-wasm] ✗ \`${command}\` TIMED OUT after ${effectiveTimeout}ms — likely a stalled ` +
-          `proxy, or a slow cold build (a release-mode wasm build of the whole compiler graph plus wasm-opt, ` +
+          `proxy, or a slow cold build (a release-mode wasm build of the whole compiler graph, ` +
           `on the "no wasm pkg found" fresh-clone path, is the case this bound has to cover). Retry when ` +
           `network is stable, or raise BRINK_ENSURE_WASM_TIMEOUT_MS.`,
         { cause: error },
@@ -152,7 +157,7 @@ export function ensureWasm({
       ? "[ensure-wasm] no wasm pkg found — building"
       : "[ensure-wasm] brink-web sources are newer than the built pkg — rebuilding",
   );
-  runCommand("wasm-pack build crates/brink-web --target web --out-dir www/pkg", {
+  runCommand("wasm-pack build crates/brink-web --target web --out-dir www/pkg --no-opt", {
     cwd: repoRoot,
     stdio: "inherit",
   });
