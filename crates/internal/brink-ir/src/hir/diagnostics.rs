@@ -250,14 +250,15 @@ pub enum DiagnosticCode {
     /// that position structurally cannot hold.
     E059,
 
-    // ── Codegen defense-in-depth backstop (#586) ──────────────────────
-    /// `brink-codegen-inkb` refused to emit bytecode for a `Program` that
-    /// violates an invariant an earlier, non-suppressible compiler stage is
-    /// supposed to guarantee (currently: an out-of-loop `LogicBreak`/
-    /// `LogicContinue`, normally rejected at `E057`). Reaching this from a
-    /// normal compile is a compiler bug, not an authoring mistake — this
-    /// code exists so that bug fails loudly instead of silently corrupting
-    /// bytecode.
+    // ── Internal compiler error backstop (#586, #3744) ────────────────
+    /// A late compiler stage met something an earlier one is supposed to
+    /// rule out: LIR lowering found a local with no slot in its frame and no
+    /// author mistake to explain it, or `brink-codegen-inkb` was handed a
+    /// `Program` that breaks one of its invariants (an out-of-loop
+    /// `LogicBreak`/`LogicContinue`, a duplicate `DefinitionId`). Reaching
+    /// this from a normal compile is a compiler bug, not an authoring
+    /// mistake. The code exists so that bug fails loudly instead of
+    /// producing a broken story.
     E060,
 
     // ── TM-2 inline type annotations (docs/typed-mode-spec.md §3) ────
@@ -454,15 +455,13 @@ pub enum DiagnosticCode {
     E081,
 
     // ── T1b block-temp scoping (docs/t1b-surface-spec.md §2, issue #680) ──
-    /// A T1b block-scoped `temp` (`~ { … }`) — or a `for`-loop variable,
-    /// which desugars the same way — was referenced (by value or by `ref`
-    /// argument) after its own `~ { … }`/`while`/`for`/`if` block already
-    /// closed. Root-caused for #680: LIR lowering's fallback for "temp not
-    /// currently visible" (used for inklecate-compat forward-reference
-    /// emulation of *classic* temps) previously also caught this case,
-    /// silently emitting a phantom hashed `GetGlobal`/`RefGlobal` id that
-    /// was never registered as a real global — a runtime-only
-    /// `UnresolvedGlobal` fault with no compile diagnostic.
+    /// A T1b block-scoped `temp` (`~ { … }`, or a native `let`) — or a
+    /// `for`-loop variable, which desugars the same way — was used outside
+    /// its scope: after its own `~ { … }`/`while`/`for`/`if` block closed
+    /// (#680), before its declaration, or, for a lambda's own local, outside
+    /// that lambda (#3744). LIR lowering used to emit an id that was never
+    /// registered as a global for these, so the program compiled clean and
+    /// failed at runtime with `UnresolvedGlobal`.
     E082,
 
     // ── Declaration-default constness, top level (issue #692, sibling to
@@ -2629,7 +2628,7 @@ impl DiagnosticCode {
             Self::E057 => "break/continue outside a loop",
             Self::E058 => "collection mutator argument count mismatch",
             Self::E059 => "choice/gather construct nested inside inline content",
-            Self::E060 => "internal codegen error",
+            Self::E060 => "internal compiler error",
             Self::E061 => "unknown type name in annotation",
             Self::E062 => "retired (T1c-1) — fn(T…): R annotations now resolve for real",
             Self::E063 => "type annotation disagrees with inferred type",
@@ -2661,7 +2660,7 @@ impl DiagnosticCode {
                 "ref-argument (#fn, call, or bind) does not bind a durable cell at creation"
             }
             Self::E081 => "#fn binds more arguments than the target declares",
-            Self::E082 => "block-scoped temp referenced after its block has closed",
+            Self::E082 => "block-scoped temp used outside its scope",
             Self::E083 => "VAR/CONST declaration default is not a compile-time-constant expression",
             Self::E084 => "struct construction literal supplies a duplicate field",
             Self::E085 => {

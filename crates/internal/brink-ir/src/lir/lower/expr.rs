@@ -687,7 +687,7 @@ fn lower_ambiguous_dotted_path(
             ctx.global_shape(head_info.id),
         ),
         SymbolKind::Param | SymbolKind::Temp => {
-            let Some(slot) = ctx.temp_slot(&head_name) else {
+            let Some(slot) = ctx.local_slot_or_refuse(&head_name, path.range) else {
                 return lir::ExprKind::Null.at(ctx.current_stmt_provenance);
             };
             let name_id = ctx.names.intern(&head_name);
@@ -815,75 +815,33 @@ fn lower_path(path: &hir::Path, ctx: &mut LowerCtx<'_>) -> lir::Expr {
             SymbolKind::Knot | SymbolKind::Stitch | SymbolKind::Label => {
                 lir::ExprKind::VisitCount(info.id).at(ctx.current_stmt_provenance)
             }
-            // Temps not caught by temp_slot above are either (a) a classic
-            // (non-block) temp used before its declaring statement, or from
-            // a stitch whose knot root declares it — a forward reference on
-            // the flow graph, which since #3362 resolves to the frame's own
-            // slot (see the `SymbolKind::Temp` arm below) — or (b) a
-            // T1b block-scoped temp (`~ { … }`) referenced after its
-            // `push_block_scope`/`pop_block_scope` bracket has already
-            // closed (#680 RCA: this is the actual defect — see E082).
-            // `block_scoped_temp_names` (populated by `declare_block_local`,
-            // never cleared) distinguishes the two: a name that was ever a
-            // block-scoped local can never legitimately reach this fallback
-            // any other way, since `temp_slot` already checks every open
-            // block scope first.
-            SymbolKind::Temp if ctx.block_scoped_temp_names.contains(&name) => {
-                ctx.diagnostics.push(crate::Diagnostic {
-                    file: ctx.file,
-                    range: path.range,
-                    message: format!(
-                        "{}: `{name}` was declared in a `~ {{ … }}` block that has already \
-                         closed — block-scoped temps (docs/t1b-surface-spec.md §2) are only \
-                         visible for the rest of their own block",
-                        crate::DiagnosticCode::E082.title(),
-                    ),
-                    code: crate::DiagnosticCode::E082,
-                });
-                lir::ExprKind::Null.at(ctx.current_stmt_provenance)
-            }
-            // Issue #3362: a classic temp read from a position its
-            // declaration has not run at — written textually ahead of the
-            // `~ temp`, or from a stitch whose knot root declares it —
-            // still names this call frame's own slot. `alloc_temps` walks
-            // the whole frame (knot body plus every stitch body) before
-            // lowering starts, so the slot exists whether or not
-            // `visible_temps` has caught up with source order yet, and
-            // `temp_slot_raw` is exactly that visibility-free lookup.
+            // A local `temp_slot` above could not see. Two cases still have a
+            // meaning, and everything else is refused (#3744):
             //
-            // Until #3362 this arm hashed the *name* into a `GlobalVar` id
-            // that no global table ever registered, reproducing what the
-            // converter's hashing does — a program that compiled clean and
-            // then died at its first step with `unresolved global:
-            // $02_…`, with no diagnostic anywhere. The read is now a real
-            // slot read (uninitialized until the declaration runs, which
-            // `Opcode::GetTemp` answers with ink's missing-variable
-            // default), and `E193` reports it at compile time.
-            //
-            // The `temp_slot_raw` miss is not dead: a lambda body
-            // (`lower::lambda`) builds a `TempMap` from the lambda's own
-            // params alone, so a name borrowed from the enclosing frame
-            // resolves to `Temp` here with no slot of its own. That case
-            // keeps the pre-#3362 emission rather than silently acquiring a
-            // new meaning from this fix.
-            SymbolKind::Temp => {
-                if let Some(slot) = ctx.temp_slot_raw(&name) {
+            // - A classic temp read from a position its declaration has not
+            //   run at (written ahead of the `~ temp`, or from a stitch whose
+            //   knot root declares it) still names this call frame's own
+            //   slot. `alloc_temps` walks the whole frame before lowering
+            //   starts, so the slot exists. The read is uninitialized until
+            //   the declaration runs, which `Opcode::GetTemp` answers with
+            //   ink's missing-variable default, and `E193` reports it
+            //   (#3362).
+            // - A block-scoped temp used outside its scope is `E082` (#680).
+            SymbolKind::Temp | SymbolKind::Param => {
+                if let Some(slot) = ctx.local_slot_or_refuse(&name, path.range) {
                     let name_id = ctx.names.intern(&name);
                     lir::ExprKind::GetTemp(slot, name_id).at(ctx.current_stmt_provenance)
                 } else {
-                    let global_id =
-                        DefinitionId::from_path(brink_format::DefinitionTag::GlobalVar, &name);
-                    lir::ExprKind::GetGlobal(global_id).at(ctx.current_stmt_provenance)
+                    lir::ExprKind::Null.at(ctx.current_stmt_provenance)
                 }
             }
-            // Params should already be caught by temp_slot above; externals
-            // used as values are meaningless; a bare `Expr::Path` never
+            // Externals used as values are meaningless; a bare `Expr::Path` never
             // resolves to a struct shape name either — a struct construction
             // literal's shape name is registered as `RefKind::Struct`
             // (TM-4b), a disjoint resolution pass from the
             // `RefKind::Variable` one that reaches `lower_path` here (kept
-            // only for match exhaustiveness). All three fall back to null.
-            SymbolKind::External | SymbolKind::Param | SymbolKind::Struct => {
+            // only for match exhaustiveness). Both fall back to null.
+            SymbolKind::External | SymbolKind::Struct => {
                 lir::ExprKind::Null.at(ctx.current_stmt_provenance)
             }
         }
@@ -1020,8 +978,12 @@ fn lower_call(path: &hir::Path, args: &[hir::Expr], ctx: &mut LowerCtx<'_>) -> l
             // value or by `ref` argument, and must answer with the same
             // E082 — not fall through to the generic E183 refusal below,
             // which would give the same mistake a different, worse code.
-            SymbolKind::Temp if ctx.block_scoped_temp_names.contains(&name) => {
-                push_block_scoped_temp_call_refusal(&name, path.range, ctx)
+            //
+            // The same goes for a lambda's own local called outside the
+            // lambda, and for one `E158` has already refused to capture.
+            SymbolKind::Param | SymbolKind::Temp if ctx.missing_local_is_explained(&name) => {
+                ctx.refuse_missing_local(&name, path.range);
+                lir::ExprKind::Null.at(ctx.current_stmt_provenance)
             }
             // Every other resolved kind is not callable (issue #2837 — see
             // `DiagnosticCode::E183`'s own doc for the full reachability
@@ -1080,31 +1042,6 @@ fn lower_call(path: &hir::Path, args: &[hir::Expr], ctx: &mut LowerCtx<'_>) -> l
         );
         lir::ExprKind::Null.at(ctx.current_stmt_provenance)
     }
-}
-
-/// Mirrors `lower_path`'s own `SymbolKind::Temp if
-/// block_scoped_temp_names.contains(&name)` arm (#680/E082): a T1b
-/// block-scoped temp (`~ { … }`) called after its own block has closed is
-/// the identical author mistake as reading it by value or by `ref`
-/// argument, so it gets the same `E082` here too, rather than falling
-/// through to `lower_call`'s generic `E183` non-callable refusal.
-fn push_block_scoped_temp_call_refusal(
-    name: &str,
-    range: rowan::TextRange,
-    ctx: &mut LowerCtx<'_>,
-) -> lir::Expr {
-    ctx.diagnostics.push(crate::Diagnostic {
-        file: ctx.file,
-        range,
-        message: format!(
-            "{}: `{name}` was declared in a `~ {{ … }}` block that has already \
-             closed — block-scoped temps (docs/t1b-surface-spec.md §2) are only \
-             visible for the rest of their own block",
-            crate::DiagnosticCode::E082.title(),
-        ),
-        code: crate::DiagnosticCode::E082,
-    });
-    lir::ExprKind::Null.at(ctx.current_stmt_provenance)
 }
 
 /// Issue #2837: `lower_call`'s resolved-target match found a symbol kind
@@ -1733,8 +1670,14 @@ fn lower_t1b_stdlib_call(
             }
             // `lower_assign_target` accepts exactly the bare-`Path` shape
             // (temp slot or resolvable global) — `None` for everything else.
+            let reported = ctx.diagnostics.len();
             if let Some(root) = super::stmts::lower_assign_target(&args[0], ctx) {
                 return Some(lir::ExprKind::SeqPop { root }.at(ctx.current_stmt_provenance));
+            }
+            // Only when the target was not already refused for its own reason,
+            // which "bind it to a variable first" would contradict (#3744).
+            if ctx.diagnostics.len() > reported {
+                return Some(lir::ExprKind::Null.at(ctx.current_stmt_provenance));
             }
             ctx.diagnostics.push(crate::Diagnostic {
                 file: ctx.file,
@@ -1876,8 +1819,12 @@ fn lower_t1b_stdlib_call(
             {
                 return Some(lir::ExprKind::Null.at(ctx.current_stmt_provenance));
             }
+            let reported = ctx.diagnostics.len();
             if let Some(root) = super::stmts::lower_assign_target(&args[0], ctx) {
                 return Some(lir::ExprKind::HeapPop { root }.at(ctx.current_stmt_provenance));
+            }
+            if ctx.diagnostics.len() > reported {
+                return Some(lir::ExprKind::Null.at(ctx.current_stmt_provenance));
             }
             ctx.diagnostics.push(crate::Diagnostic {
                 file: ctx.file,
@@ -2506,26 +2453,6 @@ fn lower_ref_path_call_arg(
         return lir::CallArg::RefTemp(slot, name_id);
     }
     if let Some(info) = ctx.resolve_path(path.range) {
-        // A T1b block-scoped temp (`~ { … }`) passed by `ref` after its own
-        // block has closed — same #680 RCA as `lower_path`'s
-        // `SymbolKind::Temp` arm. Without this check `info.id` (the temp's
-        // `LocalVar`-tagged id, never registered as a real global) would be
-        // emitted as a `RefGlobal`, faulting at runtime as
-        // `UnresolvedGlobal` with no compile diagnostic.
-        if info.kind == SymbolKind::Temp && ctx.block_scoped_temp_names.contains(&name) {
-            ctx.diagnostics.push(crate::Diagnostic {
-                file: ctx.file,
-                range: path.range,
-                message: format!(
-                    "{}: `{name}` was declared in a `~ {{ … }}` block that has already \
-                     closed — block-scoped temps (docs/t1b-surface-spec.md §2) are only \
-                     visible for the rest of their own block",
-                    crate::DiagnosticCode::E082.title(),
-                ),
-                code: crate::DiagnosticCode::E082,
-            });
-            return lir::CallArg::Value(lir::ExprKind::Null.at(ctx.current_stmt_provenance));
-        }
         // Issue #2201: `ref`-argument passing hands the callee a raw
         // pointer to the storage cell, bypassing `lower_assign_target`
         // entirely — `CONST c; ~ bump(c)` (`bump(ref x)`) must be refused
@@ -2541,9 +2468,13 @@ fn lower_ref_path_call_arg(
         // at resolved to a `LocalVar`-tagged id, which `RefGlobal` then
         // failed to link. The frame's slot exists — hand the callee a
         // pointer to it, exactly as the visible case above does.
-        if info.kind == SymbolKind::Temp
-            && let Some(slot) = ctx.temp_slot_raw(&name)
-        {
+        //
+        // Any other local with no slot is refused (#680, #3744): its
+        // `LocalVar`-tagged id is never registered as a global either.
+        if matches!(info.kind, SymbolKind::Param | SymbolKind::Temp) {
+            let Some(slot) = ctx.local_slot_or_refuse(&name, path.range) else {
+                return lir::CallArg::Value(lir::ExprKind::Null.at(ctx.current_stmt_provenance));
+            };
             let name_id = ctx.names.intern(&name);
             return lir::CallArg::RefTemp(slot, name_id);
         }
@@ -2693,6 +2624,12 @@ fn lower_ref_projection_arg(ra: &hir::RefArgExpr, ctx: &mut LowerCtx<'_>) -> lir
     // `E080` durable-root check refuses it before lowering ever sees it;
     // this is purely the UFCS auto-ref desugar's own synthetic `RefArg`.
     if matches!(info.kind, SymbolKind::Param | SymbolKind::Temp) {
+        // A root with no slot is that mistake first: moving the call to its
+        // own statement would not fix it.
+        let head = root.segments.first().map(|n| n.text.clone());
+        if head.is_some_and(|h| ctx.local_slot_or_refuse(&h, root.range).is_none()) {
+            return lir::CallArg::Value(lir::ExprKind::Null.at(ctx.current_stmt_provenance));
+        }
         ctx.diagnostics.push(crate::Diagnostic {
             file: ctx.file,
             range: root.range,

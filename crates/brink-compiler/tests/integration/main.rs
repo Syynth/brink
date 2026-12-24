@@ -45,6 +45,7 @@ mod issue_3538_shuffle_unpicked_order;
 mod issue_3556_function_end_trim_cursor;
 mod issue_3695_glue_mid_line_after_interpolation;
 mod issue_3698_choice_line_diverts;
+mod issue_3744_missing_local;
 mod ns_a4_ordering;
 mod seq_verbs;
 mod t1b_dialect_gate;
