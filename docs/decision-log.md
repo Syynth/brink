@@ -6402,3 +6402,11 @@
 - **WHAT:** Using a block-scoped `temp` or native `let` before its declaration (`let a = w; let w = 9;`) is `E082`, the code that already covers using one after its block has closed. One code covers both ends of a block variable's life, and the message says which it is. It applies to `~ { … }` blocks in brink-dialect ink as well as to `.brink`. Classic `~ temp` is unchanged: that read still plays, with the `E193` warning.
 - **WHY:** Found planning #3744. It compiled with no diagnostic and failed at runtime with `unresolved global`, or silently dropped the statement when it wrote a field. Calling the same name that early was already an error (`E183`). Declined: a separate code, and matching `E193` (warn, and read 0), which would need slots allocated for block variables up front.
 - **ALSO (implementation, not separately ruled):** a lambda's own parameter or `let` used outside the lambda had the same silent failure and gets the same code. A local with no slot and no such explanation is `E060`, an internal compiler error naming the variable, which is what #3744 asked for.
+
+## Remove the compound demo
+- **WHEN:** 2026-12-14
+- **PROJECT:** brink
+- **SYSTEM:** demos/compound (drive-app rig)
+- **SCOPE:** moderate
+- **WHAT:** Delete `demos/compound` and `docs/drive-app-plan.md`, with everything that existed only for them: the `demo.yml` workflow (DEMO_GATE), the demo's leg of `satellites.yml`, its path filter in `release-plz.yml`, the pump's demo lane, and code comments that pointed into the demo. This reverses the 2026-07-18 ratification of the drive-app plan. The dated decision-log entries about the demo stay as history; the ruling-ledger row for compound gameplay v2 is marked RETIRED.
+- **WHY:** Upkeep outweighs value. The demo is its own cargo workspace with its own lockfile and a direct Bevy dependency, so every Bevy upgrade, root dependency bump and security advisory has to be carried into it by hand, with its own CI lanes to keep green. The 2026-12-14 owned_ttf_parser/ab_glyph break was the latest instance. The evidence it was built to produce no longer justifies that cost.

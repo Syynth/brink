@@ -13,7 +13,6 @@ on:
   # a plain PR.
   pull_request:
     paths:
-      - 'demos/compound/**'
       - 'benchmarks/tools/gen-input/**'
       - 'benchmarks/drivers/brink-loop/**'
       - 'crates/brink-runtime/**'
@@ -119,9 +118,9 @@ jobs:
       # stales the Cargo.lock of any workspace-excluded crate that takes a
       # `path` dependency on a bumped crate (Cargo.lock still lists the old
       # version even though it's a path dep, and `--locked` in
-      # demo.yml/benchmarks.yml fails on the mismatch). Without this step the
-      # NEXT release would leave demos/compound and benchmarks/{gen-input,
-      # brink-loop} lockfiles stale, re-reddening those gates the moment
+      # benchmarks.yml fails on the mismatch). Without this step the
+      # NEXT release would leave the benchmarks/{gen-input, brink-loop}
+      # lockfiles stale, re-reddening those gates the moment
       # #1418's path-filter fix lets them see the release PR (#1418, priority
       # item 3 — release.yml is cargo-dist-generated, house rule 5, so this
       # lives here instead).
@@ -175,7 +174,7 @@ jobs:
           git commit -m "chore: refresh workspace-excluded lockfiles for this release"
           # RELEASE_PLZ_TOKEN (a PAT), not the default GITHUB_TOKEN: pushes made
           # with GITHUB_TOKEN don't trigger other workflow runs, so
-          # demo.yml/benchmarks.yml would never re-check this branch (same
+          # benchmarks.yml would never re-check this branch (same
           # reasoning as the release job's GITHUB_TOKEN override, see
           # docs/releasing.md).
           git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"

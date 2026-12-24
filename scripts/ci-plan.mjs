@@ -171,7 +171,6 @@ export const INERT = [
   "design/",
   // Other workflows: release.yml, satellites.yml, benchmarks.yml, …
   ".github/",
-  "demos/",
   "benchmarks/",
   "tools/",
   "release-plz.toml",

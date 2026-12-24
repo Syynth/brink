@@ -229,9 +229,8 @@ jobs:
         with:
           persist-credentials: false
       # No "Install Linux dependencies (bevy)" step here: this job excludes
-      # bevy-brink (below), and no other workspace member (the workspace's
-      # `members` glob excludes `demos/*`, the only other crate that depends
-      # on `bevy`) links the bevy umbrella, so `cargo test --workspace`
+      # bevy-brink (below), and no other workspace member links the bevy
+      # umbrella, so `cargo test --workspace`
       # never touches wayland-sys/winit/alsa's build scripts. The jobs that
       # genuinely need these system libs — because they build or test
       # bevy-brink directly — are `test-bench-counters`, `determinism-law`,
@@ -605,7 +604,7 @@ jobs:
       # fuzz run` below has no `--locked` of its own — cargo-fuzz doesn't
       # expose one — so a stale fuzz-crate Cargo.lock (e.g. after a parent
       # crate's deps change) would otherwise be silently refreshed and the
-      # job would exit 0, same drift shape #1386 fixed for demos/compound.
+      # job would exit 0.
       # `cargo metadata --locked` fails loudly instead of refreshing when a
       # committed lockfile no longer matches its manifest. All four
       # workspace-excluded fuzz crates now carry a committed Cargo.lock.

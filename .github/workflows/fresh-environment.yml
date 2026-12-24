@@ -45,8 +45,8 @@ name: Fresh Environment (setup-dev.sh, real network)
 on:
   schedule:
     # 03:11 UTC daily — off the hour and offset from the other scheduled
-    # lanes (benchmarks.yml 12:00 Mon, benchmarks-inkjs.yml 18:00 Mon,
-    # demo.yml 00:00 Mon) so this doesn't contend with them for a runner
+    # lanes (benchmarks.yml 12:00 Mon, benchmarks-inkjs.yml 18:00 Mon)
+    # so this doesn't contend with them for a runner
     # window; deliberately not a round number so it doesn't land in
     # whatever pile-up GitHub's own cron minute-zero traffic creates.
     - cron: '11 3 * * *'

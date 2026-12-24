@@ -20,8 +20,8 @@ name: inkjs differential
 on:
   schedule:
     # Nightly at 03:30 UTC — off the hour so it does not queue behind the
-    # other scheduled gates (demo.yml 00:00, benchmarks.yml 12:00,
-    # benchmarks-inkjs.yml Monday 18:00).
+    # other scheduled gates (benchmarks.yml 12:00, benchmarks-inkjs.yml
+    # Monday 18:00).
     - cron: '30 3 * * *'
   workflow_dispatch:
     inputs:

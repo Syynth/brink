@@ -66,7 +66,8 @@ conditions. This is the wake-driver before/after data point the issue asks for.
 
 The axis here is a **parked, component-backed, detect-capable** flow — the
 `is_player_nearby`-reading-`Transform` / door-`should_open`-reading-`Switch`
-shape (the first real consumer is `demos/compound`'s ink doors port, #1080).
+shape (the first real consumer was the compound demo's ink doors port, #1080;
+the demo has since been removed).
 
 - **Before (must-poll interim):** because `mark_wake_dirty` had no hook on a
   component's change ticks, any policy whose `DetectSummary::bits` named a
@@ -87,12 +88,11 @@ shape (the first real consumer is `demos/compound`'s ink doors port, #1080).
 
 ### The per-evaluation cost avoided
 
-`demos/compound`'s `ink_doors::tests::measure_ink_door_wake_cost` prints the
+The compound demo's `ink_doors::tests::measure_ink_door_wake_cost` printed the
 cost of a single `should_open` re-evaluation (the `bind_brink_query` round trip
 that was paid per parked door per frame under the must-poll interim) against a
-trivial Rust bool-scan baseline — run
-`cargo test -p compound measure_ink_door_wake_cost -- --nocapture` for the
-machine-specific figure (the absolute wall-clock number is provisional and
+trivial Rust bool-scan baseline. The demo, and that measurement with it, has
+since been removed. The absolute wall-clock number was provisional and
 deliberately not pinned here, exactly like the BH-3 driver baselines are
 regenerated at the next quiet-window canonical run).
 

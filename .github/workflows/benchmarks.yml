@@ -2,9 +2,9 @@ name: Benchmarks (gen-input, brink-loop)
 
 on:
   schedule:
-    # Weekly schedule: Monday at 12:00 UTC (offset from demo.yml's 00:00
-    # and benchmarks-inkjs.yml's 18:00 runs so the workspace-excluded
-    # gates don't contend for the same runner window). The 06:00 slot was
+    # Weekly schedule: Monday at 12:00 UTC (offset from benchmarks-inkjs.yml's
+    # 18:00 run so the workspace-excluded gates don't contend for the same
+    # runner window). The 06:00 slot was
     # zed-brink.yml's until that crate was removed (2026-08-01).
     # Every step below passes `--locked`, so the committed Cargo.lock in
     # each crate pins the resolved dependency set — a dependency release
@@ -38,8 +38,8 @@ on:
   # (brink-analyzer, brink-db, brink-driver, brink-ir, brink-syntax, ... —
   # not only brink-format), so any of those going stale is the same
   # #1402-shaped gap gen-input/brink-loop were already exposed to via
-  # brink-runtime/brink-compiler. Root `Cargo.toml` is included for the same
-  # reason as demo.yml: it holds `[workspace.package] version` and
+  # brink-runtime/brink-compiler. Root `Cargo.toml` is included because it
+  # holds `[workspace.package] version` and
   # `[workspace.dependencies]`, which every excluded lockfile resolves from.
   pull_request:
     paths:
@@ -97,8 +97,7 @@ jobs:
         working-directory: benchmarks/tools/gen-input
         run: cargo clippy --locked --all-targets -- -D warnings
       # Build inside benchmarks/tools/gen-input (no tests exist today; kept
-      # for parity with the demo.yml satellite pattern and to catch a
-      # stale lockfile the same way if tests are ever added).
+      # to catch a stale lockfile if tests are ever added).
       - name: Build (gen-input)
         working-directory: benchmarks/tools/gen-input
         run: cargo build --locked
@@ -137,8 +136,7 @@ jobs:
         working-directory: benchmarks/drivers/brink-loop
         run: cargo clippy --locked --all-targets -- -D warnings
       # Build inside benchmarks/drivers/brink-loop (no tests exist today;
-      # kept for parity with the demo.yml satellite pattern and to
-      # catch a stale lockfile the same way if tests are ever added).
+      # kept to catch a stale lockfile if tests are ever added).
       - name: Build (brink-loop)
         working-directory: benchmarks/drivers/brink-loop
         run: cargo build --locked

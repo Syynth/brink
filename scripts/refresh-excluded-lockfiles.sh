@@ -3,7 +3,7 @@
 # every workspace-excluded crate, so a workspace version bump (release-plz)
 # doesn't leave them stale. Without this, the NEXT release would leave those
 # lockfiles pointing at a version older than what root Cargo.toml now
-# specifies, and any `--locked` check over them (demo.yml, benchmarks.yml,
+# specifies, and any `--locked` check over them (benchmarks.yml,
 # desktop-smoke.yml) would go red the moment a PR touches those crates
 # (#1418, priority item 3 — release.yml is cargo-dist-generated, house
 # rule 5, so this lives here instead).
@@ -105,8 +105,8 @@ BRINK_REFRESH_UPDATE_TIMEOUT="${BRINK_REFRESH_UPDATE_TIMEOUT:-300}"
 #
 # Hand-listing could not have worked, because membership has TWO independent
 # mechanisms and neither is the whole rule: the root `exclude` array
-# (benchmarks, demos, gpui, the fuzz dirs) and a nested `[workspace]` table
-# (brink-gpui, demos/compound, src-tauri). `packages/brink-desktop/src-tauri`
+# (benchmarks, gpui, the fuzz dirs) and a nested `[workspace]` table
+# (brink-gpui, src-tauri). `packages/brink-desktop/src-tauri`
 # is in neither — root `members` only globs `crates/…`, so `packages/**` is
 # never matched at all. Discovery does not care which mechanism applies.
 #
@@ -132,7 +132,7 @@ mapfile -t excluded_dirs < <(
 )
 
 if [[ ${#excluded_dirs[@]} -eq 0 ]]; then
-  echo "==> x discovered no non-root Cargo.lock files — refresh-excluded-lockfiles.sh scans from the repo root and expects at least one (demos/compound, the benchmarks drivers, src-tauri, brink-gpui, the fuzz workspaces). Run it from the repository root." >&2
+  echo "==> x discovered no non-root Cargo.lock files — refresh-excluded-lockfiles.sh scans from the repo root and expects at least one (the benchmarks drivers, src-tauri, brink-gpui, the fuzz workspaces). Run it from the repository root." >&2
   exit 1
 fi
 
