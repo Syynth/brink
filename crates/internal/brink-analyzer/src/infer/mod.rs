@@ -3081,6 +3081,48 @@ mod tests {
         }
     }
 
+    /// Issue #3772: reading an element of a param or temp uses the element
+    /// type in its annotation.
+    #[test]
+    fn reading_an_element_uses_the_declared_element_type() {
+        let option = |t| Ty::Option(Box::new(t));
+        let array = |t| Ty::Array(Box::new(t));
+        for (expr, expected) in [
+            ("xs[0]", Ty::Int),
+            ("grid[0][0]", Ty::Int),
+            ("m[\"k\"]", Ty::Int),
+            ("get(m, \"k\")", option(Ty::Int)),
+            ("first(xs)", option(Ty::Int)),
+            ("last(xs)", option(Ty::Int)),
+            ("heap_peek(xs)", option(Ty::Int)),
+            ("min(xs)", option(Ty::Int)),
+            ("pick(xs)", option(Ty::Int)),
+            ("pop(xs)", option(Ty::Int)),
+            ("heap_pop(xs)", option(Ty::Int)),
+            ("sorted(xs)", array(Ty::Int)),
+            ("shuffled(xs)", array(Ty::Int)),
+            ("filter(xs, f)", array(Ty::Int)),
+            ("sorted_by(xs, f)", array(Ty::Int)),
+            ("map(xs, f)", array(Ty::Bool)),
+            ("keys(m)", array(Ty::String)),
+            ("values(m)", array(Ty::Int)),
+        ] {
+            for source in [
+                format!(
+                    "=== function g(ref xs: Array<int>, m: Map<string, int>, grid: Array<Array<int>>, f: fn(int): bool) ===\n~ return {expr}\n"
+                ),
+                format!(
+                    "=== function g(f: fn(int): bool) ===\n~ temp xs: Array<int> = #[]\n~ temp m: Map<string, int> = #{{}}\n~ temp grid: Array<Array<int>> = #[]\n~ return {expr}\n"
+                ),
+            ] {
+                let (hir, index, res) = build(&source);
+                let result =
+                    infer_project(&[(FileId(0), &hir)], &index, &res, None, &BTreeMap::new());
+                assert_eq!(sig_of(&result, &index, "g").return_ty, expected, "{source}");
+            }
+        }
+    }
+
     /// Issue #1912: the *param*-annotation counterpart of the test above —
     /// `~ return hp` with `hp: int` annotated and no return annotation at
     /// all now exports `int` rather than `Unknown`, because

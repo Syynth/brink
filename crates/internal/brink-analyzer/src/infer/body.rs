@@ -2194,20 +2194,16 @@ impl InferPass<'_, '_> {
                 self.effect_faults = true;
                 self.effect_faults_refined = true;
                 let base = self.infer_expr(&idx.base);
-                match base {
-                    Ty::Array(elem) => {
-                        self.infer_expr(&idx.index);
-                        *elem
-                    }
-                    Ty::Map(k, v) => {
-                        self.observe(&idx.index, &k);
-                        self.infer_expr(&idx.index);
-                        *v
-                    }
-                    _ => {
-                        self.infer_expr(&idx.index);
-                        Ty::Unknown
-                    }
+                // Like `get`: a map's annotation is never evidence for the
+                // key's type, but the element that is read may use it.
+                if let Ty::Map(k, _) = &base {
+                    self.observe(&idx.index, k);
+                }
+                self.infer_expr(&idx.index);
+                match self.or_own_annotation(&idx.base, base) {
+                    Ty::Array(elem) => *elem,
+                    Ty::Map(_, v) => *v,
+                    _ => Ty::Unknown,
                 }
             }
             // TM-4b (docs/typed-mode-spec.md §6). A construction literal's
@@ -2880,14 +2876,13 @@ impl InferPass<'_, '_> {
     }
 
     /// Apply [`Self::own_annotation`]'s fallback to an already-computed
-    /// `ty` only when it's `Unknown` — a concrete or `Conflicted` body
+    /// `ty` only where it's `Unknown` — a concrete or `Conflicted` body
     /// derivation always wins outright (same "overlay, never replace"
     /// posture as every other annotation fallback in this module).
     fn or_own_annotation(&self, expr: &Expr, ty: Ty) -> Ty {
-        if ty.is_unknown() {
-            self.own_annotation(expr).unwrap_or(ty)
-        } else {
-            ty
+        match self.own_annotation(expr) {
+            Some(annotation) => fill_unknown(ty, &annotation),
+            None => ty,
         }
     }
 
@@ -4013,11 +4008,11 @@ impl InferPass<'_, '_> {
                 }
                 Ty::Int
             }
-            "keys" => match arg_tys.first() {
+            "keys" => match read_tys.first() {
                 Some(Ty::Map(k, _)) => Ty::Array(k.clone()),
                 _ => Ty::Unknown,
             },
-            "values" => match arg_tys.first() {
+            "values" => match read_tys.first() {
                 Some(Ty::Map(_, v)) => Ty::Array(v.clone()),
                 _ => Ty::Unknown,
             },
@@ -4157,7 +4152,7 @@ impl InferPass<'_, '_> {
             // `first`/`last` → `Option[T]` over `[T]` (§4).
             // NS-A7's `heap_peek(a)` types exactly like `first`: a pure
             // `Option[T]` read (empty → `none`).
-            "first" | "last" | "heap_peek" => match arg_tys.first() {
+            "first" | "last" | "heap_peek" => match read_tys.first() {
                 Some(Ty::Array(elem)) => Ty::Option(elem.clone()),
                 _ => Ty::Option(Box::new(Ty::Unknown)),
             },
@@ -4166,12 +4161,12 @@ impl InferPass<'_, '_> {
             // componentwise form (same-kind vectors → that kind).
             "min" | "max" => {
                 if args.len() == 2 {
-                    match (arg_tys.first(), arg_tys.get(1)) {
+                    match (read_tys.first(), read_tys.get(1)) {
                         (Some(Ty::Tower(a)), Some(Ty::Tower(b))) if a == b => Ty::Tower(*a),
                         _ => Ty::Unknown,
                     }
                 } else {
-                    match arg_tys.first() {
+                    match read_tys.first() {
                         Some(Ty::Array(elem)) => Ty::Option(elem.clone()),
                         _ => Ty::Option(Box::new(Ty::Unknown)),
                     }
@@ -4184,7 +4179,7 @@ impl InferPass<'_, '_> {
             // NS-A7's `heap_pop(ref a)` shares the shape (mutator AND
             // expression, receiver write + `Option[T]` return).
             "pop" | "heap_pop" => {
-                let ret = match arg_tys.first() {
+                let ret = match read_tys.first() {
                     Some(Ty::Array(elem)) => Ty::Option(elem.clone()),
                     _ => Ty::Option(Box::new(Ty::Unknown)),
                 };
@@ -4284,7 +4279,7 @@ impl InferPass<'_, '_> {
                 Ty::Tower(TowerTy::Vec3)
             }
             // `clamp(x, lo, hi)` — three same-kind vectors, componentwise.
-            "clamp" => match (arg_tys.first(), arg_tys.get(1), arg_tys.get(2)) {
+            "clamp" => match (read_tys.first(), read_tys.get(1), read_tys.get(2)) {
                 (Some(Ty::Tower(x)), Some(Ty::Tower(lo)), Some(Ty::Tower(hi)))
                     if x == lo && x == hi =>
                 {
@@ -4297,7 +4292,7 @@ impl InferPass<'_, '_> {
                 if let Some(t) = args.get(2) {
                     self.observe(t, &Ty::Float);
                 }
-                match (arg_tys.first(), arg_tys.get(1)) {
+                match (read_tys.first(), read_tys.get(1)) {
                     (Some(Ty::Tower(a)), Some(Ty::Tower(b))) if a == b => Ty::Tower(*a),
                     _ => Ty::Unknown,
                 }
@@ -4325,7 +4320,7 @@ impl InferPass<'_, '_> {
                 Ty::Weighted(Box::new(unify_all(vals)))
             }
             // `roll(w)` → `T` — total over any existing table (§8).
-            "roll" => match arg_tys.first() {
+            "roll" => match read_tys.first() {
                 Some(Ty::Weighted(elem)) => (**elem).clone(),
                 _ => Ty::Unknown,
             },
@@ -4354,7 +4349,7 @@ impl InferPass<'_, '_> {
             "non_empty" => Ty::Option(Box::new(Ty::Range { non_empty: true })),
             // `pick(coll)` → `Option[T]`: element from a known array,
             // subset-of-the-same-list from a flags subset.
-            "pick" => match arg_tys.first() {
+            "pick" => match read_tys.first() {
                 Some(Ty::Array(elem)) => Ty::Option(elem.clone()),
                 Some(Ty::List(origin)) => Ty::Option(Box::new(Ty::List(origin.clone()))),
                 // NS-A5: `pick(range)` → `Option[int]` — empty → `none`
@@ -4369,7 +4364,7 @@ impl InferPass<'_, '_> {
             // comparator, and the mode-dependent NaN behavior is entirely
             // the runtime op's (rows stay mode-independent: the `faults`
             // bit from the intrinsic table is the conservative union).
-            "shuffled" | "sorted" => match arg_tys.first() {
+            "shuffled" | "sorted" => match read_tys.first() {
                 Some(Ty::Array(elem)) => Ty::Array(elem.clone()),
                 _ => Ty::Unknown,
             },
@@ -4394,7 +4389,7 @@ impl InferPass<'_, '_> {
                     let hint = self.value_call_origin(cmp);
                     self.pending_value_calls.push(hint);
                 }
-                match arg_tys.first() {
+                match read_tys.first() {
                     Some(Ty::Array(elem)) => Ty::Array(elem.clone()),
                     _ => Ty::Unknown,
                 }
@@ -4427,7 +4422,7 @@ impl InferPass<'_, '_> {
                     let hint = self.value_call_origin(f);
                     self.pending_value_calls.push(hint);
                 }
-                match (arg_tys.first(), arg_tys.get(1)) {
+                match (read_tys.first(), read_tys.get(1)) {
                     (Some(Ty::Array(_)), Some(Ty::Fn(_, ret, _))) => Ty::Array(ret.clone()),
                     _ => Ty::Unknown,
                 }
@@ -4453,9 +4448,9 @@ impl InferPass<'_, '_> {
                     let hint = self.value_call_origin(f);
                     self.pending_value_calls.push(hint);
                 }
-                match arg_tys.get(2) {
+                match read_tys.get(2) {
                     Some(Ty::Fn(_, ret, _)) if !ret.is_unknown() => (**ret).clone(),
-                    _ => arg_tys.get(1).cloned().unwrap_or(Ty::Unknown),
+                    _ => read_tys.get(1).cloned().unwrap_or(Ty::Unknown),
                 }
             }
             // `filter_map(a, f)` → `[U]` where `f: fn(T): Option[U]` (§4,
@@ -4472,7 +4467,7 @@ impl InferPass<'_, '_> {
                     let hint = self.value_call_origin(f);
                     self.pending_value_calls.push(hint);
                 }
-                match (arg_tys.first(), arg_tys.get(1)) {
+                match (read_tys.first(), read_tys.get(1)) {
                     (Some(Ty::Array(_)), Some(Ty::Fn(_, ret, _))) => match ret.as_ref() {
                         Ty::Option(inner) => Ty::Array(inner.clone()),
                         _ => Ty::Unknown,
