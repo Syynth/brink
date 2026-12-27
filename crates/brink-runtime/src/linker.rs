@@ -55,7 +55,10 @@ pub fn link(
     // Build containers with scope_table_idx.
     let mut containers = Vec::with_capacity(data.containers.len());
     for cdef in &data.containers {
-        let scope_table_idx = scope_table_map.get(&cdef.scope_id).copied().unwrap_or(0);
+        let scope_table_idx = scope_table_map
+            .get(&cdef.scope_id)
+            .copied()
+            .ok_or(RuntimeError::UnresolvedDefinition(cdef.scope_id))?;
         containers.push(LinkedContainer {
             id: cdef.id,
             bytecode: cdef.bytecode.clone(),
@@ -441,6 +444,23 @@ Side thread.
             out.push((site, id));
         }
         out
+    }
+
+    /// The compiler writes a line table for every scope, so a container whose
+    /// scope has none comes from a malformed file. The fuzzer found this.
+    #[test]
+    fn a_container_without_a_line_table_does_not_link() {
+        for removed in 0..compiled().line_tables.len() {
+            let mut data = compiled();
+            let scope = data.line_tables.remove(removed).scope_id;
+            assert!(
+                matches!(link(&data), Err(RuntimeError::UnresolvedDefinition(id)) if id == scope),
+                "table {removed}"
+            );
+        }
+        let mut data = compiled();
+        data.line_tables.clear();
+        assert!(link(&data).is_err());
     }
 
     /// Each resolvable static target's operand is rewritten to an ordinal
