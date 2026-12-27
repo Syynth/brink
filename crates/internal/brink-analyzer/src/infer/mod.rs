@@ -3045,6 +3045,42 @@ mod tests {
         assert_eq!(sig.return_ty, Ty::Int);
     }
 
+    /// Issue #3772: the annotation also fills in what is unknown *inside* the
+    /// type the body shows, and only that.
+    #[test]
+    fn annotations_fill_in_unknown_element_types() {
+        let array = |t| Ty::Array(Box::new(t));
+        for (source, params, returns) in [
+            (
+                "=== function f(n: int): Array<int> ===\n~ return #[n]\n",
+                vec![Ty::Int],
+                array(Ty::Int),
+            ),
+            (
+                "=== function f(xs: Array<Array<int>>): Option<int> ===\n~ xs = #[#[]]\n~ return none\n",
+                vec![array(array(Ty::Int))],
+                Ty::Option(Box::new(Ty::Int)),
+            ),
+            // What the body does show still wins.
+            (
+                "=== function f(xs: Array<int>): Array<int> ===\n~ xs = #[\"a\"]\n~ return #[\"b\"]\n",
+                vec![array(Ty::String)],
+                array(Ty::String),
+            ),
+            (
+                "=== function f(xs: Array<int>): Array<int> ===\n~ return 1\n",
+                vec![array(Ty::Int)],
+                Ty::Int,
+            ),
+        ] {
+            let (hir, index, res) = build(source);
+            let result = infer_project(&[(FileId(0), &hir)], &index, &res, None, &BTreeMap::new());
+            let sig = sig_of(&result, &index, "f");
+            assert_eq!(sig.params, params, "{source}");
+            assert_eq!(sig.return_ty, returns, "{source}");
+        }
+    }
+
     /// Issue #1912: the *param*-annotation counterpart of the test above —
     /// `~ return hp` with `hp: int` annotated and no return annotation at
     /// all now exports `int` rather than `Unknown`, because

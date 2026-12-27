@@ -427,24 +427,20 @@ pub(super) fn infer_def_body(def: &super::Def<'_>, ctx: &BodyCtx<'_>) -> BodyRes
                 .get(&p.name.text)
                 .cloned()
                 .unwrap_or(Ty::Unknown);
-            let ty = if inferred.is_unknown() {
-                pass.annotated
-                    .get(&p.name.text)
-                    .cloned()
-                    .unwrap_or(inferred)
-            } else {
-                inferred
+            let ty = match pass.annotated.get(&p.name.text) {
+                Some(annotation) => fill_unknown(inferred, annotation),
+                None => inferred,
             };
             (p.name.text.clone(), ty)
         })
         .collect();
 
-    let return_ty = if pass.return_ty.is_unknown() {
-        def.return_annotation
-            .and_then(|te| crate::annotations::resolve(te, &names))
-            .unwrap_or(pass.return_ty)
-    } else {
-        pass.return_ty
+    let return_ty = match def
+        .return_annotation
+        .and_then(|te| crate::annotations::resolve(te, &names))
+    {
+        Some(annotation) => fill_unknown(pass.return_ty, &annotation),
+        None => pass.return_ty,
     };
 
     BodyResult {
@@ -615,6 +611,21 @@ pub(crate) fn is_string_numeric_concat(l: &Ty, r: &Ty) -> bool {
         (l, r),
         (Ty::String, Ty::Int | Ty::Float) | (Ty::Int | Ty::Float, Ty::String)
     )
+}
+
+/// The type a body shows for a param or return, with what it leaves unknown
+/// filled in from the written annotation. What it does show wins, so that
+/// `annotations::mismatches` can still compare the two.
+fn fill_unknown(inferred: Ty, annotation: &Ty) -> Ty {
+    let fill = |inferred: Box<Ty>, annotation: &Ty| Box::new(fill_unknown(*inferred, annotation));
+    match (inferred, annotation) {
+        (Ty::Unknown, a) => a.clone(),
+        (Ty::Array(x), Ty::Array(a)) => Ty::Array(fill(x, a)),
+        (Ty::Option(x), Ty::Option(a)) => Ty::Option(fill(x, a)),
+        (Ty::Weighted(x), Ty::Weighted(a)) => Ty::Weighted(fill(x, a)),
+        (Ty::Map(k, v), Ty::Map(ak, av)) => Ty::Map(fill(k, ak), fill(v, av)),
+        (inferred, _) => inferred,
+    }
 }
 
 /// The result of a vector or matrix operator whose two sides have different
