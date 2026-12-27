@@ -75,6 +75,27 @@ impl Rebase for Diagnostic {
     }
 }
 
+/// `#@was(old)` and where it was written (issue #3770).
+impl Rebase for (String, rowan::TextRange) {
+    fn rebase(&mut self, delta: TextSize, file: FileId) {
+        self.1.rebase(delta, file);
+    }
+}
+
+impl Rebase for (Name, Expr) {
+    fn rebase(&mut self, delta: TextSize, file: FileId) {
+        self.0.rebase(delta, file);
+        self.1.rebase(delta, file);
+    }
+}
+
+impl Rebase for (Expr, Expr) {
+    fn rebase(&mut self, delta: TextSize, file: FileId) {
+        self.0.rebase(delta, file);
+        self.1.rebase(delta, file);
+    }
+}
+
 impl Rebase for Name {
     fn rebase(&mut self, delta: TextSize, file: FileId) {
         self.range.rebase(delta, file);
@@ -153,6 +174,9 @@ impl Rebase for HirFile {
 impl Rebase for ModuleDecl {
     fn rebase(&mut self, delta: TextSize, file: FileId) {
         self.range.rebase(delta, file);
+        if let Some(x) = self.was.as_mut() {
+            x.rebase(delta, file);
+        }
     }
 }
 
@@ -362,6 +386,9 @@ impl Rebase for Knot {
         if let Some(x) = self.return_type.as_mut() {
             x.rebase(delta, file);
         }
+        if let Some(x) = self.was.as_mut() {
+            x.rebase(delta, file);
+        }
     }
 }
 
@@ -386,6 +413,9 @@ impl Rebase for Stitch {
             x.rebase(delta, file);
         }
         if let Some(x) = self.return_type.as_mut() {
+            x.rebase(delta, file);
+        }
+        if let Some(x) = self.was.as_mut() {
             x.rebase(delta, file);
         }
     }
@@ -966,6 +996,9 @@ impl Rebase for StructLiteral {
     fn rebase(&mut self, delta: TextSize, file: FileId) {
         self.ptr.rebase(delta, file);
         self.shape.rebase(delta, file);
+        for x in &mut *self.fields {
+            x.rebase(delta, file);
+        }
     }
 }
 
@@ -989,6 +1022,9 @@ impl Rebase for ArrayLiteral {
 impl Rebase for MapLiteral {
     fn rebase(&mut self, delta: TextSize, file: FileId) {
         self.ptr.rebase(delta, file);
+        for x in &mut *self.entries {
+            x.rebase(delta, file);
+        }
     }
 }
 
@@ -1056,6 +1092,9 @@ impl Rebase for VarDecl {
         if let Some(x) = self.annotation.as_mut() {
             x.rebase(delta, file);
         }
+        if let Some(x) = self.was.as_mut() {
+            x.rebase(delta, file);
+        }
     }
 }
 
@@ -1065,6 +1104,9 @@ impl Rebase for ConstDecl {
         self.name.rebase(delta, file);
         self.value.rebase(delta, file);
         if let Some(x) = self.annotation.as_mut() {
+            x.rebase(delta, file);
+        }
+        if let Some(x) = self.was.as_mut() {
             x.rebase(delta, file);
         }
     }
@@ -1103,6 +1145,9 @@ impl Rebase for ListDecl {
         for x in &mut *self.members {
             x.rebase(delta, file);
         }
+        if let Some(x) = self.was.as_mut() {
+            x.rebase(delta, file);
+        }
     }
 }
 
@@ -1133,6 +1178,9 @@ impl Rebase for ExternalDecl {
     fn rebase(&mut self, delta: TextSize, file: FileId) {
         self.ptr.rebase(delta, file);
         self.name.rebase(delta, file);
+        if let Some(x) = self.was.as_mut() {
+            x.rebase(delta, file);
+        }
     }
 }
 
