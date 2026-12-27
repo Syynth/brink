@@ -456,6 +456,9 @@ switching to strict should expect errors only where types genuinely
 conflict (cross-type VAR reassignment, heterogeneous collections,
 `Unknown` escapes), not on idiomatic visit-count logic.
 
+Content before a file's first knot is checked like the content of a knot,
+with the same errors (issue #3767). It has no effect row of its own.
+
 All three named cases are now implemented and tested: heterogeneous
 collections and `Unknown`/`Conflicted` escapes since #619 (TM-3);
 cross-type VAR reassignment — including a plain `~ v = expr` against a
