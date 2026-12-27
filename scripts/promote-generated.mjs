@@ -51,6 +51,7 @@ export const COUNT_FILE = join(
   "internal",
   "brink-test-harness",
   "tests",
+  "integration",
   "tier4_generated.rs",
 );
 export const INKJS_ORACLE = join(REPO_ROOT, "tools", "inkjs-oracle", "oracle.mjs");
