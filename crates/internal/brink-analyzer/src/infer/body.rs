@@ -2169,10 +2169,6 @@ impl InferPass<'_, '_> {
 
     // ── Expressions ──────────────────────────────────────────────────
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one match arm per Expr variant; splitting would obscure the dispatch"
-    )]
     fn infer_expr(&mut self, expr: &Expr) -> Ty {
         match expr {
             Expr::Int(_) => Ty::Int,
