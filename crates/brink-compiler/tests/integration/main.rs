@@ -48,6 +48,7 @@ mod issue_3698_choice_line_diverts;
 mod issue_3744_missing_local;
 mod issue_3763_field_types;
 mod issue_3766_leading_blank_value;
+mod issue_3771_vector_arithmetic;
 mod ns_a4_ordering;
 mod seq_verbs;
 mod t1b_dialect_gate;

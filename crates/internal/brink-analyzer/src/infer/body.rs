@@ -617,6 +617,30 @@ pub(crate) fn is_string_numeric_concat(l: &Ty, r: &Ty) -> bool {
     )
 }
 
+/// The result of a vector or matrix operator whose two sides have different
+/// types (issue #3771). `None` means there is no such operator. These are
+/// the rows `value_ops::tower_binary_op` implements, and the ones it refuses
+/// (`scalar * mat`, `quat * scalar`, sizes that don't match) are left out
+/// here too. When both sides have the same type, [`unify`] is enough.
+fn mixed_tower_result(op: InfixOp, l: &Ty, r: &Ty) -> Option<Ty> {
+    use TowerTy::{Mat2, Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
+    let kind = match (op, l, r) {
+        (InfixOp::Mul, Ty::Tower(l), Ty::Tower(r)) => match (l, r) {
+            (Mat2, Vec2) | (Mat3 | Quat, Vec3) | (Mat4, Vec4) => r,
+            _ => return None,
+        },
+        (InfixOp::Mul, Ty::Tower(t @ (Vec2 | Vec3 | Vec4 | Mat2 | Mat3 | Mat4)), n)
+        | (InfixOp::Mul, n, Ty::Tower(t @ (Vec2 | Vec3 | Vec4)))
+        | (InfixOp::Div, Ty::Tower(t @ (Vec2 | Vec3 | Vec4)), n)
+            if matches!(n, Ty::Int | Ty::Float) =>
+        {
+            t
+        }
+        _ => return None,
+    };
+    Some(Ty::Tower(*kind))
+}
+
 #[expect(
     clippy::struct_excessive_bools,
     reason = "accumulator for the same independent facts BodyResult carries"
@@ -2401,6 +2425,10 @@ impl InferPass<'_, '_> {
             if !(l == Ty::Float && r == Ty::Float) {
                 self.effect_faults_refined = true;
             }
+        }
+        // Says nothing new about either side, so neither is `observe`d.
+        if let Some(result) = mixed_tower_result(op, &l, &r) {
+            return result;
         }
         match op {
             // String-numeric display concatenation (issue #1911, spec §4):
