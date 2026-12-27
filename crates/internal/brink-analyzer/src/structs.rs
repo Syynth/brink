@@ -58,8 +58,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use brink_format::DefinitionId;
 use brink_ir::hir::visit::{self, HirVisitor};
 use brink_ir::{
-    AssignOp, BlockStmt, Diagnostic, DiagnosticCode, Expr, FileId, HirFile, Knot, ResolutionMap,
-    Stitch, StructLiteral, SymbolIndex, SymbolKind,
+    AssignOp, BlockStmt, Diagnostic, DiagnosticCode, Expr, FileId, HirFile, HostManifest, Knot,
+    Name, Path as HirPath, ResolutionMap, Stitch, StructLiteral, SymbolIndex, SymbolKind,
 };
 use rowan::TextRange;
 
@@ -82,6 +82,7 @@ use crate::resolve::ImportScope;
 /// struct-field ref-path completion, T1e-3's deferred "path continuations
 /// after a `.`/`[`" item) can query declared shapes without duplicating this
 /// table.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShapeInfo {
     fields: Vec<(String, Ty)>,
 }
@@ -130,14 +131,16 @@ impl ShapeInfo {
 /// `npc.` in a `ref lvalue-path` — without re-deriving the shape table this
 /// crate already builds for its own construction-literal checks
 /// ([`check`]) and `ref`-projection path-segment validation.
+///
+/// `manifest` supplies the handle kinds a `Handle<K>` field can name. Without
+/// it such a field is `Ty::Unknown`.
 #[must_use]
-pub fn declared_shapes(files: &[(FileId, &HirFile)], index: &SymbolIndex) -> ShapeTable {
-    // No manifest access at this call site (`structs::check` isn't
-    // threaded a `HostManifest` — struct field types aren't in T1d-2's
-    // scope), so `Handle<K>` field types resolve `None` here, same as any
-    // other name `TypeNames` doesn't recognize — consistent with
-    // `annotations::resolve`'s documented "unresolved -> silent" contract.
-    let names = annotations::TypeNames::new(index, None);
+pub fn declared_shapes(
+    files: &[(FileId, &HirFile)],
+    index: &SymbolIndex,
+    manifest: Option<&HostManifest>,
+) -> ShapeTable {
+    let names = annotations::TypeNames::new(index, manifest);
     let mut by_def = BTreeMap::new();
     for &(file, hir) in files {
         for s in &hir.structs {
@@ -178,7 +181,7 @@ pub fn declared_shapes(files: &[(FileId, &HirFile)], index: &SymbolIndex) -> Sha
 
 /// [`declared_shapes`]' referrer-scoped lookup table — see that function's
 /// doc for the coexistence story this exists to resolve correctly.
-#[derive(Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ShapeTable {
     /// Every shape by its own symbol-index identity — the canonical store,
     /// unambiguous by construction.
@@ -186,6 +189,11 @@ pub struct ShapeTable {
 }
 
 impl ShapeTable {
+    /// A table with no shapes: every field read is `Ty::Unknown` against it.
+    pub(crate) const EMPTY: &'static Self = &Self {
+        by_def: BTreeMap::new(),
+    };
+
     /// Number of declared shapes in the project — referrer-free, since a
     /// count needs no disambiguation.
     #[must_use]
@@ -235,6 +243,94 @@ impl ShapeTable {
     }
 }
 
+/// A field path that names a field its struct does not declare.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MissingField<'n> {
+    pub(crate) shape: String,
+    pub(crate) field: &'n Name,
+}
+
+/// The type reached by reading `fields` in turn from a value of type `ty`.
+///
+/// `Ty::Unknown` whenever a step can't be followed: the value isn't a struct,
+/// or `shape_of` can't tell which declaration its name means. `Err` only when
+/// the struct is known and has no such field.
+pub(crate) fn walk_fields<'s, 'n>(
+    mut ty: Ty,
+    fields: &'n [Name],
+    shape_of: impl Fn(&str) -> Option<&'s ShapeInfo>,
+) -> Result<Ty, MissingField<'n>> {
+    for field in fields {
+        let Ty::Struct(shape_name) = ty else {
+            return Ok(Ty::Unknown);
+        };
+        let Some(shape) = shape_of(&shape_name) else {
+            return Ok(Ty::Unknown);
+        };
+        let Some(field_ty) = shape.field_ty(&field.text) else {
+            return Err(MissingField {
+                shape: shape_name,
+                field,
+            });
+        };
+        ty = field_ty.clone();
+    }
+    Ok(ty)
+}
+
+/// Declared field types as seen from one file, for a reader that has no
+/// [`ImportScope`]. A struct name with more than one candidate resolves to
+/// nothing ([`crate::resolve::lookup_unique_by_name`]), so a field of it is
+/// `Ty::Unknown` rather than a guess.
+#[derive(Clone, Copy)]
+pub(crate) struct FieldTypes<'a> {
+    pub(crate) shapes: &'a ShapeTable,
+    pub(crate) index: &'a SymbolIndex,
+    /// The reading file's declared module.
+    pub(crate) referrer_module: Option<&'a str>,
+}
+
+impl FieldTypes<'_> {
+    /// [`walk_fields`] through these shapes.
+    pub(crate) fn walk<'n>(&self, ty: Ty, fields: &'n [Name]) -> Result<Ty, MissingField<'n>> {
+        walk_fields(ty, fields, |name| {
+            let def = crate::resolve::lookup_unique_by_name(
+                self.index,
+                name,
+                &[SymbolKind::Struct],
+                self.referrer_module,
+            )?;
+            self.shapes.get_by_def(def)
+        })
+    }
+}
+
+/// [`FieldTypes`] for every file of a project: what each check that types
+/// expressions after inference builds once.
+pub(crate) struct ProjectFieldTypes<'a> {
+    shapes: ShapeTable,
+    index: &'a SymbolIndex,
+    modules: BTreeMap<FileId, Option<String>>,
+}
+
+impl<'a> ProjectFieldTypes<'a> {
+    pub(crate) fn new(files: &[(FileId, &HirFile)], index: &'a SymbolIndex) -> Self {
+        Self {
+            shapes: declared_shapes(files, index, None),
+            index,
+            modules: crate::infer::index_module_by_file(index),
+        }
+    }
+
+    pub(crate) fn for_file(&self, file: FileId) -> FieldTypes<'_> {
+        FieldTypes {
+            shapes: &self.shapes,
+            index: self.index,
+            referrer_module: self.modules.get(&file).and_then(Option::as_deref),
+        }
+    }
+}
+
 /// Strict-mode construction checks over every struct literal in the
 /// project. Callers only reach this once `strict::config_error` has
 /// confirmed `types = strict` + `dialect = brink` (mirrors
@@ -252,7 +348,8 @@ pub fn check(
     inference: &InferenceResult,
     resolutions: &ResolutionMap,
 ) -> Vec<Diagnostic> {
-    let shapes = declared_shapes(files, index);
+    let shapes = declared_shapes(files, index, None);
+    let field_types = ProjectFieldTypes::new(files, index);
     // No manifest access at this call site, same as `declared_shapes` above
     // — a global's own annotation resolving against `Handle<K>` isn't in
     // this check's scope any more than a struct field's is.
@@ -263,6 +360,7 @@ pub fn check(
         let mut v = ConstructionVisitor {
             file,
             shapes: &shapes,
+            field_types: field_types.for_file(file),
             index,
             globals: &globals,
             signatures: &inference.signatures,
@@ -318,7 +416,7 @@ pub fn check_assignments(
     index: &SymbolIndex,
     inference: &InferenceResult,
 ) -> Vec<Diagnostic> {
-    let shapes = declared_shapes(files, index);
+    let shapes = declared_shapes(files, index, None);
     // Per-file scope, keyed the same way `resolve::resolve` and `ufcs::resolve`
     // build one per file — `check_field_assign_mismatch` doesn't loop `files`
     // itself (it's driven by `inference.bodies`, keyed by `DefinitionId`), so
@@ -502,6 +600,7 @@ pub(crate) struct MistypeCtx<'a> {
     pub(crate) globals: &'a BTreeMap<DefinitionId, Ty>,
     pub(crate) signatures: &'a BTreeMap<DefinitionId, InferredSig>,
     pub(crate) resolution_by_range: &'a BTreeMap<(u32, u32), DefinitionId>,
+    pub(crate) field_types: FieldTypes<'a>,
     pub(crate) locals: Option<&'a BTreeMap<String, Ty>>,
 }
 
@@ -593,6 +692,7 @@ pub(crate) fn pruned_locals_for_lambda(
 struct ConstructionVisitor<'a> {
     file: FileId,
     shapes: &'a ShapeTable,
+    field_types: FieldTypes<'a>,
     index: &'a SymbolIndex,
     globals: &'a BTreeMap<DefinitionId, Ty>,
     signatures: &'a BTreeMap<DefinitionId, InferredSig>,
@@ -688,6 +788,7 @@ impl HirVisitor for ConstructionVisitor<'_> {
                 globals: self.globals,
                 signatures: self.signatures,
                 resolution_by_range: self.resolution_by_range,
+                field_types: self.field_types,
                 locals: self
                     .lambda_locals
                     .last()
@@ -915,10 +1016,10 @@ fn literal_ty(expr: &Expr) -> Option<Ty> {
 /// Classify a struct-field initializer's type — [`literal_ty`]'s
 /// literal-shaped classification first, falling back to the non-literal
 /// forms issue #670 adds: a `Path` (variable), a `Call` (function), or an
-/// `Index` expression, each resolved through `ctx`'s inference substrate.
+/// `Index` or `FieldAccess` expression, each resolved through `ctx`'s inference substrate.
 /// `None` — "not classifiable" — whenever the resolved type is itself
 /// `Unknown`/`Conflicted`, or the expression shape isn't handled at all
-/// (e.g. a field access, an infix expression): the same "Unknown never
+/// (e.g. an infix expression): the same "Unknown never
 /// disagrees" posture [`literal_ty`] and `annotations::mismatches` both take.
 ///
 /// `pub(crate)` (issue #983) — see [`MistypeCtx`]'s doc for why.
@@ -927,7 +1028,7 @@ pub(crate) fn classify_expr_ty(expr: &Expr, ctx: &MistypeCtx<'_>) -> Option<Ty> 
         return Some(ty);
     }
     match expr {
-        Expr::Path(p) => resolved_symbol_ty(p.range, ctx),
+        Expr::Path(p) => resolved_path_ty(p, ctx),
         Expr::Call(path, _args) => {
             // Only a direct call to a known inferable knot/stitch is
             // classified here — a call through a function *value* is T1c's
@@ -936,6 +1037,14 @@ pub(crate) fn classify_expr_ty(expr: &Expr, ctx: &MistypeCtx<'_>) -> Option<Ty> 
             let def = ctx.resolution_by_range.get(&range_key(path.range))?;
             let sig = ctx.signatures.get(def)?;
             (!sig.return_ty.is_unresolved()).then(|| sig.return_ty.clone())
+        }
+        Expr::FieldAccess(fa) => {
+            let base_ty = classify_expr_ty(&fa.base, ctx)?;
+            let ty = ctx
+                .field_types
+                .walk(base_ty, std::slice::from_ref(&fa.field))
+                .ok()?;
+            (!ty.is_unresolved()).then_some(ty)
         }
         Expr::Index(idx) => {
             let base_ty = classify_expr_ty(&idx.base, ctx)?;
@@ -949,7 +1058,7 @@ pub(crate) fn classify_expr_ty(expr: &Expr, ctx: &MistypeCtx<'_>) -> Option<Ty> 
     }
 }
 
-/// Resolve a `Path` expression's own range to a concrete [`Ty`]: a
+/// Resolve a `Path` expression to a concrete [`Ty`], fields included: a
 /// param/temp reads the enclosing def's finalized `BodyTypes::locals`
 /// (`ctx.locals`, `None` at file scope — see [`MistypeCtx`]'s doc); a
 /// global `VAR`/`CONST` reads `infer::collect_globals`'s declaration-derived
@@ -957,12 +1066,17 @@ pub(crate) fn classify_expr_ty(expr: &Expr, ctx: &MistypeCtx<'_>) -> Option<Ty> 
 /// `infer::body::InferPass::ty_of_def`'s own dispatch exactly (the same
 /// firewall a body's own inference already enforces), just read post hoc
 /// from the finalized results instead of live during a body solve.
-fn resolved_symbol_ty(range: TextRange, ctx: &MistypeCtx<'_>) -> Option<Ty> {
-    let def = *ctx.resolution_by_range.get(&range_key(range))?;
+fn resolved_path_ty(path: &HirPath, ctx: &MistypeCtx<'_>) -> Option<Ty> {
+    let def = *ctx.resolution_by_range.get(&range_key(path.range))?;
     let info = ctx.index.symbols.get(&def)?;
+    // `p.n` resolves to `p`; the rest of the path is field names.
+    let read_fields = |head: Ty| {
+        let fields = path.segments.get(1..).unwrap_or_default();
+        ctx.field_types.walk(head, fields).ok()
+    };
     let ty = match info.kind {
-        SymbolKind::Param | SymbolKind::Temp => ctx.locals?.get(&info.name)?.clone(),
-        SymbolKind::Variable | SymbolKind::Constant => ctx.globals.get(&def)?.clone(),
+        SymbolKind::Param | SymbolKind::Temp => read_fields(ctx.locals?.get(&info.name)?.clone())?,
+        SymbolKind::Variable | SymbolKind::Constant => read_fields(ctx.globals.get(&def)?.clone())?,
         SymbolKind::List => Ty::List(info.name.clone()),
         SymbolKind::ListItem => {
             let (list, _item) = info.name.split_once('.')?;

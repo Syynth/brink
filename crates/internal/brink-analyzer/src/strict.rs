@@ -2986,45 +2986,40 @@ mod tests {
     }
 
     #[test]
-    fn native_fold_accumulator_is_not_poisoned_by_an_unrelated_dotted_field_read() {
-        // Regression (second review follow-up on #1910, issue #1924's gap):
-        // `InferPass::infer_path` mistypes a captured struct's dotted field
-        // read (`p.x`) as the struct itself, for lack of a static
-        // field-type table (#1924). Before this guard, that wrong `Struct`
-        // value reached `fold`'s own accumulator through an ordinary
-        // `unify`/`observe` — `p.x + a` joins `Struct(Point)` with `a`
-        // (`Unknown`, the identity), so `a`'s own narrowed type became
-        // `Struct(Point)` too, and `fold`'s arm trusted it as the
-        // accumulator's real type (never `Unknown`, so no seed fallback).
-        // `g`'s own `: int` return annotation then disagreed with it —
-        // `E063 annotated type int disagrees with the type inferred from
-        // usage (Point)` — regressing code this exact shape compiled clean
-        // under `main` before #1910, with no source-level workaround.
+    fn native_field_read_in_a_lambda_types_the_callback_s_own_params() {
+        // Issue #1924: `p.x` used to have the type of `p`, which reached the
+        // accumulator `a` and made `g`'s return type `Point`.
         let diags = native_strict_diags(
             "struct Point {\n  x: int,\n  y: int\n}\n\nfn g(): int {\n  let p = Point { x: 3, y: 4 };\n  let items = [1, 2];\n  return fold(items, 0, |a, b| p.x + a + b);\n}\n",
         );
-        // Issue #1770: `a`/`b` now get their own per-lambda escape-check
-        // frame. The dotted-field-read taint guard above (#1924's own
-        // follow-up fix) makes `infer_lambda` fall back to an honest
-        // `Unknown` for this callback's own signature rather than trust the
-        // mistyped `Struct(Point)` value — so `a`/`b` correctly escape as
-        // `E065` in their own right. What this test still pins is the
-        // *absence* of the regression it was written for: no `E063`
-        // disagreement between `g`'s `: int` return annotation and a
-        // wrongly-poisoned `Point`.
-        assert_eq!(
-            diags.len(),
-            2,
-            "only the lambda's own two params should escape — `p.x`'s own \
-             mistyped read must not poison `g`'s own `: int` return \
-             annotation, which has nothing to do with `p`'s own struct \
-             type: {diags:?}"
-        );
         assert!(
-            diags.iter().all(|d| d.code == DiagnosticCode::E065
-                && (d.message.contains("lambda parameter `a`")
-                    || d.message.contains("lambda parameter `b`"))),
-            "{diags:?}"
+            diags.is_empty(),
+            "`p.x` is an `int`, so `a`, `b` and the result are too: {diags:?}"
+        );
+    }
+
+    /// Issue #3763: an annotation says which struct declares the field, but
+    /// only for the local it was written on.
+    #[test]
+    fn native_field_read_ignores_the_annotation_of_a_shadowed_param() {
+        let src = |bind: &str| {
+            format!(
+                "struct A {{\n  x: int,\n}}\nvar s = \"\"\nfn f(p: A, q) {{\n{bind}  s = p.x;\n}}\n"
+            )
+        };
+        let wrong_type = |diags: &[Diagnostic]| {
+            diags
+                .iter()
+                .filter(|d| d.code == DiagnosticCode::E063)
+                .count()
+        };
+        let direct = native_strict_diags(&src(""));
+        assert_eq!(wrong_type(&direct), 1, "`p.x` is an `int`: {direct:?}");
+        let shadowed = native_strict_diags(&src("  let p = q;\n"));
+        assert_eq!(
+            wrong_type(&shadowed),
+            0,
+            "nothing says what the new `p` is: {shadowed:?}"
         );
     }
 
@@ -3553,8 +3548,8 @@ mod tests {
     /// context. Before the fix, `infer::body::InferPass::observe` joined
     /// `useInt`'s `int` param type into temp `t`'s own slot (the TM-4b
     /// resolution fallback maps the whole dotted path's range to `t`'s
-    /// `DefinitionId` — no static field-type table exists yet, so `t.x` and
-    /// bare `t` were indistinguishable to `observe`), producing
+    /// `DefinitionId`, so `t.x` and bare `t` looked the same to `observe`),
+    /// producing
     /// `unify(Struct(Point), int) == Conflicted` and a spurious `E066` on
     /// `t` even though `t` itself — a `Point` — is never actually misused.
     #[test]

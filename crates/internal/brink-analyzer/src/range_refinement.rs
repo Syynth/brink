@@ -57,6 +57,7 @@ pub fn check(
     resolutions: &ResolutionMap,
 ) -> Vec<Diagnostic> {
     let globals = crate::infer::collect_globals(files, index, None);
+    let field_types = structs::ProjectFieldTypes::new(files, index);
     // The CONST fold table (the "CONST refs fold" leg of the F7 evidence
     // rule): every project CONST whose initializer folds to an int, keyed
     // by `(declaring file, name)` — the pair a resolved `DefinitionId`'s
@@ -79,6 +80,7 @@ pub fn check(
             signatures: &inference.signatures,
             bodies: &inference.bodies,
             resolution_by_range: &resolution_by_range,
+            field_types: field_types.for_file(file),
             const_ints: &const_ints,
             current_knot_name: None,
             knot_locals: None,
@@ -111,6 +113,7 @@ struct RefinementVisitor<'a> {
     signatures: &'a BTreeMap<DefinitionId, InferredSig>,
     bodies: &'a BTreeMap<DefinitionId, crate::infer::BodyTypes>,
     resolution_by_range: &'a BTreeMap<(u32, u32), DefinitionId>,
+    field_types: structs::FieldTypes<'a>,
     const_ints: &'a BTreeMap<(FileId, String), i64>,
     current_knot_name: Option<String>,
     knot_locals: Option<&'a BTreeMap<String, Ty>>,
@@ -185,6 +188,7 @@ impl HirVisitor for RefinementVisitor<'_> {
             globals: self.globals,
             signatures: self.signatures,
             resolution_by_range: self.resolution_by_range,
+            field_types: self.field_types,
             locals: self
                 .lambda_locals
                 .last()

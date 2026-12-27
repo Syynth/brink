@@ -151,6 +151,7 @@ pub fn check(
     resolutions: &ResolutionMap,
 ) -> Vec<Diagnostic> {
     let globals = crate::infer::collect_globals(files, index, None);
+    let field_types = structs::ProjectFieldTypes::new(files, index);
     let mut out = Vec::new();
     for &(file, hir) in files {
         let resolution_by_range = resolution_index(resolutions, file);
@@ -161,6 +162,7 @@ pub fn check(
             signatures: &inference.signatures,
             bodies: &inference.bodies,
             resolution_by_range: &resolution_by_range,
+            field_types: field_types.for_file(file),
             current_knot_name: None,
             knot_locals: None,
             stitch_locals: None,
@@ -185,6 +187,7 @@ struct ContainsVisitor<'a> {
     signatures: &'a BTreeMap<DefinitionId, InferredSig>,
     bodies: &'a BTreeMap<DefinitionId, crate::infer::BodyTypes>,
     resolution_by_range: &'a BTreeMap<(u32, u32), DefinitionId>,
+    field_types: structs::FieldTypes<'a>,
     /// The currently-open knot's own name — `enter_stitch` needs it to
     /// reconstruct the qualified `knot.stitch` name a stitch is indexed
     /// under. Mirrors `conversions::ConversionVisitor`'s identical field.
@@ -262,6 +265,7 @@ impl HirVisitor for ContainsVisitor<'_> {
             globals: self.globals,
             signatures: self.signatures,
             resolution_by_range: self.resolution_by_range,
+            field_types: self.field_types,
             locals: self
                 .lambda_locals
                 .last()

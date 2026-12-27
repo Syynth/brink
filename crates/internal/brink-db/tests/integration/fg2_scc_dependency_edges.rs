@@ -226,3 +226,35 @@ fn unrelated_scc_solve_survives_a_global_edit_it_never_references() {
          SCC solve (issue #638 FG-2.1 Ruling 1 — lazy per-reference globals)"
     );
 }
+
+/// Issue #3763: a body that reads a struct field depends on the field's
+/// declared type, and on nothing else about the file that declares it.
+#[test]
+fn a_field_read_follows_the_declared_type_and_survives_other_edits() {
+    let shapes =
+        |field: &str, text: &str| format!("{text}\n-> DONE\nSTRUCT Bag = #{{\n  n: {field}\n}}\n");
+    let mut db = ProjectDb::new();
+    db.set_file("shapes.ink", shapes("int", "One."));
+    db.set_file(
+        "reader.ink",
+        "=== reader(p: Bag) ===\n~ temp v = p.n\n-> DONE\n".to_owned(),
+    );
+    let reader = def_named(&db, "reader");
+    let local =
+        |body: &brink_analyzer::BodyTypes| body.locals.get("v").map(brink_analyzer::Ty::display);
+
+    let before = db.infer_body(reader).expect("reader has a body");
+    assert_eq!(local(&before), Some("int".to_string()));
+
+    // Moves the declaration without changing it.
+    db.update_file("shapes.ink", shapes("int", "One, and a longer line."));
+    let after_text = db.infer_body(reader).expect("reader has a body");
+    assert!(
+        Arc::ptr_eq(&before, &after_text),
+        "an edit that changes no field must not re-infer the body"
+    );
+
+    db.update_file("shapes.ink", shapes("string", "One, and a longer line."));
+    let after_field = db.infer_body(reader).expect("reader has a body");
+    assert_eq!(local(&after_field), Some("string".to_string()));
+}

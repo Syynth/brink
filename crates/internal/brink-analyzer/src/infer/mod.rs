@@ -74,6 +74,7 @@ pub use ty::{
     unify_all,
 };
 
+use crate::structs::ShapeTable;
 use body::{BodyCtx, infer_def_body};
 use graph::topo_order;
 
@@ -609,7 +610,7 @@ pub(crate) fn index_resolutions_by_file(
 /// real module with `None` depending on `index.symbols`'s (`HashMap`-backed)
 /// iteration order — the exact per-run-flaky bug a first version of this
 /// function had.
-fn index_module_by_file(index: &SymbolIndex) -> BTreeMap<FileId, Option<String>> {
+pub(crate) fn index_module_by_file(index: &SymbolIndex) -> BTreeMap<FileId, Option<String>> {
     let mut by_file: BTreeMap<FileId, Option<String>> = BTreeMap::new();
     for info in index.symbols.values() {
         if info.scope.is_some() {
@@ -1022,6 +1023,9 @@ struct ProjectCtx<'a> {
     by_file: &'a BTreeMap<FileId, BTreeMap<(u32, u32), DefinitionId>>,
     inferable: &'a BTreeSet<DefinitionId>,
     names: &'a IndexNames,
+    /// Declared struct field types. [`ShapeTable::EMPTY`] in the passes that
+    /// keep only structural facts and discard every type.
+    shapes: &'a ShapeTable,
     /// Declared handle-kind names from the registered `HostManifest`
     /// (T1d-2b, issue #774, docs/t1d-spec.md §3) — computed once per
     /// context, same shape as [`IndexNames`]'s lists and structs, so `Handle<K>`
@@ -1037,6 +1041,7 @@ impl<'a> ProjectCtx<'a> {
         by_file: &'a BTreeMap<FileId, BTreeMap<(u32, u32), DefinitionId>>,
         inferable: &'a BTreeSet<DefinitionId>,
         names: &'a IndexNames,
+        shapes: &'a ShapeTable,
         manifest: Option<&HostManifest>,
     ) -> Self {
         Self {
@@ -1045,6 +1050,7 @@ impl<'a> ProjectCtx<'a> {
             by_file,
             inferable,
             names,
+            shapes,
             handle_names: crate::annotations::declared_handle_kinds(manifest),
         }
     }
@@ -1063,6 +1069,7 @@ impl<'a> ProjectCtx<'a> {
             inferable: self.inferable,
             list_names: &self.names.lists,
             struct_names: &self.names.structs,
+            shapes: self.shapes,
             handle_names: &self.handle_names,
             // Per *def*, not per project: `ProjectCtx` is shared across
             // every batch, and a project can mix `.ink` and `.brink` files
@@ -1242,7 +1249,10 @@ pub fn infer_project(
     let by_id: BTreeMap<DefinitionId, &Def<'_>> = defs.iter().map(|d| (d.id, d)).collect();
 
     let names = IndexNames::from_index(index);
-    let ctx = ProjectCtx::new(index, &globals, &by_file, &inferable, &names, manifest);
+    let shapes = crate::structs::declared_shapes(files, index, manifest);
+    let ctx = ProjectCtx::new(
+        index, &globals, &by_file, &inferable, &names, &shapes, manifest,
+    );
     let external_sigs = collect_external_sigs(index, manifest, inline_docs);
 
     let graph = build_call_graph(&defs, &ctx);
@@ -1361,7 +1371,15 @@ pub fn call_edges(
         return BTreeSet::new();
     };
     let empty_globals: BTreeMap<DefinitionId, Ty> = BTreeMap::new();
-    let ctx = ProjectCtx::new(index, &empty_globals, &by_file, inferable, names, manifest);
+    let ctx = ProjectCtx::new(
+        index,
+        &empty_globals,
+        &by_file,
+        inferable,
+        names,
+        ShapeTable::EMPTY,
+        manifest,
+    );
     let no_sigs: BTreeMap<DefinitionId, InferredSig> = BTreeMap::new();
     let body_ctx = ctx.body_ctx(&d, &no_sigs);
     infer_def_body(&d, &body_ctx).calls
@@ -1407,6 +1425,7 @@ pub fn referenced_globals(
         &by_file,
         &empty_inferable,
         names,
+        ShapeTable::EMPTY,
         manifest,
     );
     let no_sigs: BTreeMap<DefinitionId, InferredSig> = BTreeMap::new();
@@ -1448,7 +1467,15 @@ pub fn def_effect_atoms(
         return EffectAtoms::default();
     };
     let empty_globals: BTreeMap<DefinitionId, Ty> = BTreeMap::new();
-    let ctx = ProjectCtx::new(index, &empty_globals, &by_file, inferable, names, manifest);
+    let ctx = ProjectCtx::new(
+        index,
+        &empty_globals,
+        &by_file,
+        inferable,
+        names,
+        ShapeTable::EMPTY,
+        manifest,
+    );
     let no_sigs: BTreeMap<DefinitionId, InferredSig> = BTreeMap::new();
     let body_ctx = ctx.body_ctx(&d, &no_sigs);
     let result = infer_def_body(&d, &body_ctx);
@@ -1625,6 +1652,7 @@ pub fn solve_scc(
     inferable: &BTreeSet<DefinitionId>,
     mut known_sigs: BTreeMap<DefinitionId, InferredSig>,
     names: &IndexNames,
+    shapes: &ShapeTable,
     manifest: Option<&HostManifest>,
     inline_docs: &BTreeMap<(SymbolKind, String), DocBlock>,
 ) -> (
@@ -1634,7 +1662,7 @@ pub fn solve_scc(
     known_sigs.extend(collect_external_sigs(index, manifest, inline_docs));
     let by_file = index_resolutions_by_file(resolutions);
     let by_id: BTreeMap<DefinitionId, &Def<'_>> = defs.iter().map(|d| (d.id, d)).collect();
-    let ctx = ProjectCtx::new(index, globals, &by_file, inferable, names, manifest);
+    let ctx = ProjectCtx::new(index, globals, &by_file, inferable, names, shapes, manifest);
 
     let bodies = solve_one_batch(batch, &by_id, &ctx, &mut known_sigs);
     let signatures: BTreeMap<DefinitionId, InferredSig> = batch
@@ -1840,7 +1868,15 @@ mod tests {
         let by_file: BTreeMap<FileId, BTreeMap<(u32, u32), DefinitionId>> = BTreeMap::new();
         let inferable: BTreeSet<DefinitionId> = [id].into_iter().collect();
         let names = IndexNames::from_index(&index);
-        let ctx = ProjectCtx::new(&index, &empty_globals, &by_file, &inferable, &names, None);
+        let ctx = ProjectCtx::new(
+            &index,
+            &empty_globals,
+            &by_file,
+            &inferable,
+            &names,
+            ShapeTable::EMPTY,
+            None,
+        );
         let defs = collect_defs(&[(FileId(0), &hir)], &index);
         let def = defs.iter().find(|d| d.id == id).expect("def found");
         let no_sigs: BTreeMap<DefinitionId, InferredSig> = BTreeMap::new();
@@ -1883,7 +1919,15 @@ mod tests {
         let by_file: BTreeMap<FileId, BTreeMap<(u32, u32), DefinitionId>> = BTreeMap::new();
         let inferable: BTreeSet<DefinitionId> = BTreeSet::new();
         let names = IndexNames::from_index(&index);
-        let ctx = ProjectCtx::new(&index, &empty_globals, &by_file, &inferable, &names, None);
+        let ctx = ProjectCtx::new(
+            &index,
+            &empty_globals,
+            &by_file,
+            &inferable,
+            &names,
+            ShapeTable::EMPTY,
+            None,
+        );
         let defs = collect_defs(&[(FileId(0), &hir)], &index);
         let synthetic = defs
             .iter()
@@ -3293,6 +3337,7 @@ mod tests {
                 &defs,
                 known_sigs.clone(),
                 &IndexNames::from_index(&index),
+                &crate::structs::declared_shapes(&files, &index, None),
                 None,
                 &BTreeMap::new(),
             );

@@ -115,7 +115,7 @@ use rowan::TextRange;
 use crate::annotations;
 use crate::infer::{InferenceResult, InferredSig, Ty, assignable, ref_assignable};
 use crate::resolve::ImportScope;
-use crate::structs::{ShapeTable, declared_shapes};
+use crate::structs::{ShapeTable, declared_shapes, walk_fields};
 
 // ─── The side table (D2) ─────────────────────────────────────────────
 
@@ -449,7 +449,7 @@ pub fn resolve(
     resolutions: &ResolutionMap,
     inference: &InferenceResult,
 ) -> (UfcsTable, Vec<Diagnostic>) {
-    let shapes = declared_shapes(files, index);
+    let shapes = declared_shapes(files, index, None);
     let globals = crate::infer::collect_globals(files, index, None);
     let mut table = UfcsTable::new();
     let mut diagnostics = Vec::new();
@@ -1505,18 +1505,10 @@ impl UfcsVisitor<'_> {
     /// conflicted type — the D3 case.
     fn receiver_ty(&self, head_def: DefinitionId, segments: &[brink_ir::Name]) -> Option<Ty> {
         let (head, rest) = segments.split_first()?;
-        let mut ty = self.head_ty(head_def, head)?;
-        for seg in rest {
-            let Ty::Struct(shape_name) = &ty else {
-                return None;
-            };
-            let field = self
-                .shapes
-                .resolve(shape_name, self.scope, self.index)?
-                .field_ty(&seg.text)?
-                .clone();
-            ty = field;
-        }
+        let ty = walk_fields(self.head_ty(head_def, head)?, rest, |name| {
+            self.shapes.resolve(name, self.scope, self.index)
+        })
+        .ok()?;
         (!ty.is_unknown() && ty != Ty::Conflicted).then_some(ty)
     }
 

@@ -38,7 +38,7 @@ fn declared_shapes_is_reachable_from_outside_the_crate() {
     assert!(index_diags.is_empty(), "index diagnostics: {index_diags:?}");
 
     let files: &[(FileId, &HirFile)] = &[(file, &hir)];
-    let shapes = declared_shapes(files, &index);
+    let shapes = declared_shapes(files, &index, None);
 
     // Issue #2241: `declared_shapes` is referrer-scoped, not a flat bare-name
     // table — a caller resolves a shape against a specific referring file's
@@ -70,6 +70,6 @@ fn declared_shapes_is_empty_for_a_project_with_no_structs() {
     let (index, index_diags) = brink_analyzer::symbol_index(&[(file, &manifest)]);
     assert!(index_diags.is_empty(), "index diagnostics: {index_diags:?}");
     let files: &[(FileId, &HirFile)] = &[(file, &hir)];
-    let shapes = declared_shapes(files, &index);
+    let shapes = declared_shapes(files, &index, None);
     assert!(shapes.is_empty());
 }

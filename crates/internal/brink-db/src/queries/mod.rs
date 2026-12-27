@@ -316,6 +316,7 @@ impl Default for BrinkDatabase {
                 .ingredient::<inference_index_query>()
                 .ingredient::<inferable_defs_query>()
                 .ingredient::<index_names_query>()
+                .ingredient::<struct_shapes_query>()
                 .ingredient::<def_body_query>()
                 .ingredient::<referenced_globals_query>()
                 .ingredient::<call_edges_query>()
@@ -1472,6 +1473,29 @@ pub(crate) fn index_names_query(
     brink_analyzer::IndexNames::from_index(inference_index_query(db, project))
 }
 
+/// Every declared struct's field types, which [`solve_scc_query`] types a
+/// field read with (issue #3763).
+///
+/// Reads every file's HIR, so any edit re-runs it, but it only walks struct
+/// declarations. The result carries no ranges and compares by value: an edit
+/// that changes no field leaves it unchanged, and no body is inferred again.
+#[salsa::tracked(returns(ref))]
+pub(crate) fn struct_shapes_query(
+    db: &dyn salsa::Database,
+    project: ProjectInput,
+) -> brink_analyzer::ShapeTable {
+    let files: Vec<(FileId, &HirFile)> = project
+        .files(db)
+        .iter()
+        .map(|f| (f.file_id(db), &lowered_query(db, project, *f).hir))
+        .collect();
+    brink_analyzer::declared_shapes(
+        &files,
+        inference_index_query(db, project),
+        project.analysis_options(db).host_manifest.as_ref(),
+    )
+}
+
 /// One inferable def's own params + body, read from its declaring file's
 /// HIR alone (FG-2.1, issue #638, Ruling 2b — `def_body_query(def)`, the
 /// per-def HIR projection `solve_scc_query` reads instead of every
@@ -1828,6 +1852,7 @@ pub(crate) fn solve_scc_query<'db>(
         inferable,
         known_sigs,
         index_names_query(db, project),
+        struct_shapes_query(db, project),
         opts.host_manifest.as_ref(),
         inline_docs,
     );

@@ -63,6 +63,8 @@ pub(super) struct BodyCtx<'a> {
     /// and the call-position annotated-callee fallback.
     pub list_names: &'a BTreeSet<String>,
     pub struct_names: &'a BTreeSet<String>,
+    /// Declared struct field types, so `p.n` can be typed as the field.
+    pub shapes: &'a crate::structs::ShapeTable,
     /// Declared handle-kind names from the registered `HostManifest`
     /// (T1d-2b, issue #774, docs/t1d-spec.md §3) — the manifest mirror of
     /// `list_names`/`struct_names`'s ink-source-declared vocabularies.
@@ -99,6 +101,15 @@ pub(super) struct BodyCtx<'a> {
 }
 
 impl BodyCtx<'_> {
+    /// This body's view of the declared struct field types.
+    fn field_types(&self) -> crate::structs::FieldTypes<'_> {
+        crate::structs::FieldTypes {
+            shapes: self.shapes,
+            index: self.index,
+            referrer_module: self.referrer_module,
+        }
+    }
+
     /// A [`crate::annotations::TypeNames`] bundle for this ctx's
     /// annotation-resolution call sites — `handles` now carries the real
     /// registered handle-kind vocabulary (T1d-2b, issue #774), so a
@@ -319,11 +330,11 @@ fn new_pass<'a, 'b>(
             .filter(|(_, p)| !p.is_ref)
             .filter_map(|(i, p)| u32::try_from(i).ok().map(|i| (p.name.text.clone(), i)))
             .collect(),
+        param_names: def.params.iter().map(|p| p.name.text.clone()).collect(),
         param_writes: BTreeSet::new(),
         param_holes: BTreeSet::new(),
         pending_call_fn_args: Vec::new(),
         call_fn_args: BTreeMap::new(),
-        dotted_field_read_tainted: false,
     }
 }
 
@@ -784,6 +795,8 @@ struct InferPass<'a, 'b> {
     /// caller's storage, so what it holds at the call-through site is not
     /// pinned by the argument the caller passed.
     param_index: BTreeMap<String, u32>,
+    /// This def's own parameter names, `ref` ones included.
+    param_names: BTreeSet<String>,
     /// §6.1: the indices in [`Self::param_index`] the body **writes** —
     /// assigns to directly, or hands to a `ref` slot. A written param no
     /// longer holds the caller's argument at every read, so it cannot carry a
@@ -802,23 +815,6 @@ struct InferPass<'a, 'b> {
     /// §6.1: the folded caller-side row-variable material — see
     /// `EffectAtoms::call_fn_args`.
     call_fn_args: BTreeMap<(DefinitionId, u32), FnArgOrigins>,
-    /// Issue #1924 follow-up review on #1910: set the moment [`Self::
-    /// infer_path`] resolves a multi-segment path to a *value*-kind symbol
-    /// (`Param`/`Temp`/`Variable`/`Constant`) — the "dotted field read
-    /// spelled as a path" shape (`p.x`) that, for lack of a static
-    /// field-type table (#1924), resolves to its *head* variable's own type
-    /// rather than the field's. `infer_lambda` resets this to `false`
-    /// before walking a lambda's body and consults it afterward: if the
-    /// walk ever hit that mistyped case, the lambda's own `body_ty`/
-    /// `narrowed_params` overlay is discarded in favor of the pre-#1910
-    /// annotation-only posture, because an ordinary `unify`/`observe`
-    /// reachable from that mistyped value can otherwise poison a
-    /// completely unrelated param or return (`fold(items, 0, |a, b| p.x +
-    /// a + b)`: `p.x`'s mistyped `Struct` joins with `a`, corrupting the
-    /// fold accumulator's own type). Not part of [`FrameSnapshot`] — see
-    /// `infer_lambda`'s own save/reset/restore of this field for why a
-    /// manual scope, not the frame-snapshot mechanism, is correct here.
-    dotted_field_read_tainted: bool,
 }
 
 /// The `InferPass` fields scoped to a single lambda-body frame — see
@@ -1076,8 +1072,7 @@ impl InferPass<'_, '_> {
     /// resolves to a `Param`/`Temp` reaches here too — the TM-4b resolution
     /// fallback (`resolve::resolve_variable` step 11, docs/typed-mode-spec.md
     /// §6) maps the whole multi-segment path's range to the *head*
-    /// variable's `DefinitionId`, since no static field-type table exists
-    /// yet (`Expr::FieldAccess`'s own doc: "out of scope for this slice").
+    /// variable's `DefinitionId`.
     /// Joining the field-context type (`ty`, the RHS of `t.field = 5` or a
     /// sibling operand's type in `t.field + 1`) into the *head*'s own
     /// accumulated type conflates two unrelated types — `t`'s own shape and
@@ -2130,13 +2125,11 @@ impl InferPass<'_, '_> {
                 }
                 Ty::Struct(sl.shape.text.clone())
             }
-            // Field-type propagation through a struct's declared shape is
-            // out of scope for this slice (no static field-type table is
-            // threaded through inference yet) — the base is still inferred
-            // for its own escape-checking purposes.
+            // The spelling a field read takes after an index (`a[0].n`); a
+            // read from a name is an `Expr::Path`.
             Expr::FieldAccess(fa) => {
-                self.infer_expr(&fa.base);
-                Ty::Unknown
+                let base = self.infer_expr(&fa.base);
+                self.read_fields(base, std::slice::from_ref(&fa.field))
             }
             // T1c `#fn(target, args…)` (docs/t1c-spec.md §4): the creation
             // consumes the bound prefix from the target's signature — the
@@ -2148,9 +2141,8 @@ impl InferPass<'_, '_> {
             Expr::FnLiteral(fl) => self.infer_fn_literal(fl),
             // T1e `ref lvalue-path` (docs/t1e-spec.md §2): no projection
             // type is modeled in this slice (T1e-1 ships grammar/HIR/
-            // analyzer checks only, not runtime representation) — same
-            // "out of scope, still visited for its own escape-checking
-            // purposes" posture as `Expr::FieldAccess` just above.
+            // analyzer checks only, not runtime representation). The
+            // operand is still visited for its own escape-checking purposes.
             Expr::RefArg(ra) => {
                 self.infer_expr(&ra.operand);
                 Ty::Unknown
@@ -2243,28 +2235,57 @@ impl InferPass<'_, '_> {
             }
             return Ty::Unknown;
         };
-        // Issue #1924 follow-up review on #1910: a multi-segment path can be
-        // a genuine dotted namespace reference (`knot.stitch`) or a field
-        // access spelled as a path (`p.x`) — the latter resolves `def` to
-        // its *head* variable, not the field, because no static field-type
-        // table exists yet (#1924, the read-side twin of #994's write-side
-        // fix). `ty_of_def` below can't tell the two apart and returns the
-        // head's own type either way; flag the value-symbol case so
-        // `infer_lambda`'s `body_ty`/`narrowed_params` overlay (#1910) knows
-        // not to trust anything derived from this walk — see
-        // `Self::dotted_field_read_tainted`'s own field doc. A namespace
-        // reference resolves to a symbol kind not in this set, so it is
-        // unaffected.
-        if p.segments.len() > 1
-            && let Some(info) = self.ctx.index.symbols.get(&def)
-            && matches!(
+        let ty = self.ty_of_def(def);
+        // A multi-segment path that resolved to a value is a field read
+        // spelled as a path: `p.n` resolves to `p`. Any other target
+        // (`knot.stitch`, `List.item`) is what the whole path names.
+        let fields = p.segments.get(1..).unwrap_or_default();
+        if fields.is_empty() || !self.is_value(def) {
+            return ty;
+        }
+        let head = if ty.is_unknown() {
+            self.field_read_annotation(def).unwrap_or(ty)
+        } else {
+            ty
+        };
+        self.read_fields(head, fields)
+    }
+
+    /// Whether `def` names a variable, rather than something with a static
+    /// dotted name of its own.
+    fn is_value(&self, def: DefinitionId) -> bool {
+        self.ctx.index.symbols.get(&def).is_some_and(|info| {
+            matches!(
                 info.kind,
                 SymbolKind::Param | SymbolKind::Temp | SymbolKind::Variable | SymbolKind::Constant
             )
-        {
-            self.dotted_field_read_tainted = true;
+        })
+    }
+
+    /// The type of reading `fields` in turn from a value of type `head`.
+    /// `Unknown` when the struct or the field isn't known.
+    fn read_fields(&self, head: Ty, fields: &[brink_ir::Name]) -> Ty {
+        self.ctx
+            .field_types()
+            .walk(head, fields)
+            .unwrap_or(Ty::Unknown)
+    }
+
+    /// The written type of a local whose field is being read, for a body that
+    /// has said nothing else about the local. The local itself stays
+    /// `Unknown`: its annotation only says which struct declares the field.
+    ///
+    /// `annotated` is keyed by name, so a temp that reuses an annotated
+    /// parameter's name would find the parameter's type there. A name in both
+    /// maps is only trusted when the resolved local is not such a temp.
+    fn field_read_annotation(&self, def: DefinitionId) -> Option<Ty> {
+        let info = self.ctx.index.symbols.get(&def)?;
+        let shadows_param = info.kind == SymbolKind::Temp && self.param_names.contains(&info.name);
+        let rebound = info.kind == SymbolKind::Param && self.locals.contains_key(&info.name);
+        if shadows_param || rebound {
+            return None;
         }
-        self.ty_of_def(def)
+        self.annotated.get(&info.name).cloned()
     }
 
     fn infer_list_literal(&self, items: &[HirPath]) -> Ty {
@@ -2418,8 +2439,7 @@ impl InferPass<'_, '_> {
     ///   compile.
     /// - **A `Ty::Struct` receiver's *result type* is declined outright.**
     ///   D1 says field access *wins* over a same-named free function, and
-    ///   deciding that needs the declared-shape table
-    ///   (`structs::declared_shapes`), which is not threaded into inference.
+    ///   this pass does not decide it.
     ///   Declining keeps the *result type* from ever contradicting the
     ///   verdict `ufcs` will reach; a struct receiver's `FieldCall` result
     ///   type stays `Unknown` (tracked separately), it does not silently
@@ -2432,8 +2452,7 @@ impl InferPass<'_, '_> {
     ///   is a deliberate over-approximation, not a bug: the recorded call
     ///   graph is always a *superset* of the real one, so a spurious edge
     ///   can at worst pull two unrelated defs into the same SCC or union an
-    ///   unrelated effect row — never miss a real call. Narrowing it needs
-    ///   the same shape table the result-type gate is missing.
+    ///   unrelated effect row — never miss a real call.
     /// - A **prelude verb** (`m.len()`, `UfcsVerdict::PreludeDesugar`) has
     ///   no index symbol, so it never resolves here and keeps typing
     ///   `Unknown`. Typing it means running [`Self::infer_intrinsic`] on
@@ -2441,9 +2460,8 @@ impl InferPass<'_, '_> {
     ///   record `array_remove_calls` — the latter would double-report
     ///   `E149` against `ufcs::strict_verdict_diagnostics`' own copy. That
     ///   is issue #1540's second symptom, deliberately left alone here.
-    /// - A **projected receiver** (`party.members.heal(5)`) needs the same
-    ///   shape table the struct case does, so only a single-segment
-    ///   receiver is typed.
+    /// - A **projected receiver** (`party.members.heal(5)`) is declined too:
+    ///   only a single-segment receiver is typed (issue #1929).
     ///
     /// ## Why the edge is recorded before the receiver is even typed
     ///
@@ -2718,6 +2736,11 @@ impl InferPass<'_, '_> {
         let Expr::Path(p) = expr else {
             return None;
         };
+        // A field read: the annotation is the struct's, and `infer_path` has
+        // already used it.
+        if p.segments.len() > 1 {
+            return None;
+        }
         if let Some(def) = self.resolve(p.range)
             && let Some(name) = self.ctx.index.symbols.get(&def).map(|i| i.name.clone())
             && let Some(ann) = self.annotated.get(&name)
@@ -2798,6 +2821,7 @@ impl InferPass<'_, '_> {
             pending_value_calls: _,
             lambda_param_names: _,
             param_index: _,
+            param_names: _,
             param_writes: _,
             param_holes: _,
             pending_call_fn_args: _,
@@ -2807,7 +2831,6 @@ impl InferPass<'_, '_> {
             // and restored after each lambda's own body walk) — see its own
             // field doc for why the frame-snapshot mechanism is the wrong
             // tool here.
-            dotted_field_read_tainted: _,
         } = self;
         FrameSnapshot {
             return_ty: return_ty.clone(),
@@ -2943,9 +2966,9 @@ impl InferPass<'_, '_> {
     /// `brink-db/tests/issue_1680_lambda_effect_row_gap.rs`.
     #[expect(
         clippy::too_many_lines,
-        reason = "one lambda-body walk threading three independent bare-name \
-                  shadows (locals, annotated, the #1924 dotted-field-read \
-                  taint) through both the Block and Expr body shapes — \
+        reason = "one lambda-body walk threading two independent bare-name \
+                  shadows (locals, annotated) through both the Block and \
+                  Expr body shapes — \
                   splitting the shadow save/restore pairs across helper \
                   functions would scatter the exact frame-scoping hazards \
                   this function's own doc walks through in order"
@@ -3073,14 +3096,6 @@ impl InferPass<'_, '_> {
                 self.annotated.insert(p.name.text.clone(), ty);
             }
         }
-        // Issue #1924 follow-up review on #1910: reset the taint flag to a
-        // fresh baseline for this lambda's own walk (mirrors the
-        // `return_ty`/`has_value_return` reset below) and save whatever the
-        // enclosing frame's value was, so a NESTED lambda's own dotted-field
-        // read cannot spuriously taint the ENCLOSING lambda's overlay too —
-        // each `infer_lambda` call judges only what its *own* body walk hit.
-        let outer_dotted_field_read_tainted =
-            std::mem::replace(&mut self.dotted_field_read_tainted, false);
         // Issue #1910: capture the body's own derivation of the lambda's
         // return type and each param's type — read back from `self.locals`
         // *before* any restore below discards it, into plain local
@@ -3237,25 +3252,6 @@ impl InferPass<'_, '_> {
                     .collect();
                 (ty, narrowed)
             }
-        };
-        // Issue #1924 follow-up review on #1910: if anything during this
-        // lambda's own walk hit the mistyped dotted-field-read case (see
-        // `Self::dotted_field_read_tainted`'s field doc), the `body_ty`/
-        // `narrowed_params` just computed above may have been poisoned by an
-        // ordinary `unify`/`observe` reachable from that mistyped value —
-        // discard them in favor of the pre-#1910 posture (an honest
-        // `Unknown`, overlaid by the written annotation below exactly like
-        // it was before this lambda ever read its own body back). Restore
-        // the enclosing frame's own taint state — consumed here, not
-        // propagated outward, exactly like `saved`/`saved_annotated` above.
-        let tainted = std::mem::replace(
-            &mut self.dotted_field_read_tainted,
-            outer_dotted_field_read_tainted,
-        );
-        let (body_ty, narrowed_params) = if tainted {
-            (Ty::Unknown, vec![Ty::Unknown; l.params.len()])
-        } else {
-            (body_ty, narrowed_params)
         };
         // Undo the `self.locals` and `self.annotated` shadows (mirrors the
         // `lambda_param_names` decrement below): restore whatever an
@@ -5001,11 +4997,11 @@ mod tests {
             pending_value_calls: Vec::new(),
             lambda_param_names: BTreeMap::new(),
             param_index: BTreeMap::new(),
+            param_names: BTreeSet::new(),
             param_writes: BTreeSet::new(),
             param_holes: BTreeSet::new(),
             pending_call_fn_args: Vec::new(),
             call_fn_args: BTreeMap::new(),
-            dotted_field_read_tainted: false,
         }
     }
 
@@ -5036,6 +5032,7 @@ mod tests {
             inferable: &inferable,
             list_names: &list_names,
             struct_names: &struct_names,
+            shapes: crate::structs::ShapeTable::EMPTY,
             handle_names: &handle_names,
             referrer_module: None,
             native: false,
@@ -5116,6 +5113,7 @@ mod tests {
             inferable: &inferable,
             list_names: &list_names,
             struct_names: &struct_names,
+            shapes: crate::structs::ShapeTable::EMPTY,
             handle_names: &handle_names,
             referrer_module: None,
             native: false,
@@ -5214,6 +5212,7 @@ mod tests {
             inferable: &inferable,
             list_names: &list_names,
             struct_names: &struct_names,
+            shapes: crate::structs::ShapeTable::EMPTY,
             handle_names: &handle_names,
             referrer_module: None,
             native: false,
@@ -5322,6 +5321,7 @@ mod tests {
             inferable: &inferable,
             list_names: &list_names,
             struct_names: &struct_names,
+            shapes: crate::structs::ShapeTable::EMPTY,
             handle_names: &handle_names,
             referrer_module: None,
             native: false,
@@ -5492,6 +5492,7 @@ mod tests {
             inferable: &inferable,
             list_names: &list_names,
             struct_names: &struct_names,
+            shapes: crate::structs::ShapeTable::EMPTY,
             handle_names: &handle_names,
             referrer_module: None,
             native: false,
@@ -5581,6 +5582,7 @@ mod tests {
             inferable: &inferable,
             list_names: &list_names,
             struct_names: &struct_names,
+            shapes: crate::structs::ShapeTable::EMPTY,
             handle_names: &handle_names,
             referrer_module: None,
             native: false,
@@ -5648,6 +5650,7 @@ mod tests {
             inferable: &inferable,
             list_names: &list_names,
             struct_names: &struct_names,
+            shapes: crate::structs::ShapeTable::EMPTY,
             handle_names: &handle_names,
             referrer_module: None,
             native: false,
@@ -5718,6 +5721,7 @@ mod tests {
             inferable: &inferable,
             list_names: &list_names,
             struct_names: &struct_names,
+            shapes: crate::structs::ShapeTable::EMPTY,
             handle_names: &handle_names,
             referrer_module: None,
             native: false,
@@ -5792,6 +5796,7 @@ mod tests {
             inferable: &inferable,
             list_names: &list_names,
             struct_names: &struct_names,
+            shapes: crate::structs::ShapeTable::EMPTY,
             handle_names: &handle_names,
             referrer_module: None,
             native: false,
@@ -5865,6 +5870,7 @@ mod tests {
             inferable: &inferable,
             list_names: &list_names,
             struct_names: &struct_names,
+            shapes: crate::structs::ShapeTable::EMPTY,
             handle_names: &handle_names,
             referrer_module: None,
             native: false,
@@ -5965,6 +5971,7 @@ mod tests {
             inferable: &inferable,
             list_names: &list_names,
             struct_names: &struct_names,
+            shapes: crate::structs::ShapeTable::EMPTY,
             handle_names: &handle_names,
             referrer_module: None,
             native: false,

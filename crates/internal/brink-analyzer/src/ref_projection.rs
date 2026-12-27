@@ -292,7 +292,7 @@ pub fn check_strict(
     index: &SymbolIndex,
     resolutions: &ResolutionMap,
 ) -> Vec<Diagnostic> {
-    let shapes = declared_shapes(files, index);
+    let shapes = declared_shapes(files, index, None);
     let var_seeds = declared_var_shapes(files, index);
     let mut out = Vec::new();
     for &(file, hir) in files {
