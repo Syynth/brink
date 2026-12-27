@@ -64,6 +64,7 @@ use brink_ir::{
 use rowan::TextRange;
 
 use crate::annotations;
+use crate::body_scope::BodyScope;
 use crate::infer::{
     FieldAssignMismatch, InferenceResult, InferredSig, Ty, is_string_numeric_concat,
 };
@@ -364,18 +365,14 @@ pub fn check(
             index,
             globals: &globals,
             signatures: &inference.signatures,
-            bodies: &inference.bodies,
             resolution_by_range: &resolution_by_range,
-            current_knot_name: None,
-            knot_locals: None,
-            stitch_locals: None,
-            lambda_locals: Vec::new(),
+            scope: BodyScope::new(file, index, &inference.bodies),
             diagnostics: &mut out,
         };
         // Issue #2098: `ConstructionVisitor::enter_expr` has no state that
         // needs resetting between the block tree and a file-level
-        // declaration's own initializer (`locals` is already `None` at this
-        // scope) — so the shared entry point covers both in one drive, and
+        // declaration's own initializer (`BodyScope::enter_decl` drops the
+        // enclosing body) — so the shared entry point covers both in one drive, and
         // the hand-rolled `check_expr`/`expr_children` mirror of
         // `visit::visit`'s own descent this used to need is gone.
         visit::visit_with_decl_initializers(hir, &mut v);
@@ -428,26 +425,30 @@ pub fn check_assignments(
             (file, scope)
         })
         .collect();
+    let root_files: BTreeMap<DefinitionId, FileId> = files
+        .iter()
+        .map(|&(file, _)| (crate::infer::root_content_def_id(file), file))
+        .collect();
     let mut out = Vec::new();
     for (def, body) in &inference.bodies {
-        let Some(info) = index.symbols.get(def) else {
-            continue;
+        // Root content is the one body with no symbol.
+        let file = match index.symbols.get(def) {
+            Some(info) => info.file,
+            None => match root_files.get(def) {
+                Some(&file) => file,
+                None => continue,
+            },
         };
-        let Some(scope) = scopes.get(&info.file) else {
+        let Some(scope) = scopes.get(&file) else {
             continue;
         };
         for fact in &body.field_assign_mismatches {
-            check_field_assign_mismatch(fact, info.file, scope, index, &shapes, &mut out);
+            check_field_assign_mismatch(fact, file, scope, index, &shapes, &mut out);
         }
         let mut reported = BTreeSet::new();
         for read in &body.unknown_field_reads {
             if reported.insert(range_key(read.range)) {
-                out.push(unknown_field(
-                    info.file,
-                    read.range,
-                    &read.shape,
-                    &read.field,
-                ));
+                out.push(unknown_field(file, read.range, &read.shape, &read.field));
             }
         }
     }
@@ -715,46 +716,9 @@ struct ConstructionVisitor<'a> {
     index: &'a SymbolIndex,
     globals: &'a BTreeMap<DefinitionId, Ty>,
     signatures: &'a BTreeMap<DefinitionId, InferredSig>,
-    bodies: &'a BTreeMap<DefinitionId, crate::infer::BodyTypes>,
     resolution_by_range: &'a BTreeMap<(u32, u32), DefinitionId>,
-    /// The currently-open knot's own name — `enter_stitch` needs it to
-    /// reconstruct the qualified `knot.stitch` name a stitch is indexed
-    /// under (mirrors `strict::check_value_calls`' own lookup).
-    current_knot_name: Option<String>,
-    /// The enclosing knot's own finalized locals, set for the duration of
-    /// its body (and every stitch nested inside it — `visit::visit` walks a
-    /// knot's own body before descending into its stitches, so a stitch's
-    /// `enter_stitch` overrides this with its *own* locals rather than
-    /// inheriting the parent knot's).
-    knot_locals: Option<&'a BTreeMap<String, Ty>>,
-    /// The currently-open stitch's own finalized locals, if any — takes
-    /// priority over `knot_locals` while set.
-    stitch_locals: Option<&'a BTreeMap<String, Ty>>,
-    /// Issue #2773: a stack of pruned-locals frames, one per currently-open
-    /// lambda literal (innermost last) — pushed in `enter_lambda`, popped in
-    /// `exit_lambda`. Takes priority over `stitch_locals`/`knot_locals`
-    /// while non-empty, so an expression inside a lambda's own body sees its
-    /// own bindings' types (or "unclassifiable") instead of a same-named
-    /// outer binding's.
-    lambda_locals: Vec<BTreeMap<String, Ty>>,
+    scope: BodyScope<'a>,
     diagnostics: &'a mut Vec<Diagnostic>,
-}
-
-impl ConstructionVisitor<'_> {
-    fn current_locals(&self) -> Option<&BTreeMap<String, Ty>> {
-        self.lambda_locals
-            .last()
-            .or_else(|| self.stitch_locals.or(self.knot_locals))
-    }
-
-    /// The `DefinitionId` a knot/stitch's own name resolves to, mirroring
-    /// `strict::check_escapes`'/`check_value_calls`' own lookup — a top-level
-    /// stitch promoted to knot status is indexed under `SymbolKind::Stitch`
-    /// (#626), hence the `knot.ptr`-derived `kind`.
-    fn knot_def_id(&self, knot: &Knot) -> Option<DefinitionId> {
-        let kind = knot.symbol_kind();
-        annotations::def_id_for(self.index, self.file, kind, &knot.name.text)
-    }
 }
 
 impl HirVisitor for ConstructionVisitor<'_> {
@@ -763,67 +727,52 @@ impl HirVisitor for ConstructionVisitor<'_> {
     }
 
     fn enter_knot(&mut self, knot: &Knot) {
-        self.current_knot_name = Some(knot.name.text.clone());
-        self.knot_locals = self
-            .knot_def_id(knot)
-            .and_then(|id| self.bodies.get(&id))
-            .map(|b| &b.locals);
+        self.scope.enter_knot(knot);
     }
 
     fn exit_knot(&mut self, _knot: &Knot) {
-        self.current_knot_name = None;
-        self.knot_locals = None;
+        self.scope.exit_knot();
     }
 
     fn enter_stitch(&mut self, stitch: &Stitch) {
-        // Stitches are indexed by qualified `knot.stitch` name (mirrors
-        // `strict::check_escapes`'/`check_value_calls`' own lookup).
-        // `visit::visit` only ever calls `enter_stitch` nested inside an
-        // `enter_knot`/`exit_knot` pair, so `current_knot_name` is always
-        // set here.
-        self.stitch_locals = self.current_knot_name.as_ref().and_then(|knot_name| {
-            let qualified = format!("{knot_name}.{}", stitch.name.text);
-            annotations::def_id_for(self.index, self.file, SymbolKind::Stitch, &qualified)
-                .and_then(|id| self.bodies.get(&id))
-                .map(|b| &b.locals)
-        });
+        self.scope.enter_stitch(stitch);
     }
 
     fn exit_stitch(&mut self, _stitch: &Stitch) {
-        self.stitch_locals = None;
+        self.scope.exit_stitch();
+    }
+
+    fn enter_var_decl(&mut self, _var: &brink_ir::VarDecl) {
+        self.scope.enter_decl();
+    }
+
+    fn enter_const_decl(&mut self, _const: &brink_ir::ConstDecl) {
+        self.scope.enter_decl();
     }
 
     fn enter_expr(&mut self, expr: &Expr) {
         if let Expr::StructLiteral(sl) = expr {
-            // Built from direct field projections (not `self.ctx()`/
-            // `self.current_locals()`) so the borrow checker sees this only
-            // borrows `index`/`globals`/`signatures`/`resolution_by_range`/
-            // the three locals fields, disjoint from the `self.diagnostics`
-            // reborrow below — a method call opaquely borrows the whole
-            // `&self` receiver for as long as its return value lives, which
-            // would conflict with `self.diagnostics` inside the same call.
+            // Built from the fields rather than by a method, so that it
+            // doesn't borrow all of `self` while `self.diagnostics` is
+            // borrowed below.
             let ctx = MistypeCtx {
                 index: self.index,
                 globals: self.globals,
                 signatures: self.signatures,
                 resolution_by_range: self.resolution_by_range,
                 field_types: self.field_types,
-                locals: self
-                    .lambda_locals
-                    .last()
-                    .or_else(|| self.stitch_locals.or(self.knot_locals)),
+                locals: self.scope.locals(),
             };
             check_literal(sl, self.file, self.shapes, &ctx, self.diagnostics);
         }
     }
 
     fn enter_lambda(&mut self, l: &brink_ir::LambdaExpr) {
-        let pruned = pruned_locals_for_lambda(l, self.index, self.current_locals());
-        self.lambda_locals.push(pruned);
+        self.scope.enter_lambda(l);
     }
 
     fn exit_lambda(&mut self, _l: &brink_ir::LambdaExpr) {
-        self.lambda_locals.pop();
+        self.scope.exit_lambda();
     }
 }
 

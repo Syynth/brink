@@ -1,4 +1,4 @@
-VAR memo = 0
+VAR memo: Map<string, int> = #{}
 
 ~ {
     memo = #{}

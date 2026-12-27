@@ -124,11 +124,10 @@ use brink_format::DefinitionId;
 use brink_ir::hir::visit::{self, HirVisitor};
 use brink_ir::{
     Diagnostic, DiagnosticCode, Expr, FileId, HirFile, Knot, ResolutionMap, Stitch, SymbolIndex,
-    SymbolKind,
 };
 use rowan::TextRange;
 
-use crate::annotations;
+use crate::body_scope::BodyScope;
 use crate::infer::{InferenceResult, InferredSig, Ty};
 use crate::structs::{self, MistypeCtx};
 
@@ -160,19 +159,15 @@ pub fn check(
             index,
             globals: &globals,
             signatures: &inference.signatures,
-            bodies: &inference.bodies,
             resolution_by_range: &resolution_by_range,
             field_types: field_types.for_file(file),
-            current_knot_name: None,
-            knot_locals: None,
-            stitch_locals: None,
-            lambda_locals: Vec::new(),
+            scope: BodyScope::new(file, index, &inference.bodies),
             diagnostics: &mut out,
         };
         // Issue #2098: `ContainsVisitor::enter_expr` has no state that needs
         // resetting between the block tree and a file-level declaration's
-        // own initializer (`locals` is already `None` at this scope, same
-        // as its file-scope value) — so the shared entry point covers both
+        // own initializer (`BodyScope::enter_decl` drops the enclosing
+        // body) — so the shared entry point covers both
         // in one drive, and the hand-rolled `check_expr`/`expr_children`
         // mirror of `visit::visit`'s own descent this used to need is gone.
         visit::visit_with_decl_initializers(hir, &mut v);
@@ -185,41 +180,10 @@ struct ContainsVisitor<'a> {
     index: &'a SymbolIndex,
     globals: &'a BTreeMap<DefinitionId, Ty>,
     signatures: &'a BTreeMap<DefinitionId, InferredSig>,
-    bodies: &'a BTreeMap<DefinitionId, crate::infer::BodyTypes>,
     resolution_by_range: &'a BTreeMap<(u32, u32), DefinitionId>,
     field_types: structs::FieldTypes<'a>,
-    /// The currently-open knot's own name — `enter_stitch` needs it to
-    /// reconstruct the qualified `knot.stitch` name a stitch is indexed
-    /// under. Mirrors `conversions::ConversionVisitor`'s identical field.
-    current_knot_name: Option<String>,
-    /// The enclosing knot's own finalized locals, set for the duration of
-    /// its body (and every stitch nested inside it, until `enter_stitch`
-    /// overrides it with the stitch's own).
-    knot_locals: Option<&'a BTreeMap<String, Ty>>,
-    /// The currently-open stitch's own finalized locals, if any — takes
-    /// priority over `knot_locals` while set.
-    stitch_locals: Option<&'a BTreeMap<String, Ty>>,
-    /// Issue #2773: a stack of pruned-locals frames, one per currently-open
-    /// lambda literal (innermost last). Mirrors
-    /// `structs::ConstructionVisitor`'s identical field/hook pair exactly —
-    /// see that field's own doc.
-    lambda_locals: Vec<BTreeMap<String, Ty>>,
+    scope: BodyScope<'a>,
     diagnostics: &'a mut Vec<Diagnostic>,
-}
-
-impl ContainsVisitor<'_> {
-    fn current_locals(&self) -> Option<&BTreeMap<String, Ty>> {
-        self.lambda_locals
-            .last()
-            .or_else(|| self.stitch_locals.or(self.knot_locals))
-    }
-
-    /// The `DefinitionId` a knot/stitch's own name resolves to — mirrors
-    /// `conversions::ConversionVisitor::knot_def_id` exactly.
-    fn knot_def_id(&self, knot: &Knot) -> Option<DefinitionId> {
-        let kind = knot.symbol_kind();
-        annotations::def_id_for(self.index, self.file, kind, &knot.name.text)
-    }
 }
 
 impl HirVisitor for ContainsVisitor<'_> {
@@ -228,31 +192,27 @@ impl HirVisitor for ContainsVisitor<'_> {
     }
 
     fn enter_knot(&mut self, knot: &Knot) {
-        self.current_knot_name = Some(knot.name.text.clone());
-        self.knot_locals = self
-            .knot_def_id(knot)
-            .and_then(|id| self.bodies.get(&id))
-            .map(|b| &b.locals);
+        self.scope.enter_knot(knot);
     }
 
     fn exit_knot(&mut self, _knot: &Knot) {
-        self.current_knot_name = None;
-        self.knot_locals = None;
+        self.scope.exit_knot();
     }
 
     fn enter_stitch(&mut self, stitch: &Stitch) {
-        // Stitches are indexed by qualified `knot.stitch` name — mirrors
-        // `conversions::ConversionVisitor::enter_stitch` exactly.
-        self.stitch_locals = self.current_knot_name.as_ref().and_then(|knot_name| {
-            let qualified = format!("{knot_name}.{}", stitch.name.text);
-            annotations::def_id_for(self.index, self.file, SymbolKind::Stitch, &qualified)
-                .and_then(|id| self.bodies.get(&id))
-                .map(|b| &b.locals)
-        });
+        self.scope.enter_stitch(stitch);
     }
 
     fn exit_stitch(&mut self, _stitch: &Stitch) {
-        self.stitch_locals = None;
+        self.scope.exit_stitch();
+    }
+
+    fn enter_var_decl(&mut self, _var: &brink_ir::VarDecl) {
+        self.scope.enter_decl();
+    }
+
+    fn enter_const_decl(&mut self, _const: &brink_ir::ConstDecl) {
+        self.scope.enter_decl();
     }
 
     fn enter_expr(&mut self, expr: &Expr) {
@@ -266,21 +226,17 @@ impl HirVisitor for ContainsVisitor<'_> {
             signatures: self.signatures,
             resolution_by_range: self.resolution_by_range,
             field_types: self.field_types,
-            locals: self
-                .lambda_locals
-                .last()
-                .or_else(|| self.stitch_locals.or(self.knot_locals)),
+            locals: self.scope.locals(),
         };
         check_call(expr, self.file, &ctx, self.diagnostics);
     }
 
     fn enter_lambda(&mut self, l: &brink_ir::LambdaExpr) {
-        let pruned = structs::pruned_locals_for_lambda(l, self.index, self.current_locals());
-        self.lambda_locals.push(pruned);
+        self.scope.enter_lambda(l);
     }
 
     fn exit_lambda(&mut self, _l: &brink_ir::LambdaExpr) {
-        self.lambda_locals.pop();
+        self.scope.exit_lambda();
     }
 }
 
@@ -781,7 +737,7 @@ mod tests {
         // that exact reason (this fixture pins the load-bearing dependency
         // named above).
         let mismatch_diags =
-            annotations::mismatches(&[(FileId(0), &hir)], &index, &inference, None);
+            crate::annotations::mismatches(&[(FileId(0), &hir)], &index, &inference, None);
         assert!(mismatch_diags.is_empty(), "{mismatch_diags:?}");
     }
 
@@ -804,7 +760,7 @@ mod tests {
             "E152 itself still never sees this position: {diags:?}"
         );
         let mismatch_diags =
-            annotations::mismatches(&[(FileId(0), &hir)], &index, &inference, None);
+            crate::annotations::mismatches(&[(FileId(0), &hir)], &index, &inference, None);
         assert_eq!(mismatch_diags.len(), 1, "{mismatch_diags:?}");
         assert_eq!(mismatch_diags[0].code, DiagnosticCode::E063);
         assert_eq!(

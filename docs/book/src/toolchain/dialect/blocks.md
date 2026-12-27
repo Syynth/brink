@@ -6,7 +6,7 @@ brink dialect adds a second shape: a **multi-line logic block**, opened by a
 `~` line whose expression is `{`.
 
 ```ink
-VAR items = 0
+VAR items: Array<int> = #[]
 VAR total = 0
 
 ~ {

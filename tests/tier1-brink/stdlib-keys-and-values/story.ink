@@ -1,4 +1,4 @@
-VAR m = 0
+VAR m: Map<string, int> = #{}
 
 ~ {
     m = #{"z": 1, "a": 2, "m": 3}

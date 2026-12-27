@@ -845,7 +845,8 @@ fn type_ref_to_ty(t: &TypeRef, types: &BTreeMap<String, brink_ir::SemanticTypeDe
 /// `option_conditions::check`) must call this rather than re-deriving the
 /// formula inline, so a future move to module-qualified ids only has to
 /// change once.
-pub(crate) fn root_content_def_id(file: FileId) -> DefinitionId {
+#[must_use]
+pub fn root_content_def_id(file: FileId) -> DefinitionId {
     DefinitionId::new(DefinitionTag::LocalVar, u64::from(file.0))
 }
 

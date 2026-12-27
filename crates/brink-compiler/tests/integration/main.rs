@@ -48,6 +48,7 @@ mod issue_3698_choice_line_diverts;
 mod issue_3744_missing_local;
 mod issue_3763_field_types;
 mod issue_3766_leading_blank_value;
+mod issue_3767_root_content_types;
 mod issue_3771_vector_arithmetic;
 mod issue_3773_ink_function_types;
 mod ns_a4_ordering;

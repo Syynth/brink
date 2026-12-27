@@ -39,7 +39,7 @@ STRUCT Point = #{
 }
 
 VAR p: Point = Point#{x: 0.0, y: 0.0}
-VAR total = 0
+VAR total = 0.0
 
 ~ {
     p = Point#{x: 0.0, y: 0.0}

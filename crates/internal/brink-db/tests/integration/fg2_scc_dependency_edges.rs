@@ -258,3 +258,37 @@ fn a_field_read_follows_the_declared_type_and_survives_other_edits() {
     let after_field = db.infer_body(reader).expect("reader has a body");
     assert_eq!(local(&after_field), Some("string".to_string()));
 }
+
+/// Issue #3767: content before a file's first knot is a body like any other,
+/// and editing one file's doesn't re-infer another file's bodies.
+#[test]
+fn editing_one_files_root_content_leaves_other_bodies_alone() {
+    let local =
+        |body: &brink_analyzer::BodyTypes| body.locals.get("v").map(brink_analyzer::Ty::display);
+    let mut db = ProjectDb::new();
+    let a = db.set_file("a.ink", "~ temp v = 1\n{v}\n-> END\n".to_owned());
+    let b = db.set_file(
+        "b.ink",
+        "~ temp v = 1\n{v}\n-> END\n=== helper ===\n~ temp v = 1\n-> DONE\n".to_owned(),
+    );
+    let top_a = brink_analyzer::root_content_def_id(a);
+    let others = [
+        brink_analyzer::root_content_def_id(b),
+        def_named(&db, "helper"),
+    ];
+    let bodies = |db: &ProjectDb| others.map(|def| db.infer_body(def).expect("has a body"));
+    assert_eq!(
+        local(&db.infer_body(top_a).expect("has a body")),
+        Some("int".to_string())
+    );
+    let before = bodies(&db);
+
+    db.update_file("a.ink", "~ temp v = \"s\"\n{v}\n-> END\n".to_owned());
+    assert_eq!(
+        local(&db.infer_body(top_a).expect("has a body")),
+        Some("string".to_string())
+    );
+    for (before, after) in before.iter().zip(&bodies(&db)) {
+        assert!(Arc::ptr_eq(before, after));
+    }
+}

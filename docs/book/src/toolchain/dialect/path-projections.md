@@ -25,9 +25,8 @@ exist only at the boundary where a `ref` parameter is being bound.
 
 ```ink
 STRUCT NPC = #{hp: int, name: string}
-VAR npc = 0
+VAR npc = NPC#{hp: 10, name: "Aeris"}
 
-~ npc = NPC#{hp: 10, name: "Aeris"}
 ~ heal(ref npc.hp, 5)
 {npc.name} has {npc.hp} HP.
 -> END
@@ -61,7 +60,7 @@ variable that produced an index afterward never retargets an
 already-created projection:
 
 ```ink
-VAR inventory = 0
+VAR inventory: Array<int> = #[]
 
 ~ inventory = #[10, 20, 30]
 ~ temp idx = 0
@@ -91,9 +90,8 @@ recent write through any projection left behind:
 
 ```ink
 STRUCT NPC = #{hp: int, name: string}
-VAR npc = 0
+VAR npc = NPC#{hp: 0, name: "Aeris"}
 
-~ npc = NPC#{hp: 0, name: "Aeris"}
 ~ heal(ref npc.hp, 5)
 ~ heal(ref npc.hp, 7)
 {npc.hp}
@@ -131,9 +129,8 @@ bare-cell `ref` can (see [Function Values](./function-values.md)):
 
 ```ink
 STRUCT NPC = #{hp: int, name: string}
-VAR npc = 0
+VAR npc = NPC#{hp: 5, name: "Aeris"}
 
-~ npc = NPC#{hp: 5, name: "Aeris"}
 ~ temp healer = #fn(heal, ref npc.hp)
 ~ temp result = healer(9)
 {result}
@@ -164,15 +161,15 @@ bare name:
 
 ```ink
 STRUCT NPC = #{hp: int, name: string}
-VAR npc = 0
+VAR npc = NPC#{hp: 5, name: "Aeris"}
 
-~ npc = NPC#{hp: 5, name: "Aeris"}
 ~ temp healer = #fn(heal, ref npc.hp)
 {healer}
 -> END
 
-=== function heal(ref hp: int, amount: int) ===
+=== function heal(ref hp: int, amount: int): int ===
 ~ hp = hp + amount
+~ return hp
 ```
 
 ```text

@@ -1,4 +1,4 @@
-VAR items = 0
+VAR items: Array<int> = #[]
 VAR total = 0
 
 ~ {

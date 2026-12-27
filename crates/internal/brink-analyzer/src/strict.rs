@@ -485,6 +485,21 @@ fn check_escapes(
     let names = annotations::TypeNames::new(index, manifest);
     let mut out = Vec::new();
     for &(file, hir) in files {
+        // Content before the first knot has temps but no params or return.
+        let root = crate::infer::root_content_def_id(file);
+        if let Some(body_types) = inference.bodies.get(&root) {
+            let start = TextRange::default();
+            check_slots(
+                file,
+                None,
+                start,
+                &[],
+                &hir.root_content,
+                &names,
+                body_types,
+                &mut out,
+            );
+        }
         for knot in &hir.knots {
             let kind = knot.symbol_kind();
             if let Some(id) = annotations::def_id_for(index, file, kind, &knot.name.text) {
@@ -599,7 +614,7 @@ pub(crate) fn check_external_escapes(
             let ty = sig.params.get(i).unwrap_or(&Ty::Unknown);
             emit_escape(
                 info.file,
-                &info.name,
+                Some(&info.name),
                 &format!("parameter `{}`", param.name),
                 info.range,
                 ty,
@@ -715,7 +730,7 @@ fn check_def(
         let ty = sig.params.get(i).unwrap_or(&Ty::Unknown);
         emit_escape(
             file,
-            def_label,
+            Some(def_label),
             &format!("parameter `{}`", p.name.text),
             p.name.range,
             ty,
@@ -787,7 +802,7 @@ fn check_def(
             let annotated = return_type.is_some_and(|rt| annotations::resolve(rt, names).is_some());
             emit_escape(
                 file,
-                def_label,
+                Some(def_label),
                 "return type",
                 name_range,
                 &sig.return_ty,
@@ -805,6 +820,33 @@ fn check_def(
             });
         }
     }
+
+    check_slots(
+        file,
+        Some(def_label),
+        name_range,
+        params,
+        body,
+        names,
+        body_types,
+        out,
+    );
+}
+
+/// The temp and lambda half of [`check_def`]. `def_label` is `None` for a
+/// file's root content, which has no name.
+#[expect(clippy::too_many_arguments, reason = "internal helper, not public API")]
+fn check_slots(
+    file: FileId,
+    def_label: Option<&str>,
+    name_range: TextRange,
+    params: &[brink_ir::Param],
+    body: &Block,
+    names: &annotations::TypeNames,
+    body_types: &crate::infer::BodyTypes,
+    out: &mut Vec<brink_ir::Diagnostic>,
+) {
+    let knock_on = !body_types.unknown_field_reads.is_empty();
 
     // Temps: an explicit ascription (`~ temp x: T = ...`) exempts the slot
     // the same way a param annotation does (Unknown-escape only, per above).
@@ -860,13 +902,17 @@ fn check_def(
 /// annotation heals).
 fn emit_escape(
     file: FileId,
-    def_label: &str,
+    def_label: Option<&str>,
     slot_label: &str,
     range: TextRange,
     ty: &Ty,
     annotated: bool,
     out: &mut Vec<brink_ir::Diagnostic>,
 ) {
+    let slot = def_label.map_or_else(
+        || slot_label.to_owned(),
+        |def_label| format!("`{def_label}`'s {slot_label}"),
+    );
     match classify(ty) {
         Escape::Clean => {}
         Escape::Unknown if annotated => {}
@@ -874,7 +920,7 @@ fn emit_escape(
             file,
             range,
             message: format!(
-                "`{def_label}`'s {slot_label} escapes strict inference as Unknown — \
+                "{slot} escapes strict inference as Unknown — \
                  annotate or restructure"
             ),
             code: brink_ir::DiagnosticCode::E065,
@@ -883,7 +929,7 @@ fn emit_escape(
             file,
             range,
             message: format!(
-                "`{def_label}`'s {slot_label} is Conflicted under strict types — its uses \
+                "{slot} is Conflicted under strict types — its uses \
                  disagree on its type (observed as `{}`)",
                 ty.display()
             ),
@@ -983,22 +1029,7 @@ fn check_value_calls(
 
     let mut out = Vec::new();
     for &(file, hir) in files {
-        let mut def_ids: Vec<DefinitionId> = Vec::new();
-        for knot in &hir.knots {
-            let kind = knot.symbol_kind();
-            if let Some(id) = annotations::def_id_for(index, file, kind, &knot.name.text) {
-                def_ids.push(id);
-            }
-            for stitch in &knot.stitches {
-                let qualified = format!("{}.{}", knot.name.text, stitch.name.text);
-                if let Some(id) =
-                    annotations::def_id_for(index, file, SymbolKind::Stitch, &qualified)
-                {
-                    def_ids.push(id);
-                }
-            }
-        }
-        for id in def_ids {
+        for id in body_def_ids(file, hir, index) {
             let Some(body) = inference.bodies.get(&id) else {
                 continue;
             };
@@ -1104,32 +1135,7 @@ fn check_direct_call_args(
 ) -> Vec<brink_ir::Diagnostic> {
     let mut out = Vec::new();
     for &(file, hir) in files {
-        let mut def_ids: Vec<DefinitionId> = Vec::new();
-        // Issue #1903: add root_content's synthetic ID to the list of defs
-        // to check, just as collect_defs synthesizes it for inference.
-        // Mirrors check_typed_assign_mismatches below — without this, a
-        // direct call (or #fn literal) at the top level of an ink file's
-        // root_content silently drops its recorded facts (2026-08 review,
-        // issue #2001).
-        if !hir.root_content.stmts.is_empty() {
-            let synthetic_id = crate::infer::root_content_def_id(file);
-            def_ids.push(synthetic_id);
-        }
-        for knot in &hir.knots {
-            let kind = knot.symbol_kind();
-            if let Some(id) = annotations::def_id_for(index, file, kind, &knot.name.text) {
-                def_ids.push(id);
-            }
-            for stitch in &knot.stitches {
-                let qualified = format!("{}.{}", knot.name.text, stitch.name.text);
-                if let Some(id) =
-                    annotations::def_id_for(index, file, SymbolKind::Stitch, &qualified)
-                {
-                    def_ids.push(id);
-                }
-            }
-        }
-        for id in def_ids {
+        for id in body_def_ids(file, hir, index) {
             let Some(body) = inference.bodies.get(&id) else {
                 continue;
             };
@@ -1396,22 +1402,7 @@ fn check_array_remove_calls(
 ) -> Vec<brink_ir::Diagnostic> {
     let mut out = Vec::new();
     for &(file, hir) in files {
-        let mut def_ids: Vec<DefinitionId> = Vec::new();
-        for knot in &hir.knots {
-            let kind = knot.symbol_kind();
-            if let Some(id) = annotations::def_id_for(index, file, kind, &knot.name.text) {
-                def_ids.push(id);
-            }
-            for stitch in &knot.stitches {
-                let qualified = format!("{}.{}", knot.name.text, stitch.name.text);
-                if let Some(id) =
-                    annotations::def_id_for(index, file, SymbolKind::Stitch, &qualified)
-                {
-                    def_ids.push(id);
-                }
-            }
-        }
-        for id in def_ids {
+        for id in body_def_ids(file, hir, index) {
             let Some(body) = inference.bodies.get(&id) else {
                 continue;
             };
@@ -1461,6 +1452,13 @@ fn check_void_assignments(
     let mut out = Vec::new();
     for &(file, hir) in files {
         let resolution_by_range = resolution_index(resolutions, file);
+        check_void_block(
+            file,
+            &hir.root_content,
+            &void_defs,
+            &resolution_by_range,
+            &mut out,
+        );
         for knot in &hir.knots {
             check_void_block(file, &knot.body, &void_defs, &resolution_by_range, &mut out);
             for stitch in &knot.stitches {

@@ -2,8 +2,8 @@ STRUCT Bag = #{
     items: Array<int>,
 }
 
-VAR a = 0
-VAR b = 0
+VAR a: Bag = Bag#{items: #[]}
+VAR b: Bag = Bag#{items: #[]}
 
 ~ {
     a = Bag#{items: #[1, 2]}

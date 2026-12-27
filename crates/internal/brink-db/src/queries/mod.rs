@@ -315,6 +315,7 @@ impl Default for BrinkDatabase {
                 // project file's HIR.
                 .ingredient::<inference_index_query>()
                 .ingredient::<inferable_defs_query>()
+                .ingredient::<root_bodies_query>()
                 .ingredient::<index_names_query>()
                 .ingredient::<struct_shapes_query>()
                 .ingredient::<def_body_query>()
@@ -1461,6 +1462,40 @@ pub(crate) fn inferable_defs_query(
     brink_analyzer::inferable_defs_from_index(index)
 }
 
+/// Each file's content before its first knot, by the id its body is inferred
+/// under (issue #3767).
+///
+/// Kept out of [`inferable_defs_query`]: nothing can call this content, and
+/// the symbol index has no entry for it, so it gets no effect row either.
+///
+/// Reads every file's HIR, so any edit re-runs it. The result changes only
+/// when a file gains or loses such content.
+#[salsa::tracked(returns(ref))]
+pub(crate) fn root_bodies_query(
+    db: &dyn salsa::Database,
+    project: ProjectInput,
+) -> BTreeMap<DefinitionId, FileId> {
+    project
+        .files(db)
+        .iter()
+        .filter(|file| {
+            let hir = &lowered_query(db, project, **file).hir;
+            !hir.root_content.stmts.is_empty()
+        })
+        .map(|file| file.file_id(db))
+        .map(|file| (brink_analyzer::root_content_def_id(file), file))
+        .collect()
+}
+
+/// The file an inferred body is in: a knot's or stitch's from the index, or
+/// the file whose root content it is.
+fn body_file(db: &dyn salsa::Database, project: ProjectInput, def: DefinitionId) -> Option<FileId> {
+    match inference_index_query(db, project).symbols.get(&def) {
+        Some(info) => Some(info.file),
+        None => root_bodies_query(db, project).get(&def).copied(),
+    }
+}
+
 /// The declared list, struct and module names every per-def inference query
 /// below needs. Its only input is [`inference_index_query`], which those
 /// queries already read, so sharing it adds no invalidation. Each of them
@@ -1531,7 +1566,7 @@ pub(crate) fn def_body_query<'db>(
 ) -> Option<Arc<DefBody>> {
     let index = inference_index_query(db, project);
     let def_id = def.def(db);
-    let declaring_file = index.symbols.get(&def_id)?.file;
+    let declaring_file = body_file(db, project, def_id)?;
     let file = project
         .files(db)
         .iter()
@@ -1572,7 +1607,7 @@ pub(crate) fn referenced_globals_query<'db>(
 ) -> Arc<BTreeSet<DefinitionId>> {
     let index = inference_index_query(db, project);
     let def_id = def.def(db);
-    let Some(declaring_file) = index.symbols.get(&def_id).map(|info| info.file) else {
+    let Some(declaring_file) = body_file(db, project, def_id) else {
         return Arc::new(BTreeSet::new());
     };
     let Some(file) = project
@@ -1622,7 +1657,7 @@ pub(crate) fn call_edges_query<'db>(
 ) -> Arc<BTreeSet<DefinitionId>> {
     let index = inference_index_query(db, project);
     let def_id = def.def(db);
-    let Some(declaring_file) = index.symbols.get(&def_id).map(|info| info.file) else {
+    let Some(declaring_file) = body_file(db, project, def_id) else {
         return Arc::new(BTreeSet::new());
     };
     let Some(file) = project
@@ -1664,7 +1699,7 @@ pub(crate) fn call_edges_query<'db>(
 pub(crate) fn call_graph_query(db: &dyn salsa::Database, project: ProjectInput) -> CallGraph {
     let defs = inferable_defs_query(db, project);
     let mut graph = CallGraph::new();
-    for &def in defs {
+    for &def in defs.iter().chain(root_bodies_query(db, project).keys()) {
         graph.add_node(def);
         let edges = call_edges_query(db, project, DefKey::new(db, def));
         for &callee in edges.iter() {
@@ -1897,7 +1932,7 @@ pub(crate) fn def_effect_atoms_query<'db>(
 ) -> Arc<brink_analyzer::EffectAtoms> {
     let index = inference_index_query(db, project);
     let def_id = def.def(db);
-    let Some(declaring_file) = index.symbols.get(&def_id).map(|info| info.file) else {
+    let Some(declaring_file) = body_file(db, project, def_id) else {
         return Arc::new(brink_analyzer::EffectAtoms::default());
     };
     let Some(file) = project

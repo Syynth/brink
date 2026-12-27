@@ -1,4 +1,4 @@
-VAR data = 0
+VAR data: Array<Map<string, Array<int>>> = #[]
 VAR result = 0
 
 ~ {

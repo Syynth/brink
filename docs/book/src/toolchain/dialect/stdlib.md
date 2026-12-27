@@ -16,8 +16,8 @@ supported; it collides with ink's dotted knot/stitch paths).
 | `remove_at(a, i)` | mutator | array, index | remove at index (shifts left); out of bounds faults |
 
 ```ink
-VAR arr = 0
-VAR m = 0
+VAR arr: Array<int> = #[]
+VAR m: Map<string, int> = #{}
 
 ~ {
     arr = #[10, 20, 30]
@@ -95,7 +95,7 @@ take → `make_mut` → write-back path indexed assignment uses, and a nested
 target works the same way an indexed assignment's chain does:
 
 ```ink
-VAR grid = 0
+VAR grid: Array<Array<int>> = #[]
 
 ~ {
     grid = #[#[1, 2], #[3]]
@@ -149,7 +149,7 @@ same name as a stdlib builtin, the author's definition wins, with a warning
 built-ins already use):
 
 ```ink
-VAR arr = 0
+VAR arr: Array<int> = #[]
 
 ~ {
     arr = #[1, 2, 3]

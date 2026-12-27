@@ -1,5 +1,5 @@
-VAR arr = 0
-VAR m = 0
+VAR arr: Array<int> = #[]
+VAR m: Map<string, int> = #{}
 
 ~ {
     arr = #[10, 20, 30]

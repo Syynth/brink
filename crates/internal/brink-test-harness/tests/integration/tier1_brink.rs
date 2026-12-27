@@ -187,7 +187,7 @@ STRUCT Inner = #{
 STRUCT Outer = #{
     inner: Inner,
 }
-VAR o = 0
+VAR o: Outer = Outer#{inner: Inner#{items: #[]}}
 ~ {
     o = Outer#{inner: Inner#{items: #[1, 2]}}
     push(o.inner.items, 3)
@@ -229,7 +229,7 @@ fn path_then_index_mutator_lvalue_is_e074_not_silently_misrouted() {
 STRUCT Bag = #{
     items: Array<Array<int>>,
 }
-VAR a = 0
+VAR a: Bag = Bag#{items: #[]}
 ~ {
     a = Bag#{items: #[#[1, 2], #[3, 4]]}
     push(a.items[0], 99)
@@ -264,7 +264,7 @@ fn path_then_index_plain_assignment_is_e074_not_silently_misrouted() {
 STRUCT Bag = #{
     items: Array<int>,
 }
-VAR a = 0
+VAR a: Bag = Bag#{items: #[]}
 ~ {
     a = Bag#{items: #[1, 2, 3]}
     a.items[0] = 99
@@ -297,7 +297,7 @@ fn field_access_then_index_root_is_e074_not_silently_misrouted() {
 STRUCT Bag = #{
     items: Array<int>,
 }
-VAR arr = 0
+VAR arr: Array<Bag> = #[]
 ~ {
     arr = #[Bag#{items: #[1, 2]}]
     arr[0].items[1] = 99
@@ -1317,7 +1317,7 @@ fn const_reference_nested_inside_an_array_default_still_compiles_clean() {
 #[test]
 fn mutator_used_in_expression_position_is_a_compile_error() {
     // Mutators return nothing (§5) — using the "result" is invalid.
-    let source = "VAR arr = 0\n~ {\n    arr = #[]\n    temp x = push(arr, 1)\n}\nDone.\n-> END\n";
+    let source = "VAR arr: Array<int> = #[]\n~ {\n    arr = #[]\n    temp x: int = push(arr, 1)\n}\nDone.\n-> END\n";
     let err = compile_brink(source).expect_err("mutator-as-expression must be a compile error");
     let diags = errors_of(&err);
     assert!(
@@ -1333,7 +1333,7 @@ fn stdlib_call_with_wrong_arity_warns() {
     // Arity mismatches are warnings throughout this codebase (E031 is also
     // how `resolve::check_arity` reports them for ordinary function calls)
     // — not a hard error, matching existing convention.
-    let source = "VAR arr = 0\n~ {\n    arr = #[1]\n    temp n = len(arr, 1)\n}\nDone.\n-> END\n";
+    let source = "VAR arr: Array<int> = #[]\n~ {\n    arr = #[1]\n    temp n = len(arr, 1)\n}\nDone.\n-> END\n";
     let out = compile_brink(source).expect("wrong arity is a warning, not a compile error");
     assert!(
         out.warnings
@@ -1394,7 +1394,7 @@ fn run_to_error(source: &str) -> brink_runtime::RuntimeError {
 
 #[test]
 fn remove_at_array_index_out_of_bounds_faults() {
-    let source = "VAR arr = 0\n~ {\n    arr = #[1, 2]\n    remove_at(arr, 5)\n}\nDone.\n-> END\n";
+    let source = "VAR arr: Array<int> = #[]\n~ {\n    arr = #[1, 2]\n    remove_at(arr, 5)\n}\nDone.\n-> END\n";
     let err = run_to_error(source);
     assert!(
         matches!(
@@ -1409,8 +1409,9 @@ fn remove_at_array_index_out_of_bounds_faults() {
 fn remove_on_an_array_faults() {
     // Issue #1484: `remove` is map-only now — an array root is
     // `NotIndexable`, not index-based removal (that's `remove_at`'s job).
-    let source = "VAR arr = 0\n~ {\n    arr = #[1, 2]\n    remove(arr, 0)\n}\nDone.\n-> END\n";
-    let err = run_to_error(source);
+    let source =
+        "VAR arr: Array<int> = #[]\n~ {\n    arr = #[1, 2]\n    remove(arr, 0)\n}\nDone.\n-> END\n";
+    let err = run_to_error_gradual(source);
     assert!(
         matches!(err, brink_runtime::RuntimeError::NotIndexable("array")),
         "expected NotIndexable(\"array\"), got {err:?}"
@@ -1420,7 +1421,7 @@ fn remove_on_an_array_faults() {
 #[test]
 fn remove_at_on_a_map_faults() {
     // The split's other half: `remove_at` no longer accepts a map.
-    let source = "VAR m = 0\n~ {\n    m = #{\"a\": 1}\n    remove_at(m, 0)\n}\nDone.\n-> END\n";
+    let source = "VAR m: Map<string, int> = #{}\n~ {\n    m = #{\"a\": 1}\n    remove_at(m, 0)\n}\nDone.\n-> END\n";
     let err = run_to_error(source);
     assert!(
         matches!(err, brink_runtime::RuntimeError::NotIndexable("map")),
@@ -1430,7 +1431,7 @@ fn remove_at_on_a_map_faults() {
 
 #[test]
 fn insert_array_index_out_of_bounds_faults() {
-    let source = "VAR arr = 0\n~ {\n    arr = #[1, 2]\n    insert(arr, 9, 3)\n}\nDone.\n-> END\n";
+    let source = "VAR arr: Array<int> = #[]\n~ {\n    arr = #[1, 2]\n    insert(arr, 9, 3)\n}\nDone.\n-> END\n";
     let err = run_to_error(source);
     assert!(
         matches!(
@@ -1472,7 +1473,7 @@ fn len_on_a_non_collection_faults() {
 #[test]
 fn keys_on_a_non_collection_faults() {
     let source = "VAR n = 5\n~ {\n    temp x = keys(n)\n}\nDone.\n-> END\n";
-    let err = run_to_error(source);
+    let err = run_to_error_gradual(source);
     assert!(
         matches!(err, brink_runtime::RuntimeError::NotIndexable("int")),
         "expected NotIndexable, got {err:?}"
@@ -1484,7 +1485,7 @@ fn keys_on_an_array_is_identity_pass_through_not_a_fault() {
     // `collection_keys`'s documented array branch: "returns the array itself
     // unchanged" — the single-opcode `for x in iterable` unification (§2/§5)
     // depends on this being total for arrays, not a fault.
-    let source = "VAR arr = 0\nVAR out = \"\"\n~ {\n    arr = #[7, 8, 9]\n    for x in keys(arr) {\n        out = out + \" \" + x\n    }\n}\n{out}\n-> END\n";
+    let source = "VAR arr: Array<int> = #[]\nVAR out = \"\"\n~ {\n    arr = #[7, 8, 9]\n    for x in keys(arr) {\n        out = out + \" \" + x\n    }\n}\n{out}\n-> END\n";
     let options = AnalysisOptions {
         dialect: Dialect::Brink,
         ..AnalysisOptions::default()
@@ -1510,9 +1511,8 @@ fn keys_on_an_array_is_identity_pass_through_not_a_fault() {
 #[test]
 fn values_on_an_array_faults() {
     // Unlike `keys`, `collection_values` is Map-only — no array pass-through.
-    let source =
-        "VAR arr = 0\n~ {\n    arr = #[1, 2, 3]\n    temp x = values(arr)\n}\nDone.\n-> END\n";
-    let err = run_to_error(source);
+    let source = "VAR arr: Array<int> = #[]\n~ {\n    arr = #[1, 2, 3]\n    temp x = values(arr)\n}\nDone.\n-> END\n";
+    let err = run_to_error_gradual(source);
     assert!(
         matches!(err, brink_runtime::RuntimeError::NotIndexable("array")),
         "expected NotIndexable(\"array\"), got {err:?}"
@@ -1522,7 +1522,7 @@ fn values_on_an_array_faults() {
 #[test]
 fn values_on_a_non_collection_faults() {
     let source = "VAR n = 5\n~ {\n    temp x = values(n)\n}\nDone.\n-> END\n";
-    let err = run_to_error(source);
+    let err = run_to_error_gradual(source);
     assert!(
         matches!(err, brink_runtime::RuntimeError::NotIndexable("int")),
         "expected NotIndexable, got {err:?}"
@@ -1560,8 +1560,7 @@ fn push_on_a_non_collection_faults() {
 
 #[test]
 fn map_index_get_absent_key_still_faults() {
-    let source =
-        "VAR m = 0\n~ {\n    m = #{\"a\": 1}\n    temp x = m[\"absent\"]\n}\nDone.\n-> END\n";
+    let source = "VAR m: Map<string, int> = #{}\n~ {\n    m = #{\"a\": 1}\n    temp x: int = m[\"absent\"]\n}\nDone.\n-> END\n";
     let err = run_to_error(source);
     assert!(
         matches!(err, brink_runtime::RuntimeError::MapKeyNotFound { ref key } if key == "absent"),
@@ -1571,7 +1570,7 @@ fn map_index_get_absent_key_still_faults() {
 
 #[test]
 fn map_index_get_with_non_key_domain_float_faults() {
-    let source = "VAR m = 0\n~ {\n    m = #{\"a\": 1}\n    temp x = m[3.5]\n}\nDone.\n-> END\n";
+    let source = "VAR m: Map<string, int> = #{}\n~ {\n    m = #{\"a\": 1}\n    temp x = m[3.5]\n}\nDone.\n-> END\n";
     let err = run_to_error(source);
     assert!(
         matches!(err, brink_runtime::RuntimeError::InvalidMapKeyType("float")),
@@ -1581,7 +1580,7 @@ fn map_index_get_with_non_key_domain_float_faults() {
 
 #[test]
 fn map_index_set_with_non_key_domain_float_faults() {
-    let source = "VAR m = 0\n~ {\n    m = #{\"a\": 1}\n    m[3.5] = 9\n}\nDone.\n-> END\n";
+    let source = "VAR m: Map<string, int> = #{}\n~ {\n    m = #{\"a\": 1}\n    m[3.5] = 9\n}\nDone.\n-> END\n";
     let err = run_to_error(source);
     assert!(
         matches!(err, brink_runtime::RuntimeError::InvalidMapKeyType("float")),
@@ -1591,7 +1590,7 @@ fn map_index_set_with_non_key_domain_float_faults() {
 
 #[test]
 fn map_insert_with_non_key_domain_float_key_faults() {
-    let source = "VAR m = 0\n~ {\n    m = #{\"a\": 1}\n    insert(m, 3.5, 9)\n}\nDone.\n-> END\n";
+    let source = "VAR m: Map<string, int> = #{}\n~ {\n    m = #{\"a\": 1}\n    insert(m, 3.5, 9)\n}\nDone.\n-> END\n";
     let err = run_to_error(source);
     assert!(
         matches!(err, brink_runtime::RuntimeError::InvalidMapKeyType("float")),
@@ -1601,7 +1600,7 @@ fn map_insert_with_non_key_domain_float_key_faults() {
 
 #[test]
 fn map_remove_with_non_key_domain_float_key_faults() {
-    let source = "VAR m = 0\n~ {\n    m = #{\"a\": 1}\n    remove(m, 3.5)\n}\nDone.\n-> END\n";
+    let source = "VAR m: Map<string, int> = #{}\n~ {\n    m = #{\"a\": 1}\n    remove(m, 3.5)\n}\nDone.\n-> END\n";
     let err = run_to_error(source);
     assert!(
         matches!(err, brink_runtime::RuntimeError::InvalidMapKeyType("float")),
@@ -1761,8 +1760,8 @@ fn float_of_a_list_faults_under_gradual() {
 
 #[test]
 fn int_of_an_array_faults_under_gradual() {
-    let source = "VAR arr = 0\n~ {\n    arr = #[1, 2]\n    temp x = int(arr)\n}\nDone.\n-> END\n";
-    let err = run_to_error(source);
+    let source = "VAR arr: Array<int> = #[]\n~ {\n    arr = #[1, 2]\n    temp x = int(arr)\n}\nDone.\n-> END\n";
+    let err = run_to_error_gradual(source);
     assert_eq!(
         err,
         brink_runtime::RuntimeError::InvalidConversionDomain {
@@ -1885,7 +1884,7 @@ fn every_stdlib_name_is_rejected_under_strict_ink_and_compiles_under_brink() {
     // an lvalue-first statement (§5).
     let brink_call_sites: [(&str, &str); 8] = [
         ("len", "temp x = len(arr)"),
-        ("keys", "temp x = keys(arr)"),
+        ("keys", "temp x = keys(m)"),
         ("values", "temp x = values(m)"),
         ("contains", "temp x = contains(arr, 1)"),
         ("push", "push(arr, 3)"),
@@ -1895,7 +1894,7 @@ fn every_stdlib_name_is_rejected_under_strict_ink_and_compiles_under_brink() {
     ];
     for (name, stmt) in brink_call_sites {
         let brink_source = format!(
-            "VAR arr = 0\nVAR m = 0\n~ {{\n    arr = #[1, 2]\n    m = #{{\"a\": 1}}\n    {stmt}\n}}\nDone.\n-> END\n"
+            "VAR arr: Array<int> = #[]\nVAR m: Map<string, int> = #{{}}\n~ {{\n    arr = #[1, 2]\n    m = #{{\"a\": 1}}\n    {stmt}\n}}\nDone.\n-> END\n"
         );
         compile_brink(&brink_source)
             .unwrap_or_else(|e| panic!("`{name}` must compile under brink dialect: {e:?}"));
@@ -2109,7 +2108,7 @@ fn calling_a_non_function_value_is_a_turn_terminating_fault() {
     // Gradual mode: `x(3)` where `x` holds an int is a dispatch fault — no
     // silent garbage (spec §3, value-model §11c).
     let src = "~ temp x = 5\n~ temp y = x(3)\nUnreachable {y}.\n-> END\n";
-    let err = run_expecting_fault(src).expect("calling an int must fault");
+    let err = run_expecting_fault_gradual(src).expect("calling an int must fault");
     assert!(
         matches!(err, brink_runtime::RuntimeError::NotCallable(_)),
         "expected NotCallable, got {err:?}"
@@ -2172,7 +2171,7 @@ fn binding_a_non_function_value_is_a_turn_terminating_fault() {
     // `bind(x, …)` where `x` is not a function value is a dispatch fault
     // (spec §3) — same NotCallable posture as calling a non-function.
     let src = "~ temp x = 5\n~ temp g = bind(x, 1)\nUnreachable {g}.\n-> END\n";
-    let err = run_expecting_fault(src).expect("binding a non-function must fault");
+    let err = run_expecting_fault_gradual(src).expect("binding a non-function must fault");
     assert!(
         matches!(err, brink_runtime::RuntimeError::NotCallable(_)),
         "expected NotCallable, got {err:?}"
@@ -2706,7 +2705,7 @@ fn author_defined_none_variable_shadows_the_literal_with_e035_warning() {
 fn clear_in_expression_position_is_a_compile_error() {
     // `clear` is a statement-only mutator (§5) — expression position is the
     // same E056 misuse as `push`/`insert`/`remove`.
-    let source = "~ temp m = #{\"a\": 1}\n~ temp x = clear(m)\nNope {x}.\n-> END\n";
+    let source = "~ temp m = #{\"a\": 1}\n~ temp x: int = clear(m)\nNope {x}.\n-> END\n";
     let err = compile_brink(source).expect_err("clear as an expression must be a compile error");
     let diags = errors_of(&err);
     assert!(
@@ -2910,7 +2909,7 @@ fn strict_ink_rejects_a_bare_none_expression() {
 #[test]
 fn min_on_a_non_array_is_a_turn_terminating_fault() {
     let src = "~ temp x = min(5)\nUnreachable {x}.\n-> END\n";
-    let err = run_expecting_fault(src).expect("min on an int must fault");
+    let err = run_expecting_fault_gradual(src).expect("min on an int must fault");
     assert!(
         matches!(
             err,
@@ -2923,7 +2922,7 @@ fn min_on_a_non_array_is_a_turn_terminating_fault() {
 #[test]
 fn min_over_mixed_type_elements_is_a_not_orderable_fault() {
     let src = "~ temp a = #[1, \"x\"]\n~ temp x = min(a)\nUnreachable {x}.\n-> END\n";
-    let err = run_expecting_fault(src).expect("mixed-type min must fault");
+    let err = run_expecting_fault_gradual(src).expect("mixed-type min must fault");
     assert!(
         matches!(
             err,
@@ -2960,7 +2959,7 @@ fn min_over_structs_without_compare_impl_is_not_orderable() {
 #[test]
 fn get_on_a_non_map_is_a_turn_terminating_fault() {
     let src = "~ temp a = #[1]\n~ temp x = get(a, 0)\nUnreachable {x}.\n-> END\n";
-    let err = run_expecting_fault(src).expect("get on an array must fault");
+    let err = run_expecting_fault_gradual(src).expect("get on an array must fault");
     assert!(
         matches!(
             err,
@@ -2975,7 +2974,7 @@ fn option_never_implicitly_unwraps_in_arithmetic() {
     // `some(1) + 1` — the ruled `Option[T] ≠ T` strictness at the runtime
     // (gradual-mode) backstop: a type fault, never a silent unwrap.
     let src = "~ temp x = some(1) + 1\nUnreachable {x}.\n-> END\n";
-    let err = run_expecting_fault(src).expect("some(1) + 1 must fault");
+    let err = run_expecting_fault_gradual(src).expect("some(1) + 1 must fault");
     assert!(
         matches!(err, brink_runtime::RuntimeError::TypeError(_)),
         "expected TypeError, got {err:?}"
@@ -2984,7 +2983,7 @@ fn option_never_implicitly_unwraps_in_arithmetic() {
 
 #[test]
 fn pop_through_a_global_mutates_the_cell_and_yields_the_element() {
-    let src = "VAR stack = 0\n~ stack = #[7, 8]\n~ temp x = pop(stack)\nPopped {x}, left {len(stack)}.\n-> END\n";
+    let src = "VAR stack: Array<int> = #[]\n~ stack = #[7, 8]\n~ temp x = pop(stack)\nPopped {x}, left {len(stack)}.\n-> END\n";
     let (program, tables) = compile_and_link(src);
     let mut story = Story::<DotNetRng>::new(program, tables);
     let out = run_to_end(&mut story);
@@ -3002,7 +3001,7 @@ fn pop_through_a_global_mutates_the_cell_and_yields_the_element() {
 fn option_in_conditional_guard_is_a_truthiness_fault() {
     // The exact `{r: …}` "did we find one?" guard A1 blessed — now a fault.
     let src = "~ temp r = find(\"ab\", \"b\")\n{r: found.}\n-> END\n";
-    let err = run_expecting_fault(src).expect("option in condition must fault");
+    let err = run_expecting_fault_gradual(src).expect("option in condition must fault");
     assert!(
         matches!(err, brink_runtime::RuntimeError::OptionTruthiness),
         "expected OptionTruthiness, got {err:?}"
@@ -3014,7 +3013,7 @@ fn none_in_conditional_guard_is_a_truthiness_fault_too() {
     // `none` is NOT falsy — absence has no truthiness either; the fault is
     // symmetric (no "presence is truthy / absence is falsy" halves).
     let src = "~ temp r = find(\"ab\", \"zz\")\n{r: found.|absent.}\n-> END\n";
-    let err = run_expecting_fault(src).expect("none in condition must fault");
+    let err = run_expecting_fault_gradual(src).expect("none in condition must fault");
     assert!(
         matches!(err, brink_runtime::RuntimeError::OptionTruthiness),
         "expected OptionTruthiness, got {err:?}"

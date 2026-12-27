@@ -108,7 +108,7 @@ proptest! {
             acc
         });
         let source = format!(
-            "STRUCT Bag = #{{\n    items: Array<int>,\n}}\nVAR a = 0\nVAR out = \"\"\n~ {{\n    a = Bag#{{items: {literal}}}\n{pushes}    for x in a.items {{\n        out = out + \" \" + x\n    }}\n}}\n{{out}}\n-> END\n",
+            "STRUCT Bag = #{{\n    items: Array<int>,\n}}\nVAR a: Bag = Bag#{{items: #[]}}\nVAR out = \"\"\n~ {{\n    a = Bag#{{items: {literal}}}\n{pushes}    for x in a.items {{\n        out = out + \" \" + x\n    }}\n}}\n{{out}}\n-> END\n",
         );
         let mut story = compile(&source);
         let out = run_to_completion_or_fault(&mut story).expect("no fault expected");
@@ -134,7 +134,7 @@ proptest! {
             base.iter().map(i32::to_string).collect::<Vec<_>>().join(", ")
         );
         let source = format!(
-            "STRUCT Bag = #{{\n    items: Array<int>,\n}}\nVAR a = 0\nVAR b = 0\nVAR out_a = \"\"\nVAR out_b = \"\"\n~ {{\n    a = Bag#{{items: {literal}}}\n    b = a\n    push(b.items, {v})\n    for x in a.items {{\n        out_a = out_a + \" \" + x\n    }}\n    for x in b.items {{\n        out_b = out_b + \" \" + x\n    }}\n}}\n{{out_a}}\nSPLIT\n{{out_b}}\n-> END\n",
+            "STRUCT Bag = #{{\n    items: Array<int>,\n}}\nVAR a: Bag = Bag#{{items: #[]}}\nVAR b: Bag = Bag#{{items: #[]}}\nVAR out_a = \"\"\nVAR out_b = \"\"\n~ {{\n    a = Bag#{{items: {literal}}}\n    b = a\n    push(b.items, {v})\n    for x in a.items {{\n        out_a = out_a + \" \" + x\n    }}\n    for x in b.items {{\n        out_b = out_b + \" \" + x\n    }}\n}}\n{{out_a}}\nSPLIT\n{{out_b}}\n-> END\n",
         );
         let mut story = compile(&source);
         let out = run_to_completion_or_fault(&mut story).expect("no fault expected");
@@ -155,7 +155,7 @@ proptest! {
 /// `docs/runtime-bench.md`).
 #[test]
 fn field_push_loop_produces_correct_length_at_scale() {
-    let source = "STRUCT Bag = #{\n    items: Array<int>,\n}\nVAR a = 0\nVAR total = 0\n~ {\n    a = Bag#{items: #[]}\n    temp i = 0\n    while i < 2000 {\n        push(a.items, i)\n        i = i + 1\n    }\n    total = len(a.items)\n}\n{total}\n-> END\n";
+    let source = "STRUCT Bag = #{\n    items: Array<int>,\n}\nVAR a: Bag = Bag#{items: #[]}\nVAR total = 0\n~ {\n    a = Bag#{items: #[]}\n    temp i = 0\n    while i < 2000 {\n        push(a.items, i)\n        i = i + 1\n    }\n    total = len(a.items)\n}\n{total}\n-> END\n";
     let mut story = compile(source);
     let out = run_to_completion_or_fault(&mut story).expect("no fault expected");
     assert_eq!(out.trim(), "2000");
@@ -174,7 +174,7 @@ fn field_push_loop_produces_correct_length_at_scale() {
 /// a relabeled version of the whole-root trade-off.
 #[test]
 fn fault_during_field_remove_at_leaves_only_that_field_null() {
-    let source = "STRUCT Bag = #{\n    items: Array<int>,\n    tag: int,\n}\nVAR a = 0\n~ {\n    a = Bag#{items: #[1, 2, 3], tag: 7}\n    remove_at(a.items, 99)\n}\n{a.items[0]}\n-> END\n";
+    let source = "STRUCT Bag = #{\n    items: Array<int>,\n    tag: int,\n}\nVAR a: Bag = Bag#{items: #[], tag: 0}\n~ {\n    a = Bag#{items: #[1, 2, 3], tag: 7}\n    remove_at(a.items, 99)\n}\n{a.items[0]}\n-> END\n";
     let mut story = compile(source);
     let err = run_to_completion_or_fault(&mut story).expect_err("index 99 is out of bounds");
     assert!(
@@ -198,7 +198,7 @@ fn fault_during_field_remove_at_leaves_only_that_field_null() {
 /// field-scoped `Value::Null` outcome as `remove_at`'s fault case above.
 #[test]
 fn fault_during_field_insert_leaves_only_that_field_null() {
-    let source = "STRUCT Bag = #{\n    items: Array<int>,\n    tag: int,\n}\nVAR a = 0\n~ {\n    a = Bag#{items: #[1, 2, 3], tag: 7}\n    insert(a.items, 99, 5)\n}\n{a.items[0]}\n-> END\n";
+    let source = "STRUCT Bag = #{\n    items: Array<int>,\n    tag: int,\n}\nVAR a: Bag = Bag#{items: #[], tag: 0}\n~ {\n    a = Bag#{items: #[1, 2, 3], tag: 7}\n    insert(a.items, 99, 5)\n}\n{a.items[0]}\n-> END\n";
     let mut story = compile(source);
     let err = run_to_completion_or_fault(&mut story).expect_err("index 99 is out of bounds");
     assert!(
@@ -216,7 +216,7 @@ fn fault_during_field_insert_leaves_only_that_field_null() {
 /// `fault_during_rmw_does_not_touch_unrelated_globals` for the field case.
 #[test]
 fn fault_during_field_rmw_does_not_touch_unrelated_globals() {
-    let source = "STRUCT Bag = #{\n    items: Array<int>,\n}\nVAR a = 0\nVAR other = 0\n~ {\n    a = Bag#{items: #[1, 2, 3]}\n    other = #[9, 9, 9]\n    remove_at(a.items, 99)\n}\n{a.items[0]}\n-> END\n";
+    let source = "STRUCT Bag = #{\n    items: Array<int>,\n}\nVAR a: Bag = Bag#{items: #[]}\nVAR other: Array<int> = #[]\n~ {\n    a = Bag#{items: #[1, 2, 3]}\n    other = #[9, 9, 9]\n    remove_at(a.items, 99)\n}\n{a.items[0]}\n-> END\n";
     let mut story = compile(source);
     let _ = run_to_completion_or_fault(&mut story).expect_err("index 99 is out of bounds");
     let other = story.variable("other").expect("other is declared");
@@ -243,7 +243,7 @@ fn fault_during_field_rmw_does_not_touch_unrelated_globals() {
 /// fault instead.
 #[test]
 fn fault_during_field_push_on_non_collection_leaves_root_unchanged() {
-    let source = "STRUCT Bag = #{\n    items: int,\n    tag: int,\n}\nVAR a = 0\n~ {\n    a = Bag#{items: 5, tag: 7}\n    push(a.items, 1)\n}\n{a.tag}\n-> END\n";
+    let source = "STRUCT Bag = #{\n    items: int,\n    tag: int,\n}\nVAR a: Bag = Bag#{items: 0, tag: 0}\n~ {\n    a = Bag#{items: 5, tag: 7}\n    push(a.items, 1)\n}\n{a.tag}\n-> END\n";
     let mut story = compile(source);
     let err = run_to_completion_or_fault(&mut story).expect_err("pushing onto an int field faults");
     assert!(
@@ -275,7 +275,7 @@ fn fault_during_field_push_on_non_collection_leaves_root_unchanged() {
 /// `map_make_mut` instead of `array_make_mut`.
 #[test]
 fn field_remove_and_clear_on_map_field_work() {
-    let source = "STRUCT Bag = #{\n    m: Map<string, int>,\n}\nVAR a = 0\nVAR before = 0\nVAR after_remove = 0\nVAR after_clear = 0\n~ {\n    a = Bag#{m: #{\"x\": 1, \"y\": 2}}\n    before = len(a.m)\n    remove(a.m, \"x\")\n    after_remove = len(a.m)\n    clear(a.m)\n    after_clear = len(a.m)\n}\n{before} {after_remove} {after_clear}\n-> END\n";
+    let source = "STRUCT Bag = #{\n    m: Map<string, int>,\n}\nVAR a: Bag = Bag#{m: #{}}\nVAR before = 0\nVAR after_remove = 0\nVAR after_clear = 0\n~ {\n    a = Bag#{m: #{\"x\": 1, \"y\": 2}}\n    before = len(a.m)\n    remove(a.m, \"x\")\n    after_remove = len(a.m)\n    clear(a.m)\n    after_clear = len(a.m)\n}\n{before} {after_remove} {after_clear}\n-> END\n";
     let mut story = compile(source);
     let out = run_to_completion_or_fault(&mut story).expect("no fault expected");
     assert_eq!(out.trim(), "2 1 0");
@@ -289,7 +289,7 @@ fn field_remove_and_clear_on_map_field_work() {
 /// proves for `array_make_mut`, proven here for `map_make_mut`.
 #[test]
 fn copy_then_field_remove_never_observes_through_the_original_map() {
-    let source = "STRUCT Bag = #{\n    m: Map<string, int>,\n}\nVAR a = 0\nVAR b = 0\nVAR a_after = 0\nVAR b_after = 0\n~ {\n    a = Bag#{m: #{\"x\": 1, \"y\": 2}}\n    b = a\n    remove(b.m, \"x\")\n    a_after = len(a.m)\n    b_after = len(b.m)\n}\n{a_after} {b_after}\n-> END\n";
+    let source = "STRUCT Bag = #{\n    m: Map<string, int>,\n}\nVAR a: Bag = Bag#{m: #{}}\nVAR b: Bag = Bag#{m: #{}}\nVAR a_after = 0\nVAR b_after = 0\n~ {\n    a = Bag#{m: #{\"x\": 1, \"y\": 2}}\n    b = a\n    remove(b.m, \"x\")\n    a_after = len(a.m)\n    b_after = len(b.m)\n}\n{a_after} {b_after}\n-> END\n";
     let mut story = compile(source);
     let out = run_to_completion_or_fault(&mut story).expect("no fault expected");
     assert_eq!(

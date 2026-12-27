@@ -14,26 +14,19 @@
 //! Gradual` never runs that pass, under either dialect — confirmed by
 //! `named_knot_e063_fires_only_under_effective_strict_policy` below.
 //!
-//! **Two independent findings, not one:**
+//! `E063`'s value-call producer fires only when the *effective* type policy
+//! is `Strict`. `resolve_type_policy` (`strict.rs`) defaults an unset
+//! `types` to `Strict` under `Dialect::Brink` and to `Gradual` under
+//! `Dialect::StrictInk` — so `dialect = brink` with `types` left **unset**
+//! silently runs under `Strict`, not `Gradual`. This is almost certainly
+//! how the original PR #2865 review observation ("brink dialect... E063")
+//! happened: dialect and type policy were conflated because leaving
+//! `types` unset under `Brink` *is* strict typing by default.
 //!
-//! 1. **Type-policy gating**: `E063`'s value-call producer fires only when
-//!    the *effective* type policy is `Strict`. `resolve_type_policy`
-//!    (`strict.rs`) defaults an unset `types` to `Strict` under `Dialect::
-//!    Brink` and to `Gradual` under `Dialect::StrictInk` — so `dialect =
-//!    brink` with `types` left **unset** silently runs under `Strict`, not
-//!    `Gradual`. This is almost certainly how the original PR #2865 review
-//!    observation ("brink dialect... E063") happened: dialect and type
-//!    policy were conflated because leaving `types` unset under `Brink`
-//!    *is* strict typing by default.
-//! 2. **Scope gap, orthogonal to (1)**: `strict::check_value_calls` walks
-//!    only `hir.knots` (named knots/stitches/functions) to find inference
-//!    bodies to check — never the file's own default/entry flow (content
-//!    before the first `===` heading, or reached without an explicit
-//!    named-knot divert). A value-call mistake sitting in that default flow
-//!    — exactly where `docs/diagnostics/E035.md`'s own `~ temp MAX = 10` /
-//!    `{MAX(1, 2)}` example puts it — **never** produces E063, under *any*
-//!    dialect/policy combination, `Strict` included. See
-//!    `root_flow_e063_never_fires_regardless_of_policy` below.
+//! The audit also found that the check skipped content before a file's
+//! first knot. #3767 fixed that (it was filed as #2880), so
+//! `root_flow_e063_fires_only_under_effective_strict_policy` now expects
+//! the same answers there as in a named knot.
 //!
 //! All three tests below compile through the same public `brink_compiler::
 //! compile_with_options` entry point real callers use (`brink-cli compile`,
@@ -69,7 +62,7 @@ enum Outcome {
     /// type, and the call-through-value type all escape strict inference
     /// as `Unknown`. This is the function-param shape's counterpart to
     /// `E063` — a param can only ever sit inside a named knot (never the
-    /// root/entry flow, see `root_flow_e063_never_fires_regardless_of_policy`),
+    /// root/entry flow, see `root_flow_e063_fires_only_under_effective_strict_policy`),
     /// so its inference body is always in `check_value_calls`'s scan, and
     /// under the effective `Strict` policy every one of those three sites
     /// independently escapes as `Unknown` rather than resolving to a
@@ -148,7 +141,7 @@ fn assert_table(source: &str, expected: [Outcome; 6]) {
     }
 }
 
-/// Finding (1): inside a **named** knot, `E063` fires if and only if the
+/// Inside a **named** knot, `E063` fires if and only if the
 /// effective type policy is `Strict` — explicit `Strict`, or `Brink`'s own
 /// default when `types` is left unset. It never fires under `Gradual`,
 /// under either dialect, and `StrictInk` can never even reach `Strict` (a
@@ -249,15 +242,11 @@ value: {f(5)}
     }
 }
 
-/// Finding (2): the exact same mistake, in the file's default/entry flow
-/// rather than a named knot (`docs/diagnostics/E035.md`'s own `~ temp MAX
-/// = 10` example is shaped this way) — `E063` never fires here, in any
-/// cell, `Brink`+`Strict` included, because `check_value_calls` only walks
-/// `hir.knots` and this content belongs to none of them. Every clean-
-/// compile cell is run end-to-end to confirm the real fault a user hits:
-/// `RuntimeError::NotCallable`, with no compile-time diagnostic at all.
+/// The exact same mistake before the first knot gives the same answers
+/// (issue #3767). Every clean-compile cell is run end-to-end to confirm the
+/// real fault a user hits: `RuntimeError::NotCallable`.
 #[test]
-fn root_flow_e063_never_fires_regardless_of_policy() {
+fn root_flow_e063_fires_only_under_effective_strict_policy() {
     let source = "\
 ~ temp count = 10
 
@@ -270,9 +259,9 @@ value: {count(1, 2)}
             Outcome::CompilesCleanFaultsAtRuntime, // StrictInk, None -> Gradual
             Outcome::CompilesCleanFaultsAtRuntime, // StrictInk, Gradual
             Outcome::E064,                         // StrictInk, Strict (config error)
-            Outcome::CompilesCleanFaultsAtRuntime, // Brink, None -> Strict, still unchecked
+            Outcome::E063,                         // Brink, None -> Strict (default!)
             Outcome::CompilesCleanFaultsAtRuntime, // Brink, Gradual
-            Outcome::CompilesCleanFaultsAtRuntime, // Brink, Strict, still unchecked
+            Outcome::E063,                         // Brink, Strict
         ],
     );
 
@@ -281,9 +270,7 @@ value: {count(1, 2)}
     for (label, dialect, types) in [
         ("StrictInk", Dialect::StrictInk, None),
         ("StrictInk", Dialect::StrictInk, Some(TypePolicy::Gradual)),
-        ("Brink", Dialect::Brink, None),
         ("Brink", Dialect::Brink, Some(TypePolicy::Gradual)),
-        ("Brink", Dialect::Brink, Some(TypePolicy::Strict)),
     ] {
         let compiled = compile_with(source, dialect, types).unwrap_or_else(|e| {
             panic!("dialect={label} types={types:?}: expected clean compile, got {e:?}")

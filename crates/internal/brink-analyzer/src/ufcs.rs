@@ -112,7 +112,7 @@ use brink_ir::{
 };
 use rowan::TextRange;
 
-use crate::annotations;
+use crate::body_scope::BodyScope;
 use crate::infer::{InferenceResult, InferredSig, Ty, assignable, ref_assignable};
 use crate::resolve::ImportScope;
 use crate::structs::{ShapeTable, declared_shapes, walk_fields};
@@ -432,16 +432,7 @@ pub fn to_lir_lookup(table: &UfcsTable) -> brink_ir::lir::UfcsLookup {
 /// all, and so could not adopt the shared entry point without a larger
 /// refactor), [`UfcsVisitor`] already *is* a [`HirVisitor`] driven by
 /// `visit::visit` — the exact shape [`visit::visit_with_decl_initializers`]
-/// was built to extend. Switching costs one line and needs no new
-/// `enter_var_decl`/`enter_const_decl` hooks: `current_knot_name`/
-/// `knot_body`/`stitch_body` are already reset to `None` by every
-/// `exit_knot`/`exit_stitch`, and `lambda_locals` is empty once every lambda
-/// pushed during the block-tree walk has been popped — so by the time the
-/// walk reaches the file-level declarations (which
-/// `visit_with_decl_initializers` visits *after* the block tree), this
-/// visitor's state is already exactly what it was before any knot ran, the
-/// same "no state needs resetting" case `structs::check`'s own #2098 switch
-/// documents. See `structs::check`'s identical switch for the precedent.
+/// was built to extend.
 #[must_use]
 pub fn resolve(
     files: &[(FileId, &HirFile)],
@@ -463,13 +454,9 @@ pub fn resolve(
             scope: &scope,
             shapes: &shapes,
             globals: &globals,
-            bodies: &inference.bodies,
             signatures: &inference.signatures,
             resolution_by_range: &resolution_by_range,
-            current_knot_name: None,
-            knot_body: None,
-            stitch_body: None,
-            lambda_locals: Vec::new(),
+            body: BodyScope::new(file, index, &inference.bodies),
             table: &mut table,
             diagnostics: &mut diagnostics,
         };
@@ -775,7 +762,6 @@ struct UfcsVisitor<'a> {
     scope: &'a ImportScope,
     shapes: &'a ShapeTable,
     globals: &'a BTreeMap<DefinitionId, Ty>,
-    bodies: &'a BTreeMap<DefinitionId, crate::infer::BodyTypes>,
     /// Every inferable def's finalized signature (issue #1881) — the UFCS
     /// desugar's *target* (a knot/stitch, never the receiver) has its
     /// declared param types here, the same firewall-facing projection a
@@ -783,23 +769,7 @@ struct UfcsVisitor<'a> {
     /// [`UfcsVisitor::try_free_fn_desugar`]'s own argument-type check.
     signatures: &'a BTreeMap<DefinitionId, InferredSig>,
     resolution_by_range: &'a BTreeMap<(u32, u32), DefinitionId>,
-    current_knot_name: Option<String>,
-    /// The enclosing knot's own `BodyTypes` (issue #1881 widened this from
-    /// `locals` alone to the whole `BodyTypes`, so [`Self::current_body`]
-    /// can also read back the enclosing def's own recorded
-    /// `ufcs_call_args` — see [`Self::current_locals`] for the `locals`
-    /// projection every earlier call site still wants).
-    knot_body: Option<&'a crate::infer::BodyTypes>,
-    stitch_body: Option<&'a crate::infer::BodyTypes>,
-    /// Issue #2773: a stack of pruned-locals frames, one per currently-open
-    /// lambda literal (innermost last). Mirrors
-    /// `structs::ConstructionVisitor`'s identical field/hook pair exactly —
-    /// see that field's own doc. Composes with the same
-    /// `structs::pruned_locals_for_lambda` helper even though this visitor
-    /// has no `MistypeCtx` of its own — the helper takes the raw
-    /// `index`/`outer_locals` pair, not a `MistypeCtx`, for exactly this
-    /// reason.
-    lambda_locals: Vec<BTreeMap<String, Ty>>,
+    body: BodyScope<'a>,
     table: &'a mut UfcsTable,
     diagnostics: &'a mut Vec<Diagnostic>,
 }
@@ -810,27 +780,27 @@ impl HirVisitor for UfcsVisitor<'_> {
     }
 
     fn enter_knot(&mut self, knot: &Knot) {
-        self.current_knot_name = Some(knot.name.text.clone());
-        self.knot_body =
-            annotations::def_id_for(self.index, self.file, knot.symbol_kind(), &knot.name.text)
-                .and_then(|id| self.bodies.get(&id));
+        self.body.enter_knot(knot);
     }
 
     fn exit_knot(&mut self, _knot: &Knot) {
-        self.current_knot_name = None;
-        self.knot_body = None;
+        self.body.exit_knot();
     }
 
     fn enter_stitch(&mut self, stitch: &Stitch) {
-        self.stitch_body = self.current_knot_name.as_ref().and_then(|knot_name| {
-            let qualified = format!("{knot_name}.{}", stitch.name.text);
-            annotations::def_id_for(self.index, self.file, SymbolKind::Stitch, &qualified)
-                .and_then(|id| self.bodies.get(&id))
-        });
+        self.body.enter_stitch(stitch);
     }
 
     fn exit_stitch(&mut self, _stitch: &Stitch) {
-        self.stitch_body = None;
+        self.body.exit_stitch();
+    }
+
+    fn enter_var_decl(&mut self, _var: &brink_ir::VarDecl) {
+        self.body.enter_decl();
+    }
+
+    fn enter_const_decl(&mut self, _const: &brink_ir::ConstDecl) {
+        self.body.enter_decl();
     }
 
     fn enter_expr(&mut self, expr: &Expr) {
@@ -840,12 +810,11 @@ impl HirVisitor for UfcsVisitor<'_> {
     }
 
     fn enter_lambda(&mut self, l: &brink_ir::LambdaExpr) {
-        let pruned = crate::structs::pruned_locals_for_lambda(l, self.index, self.current_locals());
-        self.lambda_locals.push(pruned);
+        self.body.enter_lambda(l);
     }
 
     fn exit_lambda(&mut self, _l: &brink_ir::LambdaExpr) {
-        self.lambda_locals.pop();
+        self.body.exit_lambda();
     }
 }
 
@@ -866,19 +835,6 @@ struct Receiver<'a> {
 }
 
 impl UfcsVisitor<'_> {
-    /// The innermost enclosing def's own `BodyTypes` — a stitch's own body
-    /// wins over its enclosing knot's, exactly like [`Self::current_locals`]
-    /// already preferred.
-    fn current_body(&self) -> Option<&crate::infer::BodyTypes> {
-        self.stitch_body.or(self.knot_body)
-    }
-
-    fn current_locals(&self) -> Option<&BTreeMap<String, Ty>> {
-        self.lambda_locals
-            .last()
-            .or_else(|| self.current_body().map(|b| &b.locals))
-    }
-
     /// The single call-site decision. Returns without touching the table or
     /// the diagnostics for any call that is not UFCS-shaped.
     fn resolve_call(&mut self, path: &HirPath, arg_count: usize) {
@@ -1169,7 +1125,8 @@ impl UfcsVisitor<'_> {
         };
         let empty: Vec<Ty> = Vec::new();
         let written: &[Ty] = self
-            .current_body()
+            .body
+            .body()
             .and_then(|b| b.ufcs_call_args.iter().find(|f| f.range == range))
             .map_or(empty.as_slice(), |f| f.args.as_slice());
         // Issue #1995/#1920: which positions are declared `ref` lives on
@@ -1282,7 +1239,8 @@ impl UfcsVisitor<'_> {
         };
         let empty: Vec<Ty> = Vec::new();
         let written: &[Ty] = self
-            .current_body()
+            .body
+            .body()
             .and_then(|b| b.ufcs_call_args.iter().find(|f| f.range == range))
             .map_or(empty.as_slice(), |f| f.args.as_slice());
 
@@ -1336,7 +1294,7 @@ impl UfcsVisitor<'_> {
     ///
     /// **The arity half reads `arg_count`** — the call site's own
     /// AST-derived written-argument count (`resolve_call`'s own
-    /// `args.len()`), always available — rather than `current_body()`'s
+    /// `args.len()`), always available — rather than `BodyScope::body()`'s
     /// best-effort `ufcs_call_args` projection, exactly like
     /// [`Self::try_free_fn_desugar`]'s own `E031` arity check does for the
     /// same reason: a missing `BodyTypes` (global-initializer position, see
@@ -1364,7 +1322,8 @@ impl UfcsVisitor<'_> {
 
         let empty: Vec<Ty> = Vec::new();
         let written: &[Ty] = self
-            .current_body()
+            .body
+            .body()
             .and_then(|b| b.ufcs_call_args.iter().find(|f| f.range == range))
             .map_or(empty.as_slice(), |f| f.args.as_slice());
 
@@ -1518,7 +1477,7 @@ impl UfcsVisitor<'_> {
     /// name* (`def`'s own name — locals are keyed by name, not id); a global
     /// `VAR`/`CONST` reads `infer::collect_globals`'s declaration-derived
     /// type *by id*, project-wide, never file-scoped. Dispatching on `def`'s
-    /// own kind (rather than trying `current_locals()` by `head.text` first,
+    /// own kind (rather than trying the locals by `head.text` first,
     /// unconditionally) also means a body-local shadowing a same-named
     /// global after the call site can never be mistaken for the global the
     /// resolver actually bound.
@@ -1526,7 +1485,7 @@ impl UfcsVisitor<'_> {
         match self.index.symbols.get(&def) {
             Some(info) => match info.kind {
                 SymbolKind::Param | SymbolKind::Temp => {
-                    self.current_locals()?.get(&info.name).cloned()
+                    self.body.locals()?.get(&info.name).cloned()
                 }
                 SymbolKind::Variable | SymbolKind::Constant => self.globals.get(&def).cloned(),
                 _ => None,
@@ -1535,7 +1494,7 @@ impl UfcsVisitor<'_> {
             // `value_receiver_def`'s own fallback); the enclosing body's
             // finalized locals are keyed by name and unaffected by that
             // projection, so fall back to `head.text`.
-            None => self.current_locals()?.get(&head.text).cloned(),
+            None => self.body.locals()?.get(&head.text).cloned(),
         }
     }
 

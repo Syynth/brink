@@ -94,11 +94,11 @@ use brink_ir::hir::expr_span;
 use brink_ir::hir::visit::{self, ContentContext, HirVisitor};
 use brink_ir::{
     Choice, ConstDecl, Content, Diagnostic, DiagnosticCode, Expr, FileId, HirFile, InfixOp, Knot,
-    ResolutionMap, Stitch, Stmt, SymbolIndex, SymbolKind, VarDecl,
+    ResolutionMap, Stitch, Stmt, SymbolIndex, VarDecl,
 };
 use rowan::TextRange;
 
-use crate::annotations;
+use crate::body_scope::BodyScope;
 use crate::infer::{self, CoalesceError, InferenceResult, InferredSig, Ty};
 use crate::structs::{self, MistypeCtx};
 use crate::ufcs::{NodeKey, SideTable};
@@ -248,16 +248,12 @@ pub fn resolve(
             index,
             globals: &globals,
             signatures: &inference.signatures,
-            bodies: &inference.bodies,
             resolution_by_range: &resolution_by_range,
             field_types: field_types.for_file(file),
-            current_knot_name: None,
-            knot_locals: None,
-            stitch_locals: None,
+            scope: BodyScope::new(file, index, &inference.bodies),
             fallback: TextRange::new(0.into(), 0.into()),
             spine: BTreeSet::new(),
             table: &mut table,
-            lambda_locals: Vec::new(),
             diagnostics: &mut out,
         };
         // Issue #2098: `CoalesceVisitor::enter_var_decl`/`enter_const_decl`
@@ -290,21 +286,9 @@ struct CoalesceVisitor<'a> {
     index: &'a SymbolIndex,
     globals: &'a BTreeMap<DefinitionId, Ty>,
     signatures: &'a BTreeMap<DefinitionId, InferredSig>,
-    bodies: &'a BTreeMap<DefinitionId, crate::infer::BodyTypes>,
     resolution_by_range: &'a BTreeMap<(u32, u32), DefinitionId>,
     field_types: structs::FieldTypes<'a>,
-    /// The currently-open knot's own name — `enter_stitch` needs it to
-    /// reconstruct the qualified `knot.stitch` name a stitch is indexed
-    /// under. Mirrors `structs::ConstructionVisitor`'s identical field.
-    current_knot_name: Option<String>,
-    /// The enclosing knot's own finalized locals, set for the duration of
-    /// its body (and every stitch nested inside it, until `enter_stitch`
-    /// overrides it with the stitch's own). Mirrors
-    /// `structs::ConstructionVisitor`'s identical field.
-    knot_locals: Option<&'a BTreeMap<String, Ty>>,
-    /// The currently-open stitch's own finalized locals, if any — takes
-    /// priority over `knot_locals` while set.
-    stitch_locals: Option<&'a BTreeMap<String, Ty>>,
+    scope: BodyScope<'a>,
     /// Diagnostic anchor of last resort: the nearest enclosing statement's
     /// (or content line's, or choice's) own `Provenance` range, updated as
     /// the walk descends. A coalescing operand carries its own tighter
@@ -323,28 +307,7 @@ struct CoalesceVisitor<'a> {
     spine: BTreeSet<usize>,
     /// The chain-root verdicts recorded so far.
     table: &'a mut CoalesceTable,
-    /// Issue #2773: a stack of pruned-locals frames, one per currently-open
-    /// lambda literal (innermost last). Mirrors
-    /// `structs::ConstructionVisitor`'s identical field/hook pair exactly —
-    /// see that field's own doc.
-    lambda_locals: Vec<BTreeMap<String, Ty>>,
     diagnostics: &'a mut Vec<Diagnostic>,
-}
-
-impl CoalesceVisitor<'_> {
-    fn current_locals(&self) -> Option<&BTreeMap<String, Ty>> {
-        self.lambda_locals
-            .last()
-            .or_else(|| self.stitch_locals.or(self.knot_locals))
-    }
-
-    /// The `DefinitionId` a knot/stitch's own name resolves to — mirrors
-    /// `structs::ConstructionVisitor::knot_def_id` exactly (same #626
-    /// top-level-stitch-promoted-to-knot rationale).
-    fn knot_def_id(&self, knot: &Knot) -> Option<DefinitionId> {
-        let kind = knot.symbol_kind();
-        annotations::def_id_for(self.index, self.file, kind, &knot.name.text)
-    }
 }
 
 impl HirVisitor for CoalesceVisitor<'_> {
@@ -353,31 +316,19 @@ impl HirVisitor for CoalesceVisitor<'_> {
     }
 
     fn enter_knot(&mut self, knot: &Knot) {
-        self.current_knot_name = Some(knot.name.text.clone());
-        self.knot_locals = self
-            .knot_def_id(knot)
-            .and_then(|id| self.bodies.get(&id))
-            .map(|b| &b.locals);
+        self.scope.enter_knot(knot);
     }
 
     fn exit_knot(&mut self, _knot: &Knot) {
-        self.current_knot_name = None;
-        self.knot_locals = None;
+        self.scope.exit_knot();
     }
 
     fn enter_stitch(&mut self, stitch: &Stitch) {
-        // Stitches are indexed by qualified `knot.stitch` name — mirrors
-        // `structs::ConstructionVisitor::enter_stitch` exactly.
-        self.stitch_locals = self.current_knot_name.as_ref().and_then(|knot_name| {
-            let qualified = format!("{knot_name}.{}", stitch.name.text);
-            annotations::def_id_for(self.index, self.file, SymbolKind::Stitch, &qualified)
-                .and_then(|id| self.bodies.get(&id))
-                .map(|b| &b.locals)
-        });
+        self.scope.enter_stitch(stitch);
     }
 
     fn exit_stitch(&mut self, _stitch: &Stitch) {
-        self.stitch_locals = None;
+        self.scope.exit_stitch();
     }
 
     /// Issue #2098: a file-level `VAR` sits outside any knot/stitch, so its
@@ -388,17 +339,13 @@ impl HirVisitor for CoalesceVisitor<'_> {
     /// which passed `var.ptr.text_range()` for exactly this reason).
     fn enter_var_decl(&mut self, var: &VarDecl) {
         self.fallback = var.ptr.text_range();
-        self.current_knot_name = None;
-        self.knot_locals = None;
-        self.stitch_locals = None;
+        self.scope.enter_decl();
     }
 
     /// [`HirVisitor::enter_var_decl`]'s `CONST` twin.
     fn enter_const_decl(&mut self, konst: &ConstDecl) {
         self.fallback = konst.ptr.text_range();
-        self.current_knot_name = None;
-        self.knot_locals = None;
-        self.stitch_locals = None;
+        self.scope.enter_decl();
     }
 
     fn enter_stmt(&mut self, stmt: &Stmt) {
@@ -440,10 +387,7 @@ impl HirVisitor for CoalesceVisitor<'_> {
             signatures: self.signatures,
             resolution_by_range: self.resolution_by_range,
             field_types: self.field_types,
-            locals: self
-                .lambda_locals
-                .last()
-                .or_else(|| self.stitch_locals.or(self.knot_locals)),
+            locals: self.scope.locals(),
         };
         analyze_chain(
             expr,
@@ -456,12 +400,11 @@ impl HirVisitor for CoalesceVisitor<'_> {
     }
 
     fn enter_lambda(&mut self, l: &brink_ir::LambdaExpr) {
-        let pruned = structs::pruned_locals_for_lambda(l, self.index, self.current_locals());
-        self.lambda_locals.push(pruned);
+        self.scope.enter_lambda(l);
     }
 
     fn exit_lambda(&mut self, _l: &brink_ir::LambdaExpr) {
-        self.lambda_locals.pop();
+        self.scope.exit_lambda();
     }
 }
 
@@ -902,7 +845,7 @@ mod tests {
         // shape exported as `x`'s signature type trips E063 at the
         // annotation site.
         let mismatch_diags =
-            annotations::mismatches(&[(HirFileId(0), &hir)], &index, &inference, None);
+            crate::annotations::mismatches(&[(HirFileId(0), &hir)], &index, &inference, None);
         assert_eq!(mismatch_diags.len(), 1, "{mismatch_diags:?}");
         assert_eq!(mismatch_diags[0].code, DiagnosticCode::E063);
         assert_eq!(
