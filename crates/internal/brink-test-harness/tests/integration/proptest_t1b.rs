@@ -114,7 +114,7 @@ proptest! {
     /// must equal the manual take/mutate/write-back a Rust reference
     /// implementation performs on an equivalent `Vec<Vec<i32>>` — the exact
     /// law `docs/t1b-surface-spec.md` §4 requires ("chains lower to nested
-    /// RMW... take -> make_mut -> write-back").
+    /// RMW... take -> `make_mut` -> write-back").
     #[test]
     fn grid_index_assignment_matches_manual_rmw(
         (h, w) in arb_grid_dims(),

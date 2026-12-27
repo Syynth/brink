@@ -513,7 +513,7 @@ fn arb_story_data() -> impl Strategy<Value = StoryData> {
 proptest! {
     /// The writer always produces output whose index satisfies all structural
     /// invariants: valid magic/version, correct file size, monotonically
-    /// increasing section offsets within [header_size, file_size].
+    /// increasing section offsets within `[header_size, file_size]`.
     #[test]
     fn writer_produces_valid_index(story in arb_story_data()) {
         let mut buf = Vec::new();
@@ -589,7 +589,7 @@ proptest! {
         prop_assert_eq!(story, recovered);
     }
 
-    /// Write-then-read is a perfect round-trip for all StoryData values.
+    /// Write-then-read is a perfect round-trip for all `StoryData` values.
     #[test]
     fn write_read_roundtrip(story in arb_story_data()) {
         let mut buf = Vec::new();
