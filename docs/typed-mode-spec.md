@@ -409,6 +409,11 @@ STRUCT Point = #{                          // decl body MIRRORS the literal:
   written annotation of the parameter or temp being read. When neither says
   which struct it is, or the struct's name has more than one candidate, the
   read is `Unknown`, never a guess.
+- **Reading a field the struct doesn't declare is a compile error under
+  strict** (`E185`, ruled 2026-12-27): the code an assignment to one already
+  had, next bullets. One missing field is one error: a `ref` argument keeps
+  `E098`, a method call keeps `E141`, and nothing that only lacks a type
+  because of the missing field reports `E065`.
 - **A post-construction dotted field write (`~ p.y = 3.0` above, or `~ p.y
   += 1.0`) is type-checked against the field's declared type under strict**
   (`E063`, issue #1900) — the RMW-discipline write shown above was, until

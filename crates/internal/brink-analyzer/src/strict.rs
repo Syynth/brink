@@ -698,6 +698,9 @@ fn check_def(
     let Some(body_types) = inference.bodies.get(&id) else {
         return;
     };
+    // A read of a field that doesn't exist has no type, so neither does
+    // anything it flows into. `E185` already reports the read.
+    let knock_on = !body_types.unknown_field_reads.is_empty();
 
     // Params: an explicit, resolvable annotation supplies the concrete type
     // — TM-2's firewall — and exempts the slot from Unknown-escape *only*.
@@ -716,7 +719,7 @@ fn check_def(
             &format!("parameter `{}`", p.name.text),
             p.name.range,
             ty,
-            annotated,
+            annotated || knock_on,
             out,
         );
     }
@@ -788,7 +791,7 @@ fn check_def(
                 "return type",
                 name_range,
                 &sig.return_ty,
-                annotated,
+                annotated || knock_on,
                 out,
             );
         } else if declares_return_value && !body_has_value_return {
@@ -821,7 +824,7 @@ fn check_def(
             &format!("temp `{name}`"),
             range,
             ty,
-            annotated,
+            annotated || knock_on,
             out,
         );
     }
@@ -844,7 +847,7 @@ fn check_def(
             &slot.slot_label,
             slot.range,
             &slot.ty,
-            slot.annotated,
+            slot.annotated || knock_on,
             out,
         );
     }

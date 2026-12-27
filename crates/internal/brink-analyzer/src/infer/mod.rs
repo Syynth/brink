@@ -191,6 +191,9 @@ pub struct BodyTypes {
     /// resolved and reported only by strict mode
     /// (`structs::check_assignments`, `E063`).
     pub field_assign_mismatches: Vec<FieldAssignMismatch>,
+    /// Reads of a field the struct doesn't declare. Recorded unconditionally;
+    /// reported only by strict mode (`structs::check_assignments`, `E185`).
+    pub unknown_field_reads: Vec<UnknownFieldRead>,
     /// Issue #1994 (RULED 2026-08-01, closing #1932): a lambda's own
     /// written param/return annotation disagreeing with its body-derived
     /// type — see [`LambdaAnnotationMismatch`]'s own doc for why this is a
@@ -218,6 +221,16 @@ pub struct BodyTypes {
     /// strict mode (`strict::check_def`, the same `E065`/`E066` codes a
     /// top-level def's own params/temps already use).
     pub lambda_escapes: Vec<LambdaEscapeSlot>,
+}
+
+/// A field read (`p.bogus`, `items[0].bogus`) whose struct is known and has no
+/// such field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownFieldRead {
+    /// The field name, as written.
+    pub range: TextRange,
+    pub shape: String,
+    pub field: String,
 }
 
 /// One UFCS-desugared call site's (`recv.name(args)` → `name(recv, args)`)
@@ -1176,6 +1189,7 @@ fn solve_one_batch(
                     direct_call_arg_mismatches: result.direct_call_arg_mismatches,
                     typed_assign_mismatches: result.typed_assign_mismatches,
                     field_assign_mismatches: result.field_assign_mismatches,
+                    unknown_field_reads: result.unknown_field_reads,
                     lambda_annotation_mismatches: result.lambda_annotation_mismatches,
                     ufcs_call_args: result.ufcs_call_args,
                     lambda_escapes: result.lambda_escapes,

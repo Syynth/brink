@@ -34,7 +34,8 @@ use super::effects::FnArgOrigins;
 use super::ty::{FnRow, TowerTy, Ty, assignable, coalesce, ref_assignable, unify, unify_all};
 use super::{
     DirectCallArgMismatch, FieldAssignMismatch, InferredSig, LambdaAnnotationMismatch,
-    LambdaEscapeSlot, TypedAssignMismatch, UfcsCallArgs, ValueCallFact, ValueCallKind, range_key,
+    LambdaEscapeSlot, TypedAssignMismatch, UfcsCallArgs, UnknownFieldRead, ValueCallFact,
+    ValueCallKind, range_key,
 };
 
 /// Read-only context shared by every body inferred in the same SCC round.
@@ -222,6 +223,8 @@ pub(super) struct BodyResult {
     /// unconditionally, like `typed_assign_mismatches`; resolved and
     /// reported only by strict mode.
     pub field_assign_mismatches: Vec<FieldAssignMismatch>,
+    /// See [`UnknownFieldRead`].
+    pub unknown_field_reads: Vec<UnknownFieldRead>,
     /// Issue #1994: see [`super::LambdaAnnotationMismatch`]. Recorded
     /// unconditionally by every `infer_lambda` call this body walk reaches
     /// (including nested lambdas); reported only by strict mode, as
@@ -311,6 +314,7 @@ fn new_pass<'a, 'b>(
         direct_call_arg_mismatches: Vec::new(),
         typed_assign_mismatches: Vec::new(),
         field_assign_mismatches: Vec::new(),
+        unknown_field_reads: Vec::new(),
         temp_init_shapes: BTreeMap::new(),
         reassigned_temps: BTreeSet::new(),
         pending_inferred_field_assign_mismatches: Vec::new(),
@@ -461,6 +465,11 @@ pub(super) fn infer_def_body(def: &super::Def<'_>, ctx: &BodyCtx<'_>) -> BodyRes
         direct_call_arg_mismatches: pass.direct_call_arg_mismatches,
         typed_assign_mismatches: pass.typed_assign_mismatches,
         field_assign_mismatches: pass.field_assign_mismatches,
+        unknown_field_reads: pass
+            .unknown_field_reads
+            .into_iter()
+            .map(|(read, _)| read)
+            .collect(),
         lambda_annotation_mismatches: pass.lambda_annotation_mismatches,
         ufcs_call_args: pass.ufcs_call_args,
         lambda_escapes: pass.lambda_escapes,
@@ -651,6 +660,12 @@ struct InferPass<'a, 'b> {
     /// See [`BodyResult::field_assign_mismatches`] — accumulated the same
     /// way `typed_assign_mismatches` is, during the one body walk.
     field_assign_mismatches: Vec<FieldAssignMismatch>,
+    /// See [`UnknownFieldRead`]. The name beside a read is an unannotated
+    /// temp whose shape was only inferred: the read is dropped if that temp
+    /// is reassigned anywhere in its frame, the same rule a write to one
+    /// follows (issue #2906). [`Self::settle_unknown_field_reads_from`]
+    /// decides that and clears the name.
+    unknown_field_reads: Vec<(UnknownFieldRead, Option<String>)>,
     /// Issue #2906: an unannotated `~ temp name = expr` local's own
     /// initializer-inferred shape, by name — recorded only when `expr`'s
     /// own inferred type is a concrete `Ty::Struct(_)` (mirrors
@@ -1531,6 +1546,52 @@ impl InferPass<'_, '_> {
         }
     }
 
+    /// Decide every read recorded since `mark` that depends on its temp never
+    /// being reassigned.
+    fn settle_unknown_field_reads_from(&mut self, mark: usize) {
+        let reads = self
+            .unknown_field_reads
+            .split_off(mark.min(self.unknown_field_reads.len()));
+        for (read, inferred_temp) in reads {
+            if inferred_temp.is_none_or(|name| !self.reassigned_temps.contains(&name)) {
+                self.unknown_field_reads.push((read, None));
+            }
+        }
+    }
+
+    /// Infer an expression that names a place: an assignment's target, or
+    /// what `ref` points at. A missing field on the place itself is reported
+    /// by the check for that position (`E185` for a write, `E098` for a
+    /// `ref`), so it isn't recorded as a read too. An index inside the place
+    /// is still an ordinary read.
+    fn infer_place(&mut self, place: &Expr) -> Ty {
+        let mark = self.unknown_field_reads.len();
+        let ty = self.infer_expr(place);
+        let mut own_fields = BTreeSet::new();
+        let mut rest = place;
+        loop {
+            rest = match rest {
+                Expr::FieldAccess(fa) => {
+                    own_fields.insert(fa.field.range.start());
+                    &fa.base
+                }
+                Expr::Index(idx) => &idx.base,
+                Expr::RefArg(ra) => &ra.operand,
+                Expr::Path(p) => {
+                    own_fields.extend(p.segments.iter().map(|s| s.range.start()));
+                    break;
+                }
+                _ => break,
+            };
+        }
+        let mut position = 0;
+        self.unknown_field_reads.retain(|(read, _)| {
+            position += 1;
+            position <= mark || !own_fields.contains(&read.range.start())
+        });
+        ty
+    }
+
     /// Issue #1877 review finding: [`Self::check_declared_assign_target`]
     /// and [`Self::check_declared_temp_init`]'s own per-write `Conflicted`
     /// guards only see whether *this* write is about to conflict its
@@ -1805,6 +1866,7 @@ impl InferPass<'_, '_> {
         // Issue #2906: see `resolve_pending_field_assign_mismatches`'s own
         // doc for why this belongs here, alongside the drop above.
         self.resolve_pending_field_assign_mismatches();
+        self.settle_unknown_field_reads_from(0);
     }
 
     /// Resolve every value-call site recorded during the walk
@@ -2129,7 +2191,7 @@ impl InferPass<'_, '_> {
             // read from a name is an `Expr::Path`.
             Expr::FieldAccess(fa) => {
                 let base = self.infer_expr(&fa.base);
-                self.read_fields(base, std::slice::from_ref(&fa.field))
+                self.read_fields(base, std::slice::from_ref(&fa.field), None)
             }
             // T1c `#fn(target, args…)` (docs/t1c-spec.md §4): the creation
             // consumes the bound prefix from the target's signature — the
@@ -2144,7 +2206,7 @@ impl InferPass<'_, '_> {
             // analyzer checks only, not runtime representation). The
             // operand is still visited for its own escape-checking purposes.
             Expr::RefArg(ra) => {
-                self.infer_expr(&ra.operand);
+                self.infer_place(&ra.operand);
                 Ty::Unknown
             }
             // A lambda (issue #1685) is fn-colored always, so its type is a
@@ -2248,7 +2310,16 @@ impl InferPass<'_, '_> {
         } else {
             ty
         };
-        self.read_fields(head, fields)
+        let inferred_temp = self
+            .ctx
+            .index
+            .symbols
+            .get(&def)
+            .filter(|info| {
+                info.kind == SymbolKind::Temp && !self.annotated.contains_key(&info.name)
+            })
+            .map(|info| info.name.clone());
+        self.read_fields(head, fields, inferred_temp)
     }
 
     /// Whether `def` names a variable, rather than something with a static
@@ -2263,12 +2334,26 @@ impl InferPass<'_, '_> {
     }
 
     /// The type of reading `fields` in turn from a value of type `head`.
-    /// `Unknown` when the struct or the field isn't known.
-    fn read_fields(&self, head: Ty, fields: &[brink_ir::Name]) -> Ty {
-        self.ctx
-            .field_types()
-            .walk(head, fields)
-            .unwrap_or(Ty::Unknown)
+    /// `Unknown` when the struct or the field isn't known; a field the struct
+    /// is known not to have is also recorded. `inferred_temp` is the head
+    /// when it is an unannotated temp: see [`Self::unknown_field_reads`].
+    fn read_fields(
+        &mut self,
+        head: Ty,
+        fields: &[brink_ir::Name],
+        inferred_temp: Option<String>,
+    ) -> Ty {
+        let missing = match self.ctx.field_types().walk(head, fields) {
+            Ok(ty) => return ty,
+            Err(missing) => missing,
+        };
+        let read = UnknownFieldRead {
+            range: missing.field.range,
+            shape: missing.shape,
+            field: missing.field.text.clone(),
+        };
+        self.unknown_field_reads.push((read, inferred_temp));
+        Ty::Unknown
     }
 
     /// The written type of a local whose field is being read, for a body that
@@ -2791,6 +2876,9 @@ impl InferPass<'_, '_> {
             direct_call_arg_mismatches: _,
             typed_assign_mismatches: _,
             field_assign_mismatches: _,
+            // Cumulative like the mismatches above; a lambda settles its own
+            // reads before its frame closes.
+            unknown_field_reads: _,
             // Issue #2906 (BLOCKING review finding): frame-scoped, restored
             // on lambda-frame close — see the fields' own docs.
             temp_init_shapes,
@@ -3125,6 +3213,7 @@ impl InferPass<'_, '_> {
                 // lambda's own frame-local pending facts are drained from —
                 // see `resolve_pending_field_assign_mismatches_from`'s doc.
                 let pending_field_assign_mark = self.pending_inferred_field_assign_mismatches.len();
+                let field_read_mark = self.unknown_field_reads.len();
                 // #1910: reset `return_ty`/`has_value_return` to a fresh
                 // baseline for the lambda's own frame, mirroring `new_pass`'s
                 // fresh start for a top-level def — without this, an
@@ -3227,6 +3316,7 @@ impl InferPass<'_, '_> {
                 // back to the enclosing frame's — see
                 // `resolve_pending_field_assign_mismatches_from`'s doc.
                 self.resolve_pending_field_assign_mismatches_from(pending_field_assign_mark);
+                self.settle_unknown_field_reads_from(field_read_mark);
                 self.restore_frame(snapshot);
                 (ty, narrowed)
             }
@@ -4542,7 +4632,7 @@ impl InferPass<'_, '_> {
                 self.bump_local_write(&t.name.text, origin);
             }
             Stmt::Assignment(a) => {
-                let target_ty = self.infer_expr(&a.target);
+                let target_ty = self.infer_place(&a.target);
                 let ty = self.infer_expr(&a.value);
                 // Issue #1911 review finding: `+=` reaches the exact same
                 // string-numeric display-concat shape as infix `+`
@@ -4784,7 +4874,7 @@ impl InferPass<'_, '_> {
                 self.bump_local_write(&t.name.text, origin);
             }
             BlockStmt::Assignment(a) => {
-                let target_ty = self.infer_expr(&a.target);
+                let target_ty = self.infer_place(&a.target);
                 let ty = self.infer_expr(&a.value);
                 // Issue #1911: see `Stmt::Assignment`'s twin above — the
                 // string-numeric `+=` display-concat carve-out.
@@ -4985,6 +5075,7 @@ mod tests {
             direct_call_arg_mismatches: Vec::new(),
             typed_assign_mismatches: Vec::new(),
             field_assign_mismatches: Vec::new(),
+            unknown_field_reads: Vec::new(),
             temp_init_shapes: BTreeMap::new(),
             reassigned_temps: BTreeSet::new(),
             pending_inferred_field_assign_mismatches: Vec::new(),

@@ -6403,6 +6403,15 @@
 - **WHY:** Found planning #3744. It compiled with no diagnostic and failed at runtime with `unresolved global`, or silently dropped the statement when it wrote a field. Calling the same name that early was already an error (`E183`). Declined: a separate code, and matching `E193` (warn, and read 0), which would need slots allocated for block variables up front.
 - **ALSO (implementation, not separately ruled):** a lambda's own parameter or `let` used outside the lambda had the same silent failure and gets the same code. A local with no slot and no such explanation is `E060`, an internal compiler error naming the variable, which is what #3744 asked for.
 
+## Reading a field a struct does not declare is a compile error under strict typing (E185)
+- **WHEN:** 2026-12-27
+- **PROJECT:** brink
+- **SYSTEM:** brink-analyzer (strict typing), both surfaces
+- **SCOPE:** moderate
+- **WHAT:** `{p.bogus}`, `p.bogus == 1` and any other read of a field the struct doesn't have is `E185` under `types = strict`, the code an assignment to one already had. Gradual typing is unchanged.
+- **WHY:** Found planning #3763. It compiled clean and stopped the story at runtime with `struct has no field`. That issue gave a field read its declared type, which is what makes the name checkable.
+- **ALSO (implementation, not separately ruled):** one mistake gives one error, so `ref` arguments keep `E098`, method calls keep `E141`, and a slot whose type is unknown only because of the missing field reports no `E065`. `E098` now also reads the struct from a `VAR`'s initial value, where it used to need an annotation.
+
 ## Remove the compound demo
 - **WHEN:** 2026-12-14
 - **PROJECT:** brink

@@ -439,8 +439,32 @@ pub fn check_assignments(
         for fact in &body.field_assign_mismatches {
             check_field_assign_mismatch(fact, info.file, scope, index, &shapes, &mut out);
         }
+        let mut reported = BTreeSet::new();
+        for read in &body.unknown_field_reads {
+            if reported.insert(range_key(read.range)) {
+                out.push(unknown_field(
+                    info.file,
+                    read.range,
+                    &read.shape,
+                    &read.field,
+                ));
+            }
+        }
     }
     out
+}
+
+/// `E185`, for a write and a read alike.
+fn unknown_field(file: FileId, range: TextRange, shape: &str, field: &str) -> Diagnostic {
+    Diagnostic {
+        file,
+        range,
+        message: format!(
+            "{}: `{shape}` has no field `{field}`",
+            DiagnosticCode::E185.title()
+        ),
+        code: DiagnosticCode::E185,
+    }
 }
 
 /// Walk one [`FieldAssignMismatch`]'s field chain from its already-resolved
@@ -498,17 +522,12 @@ fn check_field_assign_mismatch(
             // assignment target. Stop the walk here (there is no further
             // field type to compare the RHS against, and continuing would
             // only risk a confusing second diagnostic on the same target).
-            out.push(Diagnostic {
+            out.push(unknown_field(
                 file,
-                range: segment.range,
-                message: format!(
-                    "{}: `{}` has no field `{}`",
-                    DiagnosticCode::E185.title(),
-                    shape_name,
-                    segment.text
-                ),
-                code: DiagnosticCode::E185,
-            });
+                segment.range,
+                shape_name,
+                &segment.text,
+            ));
             return;
         };
         current = field_ty.clone();

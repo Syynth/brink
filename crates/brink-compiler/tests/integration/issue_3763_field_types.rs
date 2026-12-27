@@ -337,3 +337,134 @@ fn a_field_of_the_wrong_type_is_refused() {
         &["`string`", "`int`"],
     );
 }
+
+#[test]
+fn a_native_read_of_an_undeclared_field_is_refused() {
+    for (label, ret, body, shape) in [
+        ("return", "int", "return p.bogus;", "Bag"),
+        ("assign", "int", "g = p.bogus;\n  return g;", "Bag"),
+        ("let", "int", "let z = p.bogus;\n  return z;", "Bag"),
+        ("unused let", "int", "let z = p.bogus;\n  return 1;", "Bag"),
+        ("compare", "bool", "return p.bogus == 1;", "Bag"),
+        ("arithmetic", "int", "return p.bogus + 1;", "Bag"),
+        ("argument", "int", "return takes(p.bogus);", "Bag"),
+        ("nested", "int", "return p.pt.bogus;", "Pt"),
+        ("a global's field", "int", "return gp.bogus;", "Pt"),
+        (
+            "construction field",
+            "int",
+            "let q = Pt { x: p.bogus };\n  return q.x;",
+            "Bag",
+        ),
+        (
+            "in a lambda",
+            "int",
+            "let f = |k| p.bogus + k;\n  return f(1);",
+            "Bag",
+        ),
+        (
+            "written and read",
+            "int",
+            "p.n = p.bogus;\n  return p.n;",
+            "Bag",
+        ),
+    ] {
+        assert_one_error(
+            label,
+            "main.brink",
+            &native_local(ret, body),
+            DiagnosticCode::E185,
+            &[&format!("`{shape}` has no field `bogus`")],
+        );
+    }
+    assert_one_error(
+        "an annotated param",
+        "main.brink",
+        &native("p: Bag", "int", "mk()", "  return p.bogus;"),
+        DiagnosticCode::E185,
+        &["`Bag` has no field `bogus`"],
+    );
+}
+
+#[test]
+fn an_ink_read_of_an_undeclared_field_is_refused() {
+    for (label, body) in [
+        ("print", "{p.bogus}"),
+        ("compare", "{p.bogus == 1: yes|no}"),
+        ("assign", "~ g = p.bogus"),
+        ("temp", "~ temp z = p.bogus\n{z}"),
+        ("field after an index", "~ temp a = #[mk()]\n{a[0].bogus}"),
+        ("push", "~ push(p.bogus, 1)"),
+        ("choice", "+ {p.bogus > 1} go"),
+        ("block", "~ {\n  temp q = p.bogus\n  g = q\n}"),
+        (
+            "index of a target",
+            "~ temp a = #[1]\n~ a[p.bogus] = 2\n{a[0]}",
+        ),
+    ] {
+        assert_one_error(
+            label,
+            "main.ink",
+            &ink(body),
+            DiagnosticCode::E185,
+            &["`Bag` has no field `bogus`"],
+        );
+    }
+}
+
+/// A write, a `ref` argument and a method call each had their own report
+/// before reads did, and keep it.
+#[test]
+fn an_undeclared_field_is_reported_once_wherever_it_is_used() {
+    for (label, entry, source, code) in [
+        (
+            "write",
+            "main.ink",
+            ink("~ p.bogus = 1"),
+            DiagnosticCode::E185,
+        ),
+        (
+            "compound write",
+            "main.ink",
+            ink("~ p.bogus += 1"),
+            DiagnosticCode::E185,
+        ),
+        (
+            "ref argument",
+            "main.ink",
+            ink("~ bump(ref gp.bogus)"),
+            DiagnosticCode::E098,
+        ),
+        (
+            "method call",
+            "main.brink",
+            native_local("int", "return p.bogus(1);"),
+            DiagnosticCode::E141,
+        ),
+    ] {
+        assert_one_error(label, entry, &source, code, &["bogus"]);
+    }
+}
+
+/// With nothing to say which struct a value is, or with the temp reassigned to
+/// something unknown, there is no struct to check the name against.
+#[test]
+fn a_field_read_on_an_unknown_struct_reports_no_missing_field() {
+    for (label, body) in [
+        ("unannotated param", "{shown(p)}"),
+        (
+            "reassigned temp",
+            "~ temp q = Pt#{x: 1}\n~ q = host()\n{q.bogus}",
+        ),
+    ] {
+        let source = format!(
+            "EXTERNAL host()\n{}\n=== function shown(v) ===\n~ return v.bogus\n",
+            ink(body)
+        );
+        let found = strict_errors("main.ink", &source);
+        assert!(
+            found.iter().all(|(code, _)| *code != DiagnosticCode::E185),
+            "{label}: {found:?}"
+        );
+    }
+}
