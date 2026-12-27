@@ -628,6 +628,35 @@ fn fill_unknown(inferred: Ty, annotation: &Ty) -> Ty {
     }
 }
 
+/// What ink's own functions return (issue #3773).
+///
+/// `SEED_RANDOM` returns nothing. The list that `LIST_FROM_INT` returns is
+/// named by a string, so its type isn't known here.
+fn ink_function_type(name: &str, args: &[Ty]) -> Ty {
+    match name {
+        "TURNS" | "TURNS_SINCE" | "READ_COUNT" | "CHOICE_COUNT" | "RANDOM" | "INT"
+        | "LIST_COUNT" | "LIST_VALUE" => Ty::Int,
+        "FLOAT" | "POW" => Ty::Float,
+        // These don't convert: `FLOOR(2.5)` is the float 2.
+        "FLOOR" | "CEILING" => match args {
+            [ty @ (Ty::Int | Ty::Float)] => ty.clone(),
+            _ => Ty::Unknown,
+        },
+        "MIN" | "MAX" => match args {
+            [Ty::Int, Ty::Int] => Ty::Int,
+            [Ty::Int | Ty::Float, Ty::Int | Ty::Float] => Ty::Float,
+            _ => Ty::Unknown,
+        },
+        "LIST_MIN" | "LIST_MAX" | "LIST_ALL" | "LIST_INVERT" | "LIST_RANGE" | "LIST_RANDOM" => {
+            match args.first() {
+                Some(ty @ Ty::List(_)) => ty.clone(),
+                _ => Ty::Unknown,
+            }
+        }
+        _ => Ty::Unknown,
+    }
+}
+
 /// The result of a vector or matrix operator whose two sides have different
 /// types (issue #3771). `None` means there is no such operator. These are
 /// the rows `value_ops::tower_binary_op` implements, and the ones it refuses
@@ -2722,6 +2751,12 @@ impl InferPass<'_, '_> {
                 }
                 return self.infer_value_call(path, def, args, &arg_tys);
             }
+            // `L(1)` is the item of `LIST L` whose value is 1.
+            if let Some(info) = self.ctx.index.symbols.get(&def)
+                && info.kind == SymbolKind::List
+            {
+                return Ty::List(info.name.clone());
+            }
             self.record_call_edge(def);
             self.record_ref_param_writes(def, args);
             self.record_call_arg_fn_origins(def, args);
@@ -4558,7 +4593,7 @@ impl InferPass<'_, '_> {
                 let callee = brink_ir::display_expr(&args[0]);
                 self.check_bind_value(range, &callee, callee_ty, &args[1..], &arg_tys[1..])
             }
-            _ => Ty::Unknown,
+            _ => ink_function_type(name, read_tys),
         }
     }
 
