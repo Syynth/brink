@@ -30,11 +30,20 @@ use crate::error::RuntimeError;
 use crate::program::Program;
 use crate::story::{ExecMode, Flow};
 
+/// `values`, checked against what the stack holds, so that a count read from
+/// malformed bytecode faults instead of sizing an allocation (issue #3765).
+fn checked_operand_count(flow: &Flow, values: Option<usize>) -> Result<usize, RuntimeError> {
+    values
+        .filter(|&count| count <= flow.value_stack.len())
+        .ok_or_else(|| RuntimeError::StackUnderflow)
+}
+
 /// `ArrayNew(n)`: pop `n` values (in reverse push order), push
 /// `Array([v0, …, vn-1])`.
 pub(crate) fn array_new(flow: &mut Flow, n: u32) -> Result<(), RuntimeError> {
-    let mut items = Vec::with_capacity(n as usize);
-    for _ in 0..n {
+    let count = checked_operand_count(flow, Some(n as usize))?;
+    let mut items = Vec::with_capacity(count);
+    for _ in 0..count {
         items.push(flow.pop_value()?);
     }
     items.reverse();
@@ -49,6 +58,7 @@ pub(crate) fn array_new(flow: &mut Flow, n: u32) -> Result<(), RuntimeError> {
 /// the runtime-checked half of the "restricted to the ratified key domain
 /// at runtime" ruling (`docs/t1b-surface-spec.md` §3).
 pub(crate) fn map_new(flow: &mut Flow, n: u32) -> Result<(), RuntimeError> {
+    checked_operand_count(flow, (n as usize).checked_mul(2))?;
     let mut pairs = Vec::with_capacity(n as usize);
     for _ in 0..n {
         let value = flow.pop_value()?;
@@ -2477,5 +2487,20 @@ mod tests {
         let mutated = push_heap(&mut flow, original, Value::Int(0)).unwrap();
         assert_eq!(snapshot, ints(&[1, 3]), "snapshot unmutated");
         assert_eq!(mutated, ints(&[0, 3, 1]), "sifted to the root");
+    }
+
+    /// Issue #3765: the count comes from the bytecode. One larger than the
+    /// stack is a fault, found before anything is allocated for it.
+    #[test]
+    fn a_literal_count_past_the_stack_is_an_underflow() {
+        for new in [array_new, map_new] {
+            let mut flow = test_flow();
+            flow.value_stack.push(Value::Int(1));
+            assert!(matches!(
+                new(&mut flow, u32::MAX),
+                Err(RuntimeError::StackUnderflow)
+            ));
+            assert_eq!(flow.value_stack.len(), 1, "nothing is popped");
+        }
     }
 }
