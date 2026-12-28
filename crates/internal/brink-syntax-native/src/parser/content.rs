@@ -105,7 +105,8 @@ pub(crate) fn label(p: &mut Parser<'_, '_>) {
     p.finish_node();
 }
 
-/// Content with its `#tag`s. A tag ends where `stop` would end the content.
+/// Content with its `#tag`s. A tag ends where `stop` would end the content,
+/// and at a divert, which is content again (#3799).
 pub(crate) fn content_and_tags(
     p: &mut Parser<'_, '_>,
     stop: &[SyntaxKind],
@@ -433,6 +434,9 @@ fn text_run_until(p: &mut Parser<'_, '_>, stop: &[SyntaxKind], stop_at_else_arm:
 pub(crate) fn tag_line(p: &mut Parser<'_, '_>) {
     p.start_node(TAG_LINE);
     tag_line_tail(p);
+    if p.at(DIVERT) {
+        content_and_tags(p, &[NEWLINE, R_BRACE], false);
+    }
     if p.at(NEWLINE) {
         p.skip_ws();
         p.bump();
@@ -521,9 +525,10 @@ pub(crate) fn header_tag_tail(p: &mut Parser<'_, '_>) {
 /// `a_tags_own_unescaped_closing_brace_remains_the_terminator_even_when_preceded_by_a_backslash`.
 /// See `docs/prose-dialect-spec.md` §4.7b for the durable spec-level home.
 ///
-/// **Where a tag ends (#3807, as in ink):** wherever `stop` or
-/// `stop_at_else_arm` ends the content the tag is in: its `{…}` branch, or a
-/// choice's `[`, `]` or body. Not inside a `{` of its own.
+/// **Where a tag ends (#3799, as in ink):** at a divert, and wherever `stop`
+/// or `stop_at_else_arm` ends the content the tag is in: its `{…}` branch, or
+/// a choice's `[`, `]` or body. Not inside a `{` of its own. `\->` is an arrow
+/// in the tag.
 ///
 /// **`\#` escapes the tag-boundary role of `#` (issue #1738).** A bare
 /// unescaped `HASH` always ends a tag — that is the `TAG_LINE`/trailing-tag
@@ -606,6 +611,8 @@ fn tag(
         let escaped = !p.nth_raw(0).is_trivia() && backslash_count & 1 == 1;
         let ends_here = match cur {
             R_BRACE => true,
+            // Nothing can divert from a declaration's header.
+            DIVERT => !escaped && extra_stop.is_empty(),
             L_BRACE => !escaped && stop.contains(&L_BRACE) && is_body_open_brace(p),
             KW_ELSE => stop_at_else_arm && super::family::at_else_arm(p),
             _ => stop.contains(&cur),

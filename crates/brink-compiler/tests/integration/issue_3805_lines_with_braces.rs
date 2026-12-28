@@ -169,6 +169,33 @@ fn braces_over_several_lines_are_a_block() {
     assert_eq!(brink("{&\n    - a\n    - c\n  }"), ["a", "w"]);
 }
 
+/// Issue #3799: a tag ends where it does in ink.
+#[test]
+fn a_tag_ends_at_a_divert_or_the_end_of_its_branch() {
+    for (line, shown) in [
+        ("a # t -> k", &["a K. #t"][..]),
+        ("a # t # u -> k", &["a K. #t #u"]),
+        ("a # t -> q ->", &["a b #t", "w"]),
+        ("# t -> k", &["K. #t"]),
+        ("x {& a # t|b} y", &["x a y #t", "w"]),
+        ("x {if true: a # t else: b} y", &["x a y #t", "w"]),
+        ("{if true: a # t -> k} y", &["a K. #t"]),
+    ] {
+        assert_eq!(brink(line), shown, "{line}");
+    }
+}
+
+/// `\->` is an arrow in the tag, and so is one in braces.
+#[test]
+fn a_tag_can_hold_an_arrow() {
+    for (line, shown) in [
+        ("a # t \\-> k", &["a #t -> k", "w"][..]),
+        ("a # t {-> k} v", &["a #t {-> k} v", "w"]),
+    ] {
+        assert_eq!(brink(line), shown, "{line}");
+    }
+}
+
 /// Issue #3807: tags on a choice line, in the part they are written in.
 #[test]
 fn a_choice_line_keeps_its_tags() {
@@ -177,6 +204,8 @@ fn a_choice_line_keeps_its_tags() {
         ("* [a # t] b", &["<a #t>", "b", "w"]),
         ("* a # t [b] c", &["<a b #t>", "a c #t", "w"]),
         ("* a # t [b # u] c # v", &["<a b #t #u>", "a c #t #v", "w"]),
+        ("* a # t -> k", &["<a #t>", "a K. #t"]),
+        ("* a [b] c # u -> k", &["<a b>", "a c K. #u"]),
         ("* a # t {\n      z\n    }", &["<a #t>", "a #t", "z", "w"]),
     ] {
         assert_eq!(brink(&format!("{{?\n    {line}\n  }}")), shown, "{line}");
