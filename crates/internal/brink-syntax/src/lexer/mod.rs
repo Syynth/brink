@@ -28,6 +28,9 @@ struct Lexer<'src> {
     /// inside a string, etc. Odd = in string mode, even = in code mode (but
     /// with pending string closings to track).
     string_depth: u32,
+    /// For each `{…}` opened inside a string, how many more `{` are open
+    /// within it. Its own `}` is the one that finds this at zero.
+    nested_braces: Vec<u32>,
     tokens: Vec<(SyntaxKind, &'src str)>,
 }
 
@@ -38,6 +41,7 @@ impl<'src> Lexer<'src> {
             bytes: source.as_bytes(),
             pos: 0,
             string_depth: 0,
+            nested_braces: Vec::new(),
             tokens: Vec::new(),
         }
     }
@@ -89,6 +93,7 @@ impl<'src> Lexer<'src> {
         if b == b'{' {
             self.pos += 1;
             self.string_depth += 1;
+            self.nested_braces.push(0);
             self.emit(SyntaxKind::L_BRACE, start);
             return;
         }
@@ -195,12 +200,21 @@ impl<'src> Lexer<'src> {
             return;
         }
 
-        // Closing brace — if `string_depth > 0`, re-enter string mode
-        if b == b'}' && self.string_depth > 0 {
-            self.pos += 1;
-            self.string_depth -= 1;
-            self.emit(SyntaxKind::R_BRACE, start);
-            return;
+        // Inside a string's `{…}`: its own `}` goes back to string mode, and
+        // the braces nested in it don't.
+        if let Some(nested) = self.nested_braces.last_mut() {
+            match b {
+                b'{' => *nested += 1,
+                b'}' if *nested > 0 => *nested -= 1,
+                b'}' => {
+                    self.nested_braces.pop();
+                    self.pos += 1;
+                    self.string_depth -= 1;
+                    self.emit(SyntaxKind::R_BRACE, start);
+                    return;
+                }
+                _ => {}
+            }
         }
 
         // Multi-char punctuation (greedy, longest-first)
