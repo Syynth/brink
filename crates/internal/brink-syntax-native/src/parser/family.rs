@@ -448,16 +448,9 @@ fn inline_alternatives(p: &mut Parser<'_, '_>) -> bool {
                 has_any = true;
                 p.bump();
             }
-            // `content_items_until` always stops at `HASH` too (see its
-            // doc comment) — handle trailing tags explicitly so this loop
-            // still makes progress instead of spinning.
-            SyntaxKind::HASH => {
-                has_any = true;
-                super::content::tag_line_tail(p);
-            }
             _ => {
                 has_any = true;
-                super::content::content_items_until(p, &[PIPE, R_BRACE, NEWLINE]);
+                super::content::content_and_tags(p, &[PIPE, R_BRACE, NEWLINE], false);
             }
         }
     }

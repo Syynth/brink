@@ -4,9 +4,8 @@
 
 use crate::SyntaxKind::{
     CHOICE, CHOICE_BODY, CHOICE_BRACKET_CONTENT, CHOICE_BULLET, CHOICE_GUARD, CHOICE_INNER_CONTENT,
-    CHOICE_POINT, CHOICE_START_CONTENT, DOT, ELSE_BRANCH, EOF, HASH, IDENT, KW_ELSE, KW_IF,
-    L_BRACE, L_BRACKET, L_PAREN, NEWLINE, PLUS, QUESTION, R_BRACE, R_BRACKET, R_PAREN, SPLICE,
-    STAR, THREAD,
+    CHOICE_POINT, CHOICE_START_CONTENT, DOT, ELSE_BRANCH, EOF, IDENT, KW_ELSE, KW_IF, L_BRACE,
+    L_BRACKET, L_PAREN, NEWLINE, PLUS, QUESTION, R_BRACE, R_BRACKET, R_PAREN, SPLICE, STAR, THREAD,
 };
 
 use super::Parser;
@@ -67,20 +66,6 @@ fn choice(p: &mut Parser<'_, '_>) {
 
     choice_text(p);
 
-    // #1264 / #1195: `content_items_until` (`content.rs`) always breaks on
-    // `HASH` regardless of the caller's stop set, so a choice line's
-    // trailing `#tag`s stop `choice_text`'s scan cleanly — but unlike
-    // `content_line`, nothing here used to consume them. They were left
-    // for `choice_point`'s outer loop, whose `match` has no `HASH` arm, so
-    // it fell into `error_recover` and wrapped the tag in `ERROR` nodes.
-    // Mirror `content_line`'s tail call so trailing tags fold into `TAG`
-    // nodes here too, as direct children of `CHOICE` (siblings of
-    // `CHOICE_START_CONTENT`/the bracket anatomy), matching how
-    // `content_line` attaches its own trailing tags.
-    if p.at(HASH) {
-        super::content::tag_line_tail(p);
-    }
-
     p.skip_ws();
     if p.at(L_BRACE) {
         super::block::braced_item_list(p, CHOICE_BODY);
@@ -120,18 +105,18 @@ fn choice_guard(p: &mut Parser<'_, '_>) {
 /// trailing `{` that opens the choice's nested-content body.
 fn choice_text(p: &mut Parser<'_, '_>) {
     p.start_node(CHOICE_START_CONTENT);
-    super::content::content_items_until(p, &[L_BRACKET, NEWLINE, R_BRACE, L_BRACE]);
+    super::content::content_and_tags(p, &[L_BRACKET, NEWLINE, R_BRACE, L_BRACE], false);
     p.finish_node();
 
     if p.at(L_BRACKET) {
         p.start_node(CHOICE_BRACKET_CONTENT);
         p.bump(); // [
-        super::content::content_items_until(p, &[R_BRACKET, NEWLINE, R_BRACE]);
+        super::content::content_and_tags(p, &[R_BRACKET, NEWLINE, R_BRACE], false);
         p.expect(R_BRACKET);
         p.finish_node();
 
         p.start_node(CHOICE_INNER_CONTENT);
-        super::content::content_items_until(p, &[NEWLINE, R_BRACE, L_BRACE]);
+        super::content::content_and_tags(p, &[NEWLINE, R_BRACE, L_BRACE], false);
         p.finish_node();
     }
 }

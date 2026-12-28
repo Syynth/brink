@@ -189,12 +189,7 @@ fn lower_choice(
         start_content,
         bracket_content,
         inner_content,
-        // Choice-line trailing tags have no parseable grammar slot today:
-        // `choice.rs::choice` never calls `tag_line_tail` after
-        // `choice_text`, so a trailing `#tag` on a choice line falls
-        // through to the choice point's own `error_recover` instead of
-        // attaching here (a B0.5 grammar gap, not a B0.7 lowering drop —
-        // flagged for the coordinator, not fixed in this slice).
+        // Each tag is in the region it was written in, above (#3807).
         tags: Vec::new(),
         body: {
             let tail = crate::tail_from_stmts(&stmts);
@@ -280,6 +275,7 @@ fn lower_choice_region(
         Some(native_provenance(file_id, NodeClass::Content, &node))
     };
     let mut parts = Vec::new();
+    let mut tags = Vec::new();
     let mut divert = None;
     for child in node.children() {
         match child.kind() {
@@ -290,6 +286,11 @@ fn lower_choice_region(
             }
             N::SPAN => parts.push(lower_span(file_id, &child, elements, diags)),
             N::GLUE_NODE => parts.push(ContentPart::Glue),
+            N::TAG => {
+                if let Some(t) = ast::Tag::cast(child) {
+                    tags.push(super::body::lower_tag(file_id, &t, diags));
+                }
+            }
             N::DIVERT_STMT | N::TUNNEL_CALL => {
                 if divert.is_none() {
                     divert = lower_divert_like(file_id, &child, diags);
@@ -321,14 +322,7 @@ fn lower_choice_region(
             _ => diags.push(diag(file_id, child.text_range(), DiagnosticCode::E129)),
         }
     }
-    (
-        Some(Content {
-            ptr,
-            parts,
-            tags: Vec::new(),
-        }),
-        divert,
-    )
+    (Some(Content { ptr, parts, tags }), divert)
 }
 
 fn lower_splice(

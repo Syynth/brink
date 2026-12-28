@@ -46,10 +46,7 @@ pub(crate) fn content_line(p: &mut Parser<'_, '_>) {
     if super::markup::at_line_start_escape(p) {
         super::markup::line_start_escape(p);
     }
-    content_items_until(p, &[NEWLINE, R_BRACE, HASH]);
-    if p.at(HASH) {
-        tag_line_tail(p);
-    }
+    content_and_tags(p, &[NEWLINE, R_BRACE], false);
     p.finish_node();
     if p.at(NEWLINE) {
         p.skip_ws();
@@ -74,10 +71,7 @@ pub(crate) fn content_line_else_boundary(p: &mut Parser<'_, '_>) {
     if super::markup::at_line_start_escape(p) {
         super::markup::line_start_escape(p);
     }
-    content_items_until_else_boundary(p, &[NEWLINE, R_BRACE, HASH]);
-    if p.at(HASH) {
-        tag_line_tail(p);
-    }
+    content_and_tags(p, &[NEWLINE, R_BRACE], true);
     p.finish_node();
     if p.at(NEWLINE) {
         p.skip_ws();
@@ -111,27 +105,21 @@ pub(crate) fn label(p: &mut Parser<'_, '_>) {
     p.finish_node();
 }
 
-/// The shared prose-scanning loop: recognizes interpolation/glue/the
-/// annotated-brace family/diverts, folds everything else into `TEXT` runs,
-/// and stops as soon as the current (trivia-skipped) token is EOF or
-/// appears in `stop`. Does not consume the stopping token.
-pub(crate) fn content_items_until(p: &mut Parser<'_, '_>, stop: &[SyntaxKind]) {
-    content_items_until_impl(p, stop, false, None);
-}
-
-/// [`content_items_until`]'s twin for `family::colon_body`'s per-line
-/// dispatch (#1254 Gap 1): identical, except the scan also stops at a
-/// same-line else-arm boundary (`family::at_else_arm`) — the two are kept
-/// as separate entry points (rather than adding an `else`-boundary kind to
-/// every caller's `stop` slice) because `at_else_arm` needs two-token
-/// lookahead (`KW_ELSE` immediately followed by `{`/`:`/`if`), not the
-/// plain single-token membership test `stop` gives every other kind, and
-/// this behavior must stay opt-in: an ordinary content line's bare word
-/// "else" (unfollowed by one of those three tokens) is just prose and
-/// must keep its leading whitespace like any other `TEXT`-run word, never
-/// treated as a structural boundary the way a real else-arm opener is.
-pub(crate) fn content_items_until_else_boundary(p: &mut Parser<'_, '_>, stop: &[SyntaxKind]) {
-    content_items_until_impl(p, stop, true, None);
+/// Content with its `#tag`s. A tag ends where `stop` would end the content.
+pub(crate) fn content_and_tags(
+    p: &mut Parser<'_, '_>,
+    stop: &[SyntaxKind],
+    stop_at_else_arm: bool,
+) {
+    loop {
+        content_items_until(p, stop, stop_at_else_arm, None);
+        if !p.at(HASH) {
+            break;
+        }
+        while p.at(HASH) {
+            tag(p, &[], stop, stop_at_else_arm);
+        }
+    }
 }
 
 /// The shared engine's actual body. `expected_close` is `Some(name)` only
@@ -146,7 +134,7 @@ pub(crate) fn content_items_until_else_boundary(p: &mut Parser<'_, '_>, stop: &[
 ///
 /// `pub(crate)`, not private: `markup::span` (a sibling module) is the one
 /// other caller, recursing back in for a span's body.
-pub(crate) fn content_items_until_impl(
+pub(crate) fn content_items_until(
     p: &mut Parser<'_, '_>,
     stop: &[SyntaxKind],
     stop_at_else_arm: bool,
@@ -458,7 +446,7 @@ pub(crate) fn tag_line(p: &mut Parser<'_, '_>) {
 /// consume to keep making forward progress.
 pub(crate) fn tag_line_tail(p: &mut Parser<'_, '_>) {
     while p.at(HASH) {
-        tag(p, &[]);
+        tag(p, &[], &[], false);
     }
 }
 
@@ -476,7 +464,7 @@ pub(crate) fn tag_line_tail(p: &mut Parser<'_, '_>) {
 /// what an existing `#tag` means.
 pub(crate) fn header_tag_tail(p: &mut Parser<'_, '_>) {
     while p.at(HASH) {
-        tag(p, &[L_BRACE, TILDE, GT]);
+        tag(p, &[L_BRACE, TILDE, GT], &[], false);
     }
 }
 
@@ -532,6 +520,10 @@ pub(crate) fn header_tag_tail(p: &mut Parser<'_, '_>) {
 /// Pinned by
 /// `a_tags_own_unescaped_closing_brace_remains_the_terminator_even_when_preceded_by_a_backslash`.
 /// See `docs/prose-dialect-spec.md` §4.7b for the durable spec-level home.
+///
+/// **Where a tag ends (#3807, as in ink):** wherever `stop` or
+/// `stop_at_else_arm` ends the content the tag is in: its `{…}` branch, or a
+/// choice's `[`, `]` or body. Not inside a `{` of its own.
 ///
 /// **`\#` escapes the tag-boundary role of `#` (issue #1738).** A bare
 /// unescaped `HASH` always ends a tag — that is the `TAG_LINE`/trailing-tag
@@ -596,7 +588,12 @@ pub(crate) fn header_tag_tail(p: &mut Parser<'_, '_>) {
 /// hard reset would blur a structural boundary the CST already treats as
 /// absolute. Pinned by
 /// `a_tags_own_unbalanced_brace_does_not_leak_depth_into_a_sibling_tag`.
-fn tag(p: &mut Parser<'_, '_>, extra_stop: &[SyntaxKind]) {
+fn tag(
+    p: &mut Parser<'_, '_>,
+    extra_stop: &[SyntaxKind],
+    stop: &[SyntaxKind],
+    stop_at_else_arm: bool,
+) {
     p.start_node(TAG);
     p.expect(HASH);
     let mut depth: u32 = 0;
@@ -606,7 +603,14 @@ fn tag(p: &mut Parser<'_, '_>, extra_stop: &[SyntaxKind]) {
         if matches!(cur, NEWLINE | EOF) || extra_stop.contains(&cur) {
             break;
         }
-        if cur == R_BRACE && depth == 0 {
+        let escaped = !p.nth_raw(0).is_trivia() && backslash_count & 1 == 1;
+        let ends_here = match cur {
+            R_BRACE => true,
+            L_BRACE => !escaped && stop.contains(&L_BRACE) && is_body_open_brace(p),
+            KW_ELSE => stop_at_else_arm && super::family::at_else_arm(p),
+            _ => stop.contains(&cur),
+        };
+        if depth == 0 && ends_here {
             break;
         }
         // `HASH` keeps `cur`'s existing "peek past pending trivia, don't

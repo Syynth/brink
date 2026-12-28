@@ -168,3 +168,17 @@ fn braces_over_several_lines_are_a_block() {
     assert_eq!(brink("{if true {\n    a\n    c\n  }}"), ["a", "c", "w"]);
     assert_eq!(brink("{&\n    - a\n    - c\n  }"), ["a", "w"]);
 }
+
+/// Issue #3807: tags on a choice line, in the part they are written in.
+#[test]
+fn a_choice_line_keeps_its_tags() {
+    for (line, shown) in [
+        ("* a # t", &["<a #t>", "a #t", "w"][..]),
+        ("* [a # t] b", &["<a #t>", "b", "w"]),
+        ("* a # t [b] c", &["<a b #t>", "a c #t", "w"]),
+        ("* a # t [b # u] c # v", &["<a b #t #u>", "a c #t #v", "w"]),
+        ("* a # t {\n      z\n    }", &["<a #t>", "a #t", "z", "w"]),
+    ] {
+        assert_eq!(brink(&format!("{{?\n    {line}\n  }}")), shown, "{line}");
+    }
+}

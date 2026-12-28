@@ -421,15 +421,7 @@ fn bracket_split_anatomy_combined_with_a_divert_in_the_bracket_region() {
 
 // ── Trailing `#tag` on a choice line ───────────────────────────────────────
 //
-// #1264 (fixes #1252/#1195): unlike `content_line` (`content.rs`), which
-// calls `tag_line_tail` after its `content_items_until` scan to fold
-// trailing `#tag`s into the `CONTENT_LINE`, `choice_text` (`choice.rs`)
-// never did — `content_items_until`'s loop unconditionally breaks on `HASH`
-// (see `content.rs`'s `content_items_until` doc comment), but `choice()`
-// had no follow-up call to consume it, so the `#tag` fell to the enclosing
-// `choice_point` loop's `error_recover` arm and got wrapped in `ERROR`
-// nodes token-by-token. `choice()` now mirrors `content_line`'s tail call,
-// matching brink-syntax's `choice_with_tags` parity test.
+// #1264, #3807: each part of the choice line holds its own tags.
 #[test]
 fn choice_line_trailing_tag_is_recognized_as_a_tag_node() {
     let src = "flow f() {\n  {?\n    * Choice #tag1\n  }\n}\n";
@@ -452,6 +444,28 @@ fn choice_line_trailing_tag_is_recognized_as_a_tag_node() {
         has_node_kind(&choice, SyntaxKind::TAG),
         "the TAG node should attach to the CHOICE the tag trails"
     );
+}
+
+#[test]
+fn each_part_of_a_choice_line_holds_its_tags() {
+    let src = "flow f() {\n  {?\n    * a #b [c #d] e #f {\n      g\n    }\n  }\n}\n";
+    let p = assert_lossless(src);
+    assert!(p.errors().is_empty(), "errors: {:?}", p.errors());
+    let tags: Vec<_> = p
+        .syntax()
+        .descendants()
+        .filter_map(ast::Tag::cast)
+        .map(|t| (t.syntax().parent().expect("parent").kind(), t.text()))
+        .collect();
+    assert_eq!(
+        tags,
+        [
+            (SyntaxKind::CHOICE_START_CONTENT, "b".to_owned()),
+            (SyntaxKind::CHOICE_BRACKET_CONTENT, "d".to_owned()),
+            (SyntaxKind::CHOICE_INNER_CONTENT, "f".to_owned()),
+        ]
+    );
+    assert!(has_node_kind(&p.syntax(), SyntaxKind::CHOICE_BODY));
 }
 
 // ── CHOICE_BODY: braced nested-content form, including nested choices ────
