@@ -767,6 +767,10 @@ fn branch_content(p: &mut Parser<'_, '_>) {
                 p.skip_ws();
                 inline_logic(p);
             }
+            // A space before these is text too, as on a line (#3810).
+            GLUE | DIVERT | TUNNEL_ONWARDS | THREAD if p.nth_raw(0) == WHITESPACE => {
+                branch_text(p);
+            }
             GLUE => {
                 p.skip_ws();
                 p.start_node(GLUE_NODE);

@@ -44,7 +44,7 @@ fn lines(data: &brink_format::StoryData) -> Vec<String> {
 /// Play `line`, then `w`. `k` prints `K.` and ends, `q` prints `b` and returns.
 fn ink(line: &str) -> Vec<String> {
     let source = format!(
-        "-> s\n=== s ===\n{line}\nw\n-> END\n\
+        "VAR n = 1\n-> s\n=== s ===\n{line}\nw\n-> END\n\
          === q ===\nb\n->->\n=== k ===\nK.\n-> END\n"
     );
     let output = brink_compiler::compile("story.ink", |_| Ok(source.clone()));
@@ -209,5 +209,25 @@ fn a_choice_line_keeps_its_tags() {
         ("* a # t {\n      z\n    }", &["<a #t>", "a #t", "z", "w"]),
     ] {
         assert_eq!(brink(&format!("{{?\n    {line}\n  }}")), shown, "{line}");
+    }
+}
+
+/// Issue #3810: a space before a divert or a `<>` is text in a branch too.
+#[test]
+fn a_space_before_a_divert_in_a_branch_is_kept() {
+    for (line, shown) in [
+        ("p {true: {n} -> k} y", &["p 1 K."][..]),
+        ("p {true: {&a|b} -> k} y", &["p a K."]),
+        ("p {&{n} -> k|c} y", &["p 1 K."]),
+        ("p {true: \\# -> k} y", &["p # K."]),
+        ("p {true: \\# <>z} y", &["p # z y", "w"]),
+        ("p{true: -> k} y", &["p K."]),
+        ("p{true: <>z} y", &["p z y", "w"]),
+        ("p{&  -> k|x} y", &["p K."]),
+        ("p{true:-> k} y", &["pK."]),
+        ("{true: -> k} y", &["K."]),
+        ("{false: a| -> k}", &["K."]),
+    ] {
+        assert_eq!(ink(line), shown, "{line}");
     }
 }
