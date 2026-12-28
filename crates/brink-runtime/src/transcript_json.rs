@@ -56,6 +56,17 @@ pub enum PartJson {
         #[serde(default)]
         flags: u8,
     },
+    /// One piece of a line that a slot's own lines split (#3524). Its own
+    /// kind, not a field on `Line`: a reader that ignored the field would
+    /// show the whole line once per piece.
+    LinePiece {
+        container: u32,
+        line: u16,
+        slots: Vec<Value>,
+        #[serde(default)]
+        flags: u8,
+        piece: u8,
+    },
     Value {
         value: Value,
     },
@@ -87,11 +98,21 @@ fn part_to_json(part: &OutputPart) -> Option<PartJson> {
             slots,
             flags,
             site: _,
-        } => Some(PartJson::Line {
-            container: *container_idx,
-            line: *line_idx,
-            slots: slots.clone(),
-            flags: flags.bits(),
+            piece,
+        } => Some(match piece {
+            None => PartJson::Line {
+                container: *container_idx,
+                line: *line_idx,
+                slots: slots.clone(),
+                flags: flags.bits(),
+            },
+            Some(piece) => PartJson::LinePiece {
+                container: *container_idx,
+                line: *line_idx,
+                slots: slots.clone(),
+                flags: flags.bits(),
+                piece: *piece,
+            },
         }),
         OutputPart::ValueRef(v) => Some(PartJson::Value { value: v.clone() }),
         OutputPart::Newline => Some(PartJson::Newline),
@@ -118,6 +139,21 @@ fn part_from_json(part: PartJson) -> OutputPart {
             slots,
             flags: LineFlags::from_bits_truncate(flags),
             site: None,
+            piece: None,
+        },
+        PartJson::LinePiece {
+            container,
+            line,
+            slots,
+            flags,
+            piece,
+        } => OutputPart::LineRef {
+            container_idx: container,
+            line_idx: line,
+            slots,
+            flags: LineFlags::from_bits_truncate(flags),
+            site: None,
+            piece: Some(piece),
         },
         PartJson::Value { value } => OutputPart::ValueRef(value),
         PartJson::Newline => OutputPart::Newline,

@@ -31,6 +31,7 @@ mod issue_3510_empty_then_branch_else;
 mod issue_3519_function_leading_newline;
 mod issue_3522_function_end_glue;
 mod issue_3523_branch_leading_newline;
+mod issue_3524_lines_from_functions;
 mod issue_3525_call_in_slot_expression;
 mod issue_3527_visible_choice_index;
 mod issue_3528_temp_after_thread_spawn;

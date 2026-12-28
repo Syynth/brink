@@ -1539,10 +1539,13 @@ export interface SourceLocation {
  *  `brink-web`'s `transcript_json::PartJson`. `line` is a deferred
  *  line-table reference — `container`/`line` index the compile the
  *  transcript is RENDERED against, not save-time text; `slots` are
- *  runtime `Value`s in their serde-JSON shape (opaque here). */
+ *  runtime `Value`s in their serde-JSON shape (opaque here). A
+ *  `line_piece` is part of a line that one of its slots split into
+ *  several, numbered from 0. */
 export type TranscriptPart =
   | { part: "text"; text: string }
   | { part: "line"; container: number; line: number; slots?: unknown[]; flags?: number }
+  | { part: "line_piece"; container: number; line: number; slots: unknown[]; flags?: number; piece: number }
   | { part: "value"; value: unknown }
   | { part: "newline" }
   | { part: "spring" }

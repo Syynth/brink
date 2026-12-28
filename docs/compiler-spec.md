@@ -830,5 +830,5 @@ A tag-only line (`# tag` alone on a line) contributes its tags and **nothing els
 
 Before this, a tag-only line lowered to a blank line carrying the tags, which the output buffer then swallowed, losing the tags outright (`tests/tests_github/bobon4uto__dream_on` has both shapes; its C# golden pins them).
 
-One shape is still divergent and belongs to #3524, not here: when a tag-only line is the last thing before a turn boundary, ink delivers the tags as their own step with empty text (`{"text": "", "tags": ["IMAGE: …"]}` in that case's golden), where brink merges everything left at a yield into one `Step::Line` and so hangs the tags on the preceding line.
+One shape is still divergent (#3794): when a tag-only line is the last thing before a turn boundary, ink delivers the tags as their own step with empty text (`{"text": "", "tags": ["IMAGE: …"]}` in that case's golden), where brink merges everything left at a yield into one `Step::Line` and so hangs the tags on the preceding line.
 

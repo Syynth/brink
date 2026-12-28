@@ -60,10 +60,6 @@ const KNOWN_DIVERGENCES: &[(&str, SourcePredicate)] = &[
     // condition calls a function: the lift evaluates the condition (and
     // the call's output) before the prefix is emitted.
     ("#3521", prefix_then_conditional_calling_a_function),
-    // A function printing two or more lines: called in an interpolation,
-    // its output is one fragment, and the newline inside it never becomes
-    // a line boundary.
-    ("#3524", function_printing_several_lines),
     // A shuffle sequence: its seed is the sequence container's path hash,
     // and brink's container paths are not inklecate's, so the two pick
     // different permutations.
@@ -107,50 +103,6 @@ fn names_a_function(s: &str) -> bool {
     s.as_bytes()
         .windows(2)
         .any(|w| w[0] == b'f' && w[1].is_ascii_digit())
-}
-
-/// A `=== function` section that may print two or more lines: each
-/// content line (anything that is not logic, a block marker, or blank)
-/// counts one, and every reference to a generated function (`f<n>_…`,
-/// whose callee may print a line of its own) counts one more, whether it
-/// is a statement call (`~ f0_a()`, CI's first find), a call inside a
-/// logic line (`~ return f0_a()`, CI's second — the callee's line lands
-/// in the caller's), or an interpolation.
-fn function_printing_several_lines(src: &str) -> bool {
-    let mut in_function = false;
-    let mut may_print = 0;
-    for line in src.lines() {
-        let t = line.trim();
-        if t.starts_with("=== function") {
-            in_function = true;
-            may_print = 0;
-            continue;
-        }
-        if t.starts_with("===") {
-            in_function = false;
-            continue;
-        }
-        let is_content = !t.is_empty()
-            && !t.starts_with('~')
-            && !t.starts_with("{ ")
-            && !t.starts_with('-')
-            && !t.starts_with('}');
-        if in_function {
-            may_print += usize::from(is_content) + function_references(t);
-            if may_print >= 2 {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// How many times `s` names a generated function (`f` followed by a digit).
-fn function_references(s: &str) -> usize {
-    s.as_bytes()
-        .windows(2)
-        .filter(|w| w[0] == b'f' && w[1].is_ascii_digit())
-        .count()
 }
 
 /// Recognises a known-divergent shape in a printed `.ink` source.

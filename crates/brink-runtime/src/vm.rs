@@ -207,6 +207,7 @@ fn step_impl<R: crate::rng::StoryRng>(
                 (pos.container_idx, pos.offset),
                 idx,
                 slot_count,
+                resolver,
             )?;
         }
         // The optimizer's fusion of `EmitLine` + `EmitNewline`: exactly the
@@ -219,6 +220,7 @@ fn step_impl<R: crate::rng::StoryRng>(
                 (pos.container_idx, pos.offset),
                 idx,
                 slot_count,
+                resolver,
             )?;
             emit_newline(flow);
         }
@@ -3080,19 +3082,33 @@ fn emit_line(
     (container_idx, offset): (u32, usize),
     idx: u16,
     slot_count: u8,
+    resolver: Option<&dyn PluralResolver>,
 ) -> Result<(), RuntimeError> {
     let mut slots = Vec::with_capacity(slot_count as usize);
     for _ in 0..slot_count {
         slots.push(flow.pop_value()?);
     }
     slots.reverse();
+    let site = u32::try_from(offset).ok();
+    if flow.output.slots_break_line(&slots) {
+        note_effect_emit(flow, program);
+        flow.output.push_split_line_ref(
+            container_idx,
+            idx,
+            &slots,
+            site,
+            program,
+            line_tables,
+            resolver,
+        );
+        return Ok(());
+    }
     let scope_idx = program.scope_table_idx(container_idx) as usize;
     let flags = line_tables
         .get(scope_idx)
         .and_then(|lines| lines.get(idx as usize))
         .map_or(brink_format::LineFlags::EMPTY, |entry| entry.flags);
     note_effect_emit(flow, program);
-    let site = u32::try_from(offset).ok();
     flow.output
         .push_emitted_line_ref(container_idx, idx, slots, flags, site);
     Ok(())

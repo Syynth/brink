@@ -208,7 +208,7 @@ printing call in a lifted construct's condition before the line's
 prefix — the "reverse shape" the ruling left owed; needs a ruling),
 #3522 (function-end trim stops at glue), #3523 (a multi-line `- else:`
 arm lacks inklecate's leading newline), #3524 (a multi-line function
-output in an interpolation is one `Step::Line`). None is a generator
+output in an interpolation is one `Step::Line`; fixed). None is a generator
 defect; all five surface only when a function *prints* — the shapes
 the hand-written corpus covers thinly.
 
