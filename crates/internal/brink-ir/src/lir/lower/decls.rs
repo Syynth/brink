@@ -68,15 +68,9 @@ pub fn collect_globals(
                     const_values: &const_values,
                     shapes,
                     native: hir_file.native,
+                    decl_range: cst.ptr.text_range(),
                 };
-                let default = eval_decl_default(
-                    &cst.value,
-                    cst.ptr.text_range(),
-                    env,
-                    names,
-                    lambda_ctx,
-                    diagnostics,
-                );
+                let default = eval_decl_default(&cst.value, env, names, lambda_ctx, diagnostics);
                 const_values.insert(id, default.clone());
                 globals.push(lir::GlobalDef {
                     id,
@@ -112,15 +106,9 @@ pub fn collect_globals(
                     const_values: &const_values,
                     shapes,
                     native: hir_file.native,
+                    decl_range: var.ptr.text_range(),
                 };
-                let default = eval_decl_default(
-                    &var.value,
-                    var.ptr.text_range(),
-                    env,
-                    names,
-                    lambda_ctx,
-                    diagnostics,
-                );
+                let default = eval_decl_default(&var.value, env, names, lambda_ctx, diagnostics);
                 globals.push(lir::GlobalDef {
                     id,
                     name,
@@ -146,16 +134,15 @@ pub fn collect_globals(
 /// [`eval_const_expr`].
 fn eval_decl_default(
     value: &hir::Expr,
-    decl_range: TextRange,
     env: ConstEvalEnv<'_>,
     names: &mut NameTable,
     lambda_ctx: &mut GlobalLambdaCtx<'_>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> lir::ConstValue {
-    if !is_const_foldable_decl_default(value, env.index, env.resolutions, env.file) {
+    if !is_const_foldable_decl_default(value, env) {
         diagnostics.push(Diagnostic {
             file: env.file,
-            range: decl_range,
+            range: env.decl_range,
             message: DiagnosticCode::E083.title().to_string(),
             code: DiagnosticCode::E083,
         });
@@ -648,6 +635,9 @@ pub struct ConstEvalEnv<'a> {
     /// [`lir::ConstValue::DivertTarget`] every other symbol kind falls
     /// through to.
     pub native: bool,
+    /// The whole declaration, for a diagnostic about an expression with no
+    /// range of its own (a literal has none).
+    pub decl_range: TextRange,
 }
 
 /// Evaluate a compile-time constant expression.
@@ -672,27 +662,27 @@ pub fn eval_const_expr(
         hir::Expr::Int(n) => lir::ConstValue::Int(*n),
         hir::Expr::Float(bits) => lir::ConstValue::Float(bits.to_f64() as f32),
         hir::Expr::Bool(b) => lir::ConstValue::Bool(*b),
-        hir::Expr::String(s) => eval_const_string(s, file, diagnostics),
-        hir::Expr::Prefix(hir::PrefixOp::Negate, inner) => {
-            match eval_const_expr(inner, env, diagnostics) {
-                lir::ConstValue::Int(n) => lir::ConstValue::Int(-n),
-                lir::ConstValue::Float(f) => lir::ConstValue::Float(-f),
-                _ => lir::ConstValue::Null,
+        hir::Expr::String(s) => eval_const_string(s, env, diagnostics),
+        hir::Expr::Prefix(op, inner) => {
+            let value = eval_const_expr(inner, env, diagnostics);
+            let result = eval_const_prefix(*op, &value);
+            if result == lir::ConstValue::Null && value != lir::ConstValue::Null {
+                diagnostics.push(not_constant(expr, env));
             }
-        }
-        hir::Expr::Prefix(hir::PrefixOp::Not, inner) => {
-            match eval_const_expr(inner, env, diagnostics) {
-                lir::ConstValue::Bool(b) => lir::ConstValue::Bool(!b),
-                lir::ConstValue::Int(n) => lir::ConstValue::Bool(n == 0),
-                lir::ConstValue::Float(f) => lir::ConstValue::Bool(f == 0.0),
-                lir::ConstValue::Null => lir::ConstValue::Bool(true),
-                _ => lir::ConstValue::Null,
-            }
+            result
         }
         hir::Expr::Infix(ie) => {
             let l = eval_const_expr(&ie.lhs, env, diagnostics);
             let r = eval_const_expr(&ie.rhs, env, diagnostics);
-            eval_const_infix(&l, ie.op, &r)
+            let result = eval_const_infix(&l, ie.op, &r);
+            // An operand that is already `Null` has been reported.
+            if result == lir::ConstValue::Null
+                && l != lir::ConstValue::Null
+                && r != lir::ConstValue::Null
+            {
+                diagnostics.push(not_constant(expr, env));
+            }
+            result
         }
         hir::Expr::Path(path) => {
             fold_path_ref(path, file, resolutions, index, const_values, native)
@@ -809,15 +799,10 @@ fn eval_const_array_literal(
     env: ConstEvalEnv<'_>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> lir::ConstValue {
-    let ConstEvalEnv {
-        index,
-        resolutions,
-        file,
-        ..
-    } = env;
+    let file = env.file;
     let mut items = Vec::with_capacity(arr.elements.len());
     for e in &arr.elements {
-        if !is_const_foldable_kind(e, index, resolutions, file) {
+        if !is_const_foldable_kind(e, env) {
             diagnostics.push(Diagnostic {
                 file,
                 range: arr.ptr.text_range(),
@@ -846,15 +831,10 @@ fn eval_const_map_literal(
     env: ConstEvalEnv<'_>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> lir::ConstValue {
-    let ConstEvalEnv {
-        index,
-        resolutions,
-        file,
-        ..
-    } = env;
+    let file = env.file;
     let mut entries = Vec::with_capacity(map.entries.len());
     for (k, v) in &map.entries {
-        if !is_const_foldable_kind(v, index, resolutions, file) {
+        if !is_const_foldable_kind(v, env) {
             diagnostics.push(Diagnostic {
                 file,
                 range: map.ptr.text_range(),
@@ -920,7 +900,6 @@ fn eval_const_struct_literal(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> lir::ConstValue {
     let ConstEvalEnv {
-        index,
         resolutions,
         file,
         shapes,
@@ -951,7 +930,7 @@ fn eval_const_struct_literal(
     let mut placed: Vec<Option<lir::ConstValue>> = vec![None; shape.fields.len()];
     let mut has_extra = false;
     for (name, value) in &sl.fields {
-        if !is_const_foldable_kind(value, index, resolutions, file) {
+        if !is_const_foldable_kind(value, env) {
             diagnostics.push(Diagnostic {
                 file,
                 range: sl.ptr.text_range(),
@@ -1052,7 +1031,7 @@ fn eval_const_fn_literal(
             // non-constant-kind check, so a bare `VAR` reference or a
             // never-foldable kind (call, index, field access, …) bound by
             // value no longer silently folds to `Null` with zero diagnostic.
-            if !is_const_foldable_kind(arg, index, resolutions, file) {
+            if !is_const_foldable_kind(arg, env) {
                 diagnostics.push(Diagnostic {
                     file,
                     range: fl.ptr.text_range(),
@@ -1098,12 +1077,7 @@ fn eval_const_fn_literal(
 ///
 /// Exhaustive on purpose: a new `hir::Expr` variant must decide its
 /// declaration-default story here instead of silently inheriting `true`.
-fn is_const_foldable_kind(
-    expr: &hir::Expr,
-    index: &SymbolIndex,
-    resolutions: &ResolutionLookup,
-    file: FileId,
-) -> bool {
+fn is_const_foldable_kind(expr: &hir::Expr, env: ConstEvalEnv<'_>) -> bool {
     match expr {
         hir::Expr::Int(_)
         | hir::Expr::Float(_)
@@ -1115,16 +1089,11 @@ fn is_const_foldable_kind(
         | hir::Expr::ArrayLiteral(_)
         | hir::Expr::MapLiteral(_)
         | hir::Expr::StructLiteral(_) => true,
-        hir::Expr::Path(path) => !matches!(
-            resolutions
-                .resolve(file, path.range)
-                .and_then(|id| index.symbols.get(&id)),
-            Some(info) if info.kind == SymbolKind::Variable
-        ),
-        hir::Expr::Prefix(_, inner) => is_const_foldable_kind(inner, index, resolutions, file),
+        hir::Expr::Path(path) => is_const_path(path, env),
+        hir::Expr::Prefix(_, inner) => is_const_foldable_kind(inner, env),
         hir::Expr::Infix(ie) => {
-            is_const_foldable_kind(&ie.lhs, index, resolutions, file)
-                && is_const_foldable_kind(&ie.rhs, index, resolutions, file)
+            is_const_foldable_kind(&ie.lhs, env)
+                && is_const_foldable_kind(&ie.rhs, env)
         }
         hir::Expr::Postfix(..)
         | hir::Expr::Call(..)
@@ -1165,6 +1134,16 @@ fn is_const_foldable_kind(
     }
 }
 
+/// Does `path` have a value at compile time? A `VAR` doesn't, and nor does a
+/// `LIST`'s own name, which is a variable too. An unresolved path has its own
+/// diagnostic.
+fn is_const_path(path: &hir::Path, env: ConstEvalEnv<'_>) -> bool {
+    !env.resolutions
+        .resolve(env.file, path.range)
+        .and_then(|id| env.index.symbols.get(&id))
+        .is_some_and(|info| matches!(info.kind, SymbolKind::Variable | SymbolKind::List))
+}
+
 /// #692: can this source expression *kind* ever be a compile-time constant
 /// at the top level of a `VAR`/`CONST` declaration default (the whole
 /// default, not an element nested inside a collection/struct/fn literal)?
@@ -1193,12 +1172,7 @@ fn is_const_foldable_kind(
 /// Exhaustive on purpose: a new `hir::Expr` variant must decide its
 /// top-level declaration-default story here instead of silently inheriting
 /// `true`.
-fn is_const_foldable_decl_default(
-    expr: &hir::Expr,
-    index: &SymbolIndex,
-    resolutions: &ResolutionLookup,
-    file: FileId,
-) -> bool {
+fn is_const_foldable_decl_default(expr: &hir::Expr, env: ConstEvalEnv<'_>) -> bool {
     match expr {
         hir::Expr::Int(_)
         | hir::Expr::Float(_)
@@ -1226,18 +1200,13 @@ fn is_const_foldable_decl_default(
         // (`is_const_foldable_kind`'s Lambda arm, deliberately unchanged —
         // out of this issue's scope).
         | hir::Expr::Lambda(_) => true,
-        hir::Expr::Path(path) => !matches!(
-            resolutions
-                .resolve(file, path.range)
-                .and_then(|id| index.symbols.get(&id)),
-            Some(info) if info.kind == SymbolKind::Variable
-        ),
+        hir::Expr::Path(path) => is_const_path(path, env),
         hir::Expr::Prefix(_, inner) => {
-            is_const_foldable_decl_default(inner, index, resolutions, file)
+            is_const_foldable_decl_default(inner, env)
         }
         hir::Expr::Infix(ie) => {
-            is_const_foldable_decl_default(&ie.lhs, index, resolutions, file)
-                && is_const_foldable_decl_default(&ie.rhs, index, resolutions, file)
+            is_const_foldable_decl_default(&ie.lhs, env)
+                && is_const_foldable_decl_default(&ie.rhs, env)
         }
         hir::Expr::Postfix(..)
         | hir::Expr::Call(..)
@@ -1256,33 +1225,50 @@ fn is_const_foldable_decl_default(
     }
 }
 
-/// Evaluate a compile-time string, emitting E030 if interpolation is present.
+/// `E083` for an operation the compiler can't work out, such as `"a" + 1` or
+/// `1 / 0`.
+fn not_constant(expr: &hir::Expr, env: ConstEvalEnv<'_>) -> Diagnostic {
+    Diagnostic {
+        file: env.file,
+        range: hir::expr_span(expr).unwrap_or(env.decl_range),
+        message: DiagnosticCode::E083.title().to_string(),
+        code: DiagnosticCode::E083,
+    }
+}
+
+/// Evaluate a compile-time string. `{…}` in one is `E030`.
 fn eval_const_string(
     s: &hir::StringExpr,
-    file: FileId,
+    env: ConstEvalEnv<'_>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> lir::ConstValue {
-    let mut has_interpolation = false;
-    let text: String = s
-        .parts
-        .iter()
-        .filter_map(|p| match p {
-            hir::StringPart::Literal(t) => Some(t.as_str()),
-            hir::StringPart::Interpolation(_) => {
-                has_interpolation = true;
-                None
-            }
-        })
-        .collect();
-    if has_interpolation {
-        diagnostics.push(Diagnostic {
-            file,
-            range: rowan::TextRange::default(),
-            message: DiagnosticCode::E030.title().to_string(),
-            code: DiagnosticCode::E030,
-        });
+    let mut text = String::new();
+    for part in &s.parts {
+        match part {
+            hir::StringPart::Literal(t) => text.push_str(t),
+            hir::StringPart::Interpolation(inner) => diagnostics.push(Diagnostic {
+                file: env.file,
+                range: hir::expr_span(inner).unwrap_or(env.decl_range),
+                message: DiagnosticCode::E030.title().to_string(),
+                code: DiagnosticCode::E030,
+            }),
+        }
     }
     lir::ConstValue::String(text)
+}
+
+fn eval_const_prefix(op: hir::PrefixOp, value: &lir::ConstValue) -> lir::ConstValue {
+    use lir::ConstValue;
+
+    match (op, value) {
+        (hir::PrefixOp::Negate, ConstValue::Int(n)) => ConstValue::Int(n.wrapping_neg()),
+        (hir::PrefixOp::Negate, ConstValue::Float(f)) => ConstValue::Float(-f),
+        (hir::PrefixOp::Not, ConstValue::Bool(b)) => ConstValue::Bool(!b),
+        (hir::PrefixOp::Not, ConstValue::Int(n)) => ConstValue::Bool(*n == 0),
+        (hir::PrefixOp::Not, ConstValue::Float(f)) => ConstValue::Bool(*f == 0.0),
+        (hir::PrefixOp::Not, ConstValue::Null) => ConstValue::Bool(true),
+        _ => ConstValue::Null,
+    }
 }
 
 /// Evaluate a binary operation on two const values.

@@ -4128,12 +4128,8 @@ fn compile_mem_with_warnings(
 
 #[test]
 fn warnings_surfaced_alongside_successful_compilation() {
-    // A CONST with string interpolation should compile successfully
-    // but produce an E030 warning.
-    let files: HashMap<&str, &str> = HashMap::from([(
-        "main.ink",
-        "VAR name = \"world\"\nCONST greeting = \"hi {name}\"\n{greeting}\n",
-    )]);
+    // Text after a divert compiles, with an E033 warning.
+    let files: HashMap<&str, &str> = HashMap::from([("main.ink", "-> END\nNever shown.\n")]);
 
     let output = compile_mem_with_warnings("main.ink", &files).unwrap();
     assert!(
@@ -4141,8 +4137,8 @@ fn warnings_surfaced_alongside_successful_compilation() {
         "compilation should succeed"
     );
     assert!(
-        output.warnings.iter().any(|w| w.code.as_str() == "E030"),
-        "expected E030 warning, got: {:?}",
+        output.warnings.iter().any(|w| w.code.as_str() == "E033"),
+        "expected E033 warning, got: {:?}",
         output
             .warnings
             .iter()

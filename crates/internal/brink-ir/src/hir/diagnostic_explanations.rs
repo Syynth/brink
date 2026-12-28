@@ -52,6 +52,12 @@ Two cases involve a variable:
   so it is written without the arrow: `~ temp y = x`, not `~ temp y = -> x`."#,
     ),
     (
+        DiagnosticCode::E030,
+        r#"A `VAR` or `CONST` gets its value when the story is compiled. Nothing has run
+yet, so there is no value to put in place of `{…}`. ink refuses it as well
+(`Constant strings cannot contain any logic`)."#,
+    ),
+    (
         DiagnosticCode::E031,
         r"`brink_analyzer::resolve::check_arity` compares an ordinary call site's
 supplied argument count against the resolved target's declared parameter
@@ -166,6 +172,20 @@ Every lookup of a local goes through `LowerCtx::temp_slot`, which only consults 
 This mechanism is shared LIR lowering, reached from both source surfaces: ink's own `~ { … }` block syntax, and the native `.brink` surface's own code-ground logic blocks, which lower through the identical scope-tracking pass (see the native lowering's own cross-reference to this exact E082 arm in `hir::lower_native::body::mark_split_logic_block_scopes`'s doc comment, guarding a `> text` prose-line split against attributing a later read to the wrong block).
 
 **Plain classic temps behave differently.** A *classic* `temp` — one declared directly in a knot/stitch body, not inside a nested block — used before its own declaring statement is a forward reference on the flow graph, not a lexical-scope defect: it lives in the same call frame, so since issue #3362 it resolves to that frame's own slot (`temp_slot_raw`) and is reported as [E193](E193.md), a `[lints]`-overridable warning, while the runtime reads the still-unset slot as ink's missing-variable default. (Until #3362 it emitted a hashed `GetGlobal`/`RefGlobal` id — matching how the converter's own hashing works — with no compile diagnostic at all, which failed at link with `unresolved global`.) A block-scoped temp read after its block closes gets the opposite treatment on purpose — it is unambiguously a real defect, and one that was never expressible in inklecate at all, so it is refused at compile time instead of deferred to a runtime fault (the #680 root cause this diagnostic replaced)."#,
+    ),
+    (
+        DiagnosticCode::E083,
+        r#"A `VAR` or `CONST` gets its value when the story is compiled, so the value has
+to be one the compiler can work out by itself. Literals, other `CONST`s, list
+items, `-> knot` targets, and simple sums and comparisons of those are fine.
+These are not:
+
+- a function call, or anything using another `VAR`
+- a `LIST`'s own name (write `(a, b)` for its items)
+- an operation with no constant result, such as `"a" + 1`, `(a) + (b)` or
+  `1 / 0`
+
+`{…}` inside a string is [`E030`](E030.md)."#,
     ),
     (
         DiagnosticCode::E092,

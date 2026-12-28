@@ -58,24 +58,25 @@ fn regression_error_severity_lir_diagnostic_gates_program_none() {
 }
 
 /// The other half of the partition: a Warning-severity LIR-lowering
-/// diagnostic (E030: string interpolation in a CONST initializer) must
+/// diagnostic (E054: a block `temp` shadowing an outer one) must
 /// stay in `warnings` and must NOT block compilation.
 #[test]
 fn regression_warning_severity_lir_diagnostic_keeps_program_some() {
     let mut db = ProjectDb::new();
     db.set_file(
         "main.ink",
-        "VAR name = \"world\"\nCONST greeting = \"hello {name}\"\n{greeting}\n".to_owned(),
+        "~ temp x = 1\n~ {\ntemp x = 2\n}\n{x}\n".to_owned(),
     );
     db.set_entry("main.ink");
+    db.set_analysis_options(brink_opts());
 
     let product = db.lir_product().expect("entry point is set");
     assert!(
         product
             .warnings
             .iter()
-            .any(|d| d.code == DiagnosticCode::E030),
-        "E030 must be partitioned into warnings: errors={:?} warnings={:?}",
+            .any(|d| d.code == DiagnosticCode::E054),
+        "E054 must be partitioned into warnings: errors={:?} warnings={:?}",
         product.errors,
         product.warnings
     );
