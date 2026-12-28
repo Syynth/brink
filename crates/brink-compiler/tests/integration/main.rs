@@ -59,6 +59,7 @@ mod issue_3794_tag_only_lines;
 mod issue_3796_ink_tags;
 mod issue_3800_tunnel_in_a_line;
 mod issue_3805_lines_with_braces;
+mod issue_3819_choice_tags;
 mod issue_3821_skipped_choice_tags;
 mod ns_a4_ordering;
 mod seq_verbs;

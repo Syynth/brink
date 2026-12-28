@@ -45,10 +45,23 @@ fn content_region_ptr(scope: &LowerScope, node: &brink_syntax::SyntaxNode) -> Op
 /// True when a choice content region (`start`/`bracket`/`inner`) carries no
 /// real text or tags — either the region never parsed at all (`None`), or
 /// it parsed to an empty node (e.g. `* []`'s `CHOICE_BRACKET_CONTENT`, a
-/// zero-width node the parser still creates for grammar uniformity). Used
-/// only by the `E195` "completely empty choice" check (#3365) below.
+/// zero-width node the parser still creates for grammar uniformity). A
+/// choice with nothing in any of its regions is the fallback (#3365).
 fn content_region_is_textless(content: Option<&Content>) -> bool {
     content.is_none_or(|c| c.parts.is_empty() && c.tags.is_empty())
+}
+
+/// Give a choice region the tags written in it, which may be all it has:
+/// `* # t [a]`.
+fn add_tags(region: &mut Option<Content>, tags: Vec<Tag>) {
+    region
+        .get_or_insert_with(|| Content {
+            ptr: None,
+            parts: Vec::new(),
+            tags: Vec::new(),
+        })
+        .tags
+        .extend(tags);
 }
 
 #[expect(
@@ -66,10 +79,6 @@ impl LowerChoice for ast::Choice {
         let is_sticky = bullets.is_sticky();
 
         let label = self.label().and_then(|l| name_from_ident(&l.identifier()?));
-
-        let is_fallback = self.start_content().is_none()
-            && self.bracket_content().is_none()
-            && self.inner_content().is_none();
 
         // Several `{cond}` guards on one choice fold into an `and` chain.
         // The folded nodes are *synthesized* — no single CST node spells
@@ -155,17 +164,9 @@ impl LowerChoice for ast::Choice {
                         let tags_node = ast::Tags::cast(child);
                         let lowered = lower_tags(tags_node, scope, sink);
                         match last_region {
-                            "start" => {
-                                if let Some(ref mut sc) = start_content {
-                                    sc.tags.extend(lowered);
-                                }
-                            }
+                            "start" => add_tags(&mut start_content, lowered),
                             _ => {
-                                if let Some(ref mut ic) = inner_content {
-                                    ic.tags.extend(lowered);
-                                } else if let Some(ref mut sc) = start_content {
-                                    sc.tags.extend(lowered);
-                                }
+                                add_tags(&mut inner_content, lowered);
                             }
                         }
                     }
@@ -173,6 +174,12 @@ impl LowerChoice for ast::Choice {
                 }
             }
         }
+
+        // ink's rule: nothing written on the line but a divert, so neither
+        // text nor tags (#3365, #3819).
+        let is_fallback = content_region_is_textless(start_content.as_ref())
+            && content_region_is_textless(bracket_content.as_ref())
+            && content_region_is_textless(inner_content.as_ref());
 
         // The choice line's own divert runs before the line's newline, in
         // every form ink allows there: `-> k`, `->->`, `-> t ->` and
@@ -218,20 +225,7 @@ impl LowerChoice for ast::Choice {
         // indistinguishable once lowered — both leave no `Stmt::Divert` in
         // `body.stmts` above — so the raw token's presence is the only
         // place this evidence survives (`docs/diagnostics/E195.md`).
-        //
-        // `self.all_tags()` (not each content region's own `.tags`) is what
-        // actually catches a tag directly on the choice line (`* #tag`):
-        // when there is no preceding `CHOICE_START_CONTENT`/bracket/inner
-        // region node at all, the tag-distribution loop above has nowhere
-        // to attribute the lowered tag to, so a per-region `.tags.is_empty()`
-        // check alone is dead code for that shape. Matches inklecate, which
-        // does not warn on a tag-only choice either (measured).
-        if self.divert().is_none()
-            && self.all_tags().next().is_none()
-            && content_region_is_textless(start_content.as_ref())
-            && content_region_is_textless(bracket_content.as_ref())
-            && content_region_is_textless(inner_content.as_ref())
-        {
+        if is_fallback && self.divert().is_none() {
             sink.diagnose(self.syntax().text_range(), DiagnosticCode::E195);
         } else if bracket_content.as_ref().is_some_and(|b| b.parts.is_empty())
             && start_content.as_ref().is_none_or(|s| s.parts.is_empty())
