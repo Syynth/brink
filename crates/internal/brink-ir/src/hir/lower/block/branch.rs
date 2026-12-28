@@ -66,14 +66,7 @@ fn lower_branch_body_from_syntax(
                     flush_pending_ws(&mut acc, &mut pending_ws);
                 }
                 pending_ws = None;
-                // `- cond: text # tag`: the tags of a line with text, whose
-                // line break is inside this node.
-                let after_text =
-                    acc.has_buffered_parts() && !acc.ends_with_glue() && tl.divert().is_none();
                 acc.handle(&tl, scope, sink);
-                if after_text {
-                    acc.push_eol();
-                }
             }
             BranchChild::AnnotationLine(al) => {
                 // NS-A2: never a recognized placement in branch context.
@@ -81,7 +74,10 @@ fn lower_branch_body_from_syntax(
             }
             BranchChild::DivertNode(dn) => {
                 flush_pending_ws(&mut acc, &mut pending_ws);
+                // `text -> tunnel ->`: the line's break comes after the call.
+                let has_text = acc.has_buffered_parts() || after_content_block;
                 acc.handle(&dn, scope, sink);
+                after_content_block = has_text && acc.last_returns_to_line();
             }
             BranchChild::InlineLogic(il) => {
                 flush_pending_ws(&mut acc, &mut pending_ws);

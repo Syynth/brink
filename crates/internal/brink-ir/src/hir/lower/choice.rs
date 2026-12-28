@@ -12,7 +12,7 @@ use crate::{
 
 use super::backbone::{BodyChild, classify_body_child};
 use super::content::{
-    ContentAccumulator, DirectBackend, line_ends_with_glue, lower_content_node_children,
+    ContentAccumulator, DirectBackend, line_needs_eol, lower_content_node_children,
     lower_line_content, lower_tags,
 };
 use super::context::{LowerScope, LowerSink, Lowered};
@@ -348,9 +348,9 @@ pub fn lower_gather_to_block(
         scope,
         sink,
     );
-    if let Some(d) = divert_stmt {
-        stmts.push(d);
-    } else if !stmts.is_empty() && !line_ends_with_glue(&stmts) {
+    let needs_eol = line_needs_eol(&stmts, divert_stmt.as_ref());
+    stmts.extend(divert_stmt);
+    if needs_eol {
         stmts.push(Stmt::EndOfLine);
     }
 

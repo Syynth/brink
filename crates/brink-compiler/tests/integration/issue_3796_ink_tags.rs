@@ -122,7 +122,7 @@ fn a_divert_after_a_tag() {
 #[test]
 fn a_tunnel_return_after_a_tag() {
     let body = "a -> q ->\nw\n-> END\n=== q ===\nb # t ->->\nwrong";
-    assert_eq!(play(body), ["a b w #t"]);
+    assert_eq!(play(body), ["a b #t", "w"]);
 }
 
 /// A comment is no part of a tag.

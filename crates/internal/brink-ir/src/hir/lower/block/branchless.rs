@@ -24,6 +24,8 @@ impl LowerBlock for ast::BranchlessCondBody {
         // text before a `{…}` or an escape (#3782). Indentation isn't kept.
         let mut ws_before: Option<(String, TextRange)> = None;
         let mut mid_line = false;
+        // `text -> tunnel ->`: the line's break comes after the call.
+        let mut after_call = false;
 
         for child in self.syntax().children_with_tokens() {
             let classified = classify_branch_child(&child);
@@ -61,20 +63,16 @@ impl LowerBlock for ast::BranchlessCondBody {
                     acc.handle(&ll, scope, sink);
                 }
                 BranchChild::TagLine(tl) => {
-                    // As in `branch.rs`: the tags of a line with text.
-                    let after_text =
-                        acc.has_buffered_parts() && !acc.ends_with_glue() && tl.divert().is_none();
                     acc.handle(&tl, scope, sink);
-                    if after_text {
-                        acc.push_eol();
-                    }
                 }
                 BranchChild::AnnotationLine(al) => {
                     // NS-A2: never a recognized placement in branch context.
                     super::super::directive::handle_annotation_line(&al, sink);
                 }
                 BranchChild::DivertNode(dn) => {
+                    let has_text = acc.has_buffered_parts();
                     acc.handle(&dn, scope, sink);
+                    after_call = has_text && acc.last_returns_to_line();
                 }
                 BranchChild::InlineLogic(il) => {
                     let range = il.syntax().text_range();
@@ -115,6 +113,7 @@ impl LowerBlock for ast::BranchlessCondBody {
                 BranchChild::Stop => break,
 
                 BranchChild::Newline => {
+                    let ends_call = std::mem::take(&mut after_call);
                     let was_multiline = is_multiline;
                     is_multiline = true;
                     if acc.has_buffered_parts() {
@@ -123,7 +122,7 @@ impl LowerBlock for ast::BranchlessCondBody {
                         if !ends_glue {
                             acc.push_eol();
                         }
-                    } else if acc.last_was_content() || !was_multiline {
+                    } else if acc.last_was_content() || ends_call || !was_multiline {
                         acc.push_eol();
                     }
                 }
