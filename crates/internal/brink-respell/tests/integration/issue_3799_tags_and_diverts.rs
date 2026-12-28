@@ -70,13 +70,13 @@ fn a_closing_brace_in_text_stays_text() {
     assert!(respell_ink_source(&source("A # b \\} c")).is_err());
 }
 
-/// ink shows a space for `a-> b`. `.brink` doesn't, so it is written out.
+/// Both languages show a space for `a-> b`, so it is written as it was.
 #[test]
-fn a_divert_right_after_text_gets_a_space() {
+fn a_divert_right_after_text_stays_there() {
     let ink = "-> s\n=== s ===\na-> b ->\n{c()}d-> b ->\n-> END\n\
                === b ===\nB.\n->->\n=== function c() ===\n~ return 1\n";
     let out = respell_ink_source(ink).expect("respells");
-    for line in ["  a -> b ->\n", "}d -> b ->\n"] {
+    for line in ["  a-> b ->\n", "}d-> b ->\n"] {
         assert!(out.contains(line), "no `{line}` in:\n{out}");
     }
 }

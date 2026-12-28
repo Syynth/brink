@@ -849,26 +849,24 @@ fn emit_stmt_stream(
 }
 
 /// The divert or tunnel call on the same line as the content before `after`,
-/// and what comes after it. A spring between the two is one ink adds (#3812),
-/// and is written as a space.
+/// and what comes after it. A spring between the two is the space that both
+/// languages put there, so it isn't written.
 fn same_line_divert<'a>(
     after: &'a [Stmt],
     context: &str,
 ) -> Result<Option<(String, &'a [Stmt])>, EmitError> {
-    let (space, after) = match after {
-        [Stmt::Content(c), rest @ ..] if matches!(c.parts[..], [ContentPart::Spring]) => {
-            (" ", rest)
-        }
-        _ => ("", after),
+    let after = match after {
+        [Stmt::Content(c), rest @ ..] if matches!(c.parts[..], [ContentPart::Spring]) => rest,
+        _ => after,
     };
     Ok(match after {
         [Stmt::Divert(d), rest @ ..] => {
             let target = emit_divert_target(&d.target, context)?;
-            Some((format!("{space}-> {target}"), rest))
+            Some((format!("-> {target}"), rest))
         }
         [Stmt::TunnelCall(t), rest @ ..] if t.targets.len() == 1 => {
             let target = emit_divert_target(&t.targets[0], context)?;
-            Some((format!("{space}-> {target} ->"), rest))
+            Some((format!("-> {target} ->"), rest))
         }
         _ => None,
     })

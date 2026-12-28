@@ -126,6 +126,9 @@ combination is honestly spellable.
   identity-altering respelling in this charter.)
 - Choice-line anatomy is **kept as-is**: the `[]` display-split,
   `<>` glue, divert arrows. (RULED: "the choice syntax is fine.")
+- **Text and a divert right after it have a space between them** (RULED
+  2026-12-28), as in ink: `a-> k` shows `a K.` There is none if a `{expr}`,
+  a `<>` or a tag comes right before the divert, or on a choice line.
 
 ## 6. The annotated-brace family (the block system)
 

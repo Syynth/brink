@@ -450,3 +450,30 @@ fn a_brink_branch_entry_has_no_leading_space() {
         }
     }
 }
+
+/// Text and a divert right after it have a space between them in `.brink`
+/// too, which isn't in the text's entry.
+#[test]
+fn a_brink_divert_right_after_text_has_a_space() {
+    for (line, twin, shown) in [
+        ("a-> k", "a-> k", &["a K."][..]),
+        ("a-> q ->", "a-> q ->", &["a b", "w"]),
+        ("a {n}b-> k", "a {n}b-> k", &["a 1b K."]),
+        ("p{if n == 1:a-> k}", "p{n:a-> k}", &["pa K."]),
+        (
+            "p{if n == 1:a-> q ->} y",
+            "p{n:a-> q ->} y",
+            &["pa b", "y", "w"],
+        ),
+        ("{&a-> k|b}", "{&a-> k|b}", &["a K."]),
+        ("{n}-> k", "{n}-> k", &["1K."]),
+        ("a<>-> k", "a<>-> k", &["aK."]),
+        ("a#t -> k", "a#t -> k", &["aK. #t"]),
+        ("{?\n    * a-> k\n  }", "* a-> k", &["<a>", "aK."]),
+    ] {
+        assert_eq!(ink(twin), shown, "{twin}");
+        assert_eq!(brink(line), shown, "{line}");
+    }
+    let entries = entries(&compile_brink("a,-> k"));
+    assert!(entries.iter().any(|e| e == "a,"), "{entries:?}");
+}
