@@ -1,4 +1,4 @@
-use crate::SyntaxKind::{EOF, HASH, L_BRACE, NEWLINE, TAG, TAG_LINE, TAGS};
+use crate::SyntaxKind::{BACKSLASH, EOF, ESCAPE, HASH, L_BRACE, NEWLINE, TAG, TAG_LINE, TAGS};
 
 use super::Parser;
 
@@ -49,12 +49,26 @@ fn tag(p: &mut Parser<'_, '_>) {
         }
         match p.nth_raw(0) {
             HASH | NEWLINE | EOF => break,
+            BACKSLASH => escape(p),
             L_BRACE => {
                 super::inline::inline_logic(p);
             }
-            _ => p.bump(),
+            _ => p.bump_text(),
         }
     }
 
+    p.finish_node();
+}
+
+/// Parse a `\` in a tag: the character after it is part of the tag, whatever
+/// it is. At the end of a line it's just a `\`.
+pub(crate) fn escape(p: &mut Parser<'_, '_>) {
+    if matches!(p.nth_raw(1), NEWLINE | EOF) {
+        p.bump();
+        return;
+    }
+    p.start_node(ESCAPE);
+    p.bump(); // backslash
+    p.bump_text(); // escaped char
     p.finish_node();
 }

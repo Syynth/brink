@@ -1509,9 +1509,13 @@ impl Tag {
     pub fn text(&self) -> String {
         self.syntax
             .children_with_tokens()
-            .filter_map(rowan::NodeOrToken::into_token)
-            .filter(|tok| tok.kind() != HASH)
-            .map(|tok| tok.text().to_string())
+            .filter_map(|child| match child {
+                rowan::NodeOrToken::Token(tok) if tok.kind() != HASH => Some(tok.text().to_owned()),
+                rowan::NodeOrToken::Node(node) => {
+                    Escape::cast(node).map(|escape| escape.syntax().text().to_string())
+                }
+                rowan::NodeOrToken::Token(_) => None,
+            })
             .collect::<String>()
             .trim()
             .to_string()

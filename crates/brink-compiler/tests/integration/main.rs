@@ -53,6 +53,7 @@ mod issue_3767_root_content_types;
 mod issue_3771_vector_arithmetic;
 mod issue_3773_ink_function_types;
 mod issue_3778_divert_params;
+mod issue_3783_quotes_in_text;
 mod ns_a4_ordering;
 mod seq_verbs;
 mod t1b_dialect_gate;

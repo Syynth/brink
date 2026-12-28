@@ -12,10 +12,11 @@ mod tag;
 mod types;
 
 use crate::SyntaxKind::{
-    self, BLOCK_COMMENT, COLON, EOF, ERROR, IDENT, L_BRACE, LINE_COMMENT, NEWLINE, PIPE, R_BRACE,
+    self, BLOCK_COMMENT, COLON, COMMA, EOF, ERROR, FLOAT, IDENT, INTEGER, KW_FALSE, KW_TRUE,
+    L_BRACE, L_PAREN, LINE_COMMENT, NEWLINE, PIPE, QUOTE, R_BRACE, R_PAREN,
 };
 // `IDENT` above is also used by `at_kw_text`/`nth_text` (soft-keyword lookup).
-use crate::lexer;
+use crate::lexer::{self, Mode};
 use rowan::GreenNode;
 
 /// Result of parsing an Ink source file.
@@ -60,8 +61,7 @@ pub struct ParseError {
 /// Parse an Ink source string into a lossless CST.
 #[must_use]
 pub fn parse(source: &str) -> Parse {
-    let raw_tokens = lexer::lex(source);
-    let mut p = Parser::new(&raw_tokens);
+    let mut p = Parser::new(source);
     story::source_file(&mut p);
     let green = p.builder.finish();
     Parse {
@@ -76,8 +76,7 @@ pub fn parse(source: &str) -> Parse {
 /// identical subtrees that share the same `Arc` allocation, enabling O(1)
 /// pointer-equality checks via `GreenNode::eq`.
 pub fn parse_with_cache(source: &str, cache: &mut rowan::NodeCache) -> Parse {
-    let raw_tokens = lexer::lex(source);
-    let mut p = Parser::with_cache(&raw_tokens, cache);
+    let mut p = Parser::with_cache(source, cache);
     story::source_file(&mut p);
     let green = p.builder.finish();
     Parse {
@@ -93,63 +92,93 @@ pub fn parse_with_cache(source: &str, cache: &mut rowan::NodeCache) -> Parse {
 /// pathological input. 256 matches Rust's default `recursion_limit`.
 const MAX_DEPTH: u32 = 256;
 
-/// The parser. Holds a token stream and a `GreenNodeBuilder`.
+/// How many times over a file may be lexed again in total, see
+/// [`Parser::bump_text`]. Ordinary text needs one or two.
+const RELEX_BUDGET_FACTOR: usize = 32;
+
+/// The parser. Holds the tokens still to be parsed and a `GreenNodeBuilder`.
 pub(crate) struct Parser<'t, 'c> {
-    tokens: &'t [(SyntaxKind, &'t str)],
-    pos: usize,
-    depth: u32,
-    /// Pre-computed scan results for each `{` token. Indexed by raw token
-    /// position. For positions that are not `L_BRACE`, the value is meaningless.
-    /// For `L_BRACE` positions, stores `PIPE`, `COLON`, or `EOF` indicating
-    /// which delimiter appears first at depth-0 inside that brace pair.
-    brace_scan: Vec<SyntaxKind>,
-    /// Pre-computed non-trivia token indices. `non_trivia[k]` is the raw
-    /// token index of the k-th non-trivia token. Enables O(1) `nth(n)`.
+    source: &'t str,
+    /// The tokens still to be parsed, **last first**: the current one is at
+    /// the end. Lexing part of a line again ([`Parser::bump_text`]) replaces
+    /// the nearest ones, which this way costs nothing for the rest of the
+    /// file. An index into it doesn't change when tokens after it are taken.
+    tokens: Vec<Token<'t>>,
+    /// The indices in `tokens` that aren't trivia, so `nth(n)` is O(1).
     non_trivia: Vec<usize>,
+    /// Byte offset of the current token.
+    offset: usize,
+    /// How many tokens were taken so far.
+    pos: usize,
+    /// The lexer's mode at the current token.
+    mode: Mode,
+    /// How many more bytes may be lexed again, see [`Parser::bump_text`].
+    relex_budget: usize,
+    depth: u32,
     builder: rowan::GreenNodeBuilder<'c>,
     errors: Vec<ParseError>,
 }
 
+#[derive(Clone, Copy)]
+struct Token<'t> {
+    kind: SyntaxKind,
+    text: &'t str,
+    /// For an `L_BRACE`, which delimiter its `{…}` has: `PIPE`, `COLON` or
+    /// `EOF` for neither. See [`build_brace_scan`](Parser::build_brace_scan).
+    brace_scan: SyntaxKind,
+}
+
 impl<'t> Parser<'t, 'static> {
-    fn new(tokens: &'t [(SyntaxKind, &'t str)]) -> Self {
-        let brace_scan = Self::build_brace_scan(tokens);
-        let non_trivia = Self::build_non_trivia(tokens);
-        Self {
-            tokens,
-            pos: 0,
-            depth: 0,
-            brace_scan,
-            non_trivia,
-            builder: rowan::GreenNodeBuilder::new(),
-            errors: Vec::new(),
-        }
+    fn new(source: &'t str) -> Self {
+        Self::with_builder(source, rowan::GreenNodeBuilder::new())
     }
 }
 
 impl<'t, 'c> Parser<'t, 'c> {
-    fn with_cache(tokens: &'t [(SyntaxKind, &'t str)], cache: &'c mut rowan::NodeCache) -> Self {
-        let brace_scan = Self::build_brace_scan(tokens);
-        let non_trivia = Self::build_non_trivia(tokens);
-        Self {
-            tokens,
+    fn with_cache(source: &'t str, cache: &'c mut rowan::NodeCache) -> Self {
+        Self::with_builder(source, rowan::GreenNodeBuilder::with_cache(cache))
+    }
+
+    fn with_builder(source: &'t str, builder: rowan::GreenNodeBuilder<'c>) -> Self {
+        let mut parser = Self {
+            source,
+            tokens: Vec::new(),
+            non_trivia: Vec::new(),
+            offset: 0,
             pos: 0,
+            mode: Mode::default(),
+            relex_budget: source.len().saturating_mul(RELEX_BUDGET_FACTOR),
             depth: 0,
-            brace_scan,
-            non_trivia,
-            builder: rowan::GreenNodeBuilder::with_cache(cache),
+            builder,
             errors: Vec::new(),
+        };
+        parser.push_front(&lexer::lex(source));
+        parser
+    }
+
+    /// Put `tokens` before the ones still to be parsed.
+    fn push_front(&mut self, tokens: &[(SyntaxKind, &'t str)]) {
+        let brace_scan = Self::build_brace_scan(tokens);
+        self.tokens.reserve(tokens.len());
+        for (&(kind, text), &brace_scan) in tokens.iter().zip(&brace_scan).rev() {
+            if !kind.is_trivia() {
+                self.non_trivia.push(self.tokens.len());
+            }
+            self.tokens.push(Token {
+                kind,
+                text,
+                brace_scan,
+            });
         }
     }
 
-    /// O(n) pre-pass: collect the raw indices of all non-trivia tokens.
-    /// Enables O(1) `nth(n)` lookup during parsing.
-    fn build_non_trivia(tokens: &[(SyntaxKind, &str)]) -> Vec<usize> {
-        tokens
-            .iter()
-            .enumerate()
-            .filter(|(_, (k, _))| !k.is_trivia())
-            .map(|(i, _)| i)
-            .collect()
+    /// Remove the current token.
+    fn pop_front(&mut self) -> Option<Token<'t>> {
+        let token = self.tokens.pop()?;
+        if self.non_trivia.last() == Some(&self.tokens.len()) {
+            self.non_trivia.pop();
+        }
+        Some(token)
     }
 
     /// O(n) pre-pass: for each `L_BRACE`, classify the brace pair as `COLON`
@@ -275,10 +304,10 @@ impl<'t, 'c> Parser<'t, 'c> {
         self.depth >= MAX_DEPTH
     }
 
-    /// Look up the pre-computed scan result for a `{` token at the given raw
-    /// position. Returns `PIPE`, `COLON`, or `EOF`.
-    fn brace_scan_at(&self, raw_pos: usize) -> SyntaxKind {
-        self.brace_scan.get(raw_pos).copied().unwrap_or(EOF)
+    /// Which delimiter the `{…}` that starts at the current raw token has:
+    /// `PIPE`, `COLON`, or `EOF` for neither.
+    fn brace_scan(&self) -> SyntaxKind {
+        self.tokens.last().map_or(EOF, |token| token.brace_scan)
     }
 
     // ── Lookahead ───────────────────────────────────────────────
@@ -290,23 +319,21 @@ impl<'t, 'c> Parser<'t, 'c> {
 
     /// Lookahead by `n` tokens, skipping trivia (WHITESPACE, comments).
     /// `nth(0)` returns the current non-trivia token.
-    ///
-    /// Uses the pre-computed `non_trivia` index for O(log n + 1) lookup
-    /// (binary search to find our position, then constant-time indexing).
     fn nth(&self, n: usize) -> SyntaxKind {
-        // Find the first non-trivia index >= self.pos via binary search.
-        let start = self.non_trivia.partition_point(|&idx| idx < self.pos);
-        let target = start + n;
-        if target < self.non_trivia.len() {
-            self.tokens[self.non_trivia[target]].0
-        } else {
-            EOF
-        }
+        self.nth_token(n).map_or(EOF, |token| token.kind)
+    }
+
+    fn nth_token(&self, n: usize) -> Option<&Token<'t>> {
+        let index = self.non_trivia.len().checked_sub(n + 1)?;
+        self.tokens.get(self.non_trivia[index])
     }
 
     /// Lookahead by `n` tokens WITHOUT skipping trivia.
     fn nth_raw(&self, n: usize) -> SyntaxKind {
-        self.tokens.get(self.pos + n).map_or(EOF, |&(k, _)| k)
+        self.tokens
+            .len()
+            .checked_sub(n + 1)
+            .map_or(EOF, |index| self.tokens[index].kind)
     }
 
     /// The source text of the `n`-th non-trivia token ahead (skipping
@@ -316,13 +343,7 @@ impl<'t, 'c> Parser<'t, 'c> {
     /// `IDENT` tokens everywhere outside a `~ { … }` block, so existing ink
     /// content using those words as identifiers is byte-for-byte unaffected.
     fn nth_text(&self, n: usize) -> &'t str {
-        let start = self.non_trivia.partition_point(|&idx| idx < self.pos);
-        let target = start + n;
-        if target < self.non_trivia.len() {
-            self.tokens[self.non_trivia[target]].1
-        } else {
-            ""
-        }
+        self.nth_token(n).map_or("", |token| token.text)
     }
 
     /// Returns `true` if the current token is `IDENT` with exactly this text
@@ -338,7 +359,7 @@ impl<'t, 'c> Parser<'t, 'c> {
 
     /// Returns `true` if we're at end-of-file.
     fn at_eof(&self) -> bool {
-        self.pos >= self.tokens.len()
+        self.tokens.is_empty()
     }
 
     /// Current position in the token stream (for loop-progress checks).
@@ -350,11 +371,133 @@ impl<'t, 'c> Parser<'t, 'c> {
 
     /// Emit the current token to the builder and advance.
     fn bump(&mut self) {
-        if self.pos < self.tokens.len() {
-            let (kind, text) = self.tokens[self.pos];
-            self.builder.token(rowan::SyntaxKind(kind as u16), text);
-            self.pos += 1;
+        if let Some(token) = self.pop_front() {
+            self.mode.advance(token.kind);
+            self.emit(token);
         }
+    }
+
+    fn emit(&mut self, token: Token<'t>) {
+        self.builder
+            .token(rowan::SyntaxKind(token.kind as u16), token.text);
+        self.offset += token.text.len();
+        self.pos += 1;
+    }
+
+    /// [`bump`](Self::bump) in a run of text, where a `"` is an ordinary
+    /// character (#3783).
+    ///
+    /// The lexer took it to open a string, so what follows was lexed as
+    /// string content: a divert, tag, comment or escape in it isn't there.
+    /// So lex it again, as text.
+    ///
+    /// Every further `"` on the line is then known to be text, so a line is
+    /// lexed again once for each level of `{…}` it has text in. The budget
+    /// is only for input made to defeat that; past it, a `"` is left as the
+    /// lexer had it.
+    fn bump_text(&mut self) {
+        let opens_string = self.nth_raw(0) == QUOTE && self.mode.quote_opens_string();
+        if !opens_string || self.relex_budget == 0 {
+            self.bump();
+            return;
+        }
+        let Some(quote) = self.pop_front() else {
+            return;
+        };
+        self.emit(quote);
+        let mut in_string = self.mode.clone();
+        in_string.advance(QUOTE);
+        self.relex_as_text(in_string);
+    }
+
+    /// Replace the next tokens, which were lexed starting in `old_mode`, with
+    /// the same source lexed as text. That goes on until both give the same
+    /// tokens, which is normally the end of the line.
+    fn relex_as_text(&mut self, mut old_mode: Mode) {
+        self.mode.enter_text();
+        let mut old_pos = self.offset;
+        let mut new = lexer::relex(self.source, self.offset, self.mode.clone());
+        while new.pos() != old_pos || (*new.mode() != old_mode && old_pos < self.source.len()) {
+            if new.pos() <= old_pos {
+                new.step();
+            } else if let Some(token) = self.pop_front() {
+                old_pos += token.text.len();
+                old_mode.advance(token.kind);
+            }
+        }
+        self.relex_budget = self.relex_budget.saturating_sub(old_pos - self.offset);
+        self.push_front(&new.into_tokens());
+    }
+
+    /// Just after a `{` that seems to hold an expression: if it has a `"`
+    /// where no string can be, it's text after all, and may be a sequence
+    /// whose `|` the lexer took for string content, as in
+    /// `{She said "hi|bye"}`. Then lex it again as text.
+    ///
+    /// Returns whether it is one.
+    fn relex_as_sequence(&mut self) -> bool {
+        if self.relex_budget == 0 || !self.quote_cannot_be_string() {
+            return false;
+        }
+        let mut as_text = self.mode.clone();
+        as_text.enter_text();
+        let mut lexer = lexer::relex(self.source, self.offset, as_text);
+        // The scan has no more use for the `{` than to start a pair.
+        let mut tokens = vec![(L_BRACE, "{")];
+        let mut open = 1u32;
+        while open > 0 && lexer.pos() < self.source.len() {
+            lexer.step();
+            let Some(&token) = lexer.last() else { break };
+            match token.0 {
+                NEWLINE => break,
+                L_BRACE => open += 1,
+                R_BRACE => open -= 1,
+                _ => {}
+            }
+            tokens.push(token);
+        }
+        self.relex_budget = self.relex_budget.saturating_sub(lexer.pos() - self.offset);
+        let is_sequence = Self::build_brace_scan(&tokens).first() == Some(&PIPE);
+        if is_sequence {
+            self.relex_as_text(self.mode.clone());
+        }
+        is_sequence
+    }
+
+    /// Whether the rest of this `{…}` has a `"` that can't open a string,
+    /// because it comes after a value or because no `"` closes it.
+    fn quote_cannot_be_string(&self) -> bool {
+        let mut mode = self.mode.clone();
+        let (mut braces, mut parens) = (0u32, 0u32);
+        let mut previous = L_BRACE;
+        for token in self.tokens.iter().rev() {
+            let kind = token.kind;
+            if kind.is_trivia() {
+                continue;
+            }
+            match kind {
+                NEWLINE => return mode.in_string(),
+                R_BRACE if braces == 0 => return false,
+                R_BRACE => braces -= 1,
+                L_BRACE => braces += 1,
+                _ if braces > 0 => {}
+                L_PAREN => parens += 1,
+                R_PAREN => parens = parens.saturating_sub(1),
+                QUOTE if mode.quote_opens_string() => {
+                    let after_value = matches!(
+                        previous,
+                        IDENT | INTEGER | FLOAT | KW_TRUE | KW_FALSE | R_PAREN | QUOTE
+                    );
+                    if after_value || (previous == COMMA && parens == 0) {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+            mode.advance(kind);
+            previous = kind;
+        }
+        mode.in_string()
     }
 
     /// Bump the current token, which every call site's own dispatch has
@@ -427,7 +570,7 @@ impl<'t, 'c> Parser<'t, 'c> {
 
     /// Consume all trivia (`WHITESPACE`, `LINE_COMMENT`, `BLOCK_COMMENT`).
     fn skip_ws(&mut self) {
-        while self.pos < self.tokens.len() && self.tokens[self.pos].0.is_trivia() {
+        while self.nth_raw(0).is_trivia() {
             self.bump();
         }
     }
@@ -482,11 +625,8 @@ impl<'t, 'c> Parser<'t, 'c> {
 
     /// Record a parse error at the current position.
     fn error(&mut self, message: String) {
-        // Byte offset of the current token = total length of all preceding
-        // tokens (the lexer emits contiguous tokens covering the whole source).
-        let upto = self.pos.min(self.tokens.len());
-        let start: usize = self.tokens[..upto].iter().map(|(_, t)| t.len()).sum();
-        let len: usize = self.tokens.get(self.pos).map_or(0, |(_, t)| t.len());
+        let start = self.offset;
+        let len = self.tokens.last().map_or(0, |token| token.text.len());
         let start = rowan::TextSize::from(u32::try_from(start).unwrap_or(u32::MAX));
         let len = rowan::TextSize::from(u32::try_from(len).unwrap_or(u32::MAX));
         self.errors.push(ParseError {

@@ -1,5 +1,5 @@
 use crate::SyntaxKind::{
-    AMP, BACKSLASH, BANG, BLOCK_COMMENT, BRANCH_CONTENT, BRANCHLESS_COND_BODY, COLON,
+    self, AMP, BACKSLASH, BANG, BLOCK_COMMENT, BRANCH_CONTENT, BRANCHLESS_COND_BODY, COLON,
     CONDITIONAL_WITH_EXPR, DIVERT, DOLLAR, ELSE_BRANCH, EOF, ESCAPE, GLUE, GLUE_NODE, HASH,
     IMPLICIT_SEQUENCE, INLINE_BRANCHES_COND, INLINE_BRANCHES_SEQ, INLINE_LOGIC, INNER_EXPRESSION,
     KW_CYCLE, KW_ELSE, KW_ONCE, KW_SHUFFLE, KW_STOPPING, KW_TODO, L_BRACE, L_PAREN, LINE_COMMENT,
@@ -21,7 +21,7 @@ use super::Parser;
 pub(crate) fn inline_logic(p: &mut Parser<'_, '_>) {
     p.skip_ws(); // flush trivia to the parent before starting the node
     p.start_node(INLINE_LOGIC);
-    let brace_pos = p.pos(); // raw position of the `{` for scan lookup
+    let delimiter = p.brace_scan();
     p.bump(); // L_BRACE
 
     if p.at_depth_limit() {
@@ -51,9 +51,14 @@ pub(crate) fn inline_logic(p: &mut Parser<'_, '_>) {
     }
 
     p.depth += 1;
+    let delimiter = if delimiter == EOF && p.relex_as_sequence() {
+        PIPE
+    } else {
+        delimiter
+    };
     p.skip_ws();
 
-    inner_logic(p, brace_pos);
+    inner_logic(p, delimiter);
 
     p.skip_ws();
     if p.current() == R_BRACE {
@@ -107,9 +112,8 @@ pub(crate) fn multiline_block(p: &mut Parser<'_, '_>) {
 
 /// 5-way dispatch for inner logic inside `{...}`.
 ///
-/// `brace_pos` is the raw token position of the opening `{`, used to look up
-/// the pre-computed scan result (whether `PIPE` or `COLON` appears first at
-/// depth-0 inside this brace pair).
+/// `delimiter` is [`Parser::brace_scan`] at the opening `{`: whether `PIPE` or
+/// `COLON` appears first at depth-0 inside this brace pair.
 ///
 /// ```text
 /// inner_logic = {
@@ -120,7 +124,7 @@ pub(crate) fn multiline_block(p: &mut Parser<'_, '_>) {
 ///   | inner_expression
 /// }
 /// ```
-fn inner_logic(p: &mut Parser<'_, '_>, brace_pos: usize) {
+fn inner_logic(p: &mut Parser<'_, '_>, delimiter: SyntaxKind) {
     // 1. sequence_with_annotation: starts with annotation symbol or keyword
     if at_sequence_annotation(p) {
         sequence_with_annotation(p);
@@ -133,10 +137,7 @@ fn inner_logic(p: &mut Parser<'_, '_>, brace_pos: usize) {
         return;
     }
 
-    // O(1) lookup of pre-computed scan result for this brace pair.
-    let lookahead = p.brace_scan_at(brace_pos);
-
-    if lookahead == PIPE {
+    if delimiter == PIPE {
         // Implicit sequence: {branch|branch|...}
         // Parse first branch as content (not expression) so sentences work.
         p.start_node(IMPLICIT_SEQUENCE);
@@ -281,10 +282,7 @@ fn multiline_branches_seq(p: &mut Parser<'_, '_>) {
 /// Parse a single multiline sequence branch: `- content`.
 fn multiline_branch_seq(p: &mut Parser<'_, '_>) {
     p.start_node(MULTILINE_BRANCH_SEQ);
-    // Skip newlines and whitespace before the branch marker `-`.
-    while matches!(p.nth_raw(0), NEWLINE | WHITESPACE) {
-        p.bump();
-    }
+    skip_to_dash(p);
     p.bump(); // MINUS (the dash)
     p.skip_ws();
     multiline_branch_body(p);
@@ -362,12 +360,7 @@ fn multiline_conditional(p: &mut Parser<'_, '_>) {
 /// ```
 fn multiline_branch_cond(p: &mut Parser<'_, '_>) {
     p.start_node(MULTILINE_BRANCH_COND);
-    // Skip newlines and whitespace before the branch marker `-`.
-    // The body parser breaks on the NEWLINE before the next branch,
-    // so there may be multiple NEWLINEs (blank lines) to consume here.
-    while matches!(p.nth_raw(0), NEWLINE | WHITESPACE) {
-        p.bump();
-    }
+    skip_to_dash(p);
     p.bump(); // MINUS (the dash)
     p.skip_ws();
 
@@ -453,7 +446,7 @@ fn branchless_cond_body(p: &mut Parser<'_, '_>) {
                 else_branch(p);
                 break;
             }
-            STAR | PLUS => {
+            STAR | PLUS if at_line_start => {
                 super::choice::choice(p);
                 // choice() always consumes its trailing newline, leaving
                 // us at the start of the next line — strip indentation.
@@ -478,7 +471,7 @@ fn branchless_cond_body(p: &mut Parser<'_, '_>) {
                 p.skip_ws();
                 at_line_start = true;
             }
-            TILDE => {
+            TILDE if at_line_start => {
                 p.skip_ws();
                 super::logic::logic_line(p);
                 // Logic lines may consume their trailing newline, leaving
@@ -511,7 +504,7 @@ fn branchless_cond_body(p: &mut Parser<'_, '_>) {
                     p.skip_ws(); // flush trivia before the `\`
                     p.start_node(ESCAPE);
                     p.bump(); // backslash
-                    p.bump(); // escaped char
+                    p.bump_text(); // escaped char
                     p.finish_node();
                 }
                 at_line_start = false;
@@ -565,6 +558,15 @@ fn at_multiline_branch_start(p: &Parser<'_, '_>) -> bool {
     }
 }
 
+/// Skip what [`at_multiline_branch_start`] looked past. The body parser breaks
+/// on the NEWLINE before the next branch, so that can be several lines, with
+/// comments on them.
+fn skip_to_dash(p: &mut Parser<'_, '_>) {
+    while p.nth_raw(0) == NEWLINE || p.nth_raw(0).is_trivia() {
+        p.bump();
+    }
+}
+
 /// Parse a multiline branch body.
 ///
 /// ```text
@@ -577,9 +579,8 @@ fn at_multiline_branch_start(p: &Parser<'_, '_>) -> bool {
 fn multiline_branch_body(p: &mut Parser<'_, '_>) {
     p.start_node(MULTILINE_BRANCH_BODY);
     // Track whether we're at the logical start of a line, mirroring
-    // `branchless_cond_body`'s `at_line_start` — needed so `KW_TODO` below
-    // can be gated on it (PR #3367 review): a mid-line `TODO` word is prose,
-    // not a note.
+    // `branchless_cond_body`'s `at_line_start`. Only there does a `-`, `*`,
+    // `+`, `~` or `TODO` mean something; after a `{…}`, it's text (#3788).
     let mut at_line_start = true;
     loop {
         // Strip leading indentation at the start of each line so it doesn't
@@ -589,7 +590,8 @@ fn multiline_branch_body(p: &mut Parser<'_, '_>) {
         // new indented line without the NEWLINE handler below firing.
         p.skip_ws();
         match p.current() {
-            EOF | R_BRACE | MINUS => break,
+            EOF | R_BRACE => break,
+            MINUS if at_line_start => break,
             NEWLINE => {
                 // body_newline: NEWLINE not followed by branch start
                 if next_line_is_branch(p) {
@@ -598,7 +600,7 @@ fn multiline_branch_body(p: &mut Parser<'_, '_>) {
                 p.bump();
                 at_line_start = true;
             }
-            STAR | PLUS => {
+            STAR | PLUS if at_line_start => {
                 // Choices participate in the outer weave structure.
                 // `choice()` always consumes its trailing newline, leaving
                 // us at the start of the next line.
@@ -624,7 +626,7 @@ fn multiline_branch_body(p: &mut Parser<'_, '_>) {
                 super::story::author_warning_in_branch(p);
                 at_line_start = true;
             }
-            TILDE => {
+            TILDE if at_line_start => {
                 p.skip_ws();
                 super::logic::logic_line(p);
                 at_line_start = true;
@@ -650,7 +652,7 @@ fn multiline_branch_body(p: &mut Parser<'_, '_>) {
                     p.skip_ws(); // flush trivia before the `\`
                     p.start_node(ESCAPE);
                     p.bump(); // backslash
-                    p.bump(); // escaped char
+                    p.bump_text(); // escaped char
                     p.finish_node();
                 }
                 at_line_start = false;
@@ -713,8 +715,8 @@ fn multiline_branch_text(p: &mut Parser<'_, '_>) {
         }
         match p.nth_raw(0) {
             NEWLINE | L_BRACE | R_BRACE | GLUE | DIVERT | TUNNEL_ONWARDS | LINE_COMMENT
-            | BLOCK_COMMENT | BACKSLASH | EOF | TILDE | THREAD => break,
-            _ => p.bump(),
+            | BLOCK_COMMENT | BACKSLASH | EOF | THREAD => break,
+            _ => p.bump_text(),
         }
     }
     p.finish_node();
@@ -795,7 +797,7 @@ fn branch_content(p: &mut Parser<'_, '_>) {
                 } else {
                     p.start_node(ESCAPE);
                     p.bump(); // backslash
-                    p.bump(); // escaped char
+                    p.bump_text(); // escaped char
                     p.finish_node();
                 }
             }
@@ -858,7 +860,8 @@ fn branch_tag(p: &mut Parser<'_, '_>) {
         }
         match p.nth_raw(0) {
             HASH | NEWLINE | EOF | PIPE | R_BRACE => break,
-            _ => p.bump(),
+            BACKSLASH => super::tag::escape(p),
+            _ => p.bump_text(),
         }
     }
     p.finish_node();
@@ -874,7 +877,7 @@ fn branch_text(p: &mut Parser<'_, '_>) {
         match p.nth_raw(0) {
             PIPE | L_BRACE | R_BRACE | GLUE | DIVERT | TUNNEL_ONWARDS | LINE_COMMENT
             | BLOCK_COMMENT | NEWLINE | BACKSLASH | EOF | THREAD | HASH => break,
-            _ => p.bump(),
+            _ => p.bump_text(),
         }
     }
     p.finish_node();

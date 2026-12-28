@@ -250,7 +250,9 @@ pub(super) fn lower_tag(tag: &ast::Tag, scope: &LowerScope, sink: &mut impl Lowe
             }
             rowan::NodeOrToken::Node(node) => {
                 first = false;
-                if node.kind() == brink_syntax::SyntaxKind::INLINE_LOGIC {
+                if node.kind() == brink_syntax::SyntaxKind::ESCAPE {
+                    text_buf.push_str(&node.text().to_string()[1..]);
+                } else if node.kind() == brink_syntax::SyntaxKind::INLINE_LOGIC {
                     if !text_buf.is_empty() {
                         parts.push(ContentPart::Text(std::mem::take(&mut text_buf)));
                     }

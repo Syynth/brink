@@ -78,7 +78,7 @@ pub(crate) fn mixed_content(p: &mut Parser<'_, '_>) {
             BACKSLASH if p.nth_raw(0) == BACKSLASH && !matches!(p.nth(1), NEWLINE | EOF) => {
                 p.start_node(ESCAPE);
                 p.bump(); // backslash
-                p.bump(); // escaped char
+                p.bump_text(); // escaped char
                 p.finish_node();
             }
 
@@ -159,7 +159,7 @@ fn text_content(p: &mut Parser<'_, '_>) {
             NEWLINE | L_BRACE | R_BRACE | GLUE | DIVERT | TUNNEL_ONWARDS | THREAD
             | LINE_COMMENT | BLOCK_COMMENT | HASH | PIPE | BACKSLASH | EOF => break,
             // Everything else is text
-            _ => p.bump(),
+            _ => p.bump_text(),
         }
     }
 

@@ -257,7 +257,7 @@ fn choice_content_element(p: &mut Parser<'_, '_>) {
         BACKSLASH if p.nth_raw(0) == BACKSLASH && !matches!(p.nth(1), NEWLINE | EOF) => {
             p.start_node(ESCAPE);
             p.bump(); // backslash
-            p.bump(); // escaped char
+            p.bump_text(); // escaped char
             p.finish_node();
         }
         _ => {
@@ -278,7 +278,7 @@ fn choice_text(p: &mut Parser<'_, '_>) {
             | TUNNEL_ONWARDS | LINE_COMMENT | BLOCK_COMMENT | HASH | BACKSLASH | EOF | THREAD => {
                 break;
             }
-            _ => p.bump(),
+            _ => p.bump_text(),
         }
     }
     p.finish_node();
@@ -321,11 +321,12 @@ fn choice_tag(p: &mut Parser<'_, '_>) {
         }
         match p.nth_raw(0) {
             HASH | NEWLINE | EOF | L_BRACKET | R_BRACKET | DIVERT | TUNNEL_ONWARDS => break,
+            BACKSLASH => super::tag::escape(p),
             L_BRACE => {
                 // Dynamic tag content: evaluate inline expressions
                 super::inline::inline_logic(p);
             }
-            _ => p.bump(),
+            _ => p.bump_text(),
         }
     }
     p.finish_node();
