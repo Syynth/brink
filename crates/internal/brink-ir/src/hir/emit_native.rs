@@ -1161,11 +1161,7 @@ fn emit_content_line(
     context: &str,
 ) -> Result<(), EmitError> {
     let text = escape_leading_line_start_sigil(&emit_content_parts(&c.parts, context)?);
-    let mut line = format!("{indent}{text}");
-    for tag in &c.tags {
-        let _ = write!(line, " #{}", emit_tag(tag, context)?);
-    }
-    let _ = writeln!(out, "{line}");
+    let _ = writeln!(out, "{indent}{text}{}", emit_tags(&c.tags, context)?);
     Ok(())
 }
 
@@ -1180,12 +1176,25 @@ fn emit_tag(tag: &Tag, context: &str) -> Result<String, EmitError> {
 
 /// The tags of a line that goes on to a divert, which ends the last of them.
 fn emit_tags_before_divert(tags: &[Tag], context: &str) -> Result<String, EmitError> {
+    let mut out = emit_tags(tags, context)?;
+    if !out.is_empty() {
+        out.push(' ');
+    }
+    Ok(out)
+}
+
+/// Tags after text that may already end in a space.
+fn push_tags(line: &mut String, tags: &[Tag], context: &str) -> Result<(), EmitError> {
+    let tags = emit_tags(tags, context)?;
+    let spaced = line.ends_with([' ', '[']);
+    line.push_str(if spaced { tags.trim_start() } else { &tags });
+    Ok(())
+}
+
+fn emit_tags(tags: &[Tag], context: &str) -> Result<String, EmitError> {
     let mut out = String::new();
     for tag in tags {
         let _ = write!(out, " #{}", emit_tag(tag, context)?);
-    }
-    if !out.is_empty() {
-        out.push(' ');
     }
     Ok(out)
 }
@@ -1475,17 +1484,20 @@ fn emit_choice(out: &mut String, depth: usize, c: &Choice, context: &str) -> Res
         if !text.is_empty() {
             let _ = write!(head, " {text}");
         }
+        push_tags(&mut head, &start.tags, context)?;
     }
     let needs_brackets = c.bracket_content.is_some() || c.inner_content.is_some();
     if needs_brackets {
-        let bracket = match &c.bracket_content {
-            Some(b) => emit_content_parts(&b.parts, context)?,
-            None => String::new(),
-        };
-        let _ = write!(head, "[{bracket}]");
+        head.push('[');
+        if let Some(b) = &c.bracket_content {
+            head.push_str(&emit_content_parts(&b.parts, context)?);
+            push_tags(&mut head, &b.tags, context)?;
+        }
+        head.push(']');
         if let Some(inner) = &c.inner_content {
             let text = emit_content_parts(&inner.parts, context)?;
             head.push_str(&text);
+            push_tags(&mut head, &inner.tags, context)?;
         }
     }
     out.push_str(&head);
@@ -1567,8 +1579,9 @@ fn emit_choice_body(
             "malformed else body (no EndOfLine marker)",
             context,
         )),
+        // `else` needs its braces, also around nothing.
         [Stmt::EndOfLine] => {
-            out.push('\n');
+            out.push_str("{}\n");
             Ok(())
         }
         [Stmt::EndOfLine, rest @ ..] => emit_choice_body_stmts(out, depth, rest, context),
