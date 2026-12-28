@@ -894,7 +894,7 @@ fn emit_labeled_stmt_stream(
                 let _ = write!(head, " {text}");
             }
             for tag in &c.tags {
-                let _ = write!(head, " #{}", emit_content_parts(&tag.parts, context)?);
+                let _ = write!(head, " #{}", emit_tag(tag, context)?);
             }
             let _ = writeln!(out, "{head}");
             emit_stmt_stream(out, rest, depth, context)
@@ -1143,17 +1143,26 @@ fn emit_content_line(
     let text = escape_leading_line_start_sigil(&emit_content_parts(&c.parts, context)?);
     let mut line = format!("{indent}{text}");
     for tag in &c.tags {
-        let _ = write!(line, " #{}", emit_content_parts(&tag.parts, context)?);
+        let _ = write!(line, " #{}", emit_tag(tag, context)?);
     }
     let _ = writeln!(out, "{line}");
     Ok(())
+}
+
+/// A `}` would end the tag, and `\}` isn't an escape there.
+fn emit_tag(tag: &Tag, context: &str) -> Result<String, EmitError> {
+    let closes = |part: &ContentPart| matches!(part, ContentPart::Text(t) if t.contains('}'));
+    if tag.parts.iter().any(closes) {
+        return Err(unsupported("`}` in a tag", context));
+    }
+    emit_content_parts(&tag.parts, context)
 }
 
 /// The tags of a line that goes on to a divert, which ends the last of them.
 fn emit_tags_before_divert(tags: &[Tag], context: &str) -> Result<String, EmitError> {
     let mut out = String::new();
     for tag in tags {
-        let _ = write!(out, " #{}", emit_content_parts(&tag.parts, context)?);
+        let _ = write!(out, " #{}", emit_tag(tag, context)?);
     }
     if !out.is_empty() {
         out.push(' ');
@@ -1215,18 +1224,18 @@ fn emit_span(span: &crate::hir::SpanPart, context: &str) -> Result<String, EmitE
 }
 
 /// Escape a content-line literal for round-trip through native `.brink`
-/// source. `\` `<` `{` `#` `->` are in the escape set §8d.6 rules final
+/// source. `\` `<` `{` `}` `#` `->` are the escape set §8d.6 rules final
 /// (`parser::markup::escape`'s `is_escapable`) — each would otherwise
 /// reopen a real construct on re-parse (`<b>` a span, `{name}` an
-/// interpolation, `#tag` a tag, `->` a divert, a bare `\` an invalid escape
-/// sequence).
+/// interpolation, `#tag` a tag, `->` a divert, `}` closes the block, a bare
+/// `\` an invalid escape sequence).
 /// This is the emit-side inverse: a HIR `Text` containing e.g. `<b>` used
 /// to round-trip as literal text before the markup grammar existed (#1716)
 /// — now it must be escaped, or it silently re-parses as a `SPAN`.
 fn escape_content_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
-        if matches!(c, '\\' | '<' | '{' | '#') {
+        if matches!(c, '\\' | '<' | '{' | '}' | '#') {
             out.push('\\');
         }
         out.push(c);

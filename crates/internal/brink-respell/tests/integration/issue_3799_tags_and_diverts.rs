@@ -59,3 +59,13 @@ fn an_arrow_in_text_stays_text() {
         assert!(out.contains(&format!("  {brink}")), "{ink}:\n{out}");
     }
 }
+
+/// A bare `}` would close the flow.
+#[test]
+fn a_closing_brace_in_text_stays_text() {
+    let source = |line| format!("-> s\n=== s ===\n{line}\n-> END\n");
+    let out = respell_ink_source(&source("A \\{b\\} c")).expect("respells");
+    assert!(out.contains("  A \\{b\\} c\n"), "{out}");
+    // A tag has no way to write one.
+    assert!(respell_ink_source(&source("A # b \\} c")).is_err());
+}
