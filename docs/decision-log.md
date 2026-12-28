@@ -6403,6 +6403,23 @@
 - **WHY:** Found planning #3744. It compiled with no diagnostic and failed at runtime with `unresolved global`, or silently dropped the statement when it wrote a field. Calling the same name that early was already an error (`E183`). Declined: a separate code, and matching `E193` (warn, and read 0), which would need slots allocated for block variables up front.
 - **ALSO (implementation, not separately ruled):** a lambda's own parameter or `let` used outside the lambda had the same silent failure and gets the same code. A local with no slot and no such explanation is `E060`, an internal compiler error naming the variable, which is what #3744 asked for.
 
+## Reading a field a struct does not declare is a compile error under strict typing (E185)
+- **WHEN:** 2026-12-27
+- **PROJECT:** brink
+- **SYSTEM:** brink-analyzer (strict typing), both surfaces
+- **SCOPE:** moderate
+- **WHAT:** `{p.bogus}`, `p.bogus == 1` and any other read of a field the struct doesn't have is `E185` under `types = strict`, the code an assignment to one already had. Gradual typing is unchanged.
+- **WHY:** Found planning #3763. It compiled clean and stopped the story at runtime with `struct has no field`. That issue gave a field read its declared type, which is what makes the name checkable.
+- **ALSO (implementation, not separately ruled):** one mistake gives one error, so `ref` arguments keep `E098`, method calls keep `E141`, and a slot whose type is unknown only because of the missing field reports no `E065`. `E098` now also reads the struct from a `VAR`'s initial value, where it used to need an annotation.
+
+## Strict typing checks content before a file's first knot
+- **WHEN:** 2026-12-27
+- **PROJECT:** brink
+- **SYSTEM:** brink-analyzer (strict typing), brink-db, the ink surface
+- **SCOPE:** moderate
+- **WHAT:** Statements and text before the first knot get the same strict errors as the same lines in a knot, at the same severity and with no transition period. This answers the question #2880 left open. A project that isn't ready for them sets `types = "gradual"`, which is unchanged, as is plain ink. The common one is `VAR items = 0` followed by `~ items = #[10, 20]`: `items` is an `int`, so that is `E063`. It should be declared with its real type.
+- **WHY:** Found while fixing #3763. `VAR g: int = 0` then `~ g = "a"` compiled at the top of a file and was `E063` in a knot, and `docs/t1c-spec.md` §4 promises that a strict story can't call a value that isn't a function. #1903 had meant to cover it but only reached the analyzer's own entry point, not the one the compiler and editor use. Our own book taught the `VAR items = 0` pattern, and only this gap let it compile.
+
 ## Remove the compound demo
 - **WHEN:** 2026-12-14
 - **PROJECT:** brink

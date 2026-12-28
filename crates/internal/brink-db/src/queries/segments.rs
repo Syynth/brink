@@ -1312,6 +1312,21 @@ Hi.
         );
     }
 
+    /// Fields that pair a position with something else, in a knot, so that
+    /// they are shifted (issue #3770). Few corpus stories have these.
+    #[test]
+    fn roads_agree_on_positions_inside_tuples() {
+        for (label, body) in [
+            ("struct literal", "~ temp b = Bag#{n: q, s: \"x\"}"),
+            ("map literal", "~ temp m = #{q: q, \"b\": len(q)}"),
+            ("nested", "~ temp b = Bag#{n: #[#{q: Bag#{n: q}}]}"),
+            ("renamed knot", "Text.\n=== b ===\n#@was: old\nText."),
+        ] {
+            let source = format!("VAR filler = 1\n=== a ===\n#@was: older\n{body}\n-> DONE\n");
+            assert_roads_agree(&source, label);
+        }
+    }
+
     /// The tier corpora, swept file by file. `tests_github`/`tests_patched`
     /// join under `BRINK_SEGMENT_SWEEP_FULL=1` (a local one-off; CI cover
     /// for those comes from the oracle ratchet and goldens running through
@@ -1334,7 +1349,13 @@ Hi.
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../..")
             .join("tests");
-        let mut dirs = vec![root.join("tier1"), root.join("tier2"), root.join("tier3")];
+        let mut dirs = vec![
+            root.join("tier1"),
+            root.join("tier1-brink"),
+            root.join("tier2"),
+            root.join("tier3"),
+            root.join("tier4-generated"),
+        ];
         if std::env::var("BRINK_SEGMENT_SWEEP_FULL").is_ok() {
             dirs.push(root.join("tests_github"));
             dirs.push(root.join("tests_patched"));

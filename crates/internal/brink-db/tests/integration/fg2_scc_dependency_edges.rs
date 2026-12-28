@@ -226,3 +226,69 @@ fn unrelated_scc_solve_survives_a_global_edit_it_never_references() {
          SCC solve (issue #638 FG-2.1 Ruling 1 — lazy per-reference globals)"
     );
 }
+
+/// Issue #3763: a body that reads a struct field depends on the field's
+/// declared type, and on nothing else about the file that declares it.
+#[test]
+fn a_field_read_follows_the_declared_type_and_survives_other_edits() {
+    let shapes =
+        |field: &str, text: &str| format!("{text}\n-> DONE\nSTRUCT Bag = #{{\n  n: {field}\n}}\n");
+    let mut db = ProjectDb::new();
+    db.set_file("shapes.ink", shapes("int", "One."));
+    db.set_file(
+        "reader.ink",
+        "=== reader(p: Bag) ===\n~ temp v = p.n\n-> DONE\n".to_owned(),
+    );
+    let reader = def_named(&db, "reader");
+    let local =
+        |body: &brink_analyzer::BodyTypes| body.locals.get("v").map(brink_analyzer::Ty::display);
+
+    let before = db.infer_body(reader).expect("reader has a body");
+    assert_eq!(local(&before), Some("int".to_string()));
+
+    // Moves the declaration without changing it.
+    db.update_file("shapes.ink", shapes("int", "One, and a longer line."));
+    let after_text = db.infer_body(reader).expect("reader has a body");
+    assert!(
+        Arc::ptr_eq(&before, &after_text),
+        "an edit that changes no field must not re-infer the body"
+    );
+
+    db.update_file("shapes.ink", shapes("string", "One, and a longer line."));
+    let after_field = db.infer_body(reader).expect("reader has a body");
+    assert_eq!(local(&after_field), Some("string".to_string()));
+}
+
+/// Issue #3767: content before a file's first knot is a body like any other,
+/// and editing one file's doesn't re-infer another file's bodies.
+#[test]
+fn editing_one_files_root_content_leaves_other_bodies_alone() {
+    let local =
+        |body: &brink_analyzer::BodyTypes| body.locals.get("v").map(brink_analyzer::Ty::display);
+    let mut db = ProjectDb::new();
+    let a = db.set_file("a.ink", "~ temp v = 1\n{v}\n-> END\n".to_owned());
+    let b = db.set_file(
+        "b.ink",
+        "~ temp v = 1\n{v}\n-> END\n=== helper ===\n~ temp v = 1\n-> DONE\n".to_owned(),
+    );
+    let top_a = brink_analyzer::root_content_def_id(a);
+    let others = [
+        brink_analyzer::root_content_def_id(b),
+        def_named(&db, "helper"),
+    ];
+    let bodies = |db: &ProjectDb| others.map(|def| db.infer_body(def).expect("has a body"));
+    assert_eq!(
+        local(&db.infer_body(top_a).expect("has a body")),
+        Some("int".to_string())
+    );
+    let before = bodies(&db);
+
+    db.update_file("a.ink", "~ temp v = \"s\"\n{v}\n-> END\n".to_owned());
+    assert_eq!(
+        local(&db.infer_body(top_a).expect("has a body")),
+        Some("string".to_string())
+    );
+    for (before, after) in before.iter().zip(&bodies(&db)) {
+        assert!(Arc::ptr_eq(before, after));
+    }
+}

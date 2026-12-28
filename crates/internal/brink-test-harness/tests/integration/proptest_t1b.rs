@@ -114,7 +114,7 @@ proptest! {
     /// must equal the manual take/mutate/write-back a Rust reference
     /// implementation performs on an equivalent `Vec<Vec<i32>>` — the exact
     /// law `docs/t1b-surface-spec.md` §4 requires ("chains lower to nested
-    /// RMW... take -> make_mut -> write-back").
+    /// RMW... take -> `make_mut` -> write-back").
     #[test]
     fn grid_index_assignment_matches_manual_rmw(
         (h, w) in arb_grid_dims(),
@@ -130,7 +130,7 @@ proptest! {
         reference[y][x] = v;
 
         let source = format!(
-            "VAR grid = 0\n~ {{\n    grid = {}\n    grid[{y}][{x}] = {v}\n}}\n{}\n-> END\n",
+            "VAR grid: Array<Array<int>> = #[]\n~ {{\n    grid = {}\n    grid[{y}][{x}] = {v}\n}}\n{}\n-> END\n",
             grid_literal(h, w),
             print_flatten_expr("grid", "acc"),
         );
@@ -204,7 +204,7 @@ proptest! {
         mutated[y][x] = v;
 
         let source = format!(
-            "VAR a = 0\nVAR b = 0\n~ {{\n    a = {}\n    b = a\n    b[{y}][{x}] = {v}\n}}\n{}\nSPLIT\n{}\n-> END\n",
+            "VAR a: Array<Array<int>> = #[]\nVAR b: Array<Array<int>> = #[]\n~ {{\n    a = {}\n    b = a\n    b[{y}][{x}] = {v}\n}}\n{}\nSPLIT\n{}\n-> END\n",
             grid_literal(h, w),
             print_flatten_expr("a", "acc_a"),
             print_flatten_expr("b", "acc_b"),
@@ -234,7 +234,7 @@ proptest! {
         let pushes: Vec<String> = values.iter().map(|v| format!("    push(arr, {v})\n")).collect();
         let pushes = pushes.join("");
         let source = format!(
-            "VAR arr = 0\nVAR out = \"\"\n~ {{\n    arr = #[]\n{pushes}    for x in arr {{\n        out = out + \" \" + x\n    }}\n}}\n{{out}}\n-> END\n",
+            "VAR arr: Array<int> = #[]\nVAR out = \"\"\n~ {{\n    arr = #[]\n{pushes}    for x in arr {{\n        out = out + \" \" + x\n    }}\n}}\n{{out}}\n-> END\n",
         );
         let out = run_brink(&source);
         let expected = space_joined(&reference);
@@ -265,7 +265,7 @@ proptest! {
             base.iter().map(i32::to_string).collect::<Vec<_>>().join(", ")
         );
         let source = format!(
-            "VAR arr = 0\nVAR out = \"\"\n~ {{\n    arr = {literal}\n    insert(arr, {clamped_insert}, {insert_v})\n    remove_at(arr, {remove_at})\n    for x in arr {{\n        out = out + \" \" + x\n    }}\n}}\n{{out}}\n-> END\n",
+            "VAR arr: Array<int> = #[]\nVAR out = \"\"\n~ {{\n    arr = {literal}\n    insert(arr, {clamped_insert}, {insert_v})\n    remove_at(arr, {remove_at})\n    for x in arr {{\n        out = out + \" \" + x\n    }}\n}}\n{{out}}\n-> END\n",
         );
         let out = run_brink(&source);
         let expected = space_joined(&reference);
@@ -290,7 +290,7 @@ proptest! {
             base.iter().map(i32::to_string).collect::<Vec<_>>().join(", ")
         );
         let source = format!(
-            "VAR a = 0\nVAR b = 0\nVAR out_a = \"\"\nVAR out_b = \"\"\n~ {{\n    a = {literal}\n    b = a\n    push(b, {v})\n    for x in a {{\n        out_a = out_a + \" \" + x\n    }}\n    for x in b {{\n        out_b = out_b + \" \" + x\n    }}\n}}\n{{out_a}}\nSPLIT\n{{out_b}}\n-> END\n",
+            "VAR a: Array<int> = #[]\nVAR b: Array<int> = #[]\nVAR out_a = \"\"\nVAR out_b = \"\"\n~ {{\n    a = {literal}\n    b = a\n    push(b, {v})\n    for x in a {{\n        out_a = out_a + \" \" + x\n    }}\n    for x in b {{\n        out_b = out_b + \" \" + x\n    }}\n}}\n{{out_a}}\nSPLIT\n{{out_b}}\n-> END\n",
         );
         let out = run_brink(&source);
         let mut parts = out.split("SPLIT");

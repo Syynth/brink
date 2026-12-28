@@ -182,8 +182,7 @@ fn corpus_dir() -> PathBuf {
 /// merely `Unknown` — never over one that is `Conflicted`, which is real
 /// information).
 ///
-/// Two rows in `lambda-verbs` are **not** fixed by #1910 and stay recorded,
-/// each for its own reason:
+/// Two functions in `lambda-verbs` were **not** fixed by #1910:
 ///
 /// - `scaled`'s parameter `factor` and return type remain `Unknown`: the
 ///   callback `|x| x * factor` captures `factor`, itself `scaled`'s own
@@ -193,9 +192,7 @@ fn corpus_dir() -> PathBuf {
 ///   concrete call sites is not modeled in this slice") applied one level
 ///   up — §2 forbids call-site-driven inference, so `Unknown` is the
 ///   specified outcome here, the same as `bump`/`heal`'s params in Group B.
-/// - `field_through_capture`'s rows are back to two ordinary `E065` Unknown-
-///   escapes, exactly the pre-#1910 shape: see Group G below (issue #1924,
-///   discovered while implementing #1910).
+/// - `field_through_capture`'s rows were a separate gap: see Group G below.
 ///
 /// Issue #1770 (this file's own per-lambda escape-check frame) adds four
 /// more rows here, all the identical §2 call-site-driven-inference-is-
@@ -248,57 +245,11 @@ fn corpus_dir() -> PathBuf {
 /// callback's own body never pins either param, so `Unknown` is the
 /// specified outcome, not a new defect.
 ///
-/// **Group G — a captured struct field read inside a lambda types as the
-/// struct, not the field (`lambda-verbs`' `field_through_capture`), tracked
-/// by issue #1924.** A **checker gap**, discovered while implementing
-/// #1910: `InferPass::infer_path` resolves a dotted `Expr::Path` (`p.x`) to
-/// its *head* variable's own type (`Ty::Struct("Point")`), not the field's
-/// (`Ty::Int`) — a long-standing, documented limitation ("no static
-/// field-type table exists yet", the read-side twin of issue #994's write-
-/// side fix, `strict.rs`'s `temp_headed_dotted_field_read_does_not_
-/// corrupt_the_temp_s_own_type`). Before #1910 this was unobservable: a
-/// lambda's signature was always rebuilt from written annotations only, so
-/// a mistyped field read inside a lambda body never reached its own
-/// `Ty::Fn`.
-///
-/// #1910 first made a lambda take its own body-derived signature
-/// unconditionally, so `field_through_capture`'s `let f = |k| p.x + k;`
-/// inferred `f: fn(Point): Point` (the field read's wrong type dominates the
-/// `unify(Struct(Point), Unknown)` join, `Unknown` being the identity, and
-/// `k` got `observe`d against that same wrong type) — clean of `E065` (the
-/// type is no longer `Unknown`!) but wrong, and the call site `f(1)`
-/// reported a misleading `E063` blaming the literal `1` rather than the
-/// actual bug, `p.x`'s own mistyped read. Worse, that same corruption
-/// wasn't confined to `field_through_capture`'s own return position — a
-/// dotted field read *anywhere* in a lambda body could poison a completely
-/// unrelated param or return through an ordinary `unify`/`observe` (e.g.
-/// `fold(items, 0, |a, b| p.x + a + b)`, where `p.x`'s mistyped `Struct`
-/// joins with `a`, corrupting the fold accumulator's own type and
-/// regressing previously-clean strict code with no source-level
-/// workaround — a second review finding on #1910).
-///
-/// Fixed (still within #1910's own PR, as a follow-up review fix, pending
-/// #1924's real field-type table): `InferPass::infer_path` now flags a
-/// multi-segment path that resolves to a *value*-kind symbol (the "field
-/// access spelled as a path" shape) via `dotted_field_read_tainted`, and
-/// `infer_lambda`'s `body_ty`/`narrowed_params` overlay refuses to trust
-/// anything derived from a walk that hit it — falling back to the
-/// pre-#1910, annotation-only posture instead. `field_through_capture`'s
-/// `f` is back to two ordinary `E065` Unknown-escapes (its return type and
-/// its temp `f`), the same shape it had before #1910 ever read a lambda's
-/// own body back — an honest gap again, not a wrong type. `p.x` itself
-/// still (incorrectly) types as `Ty::Struct("Point")` at the `infer_path`
-/// level; only the lambda-signature overlay refuses to trust it. #1924
-/// remains open for the real fix (a static field-type table).
-///
-/// Issue #1770 (this file's own per-lambda escape-check frame) gives that
-/// same lambda its own strict-checked frame for its *parameter* too,
-/// surfacing a third row against the identical root cause:
-/// `field_through_capture`'s own lambda parameter `k` (`|k| p.x + k`) is
-/// forced to `Unknown` by the same `dotted_field_read_tainted` guard —
-/// `BASELINE` already records two other rows against this exact def for
-/// the identical gap; this is a third slot it now reaches, not a new
-/// defect. #1924 remains open for the real fix.
+/// **Group G — a captured struct field read inside a lambda
+/// (`lambda-verbs`' `field_through_capture`), issues #1924 and #3763,
+/// FIXED.** `p.x` used to have the type of `p`, so nothing in
+/// `let f = |k| p.x + k;` could be typed. A field read now has the field's
+/// declared type, and the function has no strict finding left.
 const BASELINE: &[(&str, &str, &str)] = &[
     // Group A
     (
@@ -419,32 +370,6 @@ const BASELINE: &[(&str, &str, &str)] = &[
         "lambda-verbs",
         "E065",
         "`chained`'s lambda parameter `x` escapes strict inference as Unknown \
-         — annotate or restructure",
-    ),
-    // Group G (lambda-verbs) — `field_through_capture`: the #1924 dotted-
-    // field-read gap, back to its pre-#1910 shape (two honest E065 Unknown
-    // escapes) now that `infer_lambda`'s overlay refuses to trust a walk
-    // that hit the mistyped read, rather than the misleading single E063
-    // this PR's first commit produced (see the module doc's Group G). Issue
-    // #1770 adds a third slot against the identical root cause: the
-    // lambda's own parameter `k` now also escapes (see the module doc's
-    // Group G addendum).
-    (
-        "lambda-verbs",
-        "E065",
-        "`field_through_capture`'s lambda parameter `k` escapes strict inference as Unknown \
-         — annotate or restructure",
-    ),
-    (
-        "lambda-verbs",
-        "E065",
-        "`field_through_capture`'s return type escapes strict inference as Unknown \
-         — annotate or restructure",
-    ),
-    (
-        "lambda-verbs",
-        "E065",
-        "`field_through_capture`'s temp `f` escapes strict inference as Unknown \
          — annotate or restructure",
     ),
     // Group C residual (lambda-verbs) — `scaled`: call-site-driven inference

@@ -784,7 +784,7 @@ fn e057_break_outside_loop() {
 #[test]
 fn e058_mutator_arity_mismatch() {
     assert_error_at(
-        "VAR arr = 0\n~ {\n    arr = #[]\n    push(arr)\n}\nHi\n",
+        "VAR arr: Array<int> = #[]\n~ {\n    arr = #[]\n    push(arr)\n}\nHi\n",
         brink_options(),
         DiagnosticCode::E058,
         "push(arr)",
@@ -933,7 +933,7 @@ fn e073_unresolved_shape_reaches_lir_when_e068_suppressed() {
 
 #[test]
 fn e074_chained_field_write_projection() {
-    let source = "STRUCT Inner = #{v: int}\nSTRUCT Outer = #{inner: Inner}\nVAR o = 0\n~ {\n    o = Outer#{inner: Inner#{v: 1}}\n    o.inner.v = 2\n}\nHi\n";
+    let source = "STRUCT Inner = #{v: int}\nSTRUCT Outer = #{inner: Inner}\nVAR o: Outer = Outer#{inner: Inner#{v: 0}}\n~ {\n    o = Outer#{inner: Inner#{v: 1}}\n    o.inner.v = 2\n}\nHi\n";
     assert_error_at(source, brink_options(), DiagnosticCode::E074, "o.inner.v");
 }
 

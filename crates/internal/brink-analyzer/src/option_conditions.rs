@@ -97,6 +97,7 @@ pub(crate) fn check(
     // No manifest access, mirroring `conversions::check`'s own note — an
     // Option type never originates from a `Handle<K>` manifest vocabulary.
     let globals = crate::infer::collect_globals(files, index, None);
+    let field_types = structs::ProjectFieldTypes::new(files, index);
     let mut out = Vec::new();
     for &(file, hir) in files {
         let resolution_by_range = resolution_index(resolutions, file);
@@ -113,6 +114,7 @@ pub(crate) fn check(
             globals: &globals,
             signatures: &inference.signatures,
             resolution_by_range: &resolution_by_range,
+            field_types: field_types.for_file(file),
             locals: None,
         };
         for var in &hir.variables {
@@ -149,6 +151,7 @@ pub(crate) fn check(
             globals: &globals,
             signatures: &inference.signatures,
             resolution_by_range: &resolution_by_range,
+            field_types: field_types.for_file(file),
             locals: root_locals,
         };
         check_block(&hir.root_content, file, &root_ctx, &mut out);
@@ -162,6 +165,7 @@ pub(crate) fn check(
                 globals: &globals,
                 signatures: &inference.signatures,
                 resolution_by_range: &resolution_by_range,
+                field_types: field_types.for_file(file),
                 locals: knot_locals,
             };
             check_block(&knot.body, file, &ctx, &mut out);
@@ -176,6 +180,7 @@ pub(crate) fn check(
                     globals: &globals,
                     signatures: &inference.signatures,
                     resolution_by_range: &resolution_by_range,
+                    field_types: field_types.for_file(file),
                     locals: stitch_locals.or(knot_locals),
                 };
                 check_block(&stitch.body, file, &ctx, &mut out);
@@ -488,6 +493,7 @@ fn walk_expr_for_lambdas(
                     globals: ctx.globals,
                     signatures: ctx.signatures,
                     resolution_by_range: ctx.resolution_by_range,
+                    field_types: ctx.field_types,
                     locals: Some(&pruned_locals),
                 };
                 for bs in stmts {
@@ -1135,6 +1141,11 @@ mod tests {
             globals: &parts.globals,
             signatures: &parts.signatures,
             resolution_by_range: &parts.resolution_by_range,
+            field_types: structs::FieldTypes {
+                shapes: structs::ShapeTable::EMPTY,
+                index: parts.index.as_ref(),
+                referrer_module: None,
+            },
             locals: None,
         };
         let range = TextRange::new(0.into(), 1.into());
@@ -1157,6 +1168,11 @@ mod tests {
             globals: &parts.globals,
             signatures: &parts.signatures,
             resolution_by_range: &parts.resolution_by_range,
+            field_types: structs::FieldTypes {
+                shapes: structs::ShapeTable::EMPTY,
+                index: parts.index.as_ref(),
+                referrer_module: None,
+            },
             locals: None,
         };
         let range = TextRange::new(0.into(), 1.into());

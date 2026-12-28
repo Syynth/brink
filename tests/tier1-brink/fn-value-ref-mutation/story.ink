@@ -1,5 +1,5 @@
 VAR player_hp = 10
-VAR healer = 0
+VAR healer: fn(int): int = #fn(same)
 
 ~ healer = #fn(heal, player_hp)
 ~ temp after_first = healer(5)
@@ -12,3 +12,6 @@ HP cell is now {player_hp}.
 === function heal(ref hp: int, amount: int): int ===
 ~ hp = hp + amount
 ~ return hp
+
+=== function same(x: int): int ===
+~ return x

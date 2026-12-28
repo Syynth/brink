@@ -74,6 +74,7 @@ pub use ty::{
     unify_all,
 };
 
+use crate::structs::ShapeTable;
 use body::{BodyCtx, infer_def_body};
 use graph::topo_order;
 
@@ -190,6 +191,9 @@ pub struct BodyTypes {
     /// resolved and reported only by strict mode
     /// (`structs::check_assignments`, `E063`).
     pub field_assign_mismatches: Vec<FieldAssignMismatch>,
+    /// Reads of a field the struct doesn't declare. Recorded unconditionally;
+    /// reported only by strict mode (`structs::check_assignments`, `E185`).
+    pub unknown_field_reads: Vec<UnknownFieldRead>,
     /// Issue #1994 (RULED 2026-08-01, closing #1932): a lambda's own
     /// written param/return annotation disagreeing with its body-derived
     /// type — see [`LambdaAnnotationMismatch`]'s own doc for why this is a
@@ -217,6 +221,16 @@ pub struct BodyTypes {
     /// strict mode (`strict::check_def`, the same `E065`/`E066` codes a
     /// top-level def's own params/temps already use).
     pub lambda_escapes: Vec<LambdaEscapeSlot>,
+}
+
+/// A field read (`p.bogus`, `items[0].bogus`) whose struct is known and has no
+/// such field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownFieldRead {
+    /// The field name, as written.
+    pub range: TextRange,
+    pub shape: String,
+    pub field: String,
 }
 
 /// One UFCS-desugared call site's (`recv.name(args)` → `name(recv, args)`)
@@ -609,7 +623,7 @@ pub(crate) fn index_resolutions_by_file(
 /// real module with `None` depending on `index.symbols`'s (`HashMap`-backed)
 /// iteration order — the exact per-run-flaky bug a first version of this
 /// function had.
-fn index_module_by_file(index: &SymbolIndex) -> BTreeMap<FileId, Option<String>> {
+pub(crate) fn index_module_by_file(index: &SymbolIndex) -> BTreeMap<FileId, Option<String>> {
     let mut by_file: BTreeMap<FileId, Option<String>> = BTreeMap::new();
     for info in index.symbols.values() {
         if info.scope.is_some() {
@@ -831,7 +845,8 @@ fn type_ref_to_ty(t: &TypeRef, types: &BTreeMap<String, brink_ir::SemanticTypeDe
 /// `option_conditions::check`) must call this rather than re-deriving the
 /// formula inline, so a future move to module-qualified ids only has to
 /// change once.
-pub(crate) fn root_content_def_id(file: FileId) -> DefinitionId {
+#[must_use]
+pub fn root_content_def_id(file: FileId) -> DefinitionId {
     DefinitionId::new(DefinitionTag::LocalVar, u64::from(file.0))
 }
 
@@ -1022,6 +1037,9 @@ struct ProjectCtx<'a> {
     by_file: &'a BTreeMap<FileId, BTreeMap<(u32, u32), DefinitionId>>,
     inferable: &'a BTreeSet<DefinitionId>,
     names: &'a IndexNames,
+    /// Declared struct field types. [`ShapeTable::EMPTY`] in the passes that
+    /// keep only structural facts and discard every type.
+    shapes: &'a ShapeTable,
     /// Declared handle-kind names from the registered `HostManifest`
     /// (T1d-2b, issue #774, docs/t1d-spec.md §3) — computed once per
     /// context, same shape as [`IndexNames`]'s lists and structs, so `Handle<K>`
@@ -1037,6 +1055,7 @@ impl<'a> ProjectCtx<'a> {
         by_file: &'a BTreeMap<FileId, BTreeMap<(u32, u32), DefinitionId>>,
         inferable: &'a BTreeSet<DefinitionId>,
         names: &'a IndexNames,
+        shapes: &'a ShapeTable,
         manifest: Option<&HostManifest>,
     ) -> Self {
         Self {
@@ -1045,6 +1064,7 @@ impl<'a> ProjectCtx<'a> {
             by_file,
             inferable,
             names,
+            shapes,
             handle_names: crate::annotations::declared_handle_kinds(manifest),
         }
     }
@@ -1063,6 +1083,7 @@ impl<'a> ProjectCtx<'a> {
             inferable: self.inferable,
             list_names: &self.names.lists,
             struct_names: &self.names.structs,
+            shapes: self.shapes,
             handle_names: &self.handle_names,
             // Per *def*, not per project: `ProjectCtx` is shared across
             // every batch, and a project can mix `.ink` and `.brink` files
@@ -1169,6 +1190,7 @@ fn solve_one_batch(
                     direct_call_arg_mismatches: result.direct_call_arg_mismatches,
                     typed_assign_mismatches: result.typed_assign_mismatches,
                     field_assign_mismatches: result.field_assign_mismatches,
+                    unknown_field_reads: result.unknown_field_reads,
                     lambda_annotation_mismatches: result.lambda_annotation_mismatches,
                     ufcs_call_args: result.ufcs_call_args,
                     lambda_escapes: result.lambda_escapes,
@@ -1242,7 +1264,10 @@ pub fn infer_project(
     let by_id: BTreeMap<DefinitionId, &Def<'_>> = defs.iter().map(|d| (d.id, d)).collect();
 
     let names = IndexNames::from_index(index);
-    let ctx = ProjectCtx::new(index, &globals, &by_file, &inferable, &names, manifest);
+    let shapes = crate::structs::declared_shapes(files, index, manifest);
+    let ctx = ProjectCtx::new(
+        index, &globals, &by_file, &inferable, &names, &shapes, manifest,
+    );
     let external_sigs = collect_external_sigs(index, manifest, inline_docs);
 
     let graph = build_call_graph(&defs, &ctx);
@@ -1361,7 +1386,15 @@ pub fn call_edges(
         return BTreeSet::new();
     };
     let empty_globals: BTreeMap<DefinitionId, Ty> = BTreeMap::new();
-    let ctx = ProjectCtx::new(index, &empty_globals, &by_file, inferable, names, manifest);
+    let ctx = ProjectCtx::new(
+        index,
+        &empty_globals,
+        &by_file,
+        inferable,
+        names,
+        ShapeTable::EMPTY,
+        manifest,
+    );
     let no_sigs: BTreeMap<DefinitionId, InferredSig> = BTreeMap::new();
     let body_ctx = ctx.body_ctx(&d, &no_sigs);
     infer_def_body(&d, &body_ctx).calls
@@ -1407,6 +1440,7 @@ pub fn referenced_globals(
         &by_file,
         &empty_inferable,
         names,
+        ShapeTable::EMPTY,
         manifest,
     );
     let no_sigs: BTreeMap<DefinitionId, InferredSig> = BTreeMap::new();
@@ -1448,7 +1482,15 @@ pub fn def_effect_atoms(
         return EffectAtoms::default();
     };
     let empty_globals: BTreeMap<DefinitionId, Ty> = BTreeMap::new();
-    let ctx = ProjectCtx::new(index, &empty_globals, &by_file, inferable, names, manifest);
+    let ctx = ProjectCtx::new(
+        index,
+        &empty_globals,
+        &by_file,
+        inferable,
+        names,
+        ShapeTable::EMPTY,
+        manifest,
+    );
     let no_sigs: BTreeMap<DefinitionId, InferredSig> = BTreeMap::new();
     let body_ctx = ctx.body_ctx(&d, &no_sigs);
     let result = infer_def_body(&d, &body_ctx);
@@ -1625,6 +1667,7 @@ pub fn solve_scc(
     inferable: &BTreeSet<DefinitionId>,
     mut known_sigs: BTreeMap<DefinitionId, InferredSig>,
     names: &IndexNames,
+    shapes: &ShapeTable,
     manifest: Option<&HostManifest>,
     inline_docs: &BTreeMap<(SymbolKind, String), DocBlock>,
 ) -> (
@@ -1634,7 +1677,7 @@ pub fn solve_scc(
     known_sigs.extend(collect_external_sigs(index, manifest, inline_docs));
     let by_file = index_resolutions_by_file(resolutions);
     let by_id: BTreeMap<DefinitionId, &Def<'_>> = defs.iter().map(|d| (d.id, d)).collect();
-    let ctx = ProjectCtx::new(index, globals, &by_file, inferable, names, manifest);
+    let ctx = ProjectCtx::new(index, globals, &by_file, inferable, names, shapes, manifest);
 
     let bodies = solve_one_batch(batch, &by_id, &ctx, &mut known_sigs);
     let signatures: BTreeMap<DefinitionId, InferredSig> = batch
@@ -1840,7 +1883,15 @@ mod tests {
         let by_file: BTreeMap<FileId, BTreeMap<(u32, u32), DefinitionId>> = BTreeMap::new();
         let inferable: BTreeSet<DefinitionId> = [id].into_iter().collect();
         let names = IndexNames::from_index(&index);
-        let ctx = ProjectCtx::new(&index, &empty_globals, &by_file, &inferable, &names, None);
+        let ctx = ProjectCtx::new(
+            &index,
+            &empty_globals,
+            &by_file,
+            &inferable,
+            &names,
+            ShapeTable::EMPTY,
+            None,
+        );
         let defs = collect_defs(&[(FileId(0), &hir)], &index);
         let def = defs.iter().find(|d| d.id == id).expect("def found");
         let no_sigs: BTreeMap<DefinitionId, InferredSig> = BTreeMap::new();
@@ -1883,7 +1934,15 @@ mod tests {
         let by_file: BTreeMap<FileId, BTreeMap<(u32, u32), DefinitionId>> = BTreeMap::new();
         let inferable: BTreeSet<DefinitionId> = BTreeSet::new();
         let names = IndexNames::from_index(&index);
-        let ctx = ProjectCtx::new(&index, &empty_globals, &by_file, &inferable, &names, None);
+        let ctx = ProjectCtx::new(
+            &index,
+            &empty_globals,
+            &by_file,
+            &inferable,
+            &names,
+            ShapeTable::EMPTY,
+            None,
+        );
         let defs = collect_defs(&[(FileId(0), &hir)], &index);
         let synthetic = defs
             .iter()
@@ -2987,6 +3046,84 @@ mod tests {
         assert_eq!(sig.return_ty, Ty::Int);
     }
 
+    /// Issue #3772: the annotation also fills in what is unknown *inside* the
+    /// type the body shows, and only that.
+    #[test]
+    fn annotations_fill_in_unknown_element_types() {
+        let array = |t| Ty::Array(Box::new(t));
+        for (source, params, returns) in [
+            (
+                "=== function f(n: int): Array<int> ===\n~ return #[n]\n",
+                vec![Ty::Int],
+                array(Ty::Int),
+            ),
+            (
+                "=== function f(xs: Array<Array<int>>): Option<int> ===\n~ xs = #[#[]]\n~ return none\n",
+                vec![array(array(Ty::Int))],
+                Ty::Option(Box::new(Ty::Int)),
+            ),
+            // What the body does show still wins.
+            (
+                "=== function f(xs: Array<int>): Array<int> ===\n~ xs = #[\"a\"]\n~ return #[\"b\"]\n",
+                vec![array(Ty::String)],
+                array(Ty::String),
+            ),
+            (
+                "=== function f(xs: Array<int>): Array<int> ===\n~ return 1\n",
+                vec![array(Ty::Int)],
+                Ty::Int,
+            ),
+        ] {
+            let (hir, index, res) = build(source);
+            let result = infer_project(&[(FileId(0), &hir)], &index, &res, None, &BTreeMap::new());
+            let sig = sig_of(&result, &index, "f");
+            assert_eq!(sig.params, params, "{source}");
+            assert_eq!(sig.return_ty, returns, "{source}");
+        }
+    }
+
+    /// Issue #3772: reading an element of a param or temp uses the element
+    /// type in its annotation.
+    #[test]
+    fn reading_an_element_uses_the_declared_element_type() {
+        let option = |t| Ty::Option(Box::new(t));
+        let array = |t| Ty::Array(Box::new(t));
+        for (expr, expected) in [
+            ("xs[0]", Ty::Int),
+            ("grid[0][0]", Ty::Int),
+            ("m[\"k\"]", Ty::Int),
+            ("get(m, \"k\")", option(Ty::Int)),
+            ("first(xs)", option(Ty::Int)),
+            ("last(xs)", option(Ty::Int)),
+            ("heap_peek(xs)", option(Ty::Int)),
+            ("min(xs)", option(Ty::Int)),
+            ("pick(xs)", option(Ty::Int)),
+            ("pop(xs)", option(Ty::Int)),
+            ("heap_pop(xs)", option(Ty::Int)),
+            ("sorted(xs)", array(Ty::Int)),
+            ("shuffled(xs)", array(Ty::Int)),
+            ("filter(xs, f)", array(Ty::Int)),
+            ("sorted_by(xs, f)", array(Ty::Int)),
+            ("map(xs, f)", array(Ty::Bool)),
+            ("keys(m)", array(Ty::String)),
+            ("values(m)", array(Ty::Int)),
+        ] {
+            for source in [
+                format!(
+                    "=== function g(ref xs: Array<int>, m: Map<string, int>, grid: Array<Array<int>>, f: fn(int): bool) ===\n~ return {expr}\n"
+                ),
+                format!(
+                    "=== function g(f: fn(int): bool) ===\n~ temp xs: Array<int> = #[]\n~ temp m: Map<string, int> = #{{}}\n~ temp grid: Array<Array<int>> = #[]\n~ return {expr}\n"
+                ),
+            ] {
+                let (hir, index, res) = build(&source);
+                let result =
+                    infer_project(&[(FileId(0), &hir)], &index, &res, None, &BTreeMap::new());
+                assert_eq!(sig_of(&result, &index, "g").return_ty, expected, "{source}");
+            }
+        }
+    }
+
     /// Issue #1912: the *param*-annotation counterpart of the test above —
     /// `~ return hp` with `hp: int` annotated and no return annotation at
     /// all now exports `int` rather than `Unknown`, because
@@ -3293,6 +3430,7 @@ mod tests {
                 &defs,
                 known_sigs.clone(),
                 &IndexNames::from_index(&index),
+                &crate::structs::declared_shapes(&files, &index, None),
                 None,
                 &BTreeMap::new(),
             );

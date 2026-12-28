@@ -68,7 +68,7 @@ fn program(t: &ProgramTerms) -> String {
         m0,
     } = *t;
     format!(
-        "{POINT_STRUCT}VAR p = 0\nVAR arr = 0\nVAR m = 0\nVAR total = 0\n~ {{\n    p = Point#{{x: {a}, y: {b}}}\n    p.x += {c}\n    arr = #[{arr0}, {arr1}, {arr2}]\n    arr[1] = {write}\n    m = #{{\"k\": {m0}}}\n    total = p.x + p.y + arr[0] + arr[1] + arr[2] + m[\"k\"]\n}}\n{{total}}\n-> DONE\n",
+        "{POINT_STRUCT}VAR p: Point = Point#{{x: 0, y: 0}}\nVAR arr: Array<int> = #[]\nVAR m: Map<string, int> = #{{}}\nVAR total = 0\n~ {{\n    p = Point#{{x: {a}, y: {b}}}\n    p.x += {c}\n    arr = #[{arr0}, {arr1}, {arr2}]\n    arr[1] = {write}\n    m = #{{\"k\": {m0}}}\n    total = p.x + p.y + arr[0] + arr[1] + arr[2] + m[\"k\"]\n}}\n{{total}}\n-> DONE\n",
     )
 }
 

@@ -55,7 +55,10 @@ pub fn link(
     // Build containers with scope_table_idx.
     let mut containers = Vec::with_capacity(data.containers.len());
     for cdef in &data.containers {
-        let scope_table_idx = scope_table_map.get(&cdef.scope_id).copied().unwrap_or(0);
+        let scope_table_idx = scope_table_map
+            .get(&cdef.scope_id)
+            .copied()
+            .ok_or(RuntimeError::UnresolvedDefinition(cdef.scope_id))?;
         containers.push(LinkedContainer {
             id: cdef.id,
             bytecode: cdef.bytecode.clone(),
@@ -150,17 +153,18 @@ pub fn link(
     // Build the TM-4 struct shape table, indexed by `ShapeId` (contiguous
     // small-integer ids assigned at codegen time — a plain `Vec` indexed by
     // `shape.0` mirrors `literal_pool`'s `u32`-indexed layout, no `HashMap`
-    // involved).
-    let mut struct_shapes: Vec<StructShapeEntry> = Vec::with_capacity(data.struct_shapes.len());
+    // involved). Contiguous ids are all below the shape count; a malformed
+    // file's id must not decide how much is allocated (issue #3765).
+    let mut struct_shapes: Vec<StructShapeEntry> = Vec::new();
+    struct_shapes.resize_with(data.struct_shapes.len(), || StructShapeEntry {
+        name: NameId(0),
+        fields: Vec::new(),
+    });
     for shape in &data.struct_shapes {
-        let idx = shape.id.0 as usize;
-        if struct_shapes.len() <= idx {
-            struct_shapes.resize_with(idx + 1, || StructShapeEntry {
-                name: NameId(0),
-                fields: Vec::new(),
-            });
-        }
-        struct_shapes[idx] = StructShapeEntry {
+        let entry = struct_shapes
+            .get_mut(shape.id.0 as usize)
+            .ok_or_else(|| RuntimeError::InvalidShapeId(shape.id.0))?;
+        *entry = StructShapeEntry {
             name: shape.name,
             fields: shape.fields.clone(),
         };
@@ -442,6 +446,23 @@ Side thread.
         out
     }
 
+    /// The compiler writes a line table for every scope, so a container whose
+    /// scope has none comes from a malformed file. The fuzzer found this.
+    #[test]
+    fn a_container_without_a_line_table_does_not_link() {
+        for removed in 0..compiled().line_tables.len() {
+            let mut data = compiled();
+            let scope = data.line_tables.remove(removed).scope_id;
+            assert!(
+                matches!(link(&data), Err(RuntimeError::UnresolvedDefinition(id)) if id == scope),
+                "table {removed}"
+            );
+        }
+        let mut data = compiled();
+        data.line_tables.clear();
+        assert!(link(&data).is_err());
+    }
+
     /// Each resolvable static target's operand is rewritten to an ordinal
     /// whose table entry is exactly what `address_map` says for the id the
     /// symbolic bytecode still carries; nothing else in the code changes,
@@ -586,6 +607,29 @@ Side thread.
         assert!(
             matches!(result, Err(RuntimeError::InvalidNameId(id)) if id == u16::MAX),
             "out-of-range NameId must not link"
+        );
+    }
+
+    /// Issue #3765: the table is sized to fit the ids, so an id read from a
+    /// malformed file must not pick the size.
+    #[test]
+    fn link_rejects_a_struct_shape_id_past_the_shape_count() {
+        let mut data = story_with_out_of_range_address_path_name();
+        data.address_paths.clear();
+        let shape = |id| brink_format::StructShapeDef {
+            id: brink_format::ShapeId(id),
+            name: NameId(0),
+            fields: Vec::new(),
+        };
+        // Order doesn't matter, only the range.
+        data.struct_shapes = vec![shape(1), shape(0)];
+        assert!(link(&data).is_ok());
+
+        data.struct_shapes = vec![shape(0), shape(2)];
+        let result = link(&data);
+        assert!(
+            matches!(result, Err(RuntimeError::InvalidShapeId(2))),
+            "a shape id past the number of shapes must not link"
         );
     }
 }

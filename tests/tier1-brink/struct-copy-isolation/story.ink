@@ -3,8 +3,8 @@ STRUCT Point = #{
     y: float,
 }
 
-VAR a = 0
-VAR b = 0
+VAR a: Point = Point#{x: 0.0, y: 0.0}
+VAR b: Point = Point#{x: 0.0, y: 0.0}
 
 ~ {
     a = Point#{x: 1.0, y: 2.0}

@@ -127,7 +127,7 @@ fn brink_dialect_compiles_a_logic_block() {
 
 #[test]
 fn brink_dialect_compiles_an_array_literal() {
-    let source = "VAR x = 0\n~ x = #[1, 2, 3]\nHello, world!\n";
+    let source = "VAR x: Array<int> = #[]\n~ x = #[1, 2, 3]\nHello, world!\n";
     let out = compile_mem_with_dialect(source, Dialect::Brink).unwrap();
     assert!(!out.data.containers.is_empty(), "expected non-empty");
 }

@@ -403,6 +403,17 @@ STRUCT Point = #{                          // decl body MIRRORS the literal:
   (`E084`) under both `types = gradual` and `types = strict` — the
   repeated occurrence's initializer, including any side effect, is not
   silently dropped (same ruling, issue #675).
+- **Reading a field has the field's declared type** (issue #3763): `p.y` is a
+  `float`, `p.pos.x` follows each struct in turn, and `items[0].y` works the
+  same way. The struct comes from the value's inferred type, or from the
+  written annotation of the parameter or temp being read. When neither says
+  which struct it is, or the struct's name has more than one candidate, the
+  read is `Unknown`, never a guess.
+- **Reading a field the struct doesn't declare is a compile error under
+  strict** (`E185`, ruled 2026-12-27): the code an assignment to one already
+  had, next bullets. One missing field is one error: a `ref` argument keeps
+  `E098`, a method call keeps `E141`, and nothing that only lacks a type
+  because of the missing field reports `E065`.
 - **A post-construction dotted field write (`~ p.y = 3.0` above, or `~ p.y
   += 1.0`) is type-checked against the field's declared type under strict**
   (`E063`, issue #1900) — the RMW-discipline write shown above was, until
@@ -444,6 +455,9 @@ function calls, conditions, interpolations — under the same lattice
 switching to strict should expect errors only where types genuinely
 conflict (cross-type VAR reassignment, heterogeneous collections,
 `Unknown` escapes), not on idiomatic visit-count logic.
+
+Content before a file's first knot is checked like the content of a knot,
+with the same errors (issue #3767). It has no effect row of its own.
 
 All three named cases are now implemented and tested: heterogeneous
 collections and `Unknown`/`Conflicted` escapes since #619 (TM-3);
@@ -579,14 +593,6 @@ temps), `chained`, `doubled`, `map_each_scaled`, `positives`, `total`, and
 - `ufcs_through_capture`'s return type and temp `f` (2 rows): blocked on
   #1909's own remaining gap (`items.len()`'s UFCS-desugared result still
   types `Unknown`), not on anything #1910 fixes.
-- `field_through_capture`'s return type and temp `f` (2 rows): implementing
-  #1910 surfaced a separate, pre-existing checker gap (#1924) — a dotted
-  field read on a captured struct (`p.x`) types as the whole struct, not
-  the field, because no static field-type table exists yet. That gap first
-  made these two rows disappear (replaced by one misleading `E063`, since a
-  lambda's signature was no longer rebuilt from annotations alone and so
-  could surface the mistyped read), then — per a follow-up review fix,
-  still within this PR — `infer_lambda`'s overlay was guarded to refuse
-  any `body_ty`/`narrowed_params` a walk that hit the mistyped case
-  produced, landing these two rows right back at their original, honest
-  `E065` shape. Tracked by #1924, unmoved (net) by #1910.
+- `field_through_capture`'s return type and temp `f` (2 rows): a separate
+  gap (#1924), where a field read (`p.x`) had the type of the whole struct.
+  Fixed since by #3763: see §6.

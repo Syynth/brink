@@ -1,4 +1,4 @@
-VAR arr = 0
+VAR arr: Array<int> = #[]
 
 ~ {
     arr = #[1, 2, 3]

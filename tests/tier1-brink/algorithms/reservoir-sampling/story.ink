@@ -44,7 +44,7 @@
 
 CONST RESERVOIR_SIZE = 3
 
-VAR source = 0
+VAR source: Array<string> = #[]
 VAR reservoir = #[]
 
 ~ {

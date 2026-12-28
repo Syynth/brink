@@ -2871,7 +2871,7 @@ impl DiagnosticCode {
             Self::E184 => {
                 "a declared CONST/VAR/EXTERNAL's own definition could not be resolved while lowering — every surviving same-name candidate is std-declared"
             }
-            Self::E185 => "plain assignment target names a field its struct shape does not declare",
+            Self::E185 => "path names a field its struct shape does not declare",
             Self::E186 => {
                 "`@[convention(…)]` declares both `block` and `attach = StructName` — mutually exclusive clauses"
             }

@@ -21,7 +21,7 @@ grid[y][x] = v
 ```
 
 ```ink
-VAR grid = 0
+VAR grid: Array<Array<int>> = #[]
 VAR result = 0
 
 ~ {

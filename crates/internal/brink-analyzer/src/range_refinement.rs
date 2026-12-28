@@ -39,7 +39,7 @@ use brink_ir::{
     SymbolIndex, SymbolKind,
 };
 
-use crate::annotations;
+use crate::body_scope::BodyScope;
 use crate::infer::{InferenceResult, InferredSig, Ty};
 use crate::structs::{self, MistypeCtx};
 use rowan::TextRange;
@@ -57,6 +57,7 @@ pub fn check(
     resolutions: &ResolutionMap,
 ) -> Vec<Diagnostic> {
     let globals = crate::infer::collect_globals(files, index, None);
+    let field_types = structs::ProjectFieldTypes::new(files, index);
     // The CONST fold table (the "CONST refs fold" leg of the F7 evidence
     // rule): every project CONST whose initializer folds to an int, keyed
     // by `(declaring file, name)` — the pair a resolved `DefinitionId`'s
@@ -77,19 +78,16 @@ pub fn check(
             index,
             globals: &globals,
             signatures: &inference.signatures,
-            bodies: &inference.bodies,
             resolution_by_range: &resolution_by_range,
+            field_types: field_types.for_file(file),
             const_ints: &const_ints,
-            current_knot_name: None,
-            knot_locals: None,
-            stitch_locals: None,
-            lambda_locals: Vec::new(),
+            scope: BodyScope::new(file, index, &inference.bodies),
             diagnostics: &mut out,
         };
         // Issue #2098: `RefinementVisitor::enter_expr` has no state that
         // needs resetting between the block tree and a file-level
-        // declaration's own initializer (`locals` is already `None` at this
-        // scope) — so the shared entry point covers both in one drive, and
+        // declaration's own initializer (`BodyScope::enter_decl` drops the
+        // enclosing body) — so the shared entry point covers both in one drive, and
         // the hand-rolled `check_expr`/`expr_children` mirror of
         // `visit::visit`'s own descent this used to need is gone.
         visit::visit_with_decl_initializers(hir, &mut v);
@@ -109,38 +107,20 @@ struct RefinementVisitor<'a> {
     index: &'a SymbolIndex,
     globals: &'a BTreeMap<DefinitionId, Ty>,
     signatures: &'a BTreeMap<DefinitionId, InferredSig>,
-    bodies: &'a BTreeMap<DefinitionId, crate::infer::BodyTypes>,
     resolution_by_range: &'a BTreeMap<(u32, u32), DefinitionId>,
+    field_types: structs::FieldTypes<'a>,
     const_ints: &'a BTreeMap<(FileId, String), i64>,
-    current_knot_name: Option<String>,
-    knot_locals: Option<&'a BTreeMap<String, Ty>>,
-    stitch_locals: Option<&'a BTreeMap<String, Ty>>,
-    /// Issue #2773: a stack of pruned-locals frames, one per currently-open
-    /// lambda literal (innermost last). Mirrors
-    /// `structs::ConstructionVisitor`'s identical field/hook pair exactly —
-    /// see that field's own doc.
-    lambda_locals: Vec<BTreeMap<String, Ty>>,
+    scope: BodyScope<'a>,
     diagnostics: &'a mut Vec<Diagnostic>,
 }
 
 impl<'a> RefinementVisitor<'a> {
-    fn current_locals(&self) -> Option<&BTreeMap<String, Ty>> {
-        self.lambda_locals
-            .last()
-            .or_else(|| self.stitch_locals.or(self.knot_locals))
-    }
-
     fn fold_ctx(&self) -> FoldCtx<'a> {
         FoldCtx {
             index: self.index,
             resolution_by_range: self.resolution_by_range,
             const_ints: self.const_ints,
         }
-    }
-
-    fn knot_def_id(&self, knot: &Knot) -> Option<DefinitionId> {
-        let kind = knot.symbol_kind();
-        annotations::def_id_for(self.index, self.file, kind, &knot.name.text)
     }
 }
 
@@ -150,29 +130,27 @@ impl HirVisitor for RefinementVisitor<'_> {
     }
 
     fn enter_knot(&mut self, knot: &Knot) {
-        self.current_knot_name = Some(knot.name.text.clone());
-        self.knot_locals = self
-            .knot_def_id(knot)
-            .and_then(|id| self.bodies.get(&id))
-            .map(|b| &b.locals);
+        self.scope.enter_knot(knot);
     }
 
     fn exit_knot(&mut self, _knot: &Knot) {
-        self.current_knot_name = None;
-        self.knot_locals = None;
+        self.scope.exit_knot();
     }
 
     fn enter_stitch(&mut self, stitch: &Stitch) {
-        self.stitch_locals = self.current_knot_name.as_ref().and_then(|knot_name| {
-            let qualified = format!("{knot_name}.{}", stitch.name.text);
-            annotations::def_id_for(self.index, self.file, SymbolKind::Stitch, &qualified)
-                .and_then(|id| self.bodies.get(&id))
-                .map(|b| &b.locals)
-        });
+        self.scope.enter_stitch(stitch);
     }
 
     fn exit_stitch(&mut self, _stitch: &Stitch) {
-        self.stitch_locals = None;
+        self.scope.exit_stitch();
+    }
+
+    fn enter_var_decl(&mut self, _var: &brink_ir::VarDecl) {
+        self.scope.enter_decl();
+    }
+
+    fn enter_const_decl(&mut self, _const: &brink_ir::ConstDecl) {
+        self.scope.enter_decl();
     }
 
     fn enter_expr(&mut self, expr: &Expr) {
@@ -185,10 +163,8 @@ impl HirVisitor for RefinementVisitor<'_> {
             globals: self.globals,
             signatures: self.signatures,
             resolution_by_range: self.resolution_by_range,
-            locals: self
-                .lambda_locals
-                .last()
-                .or_else(|| self.stitch_locals.or(self.knot_locals)),
+            field_types: self.field_types,
+            locals: self.scope.locals(),
         };
         let fold = self.fold_ctx();
         check_call(expr, self.file, &ctx, &fold, self.diagnostics);
@@ -219,12 +195,11 @@ impl HirVisitor for RefinementVisitor<'_> {
     /// Stated here rather than papered over with a "test" that would only
     /// prove the two surfaces don't mix.
     fn enter_lambda(&mut self, l: &brink_ir::LambdaExpr) {
-        let pruned = structs::pruned_locals_for_lambda(l, self.index, self.current_locals());
-        self.lambda_locals.push(pruned);
+        self.scope.enter_lambda(l);
     }
 
     fn exit_lambda(&mut self, _l: &brink_ir::LambdaExpr) {
-        self.lambda_locals.pop();
+        self.scope.exit_lambda();
     }
 }
 

@@ -14,6 +14,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  COUNT_FILE,
   PromoteError,
   bumpCount,
   extractSourceFromLog,
@@ -22,6 +23,14 @@ import {
   reblessCaseToml,
   renderCaseToml,
 } from "./promote-generated.mjs";
+
+describe("COUNT_FILE", () => {
+  // Every other test injects its own file, so a move of the real one would
+  // go unseen until someone promoted a case.
+  it("is the file that holds the count", () => {
+    assert.match(readFileSync(COUNT_FILE, "utf8"), /const GENERATED_CASE_COUNT: usize = \d+;/);
+  });
+});
 
 describe("parseArgs", () => {
   it("accepts the promotion shape", () => {

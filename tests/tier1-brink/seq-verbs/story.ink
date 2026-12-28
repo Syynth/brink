@@ -28,7 +28,7 @@ lengths: {map(names, #fn(size))}.
 
 // Empty array: `map`/`filter` yield empty, `fold` yields `init` untouched
 // (no absence case, so no Option — contrast `min`/`max`).
-~ temp empty = #[]
+~ temp empty: Array<int> = #[]
 empty map: {map(empty, #fn(double))}; empty fold: {fold(empty, 7, #fn(add))}.
 
 // A closure over a bound argument (`bind`) is a function value too, so it

@@ -806,7 +806,8 @@ impl OutputBuffer {
         }
     }
 
-    /// Returns true if the unread transcript contains content or a Spring.
+    /// Returns true if the unread transcript contains content, a Spring, or a
+    /// blank recognized line (issue #3766).
     ///
     /// This mirrors the C# runtime's `outputStreamContainsContent` check,
     /// which returns true for ANY `StringValue` in the output stream.  In C#,
@@ -819,7 +820,7 @@ impl OutputBuffer {
     fn unread_has_content_or_spring(&self) -> bool {
         self.transcript[self.cursor..]
             .iter()
-            .any(|p| p.is_content() || matches!(p, OutputPart::Spring))
+            .any(|p| p.is_content() || matches!(p, OutputPart::Spring | OutputPart::LineRef { .. }))
     }
 
     /// Returns true if the last part in the active target is a newline.
@@ -870,7 +871,6 @@ impl OutputBuffer {
     }
 
     /// Push a deferred line reference. Resolved at read time.
-    /// Applies the same filtering as `push_text` using precomputed flags.
     /// With no emit site — the tests' shorthand; the VM pushes through
     /// [`Self::push_emitted_line_ref`].
     #[cfg(test)]
@@ -895,13 +895,6 @@ impl OutputBuffer {
         flags: brink_format::LineFlags,
         site: Option<u32>,
     ) {
-        // Suppress whitespace-only/empty content when there's no content yet.
-        if !self.has_content()
-            && (flags.contains(brink_format::LineFlags::ALL_WS)
-                || flags.contains(brink_format::LineFlags::EMPTY))
-        {
-            return;
-        }
         self.push_part(OutputPart::LineRef {
             container_idx,
             line_idx,
@@ -912,16 +905,11 @@ impl OutputBuffer {
     }
 
     /// Push a deferred value. Stringified at read time.
-    /// Null values are dropped (they stringify to empty string).
+    /// Null values are dropped (they stringify to empty string). A blank
+    /// string is not, even as the first output: in ink it counts as content,
+    /// so the newline after it is kept (issue #3766).
     pub fn push_value_ref(&mut self, value: Value) {
         if matches!(value, Value::Null) {
-            return;
-        }
-        // Suppress whitespace-only string values when there's no content yet.
-        if !self.has_content()
-            && let Value::String(ref s) = value
-            && s.trim().is_empty()
-        {
             return;
         }
         self.push_part(OutputPart::ValueRef(value));

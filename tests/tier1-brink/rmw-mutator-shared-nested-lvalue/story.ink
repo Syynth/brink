@@ -1,5 +1,5 @@
-VAR grid = 0
-VAR other = 0
+VAR grid: Array<Array<int>> = #[]
+VAR other: Array<Array<int>> = #[]
 
 ~ {
     grid = #[#[1, 2], #[3]]

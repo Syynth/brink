@@ -130,7 +130,7 @@ expression":
 
 ```ink,error(E056)
 ~ temp tab = #[3, 1, 2]
-~ temp tidy = sort(tab)
+~ temp tidy: Array<int> = sort(tab)
 {tidy}
 -> END
 ```

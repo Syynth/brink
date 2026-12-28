@@ -1,4 +1,4 @@
-VAR grid = 0
+VAR grid: Array<Array<int>> = #[]
 
 ~ {
     grid = #[#[1, 2], #[3]]

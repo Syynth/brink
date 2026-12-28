@@ -8,9 +8,9 @@ STRUCT Line = #{
     end: Point,
 }
 
-VAR p = 0
-VAR pts = 0
-VAR seg = 0
+VAR p: Point = Point#{x: 0.0, y: 0.0}
+VAR pts: Array<Point> = #[]
+VAR seg: Line = Line#{start: Point#{x: 0.0, y: 0.0}, end: Point#{x: 0.0, y: 0.0}}
 
 ~ {
     p = Point#{y: 2.0, x: 1.0}

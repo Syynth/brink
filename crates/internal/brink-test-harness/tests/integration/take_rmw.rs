@@ -20,15 +20,20 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_compiler::{AnalysisOptions, Dialect};
+use brink_compiler::{AnalysisOptions, Dialect, TypePolicy};
 use brink_runtime::{DotNetRng, RuntimeError, Step, Story};
 use proptest::prelude::*;
 
 /// Compile `source` under the brink dialect and return a linked, unstarted
 /// `Story`.
 fn compile(source: &str) -> Story<DotNetRng> {
+    compile_with_types(source, TypePolicy::Strict)
+}
+
+fn compile_with_types(source: &str, types: TypePolicy) -> Story<DotNetRng> {
     let options = AnalysisOptions {
         dialect: Dialect::Brink,
+        types: Some(types),
         ..AnalysisOptions::default()
     };
     let compile_msg = format!("compile error for:\n{source}");
@@ -88,7 +93,7 @@ proptest! {
             base.iter().map(i32::to_string).collect::<Vec<_>>().join(", ")
         );
         let source = format!(
-            "VAR arr = 0\nVAR out = \"\"\n~ {{\n    arr = {literal}\n    arr[{i}] = {v}\n    for x in arr {{\n        out = out + \" \" + x\n    }}\n}}\n{{out}}\n-> END\n",
+            "VAR arr: Array<int> = #[]\nVAR out = \"\"\n~ {{\n    arr = {literal}\n    arr[{i}] = {v}\n    for x in arr {{\n        out = out + \" \" + x\n    }}\n}}\n{{out}}\n-> END\n",
         );
         let mut story = compile(&source);
         let out = run_to_completion_or_fault(&mut story).expect("no fault expected");
@@ -118,7 +123,7 @@ proptest! {
             base.iter().map(i32::to_string).collect::<Vec<_>>().join(", ")
         );
         let source = format!(
-            "VAR arr = 0\nVAR out = \"\"\n~ {{\n    arr = {literal}\n    arr[{i}] {op} {v}\n    for x in arr {{\n        out = out + \" \" + x\n    }}\n}}\n{{out}}\n-> END\n",
+            "VAR arr: Array<int> = #[]\nVAR out = \"\"\n~ {{\n    arr = {literal}\n    arr[{i}] {op} {v}\n    for x in arr {{\n        out = out + \" \" + x\n    }}\n}}\n{{out}}\n-> END\n",
         );
         let mut story = compile(&source);
         let out = run_to_completion_or_fault(&mut story).expect("no fault expected");
@@ -145,7 +150,7 @@ proptest! {
             base.iter().map(i32::to_string).collect::<Vec<_>>().join(", ")
         );
         let source = format!(
-            "VAR a = 0\nVAR b = 0\nVAR out_a = \"\"\nVAR out_b = \"\"\n~ {{\n    a = {literal}\n    b = a\n    b[{i}] = {v}\n    for x in a {{\n        out_a = out_a + \" \" + x\n    }}\n    for x in b {{\n        out_b = out_b + \" \" + x\n    }}\n}}\n{{out_a}}\nSPLIT\n{{out_b}}\n-> END\n",
+            "VAR a: Array<int> = #[]\nVAR b: Array<int> = #[]\nVAR out_a = \"\"\nVAR out_b = \"\"\n~ {{\n    a = {literal}\n    b = a\n    b[{i}] = {v}\n    for x in a {{\n        out_a = out_a + \" \" + x\n    }}\n    for x in b {{\n        out_b = out_b + \" \" + x\n    }}\n}}\n{{out_a}}\nSPLIT\n{{out_b}}\n-> END\n",
         );
         let mut story = compile(&source);
         let out = run_to_completion_or_fault(&mut story).expect("no fault expected");
@@ -172,7 +177,7 @@ proptest! {
 /// below already document for `insert`/`remove_at`.
 #[test]
 fn fault_during_flat_index_assignment_leaves_root_null() {
-    let source = "VAR arr = 0\n~ {\n    arr = #[1, 2, 3]\n    arr[10] = 99\n}\n{arr[0]}\n-> END\n";
+    let source = "VAR arr: Array<int> = #[]\n~ {\n    arr = #[1, 2, 3]\n    arr[10] = 99\n}\n{arr[0]}\n-> END\n";
     let mut story = compile(source);
     let err = run_to_completion_or_fault(&mut story).expect_err("index 10 is out of bounds");
     assert!(
@@ -194,7 +199,7 @@ fn fault_during_flat_index_assignment_leaves_root_null() {
 /// the root stays completely unchanged on this fault.
 #[test]
 fn fault_during_flat_index_compound_assignment_leaves_root_unchanged() {
-    let source = "VAR arr = 0\n~ {\n    arr = #[1, 2, 3]\n    arr[10] += 99\n}\n{arr[0]}\n-> END\n";
+    let source = "VAR arr: Array<int> = #[]\n~ {\n    arr = #[1, 2, 3]\n    arr[10] += 99\n}\n{arr[0]}\n-> END\n";
     let mut story = compile(source);
     let err = run_to_completion_or_fault(&mut story).expect_err("index 10 is out of bounds");
     assert!(
@@ -245,8 +250,7 @@ fn fault_during_push_leaves_root_unchanged() {
 /// already leaves earlier same-turn mutations applied).
 #[test]
 fn fault_during_insert_leaves_root_null() {
-    let source =
-        "VAR arr = 0\n~ {\n    arr = #[1, 2, 3]\n    insert(arr, 99, 5)\n}\n{arr[0]}\n-> END\n";
+    let source = "VAR arr: Array<int> = #[]\n~ {\n    arr = #[1, 2, 3]\n    insert(arr, 99, 5)\n}\n{arr[0]}\n-> END\n";
     let mut story = compile(source);
     let err = run_to_completion_or_fault(&mut story).expect_err("index 99 is out of bounds");
     assert!(
@@ -267,8 +271,7 @@ fn fault_during_insert_leaves_root_null() {
 /// `remove(a, i)`; the array-index leg is `remove_at` now).
 #[test]
 fn fault_during_remove_at_leaves_root_null() {
-    let source =
-        "VAR arr = 0\n~ {\n    arr = #[1, 2, 3]\n    remove_at(arr, 99)\n}\n{arr[0]}\n-> END\n";
+    let source = "VAR arr: Array<int> = #[]\n~ {\n    arr = #[1, 2, 3]\n    remove_at(arr, 99)\n}\n{arr[0]}\n-> END\n";
     let mut story = compile(source);
     let err = run_to_completion_or_fault(&mut story).expect_err("index 99 is out of bounds");
     assert!(
@@ -287,9 +290,9 @@ fn fault_during_remove_at_leaves_root_null() {
 /// the kind check runs.
 #[test]
 fn fault_during_remove_on_an_array_leaves_root_null() {
-    let source =
-        "VAR arr = 0\n~ {\n    arr = #[1, 2, 3]\n    remove(arr, 0)\n}\n{arr[0]}\n-> END\n";
-    let mut story = compile(source);
+    let source = "VAR arr: Array<int> = #[]\n~ {\n    arr = #[1, 2, 3]\n    remove(arr, 0)\n}\n{arr[0]}\n-> END\n";
+    // Strict typing refuses this when compiling (E149).
+    let mut story = compile_with_types(source, TypePolicy::Gradual);
     let err = run_to_completion_or_fault(&mut story).expect_err("remove on an array faults");
     assert!(
         matches!(err, RuntimeError::NotIndexable("array")),
@@ -304,7 +307,7 @@ fn fault_during_remove_on_an_array_leaves_root_null() {
 /// given.
 #[test]
 fn fault_during_rmw_does_not_touch_unrelated_globals() {
-    let source = "VAR arr = 0\nVAR other = 0\n~ {\n    arr = #[1, 2, 3]\n    other = #[9, 9, 9]\n    arr[10] = 99\n}\n{arr[0]}\n-> END\n";
+    let source = "VAR arr: Array<int> = #[]\nVAR other: Array<int> = #[]\n~ {\n    arr = #[1, 2, 3]\n    other = #[9, 9, 9]\n    arr[10] = 99\n}\n{arr[0]}\n-> END\n";
     let mut story = compile(source);
     let _ = run_to_completion_or_fault(&mut story).expect_err("index 10 is out of bounds");
     let other = story.variable("other").expect("other is declared");
@@ -328,7 +331,7 @@ fn fault_during_rmw_does_not_touch_unrelated_globals() {
 /// the *pointed-to* global, not the pointer value itself.
 #[test]
 fn ref_param_flat_indexed_assignment_takes_through_the_pointer() {
-    let source = "VAR grid = 0\n~ {\n    grid = #[1, 2, 3]\n    bump(grid)\n}\n{grid[0]}\n-> END\n\n=== function bump(ref arr: Array<int>) ===\n~ {\n    arr[0] = arr[0] + 1\n}\n~ return 0\n";
+    let source = "VAR grid: Array<int> = #[]\n~ {\n    grid = #[1, 2, 3]\n    bump(grid)\n}\n{grid[0]}\n-> END\n\n=== function bump(ref arr: Array<int>) ===\n~ {\n    arr[0] = arr[0] + 1\n}\n~ return 0\n";
     let mut story = compile(source);
     let out = run_to_completion_or_fault(&mut story).expect("no fault expected");
     assert_eq!(

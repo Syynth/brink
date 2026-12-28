@@ -1,4 +1,4 @@
-VAR m = 0
+VAR m = #{0: "zero", "zero": 0}
 
 ~ {
     m = #{1: "one", "two": 2, true: "yes"}

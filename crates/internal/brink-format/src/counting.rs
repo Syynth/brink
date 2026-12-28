@@ -20,7 +20,7 @@ bitflags! {
         /// pollute `shuffle`/`once` semantics in behavior loops), is **not a
         /// valid divert target**, and is **hidden from IDE navigation and
         /// completion** (debug views such as the `.inkt` dump excepted). The
-        /// runtime enters it only via the FlowFrame resume path, never a
+        /// runtime enters it only via the `FlowFrame` resume path, never a
         /// user-authored divert. Reserved-through-fence: nothing in the
         /// compiler emits it while the E052 `await` lowering fence stands
         /// (FS-3c); its first emission rides the continuation-splitting

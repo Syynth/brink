@@ -62,10 +62,8 @@ pub enum Ty {
     Map(Box<Ty>, Box<Ty>),
     /// A struct value, nominal per the declaring `STRUCT` name (TM-4b,
     /// docs/typed-mode-spec.md §6 — mirrors `List`'s "nominal per LIST
-    /// declaration" precedent). Carries only the shape name in this slice —
-    /// no field-type table is threaded through inference yet (TM-4c/codegen
-    /// concern); a struct-typed slot is still *concrete* for E065/E066
-    /// escape-checking purposes (`brink-analyzer::strict::classify`).
+    /// declaration" precedent). Carries only the shape name: the declared
+    /// field types live in `structs::ShapeTable`.
     Struct(String),
     /// A function value's type, `fn(T…): R` (T1c, docs/t1c-spec.md §4;
     /// typed-mode-spec §3 reserved the written form). The param row is

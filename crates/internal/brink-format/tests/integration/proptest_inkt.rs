@@ -844,7 +844,7 @@ fn arb_story_data() -> impl Strategy<Value = StoryData> {
 // ── Tests ───────────────────────────────────────────────────────────────────
 
 proptest! {
-    /// Write-then-read is a perfect round-trip for all StoryData values.
+    /// Write-then-read is a perfect round-trip for all `StoryData` values.
     #[test]
     fn write_read_inkt_roundtrip(story in arb_story_data()) {
         let mut buf = String::new();

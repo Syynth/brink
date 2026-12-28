@@ -1,5 +1,5 @@
-VAR base = 0
-VAR shared = 0
+VAR base: Map<string, int> = #{}
+VAR shared: Map<string, int> = #{}
 
 ~ {
     base = #{"a": 1, "b": 2}

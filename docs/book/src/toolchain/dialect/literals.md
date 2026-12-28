@@ -106,7 +106,7 @@ collection in logic, then interpolate the variable — interpolation was
 never restricted, because a variable reference isn't literal syntax:
 
 ```ink
-VAR arr = 0
+VAR arr: Array<int> = #[]
 
 ~ {
     arr = #[]
@@ -220,7 +220,7 @@ Reading and writing elements uses postfix indexing, in expression
 position, chaining as deep as the data goes:
 
 ```ink
-VAR data = 0
+VAR data: Array<Map<string, Array<int>>> = #[]
 VAR result = 0
 
 ~ {
@@ -255,7 +255,7 @@ a missing key **inserts** the pair; writing an existing key overwrites in
 place:
 
 ```ink
-VAR memo = 0
+VAR memo: Map<string, int> = #{}
 
 ~ {
     memo = #{}
@@ -323,7 +323,7 @@ Order is worth trusting, because it's guaranteed:
   serialization keep it.
 
 ```ink
-VAR m = 0
+VAR m: Map<string, int> = #{}
 
 ~ {
     m = #{"z": 1, "a": 2, "m": 3}

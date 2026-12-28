@@ -16,7 +16,7 @@ use std::process::Command;
 /// A minimal story using a `~ { … }` block + `#[…]` array literal — valid
 /// only under `dialect = brink`.
 const EXTENSION_FIXTURE: &str = "\
-VAR arr = 0
+VAR arr: Array<int> = #[]
 ~ { arr = #[1, 2, 3] }
 Done.
 -> END

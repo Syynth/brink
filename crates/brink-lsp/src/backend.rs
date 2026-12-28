@@ -244,12 +244,12 @@ impl LanguageOptions {
                 .dialect
                 .lock()
                 .map_or_else(|_| Dialect::default(), |g| *g),
-            types: self.types.lock().map_or_else(|_| None, |g| *g),
+            types: self.types.lock().map_or(None, |g| *g),
             lints: self
                 .lints
                 .lock()
                 .map_or_else(|_| LintPolicy::default(), |g| g.clone()),
-            conventions: self.conventions.lock().map_or_else(|_| None, |g| g.clone()),
+            conventions: self.conventions.lock().map_or(None, |g| g.clone()),
         }
     }
 }
@@ -500,7 +500,7 @@ fn rename_suspicion_diags(
     }
     let previous = previous_manifests
         .lock()
-        .map_or_else(|_| None, |guard| guard.get(&file_id).cloned());
+        .map_or(None, |guard| guard.get(&file_id).cloned());
     previous.as_ref().map_or_else(Vec::new, |previous| {
         brink_ide::rename_detection::detect_undeclared_renames(previous, new_manifest)
             .iter()
@@ -551,7 +551,7 @@ impl Backend {
     /// one was ever registered, else the dialect-keyed default (mirrors
     /// `IdeSession::type_policy`, poisoned-lock-safe like [`Self::dialect`]).
     fn type_policy(&self) -> TypePolicy {
-        let explicit = self.language.types.lock().map_or_else(|_| None, |g| *g);
+        let explicit = self.language.types.lock().map_or(None, |g| *g);
         brink_analyzer::resolve_type_policy(self.dialect(), explicit)
     }
 

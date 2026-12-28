@@ -1,4 +1,4 @@
-VAR partial = 0
+VAR partial: fn(int): int = #fn(double)
 
 ~ temp d = #fn(double)
 ~ temp direct = d(21)

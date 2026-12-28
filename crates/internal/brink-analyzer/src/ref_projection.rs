@@ -282,8 +282,7 @@ fn decompose(expr: &Expr) -> Option<(&Path, Vec<Segment<'_>>)> {
 // ─── E098 (strict-mode segment-shape check) ───────────────────────────
 
 /// Strict-mode-only: every `ref lvalue-path` projection's segments checked
-/// against the root's statically-known declared shape (`VAR name: Shape =
-/// …`, TM-2). Callers only reach this once `strict::config_error` has
+/// against the root's statically-known shape (see [`declared_var_shapes`]). Callers only reach this once `strict::config_error` has
 /// confirmed `types = strict` + `dialect = brink` (mirrors
 /// `structs::check`'s own entry condition) — wired into `strict::check`.
 #[must_use]
@@ -292,7 +291,7 @@ pub fn check_strict(
     index: &SymbolIndex,
     resolutions: &ResolutionMap,
 ) -> Vec<Diagnostic> {
-    let shapes = declared_shapes(files, index);
+    let shapes = declared_shapes(files, index, None);
     let var_seeds = declared_var_shapes(files, index);
     let mut out = Vec::new();
     for &(file, hir) in files {
@@ -317,10 +316,10 @@ pub fn check_strict(
 }
 
 /// Every global `VAR`'s own declared shape name, by `(declaring file, VAR
-/// name)` — the seed a projection's root type-walk starts from. Only a
-/// `VAR name: Shape = …` annotation that resolves to `Ty::Struct(_)` seeds
-/// anything; everything else (no annotation, a scalar/collection
-/// annotation, an unresolved shape name) seeds nothing, matching
+/// name)` — the seed a projection's root type-walk starts from. The
+/// shape comes from the annotation, or from a struct-literal initial value
+/// when there is none. Everything else (a scalar or collection, an
+/// unresolved shape name) seeds nothing, matching
 /// `structs::declared_shapes`' own "unresolved -> silent" contract.
 fn declared_var_shapes(
     files: &[(FileId, &HirFile)],
@@ -330,10 +329,12 @@ fn declared_var_shapes(
     let mut out = BTreeMap::new();
     for &(file, hir) in files {
         for var in &hir.variables {
-            let Some(ann) = &var.annotation else {
-                continue;
+            let ty = match (&var.annotation, &var.value) {
+                (Some(ann), _) => annotations::resolve(ann, &names),
+                (None, Expr::StructLiteral(sl)) => Some(Ty::Struct(sl.shape.text.clone())),
+                (None, _) => None,
             };
-            if let Some(ty @ Ty::Struct(_)) = annotations::resolve(ann, &names) {
+            if let Some(ty @ Ty::Struct(_)) = ty {
                 out.insert((file, var.name.text.clone()), ty);
             }
         }
@@ -634,9 +635,24 @@ mod tests {
         );
     }
 
+    /// A `VAR` holding a struct literal needs no annotation to say which
+    /// struct it is.
+    #[test]
+    fn unknown_field_segment_against_an_inferred_shape_is_e098() {
+        let src = format!(
+            "{NPC}VAR npc = NPC#{{hp: 10, name: \"x\"}}\n\
+             === function heal(ref hp, k) ===\n~ hp = hp + k\n\n\
+             === main ===\n~ heal(ref npc.mana, 5)\n~ heal(ref npc.hp, 5)\n-> DONE\n"
+        );
+        let diags = check_strict_src(&src);
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert_eq!(diags[0].code, DiagnosticCode::E098);
+        assert!(diags[0].message.contains("mana"), "{diags:?}");
+    }
+
     #[test]
     fn unannotated_root_is_silently_unchecked() {
-        // No `VAR npc: NPC` annotation — the shape isn't statically known,
+        // Neither an annotation nor a struct literal: the shape isn't known,
         // so "Unknown never disagrees" and this stays silent (a runtime
         // fault concern, T1e-2's territory, not this check's).
         let src = "VAR npc = 5\n\

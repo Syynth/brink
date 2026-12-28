@@ -161,13 +161,13 @@ fn statically_malformed_weighted_tables_are_e120_in_both_regimes() {
     // zero/negative/float weights. The gate lives at the lowering, so the
     // type regime does not matter (unlike E117's strict-only refinement).
     for src in [
-        "~ temp t = weighted()\n-> END\n",
-        "~ temp t = weighted(3, \"a\", 2)\n-> END\n",
-        "~ temp t = weighted(0, \"a\")\n-> END\n",
-        "~ temp t = weighted(-3, \"a\")\n-> END\n",
-        "~ temp t = weighted(1.5, \"a\")\n-> END\n",
-        "~ temp t = weighted(true, \"a\")\n-> END\n",
-        "~ temp t = weighted(\"w\", \"a\")\n-> END\n",
+        "~ temp t: Weighted<string> = weighted()\n-> END\n",
+        "~ temp t: Weighted<string> = weighted(3, \"a\", 2)\n-> END\n",
+        "~ temp t: Weighted<string> = weighted(0, \"a\")\n-> END\n",
+        "~ temp t: Weighted<string> = weighted(-3, \"a\")\n-> END\n",
+        "~ temp t: Weighted<string> = weighted(1.5, \"a\")\n-> END\n",
+        "~ temp t: Weighted<string> = weighted(true, \"a\")\n-> END\n",
+        "~ temp t: Weighted<string> = weighted(\"w\", \"a\")\n-> END\n",
     ] {
         for policy in [TypePolicy::Strict, TypePolicy::Gradual] {
             let codes = diag_codes(src, policy);
