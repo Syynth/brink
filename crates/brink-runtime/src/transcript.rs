@@ -87,6 +87,8 @@ const TAG_NEWLINE: u8 = 0x04;
 const TAG_SPRING: u8 = 0x05;
 const TAG_GLUE: u8 = 0x06;
 const TAG_TAG: u8 = 0x07;
+/// A [`TAG_LINE_REF`] followed by its piece index (#3524).
+const TAG_LINE_PIECE: u8 = 0x08;
 
 // Value tags (matching inkb encoding)
 const VAL_INT: u8 = 0x00;
@@ -443,14 +445,18 @@ fn encode_part(part: &OutputPart, buf: &mut Vec<u8>) {
             slots,
             flags,
             site: _,
+            piece,
         } => {
-            write_u8(buf, TAG_LINE_REF);
+            write_u8(buf, piece.map_or(TAG_LINE_REF, |_| TAG_LINE_PIECE));
             write_u32(buf, *container_idx);
             write_u16(buf, *line_idx);
             write_u8(buf, flags.bits());
             write_u16(buf, slots.len() as u16);
             for val in slots {
                 encode_value(val, buf);
+            }
+            if let Some(piece) = piece {
+                write_u8(buf, *piece);
             }
         }
         OutputPart::ValueRef(val) => {
@@ -479,7 +485,7 @@ fn decode_part(bytes: &[u8], off: &mut usize) -> Result<OutputPart, TranscriptEr
     let tag = read_u8(bytes, off)?;
     let part = match tag {
         TAG_TEXT => OutputPart::Text(read_str(bytes, off)?),
-        TAG_LINE_REF => {
+        TAG_LINE_REF | TAG_LINE_PIECE => {
             let container_idx = read_u32(bytes, off)?;
             let line_idx = read_u16(bytes, off)?;
             let flags_bits = read_u8(bytes, off)?;
@@ -489,12 +495,16 @@ fn decode_part(bytes: &[u8], off: &mut usize) -> Result<OutputPart, TranscriptEr
             for _ in 0..slot_count {
                 slots.push(decode_value(bytes, off, 0)?);
             }
+            let piece = (tag == TAG_LINE_PIECE)
+                .then(|| read_u8(bytes, off))
+                .transpose()?;
             OutputPart::LineRef {
                 container_idx,
                 line_idx,
                 slots,
                 flags,
                 site: None,
+                piece,
             }
         }
         TAG_VALUE_REF => OutputPart::ValueRef(decode_value(bytes, off, 0)?),
@@ -1136,6 +1146,7 @@ mod tests {
             slots: Vec::new(),
             flags: LineFlags::empty(),
             site: None,
+            piece: None,
         }));
         assert!(is_persisted(&OutputPart::ValueRef(Value::Bool(true))));
         assert!(is_persisted(&OutputPart::Newline));
@@ -1164,6 +1175,7 @@ mod tests {
                 slots: vec![Value::Int(1), Value::String(Arc::from("hi"))],
                 flags: LineFlags::ALL_WS,
                 site: None,
+                piece: None,
             },
             OutputPart::ValueRef(Value::Bool(true)),
             OutputPart::Spring,
@@ -1420,6 +1432,7 @@ mod tests {
             slots: vec![Value::Int(123), Value::String(Arc::from("hello"))],
             flags: LineFlags::ALL_WS | LineFlags::EMPTY,
             site: None,
+            piece: None,
         }];
         let bytes = write_transcript(&parts, 1234, &crate::output::Fragments::default());
         let data = read_transcript(&bytes).unwrap();

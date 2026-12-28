@@ -176,16 +176,18 @@ fn arb_output_part() -> impl Strategy<Value = OutputPart> {
             any::<u16>(),
             any::<u8>(),
             prop::collection::vec(arb_value(), 0..3),
+            any::<Option<u8>>(),
         )
-            .prop_map(
-                |(container_idx, line_idx, flag_bits, slots)| OutputPart::LineRef {
+            .prop_map(|(container_idx, line_idx, flag_bits, slots, piece)| {
+                OutputPart::LineRef {
                     container_idx,
                     line_idx,
                     slots,
                     flags: LineFlags::from_bits_truncate(flag_bits),
                     site: None,
+                    piece,
                 }
-            ),
+            }),
         arb_value().prop_map(OutputPart::ValueRef),
         Just(OutputPart::Newline),
         Just(OutputPart::Spring),

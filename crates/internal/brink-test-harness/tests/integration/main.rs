@@ -56,6 +56,7 @@ mod issue_2045_tag_escape_stripping;
 mod issue_2092_scene_entered_extern;
 mod issue_2197_std_mount_module_qualification;
 mod issue_2229_synthesized_choice_segment;
+mod issue_3524_captured_block_lines;
 mod jump_to_path;
 mod law_cow_sharing_programs;
 mod law_determinism_repetition;

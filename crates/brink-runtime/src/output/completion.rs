@@ -147,6 +147,7 @@ mod tests {
                 slots: Vec::new(),
                 flags: LineFlags::empty(),
                 site: None,
+                piece: None,
             }),
             Just(OutputPart::LineRef {
                 container_idx: 0,
@@ -154,6 +155,7 @@ mod tests {
                 slots: Vec::new(),
                 flags: LineFlags::ALL_WS,
                 site: None,
+                piece: None,
             }),
             Just(OutputPart::ElementAttach("k".to_string(), "v".to_string())),
             Just(OutputPart::ElementAttachEnd),

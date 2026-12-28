@@ -56,6 +56,14 @@ pub enum OutputPart {
         /// in a test, or decoded from a transcript, which does not persist
         /// it); such a part falls back to the entry's location.
         site: Option<u32>,
+        /// Set when this is one piece of a line that a slot's own lines
+        /// split (#3524): the line is cut at each slot holding a fragment
+        /// that [`Fragments::breaks_line`], and this is the text before the
+        /// first cut (`0`), between two cuts, or after the last. The slot's
+        /// parts are in the transcript between the pieces. The cuts are
+        /// found in the active translation at read time, so its text can
+        /// sit on another side of the slot than the original's.
+        piece: Option<u8>,
     },
     /// Deferred value — stringified at read time.
     ValueRef(Value),
@@ -205,6 +213,7 @@ fn resolve_part_into(
             container_idx,
             line_idx,
             slots,
+            piece,
             ..
         } => resolve_line_ref_into(
             out,
@@ -212,6 +221,7 @@ fn resolve_part_into(
             line_tables,
             *container_idx,
             *line_idx,
+            *piece,
             slots,
             resolver,
             fragments,
@@ -276,6 +286,7 @@ fn resolve_line_ref(
         line_tables,
         container_idx,
         line_idx,
+        None,
         slots,
         resolver,
         fragments,
@@ -283,7 +294,8 @@ fn resolve_line_ref(
     out
 }
 
-/// Append a `LineRef`'s text content to `out`.
+/// Append a `LineRef`'s text content to `out`, or only that of one `piece`
+/// of it (see [`OutputPart::LineRef`]).
 #[expect(
     clippy::too_many_arguments,
     reason = "mirrors `resolve_line_ref`'s parameter list"
@@ -294,6 +306,7 @@ fn resolve_line_ref_into(
     line_tables: &[Vec<LineEntry>],
     container_idx: u32,
     line_idx: u16,
+    piece: Option<u8>,
     slots: &[Value],
     resolver: Option<&dyn PluralResolver>,
     fragments: &Fragments,
@@ -304,14 +317,80 @@ fn resolve_line_ref_into(
         return;
     };
 
-    match &entry.content {
-        LineContent::Plain(s) => {
+    match (&entry.content, piece) {
+        // A translation without the slot has all its text before the cut.
+        (LineContent::Plain(_), Some(1..)) => {}
+        (LineContent::Plain(s), _) => {
             // See `resolve_part_into` for the spare byte.
             out.reserve(s.len() + 1);
             out.push_str(s);
         }
-        LineContent::Template(parts) => {
-            resolve_line_parts_into(out, parts, program, line_tables, slots, resolver, fragments);
+        (LineContent::Template(parts), None) => {
+            let base = Some(out.len());
+            resolve_line_parts_into(
+                out,
+                base,
+                parts,
+                program,
+                line_tables,
+                slots,
+                resolver,
+                fragments,
+            );
+        }
+        (LineContent::Template(parts), Some(piece)) => {
+            let mut in_piece = Vec::new();
+            collect_piece(
+                parts,
+                usize::from(piece),
+                slots,
+                fragments,
+                &mut Vec::new(),
+                &mut in_piece,
+            );
+            // Only the first piece begins the line, so only it loses the
+            // space at its start.
+            let base = (piece == 0).then_some(out.len());
+            resolve_line_parts_into(
+                out,
+                base,
+                in_piece,
+                program,
+                line_tables,
+                slots,
+                resolver,
+                fragments,
+            );
+        }
+    }
+}
+
+/// Whether slot `n` holds output that splits the line it's in.
+fn slot_breaks_line(slots: &[Value], n: u8, fragments: &Fragments) -> bool {
+    matches!(slots.get(usize::from(n)), Some(Value::FragmentRef(idx)) if fragments.breaks_line(*idx))
+}
+
+/// Collect the template parts of one piece of a split line. `cuts` are the
+/// slots passed so far that split it; one a translation uses twice only cuts
+/// at the first. Spans are opened up, since they resolve to their children.
+fn collect_piece<'a>(
+    parts: &'a [LinePart],
+    piece: usize,
+    slots: &[Value],
+    fragments: &Fragments,
+    cuts: &mut Vec<u8>,
+    out: &mut Vec<&'a LinePart>,
+) {
+    for part in parts {
+        match part {
+            LinePart::Slot(n) if !cuts.contains(n) && slot_breaks_line(slots, *n, fragments) => {
+                cuts.push(*n);
+            }
+            LinePart::Span { children, .. } => {
+                collect_piece(children, piece, slots, fragments, cuts, out);
+            }
+            part if cuts.len() == piece => out.push(part),
+            _ => {}
         }
     }
 }
@@ -334,17 +413,21 @@ fn resolve_line_ref_into(
 /// far is empty or already ends in a space. "The template's text so far"
 /// is `out[base..start]` — the text this call appended, not whatever the
 /// caller had in `out` before it — so a nested span behaves like the fresh
-/// `String` it used to be.
-fn resolve_line_parts_into(
+/// `String` it used to be. `base` is `None` for text that continues a line.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the resolver context plus the text so far"
+)]
+fn resolve_line_parts_into<'a>(
     out: &mut String,
-    parts: &[LinePart],
+    base: Option<usize>,
+    parts: impl IntoIterator<Item = &'a LinePart>,
     program: &Program,
     line_tables: &[Vec<LineEntry>],
     slots: &[Value],
     resolver: Option<&dyn PluralResolver>,
     fragments: &Fragments,
 ) {
-    let base = out.len();
     for part in parts {
         let start = out.len();
         match part {
@@ -371,6 +454,7 @@ fn resolve_line_parts_into(
             LinePart::Span { children, .. } => {
                 resolve_line_parts_into(
                     out,
+                    Some(start),
                     children,
                     program,
                     line_tables,
@@ -386,7 +470,7 @@ fn resolve_line_parts_into(
         if out.len() == start {
             continue;
         }
-        let result_empty_or_space = start == base || out[..start].ends_with(' ');
+        let result_empty_or_space = base == Some(start) || out[..start].ends_with(' ');
         if result_empty_or_space && out[start..].starts_with(' ') {
             let lead = out[start..].len() - out[start..].trim_start().len();
             out.replace_range(start..start + lead, "");
@@ -909,7 +993,77 @@ impl OutputBuffer {
             slots,
             flags,
             site,
+            piece: None,
         });
+    }
+
+    /// Whether a line with these slots has to go through
+    /// [`Self::push_split_line_ref`].
+    pub(crate) fn slots_break_line(&self, slots: &[Value]) -> bool {
+        slots
+            .iter()
+            .any(|v| matches!(v, Value::FragmentRef(idx) if self.fragments.breaks_line(*idx)))
+    }
+
+    /// [`Self::push_emitted_line_ref`] for a line with a slot whose output
+    /// has line breaks of its own (#3524). The line goes in as pieces with
+    /// that output between them, so the breaks end lines like any others.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the line plus the tables that say which pieces are blank"
+    )]
+    pub(crate) fn push_split_line_ref(
+        &mut self,
+        container_idx: u32,
+        line_idx: u16,
+        slots: &[Value],
+        site: Option<u32>,
+        program: &Program,
+        line_tables: &[Vec<LineEntry>],
+        resolver: Option<&dyn PluralResolver>,
+    ) {
+        let cuts: Vec<u32> = slots
+            .iter()
+            .filter_map(|v| match v {
+                Value::FragmentRef(idx) if self.fragments.breaks_line(*idx) => Some(*idx),
+                _ => None,
+            })
+            .collect();
+        for piece in 0..=cuts.len() {
+            // A line has at most 255 slots, so at most 256 pieces.
+            let index = u8::try_from(piece).unwrap_or(u8::MAX);
+            let mut text = String::new();
+            resolve_line_ref_into(
+                &mut text,
+                program,
+                line_tables,
+                container_idx,
+                line_idx,
+                Some(index),
+                slots,
+                resolver,
+                &self.fragments,
+            );
+            self.push_part(OutputPart::LineRef {
+                container_idx,
+                line_idx,
+                slots: slots.to_vec(),
+                flags: brink_format::LineFlags::from_plain(&text),
+                site,
+                piece: Some(index),
+            });
+            if let Some(idx) = cuts.get(piece) {
+                self.push_fragment_parts(*idx);
+            }
+        }
+    }
+
+    /// Append a fragment's parts to the active target.
+    fn push_fragment_parts(&mut self, idx: u32) {
+        let parts = self.fragments.parts(idx).unwrap_or_default().to_vec();
+        for part in parts {
+            self.push_part(part);
+        }
     }
 
     /// Push a deferred value. Stringified at read time.
@@ -917,10 +1071,14 @@ impl OutputBuffer {
     /// string is not, even as the first output: in ink it counts as content,
     /// so the newline after it is kept (issue #3766).
     pub fn push_value_ref(&mut self, value: Value) {
-        if matches!(value, Value::Null) {
-            return;
+        match value {
+            Value::Null => {}
+            // Its line breaks end lines like any others (#3524).
+            Value::FragmentRef(idx) if self.fragments.breaks_line(idx) => {
+                self.push_fragment_parts(idx);
+            }
+            value => self.push_part(OutputPart::ValueRef(value)),
         }
-        self.push_part(OutputPart::ValueRef(value));
     }
 
     /// Push a tag associated with the current output line.
@@ -1451,6 +1609,42 @@ pub(crate) fn trim_in_place_matches(s: &mut String, pred: impl Fn(char) -> bool 
     }
 }
 
+/// The source span of the line being resolved.
+#[derive(Default)]
+struct LineSource {
+    span: Option<brink_format::SourceLocation>,
+    /// A piece of a split line (#3524) names the line's source on its own.
+    /// The lines a slot printed come from elsewhere, often far off in the
+    /// same file, and widening to them would take in everything between.
+    from_piece: bool,
+}
+
+impl LineSource {
+    fn add(&mut self, part: &OutputPart, program: &Program, line_tables: &[Vec<LineEntry>]) {
+        let OutputPart::LineRef {
+            container_idx,
+            line_idx,
+            site,
+            piece,
+            flags,
+            ..
+        } = part
+        else {
+            return;
+        };
+        if self.from_piece {
+            return;
+        }
+        let source = line_ref_source(program, line_tables, *container_idx, *line_idx, *site);
+        if piece.is_none() {
+            widen_source(&mut self.span, source.as_ref());
+        } else if !flags.contains(brink_format::LineFlags::EMPTY) {
+            self.span = source;
+            self.from_piece = true;
+        }
+    }
+}
+
 /// One linear pass over `parts`, emitting each completed line through
 /// `emit` and returning the trailing (unterminated) entry. Shared by the
 /// batch and streaming resolvers above so the two cannot drift.
@@ -1484,7 +1678,7 @@ fn drive_lines(
     // prose-dialect cue + aside + dialogue, spans several source lines and
     // the host highlights them all; feedback 2026-09-02). A ref from
     // another file never widens it. Reset per line.
-    let mut current_source: Option<brink_format::SourceLocation> = None;
+    let mut source = LineSource::default();
     let mut saw_fragment_ref = false;
     let mut after_glue = false;
     // Issue #3507 — see `resolve_parts`'s `since_newline`: the
@@ -1514,17 +1708,7 @@ fn drive_lines(
         }
         match part {
             OutputPart::Text(_) | OutputPart::LineRef { .. } | OutputPart::ValueRef(_) => {
-                if let OutputPart::LineRef {
-                    container_idx,
-                    line_idx,
-                    site,
-                    ..
-                } = part
-                {
-                    let source =
-                        line_ref_source(program, line_tables, *container_idx, *line_idx, *site);
-                    widen_source(&mut current_source, source.as_ref());
-                }
+                source.add(part, program, line_tables);
                 if part_involves_fragment_ref(part) {
                     saw_fragment_ref = true;
                 }
@@ -1560,7 +1744,7 @@ fn drive_lines(
                         mem::take(&mut current_tags),
                         suppressed,
                         current_element.clone(),
-                        current_source.take(),
+                        std::mem::take(&mut source).span,
                     ));
                     saw_fragment_ref = false;
                 }
@@ -1606,7 +1790,7 @@ fn drive_lines(
         current_tags,
         suppressed,
         current_element,
-        current_source,
+        source.span,
     )
 }
 
@@ -2616,6 +2800,7 @@ mod tests {
             slots,
             flags,
             site: None,
+            piece: None,
         }
     }
 

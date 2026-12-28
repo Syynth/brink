@@ -104,12 +104,11 @@ fn newline_after_a_blank_value_is_dropped() {
     assert_eq!(play_f("{\" \"}"), vec!["x a1z\n"]);
 }
 
-/// A value that shows still ends its line. The two lines come as one step
-/// because of #3524. Reference: `x0` / `a1z`.
+/// A value that shows still ends its line. Reference: `x0` / `a1z`.
 #[test]
 fn newline_after_a_visible_value_is_kept() {
     let src = "x{f()}z\n-> END\n\n=== function f() ===\n{0}\na\n~ return 1\n";
-    assert_eq!(play(src).concat(), "x0\na1z\n");
+    assert_eq!(play(src), vec!["x0\n", "a1z\n"]);
 }
 
 /// A tag is output, even after a blank value. Reference: `x` / `a1z`.

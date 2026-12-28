@@ -36,6 +36,8 @@ struct FragmentSpan {
     start: u32,
     end: u32,
     tags: Vec<String>,
+    /// See [`Fragments::breaks_line`].
+    breaks_line: bool,
 }
 
 /// The fragment store: every finalized fragment's parts laid end to end in
@@ -87,6 +89,13 @@ impl Fragments {
         self.spans.get(idx as usize).map(|s| s.tags.as_slice())
     }
 
+    /// Whether fragment `idx` holds a line break, so that a line it goes
+    /// into has to be split around its parts (#3524).
+    #[must_use]
+    pub(crate) fn breaks_line(&self, idx: u32) -> bool {
+        self.spans.get(idx as usize).is_some_and(|s| s.breaks_line)
+    }
+
     /// Fragment `idx` as a borrowed view, if it exists.
     #[must_use]
     pub fn get(&self, idx: u32) -> Option<FragmentRef<'_>> {
@@ -126,7 +135,15 @@ impl Fragments {
         self.arena.extend(parts);
         let end = self.arena.len() as u32;
         let idx = self.spans.len() as u32;
-        self.spans.push(FragmentSpan { start, end, tags });
+        let breaks_line = self.arena[start as usize..]
+            .iter()
+            .any(|part| matches!(part, OutputPart::Newline));
+        self.spans.push(FragmentSpan {
+            start,
+            end,
+            tags,
+            breaks_line,
+        });
         idx
     }
 }
