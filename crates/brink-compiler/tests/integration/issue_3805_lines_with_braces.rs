@@ -246,3 +246,23 @@ fn a_space_before_a_divert_in_a_branch_is_kept() {
         assert_eq!(ink(line), shown, "{line}");
     }
 }
+
+/// A space with no text of its own is a spring, not a line for translators
+/// (the #3507 ruling).
+#[test]
+fn a_space_alone_is_not_a_line() {
+    let source = "VAR n = 1\n-> s\n=== s ===\n{n: -> k}\n=== k ===\n\
+                  p{n: -> q ->} y {n: {n} -> q ->}\n{n:\n  {n} -> q ->\n}\n-> END\n\
+                  === q ===\nb\n->->\n";
+    let output = brink_compiler::compile("story.ink", |_| Ok(source.to_string()));
+    assert!(output.is_ok(), "{:?}", output.as_ref().err());
+    let data = output.expect("just asserted above").data;
+    let alone: Vec<_> = data
+        .line_tables
+        .iter()
+        .flat_map(|table| &table.lines)
+        .filter(|line| line.flags.contains(brink_format::LineFlags::ALL_WS))
+        .collect();
+    assert!(alone.is_empty(), "{alone:?}");
+    assert_eq!(lines(&data), ["p b", "y 1 b", "1 b"]);
+}

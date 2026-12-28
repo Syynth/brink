@@ -1150,10 +1150,10 @@ fn try_lower_variant_line(
     // between that mirror and the recognizer itself.
     let mut variants = Vec::with_capacity(en.variants.len());
     for v in &en.variants {
-        let Some(emission) = recognize::try_recognize(v, ctx) else {
+        let Some(emission) = recognize::try_recognize_variant(v, ctx) else {
             debug_assert!(
                 false,
-                "claims_variant_line admitted a variant try_recognize refuses: {v:?}"
+                "claims_variant_line admitted a variant try_recognize_variant refuses: {v:?}"
             );
             return None;
         };
