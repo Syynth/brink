@@ -94,6 +94,10 @@ manifest = "build/host-manifest.json"
   - `brink build`/`check` and `brink ide` **fail**: CI must not quietly stop
     enforcing what the manifest gates.
   - Editors show a **warning** on `brink.toml` and analyse without one.
+- **A key brink doesn't know** is a warning that says where it is
+  (``unknown key `types[2].vaules` in host manifest `build/host.json` ``), and
+  the rest of the file loads. It may be a typo, or data the host keeps there for
+  itself. `effects` is known: `bevy-brink` reads it from the same file.
 - **Precedence:** a manifest registered through the API (`set_host_manifest`,
   `mountStudio({ hostManifest })`, `ManifestSource::Registered`) wins over the
   file.
@@ -102,8 +106,8 @@ manifest = "build/host-manifest.json"
 - **Reloading:** brink-lsp watches the file and re-applies it when it changes.
   Byte-identical rewrites re-analyse nothing. The native studio follows it as
   a file the config reads, provided it lives under the project root.
-- **Web and desktop studios:** they do not read the file yet. A manifest
-  reaches them only through `setHostManifest`.
+- **Web and desktop studios:** they read the file from the open project
+  (#3671), and also take a manifest through `setHostManifest`.
 
 Decision log 2026-10-09, "Host manifest from brink.toml".
 

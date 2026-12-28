@@ -264,9 +264,12 @@ impl IdeSession {
                 })
         };
         match brink_environment::load_host_manifest(config, &config_key, &lookup) {
-            Ok(manifest) => {
+            Ok(loaded) => {
                 self.settings.host_manifest_error = None;
-                self.set_config_host_manifest(manifest);
+                self.set_config_host_manifest(loaded.map(|loaded| {
+                    warnings.extend(loaded.warnings);
+                    loaded.manifest
+                }));
             }
             Err(e) => {
                 let message = e.to_string();

@@ -5527,6 +5527,19 @@ mod tests {
         s.discover_project_config("story.brink").expect("applies");
         assert_eq!(s.configured_host_manifest_error(), None);
         assert_eq!(s.configured_warnings(), "[]");
+
+        // A misspelled key is a warning, once, and the rest still loads (#3690).
+        s.update_file(
+            "build/host.json",
+            r#"{ "markup": [{ "name": "b", "atrs": [] }] }"#,
+        );
+        let warnings = s.discover_project_config("story.brink").expect("applies");
+        assert_eq!(
+            warnings,
+            r#"["unknown key `markup[0].atrs` in host manifest `build/host.json`"]"#
+        );
+        assert_eq!(s.configured_warnings(), warnings);
+        assert_eq!(s.configured_host_manifest_error(), None);
         let analysis = s.session.analysis().expect("analysis");
         assert!(
             analysis

@@ -1554,7 +1554,14 @@ fn resolve_language_options(
                                 &config_path,
                                 &|file| std::fs::read_to_string(file).map_err(|e| e.to_string()),
                             ) {
-                                Ok(manifest) => options.host_manifest = manifest,
+                                Ok(loaded) => {
+                                    options.host_manifest = loaded.map(|loaded| {
+                                        for warning in &loaded.warnings {
+                                            tracing::warn!("{warning}");
+                                        }
+                                        loaded.manifest
+                                    });
+                                }
                                 Err(e) => {
                                     tracing::warn!("{e}");
                                     outcome.diagnostic = Some(manifest_error_diagnostic(&e, &text));

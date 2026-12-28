@@ -616,13 +616,21 @@ impl OutputBuffer {
     /// exception — the mark no longer names the active target), the
     /// ordinary [`Self::push_newline`] rules apply.
     pub(crate) fn push_newline_in_function(&mut self, function: Option<OutputMark>) {
+        // A tag counts as output here, wherever it is kept.
+        let printed = |part: &OutputPart| part.is_visible() || matches!(part, OutputPart::Tag(_));
+        let fragment_has_tag = self.fragment_depth > 0
+            && self
+                .fragment_pending_tags
+                .last()
+                .is_some_and(|tags| !tags.is_empty());
         if let Some(mark) = function
             && mark.capture_depth == self.capture_depth
             && mark.fragment_depth == self.fragment_depth
+            && !fragment_has_tag
             && self
                 .target_ref()
                 .get(mark.len..)
-                .is_some_and(|since_call| !since_call.iter().any(OutputPart::is_content))
+                .is_some_and(|since_call| !since_call.iter().any(printed))
         {
             return;
         }

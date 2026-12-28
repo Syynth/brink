@@ -88,3 +88,33 @@ fn newline_after_the_function_printed_is_kept() {
     let src = "~ temp t = f(true)\nx{t}y\n-> END\n\n=== function f(p) ===\na\nb\n~ return p\n";
     assert_eq!(play(src), vec!["a\n", "b\n", "xtruey\n"]);
 }
+
+/// Issue #3792: a value that shows as nothing isn't output yet, so the
+/// newline after it goes too. Space does stay. Reference: inkjs.
+#[test]
+fn newline_after_a_blank_value_is_dropped() {
+    let play_f = |first: &str| {
+        play(&format!(
+            "LIST L = (p), q\nx{{f()}}z\n-> END\n\n=== function f() ===\n{first}\na\n~ return 1\n"
+        ))
+    };
+    assert_eq!(play_f("{\"\"}"), vec!["xa1z\n"]);
+    assert_eq!(play_f("{\"\"}\n{\"\"}"), vec!["xa1z\n"]);
+    assert_eq!(play_f("{L-p}"), vec!["xa1z\n"]);
+    assert_eq!(play_f("{\" \"}"), vec!["x a1z\n"]);
+}
+
+/// A value that shows still ends its line. The two lines come as one step
+/// because of #3524. Reference: `x0` / `a1z`.
+#[test]
+fn newline_after_a_visible_value_is_kept() {
+    let src = "x{f()}z\n-> END\n\n=== function f() ===\n{0}\na\n~ return 1\n";
+    assert_eq!(play(src).concat(), "x0\na1z\n");
+}
+
+/// A tag is output, even after a blank value. Reference: `x` / `a1z`.
+#[test]
+fn newline_after_a_tagged_blank_value_is_kept() {
+    let src = "x{f()}z\n-> END\n\n=== function f() ===\n{\"\"} # t\na\n~ return 1\n";
+    assert_eq!(play(src).concat(), "x\na1z\n");
+}

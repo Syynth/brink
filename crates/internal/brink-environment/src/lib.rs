@@ -46,6 +46,8 @@
 //! project file, under the same string-key convention, so it needs no
 //! parallel identity or resolution mechanism.
 
+mod host_manifest;
+
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io;
@@ -546,9 +548,15 @@ fn resolve_options(
         // collected here, into the frozen value — a regenerated manifest is
         // a different `Environment` (decision log 2026-10-09).
         if overrides.host_manifest == ManifestSource::FromConfig {
-            options.host_manifest = load_host_manifest(&config, &config_key, &|path| {
+            let loaded = load_host_manifest(&config, &config_key, &|path| {
                 tree.read(path).map_err(|e| e.to_string())
             })?;
+            if let Some(loaded) = loaded {
+                for warning in &loaded.warnings {
+                    tracing::warn!("{warning}");
+                }
+                options.host_manifest = Some(loaded.manifest);
+            }
         }
         for warning in &config_warnings {
             // Same channel as the unknown-key warnings above: an unknown or
@@ -653,10 +661,14 @@ pub fn host_manifest_path(config_path: &str, written: &str) -> String {
     if rooted { format!("/{joined}") } else { joined }
 }
 
-/// Parse a host manifest: the JSON `set_host_manifest` takes, so a file
-/// and a registered manifest mean the same thing.
-pub fn parse_host_manifest(text: &str) -> Result<HostManifest, serde_json::Error> {
-    serde_json::from_str(text)
+/// What [`load_host_manifest`] read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedHostManifest {
+    pub manifest: HostManifest,
+    /// One for each key in the file that means nothing, and so may be a typo
+    /// (#3690). They're for the author: show them where the warnings about
+    /// `brink.toml` itself go.
+    pub warnings: Vec<String>,
 }
 
 /// Load the host manifest `config` names — **the** loader: the CLI's build
@@ -677,7 +689,7 @@ pub fn load_host_manifest(
     config: &ProjectConfig,
     config_path: &str,
     read: &dyn Fn(&str) -> Result<String, String>,
-) -> Result<Option<HostManifest>, HostManifestError> {
+) -> Result<Option<LoadedHostManifest>, HostManifestError> {
     let Some(written) = config.host_manifest.as_deref() else {
         return Ok(None);
     };
@@ -687,15 +699,22 @@ pub fn load_host_manifest(
         path: path.clone(),
         reason,
     })?;
-    parse_host_manifest(&text)
-        .map(Some)
-        .map_err(|e| HostManifestError::Malformed {
+    match host_manifest::parse(&text) {
+        Ok((manifest, unknown_keys)) => Ok(Some(LoadedHostManifest {
+            manifest,
+            warnings: unknown_keys
+                .iter()
+                .map(|key| format!("unknown key `{key}` in host manifest `{path}`"))
+                .collect(),
+        })),
+        Err(e) => Err(HostManifestError::Malformed {
             config: config_path.to_owned(),
             path,
             line: e.line(),
             column: e.column(),
             message: e.to_string(),
-        })
+        }),
+    }
 }
 
 // ── The pure compile over the input ──────────────────────────────────
@@ -1024,10 +1043,29 @@ mod tests {
         );
     }
 
+    /// #3690: a misspelled key doesn't fail the load, but it's reported.
+    #[test]
+    fn an_unknown_key_in_a_manifest_is_a_warning() {
+        let (config, _) = parse_str_at(
+            "game/brink.toml",
+            "[host]\nmanifest = \"build/host.json\"\n",
+        )
+        .expect("a config");
+        let text = r#"{ "types": [ { "name": "Verb", "base": "int", "vaules": {} } ] }"#;
+        let loaded = load_host_manifest(&config, "game/brink.toml", &|_| Ok(text.to_owned()))
+            .expect("loads")
+            .expect("the config names one");
+        assert_eq!(loaded.manifest.types[0].name, "Verb");
+        assert_eq!(
+            loaded.warnings,
+            ["unknown key `types[0].vaules` in host manifest `game/build/host.json`"]
+        );
+    }
+
     #[test]
     fn a_registered_manifest_wins_and_the_file_is_not_read() {
         let registered =
-            parse_host_manifest(r#"{ "types": [ { "name": "Given", "base": "string" } ] }"#)
+            serde_json::from_str(r#"{ "types": [ { "name": "Given", "base": "string" } ] }"#)
                 .expect("valid");
         // The named file is missing: a registered manifest never reads it.
         let env = Project::load(
