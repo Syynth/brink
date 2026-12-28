@@ -18,11 +18,13 @@
 //!   `knot_body`'s loop shape: a `==` inside a prose line, a string, or a
 //!   `/* … */` block comment (including a multi-line or unterminated one
 //!   — the lexer scans those to `*/` or EOF as one token) never splits.
-//! - Brace depth tracks `{`/`}` tokens because a multiline block's inner
+//! - Brace depth tracks `{`/`}` tokens (not `\{`, which is text) because a multiline block's inner
 //!   lines are consumed inside one statement — the parser reaches no
 //!   dispatch point there, and its inner loops do not break on knot
 //!   headers, so an unterminated `{` swallowing the rest of the file is
 //!   mirrored here by depth never returning to zero.
+//!   Whether a `"` is text or opens a string can decide whether a `{` or a
+//!   `/*` after it counts, see [`tokens_as_parsed`].
 //! - `EQ_EQ` at a dispatch point opens a knot (`at_knot`); a single `EQ`
 //!   whose next non-trivia token is neither `EQ` nor `GT` opens a
 //!   top-level stitch (`at_stitch`) — only until the first knot, after
@@ -38,7 +40,7 @@
 use rowan::{TextRange, TextSize};
 
 use crate::SyntaxKind;
-use crate::lexer::lex;
+use crate::lexer::{is_structure, lex, quotes_affect_structure};
 
 /// What a [`Segment`] covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -83,7 +85,7 @@ pub struct Segment {
 /// knot / top-level stitch. See the module doc for the boundary rules.
 #[must_use]
 pub fn segment_file(source: &str) -> Vec<Segment> {
-    let tokens = lex(source);
+    let tokens = tokens_as_parsed(source);
 
     // Token start offsets (the lexer is lossless: slices tile the file).
     let mut starts: Vec<TextSize> = Vec::with_capacity(tokens.len());
@@ -97,6 +99,7 @@ pub fn segment_file(source: &str) -> Vec<Segment> {
     // (cut, header_start, kind) per boundary, in source order.
     let mut boundaries: Vec<(TextSize, TextSize, SegmentKind)> = Vec::new();
     let mut brace_depth: u32 = 0;
+    let mut escaped = false;
     let mut at_dispatch = true;
     let mut seen_knot = false;
 
@@ -141,11 +144,12 @@ pub fn segment_file(source: &str) -> Vec<Segment> {
                 _ => at_dispatch = false,
             }
         }
-        match kind {
-            SyntaxKind::L_BRACE => brace_depth += 1,
-            SyntaxKind::R_BRACE => brace_depth = brace_depth.saturating_sub(1),
-            SyntaxKind::NEWLINE if brace_depth == 0 => at_dispatch = true,
-            _ => {}
+        if is_structure(kind, &mut escaped) {
+            match kind {
+                SyntaxKind::L_BRACE => brace_depth += 1,
+                SyntaxKind::R_BRACE => brace_depth = brace_depth.saturating_sub(1),
+                _ => at_dispatch = brace_depth == 0,
+            }
         }
         i += 1;
     }
@@ -171,6 +175,29 @@ pub fn segment_file(source: &str) -> Vec<Segment> {
         });
     }
     segments
+}
+
+/// The tokens of `source`, as the parser takes them where it matters here.
+///
+/// The parser decides what each `"` is. That only matters for segments if it
+/// changes a `{`, a `}` or a line end, as in `"a \{ b"` or `"a // }`, which is
+/// rare. Only then is the whole file parsed.
+fn tokens_as_parsed(source: &str) -> Vec<(SyntaxKind, &str)> {
+    let tokens = lex(source);
+    if !quotes_affect_structure(source, &tokens) {
+        return tokens;
+    }
+    crate::parse(source)
+        .syntax()
+        .descendants_with_tokens()
+        .filter_map(rowan::NodeOrToken::into_token)
+        .map(|token| {
+            (
+                token.kind(),
+                &source[std::ops::Range::from(token.text_range())],
+            )
+        })
+        .collect()
 }
 
 /// The `at_stitch` mirror: the next non-trivia token after the `EQ` is

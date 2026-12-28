@@ -167,41 +167,13 @@ fn closing_brace_outside_string() {
     assert_eq!(kinds("}"), vec![R_BRACE]);
 }
 
-// ── Content-mode tokens inside strings ────────────────────────────────
-//
-// In ink, `"` in content text is a literal character (dialogue quotes),
-// not a string delimiter. The lexer enters string mode on `"` regardless
-// of context, so content-significant tokens must be recognized even in
-// string mode. This matches how `[` and `]` are already handled.
-
 #[test]
-fn glue_inside_string_mode() {
-    // `"Yes, I considered it. <>` — glue should be a separate GLUE token
-    let toks = tokens("\"Yes, I considered it. <>\n");
+fn brackets_and_glue_in_a_string_are_text() {
+    // Whether the `"` is dialogue, where they'd count, is for the parser to
+    // say: see `parser/tests/quotes.rs`.
     assert_eq!(
-        toks,
-        vec![
-            (QUOTE, "\""),
-            (STRING_TEXT, "Yes, I considered it. "),
-            (GLUE, "<>"),
-            (NEWLINE, "\n"),
-        ]
-    );
-}
-
-#[test]
-fn glue_mid_string() {
-    // `"Hello <>world"` — glue between text in a closed string
-    let toks = tokens("\"Hello <>world\"");
-    assert_eq!(
-        toks,
-        vec![
-            (QUOTE, "\""),
-            (STRING_TEXT, "Hello "),
-            (GLUE, "<>"),
-            (STRING_TEXT, "world"),
-            (QUOTE, "\""),
-        ]
+        tokens(r#""a [b] <> c""#),
+        vec![(QUOTE, "\""), (STRING_TEXT, "a [b] <> c"), (QUOTE, "\"")]
     );
 }
 

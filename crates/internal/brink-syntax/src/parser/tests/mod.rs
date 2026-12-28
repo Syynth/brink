@@ -9,6 +9,7 @@ mod gather;
 mod inline;
 mod knot;
 mod logic;
+mod quotes;
 mod story;
 mod tag;
 

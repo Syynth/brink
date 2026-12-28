@@ -52,7 +52,7 @@ fn tag(p: &mut Parser<'_, '_>) {
             L_BRACE => {
                 super::inline::inline_logic(p);
             }
-            _ => p.bump(),
+            _ => p.bump_text(),
         }
     }
 

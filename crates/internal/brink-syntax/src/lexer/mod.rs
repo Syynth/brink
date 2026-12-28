@@ -10,27 +10,167 @@ pub use punctuation::lex_punctuation;
 /// Lex `source` into a sequence of `(SyntaxKind, slice)` pairs.
 ///
 /// Every byte of `source` appears in exactly one token (lossless).
-/// The only mutable state is a `string_depth: u32` tracking nested string
-/// interpolation. When `string_depth > 0`, we are inside a string and lex
-/// `STRING_TEXT`/`STRING_ESCAPE`/`QUOTE`/`L_BRACE`. `{` inside a string
-/// increments depth and exits string mode; `}` outside a string with
-/// `depth > 0` decrements depth and re-enters string mode.
+/// The only mutable state is the [`Mode`]: a `"` opens a string, which lexes
+/// as `STRING_TEXT`/`STRING_ESCAPE`/`QUOTE`/`L_BRACE`, and a `{` in it goes
+/// back to code until its own `}`.
+///
+/// This takes every `"` to open a string, which is a guess: in a line of
+/// text it is an ordinary character. Only the parser can tell, and it
+/// lexes again from there with [`relex`].
 pub fn lex(source: &str) -> Vec<(SyntaxKind, &str)> {
     Lexer::new(source).run()
+}
+
+/// Whether `kind` is a line end or a brace that isn't text. Call it for every
+/// token in order: `escaped` is for it to know if a `\` came just before.
+pub(crate) fn is_structure(kind: SyntaxKind, escaped: &mut bool) -> bool {
+    let was_escaped = std::mem::replace(escaped, kind == SyntaxKind::BACKSLASH && !*escaped);
+    match kind {
+        SyntaxKind::NEWLINE => true,
+        SyntaxKind::L_BRACE | SyntaxKind::R_BRACE => !was_escaped,
+        _ => false,
+    }
+}
+
+/// Whether it could matter for a brace or a line end in `source` which `"`s
+/// open a string. `tokens` is what [`lex`] gives, where they all do.
+///
+/// Compares that with the other extreme: all of them are text, except after
+/// a divert, whose arguments can have strings.
+pub(crate) fn quotes_affect_structure(source: &str, tokens: &[(SyntaxKind, &str)]) -> bool {
+    use SyntaxKind::{BACKSLASH, DIVERT, NEWLINE, THREAD, TUNNEL_ONWARDS};
+    if !source.contains('"') {
+        return false;
+    }
+    let mut end = 0;
+    let mut escaped = false;
+    let mut as_strings = tokens.iter().filter_map(|&(kind, text)| {
+        end += text.len();
+        is_structure(kind, &mut escaped).then_some((end, kind))
+    });
+
+    let mut lexer = Lexer::new(source);
+    let mut escaped = false;
+    let mut after_divert = false;
+    let mut previous = NEWLINE;
+    while lexer.pos < lexer.bytes.len() {
+        let is_text =
+            lexer.bytes[lexer.pos] == b'"' && lexer.mode.quote_opens_string() && !after_divert;
+        lexer.step();
+        if is_text {
+            lexer.mode.0.pop();
+            lexer.mode.enter_text();
+        }
+        let Some((kind, _)) = lexer.tokens.pop() else {
+            break;
+        };
+        if is_structure(kind, &mut escaped) && as_strings.next() != Some((lexer.pos, kind)) {
+            return true;
+        }
+        match kind {
+            NEWLINE => after_divert = false,
+            DIVERT | THREAD | TUNNEL_ONWARDS if previous != BACKSLASH => after_divert = true,
+            _ => {}
+        }
+        previous = kind;
+    }
+    as_strings.next().is_some()
+}
+
+/// What the lexer is inside of, innermost last. Empty is plain code.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Mode(Vec<Frame>);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Frame {
+    /// A string, up to its closing `"` or the end of the line.
+    String,
+    /// Text after a `"` that doesn't open a string: further `"`s don't
+    /// either. Up to the end of the line, the `}` around it, or a divert,
+    /// whose arguments can have strings.
+    Text,
+    /// A `{…}` in a string or text, with how many more `{` are open in it.
+    Braces(u32),
+}
+
+impl Mode {
+    /// Whether the next token is string content.
+    pub(crate) fn in_string(&self) -> bool {
+        self.0.last() == Some(&Frame::String)
+    }
+
+    /// Whether a `"` here would open a string.
+    pub(crate) fn quote_opens_string(&self) -> bool {
+        !matches!(self.0.last(), Some(Frame::String | Frame::Text))
+    }
+
+    pub(crate) fn enter_text(&mut self) {
+        self.0.push(Frame::Text);
+    }
+
+    /// Move past one token.
+    pub(crate) fn advance(&mut self, kind: SyntaxKind) {
+        use SyntaxKind::{DIVERT, L_BRACE, NEWLINE, QUOTE, R_BRACE, THREAD, TUNNEL_ONWARDS};
+        match (self.0.last_mut(), kind) {
+            (Some(Frame::String), QUOTE | NEWLINE)
+            | (Some(Frame::Text), NEWLINE | DIVERT | TUNNEL_ONWARDS | THREAD)
+            | (Some(Frame::Braces(0)), R_BRACE) => {
+                self.0.pop();
+            }
+            (Some(Frame::Text), R_BRACE) => {
+                self.0.pop();
+                self.advance(kind);
+            }
+            (Some(Frame::String | Frame::Text), L_BRACE) => self.0.push(Frame::Braces(0)),
+            (Some(Frame::Braces(nested)), L_BRACE) => *nested += 1,
+            (Some(Frame::Braces(nested)), R_BRACE) => *nested -= 1,
+            (None | Some(Frame::Braces(_)), QUOTE) => self.0.push(Frame::String),
+            _ => {}
+        }
+    }
+}
+
+/// Lexes `source` from `start`, one token at a time.
+pub(crate) struct Relexer<'src>(Lexer<'src>);
+
+/// Lex again from `start` in `mode`. The parser calls this when a `"` turns
+/// out to be text, and stops once the new tokens agree with the old ones.
+pub(crate) fn relex(source: &str, start: usize, mode: Mode) -> Relexer<'_> {
+    let mut lexer = Lexer::new(source);
+    lexer.pos = start;
+    lexer.mode = mode;
+    Relexer(lexer)
+}
+
+impl<'src> Relexer<'src> {
+    /// Where the next token starts.
+    pub(crate) fn pos(&self) -> usize {
+        self.0.pos
+    }
+
+    pub(crate) fn mode(&self) -> &Mode {
+        &self.0.mode
+    }
+
+    pub(crate) fn step(&mut self) {
+        self.0.step();
+    }
+
+    /// The token before that.
+    pub(crate) fn last(&self) -> Option<&(SyntaxKind, &'src str)> {
+        self.0.tokens.last()
+    }
+
+    pub(crate) fn into_tokens(self) -> Vec<(SyntaxKind, &'src str)> {
+        self.0.tokens
+    }
 }
 
 struct Lexer<'src> {
     source: &'src str,
     bytes: &'src [u8],
     pos: usize,
-    /// Nesting depth of string interpolations.
-    /// 0 = outside any string. 1 = inside a string. 2 = inside an interpolation
-    /// inside a string, etc. Odd = in string mode, even = in code mode (but
-    /// with pending string closings to track).
-    string_depth: u32,
-    /// For each `{…}` opened inside a string, how many more `{` are open
-    /// within it. Its own `}` is the one that finds this at zero.
-    nested_braces: Vec<u32>,
+    mode: Mode,
     tokens: Vec<(SyntaxKind, &'src str)>,
 }
 
@@ -40,28 +180,28 @@ impl<'src> Lexer<'src> {
             source,
             bytes: source.as_bytes(),
             pos: 0,
-            string_depth: 0,
-            nested_braces: Vec::new(),
+            mode: Mode::default(),
             tokens: Vec::new(),
         }
     }
 
-    fn in_string(&self) -> bool {
-        self.string_depth % 2 == 1
-    }
-
     fn run(mut self) -> Vec<(SyntaxKind, &'src str)> {
         while self.pos < self.bytes.len() {
-            if self.in_string() {
-                self.lex_string_token();
-            } else {
-                self.lex_code_token();
-            }
+            self.step();
         }
         self.tokens
     }
 
+    fn step(&mut self) {
+        if self.mode.in_string() {
+            self.lex_string_token();
+        } else {
+            self.lex_code_token();
+        }
+    }
+
     fn emit(&mut self, kind: SyntaxKind, start: usize) {
+        self.mode.advance(kind);
         self.tokens.push((kind, &self.source[start..self.pos]));
     }
 
@@ -74,7 +214,6 @@ impl<'src> Lexer<'src> {
         // Closing quote — pop one level of string nesting
         if b == b'"' {
             self.pos += 1;
-            self.string_depth -= 1;
             self.emit(SyntaxKind::QUOTE, start);
             return;
         }
@@ -92,33 +231,7 @@ impl<'src> Lexer<'src> {
         // Opening brace — enter interpolation (push depth)
         if b == b'{' {
             self.pos += 1;
-            self.string_depth += 1;
-            self.nested_braces.push(0);
             self.emit(SyntaxKind::L_BRACE, start);
-            return;
-        }
-
-        // Brackets — emit as L_BRACKET/R_BRACKET even in string mode so the
-        // parser can find choice bracket boundaries regardless of context.
-        // In ink, `[` and `]` in choice content are always bracket delimiters
-        // even when they appear inside quoted text like `"tired[."]`.
-        if b == b'[' {
-            self.pos += 1;
-            self.emit(SyntaxKind::L_BRACKET, start);
-            return;
-        }
-        if b == b']' {
-            self.pos += 1;
-            self.emit(SyntaxKind::R_BRACKET, start);
-            return;
-        }
-
-        // Glue `<>` — recognized even in string mode because in ink `"` in
-        // content text is a literal character (dialogue quotes), not a string
-        // delimiter. Glue must break out of STRING_TEXT so the parser sees it.
-        if b == b'<' && self.pos + 1 < self.bytes.len() && self.bytes[self.pos + 1] == b'>' {
-            self.pos += 2;
-            self.emit(SyntaxKind::GLUE, start);
             return;
         }
 
@@ -128,7 +241,6 @@ impl<'src> Lexer<'src> {
             if b == b'\r' && self.pos < self.bytes.len() && self.bytes[self.pos] == b'\n' {
                 self.pos += 1;
             }
-            self.string_depth -= 1;
             self.emit(SyntaxKind::NEWLINE, start);
             return;
         }
@@ -137,11 +249,7 @@ impl<'src> Lexer<'src> {
         self.pos += 1;
         while self.pos < self.bytes.len() {
             match self.bytes[self.pos] {
-                b'"' | b'\\' | b'{' | b'\n' | b'\r' | b'[' | b']' => break,
-                // Break on `<>` (glue)
-                b'<' if self.pos + 1 < self.bytes.len() && self.bytes[self.pos + 1] == b'>' => {
-                    break;
-                }
+                b'"' | b'\\' | b'{' | b'\n' | b'\r' => break,
                 _ => self.pos += 1,
             }
         }
@@ -200,29 +308,9 @@ impl<'src> Lexer<'src> {
             return;
         }
 
-        // Inside a string's `{…}`: its own `}` goes back to string mode, and
-        // the braces nested in it don't.
-        if let Some(nested) = self.nested_braces.last_mut() {
-            match b {
-                b'{' => *nested += 1,
-                b'}' if *nested > 0 => *nested -= 1,
-                b'}' => {
-                    self.nested_braces.pop();
-                    self.pos += 1;
-                    self.string_depth -= 1;
-                    self.emit(SyntaxKind::R_BRACE, start);
-                    return;
-                }
-                _ => {}
-            }
-        }
-
         // Multi-char punctuation (greedy, longest-first)
         if let Some((kind, advance)) = lex_punctuation(self.bytes, self.pos) {
             self.pos += advance;
-            if kind == SyntaxKind::QUOTE {
-                self.string_depth += 1;
-            }
             self.emit(kind, start);
             return;
         }

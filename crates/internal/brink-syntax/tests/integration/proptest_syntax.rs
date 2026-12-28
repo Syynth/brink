@@ -1140,3 +1140,87 @@ proptest! {
         );
     }
 }
+
+// ── Quotes ───────────────────────────────────────────────────────────
+
+/// Lines and knots with `"`s wherever it matters whether one is text.
+fn arb_quoted_lines() -> impl Strategy<Value = String> {
+    let start = prop::sample::select(vec!["", "", "* a ", "- ", "{x:\n", "{x|"]);
+    let piece = prop::sample::select(vec![
+        "\"",
+        "\"",
+        "a ",
+        "\\{",
+        "\\}",
+        "\\\"",
+        "\\-> ",
+        "\\\\",
+        "<>",
+        "{x}",
+        "{x: a|\"b}",
+        "{x: \"a}",
+        "{f(\"}\")}",
+        "{f(\"\\{\")}",
+        "{a \"b|c\"}",
+        "{x: {f(\"{x}\")} \"}",
+        "/* \" { */",
+        "/* }\n=== z ===\n */",
+    ]);
+    let end = prop::sample::select(vec![
+        "",
+        "",
+        " // {\"",
+        " -> k",
+        " -> k(\"}\")",
+        " #t \"{x}",
+    ]);
+    let close = prop::sample::select(vec!["\n", "\n}\n", "}\n"]);
+    let next = prop::sample::select(vec!["", "", "\n=== k ===\n", "= s\n", "~ y = \"{x}\"\n"]);
+    let line = (start, prop::collection::vec(piece, 0..5), end, close, next).prop_map(
+        |(start, pieces, end, close, next)| {
+            let in_block = start.starts_with('{');
+            let close = if in_block { close } else { "\n" };
+            // A `}` after a tag can be part of it.
+            let end = if in_block && end.contains('#') {
+                ""
+            } else {
+                end
+            };
+            format!("{start}{}{end}{close}{next}", pieces.concat())
+        },
+    );
+    prop::collection::vec(line, 1..5).prop_map(|lines| lines.concat())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(NUM_CASES * 8))]
+
+    #[test]
+    fn quoted_lines_are_lossless(input in arb_quoted_lines()) {
+        prop_assert_eq!(parse(&input).syntax().text().to_string(), input);
+    }
+
+    /// Files are cut into knots without parsing them, which has to find the
+    /// knots the parser does. An unclosed `{` hides knots from it that the
+    /// parser recovers, so this is only about files without errors.
+    #[test]
+    fn quoted_lines_segment_as_parsed(input in arb_quoted_lines()) {
+        let parse = parse(&input);
+        if !parse.errors().is_empty() {
+            return Ok(());
+        }
+        let root = parse.syntax();
+        let parsed: Vec<_> = root
+            .children()
+            .filter(|node| matches!(node.kind(), SyntaxKind::KNOT_DEF | SyntaxKind::STITCH_DEF))
+            .filter_map(|node| node.descendants_with_tokens().filter_map(rowan::NodeOrToken::into_token)
+                .find(|token| !token.kind().is_trivia()))
+            .map(|token| token.text_range().start())
+            .collect();
+        let segmented: Vec<_> = brink_syntax::segment_file(&input)
+            .iter()
+            .filter_map(|segment| segment.header_start)
+            .collect();
+        prop_assert_eq!(segmented, parsed, "{}", input);
+    }
+}

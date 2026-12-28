@@ -1,5 +1,5 @@
 use crate::SyntaxKind::{
-    AMP, BACKSLASH, BANG, BLOCK_COMMENT, BRANCH_CONTENT, BRANCHLESS_COND_BODY, COLON,
+    self, AMP, BACKSLASH, BANG, BLOCK_COMMENT, BRANCH_CONTENT, BRANCHLESS_COND_BODY, COLON,
     CONDITIONAL_WITH_EXPR, DIVERT, DOLLAR, ELSE_BRANCH, EOF, ESCAPE, GLUE, GLUE_NODE, HASH,
     IMPLICIT_SEQUENCE, INLINE_BRANCHES_COND, INLINE_BRANCHES_SEQ, INLINE_LOGIC, INNER_EXPRESSION,
     KW_CYCLE, KW_ELSE, KW_ONCE, KW_SHUFFLE, KW_STOPPING, KW_TODO, L_BRACE, L_PAREN, LINE_COMMENT,
@@ -21,7 +21,7 @@ use super::Parser;
 pub(crate) fn inline_logic(p: &mut Parser<'_, '_>) {
     p.skip_ws(); // flush trivia to the parent before starting the node
     p.start_node(INLINE_LOGIC);
-    let brace_pos = p.pos(); // raw position of the `{` for scan lookup
+    let delimiter = p.brace_scan();
     p.bump(); // L_BRACE
 
     if p.at_depth_limit() {
@@ -51,9 +51,14 @@ pub(crate) fn inline_logic(p: &mut Parser<'_, '_>) {
     }
 
     p.depth += 1;
+    let delimiter = if delimiter == EOF && p.relex_as_sequence() {
+        PIPE
+    } else {
+        delimiter
+    };
     p.skip_ws();
 
-    inner_logic(p, brace_pos);
+    inner_logic(p, delimiter);
 
     p.skip_ws();
     if p.current() == R_BRACE {
@@ -107,9 +112,8 @@ pub(crate) fn multiline_block(p: &mut Parser<'_, '_>) {
 
 /// 5-way dispatch for inner logic inside `{...}`.
 ///
-/// `brace_pos` is the raw token position of the opening `{`, used to look up
-/// the pre-computed scan result (whether `PIPE` or `COLON` appears first at
-/// depth-0 inside this brace pair).
+/// `delimiter` is [`Parser::brace_scan`] at the opening `{`: whether `PIPE` or
+/// `COLON` appears first at depth-0 inside this brace pair.
 ///
 /// ```text
 /// inner_logic = {
@@ -120,7 +124,7 @@ pub(crate) fn multiline_block(p: &mut Parser<'_, '_>) {
 ///   | inner_expression
 /// }
 /// ```
-fn inner_logic(p: &mut Parser<'_, '_>, brace_pos: usize) {
+fn inner_logic(p: &mut Parser<'_, '_>, delimiter: SyntaxKind) {
     // 1. sequence_with_annotation: starts with annotation symbol or keyword
     if at_sequence_annotation(p) {
         sequence_with_annotation(p);
@@ -133,10 +137,7 @@ fn inner_logic(p: &mut Parser<'_, '_>, brace_pos: usize) {
         return;
     }
 
-    // O(1) lookup of pre-computed scan result for this brace pair.
-    let lookahead = p.brace_scan_at(brace_pos);
-
-    if lookahead == PIPE {
+    if delimiter == PIPE {
         // Implicit sequence: {branch|branch|...}
         // Parse first branch as content (not expression) so sentences work.
         p.start_node(IMPLICIT_SEQUENCE);
@@ -503,7 +504,7 @@ fn branchless_cond_body(p: &mut Parser<'_, '_>) {
                     p.skip_ws(); // flush trivia before the `\`
                     p.start_node(ESCAPE);
                     p.bump(); // backslash
-                    p.bump(); // escaped char
+                    p.bump_text(); // escaped char
                     p.finish_node();
                 }
                 at_line_start = false;
@@ -651,7 +652,7 @@ fn multiline_branch_body(p: &mut Parser<'_, '_>) {
                     p.skip_ws(); // flush trivia before the `\`
                     p.start_node(ESCAPE);
                     p.bump(); // backslash
-                    p.bump(); // escaped char
+                    p.bump_text(); // escaped char
                     p.finish_node();
                 }
                 at_line_start = false;
@@ -715,7 +716,7 @@ fn multiline_branch_text(p: &mut Parser<'_, '_>) {
         match p.nth_raw(0) {
             NEWLINE | L_BRACE | R_BRACE | GLUE | DIVERT | TUNNEL_ONWARDS | LINE_COMMENT
             | BLOCK_COMMENT | BACKSLASH | EOF | TILDE | THREAD => break,
-            _ => p.bump(),
+            _ => p.bump_text(),
         }
     }
     p.finish_node();
@@ -796,7 +797,7 @@ fn branch_content(p: &mut Parser<'_, '_>) {
                 } else {
                     p.start_node(ESCAPE);
                     p.bump(); // backslash
-                    p.bump(); // escaped char
+                    p.bump_text(); // escaped char
                     p.finish_node();
                 }
             }
@@ -859,7 +860,7 @@ fn branch_tag(p: &mut Parser<'_, '_>) {
         }
         match p.nth_raw(0) {
             HASH | NEWLINE | EOF | PIPE | R_BRACE => break,
-            _ => p.bump(),
+            _ => p.bump_text(),
         }
     }
     p.finish_node();
@@ -875,7 +876,7 @@ fn branch_text(p: &mut Parser<'_, '_>) {
         match p.nth_raw(0) {
             PIPE | L_BRACE | R_BRACE | GLUE | DIVERT | TUNNEL_ONWARDS | LINE_COMMENT
             | BLOCK_COMMENT | NEWLINE | BACKSLASH | EOF | THREAD | HASH => break,
-            _ => p.bump(),
+            _ => p.bump_text(),
         }
     }
     p.finish_node();
