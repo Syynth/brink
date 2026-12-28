@@ -254,7 +254,7 @@ fn multiple_branch_points_produce_the_full_cartesian_product() {
     let leaf_texts: Vec<&str> = bodies.iter().filter_map(|b| plain_text(b)).collect();
     assert_eq!(
         leaf_texts,
-        vec![" X and P.", " X and Q.", "Y and P.", "Y and Q."],
+        vec!["X and P.", "X and Q.", "Y and P.", "Y and Q."],
         "the full cartesian product of both branch points should recognize \
          as 4 independent Plain lines, not collapse to just one axis"
     );

@@ -42,18 +42,22 @@ fn lines(data: &brink_format::StoryData) -> Vec<String> {
 }
 
 /// Play `line`, then `w`. `k` prints `K.` and ends, `q` prints `b` and returns.
-fn ink(line: &str) -> Vec<String> {
+fn compile_ink(line: &str) -> brink_format::StoryData {
     let source = format!(
         "VAR n = 1\n-> s\n=== s ===\n{line}\nw\n-> END\n\
          === q ===\nb\n->->\n=== k ===\nK.\n-> END\n"
     );
     let output = brink_compiler::compile("story.ink", |_| Ok(source.clone()));
     assert!(output.is_ok(), "{:?}\n{source}", output.as_ref().err());
-    lines(&output.expect("just asserted above").data)
+    output.expect("just asserted above").data
+}
+
+fn ink(line: &str) -> Vec<String> {
+    lines(&compile_ink(line))
 }
 
 /// The same for a `.brink` file, which is read from disk.
-fn brink(line: &str) -> Vec<String> {
+fn compile_brink(line: &str) -> brink_format::StoryData {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let source = format!(
         "flow main() {{\n  ~ let n = 1\n  {line}\n  w\n  -> END\n}}\n\
@@ -70,7 +74,11 @@ fn brink(line: &str) -> Vec<String> {
     let output = brink_compiler::compile_path(&entry);
     std::fs::remove_dir_all(&dir).ok();
     assert!(output.is_ok(), "{:?}\n{source}", output.as_ref().err());
-    lines(&output.expect("just asserted above").data)
+    output.expect("just asserted above").data
+}
+
+fn brink(line: &str) -> Vec<String> {
+    lines(&compile_brink(line))
 }
 
 /// Issue #3805: a branch that leaves the line leaves the rest of it out.
@@ -126,7 +134,8 @@ fn a_space_beside_braces_is_kept() {
         ("x \\{ {if true: a} y", &["x { a y", "w"]),
         ("{n} -> q ->", &["1 b", "w"]),
         ("{n} <> y", &["1 y", "w"]),
-        ("x {n}{if true: a} y", &["x 1a y", "w"]),
+        ("x {n}{if true: a} y", &["x 1 a y", "w"]),
+        ("x {n}{if true:a} y", &["x 1a y", "w"]),
     ] {
         assert_eq!(brink(line), shown, "{line}");
     }
@@ -142,7 +151,7 @@ fn a_line_can_start_with_braces() {
         ("{if false: a else: b} -> k", &["b K."]),
         ("{& a|b}", &["a", "w"]),
         ("{& a|b} y", &["a y", "w"]),
-        ("{if true: a}{& c|d} y", &["ac y", "w"]),
+        ("{if true: a}{& c|d} y", &["a c y", "w"]),
         ("x {if true: a} -> q ->", &["x a b", "w"]),
         ("{& a|b} # t", &["a #t", "w"]),
     ] {
@@ -331,4 +340,140 @@ fn a_backslash_in_a_string() {
     ] {
         assert_eq!(ink(line), [shown, "w"], "{line}");
     }
+}
+
+/// The entries for translators, as text with `{}` for each value.
+fn entries(data: &brink_format::StoryData) -> Vec<String> {
+    let text = |content: &brink_format::LineContent| match content {
+        brink_format::LineContent::Plain(text) => text.clone(),
+        brink_format::LineContent::Template(parts) => parts
+            .iter()
+            .map(|part| match part {
+                brink_format::LinePart::Literal(text) => text.as_str(),
+                _ => "{}",
+            })
+            .collect(),
+    };
+    data.line_tables
+        .iter()
+        .flat_map(|table| &table.lines)
+        .map(|line| text(&line.content))
+        .collect()
+}
+
+/// The space at a branch's start is not in the entry, except beside other
+/// text.
+#[test]
+fn a_branch_entry_has_no_leading_space() {
+    for (line, has, shown) in [
+        ("{n: a}", &["a"][..], &["a", "w"][..]),
+        ("{n: a} y", &["a y"], &["a y", "w"]),
+        ("{n: a {n}} y", &["a {} y"], &["a 1 y", "w"]),
+        ("{& a| b} y", &["a y", "b y"], &["a y", "w"]),
+        ("{n: {& a|b}} y", &["a y", "b y"], &["a y", "w"]),
+        ("p<>\n{n: a}", &["p", "a"], &["p a", "w"]),
+        ("p<>\n{& a|b}", &["p", "a", "b"], &["p a", "w"]),
+        ("p{n: a} y", &["p a y"], &["p a y", "w"]),
+        ("p{& a|b} y", &["p a y", "pb y"], &["p a y", "w"]),
+        ("p{n: <>a} y", &["p a y"], &["p a y", "w"]),
+        ("p{n: {n: a}} y", &["p a y"], &["p a y", "w"]),
+        ("{n: {!a} }", &["a "], &["a", "w"]),
+    ] {
+        let data = compile_ink(line);
+        let entries = entries(&data);
+        for text in has {
+            assert!(entries.iter().any(|e| e == text), "{line}: {entries:?}");
+        }
+        assert_eq!(lines(&data), shown, "{line}");
+    }
+}
+
+/// Issue #3811: the space at a branch's start shows in `.brink` as in ink.
+#[test]
+fn a_branch_keeps_its_leading_space() {
+    for (line, twin, shown) in [
+        ("p{if n == 1: a} y", "p{n: a} y", &["p a y", "w"][..]),
+        ("p{if n == 1:a} y", "p{n:a} y", &["pa y", "w"]),
+        ("p {if n == 1: a} y", "p {n: a} y", &["p a y", "w"]),
+        (
+            "p{if n == 2:a else: b} y",
+            "p{n == 2:a| b} y",
+            &["p b y", "w"],
+        ),
+        ("p{if n == 2:a else:b} y", "p{n == 2:a|b} y", &["pb y", "w"]),
+        ("p{& a|b} y", "p{& a|b} y", &["p a y", "w"]),
+        ("p{&a| b}{&a| b}", "p{&a| b}{&a| b}", &["paa", "w"]),
+        ("p{if n == 1: {n}} y", "p{n: {n}} y", &["p 1 y", "w"]),
+        (
+            "p{if n == 1: {& a|b}} y",
+            "p{n: {& a|b}} y",
+            &["p a y", "w"],
+        ),
+        ("p{if n == 1: <>a} y", "p{n: <>a} y", &["p a y", "w"]),
+        ("p{if n == 1: -> k}", "p{n: -> k}", &["p K."]),
+        (
+            "p{if n == 1: -> q ->} y",
+            "p{n: -> q ->} y",
+            &["p b", "y", "w"],
+        ),
+        ("p{& -> k|b}", "p{& -> k|b}", &["p K."]),
+        ("p<>\n  {if n == 1: a}", "p<>\n{n: a}", &["p a", "w"]),
+        ("p<>\n  {& a|b}", "p<>\n{& a|b}", &["p a", "w"]),
+        ("{if n == 1: a} y", "{n: a} y", &["a y", "w"]),
+    ] {
+        assert_eq!(ink(twin), shown, "{twin}");
+        assert_eq!(brink(line), shown, "{line}");
+    }
+}
+
+/// Over several lines, a branch's indentation isn't text.
+#[test]
+fn indentation_is_not_a_leading_space() {
+    let line = "p<>\n  {if n == 1:\n    a\n  }";
+    assert_eq!(brink(line), ["pa", "w"]);
+}
+
+/// The space is in an entry only where it shows.
+#[test]
+fn a_brink_branch_entry_has_no_leading_space() {
+    for (line, has) in [
+        ("{if n == 1: a}", &["a"][..]),
+        ("{if n == 1: a} y", &["a y"]),
+        ("{& a|b} y", &["a y", "b y"]),
+        ("p{if n == 1: a} y", &["p a y"]),
+        ("p{& a| b} y", &["p a y", "p b y"]),
+        ("p{if n == 1: -> k}", &["p"]),
+    ] {
+        let entries = entries(&compile_brink(line));
+        for text in has {
+            assert!(entries.iter().any(|e| e == text), "{line}: {entries:?}");
+        }
+    }
+}
+
+/// Text and a divert right after it have a space between them in `.brink`
+/// too, which isn't in the text's entry.
+#[test]
+fn a_brink_divert_right_after_text_has_a_space() {
+    for (line, twin, shown) in [
+        ("a-> k", "a-> k", &["a K."][..]),
+        ("a-> q ->", "a-> q ->", &["a b", "w"]),
+        ("a {n}b-> k", "a {n}b-> k", &["a 1b K."]),
+        ("p{if n == 1:a-> k}", "p{n:a-> k}", &["pa K."]),
+        (
+            "p{if n == 1:a-> q ->} y",
+            "p{n:a-> q ->} y",
+            &["pa b", "y", "w"],
+        ),
+        ("{&a-> k|b}", "{&a-> k|b}", &["a K."]),
+        ("{n}-> k", "{n}-> k", &["1K."]),
+        ("a<>-> k", "a<>-> k", &["aK."]),
+        ("a#t -> k", "a#t -> k", &["aK. #t"]),
+        ("{?\n    * a-> k\n  }", "* a-> k", &["<a>", "aK."]),
+    ] {
+        assert_eq!(ink(twin), shown, "{twin}");
+        assert_eq!(brink(line), shown, "{line}");
+    }
+    let entries = entries(&compile_brink("a,-> k"));
+    assert!(entries.iter().any(|e| e == "a,"), "{entries:?}");
 }

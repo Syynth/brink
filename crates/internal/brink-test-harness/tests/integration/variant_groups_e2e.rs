@@ -22,6 +22,7 @@ fn ptr() -> Provenance {
 
 fn plain(text: &str) -> lir::ContentEmission {
     lir::ContentEmission {
+        leading_spring: false,
         line: lir::RecognizedLine::Plain(text.to_string()),
         metadata: lir::LineMetadata {
             source_hash: brink_format::content_hash(text),

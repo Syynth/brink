@@ -6498,3 +6498,11 @@
 - **SCOPE:** local
 - **WHAT:** In a `.ink` string, `\"` is `"`, `\#` is `#` and `\n` is `n`, as in ink (#3814). brink showed the backslash. The converter writes `\"` and `\\` in the `.brink` string and refuses one with a `{`. The escapes of `.brink` strings (`\n`, `\t`, `\\`, `\"`) are as they were.
 - **WHY:** ink is the authority for `.ink`, and a string with a quote in it had no right spelling.
+
+## The space at a branch's start is a spring, and `.brink` shows it as ink does
+
+- **PROJECT:** brink
+- **SYSTEM:** brink-ir (ink and native lowering, normalisation, line recognition), brink-codegen-inkb, both surfaces
+- **SCOPE:** local
+- **WHAT:** **(1)** The space at the start of a one-line `{…}` branch is a spring. Beside other text on the line it becomes part of that text, so `p{x: a} y` is one entry, `p a y`. At the start of a line it stays out of the entry: `{x: a}` is `a`, not ` a` as it was since #3782. **(2)** RULED by the maintainer (#3811): `.brink` shows that space as ink does. `p{if x: a} y` is `p a y`, where it was `pa y`. It goes for a space after `else:`, an alternation's character and a `|` too. `p{if x:a} y` is still `pa y`. The parser is unchanged; lowering reads the space from the tree. **(3)** RULED with it: `a-> k` in `.brink` shows `a K.`, as `.ink` has since #3812, with the same spring. The converter writes `a-> k` as it was, no longer with a space.
+- **WHY:** A space that may or may not show is what springs are for (#3507), and an entry should not start with one. The same line should read the same in both languages.

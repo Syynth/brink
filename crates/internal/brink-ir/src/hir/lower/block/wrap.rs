@@ -3,7 +3,7 @@
 use brink_syntax::ast::{self, AstNode};
 
 use crate::provenance::NodeClass;
-use crate::{Block, Content, Stmt};
+use crate::{Block, Content, ContentPart, Stmt};
 
 use super::super::content::{lower_content_node_children, lower_tags, spring_before_divert};
 use super::super::context::{LowerScope, LowerSink};
@@ -11,13 +11,31 @@ use super::super::divert::LowerDivert;
 
 // ─── Wrap content as block ──────────────────────────────────────────
 
+/// The space at a branch's start shows only after other text, so it is a
+/// spring. A branch with nothing else keeps it as text.
+fn lead_with_spring(mut parts: Vec<ContentPart>) -> Vec<ContentPart> {
+    let alone = parts.len() == 1;
+    if let Some(ContentPart::Text(text)) = parts.first_mut() {
+        let rest = text.trim_start();
+        if rest.len() < text.len() && !(alone && rest.is_empty()) {
+            if rest.is_empty() {
+                parts[0] = ContentPart::Spring;
+            } else {
+                *text = rest.to_string();
+                parts.insert(0, ContentPart::Spring);
+            }
+        }
+    }
+    parts
+}
+
 /// Wrap content-level children as a single-statement `Block` (for inline branches).
 pub fn wrap_content_as_block(
     node: &brink_syntax::SyntaxNode,
     scope: &LowerScope,
     sink: &mut impl LowerSink,
 ) -> Block {
-    let parts = lower_content_node_children(node, scope, sink);
+    let parts = lead_with_spring(lower_content_node_children(node, scope, sink));
 
     let divert_stmt = node
         .children()

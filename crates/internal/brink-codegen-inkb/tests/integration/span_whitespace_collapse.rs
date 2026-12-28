@@ -26,6 +26,7 @@ fn test_provenance() -> brink_ir::Provenance {
 /// hitting any other (irrelevant) codegen path.
 fn program_with_template_line(parts: Vec<LinePart>) -> lir::Program {
     let emission = lir::ContentEmission {
+        leading_spring: false,
         line: lir::RecognizedLine::Template {
             parts,
             slot_exprs: Vec::new(),

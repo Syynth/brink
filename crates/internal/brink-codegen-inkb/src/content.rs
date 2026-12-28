@@ -7,6 +7,9 @@ use crate::ContainerEmitter;
 
 impl ContainerEmitter<'_> {
     pub(super) fn emit_recognized_line(&mut self, emission: &lir::ContentEmission) {
+        if emission.leading_spring {
+            self.emit(Opcode::Spring);
+        }
         let slot_info = emission.metadata.slot_info.clone();
         let source_location = emission.metadata.source_location.clone();
         match &emission.line {
@@ -396,6 +399,9 @@ impl ContainerEmitter<'_> {
     /// `EmitLine` — `emit_recognized_line` minus the tag loop (tags are
     /// the GROUP's, emitted once after the switch).
     fn emit_variant_leaf(&mut self, emission: &lir::ContentEmission) {
+        if emission.leading_spring {
+            self.emit(Opcode::Spring);
+        }
         let slot_info = emission.metadata.slot_info.clone();
         let source_location = emission.metadata.source_location.clone();
         match &emission.line {

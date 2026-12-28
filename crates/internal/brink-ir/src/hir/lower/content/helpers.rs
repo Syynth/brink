@@ -110,12 +110,15 @@ pub fn spring_before_divert(parts: &[ContentPart], tags: &[Tag]) -> Option<Stmt>
         parts.last(),
         Some(ContentPart::Text(text)) if !text.ends_with(char::is_whitespace)
     );
-    (ends_in_text && tags.is_empty()).then(|| {
-        Stmt::Content(Content {
-            ptr: None,
-            parts: vec![ContentPart::Spring],
-            tags: Vec::new(),
-        })
+    (ends_in_text && tags.is_empty()).then(spring)
+}
+
+/// A space that shows only between two pieces of text, as its own statement.
+pub fn spring() -> Stmt {
+    Stmt::Content(Content {
+        ptr: None,
+        parts: vec![ContentPart::Spring],
+        tags: Vec::new(),
     })
 }
 

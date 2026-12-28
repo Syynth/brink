@@ -1017,7 +1017,7 @@ pub(super) fn lower_content_run(
                 i += 1;
             }
             N::DIVERT_STMT | N::TUNNEL_CALL => {
-                flush_content(&mut parts, &mut tags, &mut out, None, false);
+                flush_before_divert(&mut parts, &mut tags, &mut out);
                 out.extend(lower_divert_like(file_id, node, diags));
                 i += 1;
             }
@@ -1085,6 +1085,14 @@ pub(super) fn lower_content_run(
         out.push(Stmt::EndOfLine);
     }
     out
+}
+
+/// Flush what is on the line before a divert, with the space ink puts between
+/// text and a divert.
+fn flush_before_divert(parts: &mut Vec<ContentPart>, tags: &mut Vec<Tag>, out: &mut Vec<Stmt>) {
+    let spring = crate::hir::lower::spring_before_divert(parts, tags);
+    flush_content(parts, tags, out, None, false);
+    out.extend(spring);
 }
 
 fn flush_content(

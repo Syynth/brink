@@ -30,6 +30,7 @@ pub use block::LowerBlock;
 pub use choice::LowerChoice;
 pub use conditional::{LowerConditional, LowerSequence};
 pub use content::{BodyBackend, LowerBody};
+pub(in crate::hir) use content::{spring, spring_before_divert};
 pub use decl::DeclareSymbols;
 pub use divert::LowerDivert;
 pub use expr::LowerExpr;

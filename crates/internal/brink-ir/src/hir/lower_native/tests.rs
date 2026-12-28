@@ -974,7 +974,7 @@ fn a_conditional_branch_may_contain_a_fully_closed_span() {
     let Stmt::Content(c) = &cond.branches[0].body.stmts[0] else {
         panic!("expected Content, got {:?}", cond.branches[0].body.stmts[0]);
     };
-    assert!(matches!(&c.parts[0], ContentPart::Span(s) if s.name == "i"));
+    assert!(matches!(&c.parts[..], [ContentPart::Spring, ContentPart::Span(s)] if s.name == "i"));
 }
 
 #[test]

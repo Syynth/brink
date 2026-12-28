@@ -709,6 +709,9 @@ pub struct ContentEmission {
     pub line: RecognizedLine,
     pub metadata: LineMetadata,
     pub tags: Vec<Vec<ContentPart>>,
+    /// A space before the line, shown only after other text. A choice's own
+    /// text has nothing before it, and doesn't use this.
+    pub leading_spring: bool,
 }
 
 // ─── Content and inline elements ─────────────────────────────────────

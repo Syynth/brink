@@ -68,6 +68,15 @@ pub fn starts_with_whitespace_only_text(content: &hir::Content) -> bool {
     matches!(content.parts.first(), Some(hir::ContentPart::Text(s)) if !s.is_empty() && s.trim().is_empty())
 }
 
+/// Whether a line starts with a spring, and the parts after it. The spring is
+/// not part of the entry for translators.
+fn split_leading_spring(parts: &[hir::ContentPart]) -> (bool, &[hir::ContentPart]) {
+    match parts {
+        [hir::ContentPart::Spring, rest @ ..] if !rest.is_empty() => (true, rest),
+        _ => (false, parts),
+    }
+}
+
 /// Try to recognize a HIR content line as a known pattern.
 ///
 /// Phase 1: matches `[Text(s)]` (exactly one text part, no dynamic content)
@@ -85,7 +94,10 @@ pub fn try_recognize(
     content: &hir::Content,
     ctx: &mut LowerCtx<'_>,
 ) -> Option<lir::ContentEmission> {
-    if content.parts.len() == 1 && starts_with_whitespace_only_text(content) {
+    if let (_, [hir::ContentPart::Text(text)]) = split_leading_spring(&content.parts)
+        && !text.is_empty()
+        && text.trim().is_empty()
+    {
         return None;
     }
     try_recognize_variant(content, ctx)
@@ -97,6 +109,17 @@ pub fn try_recognize_variant(
     content: &hir::Content,
     ctx: &mut LowerCtx<'_>,
 ) -> Option<lir::ContentEmission> {
+    if let (true, parts) = split_leading_spring(&content.parts) {
+        let rest = hir::Content {
+            ptr: content.ptr,
+            parts: parts.to_vec(),
+            tags: content.tags.clone(),
+        };
+        let mut emission = try_recognize_variant(&rest, ctx)?;
+        emission.leading_spring = true;
+        return Some(emission);
+    }
+
     // Phase 1: plain text — exactly one Text part, nothing else.
     if content.parts.len() == 1
         && let hir::ContentPart::Text(s) = &content.parts[0]
@@ -116,6 +139,7 @@ pub fn try_recognize_variant(
                 source_location,
             },
             tags,
+            leading_spring: false,
         });
     }
 
@@ -158,6 +182,7 @@ pub fn try_recognize_variant(
                 source_location,
             },
             tags,
+            leading_spring: false,
         });
     }
 
@@ -542,6 +567,8 @@ pub fn enumerate_variant_contents(
                     branch_count,
                 });
             }
+            // The space at the start of an outer branch.
+            hir::ContentPart::Spring if idx == 0 => {}
             hir::ContentPart::InlineConditional(_)
             | hir::ContentPart::Glue
             | hir::ContentPart::Spring => return Ok(None),
@@ -640,12 +667,13 @@ pub fn claims_variant_line(content: &hir::Content) -> bool {
 /// the fragment-per-part line-table shape #1667 retired), so drift here
 /// is a quality regression, not a correctness one.
 fn statically_recognizable(c: &hir::Content) -> bool {
-    if let [hir::ContentPart::Text(_)] = c.parts.as_slice() {
+    let (_, parts) = split_leading_spring(&c.parts);
+    if let [hir::ContentPart::Text(_)] = parts {
         return true;
     }
-    is_template_admissible(&c.parts)
-        && content_has_span_or_interpolation(&c.parts)
-        && (content_has_nonempty_text(&c.parts) || content_has_span(&c.parts))
+    is_template_admissible(parts)
+        && content_has_span_or_interpolation(parts)
+        && (content_has_nonempty_text(parts) || content_has_span(parts))
 }
 
 /// A branch body's content parts, if the branch is textual (see
@@ -656,7 +684,8 @@ fn branch_textual_parts(body: &hir::Block) -> Option<Vec<hir::ContentPart>> {
     match body.stmts.as_slice() {
         [] => Some(Vec::new()),
         [hir::Stmt::Content(c)] if c.tags.is_empty() => {
-            let ok = c.parts.iter().all(|p| {
+            let (_, parts) = split_leading_spring(&c.parts);
+            let ok = parts.iter().all(|p| {
                 matches!(
                     p,
                     hir::ContentPart::Text(_)
@@ -676,19 +705,6 @@ fn branch_textual_parts(body: &hir::Block) -> Option<Vec<hir::ContentPart>> {
 /// whitespace-collapse rule as [`compose_hir_content`].
 fn substitute_combo(content: &hir::Content, alts: &[VariantAlt], combo: &[u16]) -> hir::Content {
     let mut parts: Vec<hir::ContentPart> = Vec::with_capacity(content.parts.len());
-    let push_merged = |parts: &mut Vec<hir::ContentPart>, part: &hir::ContentPart| {
-        if let (Some(hir::ContentPart::Text(last)), hir::ContentPart::Text(next)) =
-            (parts.last_mut(), part)
-        {
-            if last.ends_with(char::is_whitespace) && next.starts_with(char::is_whitespace) {
-                last.push_str(next.trim_start());
-            } else {
-                last.push_str(next);
-            }
-        } else {
-            parts.push(part.clone());
-        }
-    };
 
     for (idx, part) in content.parts.iter().enumerate() {
         if let Some(alt_pos) = alts.iter().position(|a| a.part_idx == idx) {
@@ -699,13 +715,11 @@ fn substitute_combo(content: &hir::Content, alts: &[VariantAlt], combo: &[u16]) 
             if chosen < seq.branches.len() {
                 let branch_parts =
                     branch_textual_parts(&seq.branches[chosen].body).unwrap_or_default();
-                for bp in &branch_parts {
-                    push_merged(&mut parts, bp);
-                }
+                hir::extend_with_branch(&mut parts, &branch_parts);
             }
             // else: a `once` alternative's exhausted variant — nothing.
         } else {
-            push_merged(&mut parts, part);
+            hir::extend_with_branch(&mut parts, std::slice::from_ref(part));
         }
     }
 
