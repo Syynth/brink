@@ -119,7 +119,13 @@ fn index_by_choice_path(episodes: &[Episode]) -> HashMap<&[usize], &Episode> {
 /// episode count moves by only 3 while the diff is large. Measured: CASES
 /// 384 pass / 6 fail / 414 total, EPISODES 5627 pass / 1007 mismatch / 2
 /// missing.
-const RATCHET_EPISODE_COUNT: usize = 5627;
+///
+/// 2026-12-28 (#3782): 5627 -> 5629. A space between two values in a
+/// multi-line branch (`{x} {y}`) was printed after the second one, so
+/// `tier1/variables/I014-variable-swap-recurse` and its twin
+/// `variable-swap-recurse` printed "12" where ink prints "1 2". CASES
+/// 384 -> 386 pass, 6 -> 4 fail of 414.
+const RATCHET_EPISODE_COUNT: usize = 5629;
 
 #[test]
 #[expect(clippy::too_many_lines)]

@@ -8,13 +8,13 @@ SOURCE_FILE@0..9
       ESCAPE@0..2
         BACKSLASH@0..1 "\\"
         HASH@1..2 "#"
-      ESCAPE@2..4
+      TEXT@2..3
         WHITESPACE@2..3 " "
+      ESCAPE@3..5
         BACKSLASH@3..4 "\\"
-      INLINE_LOGIC@4..6
         L_BRACE@4..5 "{"
+      TEXT@5..6
         WHITESPACE@5..6 " "
-        INNER_EXPRESSION@6..6
       ESCAPE@6..8
         BACKSLASH@6..7 "\\"
         BACKSLASH@7..8 "\\"

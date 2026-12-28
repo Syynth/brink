@@ -161,6 +161,7 @@ fn nested_cond_in_cond_true() {
                             PATH
                             INLINE_BRANCHES_COND {
                                 BRANCH_CONTENT {
+                                    TEXT
                                     INLINE_LOGIC {
                                         CONDITIONAL_WITH_EXPR {
                                             PATH
@@ -228,6 +229,7 @@ fn nested_seq_in_cond() {
                             PATH
                             INLINE_BRANCHES_COND {
                                 BRANCH_CONTENT {
+                                    TEXT
                                     INLINE_LOGIC {
                                         SEQUENCE_WITH_ANNOTATION {
                                             SEQUENCE_SYMBOL_ANNOTATION
@@ -267,11 +269,13 @@ fn deeply_nested() {
                             PATH
                             INLINE_BRANCHES_COND {
                                 BRANCH_CONTENT {
+                                    TEXT
                                     INLINE_LOGIC {
                                         CONDITIONAL_WITH_EXPR {
                                             PATH
                                             INLINE_BRANCHES_COND {
                                                 BRANCH_CONTENT {
+                                                    TEXT
                                                     INLINE_LOGIC {
                                                         CONDITIONAL_WITH_EXPR {
                                                             PATH
@@ -569,6 +573,7 @@ fn inline_before_divert() {
                             PATH
                         }
                     }
+                    TEXT
                 }
                 DIVERT_NODE {
                     SIMPLE_DIVERT {

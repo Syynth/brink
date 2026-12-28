@@ -235,12 +235,13 @@ fn sequence_with_annotation(p: &mut Parser<'_, '_>) {
         }
     }
 
-    p.skip_ws();
-
-    // Branches: multiline or inline
+    // Branches: multiline or inline. A space before the first inline branch
+    // is part of that branch's text, as in ink.
     if p.current() == R_BRACE {
+        p.skip_ws();
         p.error("expected sequence branches".into());
     } else if p.current() == NEWLINE {
+        p.skip_ws();
         multiline_branches_seq(p);
     } else {
         inline_branches_seq(p);
@@ -507,6 +508,7 @@ fn branchless_cond_body(p: &mut Parser<'_, '_>) {
                     p.bump();
                     p.finish_node();
                 } else {
+                    p.skip_ws(); // flush trivia before the `\`
                     p.start_node(ESCAPE);
                     p.bump(); // backslash
                     p.bump(); // escaped char
@@ -645,6 +647,7 @@ fn multiline_branch_body(p: &mut Parser<'_, '_>) {
                     p.bump();
                     p.finish_node();
                 } else {
+                    p.skip_ws(); // flush trivia before the `\`
                     p.start_node(ESCAPE);
                     p.bump(); // backslash
                     p.bump(); // escaped char
@@ -722,10 +725,8 @@ fn multiline_branch_text(p: &mut Parser<'_, '_>) {
 /// Parse branch content (inline): text, `inline_logic`, glue, escapes until `|` or `}`.
 fn branch_content(p: &mut Parser<'_, '_>) {
     p.start_node(BRANCH_CONTENT);
-    // Whether anything has been parsed in this branch yet. Whitespace
-    // before a `{` that follows earlier content is real text (`{ {a} {b} |
-    // c }` prints `A B` in ink); at the start of the branch it stays
-    // trivia, as it always has.
+    // Whether anything has been parsed in this branch yet: a branch with
+    // only whitespace in it stays empty.
     let mut started = false;
     loop {
         let at = p.current();
@@ -743,12 +744,12 @@ fn branch_content(p: &mut Parser<'_, '_>) {
                 branch_tags(p);
                 break;
             }
-            // Whitespace (or a comment) between earlier content and a `{`
-            // (#2982): keep it as TEXT, the way `content::mixed_content`'s
+            // Whitespace (or a comment) before a `{`, at the start of the
+            // branch (#3782) or after earlier content (#2982): keep it as TEXT, the way `content::mixed_content`'s
             // `L_BRACE` arm does, then let the loop come back for the `{`.
             // Every path here advances: `branch_text` takes the
             // whitespace, `skip_comment_tokens` a comment it stopped at.
-            L_BRACE if started && p.nth_raw(0) != L_BRACE => {
+            L_BRACE if p.nth_raw(0) != L_BRACE => {
                 let before = p.pos();
                 branch_text(p);
                 if p.pos() == before {
@@ -783,7 +784,9 @@ fn branch_content(p: &mut Parser<'_, '_>) {
                      use a multiline block, e.g. `{ cond:` then `~ ...` on its own line",
                 );
             }
-            BACKSLASH => {
+            // As for `{`: a space before the escape is text, which the
+            // catch-all arm takes first.
+            BACKSLASH if p.nth_raw(0) == BACKSLASH => {
                 if matches!(p.nth(1), NEWLINE | EOF) {
                     // Backslash before newline/EOF — consume as text to avoid stall
                     p.start_node(TEXT);

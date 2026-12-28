@@ -1,6 +1,7 @@
 //! `LowerBlock` impl for `ast::BranchlessCondBody`.
 
 use brink_syntax::ast::{self, AstNode};
+use rowan::TextRange;
 
 use crate::{Block, ChoiceSet, ChoiceSetContext, Stmt};
 
@@ -14,18 +15,40 @@ use super::LowerBlock;
 // ─── BranchlessCondBody ─────────────────────────────────────────────
 
 impl LowerBlock for ast::BranchlessCondBody {
+    #[expect(clippy::too_many_lines, reason = "one arm per BranchChild variant")]
     fn lower_block(&self, scope: &LowerScope, sink: &mut impl LowerSink) -> Lowered<Block> {
         let mut acc = ContentAccumulator::new(DirectBackend::new(), scope.file_id);
         let mut is_multiline = false;
-        // Issue #3507: whitespace trivia between an inline construct and
-        // `<>` — see `content::helpers::push_glue`. (The else-bearing
-        // sibling, `branch.rs`, already carries such whitespace as deferred
-        // text, which codegen turns into the same `Spring`.)
-        let mut ws_before = false;
+        // Whitespace trivia after something on the same line: a `Spring`
+        // before `<>` (issue #3507, see `content::helpers::push_glue`) and
+        // text before a `{…}` or an escape (#3782). Indentation isn't kept.
+        let mut ws_before: Option<(String, TextRange)> = None;
+        let mut mid_line = false;
 
         for child in self.syntax().children_with_tokens() {
             let classified = classify_branch_child(&child);
-            let ws_before_this = std::mem::take(&mut ws_before);
+            // A comment is no part of the line: what is before it still counts.
+            if matches!(classified, BranchChild::Trivia) {
+                continue;
+            }
+            let ws_before_this = ws_before.take();
+            if matches!(
+                classified,
+                BranchChild::InlineLogic(_) | BranchChild::Escape(_) | BranchChild::DivertNode(_)
+            ) && let Some((ws, range)) = &ws_before_this
+            {
+                acc.push_text(ws.clone(), *range);
+            }
+            let was_mid_line = std::mem::replace(
+                &mut mid_line,
+                matches!(
+                    classified,
+                    BranchChild::InlineLogic(_)
+                        | BranchChild::Text(_)
+                        | BranchChild::Glue
+                        | BranchChild::Escape(_)
+                ),
+            );
             match classified {
                 BranchChild::ContentLine(cl) => {
                     acc.handle(&cl, scope, sink);
@@ -53,7 +76,9 @@ impl LowerBlock for ast::BranchlessCondBody {
                     let range = child.text_range();
                     acc.push_text(t, range);
                 }
-                BranchChild::Glue => acc.push_glue_after(child.text_range(), ws_before_this),
+                BranchChild::Glue => {
+                    acc.push_glue_after(child.text_range(), ws_before_this.is_some());
+                }
                 BranchChild::Escape(t) => {
                     let range = child.text_range();
                     acc.push_escape(&t, range);
@@ -70,7 +95,12 @@ impl LowerBlock for ast::BranchlessCondBody {
                         })));
                     }
                 }
-                BranchChild::Whitespace(_) => ws_before = true,
+                BranchChild::Whitespace(ws) => {
+                    if was_mid_line {
+                        ws_before = Some((ws, child.text_range()));
+                        mid_line = true;
+                    }
+                }
                 BranchChild::Trivia => {}
                 BranchChild::Stop => break,
 

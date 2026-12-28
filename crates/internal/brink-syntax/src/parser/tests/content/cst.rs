@@ -326,6 +326,7 @@ fn glue_before_divert() {
                 MIXED_CONTENT {
                     TEXT
                     GLUE_NODE
+                    TEXT
                 }
                 DIVERT_NODE {
                     SIMPLE_DIVERT {
