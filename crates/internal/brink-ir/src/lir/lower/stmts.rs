@@ -370,6 +370,17 @@ fn lower_divert_target(target: &hir::DivertTarget, ctx: &mut LowerCtx<'_>) -> li
                     SymbolKind::Variable | SymbolKind::Constant => {
                         lir::DivertTarget::Variable(info.id)
                     }
+                    // Not declared yet at this point (`E024` or `E194`
+                    // unless the author allowed it), or not visible at all.
+                    SymbolKind::Temp | SymbolKind::Param => {
+                        match ctx.local_slot_or_refuse(&name, path.range) {
+                            Some(slot) => {
+                                let name_id = ctx.names.intern(&name);
+                                lir::DivertTarget::VariableTemp(slot, name_id)
+                            }
+                            None => lir::DivertTarget::Done,
+                        }
+                    }
                     _ => lir::DivertTarget::Address(info.id),
                 }
             } else {

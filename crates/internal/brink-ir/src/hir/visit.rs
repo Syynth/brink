@@ -128,6 +128,10 @@ pub trait HirVisitor {
     /// [`HirVisitor::visit_exprs`] returns `true`.
     fn enter_expr(&mut self, _expr: &Expr) {}
 
+    /// The target of a divert, tunnel call or thread start. Its arguments
+    /// follow through [`HirVisitor::enter_expr`].
+    fn enter_divert_target(&mut self, _target: &DivertTarget) {}
+
     /// A lambda literal's own body is about to be walked — fires
     /// immediately after `enter_expr` sees the [`Expr::Lambda`] node itself
     /// and before any of its params/body descend, for **both**
@@ -367,6 +371,7 @@ fn walk_for_stmt(f: &ForStmt, v: &mut impl HirVisitor) {
 }
 
 fn walk_target(target: &DivertTarget, v: &mut impl HirVisitor) {
+    v.enter_divert_target(target);
     for e in &target.args {
         walk_expr(e, v);
     }

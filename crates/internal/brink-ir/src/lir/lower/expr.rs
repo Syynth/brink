@@ -47,13 +47,17 @@ pub fn lower_expr(expr: &hir::Expr, ctx: &mut LowerCtx<'_>) -> lir::Expr {
 
         hir::Expr::Path(path) => lower_path(path, ctx),
 
-        hir::Expr::DivertTarget(path) => {
-            if let Some(id) = ctx.resolve_id(path.range) {
-                lir::ExprKind::DivertTarget(id).at(ctx.current_stmt_provenance)
-            } else {
-                lir::ExprKind::Null.at(ctx.current_stmt_provenance)
-            }
-        }
+        hir::Expr::DivertTarget(path) => match ctx.resolve_path(path.range).map(|i| i.kind) {
+            // `->-> x`: the target is what the variable holds (issue #3775).
+            // Anywhere else this is refused as `E024`.
+            Some(
+                SymbolKind::Variable | SymbolKind::Constant | SymbolKind::Temp | SymbolKind::Param,
+            ) => lower_expr(&hir::Expr::Path(path.clone()), ctx),
+            Some(_) | None => ctx
+                .resolve_id(path.range)
+                .map_or(lir::ExprKind::Null, lir::ExprKind::DivertTarget)
+                .at(ctx.current_stmt_provenance),
+        },
 
         hir::Expr::ListLiteral(paths) => {
             let mut items = Vec::new();

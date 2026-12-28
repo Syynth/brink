@@ -18,6 +18,7 @@ mod conventions_confinement;
 mod conversions;
 mod determinism;
 mod dialect_gate;
+mod divert_value;
 mod effects_assertions;
 mod external_check;
 mod fn_values;
@@ -870,13 +871,21 @@ pub fn per_file_diagnostics(
     // both frontends produce the same block tree for it. Per-file by
     // construction: a temp lives in one knot's call frame, and a knot's
     // body lives in exactly one file.
-    out.extend(temp_dominance::check(file, hir, is_native));
+    let locals = temp_dominance::LocalRefs::new(file, file_resolutions);
+    out.extend(temp_dominance::check(file, hir, &locals, is_native));
+    out.extend(divert_value::check(
+        file,
+        hir,
+        file_resolutions,
+        index,
+        &locals,
+    ));
     // E194 (#3373, RULED 2026-09-01): the compat-deny tier's first member —
     // a knot's `~ temp` read from one of its stitches. Split out of
     // `E193`'s former shape 4; same dialect/surface independence and
     // per-file locality argument as above.
     out.extend(compat_deny::knot_temp_from_stitch::check(
-        file, hir, is_native,
+        file, hir, &locals, is_native,
     ));
     // Annotation *content* checks (E061) run only under the brink
     // dialect: under `strict-ink` the annotation is already rejected whole

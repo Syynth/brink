@@ -21,8 +21,8 @@
 //!
 //! # What fires
 //!
-//! Every bare-name reference inside a stitch's body — a read OR a plain
-//! (`~ n = …`) write — that:
+//! Every reference to a name inside a stitch's body — a read, a plain
+//! (`~ n = …`) write or a divert to it — that:
 //!
 //! 1. is not a parameter of that stitch,
 //! 2. is not shadowed by a `~ temp`/`~ let` the stitch declares itself
@@ -49,21 +49,32 @@ use brink_ir::hir::visit;
 use brink_ir::{Diagnostic, DiagnosticCode, FileId, HirFile, Knot};
 
 use crate::determinism::{LookupMap, LookupSet};
-use crate::temp_dominance::{DeclSite, ReadCollector, collect_decls};
+use crate::temp_dominance::{DeclSite, LocalRefs, ReadCollector, collect_decls};
 
 /// Run the E194 check over one file.
-pub fn check(file: FileId, hir: &HirFile, is_native: bool) -> Vec<Diagnostic> {
+pub(crate) fn check(
+    file: FileId,
+    hir: &HirFile,
+    locals: &LocalRefs,
+    is_native: bool,
+) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for knot in &hir.knots {
         if knot.stitches.is_empty() {
             continue;
         }
-        check_knot(file, knot, is_native, &mut out);
+        check_knot(file, knot, locals, is_native, &mut out);
     }
     out
 }
 
-fn check_knot(file: FileId, knot: &Knot, is_native: bool, out: &mut Vec<Diagnostic>) {
+fn check_knot(
+    file: FileId,
+    knot: &Knot,
+    locals: &LocalRefs,
+    is_native: bool,
+    out: &mut Vec<Diagnostic>,
+) {
     let knot_noun = if is_native { "flow" } else { "knot" };
     let decl_keyword = if is_native { "let" } else { "temp" };
     let knot_owner = format!("{knot_noun} `{}`", knot.name.text);
@@ -90,6 +101,7 @@ fn check_knot(file: FileId, knot: &Knot, is_native: bool, out: &mut Vec<Diagnost
         let mut reads = Vec::new();
         let mut skipped = LookupSet::new();
         let mut v = ReadCollector {
+            locals,
             reads: &mut reads,
             skipped: &mut skipped,
             lambda_depth: 0,
@@ -120,6 +132,11 @@ fn check_knot(file: FileId, knot: &Knot, is_native: bool, out: &mut Vec<Diagnost
                 (
                     "written",
                     format!("Variable could not be found to assign to: '{name}'"),
+                )
+            } else if read.is_divert {
+                (
+                    "diverted to",
+                    format!("Divert target not found: '-> {name}'"),
                 )
             } else {
                 ("read", format!("Unresolved variable: {name}"))

@@ -46,6 +46,7 @@ mod issue_3556_function_end_trim_cursor;
 mod issue_3695_glue_mid_line_after_interpolation;
 mod issue_3698_choice_line_diverts;
 mod issue_3744_missing_local;
+mod issue_3761_divert_to_variable;
 mod issue_3763_field_types;
 mod issue_3766_leading_blank_value;
 mod issue_3767_root_content_types;
