@@ -453,7 +453,9 @@ fn branchless_cond_body(p: &mut Parser<'_, '_>) {
                 p.skip_ws();
                 at_line_start = true;
             }
-            HASH if at_line_start => {
+            // A mid-line `#` starts a tag too.
+            HASH => {
+                p.skip_ws();
                 super::tag::tag_line(p, true);
                 p.skip_ws();
                 at_line_start = true;
@@ -715,7 +717,7 @@ fn multiline_branch_text(p: &mut Parser<'_, '_>) {
         }
         match p.nth_raw(0) {
             NEWLINE | L_BRACE | R_BRACE | GLUE | DIVERT | TUNNEL_ONWARDS | LINE_COMMENT
-            | BLOCK_COMMENT | BACKSLASH | EOF | THREAD => break,
+            | BLOCK_COMMENT | BACKSLASH | EOF | THREAD | HASH => break,
             _ => p.bump_text(),
         }
     }

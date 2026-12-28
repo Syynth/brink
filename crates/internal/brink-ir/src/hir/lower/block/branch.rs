@@ -60,10 +60,16 @@ fn lower_branch_body_from_syntax(
                 acc.handle(&ll, scope, sink);
             }
             BranchChild::TagLine(tl) => {
+                // Between a value and a divert, a space is text, also with
+                // tags there.
+                if tl.divert().is_some() {
+                    flush_pending_ws(&mut acc, &mut pending_ws);
+                }
                 pending_ws = None;
                 // `- cond: text # tag`: the tags of a line with text, whose
                 // line break is inside this node.
-                let after_text = acc.has_buffered_parts() && !acc.ends_with_glue();
+                let after_text =
+                    acc.has_buffered_parts() && !acc.ends_with_glue() && tl.divert().is_none();
                 acc.handle(&tl, scope, sink);
                 if after_text {
                     acc.push_eol();

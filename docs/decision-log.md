@@ -6443,7 +6443,7 @@
 - **PROJECT:** brink
 - **SYSTEM:** brink-syntax, `.ink` files only
 - **SCOPE:** moderate
-- **WHAT:** A tag ends at the next `#`, a divert, the end of the line, or the end of its inline branch or choice bracket. A divert after it is followed (#3797). `//` and `/* */` in a tag are comments. `{…}` is a value in every tag.
+- **WHAT:** A tag ends at the next `#`, a divert, the end of the line, or the end of its inline branch or choice bracket. A divert after it is followed (#3797). `//` and `/* */` in a tag are comments. `{…}` is a value in every tag, and a tag after text in a multi-line block is a tag (#3796).
 - **WHY:** Brink had three rules for where a tag ends, none of them ink's, and dropped the divert without a warning. For comments the maintainer chose to match ink: `# image http://x.png` becomes `image http:`, and `http:\/\/x.png` keeps the address. Declined: keeping `//` as tag text, which reads better for addresses but gives a different tag from ink.
 - **EXCEPTION:** a directive (`#@was(…)`) keeps reading past a divert, because the editor's fixes delete its whole line.
 - **NOT CHANGED:** `.brink` tags, which are raw text to the end of the line by spec.

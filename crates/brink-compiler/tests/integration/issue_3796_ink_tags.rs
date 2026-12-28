@@ -52,6 +52,44 @@ fn a_tag_after_a_value() {
     assert_eq!(play("{true: # t} b"), ["b #t", "w"]);
 }
 
+/// Issue #3796: text and a tag on one line of a block.
+#[test]
+fn a_tag_after_text_in_a_block() {
+    for (block, after) in [
+        ("{true:\n  LINE\n  z\n}", &["z", "w"][..]),
+        ("{true:\n  LINE\n- else:\n  z\n}", &["w"]),
+        ("{false:\n  z\n- else:\n  LINE\n  y\n}", &["y", "w"]),
+        ("{\n- true:\n  LINE\n  y\n- else: z\n}", &["y", "w"]),
+        ("{\n- true: LINE\n  y\n- else: z\n}", &["y", "w"]),
+        ("{stopping:\n- LINE\n- b\n}", &["w"]),
+        ("{1:\n- 1: LINE\n- else: b\n}", &["w"]),
+    ] {
+        for (line, shown) in [
+            ("a # t", "a #t"),
+            ("a # t # u", "a #t #u"),
+            ("a {1} b # t", "a 1 b #t"),
+            ("{1} # t", "1 #t"),
+            ("a # t {2} v # u", "a #t 2 v #u"),
+            (r"a \# b # t", "a # b #t"),
+            ("a /* c */ # t", "a #t"),
+        ] {
+            let expected: Vec<&str> = std::iter::once(shown)
+                .chain(after.iter().copied())
+                .collect();
+            assert_eq!(
+                play(&block.replace("LINE", line)),
+                expected,
+                "{block}: {line}"
+            );
+        }
+        assert_eq!(
+            play(&block.replace("LINE", "a # t -> k")),
+            ["a kk #t"],
+            "{block}"
+        );
+    }
+}
+
 /// Issue #3797: a divert ends the tag, and the story goes there.
 #[test]
 fn a_divert_after_a_tag() {
@@ -59,6 +97,8 @@ fn a_divert_after_a_tag() {
     assert_eq!(play("{1} # t -> k"), ["1 kk #t"]);
     assert_eq!(play("- {1} # t -> k"), ["1 kk #t"]);
     assert_eq!(play("{true: {1} # t -> k}"), ["1 kk #t"]);
+    assert_eq!(play("{true:\n  {1} # t -> k\n}"), ["1 kk #t"]);
+    assert_eq!(play("{\n- true: {1} # t -> k\n}"), ["1 kk #t"]);
     assert_eq!(play("a # t ... -> k"), ["a kk #t ..."]);
     assert_eq!(play("a # {1} -> k"), ["a kk #1"]);
     assert_eq!(play("a # t -> t ->"), ["a kk #t", "w"]);
