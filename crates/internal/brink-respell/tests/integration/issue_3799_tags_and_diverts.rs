@@ -69,3 +69,23 @@ fn a_closing_brace_in_text_stays_text() {
     // A tag has no way to write one.
     assert!(respell_ink_source(&source("A # b \\} c")).is_err());
 }
+
+/// ink shows a space for `a-> b`. `.brink` doesn't, so it is written out.
+#[test]
+fn a_divert_right_after_text_gets_a_space() {
+    let ink = "-> s\n=== s ===\na-> b ->\n{c()}d-> b ->\n-> END\n\
+               === b ===\nB.\n->->\n=== function c() ===\n~ return 1\n";
+    let out = respell_ink_source(ink).expect("respells");
+    for line in ["  a -> b ->\n", "}d -> b ->\n"] {
+        assert!(out.contains(line), "no `{line}` in:\n{out}");
+    }
+}
+
+/// A string's `"` and `\` are escaped in `.brink`, which has no escape for `{`.
+#[test]
+fn a_string_keeps_its_escaped_characters() {
+    let source = |string: &str| format!("VAR v = {string}\n-> s\n=== s ===\n{{v}}\n-> END\n");
+    let out = respell_ink_source(&source(r#""a\"b\\c\#d""#)).expect("respells");
+    assert!(out.contains(r#""a\"b\\c#d""#), "{out}");
+    assert!(respell_ink_source(&source(r#""a\{b""#)).is_err());
+}

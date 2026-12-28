@@ -240,7 +240,11 @@ impl<B: BodyBackend> Integrate<LogicLineOutput> for ContentAccumulator<B> {
 
 impl<B: BodyBackend> Integrate<Stmt> for ContentAccumulator<B> {
     fn integrate(&mut self, stmt: Stmt) -> HandleResult {
+        let spring = super::helpers::spring_before_divert(&self.parts, &[]);
         self.flush();
+        if let Some(spring) = spring {
+            self.backend.push_stmt(spring);
+        }
         self.last_returned_to_line = stmt.returns_to_line();
         self.last_pushed_was_content = false;
         self.backend.push_stmt(stmt);

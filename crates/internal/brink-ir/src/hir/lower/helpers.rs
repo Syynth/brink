@@ -109,9 +109,15 @@ pub fn lower_string_lit(
     for child in lit.syntax().children_with_tokens() {
         match child {
             rowan::NodeOrToken::Token(tok) if tok.kind() != SyntaxKind::QUOTE => {
-                let text = tok.text().to_string();
-                if !text.is_empty() {
-                    parts.push(StringPart::Literal(text));
+                // A backslash takes the next character as it is (#3814).
+                let text = match tok.kind() {
+                    SyntaxKind::STRING_ESCAPE => &tok.text()[1..],
+                    _ => tok.text(),
+                };
+                if let Some(StringPart::Literal(last)) = parts.last_mut() {
+                    last.push_str(text);
+                } else if !text.is_empty() {
+                    parts.push(StringPart::Literal(text.to_string()));
                 }
             }
             rowan::NodeOrToken::Node(node) => {

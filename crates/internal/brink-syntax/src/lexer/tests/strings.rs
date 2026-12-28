@@ -39,13 +39,14 @@ fn all_escape_sequences() {
 }
 
 #[test]
-fn invalid_escape_is_string_text() {
-    // `\x` is not a recognized escape — backslash becomes part of STRING_TEXT
-    let toks = tokens(r#""\x""#);
-    assert_eq!(
-        toks,
-        vec![(QUOTE, "\""), (STRING_TEXT, "\\x"), (QUOTE, "\""),]
-    );
+fn any_character_can_be_escaped() {
+    // ink takes the character after a backslash as it is, whatever it is.
+    for escape in [r"\x", r"\#", r"\{", r"\é"] {
+        assert_eq!(
+            tokens(&format!("\"{escape}\"")),
+            vec![(QUOTE, "\""), (STRING_ESCAPE, escape), (QUOTE, "\"")]
+        );
+    }
 }
 
 #[test]

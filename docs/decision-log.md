@@ -6474,3 +6474,27 @@
 - **WHAT:** `\->` joins the closed set of inline escapes, which is now `\<` `\{` `\}` `\#` `\->` `\\`. The converter from ink writes it. It covers one arrow, so `\->->` is an arrow and then a divert, as in ink. It follows the same addition for tags (#3799).
 - **WHY:** nothing could write a literal arrow in a line of text, and the converter turned an escaped one into a divert without a warning. This is the same gap that let `\}` in (#3156).
 - **NOT CHANGED:** a cue's name and a scene title, where an arrow is already text.
+
+## A space alone in a branch is a spring
+
+- **PROJECT:** brink
+- **SYSTEM:** brink-ir (line recognition), both surfaces
+- **SCOPE:** local
+- **WHAT:** Content that is only a space, as in `{x: -> k}`, is a spring. It was recognised as a line, so it had an entry in the line tables. One variant of a line (`{&a| }`) can still be just a space, because every variant needs its entry.
+- **WHY:** This is the ruling "Whitespace before glue: a spring after an inline construct" (#3507), which keeps whitespace-only text out of the line tables. #3782 and #3810 kept the space as text and went against it. Translators got 98 entries in the corpus with nothing in them but a space. No story shows different text.
+
+## The space ink puts between text and a divert is a spring of its own
+
+- **PROJECT:** brink
+- **SYSTEM:** brink-ir (ink lowering, native emitter), ink surface
+- **SCOPE:** local
+- **WHAT:** In `.ink`, `a-> k` shows `a K.` (#3812). The space is a separate spring after the text, not part of it. There is none after a value or `<>`, before tags, or on a choice line, as in ink. The converter to `.brink` writes it as a space before the arrow.
+- **WHY:** In the text, the space would change the line's entry in the line tables and make its existing translations out of date. `.brink` still shows `aK.`; whether it should match is not ruled (#3811 is the same question for another space).
+
+## In an ink string, a backslash takes the next character as it is
+
+- **PROJECT:** brink
+- **SYSTEM:** brink-syntax lexer, brink-ir (string lowering, native emitter), ink surface
+- **SCOPE:** local
+- **WHAT:** In a `.ink` string, `\"` is `"`, `\#` is `#` and `\n` is `n`, as in ink (#3814). brink showed the backslash. The converter writes `\"` and `\\` in the `.brink` string and refuses one with a `{`. The escapes of `.brink` strings (`\n`, `\t`, `\\`, `\"`) are as they were.
+- **WHY:** ink is the authority for `.ink`, and a string with a quote in it had no right spelling.

@@ -246,3 +246,89 @@ fn a_space_before_a_divert_in_a_branch_is_kept() {
         assert_eq!(ink(line), shown, "{line}");
     }
 }
+
+/// A space with no text of its own is a spring, not a line for translators
+/// (the #3507 ruling).
+#[test]
+fn a_space_alone_is_not_a_line() {
+    let source = "VAR n = 1\n-> s\n=== s ===\n{n: -> k}\n=== k ===\n\
+                  p{n: -> q ->} y {n: {n} -> q ->}\n{n:\n  {n} -> q ->\n}\n-> END\n\
+                  === q ===\nb\n->->\n";
+    let output = brink_compiler::compile("story.ink", |_| Ok(source.to_string()));
+    assert!(output.is_ok(), "{:?}", output.as_ref().err());
+    let data = output.expect("just asserted above").data;
+    let alone: Vec<_> = data
+        .line_tables
+        .iter()
+        .flat_map(|table| &table.lines)
+        .filter(|line| line.flags.contains(brink_format::LineFlags::ALL_WS))
+        .collect();
+    assert!(alone.is_empty(), "{alone:?}");
+    assert_eq!(lines(&data), ["p b", "y 1 b", "1 b"]);
+}
+
+/// Issue #3812: text and a divert right after it have a space between them.
+#[test]
+fn a_divert_right_after_text_has_a_space() {
+    for (line, shown) in [
+        ("a-> k", &["a K."][..]),
+        ("a-> q ->", &["a b", "w"]),
+        ("a<- k", &["a K."]),
+        ("a \\\\-> k", &["a \\ K."]),
+        ("a/* c */-> k", &["a K."]),
+        ("a {n}b-> k", &["a 1b K."]),
+        ("- a-> k", &["a K."]),
+        ("{true:a-> k}", &["a K."]),
+        ("{true:a-> q ->} y", &["a b", "y", "w"]),
+        ("p {true:a-> k} y", &["p a K."]),
+        ("{&a-> k|b}", &["a K."]),
+        ("{true:\n  a-> k\n}", &["a K."]),
+        ("{\n- true: a-> k\n}", &["a K."]),
+        ("{true:\n  a\n  -> k\n}", &["a", "K."]),
+    ] {
+        assert_eq!(ink(line), shown, "{line}");
+    }
+}
+
+/// Not after a value or a `<>`, before tags, or on a choice line.
+#[test]
+fn other_diverts_have_no_added_space() {
+    for (line, shown) in [
+        ("{n}-> k", &["1K."][..]),
+        ("a {n}-> k", &["a 1K."]),
+        ("a<>-> k", &["aK."]),
+        ("a# t -> k", &["aK. #t"]),
+        ("* a-> k", &["<a>", "aK."]),
+        ("* a[b]c-> k", &["<ab>", "acK."]),
+    ] {
+        assert_eq!(ink(line), shown, "{line}");
+    }
+}
+
+/// The space isn't part of the text, whose translations still fit.
+#[test]
+fn the_added_space_is_not_in_the_line_table() {
+    let source = "VAR n = 1\n-> s\n=== s ===\na, {n}b-> k\n=== k ===\na,-> END\n";
+    let output = brink_compiler::compile("story.ink", |_| Ok(source.to_string()));
+    assert!(output.is_ok(), "{:?}", output.as_ref().err());
+    let data = output.expect("just asserted above").data;
+    let table = format!("{:?}", data.line_tables);
+    assert!(table.contains("Plain(\"a,\")"), "{table}");
+    assert!(table.contains("Literal(\"b\")"), "{table}");
+}
+
+/// Issue #3814: in a string, a backslash takes the next character as it is.
+#[test]
+fn a_backslash_in_a_string() {
+    for (line, shown) in [
+        (r#"{"say \"hi\""}"#, r#"say "hi""#),
+        (r#"{"a\\b"}"#, r"a\b"),
+        (r#"{"a\#b"}"#, "a#b"),
+        (r#"{"a\nb"}"#, "anb"),
+        (r#"{"a\{b\}"}"#, "a{b}"),
+        (r#"{"a\"{n}\"b"}"#, r#"a"1"b"#),
+        (r#"{"a\nb" == "anb"}"#, "true"),
+    ] {
+        assert_eq!(ink(line), [shown, "w"], "{line}");
+    }
+}

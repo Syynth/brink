@@ -78,7 +78,22 @@ pub fn starts_with_whitespace_only_text(content: &hir::Content) -> bool {
 ///
 /// Returns `None` for any other pattern — the caller falls back to
 /// `EmitContent(lower_content(...))`.
+///
+/// A space alone is `None` too: that path makes it a spring, which is not an
+/// entry for translators (the #3507 ruling).
 pub fn try_recognize(
+    content: &hir::Content,
+    ctx: &mut LowerCtx<'_>,
+) -> Option<lir::ContentEmission> {
+    if content.parts.len() == 1 && starts_with_whitespace_only_text(content) {
+        return None;
+    }
+    try_recognize_variant(content, ctx)
+}
+
+/// [`try_recognize`] for one variant of a line. It can be just a space, and
+/// needs its entry even then.
+pub fn try_recognize_variant(
     content: &hir::Content,
     ctx: &mut LowerCtx<'_>,
 ) -> Option<lir::ContentEmission> {
@@ -617,9 +632,9 @@ pub fn claims_variant_line(content: &hir::Content) -> bool {
     }
 }
 
-/// Structural mirror of [`try_recognize`]'s acceptance — the parts shapes
+/// Structural mirror of [`try_recognize_variant`]'s acceptance — the parts shapes
 /// its Plain and Template phases admit, checkable without a `LowerCtx`.
-/// Must stay in step with `try_recognize`/[`try_recognize_template`]: a
+/// Must stay in step with it and [`try_recognize_template`]: a
 /// shape this admits that recognition later refuses falls back to
 /// `EmitContent`'s inline lowering (correct shared-state semantics, but
 /// the fragment-per-part line-table shape #1667 retired), so drift here

@@ -6,7 +6,7 @@ use crate::provenance::NodeClass;
 use super::super::context::{LowerScope, LowerSink, Lowered};
 use super::super::divert::LowerDivert;
 use super::LowerBody;
-use super::helpers::{line_needs_eol, lower_line_content, lower_tags};
+use super::helpers::{line_needs_eol, lower_line_content, lower_tags, spring_before_divert};
 
 /// Structured output from lowering a [`ast::ContentLine`].
 pub struct ContentLineOutput {
@@ -27,7 +27,7 @@ impl LowerBody for ast::ContentLine {
         sink: &mut impl LowerSink,
     ) -> Lowered<ContentLineOutput> {
         let tags = lower_tags(self.tags(), scope, sink);
-        let content = lower_line_content(
+        let mut content = lower_line_content(
             self.mixed_content().as_ref().map(AstNode::syntax),
             tags,
             Some(scope.prov(NodeClass::Content, self.syntax())),
@@ -37,10 +37,16 @@ impl LowerBody for ast::ContentLine {
         let divert = self
             .divert()
             .and_then(|dn| dn.lower_divert(scope, sink).ok());
+        let needs_eol = line_needs_eol(&content, divert.as_ref());
+        if divert.is_some()
+            && let Some(Stmt::Content(last)) = content.last()
+        {
+            content.extend(spring_before_divert(&last.parts, &last.tags));
+        }
         Ok(ContentLineOutput {
-            needs_eol: line_needs_eol(&content, divert.as_ref()),
             content,
             divert,
+            needs_eol,
         })
     }
 }

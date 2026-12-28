@@ -13,7 +13,7 @@ use crate::{
 use super::backbone::{BodyChild, classify_body_child};
 use super::content::{
     ContentAccumulator, DirectBackend, line_needs_eol, lower_content_node_children,
-    lower_line_content, lower_tags,
+    lower_line_content, lower_tags, spring_before_divert,
 };
 use super::context::{LowerScope, LowerSink, Lowered};
 use super::divert::LowerDivert;
@@ -349,6 +349,11 @@ pub fn lower_gather_to_block(
         sink,
     );
     let needs_eol = line_needs_eol(&stmts, divert_stmt.as_ref());
+    if divert_stmt.is_some()
+        && let Some(Stmt::Content(last)) = stmts.last()
+    {
+        stmts.extend(spring_before_divert(&last.parts, &last.tags));
+    }
     stmts.extend(divert_stmt);
     if needs_eol {
         stmts.push(Stmt::EndOfLine);
