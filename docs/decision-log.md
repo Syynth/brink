@@ -6514,3 +6514,11 @@
 - **SCOPE:** local
 - **WHAT:** **(1)** A tag after a line break finishes the line before it, as visible text does (#3794). So tags that only choices or the end follow are a step of their own with empty text, where they were put on the line before. That line is also delivered before the code after the tag runs. A line break right after a tag is kept, and a gather with only tags (`- # t`) adds none, as in ink. **(2)** RULED by the maintainer: in `.brink`, a line of only tags adds no line break, as in ink, so its tags go to the next text. After other text it used to give an empty line with the tags; at the start of a turn it already did this.
 - **WHY:** ink's `Continue` treats a new tag as the end of its lookahead. The same line should mean the same in both languages. The two are one change because either alone would move `.brink` tags to a worse place.
+
+## An empty ink choice is the default choice; one with only tags is shown
+- **WHEN:** 2026-12-28
+- **PROJECT:** brink
+- **SYSTEM:** brink-ir (ink choice lowering), brink-test-harness
+- **SCOPE:** narrow
+- **WHAT:** In `.ink`, a choice with neither text nor tags in it (`* []`) is the default choice, exactly like `* ->`: never shown, and taken when no other choice is left. `E195` still warns when it has no divert. A choice with only tags (`* # t`) is an ordinary choice, shown without text. Tags before `[ ]` with no text before them (`* # t [a]`) belong to the choice and to what picking it prints. `.brink` is unchanged: `* []` there is a choice without text, since its default is spelled `else { }`. The oracle comparison now includes the tags of choices.
+- **WHY:** Maintainer ruling on the open half of #3365: match ink. The tags are #3819, where brink dropped them without a warning and treated a choice with only tags as the default one. The harness had never compared the tags of choices, so nothing showed it.

@@ -10,4 +10,5 @@ mod full_corpus_sweep;
 mod ink_corpus_convert;
 mod issue_3515_fallback_choice;
 mod issue_3799_tags_and_diverts;
+mod issue_3819_choice_tags;
 mod round_trip;
