@@ -1744,7 +1744,7 @@ fn drive_lines(
                         mem::take(&mut current_tags),
                         suppressed,
                         current_element.clone(),
-                        std::mem::take(&mut source).span,
+                        core::mem::take(&mut source).span,
                     ));
                     saw_fragment_ref = false;
                 }
