@@ -107,10 +107,21 @@ pub(super) fn lower_stmt(stmt: &hir::Stmt, ctx: &mut LowerCtx<'_>) -> Option<lir
             // `->->` (tunnel return) vs `~ return expr` — classified by the
             // explicit `ReturnKind`, never by `ptr` presence.
             let is_tunnel = ret.kind == hir::ReturnKind::TunnelRedirect;
-            let args = ret
-                .onwards_args
-                .iter()
-                .map(|a| lir::CallArg::Value(lower_expr(a, ctx)))
+            let params = match &ret.value {
+                Some(hir::Expr::DivertTarget(path)) => ctx
+                    .resolve_path(path.range)
+                    .map_or_default(|info| info.params.clone()),
+                _ => Vec::new(),
+            };
+            let args = super::expr::lower_call_args(&ret.onwards_args, &params, ctx)
+                .into_iter()
+                .zip(&ret.onwards_args)
+                .map(|(arg, expr)| match arg {
+                    // The tunnel's temps are gone once it returns, so the
+                    // target gets the value and not a pointer to one.
+                    lir::CallArg::RefTemp(..) => lir::CallArg::Value(lower_expr(expr, ctx)),
+                    other => other,
+                })
                 .collect();
             Some(lir::StmtKind::Return {
                 value,

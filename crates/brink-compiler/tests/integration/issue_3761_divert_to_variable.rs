@@ -179,6 +179,25 @@ fn a_tunnel_return_goes_where_the_variable_says() {
 }
 
 #[test]
+fn a_tunnel_return_passes_ref_arguments_by_reference() {
+    assert_eq!(
+        play(
+            "VAR y = 1\n-> k ->\n-> END\n=== k ===\n->-> t(y)\n\
+             === t(ref z) ===\n~ z = z + 1\nz {z} y {y}\n-> END\n"
+        ),
+        "z 2 y 2\n"
+    );
+    // The tunnel's own temp is gone by then, so its value is passed.
+    assert_eq!(
+        play(
+            "-> k ->\n-> END\n=== k ===\n~ temp y = 1\n->-> t(y)\n\
+             === t(ref z) ===\n~ z = z + 1\nz {z}\n-> END\n"
+        ),
+        "z 2\n"
+    );
+}
+
+#[test]
 fn an_arrow_before_a_variable_is_not_a_value() {
     let knot = "=== k ===\n~ temp x = -> foo\n";
     for (name, story) in [
