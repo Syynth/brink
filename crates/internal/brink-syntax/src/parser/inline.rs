@@ -281,10 +281,7 @@ fn multiline_branches_seq(p: &mut Parser<'_, '_>) {
 /// Parse a single multiline sequence branch: `- content`.
 fn multiline_branch_seq(p: &mut Parser<'_, '_>) {
     p.start_node(MULTILINE_BRANCH_SEQ);
-    // Skip newlines and whitespace before the branch marker `-`.
-    while matches!(p.nth_raw(0), NEWLINE | WHITESPACE) {
-        p.bump();
-    }
+    skip_to_dash(p);
     p.bump(); // MINUS (the dash)
     p.skip_ws();
     multiline_branch_body(p);
@@ -362,12 +359,7 @@ fn multiline_conditional(p: &mut Parser<'_, '_>) {
 /// ```
 fn multiline_branch_cond(p: &mut Parser<'_, '_>) {
     p.start_node(MULTILINE_BRANCH_COND);
-    // Skip newlines and whitespace before the branch marker `-`.
-    // The body parser breaks on the NEWLINE before the next branch,
-    // so there may be multiple NEWLINEs (blank lines) to consume here.
-    while matches!(p.nth_raw(0), NEWLINE | WHITESPACE) {
-        p.bump();
-    }
+    skip_to_dash(p);
     p.bump(); // MINUS (the dash)
     p.skip_ws();
 
@@ -562,6 +554,15 @@ fn at_multiline_branch_start(p: &Parser<'_, '_>) -> bool {
             MINUS => return true,
             _ => return false,
         }
+    }
+}
+
+/// Skip what [`at_multiline_branch_start`] looked past. The body parser breaks
+/// on the NEWLINE before the next branch, so that can be several lines, with
+/// comments on them.
+fn skip_to_dash(p: &mut Parser<'_, '_>) {
+    while p.nth_raw(0) == NEWLINE || p.nth_raw(0).is_trivia() {
+        p.bump();
     }
 }
 
