@@ -6,10 +6,13 @@ use brink_syntax::SyntaxKind;
 use brink_syntax::ast::{self, AstNode};
 use rowan::TextRange;
 
-use crate::{ContentPart, Expr, InfixOp, Name, Path, PostfixOp, PrefixOp, StringExpr, StringPart};
+use crate::{
+    Content, ContentPart, Expr, InfixOp, Name, NodeClass, Path, PostfixOp, PrefixOp, Stmt,
+    StringExpr, StringPart,
+};
 
+use super::conditional::lower_inline_logic_into_parts;
 use super::context::{LowerScope, LowerSink};
-use super::expr::LowerExpr;
 
 pub fn make_name(text: impl Into<String>, range: TextRange) -> Name {
     Name {
@@ -112,14 +115,22 @@ pub fn lower_string_lit(
                 }
             }
             rowan::NodeOrToken::Node(node) => {
-                if let Some(inline) = ast::InlineLogic::cast(node)
-                    && let Some(expr) = inline
-                        .inner_expression()
-                        .and_then(|inner| inner.expr())
-                        .and_then(|e| e.lower_expr(scope, sink).ok())
-                {
-                    parts.push(StringPart::Interpolation(Box::new(expr)));
-                }
+                let Some(inline) = ast::InlineLogic::cast(node) else {
+                    continue;
+                };
+                let mut content = Vec::new();
+                lower_inline_logic_into_parts(&inline, &mut content, scope, sink);
+                parts.extend(content.into_iter().map(|part| {
+                    StringPart::Interpolation(Box::new(match part {
+                        ContentPart::Interpolation(expr) => expr,
+                        // `{a: b|c}` or `{b|c}`: text, not a value.
+                        other => Expr::Fragment(vec![Stmt::Content(Content {
+                            ptr: Some(scope.prov(NodeClass::Content, inline.syntax())),
+                            parts: vec![other],
+                            tags: Vec::new(),
+                        })]),
+                    }))
+                }));
             }
             rowan::NodeOrToken::Token(_) => {}
         }

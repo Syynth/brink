@@ -2255,7 +2255,11 @@ pub enum Expr {
     /// uses for a call's side-effect output, widened to hold an arbitrary
     /// captured run rather than one call's output alone.
     ///
-    /// The only producer is the block-capture machinery
+    /// ink's string lowering makes one for a conditional or sequence in a
+    /// string (`"a{n > 1: b|c}"`, issue #3779), whose text goes straight into
+    /// the string being built.
+    ///
+    /// The other producer is the block-capture machinery
     /// (`hir::lower_native::element`, issue #1839): a `@[element(…, block)]`
     /// handler's trailing `content`-typed parameter binds one of these,
     /// built from the source lines the terminator search captured. Each
