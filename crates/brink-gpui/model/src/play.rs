@@ -783,11 +783,7 @@ fn debug_command(slot: &mut PlaySlot, verb: DebugVerb) -> PlayOutcome {
     lines.extend(running.story.debug_drain_buffered_lines());
     let mut steps: Vec<PlayStep> = lines
         .into_iter()
-        // The drain's flush at a yield point can hand back an empty line —
-        // the newline the last line ended with, flushed on its own. It has
-        // no content; ink shows none, and neither did the production road
-        // this replaced.
-        .filter(|(text, _, _)| !text.trim().is_empty())
+        .filter(|(text, tags, _)| has_something(text, tags))
         .map(|(text, tags, source)| PlayStep::Line {
             text,
             tags,
@@ -823,7 +819,7 @@ fn debug_command(slot: &mut PlaySlot, verb: DebugVerb) -> PlayOutcome {
             .story
             .debug_peek_pending_lines()
             .into_iter()
-            .filter(|(text, _, _)| !text.trim().is_empty())
+            .filter(|(text, tags, _)| has_something(text, tags))
             .map(|(text, tags, source)| PlayStep::Line {
                 text,
                 tags,
@@ -919,6 +915,14 @@ fn line_steps(steps: &[PlayStep]) -> usize {
         .iter()
         .filter(|s| matches!(s, PlayStep::Line { .. }))
         .count()
+}
+
+/// Whether a delivered line is worth a step. The drain's flush at a yield
+/// point can hand back an empty line — the newline the last line ended with,
+/// flushed on its own — and ink shows none. Tags on a line of their own come
+/// with empty text, and count (#3794).
+fn has_something(text: &str, tags: &[String]) -> bool {
+    !text.trim().is_empty() || !tags.is_empty()
 }
 
 /// Play the next line, remembering where it started from.
@@ -1214,7 +1218,7 @@ fn load(
                 &fragments,
             )
             .into_iter()
-            .filter(|(text, _, _)| !text.trim().is_empty())
+            .filter(|(text, tags, _)| has_something(text, tags))
             .map(|(text, tags, source)| PlayStep::Line {
                 text,
                 tags,
@@ -1806,6 +1810,24 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Tags on a line of their own come with the stop they are in front of,
+    /// so they cost no press of their own (#3794).
+    #[test]
+    fn tags_on_a_line_of_their_own_are_a_step_with_no_text() {
+        let mut d = Driver::new("Hello\n# later\n* [x] y\n- -> END\n");
+        let start = d.go(PlayCommand::Start { at: None });
+        assert_eq!(texts(&start), ["Hello"], "{start:?}");
+        let next = d.go(PlayCommand::Next);
+        assert!(
+            matches!(
+                &next.steps[..],
+                [PlayStep::Line { text, tags, .. }, PlayStep::Choices(_)]
+                    if text.is_empty() && tags == &["later"]
+            ),
+            "{next:?}"
+        );
     }
 
     /// Replay on recompile (decision log 2026-12-01): an edit restarts the

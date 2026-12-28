@@ -35,13 +35,18 @@ export interface PlayerGroup {
 }
 
 /** Fold transcript rows into render groups. Pure; memoize on
- *  `(lines, dialect)` at the call site. */
+ *  `(lines, dialect, showTags)` at the call site. A line of only tags has
+ *  nothing to show unless `showTags`; the other rows keep their index. */
 export function foldPlayerRuns(
   lines: readonly TranscriptLine[],
   dialect: DialogueDialect | null,
+  showTags = true,
 ): PlayerGroup[] {
+  const shown = lines
+    .map((line, index) => ({ line, index }))
+    .filter(({ line }) => showTags || line.text !== "" || line.tags.length === 0);
   if (dialect === null) {
-    return lines.map((line, index) => ({
+    return shown.map(({ line, index }) => ({
       kind: null,
       speaker: null,
       rows: [{ index, line, kind: null, segments: [] }],
@@ -51,11 +56,11 @@ export function foldPlayerRuns(
   // Chrome rows are opaque to the dialect: they get NO segments (never
   // parsed), and a choice echo is the turn boundary the reserved
   // "choices" ender keys off.
-  const rows: PlayerRow[] = lines.map((line, index) => ({
+  const rows: PlayerRow[] = shown.map(({ line, index }) => ({
     index,
     line,
     kind: null,
-    segments: line.kind === "line" ? parser.parseEmitted(line.text) : [],
+    segments: line.kind === "line" && line.text !== "" ? parser.parseEmitted(line.text) : [],
   }));
   for (const row of rows) row.kind = row.segments[0]?.kind ?? null;
   const emitted = rows.map((row, i) => ({

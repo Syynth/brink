@@ -1,0 +1,132 @@
+{
+  "steps": [
+    {
+      "text": "Hello\n",
+      "tags": [
+        "s"
+      ],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "",
+      "tags": [
+        "later",
+        "more"
+      ],
+      "outcome": {
+        "Choices": {
+          "presented": [
+            {
+              "text": "one",
+              "index": 0,
+              "tags": []
+            }
+          ],
+          "selected": 0
+        }
+      },
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "y\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "",
+      "tags": [
+        "in"
+      ],
+      "outcome": {
+        "Choices": {
+          "presented": [
+            {
+              "text": "two",
+              "index": 0,
+              "tags": []
+            }
+          ],
+          "selected": 0
+        }
+      },
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "z\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 2
+    },
+    {
+      "text": "Bye\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 2
+    },
+    {
+      "text": "\n",
+      "tags": [
+        "block"
+      ],
+      "outcome": {
+        "Choices": {
+          "presented": [
+            {
+              "text": "three",
+              "index": 0,
+              "tags": []
+            }
+          ],
+          "selected": 0
+        }
+      },
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 2
+    },
+    {
+      "text": "w\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 3
+    },
+    {
+      "text": "",
+      "tags": [
+        "last"
+      ],
+      "outcome": "Ended",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 3
+    }
+  ],
+  "outcome": "Ended",
+  "choice_path": [
+    0,
+    0,
+    0
+  ],
+  "initial_state": {
+    "variables": {
+      "n": 1
+    },
+    "turn_index": 0
+  }
+}

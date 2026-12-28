@@ -65,7 +65,8 @@ impl OutputBuffer {
         mark_glue_removals(unread, remove);
 
         // Walk and find a committed newline: a surviving Newline (not removed,
-        // not in after_glue state) followed by VISIBLE content. Blank content
+        // not in after_glue state) followed by VISIBLE content or a tag, as
+        // in ink (#3794). Blank content
         // (`""`, an empty list) does not commit it: a later glue still walks
         // back over that content to the newline (issue #3535), exactly as
         // ink's lookahead keeps going until non-whitespace extends the
@@ -91,6 +92,7 @@ impl OutputBuffer {
             } else {
                 match part {
                     OutputPart::Newline if !after_glue => found_newline = true,
+                    OutputPart::Tag(_) if found_newline => return true,
                     OutputPart::Glue => after_glue = true,
                     _ => {}
                 }
@@ -148,8 +150,9 @@ impl OutputBuffer {
             mark_glue_removals(unread, remove);
 
             // Find the split point: the first surviving Newline (not removed,
-            // not in after_glue state) that has visible content after it —
-            // the same walk as `has_completed_line` (#3533, #3535).
+            // not in after_glue state) that has visible content or a tag
+            // after it — the same walk as `has_completed_line` (#3533, #3535,
+            // #3794).
             let mut after_glue = false;
             let mut candidate_newline: Option<usize> = None;
 
@@ -170,6 +173,7 @@ impl OutputBuffer {
                         OutputPart::Newline if !after_glue && candidate_newline.is_none() => {
                             candidate_newline = Some(i);
                         }
+                        OutputPart::Tag(_) if candidate_newline.is_some() => break,
                         OutputPart::Glue => after_glue = true,
                         _ => {}
                     }

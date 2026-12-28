@@ -99,6 +99,9 @@ import {
   ALL_CAPABILITIES,
   sessionCanContinue,
   statusOfLine,
+  STEP_LINE_LIMIT,
+  deliveredRows,
+  readToText,
   transcriptLine,
   transcriptNotice,
   type DebugSessionProvider,
@@ -193,11 +196,6 @@ function choicesFromDebugState(
     ...(c.source === undefined ? {} : { source: c.source }),
   }));
 }
-
-/** The runtime's line limit per turn (`FlowInstance::LINE_LIMIT`), mirrored
- *  as the cap on the single-line stepping loops — guard against unbounded
- *  growth on this side too. */
-const STEP_LINE_LIMIT = 10_000;
 
 /** `currentPath()` where the session has it; `null` on older stubs/hosts. */
 function currentPathOf(session: { currentPath?: () => string | null }): string | null {
@@ -1188,9 +1186,7 @@ export class LocalSessionProvider implements DebugSessionProvider {
         if (this.auto) {
           last = this.stepToPause(session);
         } else {
-          const path = currentPathOf(session);
-          last = session.continueSingle();
-          this.appendLines([last], path);
+          last = this.readLine(session);
         }
         this.status = last ? statusOfLine(last.type) : this.status;
         this.choices = last?.type === "choices" ? (last.choices ?? []) : [];
@@ -1220,9 +1216,7 @@ export class LocalSessionProvider implements DebugSessionProvider {
       if (this.debugDriven()) {
         this.advanceDebug("line", false);
       } else {
-        const path = currentPathOf(session);
-        const line = session.continueSingle();
-        this.appendLines([line], path);
+        const line = this.readLine(session);
         this.status = statusOfLine(line.type);
         this.choices = line.type === "choices" ? (line.choices ?? []) : [];
       }
@@ -1237,14 +1231,20 @@ export class LocalSessionProvider implements DebugSessionProvider {
     this.emit();
   }
 
+  /** The next line with text, or the stop before one, on the journaled road.
+   *  Lines without text on the way are appended too. */
+  private readLine(session: StorySessionHandle): SessionLine {
+    return readToText(() => {
+      const path = currentPathOf(session);
+      const line = session.continueSingle();
+      this.appendLines([line], path);
+      return line;
+    });
+  }
+
   private appendLines(lines: SessionLine[], path: string | null = null): void {
     for (const line of lines) {
-      const text = line.text.replace(/\n$/, "");
-      if (text)
-        this.transcript = [
-          ...this.transcript,
-          transcriptLine(text, line.tags, line.source, path),
-        ];
+      this.transcript = [...this.transcript, ...deliveredRows(line, path)];
     }
   }
 
@@ -1286,10 +1286,7 @@ export class LocalSessionProvider implements DebugSessionProvider {
     do {
       const path = currentPathOf(session);
       outcome = session.debugRunToLine();
-      for (const line of outcome.lines) {
-        const text = line.text.replace(/\n$/, "");
-        if (text) rows.push(transcriptLine(text, line.tags, line.source, path));
-      }
+      for (const line of outcome.lines) rows.push(...deliveredRows(line, path));
       steps += 1;
     } while (kind === "run" && outcome.reason.type === "step" && steps < STEP_LINE_LIMIT);
     this.applyDebugOutcome(outcome, stayPaused, rows);
@@ -1303,12 +1300,7 @@ export class LocalSessionProvider implements DebugSessionProvider {
     rows?: TranscriptLine[],
   ): void {
     this.lastOutcome = outcome;
-    const stamped =
-      rows ??
-      outcome.lines.flatMap((line) => {
-        const text = line.text.replace(/\n$/, "");
-        return text ? [transcriptLine(text, line.tags, line.source)] : [];
-      });
+    const stamped = rows ?? outcome.lines.flatMap((line) => deliveredRows(line));
     if (stamped.length > 0) this.transcript = [...this.transcript, ...stamped];
     this.refreshDebug();
     switch (outcome.reason.type) {
@@ -1470,10 +1462,7 @@ export class LocalSessionProvider implements DebugSessionProvider {
         return;
       }
 
-      for (const line of lines) {
-        const text = line.text.replace(/\n$/, "");
-        if (text) allText.push(transcriptLine(text, line.tags, line.source));
-      }
+      for (const line of lines) allText.push(...deliveredRows(line));
 
       const last = lines.at(-1);
       if (last?.type === "choices") {

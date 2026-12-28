@@ -26,12 +26,11 @@
 //!   (`after_glue` is set by a `Glue` and cleared only by visible content).
 //!   That newline is in the current run until the run ends, and a `Glue`
 //!   later in the same run removes it.
-//! - A found newline becomes final the moment its run ends: no later
-//!   `Glue` can reach past visible content or a `Tag`. Until then it is
-//!   tentative, and is dropped exactly when a `Glue` arrives in its run.
-//! - The answer flips to `true` when visible content follows a found
-//!   newline (blank content does not commit it, #3533 and #3535) and
-//!   cannot flip back while the cursor stays put.
+//! - The answer flips to `true` when visible content or a `Tag` follows a
+//!   found newline, as in ink (#3794). Blank content does not commit it
+//!   (#3533 and #3535). That is also where the newline's run ends, so no
+//!   later `Glue` can reach it, and the answer cannot flip back while the
+//!   cursor stays put. Until then a `Glue` drops the found newline.
 //!
 //! Anything other than an append to the transcript at or past the cursor —
 //! a cursor move, or `trim_function_end` removing parts — invalidates the
@@ -41,18 +40,6 @@
 
 use super::{OutputBuffer, OutputPart};
 
-/// The walk's candidate newline.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum Found {
-    /// No surviving newline yet.
-    #[default]
-    None,
-    /// In the current run: a `Glue` in the same run removes it.
-    Tentative,
-    /// Its run has ended (a `Tag` followed it); no `Glue` can reach it.
-    Final,
-}
-
 /// Walk state over `transcript[cursor..]`. See the module doc.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LineCompletion {
@@ -60,8 +47,8 @@ pub(crate) struct LineCompletion {
     completed: bool,
     /// A `Glue` has been seen since the last visible content part.
     after_glue: bool,
-    /// The found newline, if any.
-    found: Found,
+    /// A newline has survived so far; a `Glue` still removes it.
+    found_newline: bool,
 }
 
 impl LineCompletion {
@@ -71,23 +58,17 @@ impl LineCompletion {
             return;
         }
         if part.is_visible() {
-            if self.found != Found::None {
-                self.completed = true;
-            }
+            self.completed = self.found_newline;
             self.after_glue = false;
             return;
         }
         match part {
-            OutputPart::Newline if !self.after_glue && self.found == Found::None => {
-                self.found = Found::Tentative;
-            }
+            OutputPart::Newline if !self.after_glue => self.found_newline = true,
             OutputPart::Glue => {
                 self.after_glue = true;
-                if self.found == Found::Tentative {
-                    self.found = Found::None;
-                }
+                self.found_newline = false;
             }
-            OutputPart::Tag(_) if self.found == Found::Tentative => self.found = Found::Final,
+            OutputPart::Tag(_) => self.completed = self.found_newline,
             _ => {}
         }
     }
@@ -274,9 +255,9 @@ mod tests {
                 true,
             ),
             (
-                "a tag alone does not commit",
+                "a tag commits the line before it (#3794)",
                 alloc::vec![a(), nl.clone(), tag()],
-                false,
+                true,
             ),
         ];
         for (name, parts, want) in cases {

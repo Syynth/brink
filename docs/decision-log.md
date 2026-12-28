@@ -6506,3 +6506,11 @@
 - **SCOPE:** local
 - **WHAT:** **(1)** The space at the start of a one-line `{…}` branch is a spring. Beside other text on the line it becomes part of that text, so `p{x: a} y` is one entry, `p a y`. At the start of a line it stays out of the entry: `{x: a}` is `a`, not ` a` as it was since #3782. **(2)** RULED by the maintainer (#3811): `.brink` shows that space as ink does. `p{if x: a} y` is `p a y`, where it was `pa y`. It goes for a space after `else:`, an alternation's character and a `|` too. `p{if x:a} y` is still `pa y`. The parser is unchanged; lowering reads the space from the tree. **(3)** RULED with it: `a-> k` in `.brink` shows `a K.`, as `.ink` has since #3812, with the same spring. The converter writes `a-> k` as it was, no longer with a space.
 - **WHY:** A space that may or may not show is what springs are for (#3507), and an entry should not start with one. The same line should read the same in both languages.
+
+## A tag finishes the line before it, and a line of only tags has none of its own
+
+- **PROJECT:** brink
+- **SYSTEM:** brink-runtime (`output::completion`, `take_first_line`), brink-ir (native lowering), both surfaces
+- **SCOPE:** local
+- **WHAT:** **(1)** A tag after a line break finishes the line before it, as visible text does (#3794). So tags that only choices or the end follow are a step of their own with empty text, where they were put on the line before. That line is also delivered before the code after the tag runs. A line break right after a tag is kept, and a gather with only tags (`- # t`) adds none, as in ink. **(2)** RULED by the maintainer: in `.brink`, a line of only tags adds no line break, as in ink, so its tags go to the next text. After other text it used to give an empty line with the tags; at the start of a turn it already did this.
+- **WHY:** ink's `Continue` treats a new tag as the end of its lookahead. The same line should mean the same in both languages. The two are one change because either alone would move `.brink` tags to a worse place.
