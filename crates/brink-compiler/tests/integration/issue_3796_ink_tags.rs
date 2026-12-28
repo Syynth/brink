@@ -51,3 +51,55 @@ fn a_tag_after_a_value() {
     assert_eq!(play("{true: {1} # t}"), ["1 #t", "w"]);
     assert_eq!(play("{true: # t} b"), ["b #t", "w"]);
 }
+
+/// Issue #3797: a divert ends the tag, and the story goes there.
+#[test]
+fn a_divert_after_a_tag() {
+    assert_eq!(play("a # t -> k"), ["a kk #t"]);
+    assert_eq!(play("{1} # t -> k"), ["1 kk #t"]);
+    assert_eq!(play("- {1} # t -> k"), ["1 kk #t"]);
+    assert_eq!(play("{true: {1} # t -> k}"), ["1 kk #t"]);
+    assert_eq!(play("a # t ... -> k"), ["a kk #t ..."]);
+    assert_eq!(play("a # {1} -> k"), ["a kk #1"]);
+    assert_eq!(play("a # t -> t ->"), ["a kk #t", "w"]);
+    assert_eq!(play("a # t <- th"), ["a kk #t", "w"]);
+    assert_eq!(play("# t -> k"), ["kk #t"]);
+    assert_eq!(play("# t # u -> k"), ["kk #t #u"]);
+    assert_eq!(play("# t <- th"), ["kk #t", "w"]);
+    assert_eq!(play("- a # t -> k"), ["a kk #t"]);
+    assert_eq!(play("- # t -> k"), ["kk #t"]);
+    assert_eq!(play("{true: a # t -> k}"), ["a kk #t"]);
+    assert_eq!(play("{true: a # t -> t ->}"), ["a kk #t", "w"]);
+    assert_eq!(play("{false: a | b # t -> k}"), ["b kk #t"]);
+    assert_eq!(play("* a # t -> k"), ["[a #t]", "a kk #t"]);
+    assert_eq!(play("* a # t <- th"), ["[a #t]", "a kk #t", "w"]);
+    // Escaped, or not an arrow.
+    assert_eq!(play(r"a # t \-> k"), ["a #t -> k", "w"]);
+    assert_eq!(play("a # t - > k"), ["a #t - > k", "w"]);
+}
+
+/// `->->` after a tag leaves the tunnel.
+#[test]
+fn a_tunnel_return_after_a_tag() {
+    let body = "a -> q ->\nw\n-> END\n=== q ===\nb # t ->->\nwrong";
+    assert_eq!(play(body), ["a b w #t"]);
+}
+
+/// A comment is no part of a tag.
+#[test]
+fn a_comment_after_a_tag() {
+    assert_eq!(play("a # t // c"), ["a #t", "w"]);
+    assert_eq!(play("a # t /* c */"), ["a #t", "w"]);
+    assert_eq!(play("a # t /* c */ u"), ["a #t u", "w"]);
+    assert_eq!(play("a # t /* c */ -> k"), ["a kk #t"]);
+    assert_eq!(play("{true: a /* c */ # t}"), ["a #t", "w"]);
+    assert_eq!(play("* a # t // c"), ["[a #t]", "a #t", "w"]);
+    assert_eq!(play(r"a # http:\/\/x"), ["a #http://x", "w"]);
+}
+
+/// A `{…}` is a value in the tag of an inline branch too.
+#[test]
+fn a_value_in_the_tag_of_an_inline_branch() {
+    assert_eq!(play("{true: a # t {2} v}"), ["a #t 2 v", "w"]);
+    assert_eq!(play("{false: a | a # t {2} v # u}"), ["a #t 2 v #u", "w"]);
+}

@@ -6437,3 +6437,13 @@
 - **WHY:** The game got one line with breaks in it, and the tags were lost. Declined: splitting when the call's output is captured (it can't join `x` to `a`, since `x` is added after the call), and teaching every reader of the transcript to look inside values.
 - **LIMIT:** when a translation swaps two calls that both print several lines, their output keeps the story's order. No text is lost or repeated.
 - **FORMAT:** a saved transcript holding a piece is refused by an older build. Older files load as before.
+
+## A tag in an ink file ends where ink ends it, comments included
+
+- **PROJECT:** brink
+- **SYSTEM:** brink-syntax, `.ink` files only
+- **SCOPE:** moderate
+- **WHAT:** A tag ends at the next `#`, a divert, the end of the line, or the end of its inline branch or choice bracket. A divert after it is followed (#3797). `//` and `/* */` in a tag are comments. `{…}` is a value in every tag.
+- **WHY:** Brink had three rules for where a tag ends, none of them ink's, and dropped the divert without a warning. For comments the maintainer chose to match ink: `# image http://x.png` becomes `image http:`, and `http:\/\/x.png` keeps the address. Declined: keeping `//` as tag text, which reads better for addresses but gives a different tag from ink.
+- **EXCEPTION:** a directive (`#@was(…)`) keeps reading past a divert, because the editor's fixes delete its whole line.
+- **NOT CHANGED:** `.brink` tags, which are raw text to the end of the line by spec.

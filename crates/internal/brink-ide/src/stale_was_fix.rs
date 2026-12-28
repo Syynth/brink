@@ -88,7 +88,8 @@
 //! `leading_body_directives` collect it via `scan_tag_line`, which
 //! classifies a line `TagLineClass::Directives` only when it carries
 //! **exactly one** tag and no plain ones (`brink-syntax`'s `tag_line`
-//! grammar: `tag_line = { tags ~ NEWLINE }`, so the `TAG_LINE` node's own
+//! grammar: `tag_line = { tags ~ divert? ~ NEWLINE }`, where a directive
+//! reads past any `->`, so there is no divert; the `TAG_LINE` node's own
 //! range already includes the trailing `NEWLINE` token when the parser
 //! found one). That is *not* the only way `E095` can fire, though: NS-A2's
 //! `@[was(name)]` **annotation**-line spelling is also collected

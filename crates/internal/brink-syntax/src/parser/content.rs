@@ -8,42 +8,36 @@ use super::Parser;
 /// Parse a content line: mixed content and/or divert, optional tags, then newline.
 ///
 /// ```text
-/// content_line = { mixed_content ~ divert? ~ tags? ~ NEWLINE }
+/// content_line = { mixed_content ~ (divert ~ tags? | tags ~ divert?)? ~ NEWLINE }
 /// ```
 ///
 /// A content line may start with mixed content, a divert, or both (text then divert).
 pub(crate) fn content_line(p: &mut Parser<'_, '_>) {
     p.start_node(CONTENT_LINE);
 
-    // If we start at a divert, skip mixed_content and go straight to divert
-    if super::divert::at_divert(p) {
-        super::divert::divert(p);
-        // After a tunnel call `-> target ->`, the `->->` remains as a separate
-        // divert token. Parse it as a second divert on the same content line.
-        if super::divert::at_divert(p) {
-            super::divert::divert(p);
-        }
-    } else {
+    if !super::divert::at_divert(p) {
         mixed_content(p);
-        // After mixed content, check for a trailing divert
-        if super::divert::at_divert(p) {
-            super::divert::divert(p);
-            // Same tunnel-call trailing `->->` handling
-            if super::divert::at_divert(p) {
-                super::divert::divert(p);
-            }
-        }
     }
-
-    if p.current() == HASH {
-        super::tag::tags(p);
-    }
+    trailing_divert_and_tags(p);
     if p.at(NEWLINE) {
         p.bump();
     } else if !p.at_eof() {
         p.error("expected newline at end of content line".into());
     }
     p.finish_node();
+}
+
+/// Parse the end of a line of content: a divert, tags, or both. ink has the
+/// tags first; brink takes either order.
+pub(crate) fn trailing_divert_and_tags(p: &mut Parser<'_, '_>) {
+    let diverts = super::divert::at_divert(p);
+    super::divert::trailing_divert(p);
+    if p.current() == HASH {
+        super::tag::tags(p, &[]);
+        if !diverts {
+            super::divert::trailing_divert(p);
+        }
+    }
 }
 
 /// Parse mixed content: a sequence of content elements (text, glue, inline
@@ -63,6 +57,8 @@ pub(crate) fn mixed_content(p: &mut Parser<'_, '_>) {
             DIVERT | TUNNEL_ONWARDS | THREAD if p.nth_raw(0) == WHITESPACE => text_content(p),
 
             // Stop characters for mixed content
+            HASH if super::tag::space_before_tags_is_text(p) => text_content(p),
+
             NEWLINE | EOF | HASH | DIVERT | TUNNEL_ONWARDS | THREAD => break,
 
             // Glue `<>`

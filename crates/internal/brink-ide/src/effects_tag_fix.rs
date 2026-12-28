@@ -92,6 +92,8 @@
 
 use brink_db::ProjectDb;
 use brink_ir::{Diagnostic, DiagnosticCode};
+use brink_syntax::SyntaxKind;
+use rowan::TextRange;
 
 use crate::fix::{Applicability, Fix, FixCx, Fixer};
 use crate::rename::FileEdit;
@@ -187,7 +189,9 @@ fn effects_tag_fix(db: &ProjectDb, d: &Diagnostic) -> Vec<Fix> {
     // token *inside* `TAG_LINE` before finishing the node
     // (`parser::tag::tag_line`), so replacing that wider range would eat
     // the newline and glue the next line onto this one.
-    let range = tag.syntax().text_range();
+    let Some(range) = range_without_trailing_comment(&tag) else {
+        return Vec::new();
+    };
     vec![Fix {
         code: DiagnosticCode::E110,
         title: "Rewrite to the `@[effects(…)]` annotation spelling".to_owned(),
@@ -199,6 +203,24 @@ fn effects_tag_fix(db: &ProjectDb, d: &Diagnostic) -> Vec<Fix> {
         }],
         caret: None,
     }]
+}
+
+/// The tag up to the end of its text, so a comment after it stays. `None` when
+/// a comment sits inside the text, where the rewrite would lose it.
+fn range_without_trailing_comment(tag: &brink_syntax::ast::Tag) -> Option<TextRange> {
+    use brink_syntax::ast::AstNode as _;
+
+    let end = tag
+        .contents()
+        .filter(|child| child.kind() != SyntaxKind::WHITESPACE)
+        .last()?
+        .text_range()
+        .end();
+    let comment_inside = tag
+        .syntax()
+        .children_with_tokens()
+        .any(|child| child.kind() == SyntaxKind::BLOCK_COMMENT && child.text_range().start() < end);
+    (!comment_inside).then(|| TextRange::new(tag.syntax().text_range().start(), end))
 }
 
 // ── Legacy colon-grammar parse (mirrors `parse_effects_clauses`) ────────────
@@ -485,6 +507,29 @@ mod tests {
             patched,
             "VAR mood = 5\n\n-> greet\n\n=== greet ===\n@[effects(reads(mood))]\nMood is {mood}.\n-> END\n"
         );
+    }
+
+    /// A comment after the directive stays; one inside it would be lost, so
+    /// there is no fix.
+    #[test]
+    fn e110_keeps_a_comment_after_the_directive() {
+        let story = |line: &str| format!("-> greet\n\n=== greet ===\n{line}\nHi.\n-> END\n");
+        for (line, fixed) in [
+            ("#@effects(pure) // why", Some("@[effects(pure)] // why")),
+            (
+                "#@effects(pure) /* why */",
+                Some("@[effects(pure)] /* why */"),
+            ),
+            ("#@effects(/* why */ pure)", None),
+        ] {
+            let src = story(line);
+            let session = session_with("test.ink", &src);
+            let file = session.file_id("test.ink").expect("file id");
+            let off = u32::try_from(src.find("#@effects").expect("cursor site")).expect("fits");
+            let fixes = fixes_at(&FixCx::new(session.db()), file, off);
+            let patched = fixes.first().map(|fix| applied(&src, fix));
+            assert_eq!(patched, fixed.map(story), "{line}");
+        }
     }
 
     #[test]
