@@ -115,7 +115,13 @@ fn ink_implied_empty_then_arm_is_disjoint_from_the_else_arm() {
             cond.branches[0].condition.is_some(),
             "the implied arm tests the condition"
         );
-        assert!(cond.branches[0].body.stmts.is_empty(), "and prints nothing");
+        // Only the line break every multi-line arm starts with, which shows
+        // when there is text before the block (issue #3781).
+        assert!(
+            matches!(cond.branches[0].body.stmts[..], [Stmt::EndOfLine]),
+            "and prints nothing: {:?}",
+            cond.branches[0].body.stmts
+        );
         assert!(
             cond.branches[1].condition.is_none(),
             "the else arm keeps none"

@@ -22,7 +22,7 @@ pub struct ContentAccumulator<B: BodyBackend> {
     /// tracked only by callers that buffer raw tokens (branch bodies — see
     /// [`Self::note_range`]'s doc). Top-level content lines never call the
     /// range-tracking pushers: their whole-line `ptr` comes from
-    /// `ContentLineOutput::Content` instead, so this stays `None` for them
+    /// [`ContentLineOutput`] instead, so this stays `None` for them
     /// and `flush` produces `ptr: None` exactly as before.
     pending_range: Option<TextRange>,
     last_pushed_was_content: bool,
@@ -205,49 +205,17 @@ impl<B: BodyBackend> ContentAccumulator<B> {
 
 impl<B: BodyBackend> Integrate<ContentLineOutput> for ContentAccumulator<B> {
     fn integrate(&mut self, output: ContentLineOutput) -> HandleResult {
-        match output {
-            ContentLineOutput::Content {
-                content,
-                divert,
-                ends_with_glue,
-            } => {
-                self.backend.push_stmt(Stmt::Content(content));
-                self.last_pushed_was_content = true;
-                if let Some(d) = divert {
-                    self.backend.push_stmt(d);
-                    self.last_pushed_was_content = false;
-                } else if !ends_with_glue {
-                    self.push_eol();
-                }
-                HandleResult::Block
-            }
-            ContentLineOutput::BareDivert(stmt) => {
-                self.backend.push_stmt(stmt);
-                self.last_pushed_was_content = false;
-                HandleResult::Block
-            }
-            ContentLineOutput::PromotedBlock {
-                stmt,
-                trailing_content,
-                divert,
-                needs_eol,
-            } => {
-                self.backend.push_stmt(stmt);
-                self.last_pushed_was_content = false;
-                if let Some(tc) = trailing_content {
-                    self.backend.push_stmt(Stmt::Content(tc));
-                    self.last_pushed_was_content = true;
-                }
-                if let Some(d) = divert {
-                    self.backend.push_stmt(d);
-                    self.last_pushed_was_content = false;
-                } else if needs_eol {
-                    self.push_eol();
-                }
-                HandleResult::Block
-            }
-            ContentLineOutput::Empty => HandleResult::Inline,
+        if output.content.is_empty() && output.divert.is_none() {
+            return HandleResult::Inline;
         }
+        let needs_eol = output.divert.is_none() && !output.ends_with_glue;
+        for stmt in output.content.into_iter().chain(output.divert) {
+            self.push_stmt(stmt);
+        }
+        if needs_eol {
+            self.push_eol();
+        }
+        HandleResult::Block
     }
 }
 

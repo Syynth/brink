@@ -11,11 +11,14 @@ use crate::{
 };
 
 use super::backbone::{BodyChild, classify_body_child};
-use super::content::{ContentAccumulator, DirectBackend, lower_content_node_children, lower_tags};
+use super::content::{
+    ContentAccumulator, DirectBackend, line_ends_with_glue, lower_content_node_children,
+    lower_line_content, lower_tags,
+};
 use super::context::{LowerScope, LowerSink, Lowered};
 use super::divert::LowerDivert;
 use super::expr::LowerExpr;
-use super::helpers::{content_ends_with_glue, name_from_ident};
+use super::helpers::name_from_ident;
 
 // ─── LowerChoice trait ──────────────────────────────────────────────
 
@@ -334,36 +337,20 @@ pub fn lower_gather_to_block(
         .label()
         .and_then(|l| name_from_ident(&l.identifier()?));
 
-    let content = gather.mixed_content().map(|mc| Content {
-        ptr: None,
-        parts: lower_content_node_children(mc.syntax(), scope, sink),
-        tags: Vec::new(),
-    });
-
     let divert_stmt = gather
         .divert()
         .and_then(|d| d.lower_divert(scope, sink).ok());
     let tags = lower_tags(gather.tags(), scope, sink);
-
-    let mut stmts = Vec::new();
-    let has_content = content
-        .as_ref()
-        .is_some_and(|c| !c.parts.is_empty() || !tags.is_empty());
-    let ends_glue = content
-        .as_ref()
-        .is_some_and(|c| content_ends_with_glue(&c.parts));
-    if let Some(c) = content
-        && has_content
-    {
-        stmts.push(Stmt::Content(Content {
-            ptr: None,
-            parts: c.parts,
-            tags,
-        }));
-    }
+    let mut stmts = lower_line_content(
+        gather.mixed_content().as_ref().map(AstNode::syntax),
+        tags,
+        None,
+        scope,
+        sink,
+    );
     if let Some(d) = divert_stmt {
         stmts.push(d);
-    } else if has_content && !ends_glue {
+    } else if !stmts.is_empty() && !line_ends_with_glue(&stmts) {
         stmts.push(Stmt::EndOfLine);
     }
 

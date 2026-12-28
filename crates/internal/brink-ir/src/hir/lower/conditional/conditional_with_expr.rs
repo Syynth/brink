@@ -88,7 +88,10 @@ fn lower_conditional_with_expr(
                 ptr: implicit_then_arm_span(&ml_branches, &only, scope),
                 condition: Some(condition.clone()),
                 binding: None,
-                body: Block::default(),
+                body: Block {
+                    stmts: vec![Stmt::EndOfLine],
+                    ..Block::default()
+                },
                 container_id: None,
             });
         }

@@ -1,16 +1,115 @@
 use brink_syntax::ast::{self, AstNode};
 
 use crate::provenance::NodeClass;
-use crate::{ContentPart, DiagnosticCode, Tag};
+use crate::{Content, ContentPart, DiagnosticCode, KindToken, Provenance, Stmt, Tag};
 
-use super::super::conditional::lower_inline_logic_into_parts;
+use super::super::conditional::{lower_inline_logic_into_parts, lower_multiline_block_from_inline};
 use super::super::context::{LowerScope, LowerSink};
 use super::super::directive::parse_directive_tag;
+use super::super::helpers::content_ends_with_glue;
 
 /// Lower the inline content children of a syntax node (`TEXT`, `GLUE`, `ESCAPE`,
 /// `INLINE_LOGIC`) into a `Vec` of `ContentPart`s.
 pub fn lower_content_node_children(
     node: &brink_syntax::SyntaxNode,
+    scope: &LowerScope,
+    sink: &mut impl LowerSink,
+) -> Vec<ContentPart> {
+    lower_content_elements(node.children_with_tokens(), scope, sink)
+}
+
+/// Lower a line's content as the statements it makes. Usually that is one
+/// `Content`, holding `ptr`. A multi-line `{…}` is a block of its own, so a
+/// line with one is split around it (issue #3781):
+///
+/// ```ink
+/// I have {n > 1:
+///   many coins
+/// }, she said.
+/// ```
+///
+/// `tags` go on the content after the last block, where ink puts them. The
+/// result is empty only for a line with no content and no tags.
+pub fn lower_line_content(
+    node: Option<&brink_syntax::SyntaxNode>,
+    tags: Vec<Tag>,
+    ptr: Option<Provenance>,
+    scope: &LowerScope,
+    sink: &mut impl LowerSink,
+) -> Vec<Stmt> {
+    let mut stmts = Vec::new();
+    let mut run: Vec<brink_syntax::SyntaxElement> = Vec::new();
+    for child in node
+        .into_iter()
+        .flat_map(brink_syntax::SyntaxNode::children_with_tokens)
+    {
+        let block = child
+            .as_node()
+            .and_then(|n| ast::InlineLogic::cast(n.clone()))
+            .and_then(|inline| lower_multiline_block_from_inline(&inline, scope, sink));
+        if let Some(block) = block {
+            let mut before = lower_run(std::mem::take(&mut run), Vec::new(), scope, sink);
+            // `I <> {x:`: as text, the space would end the glue, which has
+            // the block's own line break to join.
+            if let Some(Stmt::Content(content)) = &mut before
+                && let [.., ContentPart::Glue, last @ ContentPart::Text(_)] =
+                    content.parts.as_mut_slice()
+                && matches!(last, ContentPart::Text(t) if t.trim().is_empty())
+            {
+                *last = ContentPart::Spring;
+            }
+            stmts.extend(before);
+            stmts.push(block);
+        } else {
+            run.push(child);
+        }
+    }
+    let whole_line = stmts.is_empty();
+    let mut last = lower_run(run, tags, scope, sink);
+    if whole_line && let Some(Stmt::Content(content)) = &mut last {
+        content.ptr = ptr;
+    }
+    stmts.extend(last);
+    stmts
+}
+
+/// The part of a split line between two blocks, or nothing if it is empty.
+fn lower_run(
+    run: Vec<brink_syntax::SyntaxElement>,
+    tags: Vec<Tag>,
+    scope: &LowerScope,
+    sink: &mut impl LowerSink,
+) -> Option<Stmt> {
+    let range = run
+        .iter()
+        .filter_map(|child| child.as_node().map(brink_syntax::SyntaxNode::text_range))
+        .reduce(rowan::TextRange::cover);
+    let parts = lower_content_elements(run, scope, sink);
+    if parts.is_empty() && tags.is_empty() {
+        return None;
+    }
+    Some(Stmt::Content(Content {
+        // No node spans just this run: see `ContentAccumulator::flush`.
+        ptr: range.map(|range| {
+            Provenance::new(
+                scope.file_id,
+                range,
+                KindToken::synthetic(NodeClass::Content),
+            )
+        }),
+        parts,
+        tags,
+    }))
+}
+
+/// Whether a line's statements need no line break after them: the line ends
+/// in glue.
+pub fn line_ends_with_glue(stmts: &[Stmt]) -> bool {
+    matches!(stmts.last(), Some(Stmt::Content(c)) if content_ends_with_glue(&c.parts))
+}
+
+fn lower_content_elements(
+    children: impl IntoIterator<Item = brink_syntax::SyntaxElement>,
     scope: &LowerScope,
     sink: &mut impl LowerSink,
 ) -> Vec<ContentPart> {
@@ -25,7 +124,7 @@ pub fn lower_content_node_children(
     // as two parts, each part's edge whitespace became a spring and the
     // two collapsed to one space (#2975).
     let mut after_text = false;
-    for child in node.children_with_tokens() {
+    for child in children {
         let rowan::NodeOrToken::Node(child_node) = child else {
             ws_before = child.kind() == SyntaxKind::WHITESPACE;
             continue;
