@@ -131,3 +131,40 @@ fn a_space_beside_braces_is_kept() {
         assert_eq!(brink(line), shown, "{line}");
     }
 }
+
+/// Issue #3806: a one-line `{…}` is part of its line, at the start of it too.
+#[test]
+fn a_line_can_start_with_braces() {
+    for (line, shown) in [
+        ("{if true: a} y", &["a y", "w"][..]),
+        ("{if true: a else: b} y", &["a y", "w"]),
+        ("{if false: a} y", &["y", "w"]),
+        ("{if false: a else: b} -> k", &["b K."]),
+        ("{& a|b}", &["a", "w"]),
+        ("{& a|b} y", &["a y", "w"]),
+        ("{if true: a}{& c|d} y", &["ac y", "w"]),
+        ("x {if true: a} -> q ->", &["x a b", "w"]),
+        ("{& a|b} # t", &["a #t", "w"]),
+    ] {
+        assert_eq!(brink(line), shown, "{line}");
+    }
+}
+
+/// One inside another keeps its place.
+#[test]
+fn braces_inside_braces_keep_their_place() {
+    for (line, shown) in [
+        ("p {if true: {if true: a}} y", &["p a y", "w"][..]),
+        ("p {if true: {& a|b}} y", &["p a y", "w"]),
+        ("p {if true: {if true: a} z} y", &["p a z y", "w"]),
+    ] {
+        assert_eq!(brink(line), shown, "{line}");
+    }
+}
+
+/// Over several lines it is still a block.
+#[test]
+fn braces_over_several_lines_are_a_block() {
+    assert_eq!(brink("{if true {\n    a\n    c\n  }}"), ["a", "c", "w"]);
+    assert_eq!(brink("{&\n    - a\n    - c\n  }"), ["a", "w"]);
+}

@@ -300,7 +300,7 @@ fn lower_choice_region(
             N::CONDITIONAL_BLOCK => {
                 if let Some(cb) = ast::ConditionalBlock::cast(child) {
                     parts.push(ContentPart::InlineConditional(lower_conditional(
-                        file_id, &cb, elements, diags,
+                        file_id, &cb, elements, diags, true,
                     )));
                 }
             }

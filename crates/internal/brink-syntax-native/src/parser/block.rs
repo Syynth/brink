@@ -280,6 +280,9 @@ pub(crate) fn body_line(p: &mut Parser<'_, '_>) {
             super::choice::choice_point(p);
             p.set_cue_chain(false);
         }
+        L_BRACE if super::family::starts_a_line_of_text(p, false) => {
+            super::content::content_line(p);
+        }
         L_BRACE if super::family::at_conditional(p) => {
             super::family::conditional_block(p);
             p.set_cue_chain(false);

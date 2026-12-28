@@ -70,11 +70,14 @@ fn diag(file: FileId, range: rowan::TextRange, code: DiagnosticCode) -> Diagnost
 /// `hir::emit_native` (the respell emitter), not here: it has no `emit_*`
 /// path that re-shapes an ink-sourced `CondKind::IfElse` into this nesting
 /// — see that module's doc for the corrected framing.
+///
+/// `inline`: in a line of text, where a one-line arm doesn't end the line.
 pub(super) fn lower_conditional(
     file_id: FileId,
     cb: &ast::ConditionalBlock,
     elements: &mut Elements,
     diags: &mut Vec<Diagnostic>,
+    inline: bool,
 ) -> Conditional {
     let ptr = native_provenance(file_id, NodeClass::Conditional, cb.syntax());
 
@@ -110,7 +113,7 @@ pub(super) fn lower_conditional(
             native_provenance(file_id, NodeClass::ConditionalBranch, arm.syntax())
         });
         let if_body = if_arm.map_or_else(Block::default, |arm| {
-            lower_arm_items(file_id, arm.syntax(), elements, diags)
+            lower_arm_items(file_id, arm.syntax(), elements, diags, inline)
         });
         branches.push(CondBranch {
             ptr: if_ptr,
@@ -121,7 +124,7 @@ pub(super) fn lower_conditional(
         });
         if let Some(eb) = cb.else_arm() {
             let else_ptr = native_provenance(file_id, NodeClass::ConditionalBranch, eb.syntax());
-            let else_body = lower_arm_items(file_id, eb.syntax(), elements, diags);
+            let else_body = lower_arm_items(file_id, eb.syntax(), elements, diags, inline);
             branches.push(CondBranch {
                 ptr: else_ptr,
                 // Scoped strictly to the success arm — the `else` never
@@ -223,27 +226,23 @@ fn lower_arm_items(
     arm_syntax: &SyntaxNode,
     elements: &mut Elements,
     diags: &mut Vec<Diagnostic>,
+    inline: bool,
 ) -> Block {
-    if let Some(block_node) = arm_syntax.children().find(|n| n.kind() == N::BLOCK) {
-        let items: Vec<SyntaxNode> = block_node.children().collect();
-        let stmts = lower_items(file_id, &items, 0, elements, diags);
-        let tail = crate::tail_from_stmts(&stmts);
-        Block {
-            label: None,
-            stmts,
-            container_id: None,
-            tail,
-        }
-    } else {
-        let items: Vec<SyntaxNode> = arm_syntax.children().collect();
-        let stmts = lower_items(file_id, &items, 0, elements, diags);
-        let tail = crate::tail_from_stmts(&stmts);
-        Block {
-            label: None,
-            stmts,
-            container_id: None,
-            tail,
-        }
+    let braced = arm_syntax.children().find(|n| n.kind() == N::BLOCK);
+    let items: Vec<SyntaxNode> = braced.as_ref().unwrap_or(arm_syntax).children().collect();
+    let mut stmts = lower_items(file_id, &items, 0, elements, diags);
+    if inline
+        && matches!(stmts.last(), Some(Stmt::EndOfLine))
+        && !arm_syntax.text().contains_char('\n')
+    {
+        stmts.pop();
+    }
+    let tail = crate::tail_from_stmts(&stmts);
+    Block {
+        label: None,
+        stmts,
+        container_id: None,
+        tail,
     }
 }
 
