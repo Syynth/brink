@@ -26,6 +26,7 @@ pub struct ContentAccumulator<B: BodyBackend> {
     /// and `flush` produces `ptr: None` exactly as before.
     pending_range: Option<TextRange>,
     last_pushed_was_content: bool,
+    last_returned_to_line: bool,
 }
 
 impl<B: BodyBackend> ContentAccumulator<B> {
@@ -36,6 +37,7 @@ impl<B: BodyBackend> ContentAccumulator<B> {
             parts: Vec::new(),
             pending_range: None,
             last_pushed_was_content: false,
+            last_returned_to_line: false,
         }
     }
 
@@ -179,6 +181,11 @@ impl<B: BodyBackend> ContentAccumulator<B> {
         }
     }
 
+    /// Whether the last thing handled was a tunnel call or a thread.
+    pub fn last_returns_to_line(&self) -> bool {
+        self.last_returned_to_line
+    }
+
     /// Push a raw statement (bypasses part buffering).
     pub fn push_stmt(&mut self, stmt: Stmt) {
         self.last_pushed_was_content = matches!(&stmt, Stmt::Content(_));
@@ -208,11 +215,10 @@ impl<B: BodyBackend> Integrate<ContentLineOutput> for ContentAccumulator<B> {
         if output.content.is_empty() && output.divert.is_none() {
             return HandleResult::Inline;
         }
-        let needs_eol = output.divert.is_none() && !output.ends_with_glue;
         for stmt in output.content.into_iter().chain(output.divert) {
             self.push_stmt(stmt);
         }
-        if needs_eol {
+        if output.needs_eol {
             self.push_eol();
         }
         HandleResult::Block
@@ -235,18 +241,21 @@ impl<B: BodyBackend> Integrate<LogicLineOutput> for ContentAccumulator<B> {
 impl<B: BodyBackend> Integrate<Stmt> for ContentAccumulator<B> {
     fn integrate(&mut self, stmt: Stmt) -> HandleResult {
         self.flush();
+        self.last_returned_to_line = stmt.returns_to_line();
         self.last_pushed_was_content = false;
         self.backend.push_stmt(stmt);
         HandleResult::Block
     }
 }
 
+/// A multi-line `{…}` on lines of its own. ink ends its last line like any
+/// other, whatever its arms hold (#3800).
 impl<B: BodyBackend> Integrate<Option<Stmt>> for ContentAccumulator<B> {
     fn integrate(&mut self, output: Option<Stmt>) -> HandleResult {
         if let Some(stmt) = output {
             self.flush();
-            self.last_pushed_was_content = false;
             self.backend.push_stmt(stmt);
+            self.push_eol();
             HandleResult::Block
         } else {
             HandleResult::Inline
@@ -259,6 +268,12 @@ impl<B: BodyBackend> Integrate<TagLineOutput> for ContentAccumulator<B> {
         if output.tags.is_empty() && output.divert.is_none() {
             return HandleResult::Inline;
         }
+        // In a block, the tags can follow text, whose line ends here.
+        let ends_text = self.has_buffered_parts()
+            && match &output.divert {
+                None => !self.ends_with_glue(),
+                Some(divert) => divert.returns_to_line(),
+            };
         self.flush();
         // Issue #3534: a tag-only line contributes its tags and NOTHING
         // else — ink's parser appends a line's `"\n"` only when the line
@@ -278,6 +293,9 @@ impl<B: BodyBackend> Integrate<TagLineOutput> for ContentAccumulator<B> {
             self.backend.push_stmt(divert);
         }
         self.last_pushed_was_content = false;
+        if ends_text {
+            self.push_eol();
+        }
         HandleResult::Block
     }
 }

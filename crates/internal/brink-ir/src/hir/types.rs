@@ -1678,6 +1678,15 @@ pub enum Stmt {
     EndElementRun,
 }
 
+impl Stmt {
+    /// Whether the story comes back to this line afterwards, unlike `-> k`:
+    /// a tunnel call or a thread.
+    #[must_use]
+    pub fn returns_to_line(&self) -> bool {
+        matches!(self, Self::TunnelCall(_) | Self::ThreadStart(_))
+    }
+}
+
 // ─── T1b superset: multi-line `~ { … }` blocks ──────────────────────
 //
 // Deliberately a CLOSED set of statement kinds with no variant for any

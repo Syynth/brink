@@ -102,10 +102,21 @@ fn lower_run(
     }))
 }
 
-/// Whether a line's statements need no line break after them: the line ends
-/// in glue.
-pub fn line_ends_with_glue(stmts: &[Stmt]) -> bool {
-    matches!(stmts.last(), Some(Stmt::Content(c)) if content_ends_with_glue(&c.parts))
+/// Whether a line needs a line break after its content and the divert that
+/// ends it. The break is never reached after `-> k`. A tunnel call or a thread
+/// comes back to it (#3800), and ink leaves it out only when the line has
+/// nothing before the call, or just tags.
+pub fn line_needs_eol(content: &[Stmt], divert: Option<&Stmt>) -> bool {
+    match divert {
+        None => match content.last() {
+            Some(Stmt::Content(c)) => !content_ends_with_glue(&c.parts),
+            last => last.is_some(),
+        },
+        Some(divert) => {
+            let only_tags = matches!(content, [Stmt::Content(c)] if c.parts.is_empty());
+            divert.returns_to_line() && !content.is_empty() && !only_tags
+        }
+    }
 }
 
 fn lower_content_elements(

@@ -6,7 +6,7 @@ use crate::provenance::NodeClass;
 use super::super::context::{LowerScope, LowerSink, Lowered};
 use super::super::divert::LowerDivert;
 use super::LowerBody;
-use super::helpers::{line_ends_with_glue, lower_line_content, lower_tags};
+use super::helpers::{line_needs_eol, lower_line_content, lower_tags};
 
 /// Structured output from lowering a [`ast::ContentLine`].
 pub struct ContentLineOutput {
@@ -15,7 +15,7 @@ pub struct ContentLineOutput {
     pub content: Vec<Stmt>,
     /// The divert at the end of the line.
     pub divert: Option<Stmt>,
-    pub ends_with_glue: bool,
+    pub needs_eol: bool,
 }
 
 impl LowerBody for ast::ContentLine {
@@ -38,7 +38,7 @@ impl LowerBody for ast::ContentLine {
             .divert()
             .and_then(|dn| dn.lower_divert(scope, sink).ok());
         Ok(ContentLineOutput {
-            ends_with_glue: line_ends_with_glue(&content),
+            needs_eol: line_needs_eol(&content, divert.as_ref()),
             content,
             divert,
         })

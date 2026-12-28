@@ -1091,7 +1091,15 @@ pub(super) fn lower_content_run(
         }
     }
 
+    // `text -> tunnel ->`: the break comes after the call (#3800).
+    let ends_call = parts.is_empty()
+        && tags.is_empty()
+        && matches!(out.as_slice(), [.., Stmt::Content(c), call]
+            if !c.parts.is_empty() && call.returns_to_line());
     flush_content(&mut parts, &mut tags, &mut out, line_prov, trailing_eol);
+    if ends_call && trailing_eol {
+        out.push(Stmt::EndOfLine);
+    }
     out
 }
 
