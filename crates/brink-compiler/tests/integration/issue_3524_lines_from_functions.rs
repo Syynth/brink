@@ -1,6 +1,7 @@
 //! Issue #3524: a function that prints several lines, called inside a line
 //! of text, gave the host one line with breaks in it. ink ends a line at
-//! each break. The expected lines are inkjs's (`tools/inkjs-oracle`).
+//! each break. The function's tags were lost as well (#3791). The expected
+//! lines are inkjs's (`tools/inkjs-oracle`).
 
 // Integration-test convention across this directory: helpers outside
 // `#[test]` fns are not covered by clippy.toml's test carve-out.
@@ -182,4 +183,37 @@ fn each_line_names_its_own_source() {
     }
     let found: Vec<(&str, &str)> = found.iter().map(|(t, s)| (t.trim(), s.trim())).collect();
     assert_eq!(found, [("xa", "x{f()}z"), ("b", "b"), ("c1z", "x{f()}z")]);
+}
+
+/// Issue #3791: the tags of a line a function printed.
+#[test]
+fn a_functions_tags_go_with_their_lines() {
+    let one = "a # ta\n~ return \"R\"";
+    let two = "a # ta\nb # tb\n~ return \"R\"";
+    assert_eq!(play("x{f()}z", one), ["xa Rz #ta"]);
+    assert_eq!(play("x{f()}z # q", one), ["xa Rz #ta #q"]);
+    assert_eq!(play("x{f()}z", two), ["xa #ta", "b Rz #tb"]);
+    assert_eq!(play("x{f()}z # q", two), ["xa #ta", "b Rz #tb #q"]);
+    assert_eq!(
+        play("x{f()}y{f()}z", two),
+        ["xa #ta", "b Rya #tb #ta", "b Rz #tb"]
+    );
+    assert_eq!(play("x{f()}z", "# ta\n~ return \"R\""), ["xRz #ta"]);
+    let g = format!("{one}\n\n=== function g() ===\n1{{f()}}2 # tg\n3\n~ return 4");
+    assert_eq!(play("x{g()}z", &g), ["x1a R2 #ta #tg", "34z"]);
+}
+
+/// A choice shows the tags too, and so does its line once it's chosen.
+#[test]
+fn a_choices_text_keeps_a_functions_tags() {
+    let source = "* x{f()}z # q\n  y\n-> END\n\n=== function f() ===\na # ta\n~ return 1\n";
+    let mut story = load("story.ink", source);
+    let step = story.continue_single().expect("runtime");
+    let Step::Choices(choices) = step else {
+        unreachable!("expected choices, got {step:?}");
+    };
+    assert_eq!(choices[0].text, "xa 1z");
+    assert_eq!(choices[0].tags, ["ta", "q"]);
+    story.choose(0).expect("choose");
+    assert_eq!(lines(&mut story), ["xa 1z #ta #q", "y"]);
 }

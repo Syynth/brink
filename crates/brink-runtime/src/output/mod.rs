@@ -700,17 +700,11 @@ impl OutputBuffer {
     /// exception — the mark no longer names the active target), the
     /// ordinary [`Self::push_newline`] rules apply.
     pub(crate) fn push_newline_in_function(&mut self, function: Option<OutputMark>) {
-        // A tag counts as output here, wherever it is kept.
+        // A tag counts as output here.
         let printed = |part: &OutputPart| part.is_visible() || matches!(part, OutputPart::Tag(_));
-        let fragment_has_tag = self.fragment_depth > 0
-            && self
-                .fragment_pending_tags
-                .last()
-                .is_some_and(|tags| !tags.is_empty());
         if let Some(mark) = function
             && mark.capture_depth == self.capture_depth
             && mark.fragment_depth == self.fragment_depth
-            && !fragment_has_tag
             && self
                 .target_ref()
                 .get(mark.len..)
@@ -1006,8 +1000,9 @@ impl OutputBuffer {
     }
 
     /// [`Self::push_emitted_line_ref`] for a line with a slot whose output
-    /// has line breaks of its own (#3524). The line goes in as pieces with
-    /// that output between them, so the breaks end lines like any others.
+    /// has line breaks or tags of its own (#3524, #3791). The line goes in as
+    /// pieces with that output between them, so its breaks end lines and its
+    /// tags stay with their line.
     #[expect(
         clippy::too_many_arguments,
         reason = "the line plus the tables that say which pieces are blank"
@@ -1062,7 +1057,13 @@ impl OutputBuffer {
     fn push_fragment_parts(&mut self, idx: u32) {
         let parts = self.fragments.parts(idx).unwrap_or_default().to_vec();
         for part in parts {
-            self.push_part(part);
+            match part {
+                // A fragment being captured lists its tags too.
+                OutputPart::Tag(tag) if self.capture_depth == 0 && self.fragment_depth > 0 => {
+                    self.push_fragment_tag(tag);
+                }
+                part => self.push_part(part),
+            }
         }
     }
 
@@ -1073,7 +1074,7 @@ impl OutputBuffer {
     pub fn push_value_ref(&mut self, value: Value) {
         match value {
             Value::Null => {}
-            // Its line breaks end lines like any others (#3524).
+            // Its line breaks and tags count like any others (#3524).
             Value::FragmentRef(idx) if self.fragments.breaks_line(idx) => {
                 self.push_fragment_parts(idx);
             }
@@ -1305,13 +1306,12 @@ fn resolve_parts(
                 }
                 since_newline = out.len();
             }
-            OutputPart::Glue
-            | OutputPart::Checkpoint
+            OutputPart::Glue => after_glue = true,
+            // No text of their own.
+            OutputPart::Checkpoint
             | OutputPart::Tag(_)
             | OutputPart::ElementAttach(..)
-            | OutputPart::ElementAttachEnd => {
-                after_glue = true;
-            }
+            | OutputPart::ElementAttachEnd => {}
         }
     }
 
