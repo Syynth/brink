@@ -318,12 +318,12 @@ is part of the same definition's execution, not a separate callable.
 - Interpolation/printing (`{x}`) accepts every type — display is
   universal, not a coercion.
 - **`string + T` display-concatenation (RULED 2026-08-01, issue #1911):**
-  `+` between a `string` and an `int`/`float`, in either operand order,
+  `+` between a `string` and an `int`/`float`/`bool`, in either operand order,
   types as `string` — not the same-type unify every other arithmetic use
   of `+` gets. This is not a design choice so much as a description of
   what the runtime has always done: `value_ops::binary_op`'s
-  `String`/`Int` and `String`/`Float` `Add` arms already stringify the
-  numeric operand unconditionally, with no fault path, so a stricter
+  `String` `Add` arms already stringify the other operand
+  unconditionally, with no fault path, so a stricter
   compile-time rule would reject code the interpreter accepts and runs
   correctly — the worst class of diagnostic bug on a checker whose whole
   purpose is to be turned on over real stories. `"score: " + points` and
@@ -333,9 +333,9 @@ is part of the same definition's execution, not a separate callable.
   intentionally narrow, matching the runtime exactly rather than
   generalizing to "string + T": `Add` only (there is no string-numeric
   `Sub`/`Mul`/`Div`/`Mod` at runtime — those keep the same-type unify and
-  still report `E066`), and `Int`/`Float` only (`Bool` has no
-  `String`/`Bool` `Add` arm at runtime either, so `"x" + true` is still a
-  genuine `E066` conflict, not display concatenation). The rule covers
+  still report `E066`), and `Int`/`Float`/`Bool` only.
+  `Bool` joined with #3823, when the runtime took on ink's rule for it:
+  `"x" + true` is `xtrue`. The rule covers
   `+=` too, not just infix `+`: `keys += total` is the same runtime `Add`
   arm as `keys = keys + total` (review finding on this issue's own PR —
   `Stmt::Assignment`/`BlockStmt::Assignment`'s `AssignOp::Add` is a

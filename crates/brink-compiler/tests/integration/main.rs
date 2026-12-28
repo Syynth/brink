@@ -61,6 +61,7 @@ mod issue_3800_tunnel_in_a_line;
 mod issue_3805_lines_with_braces;
 mod issue_3819_choice_tags;
 mod issue_3821_skipped_choice_tags;
+mod issue_3823_mixed_types;
 mod ns_a4_ordering;
 mod seq_verbs;
 mod t1b_dialect_gate;

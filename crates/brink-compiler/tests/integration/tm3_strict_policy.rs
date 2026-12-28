@@ -893,21 +893,19 @@ fn strict_temp_later_read_conflict_reports_only_e066_not_e063() {
     // a *later* read that independently conflicts the same local further
     // down the body. Here `t`'s initializer (an unregistered external call)
     // infers `Unknown`, so `~ t = "hi"` is not itself a same-write conflict
-    // and used to record an `E063` fact; the subsequent `t + true` then
-    // joins `bool` against the temp's now-`string` type, driving it
+    // and used to record an `E063` fact; the subsequent `t - 1` then
+    // joins `int` against the temp's now-`string` type, driving it
     // `Conflicted` and independently reporting `E066` — double-reporting
     // the same disagreement. `infer_def_body`'s post-walk filter drops any
     // fact whose target's *final* whole-body type is `Conflicted`.
     //
-    // Deliberately `t + true`, not `t + 1` (issue #1911): `string + int`
-    // is now the display-concat carve-out this PR adds — a `string`/`int`
-    // pairing here would leave `t` typed `string` (not `Conflicted`),
-    // proving nothing about this double-reporting guard. `bool` stays
-    // outside the carve-out (no `String`/`Bool` `Add` arm in
-    // `value_ops::binary_op`), so it still drives a genuine `Conflicted`.
+    // Deliberately `t - 1`, not `t + 1` (issue #1911): `string + int` (and
+    // `string + bool`, #3823) is display concatenation, which would leave
+    // `t` typed `string` (not `Conflicted`), proving nothing about this
+    // double-reporting guard.
     let err = compile_mem(
         "EXTERNAL foo()\n=== function f() ===\n~ temp t: int = foo()\n~ t = \"hi\"\n\
-         ~ return t + true\n",
+         ~ return t - 1\n",
         Dialect::Brink,
         TypePolicy::Strict,
     )
@@ -1118,7 +1116,7 @@ fn strict_float_plus_string_concat_compiles_clean() {
     // `strict_string_plus_int_concat_compiles_clean`/
     // `strict_int_plus_string_concat_compiles_clean` above for the `int`
     // pairing, but `float + string` (as opposed to `string + float`) was
-    // never exercised — `is_string_numeric_concat` covers it (`(Ty::Int |
+    // never exercised — `is_string_concat` covers it (`(Ty::Int |
     // Ty::Float, Ty::String)`), so this is a coverage gap only, not a
     // production fix.
     let result = compile_mem(
@@ -1202,7 +1200,7 @@ fn strict_var_plus_eq_string_int_concat_compiles_clean() {
 
 // ── BLOCKING review finding (issue #1900): the `+=` string-numeric
 // carve-out above must reach a *dotted* struct-field target too, not just a
-// bare local/global. `Stmt::Assignment`'s own `is_string_numeric_concat_add`
+// bare local/global. `Stmt::Assignment`'s own `is_string_concat_add`
 // guard computes `target_ty` from `infer_expr(&a.target)`, which for a
 // multi-segment `Path` only ever returns the ROOT's type (`Ty::Struct`,
 // never the field's `string`/`int`) — so the guard can never trip for
@@ -1270,27 +1268,46 @@ fn strict_chained_field_assignment_reports_only_e074_not_e063() {
     );
 }
 
+/// A bool beside a string is the word `true` or `false` (#3823).
 #[test]
-fn strict_string_plus_bool_still_blocks_compilation_with_e066() {
-    // The display-concat carve-out is scoped to `Int`/`Float` only,
-    // matching the runtime exactly: `value_ops::binary_op` has no
-    // `String`/`Bool` `Add` arm, so this combination must still be a
-    // genuine same-type conflict, not silently accepted.
-    let err = compile_mem(
+fn strict_string_plus_bool_concat_compiles_clean() {
+    let result = compile_mem(
         "=== function concat_bool(): string ===\n\
          ~ temp flag = true\n\
-         ~ return \"t:\" + flag\n",
+         ~ temp said = flag + \"!\"\n\
+         ~ said += flag\n\
+         ~ return \"t:\" + flag + said\n",
+        Dialect::Brink,
+        TypePolicy::Strict,
+    );
+    assert!(result.is_ok(), "{result:?}");
+}
+
+/// The carve-out is for `+` only, like the runtime's.
+#[test]
+fn strict_string_minus_bool_blocks_compilation_with_e066() {
+    let err = compile_mem(
+        "=== function f() ===\n~ temp flag = true\n~ temp x = \"t:\" - flag\n~ return x\n",
         Dialect::Brink,
         TypePolicy::Strict,
     )
-    .expect_err(
-        "string + bool concatenation has no runtime support and must fail strict compilation",
-    );
+    .expect_err("`string - bool` has no runtime support and must fail strict compilation");
     let diags = diagnostics_of(err);
     assert!(
         diags.iter().any(|d| d.code == DiagnosticCode::E066),
         "{diags:?}"
     );
+}
+
+/// `-true` and `FLOOR(true)` are the ints they come out as.
+#[test]
+fn strict_minus_and_floor_of_a_bool_are_ints() {
+    let result = compile_mem(
+        "=== function f(): int ===\n~ temp flag = true\n~ return -flag + FLOOR(flag)\n",
+        Dialect::Brink,
+        TypePolicy::Strict,
+    );
+    assert!(result.is_ok(), "{result:?}");
 }
 
 // ── Issue #1944: a plain dotted assignment target naming an unknown struct

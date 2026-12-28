@@ -588,15 +588,17 @@ pub(crate) fn lambda_own_bindings(
     }
 }
 
-/// Whether `(l, r)` is the `string`/numeric display-concatenation shape
+/// The type of `-x`: `-true` is the int -1.
+fn negated(ty: Ty) -> Ty {
+    if ty == Ty::Bool { Ty::Int } else { ty }
+}
+
+/// Whether `(l, r)` is the `string`/scalar display-concatenation shape
 /// `+` accepts under strict types (issue #1911, spec §4): a `string` paired
-/// with an `int` or `float`, in either operand order. Mirrors
-/// `value_ops::binary_op`'s `String`/`Int` and `String`/`Float` `Add`
-/// arms exactly — the runtime is the compatibility floor, so this stays a
-/// straight port of which pairs it accepts, not a broader "string + T"
-/// rule. `Bool` is deliberately excluded: the runtime has no
-/// `String`/`Bool` `Add` arm, so that pair still falls through to the
-/// general same-type unify and reports `E066` as before.
+/// with an `int`, `float` or `bool` (#3823), in either operand order. Mirrors
+/// `value_ops::binary_op`'s `String` `Add` arms exactly — the runtime is the
+/// compatibility floor, so this stays a straight port of which pairs it
+/// accepts, not a broader "string + T" rule.
 ///
 /// `pub(crate)` (issue #1900 review finding) so `structs::check_field_
 /// assign_mismatch` can apply the identical carve-out to a *dotted* target
@@ -605,10 +607,10 @@ pub(crate) fn lambda_own_bindings(
 /// arm has already computed (and discarded) a root-only `target_ty` that
 /// cannot see the field type, so the guard has to be re-applied at the
 /// field-resolved point instead of reused from here directly.
-pub(crate) fn is_string_numeric_concat(l: &Ty, r: &Ty) -> bool {
+pub(crate) fn is_string_concat(l: &Ty, r: &Ty) -> bool {
     matches!(
         (l, r),
-        (Ty::String, Ty::Int | Ty::Float) | (Ty::Int | Ty::Float, Ty::String)
+        (Ty::String, Ty::Int | Ty::Float | Ty::Bool) | (Ty::Int | Ty::Float | Ty::Bool, Ty::String)
     )
 }
 
@@ -639,6 +641,7 @@ fn ink_function_type(name: &str, args: &[Ty]) -> Ty {
         // These don't convert: `FLOOR(2.5)` is the float 2.
         "FLOOR" | "CEILING" => match args {
             [ty @ (Ty::Int | Ty::Float)] => ty.clone(),
+            [Ty::Bool] => Ty::Int,
             _ => Ty::Unknown,
         },
         "MIN" | "MAX" => match args {
@@ -2188,9 +2191,8 @@ impl InferPass<'_, '_> {
             Expr::Path(p) => self.infer_path(p),
             Expr::DivertTarget(_) => Ty::Divert,
             Expr::ListLiteral(items) => self.infer_list_literal(items),
-            Expr::Prefix(PrefixOp::Negate, inner) | Expr::Postfix(inner, _) => {
-                self.infer_expr(inner)
-            }
+            Expr::Prefix(PrefixOp::Negate, inner) => negated(self.infer_expr(inner)),
+            Expr::Postfix(inner, _) => self.infer_expr(inner),
             Expr::Prefix(PrefixOp::Not, inner) => {
                 self.infer_expr(inner); // condition position — no forcing.
                 Ty::Bool
@@ -2462,26 +2464,25 @@ impl InferPass<'_, '_> {
             return result;
         }
         match op {
-            // String-numeric display concatenation (issue #1911, spec §4):
-            // `+` between a `string` and an `int`/`float`, either operand
+            // String-scalar display concatenation (issue #1911, spec §4):
+            // `+` between a `string` and an `int`/`float`/`bool`, either operand
             // order, is ink's core display-concat idiom ("t:" + total`,
             // `keys + ":" + total`) — the runtime already defines it
-            // (`value_ops::binary_op`'s `String`/`Int` and `String`/`Float`
-            // `Add` arms stringify the numeric side and produce `string`;
+            // (`value_ops::binary_op`'s `String` `Add` arms stringify the
+            // other side and produce `string`;
             // it never faults). Treating `+` as a same-type operator here
-            // marked the numeric operand `Conflicted` on code that
+            // marked the other operand `Conflicted` on code that
             // compiles, runs, and is in the golden corpus today
             // (`tests/tier1-native/for-k-v`) — the compatibility floor is
             // "don't reject what the runtime accepts". Scoped narrowly to
             // match that floor exactly: `Add` only (the runtime defines no
-            // string-numeric `Sub`/`Mul`/`Div`/`Mod`), and `Int`/`Float`
-            // only (there is no `String`/`Bool` `Add` arm, so that
-            // combination still falls through to the general same-type
-            // unify below and reports `E066` as before). Neither operand's
+            // such `Sub`/`Mul`/`Div`/`Mod`), and those three types only (a
+            // `string` with anything else falls through to the general
+            // same-type unify below and reports `E066`). Neither operand's
             // own type is unified with the other's — concatenation
             // observes nothing new about either side, unlike the general
             // arithmetic arm's cross-side `observe` calls.
-            InfixOp::Add if is_string_numeric_concat(&l, &r) => Ty::String,
+            InfixOp::Add if is_string_concat(&l, &r) => Ty::String,
             InfixOp::Add
             | InfixOp::Sub
             | InfixOp::Mul
@@ -4700,7 +4701,7 @@ impl InferPass<'_, '_> {
                 let ty = self.infer_expr(&a.value);
                 // Issue #1911 review finding: `+=` reaches the exact same
                 // string-numeric display-concat shape as infix `+`
-                // (`infer_infix`'s `is_string_numeric_concat` arm, spec §4)
+                // (`infer_infix`'s `is_string_concat` arm, spec §4)
                 // — `keys += total` desugars to the same runtime
                 // `String`/`Int`|`Float` `Add` arm as `keys = keys + total`,
                 // so it must skip the same-type declared-check/observe pair
@@ -4709,9 +4710,9 @@ impl InferPass<'_, '_> {
                 // `string` vs the numeric RHS as E063, and `observe`'s join
                 // would otherwise drive `keys` to `Ty::Conflicted` (E066) —
                 // both false positives on legal, running ink.
-                let is_string_numeric_concat_add =
-                    a.op == AssignOp::Add && is_string_numeric_concat(&target_ty, &ty);
-                if !is_string_numeric_concat_add {
+                let is_string_concat_add =
+                    a.op == AssignOp::Add && is_string_concat(&target_ty, &ty);
+                if !is_string_concat_add {
                     // Issue #1877: the RHS type checked against the target's
                     // already-known declared type — must run *before*
                     // `observe` below, which is what may drive the target
@@ -4942,9 +4943,9 @@ impl InferPass<'_, '_> {
                 let ty = self.infer_expr(&a.value);
                 // Issue #1911: see `Stmt::Assignment`'s twin above — the
                 // string-numeric `+=` display-concat carve-out.
-                let is_string_numeric_concat_add =
-                    a.op == AssignOp::Add && is_string_numeric_concat(&target_ty, &ty);
-                if !is_string_numeric_concat_add {
+                let is_string_concat_add =
+                    a.op == AssignOp::Add && is_string_concat(&target_ty, &ty);
+                if !is_string_concat_add {
                     // Issue #1877: see `Stmt::Assignment`'s twin above.
                     self.check_declared_assign_target(&a.target, &ty);
                     // Issue #1900: see `Stmt::Assignment`'s twin above,

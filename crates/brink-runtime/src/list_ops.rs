@@ -11,18 +11,20 @@ use crate::error::RuntimeError;
 use crate::program::Program;
 use crate::state::ContextAccess;
 use crate::story::Flow;
+use crate::value_ops;
 
 /// `ListContains` (`?`): `[lhs, rhs]` → `Bool(rhs ⊆ lhs)`, except that an
 /// EMPTY operand on either side is `false` — ink's `InkList.Contains`
 /// returns false when either list is empty rather than the vacuous
 /// subset answer (issue #3531: `l ? ()` is `false`, `l !? ()` is `true`).
 ///
-/// Also handles string operands: `"hello" ? "ell"` → substring check.
+/// With a string on either side it's a substring check instead, and a number
+/// or bool on the other side is read as text: `"route 66" ? 66`.
 pub(crate) fn list_contains(flow: &mut Flow) -> Result<(), RuntimeError> {
     let rhs = flow.pop_value()?;
     let lhs = flow.pop_value()?;
-    let result = if let (Value::String(a), Value::String(b)) = (&lhs, &rhs) {
-        a.contains(&**b)
+    let result = if let Some((a, b)) = value_ops::as_strings(&lhs, &rhs) {
+        a.contains(&*b)
     } else {
         let rhs = to_list(rhs)?;
         let lhs = to_list(lhs)?;
@@ -39,8 +41,8 @@ pub(crate) fn list_contains(flow: &mut Flow) -> Result<(), RuntimeError> {
 pub(crate) fn list_not_contains(flow: &mut Flow) -> Result<(), RuntimeError> {
     let rhs = flow.pop_value()?;
     let lhs = flow.pop_value()?;
-    let result = if let (Value::String(a), Value::String(b)) = (&lhs, &rhs) {
-        !a.contains(&**b)
+    let result = if let Some((a, b)) = value_ops::as_strings(&lhs, &rhs) {
+        !a.contains(&*b)
     } else {
         let rhs = to_list(rhs)?;
         let lhs = to_list(lhs)?;
@@ -174,14 +176,10 @@ pub(crate) fn list_max(flow: &mut Flow, program: &Program) -> Result<(), Runtime
     Ok(())
 }
 
-/// `ListValue`: `[list]` → `Int(ordinal of single-item list)`
+/// `ListValue`: `[list]` → `Int(highest ordinal in it, 0 when empty)`
 pub(crate) fn list_value(flow: &mut Flow, program: &Program) -> Result<(), RuntimeError> {
     let lv = pop_list(flow)?;
-    let ordinal = if lv.items.len() == 1 {
-        program.list_item(lv.items[0]).map_or(0, |e| e.ordinal)
-    } else {
-        0
-    };
+    let ordinal = value_ops::list_max_ordinal(&lv, program).unwrap_or(0);
     flow.value_stack.push(Value::Int(ordinal));
     Ok(())
 }
@@ -228,8 +226,10 @@ pub(crate) fn list_invert(flow: &mut Flow, program: &Program) -> Result<(), Runt
 /// An empty input yields a fresh list (no origins); a non-empty one keeps
 /// its origins even when the range filters every item out.
 pub(crate) fn list_range(flow: &mut Flow, program: &Program) -> Result<(), RuntimeError> {
-    let max_val = pop_int_or_list_ordinal(flow, program)?;
-    let min_val = pop_int_or_list_ordinal(flow, program)?;
+    let max_val =
+        pop_range_bound(flow, |lv| value_ops::list_max_ordinal(lv, program))?.unwrap_or(i32::MAX);
+    let min_val =
+        pop_range_bound(flow, |lv| value_ops::list_min_ordinal(lv, program))?.unwrap_or(0);
     let lv = pop_list(flow)?;
     let items: Vec<_> = lv
         .items
@@ -357,18 +357,18 @@ fn pop_int(flow: &mut Flow) -> Result<i32, RuntimeError> {
     }
 }
 
-/// Pop a value that's either an Int or a single-item List (extract its ordinal).
-fn pop_int_or_list_ordinal(flow: &mut Flow, program: &Program) -> Result<i32, RuntimeError> {
+/// Pop one end of a `LIST_RANGE`: a number, or a list, of which `ordinal`
+/// picks the item that counts. An empty list, or a value that is neither,
+/// gives no bound on that side, as in ink.
+fn pop_range_bound(
+    flow: &mut Flow,
+    ordinal: impl FnOnce(&ListValue) -> Option<i32>,
+) -> Result<Option<i32>, RuntimeError> {
     let val = flow.pop_value()?;
     match val {
-        Value::Int(n) => Ok(n),
-        Value::List(lv) => {
-            if lv.items.len() == 1 {
-                Ok(program.list_item(lv.items[0]).map_or(0, |e| e.ordinal))
-            } else {
-                Ok(0)
-            }
-        }
+        Value::Int(n) => Ok(Some(n)),
+        Value::List(lv) => Ok(ordinal(&lv)),
+        Value::Float(_) | Value::Bool(_) | Value::String(_) | Value::DivertTarget(_) => Ok(None),
         _ => Err(RuntimeError::TypeError(format!(
             "expected int or list, got {:?}",
             val.value_type()

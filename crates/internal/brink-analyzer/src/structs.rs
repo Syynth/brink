@@ -65,9 +65,7 @@ use rowan::TextRange;
 
 use crate::annotations;
 use crate::body_scope::BodyScope;
-use crate::infer::{
-    FieldAssignMismatch, InferenceResult, InferredSig, Ty, is_string_numeric_concat,
-};
+use crate::infer::{FieldAssignMismatch, InferenceResult, InferredSig, Ty, is_string_concat};
 use crate::resolve::ImportScope;
 
 /// One declared struct shape: fields in declaration order, name -> declared
@@ -492,7 +490,7 @@ fn unknown_field(file: FileId, range: TextRange, shape: &str, field: &str) -> Di
 /// outright with `E074`.
 ///
 /// BLOCKING review finding (issue #1900): the `+=` string-numeric
-/// display-concat carve-out (issue #1911, `body::is_string_numeric_concat`)
+/// display-concat carve-out (issue #1911, `body::is_string_concat`)
 /// applies to a dotted target exactly like it applies to a bare one — `~
 /// v.s += 5` on a `string`-declared field desugars to the identical runtime
 /// `String`/`Int`|`Float` `Add` arm as `~ v.s = v.s + 5` — but body
@@ -552,7 +550,7 @@ fn check_field_assign_mismatch(
     // Issue #1911's carve-out, re-applied here (BLOCKING review finding,
     // issue #1900) now that `current` is the field's own resolved declared
     // type, not the root's — see this function's own doc.
-    if fact.op == AssignOp::Add && is_string_numeric_concat(&current, &fact.found) {
+    if fact.op == AssignOp::Add && is_string_concat(&current, &fact.found) {
         return;
     }
     // `path` is never empty by construction (the recording site only ever
