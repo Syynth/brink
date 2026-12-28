@@ -687,6 +687,12 @@ impl ContainerEmitter<'_> {
                     // through the line table, as it always has.
                     self.emit_line_op(idx, 0, None);
                 }
+                // Its text goes straight into the string being captured.
+                lir::StringPart::Interpolation(expr)
+                    if let lir::ExprKind::Fragment(stmts) = &expr.kind =>
+                {
+                    self.emit_body(stmts);
+                }
                 lir::StringPart::Interpolation(expr) => {
                     self.emit_expr(expr, false);
                     self.emit(Opcode::EmitValue);

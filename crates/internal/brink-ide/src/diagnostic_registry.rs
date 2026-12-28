@@ -38,7 +38,6 @@ pub const CATEGORIES: &[(&str, &str)] = &[
     ("E197", "Choices"),
     // `~` lines and what they evaluate to.
     ("E014", "Logic"),
-    ("E030", "Logic"),
     // A `~ temp` read on a path its declaration does not dominate (#3354).
     // "Logic" rather than "Names & shadowing": the name resolves fine — it
     // is the same frame's slot — and what is wrong is *when* the `~ temp`

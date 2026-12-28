@@ -204,3 +204,31 @@ fn glue_mid_string() {
         ]
     );
 }
+
+#[test]
+fn nested_braces_stay_in_the_interpolation() {
+    // `"a{b: {c}|d}e"`: only the outer `}` goes back to string text (#3780).
+    let kinds: Vec<_> = tokens(r#""a{b: {c}|d}e""#)
+        .into_iter()
+        .map(|(kind, _)| kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            QUOTE,
+            STRING_TEXT,
+            L_BRACE,
+            IDENT,
+            COLON,
+            WHITESPACE,
+            L_BRACE,
+            IDENT,
+            R_BRACE,
+            PIPE,
+            IDENT,
+            R_BRACE,
+            STRING_TEXT,
+            QUOTE,
+        ]
+    );
+}

@@ -147,9 +147,10 @@ pub enum DiagnosticCode {
     /// Choice nested in conditional without explicit divert.
     E029,
 
-    // ── Warnings ─────────────────────────────────────────────────
-    /// String interpolation in constant initializer is ignored.
+    /// String interpolation in a `VAR`/`CONST` value.
     E030,
+
+    // ── Warnings ─────────────────────────────────────────────────
     /// Function call argument count mismatch.
     E031,
 
@@ -2598,7 +2599,7 @@ impl DiagnosticCode {
             Self::E027 => "ambiguous bare list item reference",
             Self::E028 => "retired (lane-A audit) — circular INCLUDE surfaces as CompileError",
             Self::E029 => "choice in conditional must explicitly divert",
-            Self::E030 => "string interpolation in constant initializer is ignored",
+            Self::E030 => "a `VAR` or `CONST` value can't contain `{…}`",
             Self::E031 => "function call argument count mismatch",
             Self::E032 => "return statement outside function",
             Self::E033 => "unreachable code after divert",
@@ -2907,7 +2908,6 @@ impl DiagnosticCode {
             | Self::E022
             | Self::E023
             | Self::E026
-            | Self::E030
             | Self::E031
             | Self::E033
             | Self::E034

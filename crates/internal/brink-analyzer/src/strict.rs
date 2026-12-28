@@ -723,10 +723,7 @@ fn check_def(
     // disagree with each other, which no annotation can resolve (mirrors
     // `annotations::mismatches`' `is_unresolved()` treatment of Conflicted).
     for (i, p) in params.iter().enumerate() {
-        let annotated = p
-            .annotation
-            .as_ref()
-            .is_some_and(|ann| annotations::resolve(ann, names).is_some());
+        let annotated = annotations::param_type(p, names).is_some();
         let ty = sig.params.get(i).unwrap_or(&Ty::Unknown);
         emit_escape(
             file,

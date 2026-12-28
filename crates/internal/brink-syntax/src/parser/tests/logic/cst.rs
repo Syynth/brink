@@ -748,6 +748,7 @@ fn conditional_nested_inline_logic() {
                             PATH
                             INLINE_BRANCHES_COND {
                                 BRANCH_CONTENT {
+                                    TEXT
                                     INLINE_LOGIC {
                                         INNER_EXPRESSION {
                                             PATH

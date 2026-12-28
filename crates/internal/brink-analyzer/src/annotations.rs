@@ -32,8 +32,8 @@ use std::collections::BTreeSet;
 
 use brink_format::DefinitionId;
 use brink_ir::{
-    BaseType, Diagnostic, DiagnosticCode, FileId, HirFile, HostManifest, Knot, Stitch, SymbolIndex,
-    SymbolKind,
+    BaseType, Diagnostic, DiagnosticCode, FileId, HirFile, HostManifest, Knot, Param, Stitch,
+    SymbolIndex, SymbolKind,
 };
 
 use crate::infer::{InferenceResult, Ty};
@@ -216,6 +216,15 @@ pub fn resolve(te: &brink_ir::TypeExpr, names: &TypeNames) -> Option<Ty> {
                 crate::infer::FnRow::unknown(),
             ))
         }
+    }
+}
+
+/// The type a parameter declares: its annotation, or `divert` for `-> x`.
+#[must_use]
+pub(crate) fn param_type(param: &Param, names: &TypeNames) -> Option<Ty> {
+    match &param.annotation {
+        Some(te) => resolve(te, names),
+        None => param.is_divert.then_some(Ty::Divert),
     }
 }
 

@@ -533,11 +533,7 @@ pub fn signature(
                     param_annotations = k
                         .params
                         .iter()
-                        .map(|p| {
-                            p.annotation
-                                .as_ref()
-                                .and_then(|a| resolve_annotation(a, &names))
-                        })
+                        .map(|p| crate::annotations::param_type(p, &names))
                         .collect();
                     return_annotation = k
                         .return_type
@@ -561,11 +557,7 @@ pub fn signature(
                         param_annotations = s
                             .params
                             .iter()
-                            .map(|p| {
-                                p.annotation
-                                    .as_ref()
-                                    .and_then(|a| resolve_annotation(a, &names))
-                            })
+                            .map(|p| crate::annotations::param_type(p, &names))
                             .collect();
                         return_annotation = s
                             .return_type
@@ -578,11 +570,7 @@ pub fn signature(
                     param_annotations = k
                         .params
                         .iter()
-                        .map(|p| {
-                            p.annotation
-                                .as_ref()
-                                .and_then(|a| resolve_annotation(a, &names))
-                        })
+                        .map(|p| crate::annotations::param_type(p, &names))
                         .collect();
                     return_annotation = k
                         .return_type

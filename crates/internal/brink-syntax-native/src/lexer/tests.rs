@@ -315,3 +315,31 @@ fn every_byte_is_covered_by_exactly_one_token() {
     }
     assert_eq!(cursor, src.len());
 }
+
+#[test]
+fn nested_braces_stay_in_the_interpolation() {
+    // Only the outer `}` goes back to string text (#3780).
+    let toks = assert_lossless("\"a{B { n: 1 }}e\"");
+    let kinds: Vec<_> = toks
+        .iter()
+        .map(|(k, _)| *k)
+        .filter(|k| *k != WHITESPACE)
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            QUOTE,
+            STRING_TEXT,
+            L_BRACE,
+            IDENT,
+            L_BRACE,
+            IDENT,
+            COLON,
+            INTEGER,
+            R_BRACE,
+            R_BRACE,
+            STRING_TEXT,
+            QUOTE,
+        ]
+    );
+}

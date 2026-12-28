@@ -59,6 +59,12 @@
 //! a gather inside the same block after the declaration ran is not a
 //! defect and is not reported.
 //!
+//! # Diverts
+//!
+//! `-> x` reads the temp `x`, so it follows the same rule. Written ahead of
+//! every declaration it is `E024` instead, an error, because ink refuses it
+//! too (`Divert target not found: '-> x'`, issue #3761).
+//!
 //! # What is deliberately not flagged
 //!
 //! - **Params.** A knot/stitch parameter is bound at call time, so a name
@@ -80,9 +86,11 @@
 //!   frame, and this pass does not track that binding, so reads inside a
 //!   lambda body are skipped rather than risked as false positives.
 
+use brink_format::DefinitionTag;
 use brink_ir::hir::visit::{self, HirVisitor};
 use brink_ir::{
-    AssignOp, Block, Diagnostic, DiagnosticCode, Expr, FileId, HirFile, Knot, LambdaExpr, Stmt,
+    AssignOp, Block, Diagnostic, DiagnosticCode, DivertPath, DivertTarget, Expr, FileId, HirFile,
+    Knot, LambdaExpr, Path, ResolutionMap, Return, ReturnKind, Stmt,
 };
 use rowan::TextRange;
 
@@ -98,10 +106,43 @@ pub(crate) struct DeclSite {
     pub(crate) owner: String,
 }
 
-/// One bare-name read collected from a block tree.
+/// One use of a name collected from a block tree: `x`, `x.field` or `-> x`.
 pub(crate) struct Read {
     pub(crate) name: String,
     pub(crate) range: TextRange,
+    pub(crate) is_divert: bool,
+}
+
+/// The `x` of `->-> x`.
+pub(crate) fn tunnel_return_target(stmt: &Stmt) -> Option<&Path> {
+    match stmt {
+        Stmt::Return(Return {
+            kind: ReturnKind::TunnelRedirect,
+            value: Some(Expr::DivertTarget(p)),
+            ..
+        }) => Some(p),
+        _ => None,
+    }
+}
+
+/// Where one file refers to a temp or parameter. `p.n` and `-> p` can also
+/// name a knot or label, and only resolution can tell which.
+pub(crate) struct LocalRefs(LookupSet<TextRange>);
+
+impl LocalRefs {
+    pub(crate) fn new(file: FileId, resolutions: &ResolutionMap) -> Self {
+        Self(
+            resolutions
+                .iter()
+                .filter(|r| r.file == file && r.target.tag() == DefinitionTag::LocalVar)
+                .map(|r| r.range)
+                .collect(),
+        )
+    }
+
+    pub(crate) fn contains(&self, range: TextRange) -> bool {
+        self.0.contains(&range)
+    }
 }
 
 /// Run the E193 definite-assignment check over one file.
@@ -120,10 +161,16 @@ pub(crate) struct Read {
 /// file spelling the same declaration `~ let n` inside a `flow`) — the
 /// same flag `per_file_diagnostics` already threads to every other
 /// surface-aware check.
-pub fn check(file: FileId, hir: &HirFile, is_native: bool) -> Vec<Diagnostic> {
+pub(crate) fn check(
+    file: FileId,
+    hir: &HirFile,
+    locals: &LocalRefs,
+    is_native: bool,
+) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     check_frame(
         file,
+        locals,
         &hir.root_content,
         "the file's root content",
         &[],
@@ -131,22 +178,37 @@ pub fn check(file: FileId, hir: &HirFile, is_native: bool) -> Vec<Diagnostic> {
         &mut out,
     );
     for knot in &hir.knots {
-        check_knot(file, knot, is_native, &mut out);
+        check_knot(file, locals, knot, is_native, &mut out);
     }
     out
 }
 
-fn check_knot(file: FileId, knot: &Knot, is_native: bool, out: &mut Vec<Diagnostic>) {
+fn check_knot(
+    file: FileId,
+    locals: &LocalRefs,
+    knot: &Knot,
+    is_native: bool,
+    out: &mut Vec<Diagnostic>,
+) {
     let knot_noun = if is_native { "flow" } else { "knot" };
     let knot_owner = format!("{knot_noun} `{}`", knot.name.text);
     let knot_params: Vec<&str> = knot.params.iter().map(|p| p.name.text.as_str()).collect();
-    check_frame(file, &knot.body, &knot_owner, &knot_params, is_native, out);
+    check_frame(
+        file,
+        locals,
+        &knot.body,
+        &knot_owner,
+        &knot_params,
+        is_native,
+        out,
+    );
 
     for stitch in &knot.stitches {
         let stitch_owner = format!("stitch `{}.{}`", knot.name.text, stitch.name.text);
         let stitch_params: Vec<&str> = stitch.params.iter().map(|p| p.name.text.as_str()).collect();
         check_frame(
             file,
+            locals,
             &stitch.body,
             &stitch_owner,
             &stitch_params,
@@ -161,6 +223,7 @@ fn check_knot(file: FileId, knot: &Knot, is_native: bool, out: &mut Vec<Diagnost
 /// way a message wants it.
 fn check_frame(
     file: FileId,
+    locals: &LocalRefs,
     block: &Block,
     owner: &str,
     params: &[&str],
@@ -179,11 +242,12 @@ fn check_frame(
 
     // Reads the declarations do dominate, by source range.
     let mut dominated: LookupSet<TextRange> = LookupSet::new();
-    mark_dominated(block, &mut dominated);
+    mark_dominated(block, locals, &mut dominated);
 
     let mut reads = Vec::new();
     let mut skipped = LookupSet::new();
     let mut v = ReadCollector {
+        locals,
         reads: &mut reads,
         skipped: &mut skipped,
         lambda_depth: 0,
@@ -202,7 +266,21 @@ fn check_frame(
         };
         let name = &read.name;
         let owner = &decl.owner;
-        let when = if decl.range.start() >= read.range.end() {
+        let is_ahead = decl.range.start() >= read.range.end();
+        if read.is_divert && is_ahead {
+            out.push(Diagnostic {
+                file,
+                range: read.range,
+                message: format!(
+                    "{}: `{name}` is a `{decl_keyword}` declared further down, and a divert \
+                     to it has to come after its declaration",
+                    DiagnosticCode::E024.title(),
+                ),
+                code: DiagnosticCode::E024,
+            });
+            continue;
+        }
+        let when = if is_ahead {
             "is written further down"
         } else {
             "runs on a path this read does not pass through"
@@ -266,11 +344,11 @@ pub(crate) fn collect_decls(block: &Block, owner: &str, out: &mut LookupMap<Stri
 
 /// Mark every read a declaration in `block` dominates: reads inside
 /// `block`'s own subtree that start at or after the declaration's end.
-fn mark_dominated(block: &Block, out: &mut LookupSet<TextRange>) {
+fn mark_dominated(block: &Block, locals: &LocalRefs, out: &mut LookupSet<TextRange>) {
     let mut subtree: Option<Vec<Read>> = None;
     for stmt in &block.stmts {
         if let Stmt::TempDecl(decl) = stmt {
-            let reads = subtree.get_or_insert_with(|| collect_subtree_reads(block));
+            let reads = subtree.get_or_insert_with(|| collect_subtree_reads(block, locals));
             let decl_end = decl.ptr.text_range().end();
             for read in reads.iter() {
                 if read.name == decl.name.text && read.range.start() >= decl_end {
@@ -280,17 +358,18 @@ fn mark_dominated(block: &Block, out: &mut LookupSet<TextRange>) {
         }
     }
     for child in child_blocks(block) {
-        mark_dominated(child, out);
+        mark_dominated(child, locals, out);
     }
 }
 
 /// Every bare-name read anywhere under `block`, including nested branches
 /// and choice bodies — the subtree a declaration in `block` dominates the
 /// tail of.
-fn collect_subtree_reads(block: &Block) -> Vec<Read> {
+fn collect_subtree_reads(block: &Block, locals: &LocalRefs) -> Vec<Read> {
     let mut reads = Vec::new();
     let mut skipped = LookupSet::new();
     let mut v = ReadCollector {
+        locals,
         reads: &mut reads,
         skipped: &mut skipped,
         lambda_depth: 0,
@@ -319,13 +398,14 @@ fn child_blocks(block: &Block) -> Vec<&Block> {
     out
 }
 
-/// Collects bare single-segment path reads, plus the ranges that must be
+/// Collects reads and diverts to a name, plus the ranges that must be
 /// discounted from them: plain assignment targets (writes, not reads) and
 /// anything inside a lambda body. `pub(crate)` for
 /// `brink_analyzer::compat_deny::knot_temp_from_stitch` (issue #3373),
 /// which needs the identical "what counts as a read" answer over a
 /// stitch's own body.
 pub(crate) struct ReadCollector<'a> {
+    pub(crate) locals: &'a LocalRefs,
     pub(crate) reads: &'a mut Vec<Read>,
     pub(crate) skipped: &'a mut LookupSet<TextRange>,
     pub(crate) lambda_depth: u32,
@@ -338,12 +418,17 @@ impl HirVisitor for ReadCollector<'_> {
 
     fn enter_stmt(&mut self, stmt: &Stmt) {
         // `walk_stmt` walks an assignment's target as an ordinary
-        // expression, so the write has to be discounted by range.
+        // expression, so the write has to be discounted by range. Setting a
+        // field (`p.n = 1`) does read `p`.
         if let Stmt::Assignment(a) = stmt
             && a.op == AssignOp::Set
             && let Expr::Path(p) = &a.target
+            && p.segments.len() == 1
         {
             self.skipped.insert(p.range);
+        }
+        if let Some(p) = tunnel_return_target(stmt) {
+            self.divert_to(p);
         }
     }
 
@@ -360,12 +445,35 @@ impl HirVisitor for ReadCollector<'_> {
             return;
         }
         let Expr::Path(p) = expr else { return };
-        let [seg] = p.segments.as_slice() else {
+        let Some(root) = p.segments.first() else {
             return;
         };
-        self.reads.push(Read {
-            name: seg.text.clone(),
-            range: p.range,
-        });
+        if p.segments.len() == 1 || self.locals.contains(p.range) {
+            self.reads.push(Read {
+                name: root.text.clone(),
+                range: p.range,
+                is_divert: false,
+            });
+        }
+    }
+
+    fn enter_divert_target(&mut self, target: &DivertTarget) {
+        if let DivertPath::Path(p) = &target.path {
+            self.divert_to(p);
+        }
+    }
+}
+
+impl ReadCollector<'_> {
+    fn divert_to(&mut self, p: &Path) {
+        if let [seg] = p.segments.as_slice()
+            && self.locals.contains(p.range)
+        {
+            self.reads.push(Read {
+                name: seg.text.clone(),
+                range: p.range,
+                is_divert: true,
+            });
+        }
     }
 }

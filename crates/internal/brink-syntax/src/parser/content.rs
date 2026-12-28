@@ -1,6 +1,6 @@
 use crate::SyntaxKind::{
     BACKSLASH, BLOCK_COMMENT, CONTENT_LINE, DIVERT, EOF, ESCAPE, GLUE, GLUE_NODE, HASH, L_BRACE,
-    LINE_COMMENT, MIXED_CONTENT, NEWLINE, PIPE, R_BRACE, TEXT, THREAD, TUNNEL_ONWARDS,
+    LINE_COMMENT, MIXED_CONTENT, NEWLINE, PIPE, R_BRACE, TEXT, THREAD, TUNNEL_ONWARDS, WHITESPACE,
 };
 
 use super::Parser;
@@ -58,6 +58,10 @@ pub(crate) fn mixed_content(p: &mut Parser<'_, '_>) {
 
     loop {
         match p.current() {
+            // A space between a `{…}` and a divert is text: ink prints
+            // `3 there` for `{n} -> k`. After text it is already taken.
+            DIVERT | TUNNEL_ONWARDS | THREAD if p.nth_raw(0) == WHITESPACE => text_content(p),
+
             // Stop characters for mixed content
             NEWLINE | EOF | HASH | DIVERT | TUNNEL_ONWARDS | THREAD => break,
 
@@ -69,8 +73,9 @@ pub(crate) fn mixed_content(p: &mut Parser<'_, '_>) {
                 p.finish_node();
             }
 
-            // Content escape: `\` followed by non-newline
-            BACKSLASH if !matches!(p.nth(1), NEWLINE | EOF) => {
+            // Content escape: `\` followed by non-newline. A space before it
+            // is text, which the catch-all arm takes first.
+            BACKSLASH if p.nth_raw(0) == BACKSLASH && !matches!(p.nth(1), NEWLINE | EOF) => {
                 p.start_node(ESCAPE);
                 p.bump(); // backslash
                 p.bump(); // escaped char

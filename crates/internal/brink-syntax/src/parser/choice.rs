@@ -254,7 +254,7 @@ fn choice_content_element(p: &mut Parser<'_, '_>) {
             p.bump();
             p.finish_node();
         }
-        BACKSLASH if !matches!(p.nth(1), NEWLINE | EOF) => {
+        BACKSLASH if p.nth_raw(0) == BACKSLASH && !matches!(p.nth(1), NEWLINE | EOF) => {
             p.start_node(ESCAPE);
             p.bump(); // backslash
             p.bump(); // escaped char

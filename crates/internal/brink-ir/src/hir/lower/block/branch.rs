@@ -61,29 +61,30 @@ fn lower_branch_body_from_syntax(
             }
             BranchChild::TagLine(tl) => {
                 pending_ws = None;
+                // `- cond: text # tag`: the tags of a line with text, whose
+                // line break is inside this node.
+                let after_text = acc.has_buffered_parts() && !acc.ends_with_glue();
                 acc.handle(&tl, scope, sink);
+                if after_text {
+                    acc.push_eol();
+                }
             }
             BranchChild::AnnotationLine(al) => {
                 // NS-A2: never a recognized placement in branch context.
                 super::super::directive::handle_annotation_line(&al, sink);
             }
             BranchChild::DivertNode(dn) => {
-                pending_ws = None;
+                flush_pending_ws(&mut acc, &mut pending_ws);
                 acc.handle(&dn, scope, sink);
             }
             BranchChild::InlineLogic(il) => {
+                flush_pending_ws(&mut acc, &mut pending_ws);
                 let range = il.syntax().text_range();
                 match acc.handle(&il, scope, sink) {
-                    HandleResult::Block => {
-                        pending_ws = None;
-                        after_content_block = true;
-                    }
-                    HandleResult::Inline => {
-                        flush_pending_ws(&mut acc, &mut pending_ws);
-                        acc.note_range(range);
-                        seen_content = true;
-                    }
+                    HandleResult::Block => after_content_block = true,
+                    HandleResult::Inline => acc.note_range(range),
                 }
+                seen_content = true;
             }
             BranchChild::Text(t) => {
                 flush_pending_ws(&mut acc, &mut pending_ws);

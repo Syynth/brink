@@ -36,6 +36,15 @@ impl ContainerEmitter<'_> {
                     slot_info,
                     source_location.clone(),
                 );
+                // The runtime drops a template's own leading space, which is
+                // right at the start of a line and wrong after other text.
+                // A spring is that space, and only shows in the second case.
+                if matches!(
+                    template_parts.first(),
+                    Some(brink_format::LinePart::Literal(s)) if s.starts_with(char::is_whitespace)
+                ) {
+                    self.emit(Opcode::Spring);
+                }
                 #[expect(clippy::cast_possible_truncation)]
                 self.emit_line_op(idx, slot_exprs.len() as u8, source_location.as_ref());
             }

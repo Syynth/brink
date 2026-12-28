@@ -1,5 +1,5 @@
 ---
-source: crates/internal/brink-syntax/src/parser/tests/inline.rs
+source: crates/internal/brink-syntax/src/parser/tests/inline/mod.rs
 expression: "format!(\"{:#?}\", p.syntax())"
 ---
 SOURCE_FILE@0..25
@@ -11,10 +11,10 @@ SOURCE_FILE@0..25
           SEQUENCE_WORD_ANNOTATION@1..10
             KW_STOPPING@1..9 "stopping"
             COLON@9..10 ":"
-          WHITESPACE@10..11 " "
-          INLINE_BRANCHES_SEQ@11..23
-            BRANCH_CONTENT@11..16
-              TEXT@11..16
+          INLINE_BRANCHES_SEQ@10..23
+            BRANCH_CONTENT@10..16
+              TEXT@10..16
+                WHITESPACE@10..11 " "
                 IDENT@11..16 "first"
             PIPE@16..17 "|"
             BRANCH_CONTENT@17..23

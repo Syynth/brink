@@ -437,7 +437,7 @@ through the real native driver.
 | [`E027`](diagnostics/E027.md) | Ambiguous bare list item reference. |
 | [`E028`](diagnostics/E028.md) | RETIRED — circular INCLUDE is detected at the discovery phase and surfaces as... |
 | [`E029`](diagnostics/E029.md) | Choice nested in conditional without explicit divert. |
-| [`E030`](diagnostics/E030.md) | String interpolation in constant initializer is ignored. |
+| [`E030`](diagnostics/E030.md) | A `VAR` or `CONST` value contains `{…}`. |
 | [`E031`](diagnostics/E031.md) | Function call argument count mismatch. |
 | [`E032`](diagnostics/E032.md) | Return statement outside function. |
 | [`E033`](diagnostics/E033.md) | Unreachable code after divert. |
@@ -814,8 +814,6 @@ Issues that are documented here so they are not silently rediscovered. Each shou
 ### Silent data drops
 
 - **`AUTHOR_WARNING` / `TODO:` nodes** — RESOLVED as far as HIR lowering is concerned. Issue #3050 gave `AUTHOR_WARNING` an explicit `BodyChild::Structural` classification at weave level (`classify_body_child`) and surfaces every such node under a lowered body as an `E189` `Info` diagnostic (`emit_author_warnings`, `structure/mod.rs`) — no debug-assert fallthrough there. Issue #3353 closed the matching gap in branch content: `classify_branch_child` (used by `branchless_cond_body` and `multiline_branch_body`) now classifies `AUTHOR_WARNING` explicitly too, and the parser (`brink-syntax`'s `inline.rs`) recognizes a `TODO` line inside a multiline conditional's then-arm, `- else:` arm, and nested blocks — previously it fell through those paths' text catch-all and was parsed (and emitted) as ordinary prose.
-- **Const evaluation of binary expressions** — `eval_const_expr` in `decls.rs` returns `ConstValue::Null` for any expression that is not a literal, path, divert target, list literal, or prefix negation/not. This means `VAR x = 2 + 3` silently initializes `x` to `Null` instead of `5`. The catch-all `_ => Null` should at minimum emit a diagnostic.
-- **String interpolation in const context** — `hir::StringPart::Interpolation(_) => None` silently discards interpolation parts when evaluating const string values, producing a partial string. E030 is emitted as a warning.
 
 ### Analyzer gaps
 
