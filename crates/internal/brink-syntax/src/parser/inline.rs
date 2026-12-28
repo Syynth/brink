@@ -446,7 +446,7 @@ fn branchless_cond_body(p: &mut Parser<'_, '_>) {
                 else_branch(p);
                 break;
             }
-            STAR | PLUS => {
+            STAR | PLUS if at_line_start => {
                 super::choice::choice(p);
                 // choice() always consumes its trailing newline, leaving
                 // us at the start of the next line — strip indentation.
@@ -471,7 +471,7 @@ fn branchless_cond_body(p: &mut Parser<'_, '_>) {
                 p.skip_ws();
                 at_line_start = true;
             }
-            TILDE => {
+            TILDE if at_line_start => {
                 p.skip_ws();
                 super::logic::logic_line(p);
                 // Logic lines may consume their trailing newline, leaving
@@ -579,9 +579,8 @@ fn skip_to_dash(p: &mut Parser<'_, '_>) {
 fn multiline_branch_body(p: &mut Parser<'_, '_>) {
     p.start_node(MULTILINE_BRANCH_BODY);
     // Track whether we're at the logical start of a line, mirroring
-    // `branchless_cond_body`'s `at_line_start` — needed so `KW_TODO` below
-    // can be gated on it (PR #3367 review): a mid-line `TODO` word is prose,
-    // not a note.
+    // `branchless_cond_body`'s `at_line_start`. Only there does a `-`, `*`,
+    // `+`, `~` or `TODO` mean something; after a `{…}`, it's text (#3788).
     let mut at_line_start = true;
     loop {
         // Strip leading indentation at the start of each line so it doesn't
@@ -591,7 +590,8 @@ fn multiline_branch_body(p: &mut Parser<'_, '_>) {
         // new indented line without the NEWLINE handler below firing.
         p.skip_ws();
         match p.current() {
-            EOF | R_BRACE | MINUS => break,
+            EOF | R_BRACE => break,
+            MINUS if at_line_start => break,
             NEWLINE => {
                 // body_newline: NEWLINE not followed by branch start
                 if next_line_is_branch(p) {
@@ -600,7 +600,7 @@ fn multiline_branch_body(p: &mut Parser<'_, '_>) {
                 p.bump();
                 at_line_start = true;
             }
-            STAR | PLUS => {
+            STAR | PLUS if at_line_start => {
                 // Choices participate in the outer weave structure.
                 // `choice()` always consumes its trailing newline, leaving
                 // us at the start of the next line.
@@ -626,7 +626,7 @@ fn multiline_branch_body(p: &mut Parser<'_, '_>) {
                 super::story::author_warning_in_branch(p);
                 at_line_start = true;
             }
-            TILDE => {
+            TILDE if at_line_start => {
                 p.skip_ws();
                 super::logic::logic_line(p);
                 at_line_start = true;
@@ -715,7 +715,7 @@ fn multiline_branch_text(p: &mut Parser<'_, '_>) {
         }
         match p.nth_raw(0) {
             NEWLINE | L_BRACE | R_BRACE | GLUE | DIVERT | TUNNEL_ONWARDS | LINE_COMMENT
-            | BLOCK_COMMENT | BACKSLASH | EOF | TILDE | THREAD => break,
+            | BLOCK_COMMENT | BACKSLASH | EOF | THREAD => break,
             _ => p.bump_text(),
         }
     }
