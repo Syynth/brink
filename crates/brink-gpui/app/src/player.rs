@@ -905,7 +905,13 @@ impl Player {
         }
         self.entries
             .iter()
-            .rposition(|e| matches!(e, Entry::Line { .. }))
+            .rposition(|e| matches!(e, Entry::Line { .. }) && self.shows(e))
+    }
+
+    /// Whether an entry has a row: a line of only tags has one while the
+    /// transcript's tags are shown (#3794).
+    fn shows(&self, entry: &Entry) -> bool {
+        self.show_tags || !matches!(entry, Entry::Line { text, .. } if text.is_empty())
     }
 
     /// Start again from where the last start began.
@@ -1185,6 +1191,7 @@ impl Player {
                 }
                 _ => None,
             })
+            .filter(|text| !text.is_empty())
             .collect();
         if self.provisional != previously {
             // The tail item holds them: its height changed.
@@ -1400,6 +1407,8 @@ impl Player {
             .bg(border.opacity(0.6));
         let row = div().id(("play-row", ix)).relative().w_full().child(spine);
         match entry {
+            // Only tags, and those are hidden (#3794).
+            Entry::Line { .. } if !self.shows(entry) => div().into_any_element(),
             Entry::Line { text, tags, source } => {
                 let (role, shown, direction) = self.looks.get(ix).map_or_else(
                     || (Role::Narration, text.to_string(), None),
@@ -1445,7 +1454,9 @@ impl Player {
                         body = body.child(div().pl(px(TEXT_X)).text_color(muted).child(shown));
                     }
                     Role::Narration | Role::Chrome => {
-                        body = body.child(div().pl(px(TEXT_X)).text_color(fg).child(shown));
+                        body = body.when(!shown.is_empty(), |body| {
+                            body.child(div().pl(px(TEXT_X)).text_color(fg).child(shown))
+                        });
                     }
                 }
                 if self.show_tags && !tags.is_empty() {
@@ -2051,8 +2062,9 @@ impl Player {
     }
 
     /// Show or hide the transcript's tags.
-    fn toggle_tags(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_tags(&mut self, cx: &mut Context<Self>) {
         self.show_tags = !self.show_tags;
+        self.list.remeasure_items(1..self.entries.len() + 1);
         cx.notify();
     }
 
@@ -2580,7 +2592,8 @@ impl Render for Player {
                 .entries
                 .iter()
                 .map(|e| match e {
-                    Entry::Line { text, .. } => Some(text.as_ref()),
+                    // A line of only tags is nobody's speech.
+                    Entry::Line { text, .. } if !text.is_empty() => Some(text.as_ref()),
                     _ => None,
                 })
                 .collect();

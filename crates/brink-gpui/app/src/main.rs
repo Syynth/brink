@@ -3556,6 +3556,42 @@ mod modes_driven {
         assert_eq!(lines, 2, "one press, one more line");
     }
 
+    /// Tags on a line of their own (#3794) have a row while the transcript's
+    /// tags are shown, and take no room while they are hidden.
+    #[test]
+    fn a_line_of_only_tags_has_a_row_while_tags_are_shown() {
+        let dir = scratch_dir("tag-only");
+        std::fs::write(dir.join("brink.toml"), "[project]\nentry = \"tale.ink\"\n")
+            .expect("writing the config");
+        std::fs::write(
+            dir.join("tale.ink"),
+            "Hello.\n# later\n* [Go] There.\n- -> END\n",
+        )
+        .expect("writing the story");
+        let mut h = Harness::new();
+        let window = h.open(&dir);
+        let studio = h.studio(window).expect("open");
+        let player = h.read(|cx| studio.read(cx).player.clone());
+        h.dispatch(window, ModeWrite);
+        h.dispatch(window, super::Play);
+        assert!(player_until(&mut h, &player, |p| p.line_count() == 1 && !p.is_busy()));
+        h.update(|cx| player.update(cx, |p, cx| p.primary(cx)));
+        assert!(player_until(&mut h, &player, |p| p.state()
+            == crate::player::SessionState::AwaitingChoice));
+        let height = |h: &mut Harness| {
+            h.advance(std::time::Duration::from_millis(600));
+            h.redraw(window);
+            let row = h
+                .read(|cx| player.read(cx).row_bounds(1))
+                .expect("laid out");
+            f32::from(row.size.height)
+        };
+        assert_eq!(h.read(|cx| player.read(cx).line_count()), 2);
+        assert!(height(&mut h) < 1., "no row while tags are hidden");
+        h.update(|cx| player.update(cx, |p, cx| p.toggle_tags(cx)));
+        assert!(height(&mut h) > 10., "and one with the tags once shown");
+    }
+
     /// Beside the manuscript, the current line's top sits on the NOW line
     /// — from the first line on, and as the transcript grows past it.
     #[test]
