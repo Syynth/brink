@@ -55,10 +55,10 @@ fn errors(source: &str, dialect: Dialect) -> Vec<(DiagnosticCode, String)> {
 }
 
 fn play(source: &str) -> String {
-    play_output(compile(source, Dialect::StrictInk).expect("compiles"))
+    play_output(&compile(source, Dialect::StrictInk).expect("compiles"))
 }
 
-fn play_output(output: CompileOutput) -> String {
+fn play_output(output: &CompileOutput) -> String {
     let (program, line_tables) = brink_runtime::link(&output.data).expect("links");
     let mut story = Story::<DotNetRng>::new(std::sync::Arc::new(program), line_tables);
     let mut out = String::new();
@@ -123,10 +123,11 @@ fn an_allowed_divert_to_the_knots_temp_plays() {
     let source = format!("-> k\n=== k ===\n~ temp x = -> foo\n-> s\n= s\n-> x\n{FOO}");
     let mut options = AnalysisOptions::default();
     let allow = std::iter::once(("E194".to_owned(), LintLevel::Allow)).collect();
-    assert!(options.apply_lint_overrides(&allow, None).is_empty());
+    let warnings = options.apply_lint_overrides(&allow, None);
+    assert!(warnings.is_empty(), "{warnings:?}");
     let output = brink_compiler::compile_with_options("main.ink", |_| Ok(source.clone()), options)
         .expect("compiles");
-    assert_eq!(play_output(output), "Foo.\n");
+    assert_eq!(play_output(&output), "Foo.\n");
 }
 
 #[test]
