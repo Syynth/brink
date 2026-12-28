@@ -232,24 +232,13 @@ pub fn lower_tags(
 }
 
 pub(super) fn lower_tag(tag: &ast::Tag, scope: &LowerScope, sink: &mut impl LowerSink) -> Tag {
-    use brink_syntax::SyntaxKind::HASH;
-
     let mut parts = Vec::new();
     let mut text_buf = String::new();
-    let mut first = true;
 
-    for child in tag.syntax().children_with_tokens() {
+    for child in tag.contents() {
         match child {
-            rowan::NodeOrToken::Token(tok) => {
-                if first && tok.kind() == HASH {
-                    first = false;
-                    continue;
-                }
-                first = false;
-                text_buf.push_str(tok.text());
-            }
+            rowan::NodeOrToken::Token(tok) => text_buf.push_str(tok.text()),
             rowan::NodeOrToken::Node(node) => {
-                first = false;
                 if node.kind() == brink_syntax::SyntaxKind::ESCAPE {
                     text_buf.push_str(&node.text().to_string()[1..]);
                 } else if node.kind() == brink_syntax::SyntaxKind::INLINE_LOGIC {

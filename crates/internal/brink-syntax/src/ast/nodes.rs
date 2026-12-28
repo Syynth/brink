@@ -822,6 +822,10 @@ impl TagLine {
     pub fn tags(&self) -> Option<Tags> {
         support::child(&self.syntax)
     }
+
+    pub fn divert(&self) -> Option<DivertNode> {
+        support::child(&self.syntax)
+    }
 }
 
 // ── AnnotationLine ───────────────────────────────────────────────────
@@ -1502,19 +1506,31 @@ impl Tags {
 // ── Tag ──────────────────────────────────────────────────────────────
 
 impl Tag {
+    /// What the tag holds: everything after its `#`, without comments.
+    pub fn contents(&self) -> impl Iterator<Item = crate::SyntaxElement> + use<> {
+        self.syntax
+            .children_with_tokens()
+            .skip_while(|child| child.kind() != HASH)
+            .skip(1)
+            .filter(|child| {
+                !matches!(
+                    child.kind(),
+                    SyntaxKind::LINE_COMMENT | SyntaxKind::BLOCK_COMMENT
+                )
+            })
+    }
+
     /// Returns the tag value with the leading `#` stripped.
     ///
     /// Walks tokens directly rather than string-manipulating the full node text.
     /// The parser guarantees a `HASH` token is always present.
     pub fn text(&self) -> String {
-        self.syntax
-            .children_with_tokens()
+        self.contents()
             .filter_map(|child| match child {
-                rowan::NodeOrToken::Token(tok) if tok.kind() != HASH => Some(tok.text().to_owned()),
+                rowan::NodeOrToken::Token(tok) => Some(tok.text().to_owned()),
                 rowan::NodeOrToken::Node(node) => {
                     Escape::cast(node).map(|escape| escape.syntax().text().to_string())
                 }
-                rowan::NodeOrToken::Token(_) => None,
             })
             .collect::<String>()
             .trim()

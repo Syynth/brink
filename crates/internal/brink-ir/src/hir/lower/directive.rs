@@ -72,26 +72,14 @@ pub(super) enum TagLineClass {
 pub(super) fn parse_directive_tag(tag: &ast::Tag) -> Option<ParsedDirective> {
     let mut text = String::new();
     let mut dynamic = false;
-    let mut first = true;
-    for child in tag.syntax().children_with_tokens() {
+    for child in tag.contents() {
         match child {
-            rowan::NodeOrToken::Token(tok) => {
-                if first && tok.kind() == SyntaxKind::HASH {
-                    first = false;
-                    continue;
-                }
-                first = false;
-                text.push_str(tok.text());
-            }
+            rowan::NodeOrToken::Token(tok) => text.push_str(tok.text()),
             // With its `\`, so `# \@x` is a plain tag.
             rowan::NodeOrToken::Node(node) if node.kind() == SyntaxKind::ESCAPE => {
-                first = false;
                 text.push_str(&node.text().to_string());
             }
-            rowan::NodeOrToken::Node(_) => {
-                first = false;
-                dynamic = true;
-            }
+            rowan::NodeOrToken::Node(_) => dynamic = true,
         }
     }
     let trimmed = text.trim();
