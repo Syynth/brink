@@ -212,6 +212,21 @@ fn a_choice_line_keeps_its_tags() {
     }
 }
 
+/// Issue #3809: `\->` is an arrow in text. It covers one arrow, as in ink.
+#[test]
+fn text_can_hold_an_arrow() {
+    for (line, shown) in [
+        ("a \\-> k", &["a -> k", "w"][..]),
+        ("a \\-> -> k", &["a -> K."]),
+        ("a \\->\\-> k", &["a ->-> k", "w"]),
+        ("a \\\\ -> k", &["a \\ K."]),
+        ("x {if true: a \\-> k} y", &["x a -> k y", "w"]),
+        ("{?\n    * a \\-> k\n  }", &["<a -> k>", "a -> k", "w"]),
+    ] {
+        assert_eq!(brink(line), shown, "{line}");
+    }
+}
+
 /// Issue #3810: a space before a divert or a `<>` is text in a branch too.
 #[test]
 fn a_space_before_a_divert_in_a_branch_is_kept() {

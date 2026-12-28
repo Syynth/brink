@@ -88,7 +88,7 @@
 //!
 //! # Escape set is final (§8d.6)
 //!
-//! `\<` `\{` `\#` `\\` — and only those four, **inline** (anywhere in a
+//! `\<` `\{` `\}` `\#` `\->` `\\` — and only those, **inline** (anywhere in a
 //! line). A `BACKSLASH` before anything else is a compile error
 //! ([`escape`]), never silently swallowed as a literal backslash.
 //!
@@ -109,8 +109,8 @@
 //! unrecognized backslash.
 
 use crate::SyntaxKind::{
-    AT, BACKSLASH, BANG, EQ, ERROR, GT, HASH, IDENT, L_BRACE, LT, MINUS, QUOTE, R_BRACE, SLASH,
-    SPAN, SPAN_ATTR, SPAN_ATTR_VALUE, SPAN_NAME, STRING_ESCAPE, STRING_TEXT,
+    AT, BACKSLASH, BANG, DIVERT, EQ, ERROR, GT, HASH, IDENT, L_BRACE, LT, MINUS, QUOTE, R_BRACE,
+    SLASH, SPAN, SPAN_ATTR, SPAN_ATTR_VALUE, SPAN_NAME, STRING_ESCAPE, STRING_TEXT,
 };
 
 use super::Parser;
@@ -320,7 +320,7 @@ pub(crate) fn consume_stray_close(p: &mut Parser<'_, '_>) {
 // ── Escapes (§8d.6, the set is final) ────────────────────────────────
 
 /// True when `k` is one of the escapable tokens `\<` `\{` `\#` `\\` `\}`
-/// produce literals from.
+/// `\->` produce literals from.
 ///
 /// **Do not extend this without a ruling** — §8d.6 rules the set closed,
 /// and a closed set that quietly accepts members outside it is not closed
@@ -337,11 +337,14 @@ pub(crate) fn consume_stray_close(p: &mut Parser<'_, '_>) {
 ///
 /// The asymmetry mattered too: `\{` worked, so an author had every reason
 /// to expect `\}` to, and got a silently truncated flow instead.
+///
+/// `DIVERT` joined on 2026-12-28 (#3809) for the same reason: an arrow in
+/// text is always a divert, so nothing could write a literal one.
 fn is_escapable(k: crate::SyntaxKind) -> bool {
-    matches!(k, LT | L_BRACE | HASH | BACKSLASH | R_BRACE)
+    matches!(k, LT | L_BRACE | HASH | BACKSLASH | R_BRACE | DIVERT)
 }
 
-/// `BACKSLASH` plus exactly one of `< { # \`, immediately adjacent (no
+/// `BACKSLASH` plus exactly one of `< { # \ } ->`, immediately adjacent (no
 /// trivia) — anything else is a compile error, per §8d.6 ("backslash before
 /// anything else is a compile error"), recovered the same
 /// single-token-`ERROR`-wrap way [`consume_stray_close`] does.
@@ -353,14 +356,14 @@ pub(crate) fn escape(p: &mut Parser<'_, '_>) {
         p.finish_node();
     } else {
         p.error_recover(
-            "invalid escape sequence: `\\` must be immediately followed by one of `<`, `{`, `#`, `\\`",
+            "invalid escape sequence: `\\` must be immediately followed by one of `<`, `{`, `}`, `#`, `->`, `\\`",
         );
     }
 }
 
 // ── Line-start escapes `\!` `\@` (§8d.6, issue #1744) ─────────────────
 //
-// A second, disjoint escape set from [`is_escapable`]'s four inline
+// A second, disjoint escape set from [`is_escapable`]'s inline
 // escapes — **not** an extension of it (§8d.6 rules that set final; see
 // its doc comment). `\!` and `\@` are legal as the first item
 // `content::content_line`/`content_line_else_boundary` scans (right after

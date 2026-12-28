@@ -84,13 +84,15 @@ purposes, so spans cannot leak across line boundaries either.
 
 ### Escaping special characters
 
-Four characters have special meaning in markup and interpolation:
+These have a special meaning in a line of text:
 
-| Character | Escape | When to use |
+| Text | Escape | When to use |
 |-----------|--------|------------|
 | `<` | `\<` | When you need a literal `<` (e.g., `\<3`) |
 | `{` | `\{` | When you need a literal `{` in prose (e.g., `\{HP: 5}`) |
-| `#` | `\#` | When you need a literal `#` as line-start text |
+| `}` | `\}` | When you need a literal `}` in prose |
+| `#` | `\#` | When you need a literal `#`, which would start a tag |
+| `->` | `\->` | When you need a literal arrow, which would be a divert |
 | `\` | `\\` | When you need a literal backslash |
 
 ```brink

@@ -1,5 +1,6 @@
 //! Tags on a line that ends in a divert, and an arrow in a tag, from ink to
-//! `.brink` (issue #3799). A divert ends a tag in both.
+//! `.brink` (issue #3799). A divert ends a tag in both. And an arrow in text
+//! (issue #3809).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -41,4 +42,20 @@ fn tags_and_diverts_play_the_same_after_the_respell() {
             ("Three. Done.", "c".to_owned()),
         ]
     );
+}
+
+#[test]
+fn an_arrow_in_text_stays_text() {
+    for (ink, brink) in [
+        ("A \\-> b.", "A \\-> b."),
+        ("A -\\> b.", "A \\-> b."),
+        ("A \\-\\> b.", "A \\-> b."),
+        ("A \\->\\-> b.", "A \\->\\-> b."),
+        ("* A \\-> b", "* A \\-> b"),
+        ("A - > b", "A - > b"),
+    ] {
+        let out = respell_ink_source(&format!("-> s\n=== s ===\n{ink}\n-> END\n"));
+        let out = out.expect("respells");
+        assert!(out.contains(&format!("  {brink}")), "{ink}:\n{out}");
+    }
 }

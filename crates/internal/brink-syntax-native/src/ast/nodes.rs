@@ -1486,7 +1486,8 @@ fn strip_recognized_escape_backslashes(text: &str) -> String {
     strip_escapes(text, false)
 }
 
-/// `arrow`: `\->` is an escape too. Only in a tag, which a divert ends (#3799).
+/// `arrow`: `\->` is an escape too. Not in a cue or a scene title, where a
+/// divert means nothing (#3799).
 fn strip_escapes(text: &str, arrow: bool) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
