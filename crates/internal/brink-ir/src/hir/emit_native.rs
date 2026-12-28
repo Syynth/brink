@@ -686,6 +686,19 @@ fn emit_block_stmts(
     if block.label.is_some() {
         return Err(unsupported("labeled block", context));
     }
+    // A branch's leading space has no spelling here: on a line of its own it
+    // is indentation.
+    if let [Stmt::Content(first), rest @ ..] = &block.stmts[..]
+        && let [ContentPart::Spring, parts @ ..] = &first.parts[..]
+    {
+        let mut stmts = rest.to_vec();
+        if !parts.is_empty() {
+            let mut first = first.clone();
+            first.parts.remove(0);
+            stmts.insert(0, Stmt::Content(first));
+        }
+        return emit_stmt_stream(out, &stmts, depth, context);
+    }
     emit_stmt_stream(out, &block.stmts, depth, context)
 }
 

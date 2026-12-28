@@ -542,6 +542,21 @@ fn content_part_contains_label(part: &ContentPart) -> bool {
 
 // ─── Splice helper ──────────────────────────────────────────────────
 
+/// Append a branch onto the `parts` of the line before it. The space at the
+/// branch's start is a spring, which becomes text beside other text, so that
+/// the line stays one entry for translators.
+pub(crate) fn extend_with_branch(parts: &mut Vec<ContentPart>, branch: &[ContentPart]) {
+    match branch {
+        [ContentPart::Spring, rest @ ..] if !parts.is_empty() && !rest.is_empty() => {
+            if !matches!(parts.last(), Some(ContentPart::Spring)) {
+                extend_merging_text(parts, &[ContentPart::Text(" ".to_string())]);
+            }
+            extend_merging_text(parts, rest);
+        }
+        _ => extend_merging_text(parts, branch),
+    }
+}
+
 /// Append `extra` onto `parts`, merging into the last element when both the
 /// last element of `parts` and the next element of `extra` are `Text`
 /// (collapsing doubled whitespace at the seam, e.g. `"Hello "` + `" world"`
@@ -743,7 +758,7 @@ fn splice_around(
     {
         let mut new_parts = prefix.to_vec();
         let original = std::mem::take(&mut c.parts);
-        extend_merging_text(&mut new_parts, &original);
+        extend_with_branch(&mut new_parts, &original);
         extend_merging_text(&mut new_parts, suffix);
         c.parts = new_parts;
         c.tags.extend_from_slice(tags);
@@ -779,7 +794,7 @@ fn splice_around(
         if has_prefix && let Stmt::Content(ref mut c) = block.stmts[first] {
             let mut new_parts = prefix.to_vec();
             let original = std::mem::take(&mut c.parts);
-            extend_merging_text(&mut new_parts, &original);
+            extend_with_branch(&mut new_parts, &original);
             c.parts = new_parts;
             c.tags.extend_from_slice(tags);
             // Same enclosing-line-wins rule as the single-Content-stmt case

@@ -42,14 +42,18 @@ fn lines(data: &brink_format::StoryData) -> Vec<String> {
 }
 
 /// Play `line`, then `w`. `k` prints `K.` and ends, `q` prints `b` and returns.
-fn ink(line: &str) -> Vec<String> {
+fn compile_ink(line: &str) -> brink_format::StoryData {
     let source = format!(
         "VAR n = 1\n-> s\n=== s ===\n{line}\nw\n-> END\n\
          === q ===\nb\n->->\n=== k ===\nK.\n-> END\n"
     );
     let output = brink_compiler::compile("story.ink", |_| Ok(source.clone()));
     assert!(output.is_ok(), "{:?}\n{source}", output.as_ref().err());
-    lines(&output.expect("just asserted above").data)
+    output.expect("just asserted above").data
+}
+
+fn ink(line: &str) -> Vec<String> {
+    lines(&compile_ink(line))
 }
 
 /// The same for a `.brink` file, which is read from disk.
@@ -330,5 +334,51 @@ fn a_backslash_in_a_string() {
         (r#"{"a\nb" == "anb"}"#, "true"),
     ] {
         assert_eq!(ink(line), [shown, "w"], "{line}");
+    }
+}
+
+/// The entries for translators, as text with `{}` for each value.
+fn entries(data: &brink_format::StoryData) -> Vec<String> {
+    let text = |content: &brink_format::LineContent| match content {
+        brink_format::LineContent::Plain(text) => text.clone(),
+        brink_format::LineContent::Template(parts) => parts
+            .iter()
+            .map(|part| match part {
+                brink_format::LinePart::Literal(text) => text.as_str(),
+                _ => "{}",
+            })
+            .collect(),
+    };
+    data.line_tables
+        .iter()
+        .flat_map(|table| &table.lines)
+        .map(|line| text(&line.content))
+        .collect()
+}
+
+/// The space at a branch's start is not in the entry, except beside other
+/// text.
+#[test]
+fn a_branch_entry_has_no_leading_space() {
+    for (line, has, shown) in [
+        ("{n: a}", &["a"][..], &["a", "w"][..]),
+        ("{n: a} y", &["a y"], &["a y", "w"]),
+        ("{n: a {n}} y", &["a {} y"], &["a 1 y", "w"]),
+        ("{& a| b} y", &["a y", "b y"], &["a y", "w"]),
+        ("{n: {& a|b}} y", &["a y", "b y"], &["a y", "w"]),
+        ("p<>\n{n: a}", &["p", "a"], &["p a", "w"]),
+        ("p<>\n{& a|b}", &["p", "a", "b"], &["p a", "w"]),
+        ("p{n: a} y", &["p a y"], &["p a y", "w"]),
+        ("p{& a|b} y", &["p a y", "pb y"], &["p a y", "w"]),
+        ("p{n: <>a} y", &["p a y"], &["p a y", "w"]),
+        ("p{n: {n: a}} y", &["p a y"], &["p a y", "w"]),
+        ("{n: {!a} }", &["a "], &["a", "w"]),
+    ] {
+        let data = compile_ink(line);
+        let entries = entries(&data);
+        for text in has {
+            assert!(entries.iter().any(|e| e == text), "{line}: {entries:?}");
+        }
+        assert_eq!(lines(&data), shown, "{line}");
     }
 }

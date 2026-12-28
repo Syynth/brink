@@ -27,6 +27,7 @@ fn prov() -> brink_ir::Provenance {
 
 fn plain(text: &str, source_hash: u64) -> lir::ContentEmission {
     lir::ContentEmission {
+        leading_spring: false,
         line: lir::RecognizedLine::Plain(text.to_string()),
         metadata: lir::LineMetadata {
             source_hash,
@@ -39,6 +40,7 @@ fn plain(text: &str, source_hash: u64) -> lir::ContentEmission {
 
 fn template(parts: Vec<LinePart>, slot_names: &[&str]) -> lir::ContentEmission {
     lir::ContentEmission {
+        leading_spring: false,
         line: lir::RecognizedLine::Template {
             parts,
             slot_exprs: Vec::new(),
