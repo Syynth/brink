@@ -155,6 +155,36 @@ export function transcriptLine(
   };
 }
 
+/** The rows for a line the runtime delivered: one, or none if it is blank.
+ * A line without text still counts if it has tags — ink gives tags on a line
+ * of their own a step of their own (#3794) — and the Player shows it only
+ * with its tags toggle on. */
+export function deliveredRows(
+  line: { text: string; tags: string[]; source?: SourceLocation },
+  path?: string | null,
+): TranscriptLine[] {
+  const text = line.text.replace(/\n$/, "");
+  return text || line.tags.length > 0
+    ? [transcriptLine(text, line.tags, line.source, path)]
+    : [];
+}
+
+/** The runtime's line limit per turn (`FlowInstance::LINE_LIMIT`), mirrored
+ *  as the cap on the single-line stepping loops — guard against unbounded
+ *  growth on this side too. */
+export const STEP_LINE_LIMIT = 10_000;
+
+/** Read on until there is something to show: a line with text, or a stop.
+ * `next` delivers one line. A single reveal must not end on a line of only
+ * tags, which the Player may be hiding (#3794). */
+export function readToText<T extends { type: string; text: string }>(next: () => T): T {
+  let line = next();
+  for (let i = 1; i < STEP_LINE_LIMIT && line.type === "text" && line.text.trim() === ""; i++) {
+    line = next();
+  }
+  return line;
+}
+
 /** Studio-side message row helper (errors, notices). */
 export function transcriptNotice(text: string): TranscriptLine {
   return { text, kind: "notice", tags: [] };

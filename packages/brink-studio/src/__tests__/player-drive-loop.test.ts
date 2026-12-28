@@ -236,3 +236,45 @@ describe("unified drive loop (W5/#3298)", () => {
     expect(store.getState().sessionPaused).toBe(false);
   });
 });
+
+describe("a line of only tags (#3794)", () => {
+  const delivered = [
+    { type: "text", text: "Hello\n", tags: [] },
+    { type: "text", text: "", tags: ["later"] },
+    { type: "done", text: "", tags: [] },
+  ];
+  const rows = [
+    { text: "Hello", kind: "line", tags: [] },
+    { text: "", kind: "line", tags: ["later"] },
+  ];
+
+  it("does not use up a reveal, since it may show nothing", () => {
+    const session = scriptedSession();
+    for (const line of delivered) session.continueSingle.mockReturnValueOnce(line);
+    const { store } = bind(session);
+    store.getState().revealNext();
+    expect(store.getState().sessionStatus).toBe("running");
+    store.getState().revealNext();
+    expect(store.getState().sessionStatus).toBe("done");
+    expect(store.getState().sessionLines).toEqual(rows);
+  });
+
+  it("is kept from a production run; the blank end of the turn is not", () => {
+    const session = scriptedSession();
+    for (const line of delivered) session.continueSingle.mockReturnValueOnce(line);
+    const { store } = bind(session);
+    store.getState().revealNext();
+    store.getState().revealNext();
+    expect(store.getState().sessionLines).toEqual(rows);
+  });
+
+  it("is kept from a debug run too", () => {
+    const session = scriptedSession([BP]);
+    session.debugRunToLine.mockReturnValue(outcome({ type: "terminal" }, delivered));
+    session.debugRun.mockReturnValue(outcome({ type: "terminal" }, delivered));
+    const { store } = bind(session);
+    store.getState().revealMaximally();
+    expect(store.getState().sessionLines).toMatchObject(rows);
+    expect(store.getState().sessionLines).toHaveLength(2);
+  });
+});

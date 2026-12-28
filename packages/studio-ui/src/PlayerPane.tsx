@@ -312,7 +312,6 @@ function PlayerPane({ groupId, active }: DocumentViewProps) {
   const lines = useStudioStore((s) => s.sessionLines);
   const projectDialect = useStudioStore((s) => s.projectDialect);
   const projectCast = useStudioStore((s) => s.projectCast);
-  const groups = useMemo(() => foldPlayerRuns(lines, projectDialect), [lines, projectDialect]);
   // Out-of-sync gate (spec §5): degraded suppresses provenance and the
   // chip goes warning — suppressed, never stale.
   const degraded = useStudioStore((s) =>
@@ -350,6 +349,10 @@ function PlayerPane({ groupId, active }: DocumentViewProps) {
   const maximized = useEditorGroups((s) => s.maximizedGroupId) === groupId;
   // Tags toggle (F13): muted mono chips per line; off by default, persisted.
   const [showTags, setShowTags] = useState(loadTagsToggle);
+  const groups = useMemo(
+    () => foldPlayerRuns(lines, projectDialect, showTags),
+    [lines, projectDialect, showTags],
+  );
   // Only the hovered row computes its provenance chip — the byte→editor
   // walk reads the whole file, so it must never run per-row per-render.
   const [hoverIdx, setHoverIdx] = useState(-1);
@@ -1008,7 +1011,9 @@ function PlayerPane({ groupId, active }: DocumentViewProps) {
                       {echoKind === "sticky" ? "+" : "*"}
                     </span>
                   )}
-                  <p>{echoKind !== undefined ? line.text.replace(/^>\s*/, "") : renderRowBody(row)}</p>
+                  {line.text !== "" && (
+                    <p>{echoKind !== undefined ? line.text.replace(/^>\s*/, "") : renderRowBody(row)}</p>
+                  )}
                   {showTags && line.tags.length > 0 && (
                     <span className="player-line-tags">
                       {line.tags.map((tag, ti) => (

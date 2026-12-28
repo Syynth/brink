@@ -48,7 +48,8 @@ export interface FlowHost {
 
 import {
   statusOfLine,
-  transcriptLine,
+  deliveredRows,
+  readToText,
   transcriptNotice,
   type TranscriptLine,
   type ProviderCallbacks,
@@ -195,16 +196,16 @@ export class FlowSessionProvider implements SessionProvider {
       // (#3011). `continueFlowMaximally` is the flow-scoped counterpart of the
       // primary session's `continueToPause`, so both providers offer the same
       // choice rather than the flow being arbitrarily stuck single-stepping.
-      const lines = this.auto
-        ? this.runner.continueFlowMaximally(this.flowName)
-        : [this.runner.continueFlow(this.flowName)];
-      for (const line of lines) {
-        const text = line.text.replace(/\n$/, "");
-        if (text) this.transcript = [...this.transcript, transcriptLine(text, line.tags, line.source)];
+      let last: FlowLine | undefined;
+      if (this.auto) {
+        const lines = this.runner.continueFlowMaximally(this.flowName);
+        for (const line of lines) this.append(line);
+        last = lines.at(-1);
+      } else {
+        last = readToText(() => this.append(this.runner.continueFlow(this.flowName)));
       }
       // An empty maximal result would leave status untouched rather than
       // crashing on `undefined` — the single-line branch always has one.
-      const last = lines.at(-1);
       this.choices = last?.type === "choices" ? (last.choices ?? []) : [];
       this.status = last ? statusOfLine(last.type) : this.status;
     } catch (e) {
@@ -213,6 +214,11 @@ export class FlowSessionProvider implements SessionProvider {
     }
     this.refreshDebug();
     this.emit();
+  }
+
+  private append(line: FlowLine): FlowLine {
+    this.transcript = [...this.transcript, ...deliveredRows(line)];
+    return line;
   }
 
   private refreshDebug(): void {

@@ -121,3 +121,20 @@ describe("foldPlayerRuns (#3389)", () => {
     expect(speakerPaletteIndex("", 6)).toBeLessThan(6);
   });
 });
+
+describe("a line of only tags (#3794)", () => {
+  const tags: TranscriptLine = { text: "", kind: "line", tags: ["later"] };
+  const lines = [line("@CUE1: One."), tags, line("Two, still CUE1.")];
+  const shape = (showTags: boolean, dialect: typeof DIALECT | null) =>
+    foldPlayerRuns(lines, dialect, showTags).map((g) => [g.speaker, g.rows.map((r) => r.index)]);
+
+  it("is left out while line tags are hidden, and the other rows keep their index", () => {
+    expect(shape(false, DIALECT)).toEqual([["CUE1", [0, 2]]]);
+    expect(shape(false, null)).toEqual([[null, [0]], [null, [2]]]);
+  });
+
+  it("shows with line tags on, inside the speaker's run", () => {
+    expect(shape(true, DIALECT)).toEqual([["CUE1", [0, 1, 2]]]);
+    expect(shape(true, null)).toEqual([[null, [0]], [null, [1]], [null, [2]]]);
+  });
+});
