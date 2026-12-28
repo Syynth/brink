@@ -115,3 +115,19 @@ fn a_branch_leaves_the_line_in_a_brink_file() {
         assert_eq!(brink(line), shown, "{line}");
     }
 }
+
+/// Issue #3804: a space next to a `{…}` is text.
+#[test]
+fn a_space_beside_braces_is_kept() {
+    for (line, shown) in [
+        ("x {n} {if true: a} y", &["x 1 a y", "w"][..]),
+        ("x {if true: a} {if true: c} y", &["x a c y", "w"]),
+        ("x {& a|b} {& c|d} y", &["x a c y", "w"]),
+        ("x \\{ {if true: a} y", &["x { a y", "w"]),
+        ("{n} -> q ->", &["1 b", "w"]),
+        ("{n} <> y", &["1 y", "w"]),
+        ("x {n}{if true: a} y", &["x 1a y", "w"]),
+    ] {
+        assert_eq!(brink(line), shown, "{line}");
+    }
+}

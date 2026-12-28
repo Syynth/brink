@@ -152,47 +152,14 @@ pub(crate) fn content_items_until_impl(
     stop_at_else_arm: bool,
     expected_close: Option<&str>,
 ) {
+    let mut first = true;
     loop {
         let cur = p.current();
-        // Inter-interpolation whitespace fix (#1264): same bug class as
-        // the significant-whitespace policy just below, but that policy
-        // only folds leading whitespace into a FOLLOWING TEXT run —
-        // `starts_text_run` returns `false` for every `L_BRACE`
-        // unconditionally, so pending trivia ahead of a bare `{expr}`
-        // interpolation still gets `skip_ws`'d bare, landing outside any
-        // node. `{a} {b}`'s separating space is exactly that: trivia
-        // between the closing `}` of one interpolation and the opening
-        // `{` of the next. When the upcoming `L_BRACE` is going to resolve
-        // to a genuine bare interpolation (not the choice/conditional/
-        // alternation family, and not a caller-flagged body-opener —
-        // `at_bare_interpolation` mirrors the match arms below exactly),
-        // fold the pending trivia into a `TEXT` node via `text_run_until`
-        // first. `text_run_until` breaks at the very next `L_BRACE`, so
-        // this only ever wraps the trivia itself; the interpolation is
-        // then parsed normally on the next loop iteration with no pending
-        // trivia left, so nothing downstream (`is_body_open_brace`
-        // included) sees a different parser state than before this fix.
-        if cur == L_BRACE && p.nth_raw(0).is_trivia() && at_bare_interpolation(p, stop) {
+        // `text_run_until` stops at `cur`, so this makes a `TEXT` node of
+        // the space alone.
+        if p.nth_raw(0).is_trivia() && keeps_space_before(p, cur, stop, !first) {
             text_run_until(p, stop, stop_at_else_arm);
-            continue;
-        }
-        // Same whitespace-significance fix as the interpolation one just
-        // above, for `\` (escape) and `<`/`</` (span open/close): each is
-        // unconditionally special in `starts_text_run` (so the outer
-        // `skip_ws()` a few lines down would otherwise discard pending
-        // trivia bare, landing outside any node — `Hello <b>` losing the
-        // space before `<b>`, or `\< \{`'s inter-escape space vanishing).
-        // Fold pending trivia into a `TEXT` node first; the item is then
-        // parsed fresh on the next iteration with nothing pending.
-        if cur == BACKSLASH && p.nth_raw(0).is_trivia() {
-            text_run_until(p, stop, stop_at_else_arm);
-            continue;
-        }
-        if cur == LT
-            && p.nth_raw(0).is_trivia()
-            && (super::markup::at_span_open(p) || super::markup::at_span_close(p))
-        {
-            text_run_until(p, stop, stop_at_else_arm);
+            first = false;
             continue;
         }
         if stop_at_else_arm && cur == KW_ELSE && super::family::at_else_arm(p) {
@@ -311,6 +278,27 @@ pub(crate) fn content_items_until_impl(
             DOC_COMMENT_OUTER | DOC_COMMENT_INNER => p.bump(),
             _ => text_run_until(p, stop, stop_at_else_arm),
         }
+        first = false;
+    }
+}
+
+/// Whether the space before `cur` is text (#1264, #3804). A `{` that opens a
+/// block, for a choice or its body, is not on the line.
+fn keeps_space_before(
+    p: &Parser<'_, '_>,
+    cur: SyntaxKind,
+    stop: &[SyntaxKind],
+    after_content: bool,
+) -> bool {
+    match cur {
+        L_BRACE => {
+            let opens_body = stop.contains(&L_BRACE) && is_body_open_brace(p);
+            !opens_body && !super::family::at_choice_point(p)
+        }
+        BACKSLASH => true,
+        LT => super::markup::at_span_open(p) || super::markup::at_span_close(p),
+        GLUE | DIVERT => after_content,
+        _ => false,
     }
 }
 
@@ -382,22 +370,6 @@ fn raw_trivia_offset(p: &Parser<'_, '_>) -> usize {
         i += 1;
     }
     i
-}
-
-/// True when the `L_BRACE` at the parser's (possibly trivia-pending)
-/// position is going to resolve to a bare `{expr}` interpolation — neither
-/// the choice/conditional/alternation family nor (when the caller lists
-/// `L_BRACE` as a stop kind) a body-opener. Mirrors exactly the condition
-/// under which `content_items_until`'s dispatch match reaches
-/// [`interpolation`]; used solely to gate the inter-interpolation
-/// whitespace fix, which must never fire for the family/body-open cases —
-/// those still need their leading trivia `skip_ws`'d bare, unchanged.
-fn at_bare_interpolation(p: &Parser<'_, '_>, stop: &[SyntaxKind]) -> bool {
-    let is_family = super::family::at_choice_point(p)
-        || super::family::at_conditional(p)
-        || super::family::at_alternation(p);
-    let is_body_opener = stop.contains(&L_BRACE) && is_body_open_brace(p);
-    !is_family && !is_body_opener
 }
 
 /// `{expr}` — bare-brace interpolation, and nothing else, ever (charter
