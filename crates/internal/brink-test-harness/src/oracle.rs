@@ -321,7 +321,7 @@ fn step_outcome_eq(oracle: &OracleStepOutcome, brink: &StepOutcome) -> bool {
                     .presented
                     .iter()
                     .zip(bp.iter())
-                    .all(|(o, b)| o.text == b.text && o.index == b.index)
+                    .all(|(o, b)| o.text == b.text && o.index == b.index && o.tags == b.tags)
         }
         _ => false,
     }
@@ -337,5 +337,38 @@ fn oracle_outcome_eq(oracle: &OracleOutcome, brink: &Outcome) -> bool {
         (OracleOutcome::InputsExhausted { .. }, Outcome::InputsExhausted { .. })
         | (OracleOutcome::Error { .. }, Outcome::Error(_)) => true,
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::episode::ChoiceRecord;
+
+    /// A choice's tags are part of the comparison (#3819).
+    #[test]
+    fn choices_with_other_tags_are_not_equal() {
+        let record = |tag: &str| ChoiceRecord {
+            text: "a".to_owned(),
+            index: 0,
+            tags: vec![tag.to_owned()],
+        };
+        let oracle = OracleStepOutcome::Choices {
+            choices: OracleChoicesData {
+                presented: vec![OracleChoiceRecord {
+                    text: "a".to_owned(),
+                    index: 0,
+                    tags: vec!["t".to_owned()],
+                }],
+                selected: 0,
+            },
+        };
+        for (tag, equal) in [("t", true), ("u", false)] {
+            let brink = StepOutcome::Choices {
+                presented: vec![record(tag)],
+                selected: 0,
+            };
+            assert_eq!(step_outcome_eq(&oracle, &brink), equal, "{tag}");
+        }
     }
 }
