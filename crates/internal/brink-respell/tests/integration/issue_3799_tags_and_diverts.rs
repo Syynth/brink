@@ -1,0 +1,44 @@
+//! Tags on a line that ends in a divert, and an arrow in a tag, from ink to
+//! `.brink` (issue #3799). A divert ends a tag in both.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use brink_respell::respell_ink_source;
+
+#[test]
+fn tags_and_diverts_play_the_same_after_the_respell() {
+    let ink = "-> start\n\
+               === start ===\n\
+               One. # a # b -> back ->\n\
+               Two. # x \\-> y\n\
+               - (named) Three. # c -> done\n\
+               === back ===\n\
+               Back.\n\
+               ->->\n\
+               === done ===\n\
+               Done.\n\
+               -> END\n";
+    let brink = respell_ink_source(ink).expect("respells");
+    for line in ["#a #b -> back ->", "#x \\-> y", "#c -> done"] {
+        assert!(brink.contains(line), "no `{line}` in:\n{brink}");
+    }
+
+    let config = brink_test_harness::ExploreConfig::default();
+    let episodes = brink_test_harness::corpus::explore_from_brink_native(&brink, &config);
+    assert!(episodes.is_ok(), "{:?}\n{brink}", episodes.as_ref().err());
+    let episodes = episodes.expect("just asserted above");
+    let lines: Vec<_> = episodes[0]
+        .steps
+        .iter()
+        .map(|s| (s.text.trim_end(), s.tags.join(",")))
+        .collect();
+    // inkjs's lines for the ink source.
+    assert_eq!(
+        lines,
+        [
+            ("One. Back.", "a,b".to_owned()),
+            ("Two.", "x -> y".to_owned()),
+            ("Three. Done.", "c".to_owned()),
+        ]
+    );
+}

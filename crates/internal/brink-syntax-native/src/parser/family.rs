@@ -41,6 +41,41 @@ pub(crate) fn at_alternation(p: &Parser<'_, '_>) -> bool {
     p.at(L_BRACE) && matches!(p.nth(1), TILDE | AMP | BANG | PIPE)
 }
 
+/// At a one-line `{if …}`/`{& …}` that is part of a line of text (#3806): it
+/// has more after it, or it is in an arm.
+pub(crate) fn starts_a_line_of_text(p: &Parser<'_, '_>, in_arm: bool) -> bool {
+    if !at_conditional(p) && !at_alternation(p) {
+        return false;
+    }
+    let (mut depth, mut i) = (0u32, 0);
+    let mut escaped = false;
+    loop {
+        let k = p.nth_raw(i);
+        i += 1;
+        match k {
+            NEWLINE | EOF => return false,
+            SyntaxKind::BACKSLASH => {
+                escaped = !escaped;
+                continue;
+            }
+            L_BRACE if !escaped => depth += 1,
+            R_BRACE if !escaped => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+        escaped = false;
+    }
+    while p.nth_raw(i).is_trivia() {
+        i += 1;
+    }
+    // The arm itself may be in a line of text.
+    in_arm || !matches!(p.nth_raw(i), NEWLINE | EOF | R_BRACE)
+}
+
 // ── Conditional: `{if cond …}` / `{match subject {…}}` ──────────────────
 
 /// Finding #4 (`syntax_kind.rs` doc comment on `CONDITIONAL_BLOCK`): both
@@ -218,6 +253,7 @@ fn colon_body_line(p: &mut Parser<'_, '_>) {
         // the prose scan and be silently swallowed as TEXT.
         THREAD => super::choice::splice_outside_choice_point(p),
         L_BRACE if at_choice_point(p) => super::choice::choice_point(p),
+        L_BRACE if starts_a_line_of_text(p, true) => super::content::content_line_else_boundary(p),
         L_BRACE if at_conditional(p) => conditional_block(p),
         L_BRACE if at_alternation(p) => alternation_block(p),
         EOF => {}
@@ -412,16 +448,9 @@ fn inline_alternatives(p: &mut Parser<'_, '_>) -> bool {
                 has_any = true;
                 p.bump();
             }
-            // `content_items_until` always stops at `HASH` too (see its
-            // doc comment) — handle trailing tags explicitly so this loop
-            // still makes progress instead of spinning.
-            SyntaxKind::HASH => {
-                has_any = true;
-                super::content::tag_line_tail(p);
-            }
             _ => {
                 has_any = true;
-                super::content::content_items_until(p, &[PIPE, R_BRACE, NEWLINE]);
+                super::content::content_and_tags(p, &[PIPE, R_BRACE, NEWLINE], false);
             }
         }
     }

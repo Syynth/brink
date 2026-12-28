@@ -1,0 +1,213 @@
+//! Lines with `{…}` and tags. The expected lines are inkjs's
+//! (`tools/inkjs-oracle`), for `.brink` files too: the same line means the same
+//! in both languages.
+
+// Integration-test convention across this directory: helpers outside
+// `#[test]` fns are not covered by clippy.toml's test carve-out.
+#![allow(clippy::expect_used)]
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use brink_runtime::{DotNetRng, Step, Story};
+
+fn with_tags(text: &str, tags: &[String]) -> String {
+    std::iter::once(text.trim_end_matches('\n'))
+        .chain(tags.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join(" #")
+}
+
+/// Play a compiled story, always taking the first choice: each line with its
+/// tags after a ` #`, and each choice as `<text #tag>`.
+fn lines(data: &brink_format::StoryData) -> Vec<String> {
+    let (program, line_tables) = brink_runtime::link(data).expect("link");
+    let mut story = Story::<DotNetRng>::new(Arc::new(program), line_tables);
+    let mut lines = Vec::new();
+    for _ in 0..100 {
+        match story.continue_single().expect("runtime") {
+            Step::Line(line) => lines.push(with_tags(&line.text, &line.tags)),
+            Step::Choices(choices) => {
+                lines.extend(
+                    choices
+                        .iter()
+                        .map(|c| format!("<{}>", with_tags(&c.text, &c.tags))),
+                );
+                story.choose(0).expect("choose");
+            }
+            Step::Done | Step::End | Step::Suspended => return lines,
+        }
+    }
+    lines
+}
+
+/// Play `line`, then `w`. `k` prints `K.` and ends, `q` prints `b` and returns.
+fn ink(line: &str) -> Vec<String> {
+    let source = format!(
+        "-> s\n=== s ===\n{line}\nw\n-> END\n\
+         === q ===\nb\n->->\n=== k ===\nK.\n-> END\n"
+    );
+    let output = brink_compiler::compile("story.ink", |_| Ok(source.clone()));
+    assert!(output.is_ok(), "{:?}\n{source}", output.as_ref().err());
+    lines(&output.expect("just asserted above").data)
+}
+
+/// The same for a `.brink` file, which is read from disk.
+fn brink(line: &str) -> Vec<String> {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let source = format!(
+        "flow main() {{\n  ~ let n = 1\n  {line}\n  w\n  -> END\n}}\n\
+         flow q() {{\n  b\n  return\n}}\nflow k() {{\n  K.\n  -> END\n}}\n"
+    );
+    let dir = std::env::temp_dir().join(format!(
+        "brink-issue-3805-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let entry = dir.join("main.brink");
+    std::fs::write(&entry, &source).expect("write");
+    let output = brink_compiler::compile_path(&entry);
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(output.is_ok(), "{:?}\n{source}", output.as_ref().err());
+    lines(&output.expect("just asserted above").data)
+}
+
+/// Issue #3805: a branch that leaves the line leaves the rest of it out.
+#[test]
+fn a_branch_that_leaves_the_line_ends_it() {
+    for (line, shown) in [
+        ("x {true: a -> k} y", &["x a K."][..]),
+        ("{true: a -> k} y", &["a K."]),
+        ("{true: -> k} y", &["K."]),
+        ("x {&a -> k|b} y", &["x a K."]),
+        ("{true: a -> k} y # t", &["a K."]),
+        ("{true: a # u -> k} y # t", &["a K. #u"]),
+        ("x {true: a -> q -> k} y", &["x a b", "K."]),
+        ("x {true: a} {true: b -> k} y", &["x a b K."]),
+        ("x {true: a -> k}{true: b} y", &["x a K."]),
+        ("x {true: {true: a -> k}} y", &["x a K."]),
+    ] {
+        assert_eq!(ink(line), shown, "{line}");
+    }
+}
+
+/// The branches that stay keep it.
+#[test]
+fn a_branch_that_stays_on_the_line_keeps_the_rest() {
+    for (line, shown) in [
+        ("{false: a -> k|c} y # t", &["c y #t", "w"][..]),
+        ("{false: a -> k} y", &["y", "w"]),
+        ("{true: a -> q ->} y", &["a b", "y", "w"]),
+    ] {
+        assert_eq!(ink(line), shown, "{line}");
+    }
+}
+
+/// The same in a `.brink` file.
+#[test]
+fn a_branch_leaves_the_line_in_a_brink_file() {
+    for (line, shown) in [
+        ("x {if true: a -> k} y", &["x a K."][..]),
+        ("x {& a -> k|b} y", &["x a K."]),
+        ("x {if false: a -> k else: c} y", &["x c y", "w"]),
+    ] {
+        assert_eq!(brink(line), shown, "{line}");
+    }
+}
+
+/// Issue #3804: a space next to a `{…}` is text.
+#[test]
+fn a_space_beside_braces_is_kept() {
+    for (line, shown) in [
+        ("x {n} {if true: a} y", &["x 1 a y", "w"][..]),
+        ("x {if true: a} {if true: c} y", &["x a c y", "w"]),
+        ("x {& a|b} {& c|d} y", &["x a c y", "w"]),
+        ("x \\{ {if true: a} y", &["x { a y", "w"]),
+        ("{n} -> q ->", &["1 b", "w"]),
+        ("{n} <> y", &["1 y", "w"]),
+        ("x {n}{if true: a} y", &["x 1a y", "w"]),
+    ] {
+        assert_eq!(brink(line), shown, "{line}");
+    }
+}
+
+/// Issue #3806: a one-line `{…}` is part of its line, at the start of it too.
+#[test]
+fn a_line_can_start_with_braces() {
+    for (line, shown) in [
+        ("{if true: a} y", &["a y", "w"][..]),
+        ("{if true: a else: b} y", &["a y", "w"]),
+        ("{if false: a} y", &["y", "w"]),
+        ("{if false: a else: b} -> k", &["b K."]),
+        ("{& a|b}", &["a", "w"]),
+        ("{& a|b} y", &["a y", "w"]),
+        ("{if true: a}{& c|d} y", &["ac y", "w"]),
+        ("x {if true: a} -> q ->", &["x a b", "w"]),
+        ("{& a|b} # t", &["a #t", "w"]),
+    ] {
+        assert_eq!(brink(line), shown, "{line}");
+    }
+}
+
+/// One inside another keeps its place.
+#[test]
+fn braces_inside_braces_keep_their_place() {
+    for (line, shown) in [
+        ("p {if true: {if true: a}} y", &["p a y", "w"][..]),
+        ("p {if true: {& a|b}} y", &["p a y", "w"]),
+        ("p {if true: {if true: a} z} y", &["p a z y", "w"]),
+    ] {
+        assert_eq!(brink(line), shown, "{line}");
+    }
+}
+
+/// Over several lines it is still a block.
+#[test]
+fn braces_over_several_lines_are_a_block() {
+    assert_eq!(brink("{if true {\n    a\n    c\n  }}"), ["a", "c", "w"]);
+    assert_eq!(brink("{&\n    - a\n    - c\n  }"), ["a", "w"]);
+}
+
+/// Issue #3799: a tag ends where it does in ink.
+#[test]
+fn a_tag_ends_at_a_divert_or_the_end_of_its_branch() {
+    for (line, shown) in [
+        ("a # t -> k", &["a K. #t"][..]),
+        ("a # t # u -> k", &["a K. #t #u"]),
+        ("a # t -> q ->", &["a b #t", "w"]),
+        ("# t -> k", &["K. #t"]),
+        ("x {& a # t|b} y", &["x a y #t", "w"]),
+        ("x {if true: a # t else: b} y", &["x a y #t", "w"]),
+        ("{if true: a # t -> k} y", &["a K. #t"]),
+    ] {
+        assert_eq!(brink(line), shown, "{line}");
+    }
+}
+
+/// `\->` is an arrow in the tag, and so is one in braces.
+#[test]
+fn a_tag_can_hold_an_arrow() {
+    for (line, shown) in [
+        ("a # t \\-> k", &["a #t -> k", "w"][..]),
+        ("a # t {-> k} v", &["a #t {-> k} v", "w"]),
+    ] {
+        assert_eq!(brink(line), shown, "{line}");
+    }
+}
+
+/// Issue #3807: tags on a choice line, in the part they are written in.
+#[test]
+fn a_choice_line_keeps_its_tags() {
+    for (line, shown) in [
+        ("* a # t", &["<a #t>", "a #t", "w"][..]),
+        ("* [a # t] b", &["<a #t>", "b", "w"]),
+        ("* a # t [b] c", &["<a b #t>", "a c #t", "w"]),
+        ("* a # t [b # u] c # v", &["<a b #t #u>", "a c #t #v", "w"]),
+        ("* a # t -> k", &["<a #t>", "a K. #t"]),
+        ("* a [b] c # u -> k", &["<a b>", "a c K. #u"]),
+        ("* a # t {\n      z\n    }", &["<a #t>", "a #t", "z", "w"]),
+    ] {
+        assert_eq!(brink(&format!("{{?\n    {line}\n  }}")), shown, "{line}");
+    }
+}

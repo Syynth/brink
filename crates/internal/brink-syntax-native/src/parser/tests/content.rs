@@ -804,6 +804,37 @@ fn a_tags_text_accessor_strips_a_recognized_escapes_backslash() {
 }
 
 #[test]
+fn a_tag_ends_at_a_divert() {
+    for (line, tags, diverts) in [
+        ("Hello #a -> b", &["a"][..], 1),
+        ("Hello #a -> b #c", &["a", "c"], 1),
+        ("#a -> b", &["a"], 1),
+        ("Hello #a {-> b} c", &["a {-> b} c"], 0),
+        ("Hello #a \\-> b", &["a -> b"], 0),
+        ("Hello #a \\\\-> b", &["a \\"], 1),
+        ("{if x: Hello #a else: b}", &["a"], 0),
+        ("{& Hello #a|b}", &["a"], 0),
+        ("@[effects(pure)]\nflow f() #a -> b {\n}", &["a -> b"], 0),
+    ] {
+        let p = assert_lossless(&format!("{line}\n"));
+        assert!(p.errors().is_empty(), "{line}: {:?}", p.errors());
+        let found: Vec<_> = p
+            .syntax()
+            .descendants()
+            .filter_map(ast::Tag::cast)
+            .map(|t| t.text())
+            .collect();
+        assert_eq!(found, tags, "{line}");
+        let count = p
+            .syntax()
+            .descendants()
+            .filter(|n| n.kind() == SyntaxKind::DIVERT_STMT)
+            .count();
+        assert_eq!(count, diverts, "{line}");
+    }
+}
+
+#[test]
 fn a_tags_text_accessor_strips_a_recognized_open_brace_escapes_backslash() {
     // Issue #2045's own scope note: `\{` gets the identical treatment as
     // `\#`, not just the hash case.

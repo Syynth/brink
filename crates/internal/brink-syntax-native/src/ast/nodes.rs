@@ -1454,7 +1454,7 @@ impl Tag {
             }
             raw.push_str(tok.text());
         }
-        strip_recognized_escape_backslashes(raw.trim())
+        strip_escapes(raw.trim(), true)
     }
 }
 
@@ -1483,6 +1483,11 @@ impl Tag {
 /// exactly what `markup::escape`'s greedy consumption does too: the first
 /// backslash of the pair escapes the second, regardless of what follows.
 fn strip_recognized_escape_backslashes(text: &str) -> String {
+    strip_escapes(text, false)
+}
+
+/// `arrow`: `\->` is an escape too. Only in a tag, which a divert ends (#3799).
+fn strip_escapes(text: &str, arrow: bool) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
@@ -1491,6 +1496,8 @@ fn strip_recognized_escape_backslashes(text: &str) -> String {
             let escaped = chars[i + 1];
             out.push(escaped);
             i += 2;
+        } else if arrow && chars[i..].starts_with(&['\\', '-', '>']) {
+            i += 1;
         } else {
             out.push(chars[i]);
             i += 1;

@@ -726,13 +726,8 @@ fn emit_stmt_stream(
                 if let Some(divert_text) = same_line_divert {
                     let text =
                         escape_leading_line_start_sigil(&emit_content_parts(&c.parts, context)?);
-                    if !c.tags.is_empty() {
-                        return Err(unsupported(
-                            "tags on a content line sharing its line with a divert",
-                            context,
-                        ));
-                    }
-                    let _ = writeln!(out, "{indent}{text}-> {divert_text}");
+                    let tags = emit_tags_before_divert(&c.tags, context)?;
+                    let _ = writeln!(out, "{indent}{text}{tags}-> {divert_text}");
                     i += 2;
                     continue;
                 }
@@ -874,33 +869,23 @@ fn emit_labeled_stmt_stream(
 
     match stmts {
         [Stmt::Content(c), Stmt::Divert(d), rest @ ..] => {
-            if !c.tags.is_empty() {
-                return Err(unsupported(
-                    "tags on a labeled content line sharing its line with a divert",
-                    context,
-                ));
-            }
             let text = emit_content_parts(&c.parts, context)?;
             if !text.is_empty() {
                 let _ = write!(head, " {text}");
             }
+            let tags = emit_tags_before_divert(&c.tags, context)?;
             let target = emit_divert_target(&d.target, context)?;
-            let _ = writeln!(out, "{head}-> {target}");
+            let _ = writeln!(out, "{head}{tags}-> {target}");
             emit_stmt_stream(out, rest, depth, context)
         }
         [Stmt::Content(c), Stmt::TunnelCall(t), rest @ ..] if t.targets.len() == 1 => {
-            if !c.tags.is_empty() {
-                return Err(unsupported(
-                    "tags on a labeled content line sharing its line with a tunnel call",
-                    context,
-                ));
-            }
             let text = emit_content_parts(&c.parts, context)?;
             if !text.is_empty() {
                 let _ = write!(head, " {text}");
             }
+            let tags = emit_tags_before_divert(&c.tags, context)?;
             let target = emit_divert_target(&t.targets[0], context)?;
-            let _ = writeln!(out, "{head}-> {target} ->");
+            let _ = writeln!(out, "{head}{tags}-> {target} ->");
             emit_stmt_stream(out, rest, depth, context)
         }
         [Stmt::Content(c), Stmt::EndOfLine, rest @ ..] => {
@@ -1164,8 +1149,21 @@ fn emit_content_line(
     Ok(())
 }
 
+/// `->` would end the tag, so an arrow in it is written `\->` (#3799).
 fn emit_tag(tag: &Tag, context: &str) -> Result<String, EmitError> {
-    emit_content_parts(&tag.parts, context)
+    Ok(emit_content_parts(&tag.parts, context)?.replace("->", "\\->"))
+}
+
+/// The tags of a line that goes on to a divert, which ends the last of them.
+fn emit_tags_before_divert(tags: &[Tag], context: &str) -> Result<String, EmitError> {
+    let mut out = String::new();
+    for tag in tags {
+        let _ = write!(out, " #{}", emit_tag(tag, context)?);
+    }
+    if !out.is_empty() {
+        out.push(' ');
+    }
+    Ok(out)
 }
 
 fn emit_content_parts(parts: &[ContentPart], context: &str) -> Result<String, EmitError> {

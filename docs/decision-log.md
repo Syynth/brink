@@ -6456,3 +6456,12 @@
 - **WHAT:** The line's break comes after the call, so `a -> tunnel ->` always ends its line, and so does a multi-line `{…}` whatever its arms hold (#3800). Text and tags after an inline `{…}` come after the tunnel its branch calls (#3802). As in ink, a line holding only a call, or only tags before it, has no break of its own.
 - **WHY:** Brink left the break out after every divert, which is right only for `-> k`, where the story never comes back. Nothing warned about either.
 - **NOTE:** every `{ - cond: … }` block on lines of its own now emits its break, as the `{cond: … }` form already did. It is dropped when the arm already ended its line.
+
+## A line of `.brink` text means what the same line means in ink
+
+- **PROJECT:** brink
+- **SYSTEM:** brink-syntax-native, brink-ir
+- **SCOPE:** moderate
+- **WHAT:** **(1)** A tag ends where it does in ink: at the next `#`, a divert, the end of its `{…}` branch or part of a choice, or the end of the line (#3799). `\->` is an arrow in a tag; this is the one addition to the escapes, and only in tags. **(2)** A `{if …}` or `{& …}` that opens and closes on one line is part of that line, at its start too; over several lines it is a block (#3806). **(3)** The space beside a `{…}`, `<>` or `->` is text (#3804). **(4)** A choice line's tags belong to the part of the choice they are written in (#3807).
+- **WHY:** The maintainer ruled "match ink on the tag ending behavior". An arrow after a tag is far more likely to be a divert than tag text, and it was swallowed without a warning. The other three printed something else than ink for the same line, with no ruling behind it.
+- **NOT CHANGED:** comments in a line of `.brink` text are still printed (#1638), and a `/* … */` inside a tag stays in it.

@@ -66,7 +66,7 @@
 //!
 //! A tag must close in the same fragment scope it opened in. [`span`] does
 //! not implement its own content scanner — it calls back into
-//! `content::content_items_until_impl` with the **same** `stop` set its own
+//! `content::content_items_until` with the **same** `stop` set its own
 //! caller was given, plus an `expected_close` name. That single point is
 //! what makes the doctrine unrepresentable-to-violate rather than merely
 //! checked: if the enclosing fragment's own boundary (`NEWLINE`, an
@@ -137,7 +137,7 @@ pub(crate) fn at_span_close(p: &Parser<'_, '_>) -> bool {
 /// ([`tag_name_text`]), never just its first token. Only meaningful where
 /// [`at_span_close`] already holds.
 ///
-/// `pub(crate)`, not private: `content::content_items_until_impl` also
+/// `pub(crate)`, not private: `content::content_items_until` also
 /// calls this directly, to decide whether a close tag it reaches is the one
 /// its own `expected_close` frame is looking for (see that function's
 /// doc) — comparing only the close tag's leading `IDENT` segment there
@@ -233,7 +233,7 @@ pub(crate) fn span(p: &mut Parser<'_, '_>, stop: &[crate::SyntaxKind], stop_at_e
     // too (forward progress is unaffected: the open tag's tokens are
     // already consumed above).
     if p.enter_depth() {
-        super::content::content_items_until_impl(p, stop, stop_at_else_arm, Some(name.as_str()));
+        super::content::content_items_until(p, stop, stop_at_else_arm, Some(name.as_str()));
         p.exit_depth();
     }
 

@@ -429,10 +429,6 @@ fn lower_continuation(
 /// remaining, not-yet-lowered sibling run (`&items[i + 1..]`); the caller
 /// folds `consumed` back into its own index so an absorbed item is never
 /// lowered a second time.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one match arm per body-item node kind; splitting would obscure the dispatch"
-)]
 fn lower_one_item(
     file_id: FileId,
     node: &SyntaxNode,
@@ -500,25 +496,8 @@ fn lower_one_item(
             stmts
         }
         N::TAG_LINE => {
-            let Some(tl) = ast::TagLine::cast(node.clone()) else {
-                return (Vec::new(), 0);
-            };
-            let tags: Vec<Tag> = tl
-                .tags()
-                .map(|t| lower_tag(file_id, &t, diags))
-                .collect();
-            if tags.is_empty() {
-                Vec::new()
-            } else {
-                vec![
-                    Stmt::Content(Content {
-                        ptr: None,
-                        parts: Vec::new(),
-                        tags,
-                    }),
-                    Stmt::EndOfLine,
-                ]
-            }
+            let children: Vec<SyntaxNode> = node.children().collect();
+            lower_content_run(file_id, &children, None, elements, diags, true)
         }
         N::DIVERT_STMT | N::TUNNEL_CALL => lower_divert_like(file_id, node, diags)
             .into_iter()
@@ -544,13 +523,18 @@ fn lower_one_item(
             let Some(cb) = ast::ConditionalBlock::cast(node.clone()) else {
                 return (Vec::new(), 0);
             };
-            vec![Stmt::Conditional(lower_conditional(file_id, &cb, elements, diags))]
+            vec![Stmt::Conditional(lower_conditional(
+                file_id, &cb, elements, diags, false,
+            ))]
         }
         N::ALTERNATION_BLOCK => {
             let Some(ab) = ast::AlternationBlock::cast(node.clone()) else {
                 return (Vec::new(), 0);
             };
-            vec![Stmt::Sequence(lower_alternation(file_id, &ab, elements, diags, true))]
+            vec![
+                Stmt::Sequence(lower_alternation(file_id, &ab, elements, diags, true)),
+                Stmt::EndOfLine,
+            ]
         }
         // Declarations reachable at body position are handled by other
         // passes: `flow`/`fn` become stitches (`container.rs`), `var`/
@@ -1068,7 +1052,7 @@ pub(super) fn lower_content_run(
             N::CONDITIONAL_BLOCK => {
                 if let Some(cb) = ast::ConditionalBlock::cast(node.clone()) {
                     parts.push(ContentPart::InlineConditional(lower_conditional(
-                        file_id, &cb, elements, diags,
+                        file_id, &cb, elements, diags, true,
                     )));
                 }
                 i += 1;
@@ -1198,7 +1182,7 @@ pub(super) fn lower_span(
             N::CONDITIONAL_BLOCK => {
                 if let Some(cb) = ast::ConditionalBlock::cast(child) {
                     children.push(ContentPart::InlineConditional(lower_conditional(
-                        file_id, &cb, elements, diags,
+                        file_id, &cb, elements, diags, true,
                     )));
                 }
             }
