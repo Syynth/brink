@@ -225,6 +225,36 @@ fn compile_unknown_config_key_is_a_warning_not_a_compile_failure() {
     fs::remove_dir_all(&dir).ok();
 }
 
+/// Issue #3690: so is an unknown key in the host manifest it names, on both
+/// roads that load one.
+#[test]
+fn unknown_host_manifest_key_is_a_warning() {
+    let dir = project_dir("manifest-unknown-key");
+    let story = write_story(&dir, "Hello.\n-> END\n");
+    write_config(&dir, "[host]\nmanifest = \"host.json\"\n");
+    fs::write(
+        dir.join("host.json"),
+        r#"{ "types": [{ "name": "t", "base": "int", "vaules": {} }] }"#,
+    )
+    .unwrap();
+
+    for command in [&["compile"][..], &["ide", "symbols", "--entry"]] {
+        let out = brink()
+            .args(command)
+            .arg(&story)
+            .env("RUST_LOG", "warn")
+            .output()
+            .unwrap();
+        let output = [out.stdout, out.stderr].concat();
+        let output = String::from_utf8_lossy(&output);
+        assert!(out.status.success(), "{command:?}: {output}");
+        let warning = "unknown key `types[0].vaules` in host manifest `host.json`";
+        assert_eq!(output.matches(warning).count(), 1, "{command:?}: {output}");
+    }
+
+    fs::remove_dir_all(&dir).ok();
+}
+
 /// Issue #3447: an unrecognized code in `[fix]` must warn `brink compile`,
 /// never fail it — the exact same "warn, never silently drop" contract
 /// `compile_unknown_config_key_is_a_warning_not_a_compile_failure` above
