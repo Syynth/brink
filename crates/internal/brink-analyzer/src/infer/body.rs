@@ -364,8 +364,7 @@ pub(super) fn infer_def_body(def: &super::Def<'_>, ctx: &BodyCtx<'_>) -> BodyRes
         .params
         .iter()
         .filter_map(|p| {
-            let te = p.annotation.as_ref()?;
-            let ty = crate::annotations::resolve(te, &names)?;
+            let ty = crate::annotations::param_type(p, &names)?;
             Some((p.name.text.clone(), ty))
         })
         .collect();
