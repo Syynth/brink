@@ -39,7 +39,7 @@ below is careful to tell the two apart.",
     ),
     (
         DiagnosticCode::E024,
-        r#"The name after `->` is not a knot, stitch or label that can be reached from
+        "The name after `->` is not a knot, stitch or label that can be reached from
 this line, and it is not a variable holding one either. Usually it is a typo,
 or a stitch that needs its knot's name in front (`-> knot.stitch`).
 
@@ -49,13 +49,13 @@ Two cases involve a variable:
   `~ temp x` has to come before it.
 - **`-> x` as a value, when `x` is a variable.** `->` in front of a name makes
   a target out of a knot, stitch or label. A variable already holds a target,
-  so it is written without the arrow: `~ temp y = x`, not `~ temp y = -> x`."#,
+  so it is written without the arrow: `~ temp y = x`, not `~ temp y = -> x`.",
     ),
     (
         DiagnosticCode::E030,
-        r#"A `VAR` or `CONST` gets its value when the story is compiled. Nothing has run
+        "A `VAR` or `CONST` gets its value when the story is compiled. Nothing has run
 yet, so there is no value to put in place of `{…}`. ink refuses it as well
-(`Constant strings cannot contain any logic`)."#,
+(`Constant strings cannot contain any logic`).",
     ),
     (
         DiagnosticCode::E031,
