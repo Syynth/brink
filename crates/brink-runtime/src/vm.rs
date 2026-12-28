@@ -3476,6 +3476,16 @@ fn current_position(flow: &Flow) -> Result<ContainerPosition, RuntimeError> {
         .ok_or_else(|| RuntimeError::ContainerStackUnderflow)
 }
 
+/// Pass over a choice that isn't offered, with the text and the tags already
+/// read for it. Left behind, the tags would go to the next choice (#3821).
+fn skip_choice(flow: &mut Flow, has_display: bool) {
+    if has_display {
+        let _ = flow.value_stack.pop();
+    }
+    flow.current_tags.clear();
+    flow.skipping_choice = true;
+}
+
 fn handle_begin_choice(
     flow: &mut Flow,
     program: &Program,
@@ -3493,10 +3503,7 @@ fn handle_begin_choice(
     if flags.has_condition {
         let condition = flow.pop_value()?;
         if !value_ops::is_truthy(&condition)? {
-            if has_display {
-                let _ = flow.value_stack.pop();
-            }
-            flow.skipping_choice = true;
+            skip_choice(flow, has_display);
             return Ok(());
         }
     }
@@ -3505,10 +3512,7 @@ fn handle_begin_choice(
     if flags.once_only {
         let visit_count = context.visit_count(target.id);
         if visit_count > 0 {
-            if has_display {
-                let _ = flow.value_stack.pop();
-            }
-            flow.skipping_choice = true;
+            skip_choice(flow, has_display);
             return Ok(());
         }
     }
