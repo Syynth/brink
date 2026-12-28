@@ -218,14 +218,14 @@ impl<'src> Lexer<'src> {
             return;
         }
 
-        // Escape sequence
-        if b == b'\\' && self.pos + 1 < self.bytes.len() {
-            let next = self.bytes[self.pos + 1];
-            if matches!(next, b'n' | b't' | b'\\' | b'"') {
-                self.pos += 2;
-                self.emit(SyntaxKind::STRING_ESCAPE, start);
-                return;
-            }
+        // An escape: the backslash and any one character (#3814)
+        if b == b'\\'
+            && let Some(next) = self.source[self.pos + 1..].chars().next()
+            && !matches!(next, '\n' | '\r')
+        {
+            self.pos += 1 + next.len_utf8();
+            self.emit(SyntaxKind::STRING_ESCAPE, start);
+            return;
         }
 
         // Opening brace — enter interpolation (push depth)

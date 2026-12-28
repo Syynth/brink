@@ -6490,3 +6490,11 @@
 - **SCOPE:** local
 - **WHAT:** In `.ink`, `a-> k` shows `a K.` (#3812). The space is a separate spring after the text, not part of it. There is none after a value or `<>`, before tags, or on a choice line, as in ink. The converter to `.brink` writes it as a space before the arrow.
 - **WHY:** In the text, the space would change the line's entry in the line tables and make its existing translations out of date. `.brink` still shows `aK.`; whether it should match is not ruled (#3811 is the same question for another space).
+
+## In an ink string, a backslash takes the next character as it is
+
+- **PROJECT:** brink
+- **SYSTEM:** brink-syntax lexer, brink-ir (string lowering, native emitter), ink surface
+- **SCOPE:** local
+- **WHAT:** In a `.ink` string, `\"` is `"`, `\#` is `#` and `\n` is `n`, as in ink (#3814). brink showed the backslash. The converter writes `\"` and `\\` in the `.brink` string and refuses one with a `{`. The escapes of `.brink` strings (`\n`, `\t`, `\\`, `\"`) are as they were.
+- **WHY:** ink is the authority for `.ink`, and a string with a quote in it had no right spelling.

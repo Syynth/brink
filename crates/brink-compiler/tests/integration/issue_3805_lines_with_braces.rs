@@ -316,3 +316,19 @@ fn the_added_space_is_not_in_the_line_table() {
     assert!(table.contains("Plain(\"a,\")"), "{table}");
     assert!(table.contains("Literal(\"b\")"), "{table}");
 }
+
+/// Issue #3814: in a string, a backslash takes the next character as it is.
+#[test]
+fn a_backslash_in_a_string() {
+    for (line, shown) in [
+        (r#"{"say \"hi\""}"#, r#"say "hi""#),
+        (r#"{"a\\b"}"#, r"a\b"),
+        (r#"{"a\#b"}"#, "a#b"),
+        (r#"{"a\nb"}"#, "anb"),
+        (r#"{"a\{b\}"}"#, "a{b}"),
+        (r#"{"a\"{n}\"b"}"#, r#"a"1"b"#),
+        (r#"{"a\nb" == "anb"}"#, "true"),
+    ] {
+        assert_eq!(ink(line), [shown, "w"], "{line}");
+    }
+}

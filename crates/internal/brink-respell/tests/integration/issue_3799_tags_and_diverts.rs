@@ -80,3 +80,12 @@ fn a_divert_right_after_text_gets_a_space() {
         assert!(out.contains(line), "no `{line}` in:\n{out}");
     }
 }
+
+/// A string's `"` and `\` are escaped in `.brink`, which has no escape for `{`.
+#[test]
+fn a_string_keeps_its_escaped_characters() {
+    let source = |string: &str| format!("VAR v = {string}\n-> s\n=== s ===\n{{v}}\n-> END\n");
+    let out = respell_ink_source(&source(r#""a\"b\\c\#d""#)).expect("respells");
+    assert!(out.contains(r#""a\"b\\c#d""#), "{out}");
+    assert!(respell_ink_source(&source(r#""a\{b""#)).is_err());
+}

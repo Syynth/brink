@@ -1752,7 +1752,13 @@ fn emit_expr(e: &Expr, context: &str) -> Result<String, EmitError> {
             let mut out = String::from("\"");
             for part in &s.parts {
                 match part {
-                    StringPart::Literal(t) => out.push_str(t),
+                    // `\{` isn't an escape in a `.brink` string.
+                    StringPart::Literal(t) if t.contains('{') => {
+                        return Err(unsupported("`{` in a string", context));
+                    }
+                    StringPart::Literal(t) => {
+                        out.push_str(&t.replace('\\', "\\\\").replace('"', "\\\""));
+                    }
                     StringPart::Interpolation(inner) => {
                         let _ = write!(out, "{{{}}}", emit_expr(inner, context)?);
                     }
