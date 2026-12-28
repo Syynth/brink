@@ -18,10 +18,11 @@ use brink_syntax_native::ast::{self, AstNode as _};
 use brink_syntax_native::{SyntaxNode, SyntaxToken};
 
 use crate::hir::FileId;
+use crate::hir::lower::spring;
 use crate::provenance::{KindToken, NodeClass, Provenance};
 use crate::{
-    Block, CondBranch, CondKind, Conditional, Diagnostic, DiagnosticCode, Sequence, SequenceBranch,
-    SequenceType, Stmt,
+    Block, CondBranch, CondKind, Conditional, ContentPart, Diagnostic, DiagnosticCode, Sequence,
+    SequenceBranch, SequenceType, Stmt,
 };
 
 use super::body::{lower_block, lower_items};
@@ -237,12 +238,38 @@ fn lower_arm_items(
     {
         stmts.pop();
     }
+    if braced.is_none() {
+        keep_leading_space(&mut stmts, items.first());
+    }
     let tail = crate::tail_from_stmts(&stmts);
     Block {
         label: None,
         stmts,
         container_id: None,
         tail,
+    }
+}
+
+/// The space before a branch's first item shows after other text, as in ink:
+/// `p{if x: a}` is `p a` (#3811). On a line of its own, an item's indentation
+/// isn't such a space.
+fn keep_leading_space(stmts: &mut Vec<Stmt>, first: Option<&SyntaxNode>) {
+    let spaced = first
+        .and_then(SyntaxNode::prev_sibling_or_token)
+        .filter(|space| space.kind() == N::WHITESPACE)
+        .is_some_and(|space| {
+            space
+                .prev_sibling_or_token()
+                .is_some_and(|before| before.kind() != N::NEWLINE)
+        });
+    match stmts.first_mut() {
+        Some(Stmt::Content(content)) if spaced && !content.parts.is_empty() => {
+            content.parts.insert(0, ContentPart::Spring);
+        }
+        Some(Stmt::Divert(_) | Stmt::TunnelCall(_)) if spaced => {
+            stmts.insert(0, spring());
+        }
+        _ => {}
     }
 }
 
@@ -396,6 +423,7 @@ fn finish_inline_branch(
     // `EndOfLine` (added below, for the block-level case) marks a line
     // boundary here.
     let mut stmts = super::body::lower_content_run(file_id, items, None, elements, diags, false);
+    keep_leading_space(&mut stmts, items.first());
     if is_block_level {
         stmts.insert(0, Stmt::EndOfLine);
     }

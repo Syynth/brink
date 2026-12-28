@@ -144,6 +144,11 @@ One brace grammar; the annotation position declares the kind:
 - **Characters where content alternates**: `{~ }` shuffle, `{& }`
   cycle, `{! }` once, `{| }` stopping-sequence (chars tentative).
 - **`{?` choice point** (§5) — one member of the family.
+- **The space at a branch's start counts** (RULED 2026-12-28, #3811),
+  as in ink: `p{if x: a} y` shows `p a y`, and `p{if x:a} y` shows
+  `pa y`. The same goes for a space after `else:`, an alternation's
+  character or a `|`. It shows only after other text, never at the start
+  of a line.
 - **Entry markers**: inside a multiline annotated block, a leading
   `-` opens an entry/arm (multi-line entries, nested structure
   allowed; entry = until next `-` or `}`). `-` has NO other meaning

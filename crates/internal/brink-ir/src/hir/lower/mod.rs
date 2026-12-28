@@ -29,6 +29,7 @@ pub use context::{Diagnosed, EffectSink, LowerScope, LowerSink, Lowered};
 pub use block::LowerBlock;
 pub use choice::LowerChoice;
 pub use conditional::{LowerConditional, LowerSequence};
+pub(in crate::hir) use content::spring;
 pub use content::{BodyBackend, LowerBody};
 pub use decl::DeclareSymbols;
 pub use divert::LowerDivert;
