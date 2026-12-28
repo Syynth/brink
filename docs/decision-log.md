@@ -6453,6 +6453,6 @@
 - **PROJECT:** brink
 - **SYSTEM:** brink-ir (HIR lowering), both surfaces
 - **SCOPE:** moderate
-- **WHAT:** The line's break comes after the call, so `a -> tunnel ->` always ends its line, and so does a multi-line `{…}` whatever its arms hold (#3800). As in ink, a line holding only a call, or only tags before it, has no break of its own.
-- **WHY:** Brink left the break out after every divert, which is right only for `-> k`, where the story never comes back. There was no warning.
+- **WHAT:** The line's break comes after the call, so `a -> tunnel ->` always ends its line, and so does a multi-line `{…}` whatever its arms hold (#3800). Text and tags after an inline `{…}` come after the tunnel its branch calls (#3802). As in ink, a line holding only a call, or only tags before it, has no break of its own.
+- **WHY:** Brink left the break out after every divert, which is right only for `-> k`, where the story never comes back. Nothing warned about either.
 - **NOTE:** every `{ - cond: … }` block on lines of its own now emits its break, as the `{cond: … }` form already did. It is dropped when the arm already ended its line.

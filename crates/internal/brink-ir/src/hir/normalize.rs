@@ -678,6 +678,8 @@ fn salted_splice_sources(
 /// - **Multiple stmts, first is Content**: prepend prefix to first Content's parts
 /// - **Multiple stmts, last is Content**: append suffix to last Content's parts
 /// - **No Content stmts** (e.g., just Divert): insert new Content at position 0
+/// - **A tunnel call or thread after the last Content**: suffix and tags go in
+///   a new Content after it, where the story comes back to the line (#3802)
 fn splice_around(
     block: &mut Block,
     prefix: &[ContentPart],
@@ -703,6 +705,31 @@ fn splice_around(
                 tags: tags.to_vec(),
             }));
         }
+        return;
+    }
+
+    let ends_in_call = block
+        .stmts
+        .iter()
+        .rfind(|s| matches!(s, Stmt::Content(_)) || s.returns_to_line())
+        .is_some_and(Stmt::returns_to_line);
+    if ends_in_call && (has_suffix || !tags.is_empty()) {
+        // First, or the new Content could be the one that takes the prefix.
+        splice_around(block, prefix, &[], &[], ptr);
+        // Right after the call: a `.brink` arm ends in its own `EndOfLine`.
+        let after_call = block
+            .stmts
+            .iter()
+            .rposition(Stmt::returns_to_line)
+            .map_or(block.stmts.len(), |call| call + 1);
+        block.stmts.insert(
+            after_call,
+            Stmt::Content(Content {
+                ptr,
+                parts: suffix.to_vec(),
+                tags: tags.to_vec(),
+            }),
+        );
         return;
     }
 

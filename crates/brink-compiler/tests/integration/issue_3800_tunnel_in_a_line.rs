@@ -1,5 +1,5 @@
-//! A line that calls a tunnel or starts a thread: its line break
-//! (#3800). The expected lines for `.ink` are inkjs's
+//! A line that calls a tunnel or starts a thread: its line break (#3800) and
+//! the order of its text (#3802). The expected lines for `.ink` are inkjs's
 //! (`tools/inkjs-oracle`).
 
 // Integration-test convention across this directory: helpers outside
@@ -142,9 +142,37 @@ fn a_block_ends_its_line_after_a_call() {
     assert_eq!(play("{\n- true: # t -> in ->\n}"), ["b #t", "w"]);
 }
 
+/// Issue #3802: what follows an inline `{…}` comes after the tunnel its branch
+/// calls, and so do the line's tags.
+#[test]
+fn text_after_a_branch_comes_after_its_tunnel() {
+    assert_eq!(play("{true: a -> in ->} e"), ["a b e", "w"]);
+    assert_eq!(play("{true: a -> out ->} e"), ["a b", "e", "w"]);
+    assert_eq!(play("{true: a -> two ->} e"), ["a a line", "b e", "w"]);
+    assert_eq!(play("{true: a -> none ->} e"), ["a e", "w"]);
+    assert_eq!(play("{true: a <- thread} e"), ["a b e", "w"]);
+    assert_eq!(play("x {true: -> in ->} e"), ["x b e", "w"]);
+    assert_eq!(play("x {true: a -> in ->} e {true: c}"), ["x a b e c", "w"]);
+    assert_eq!(play("{true: a -> in ->}{true: c} e"), ["a b c e", "w"]);
+    assert_eq!(play("{true: {true: a -> in ->} c} e"), ["a b c e", "w"]);
+    assert_eq!(play("{&a -> in ->|z} e"), ["a b e", "w"]);
+    assert_eq!(play("{!a -> in ->} e"), ["a b e", "w"]);
+    assert_eq!(play("{true: a -> in ->} <> e"), ["a b e", "w"]);
+    assert_eq!(play("{true:\n  {true: a -> in ->} e\n}"), ["a b e", "w"]);
+
+    assert_eq!(play("{true: a -> out ->} e # t"), ["a b", "e #t", "w"]);
+    assert_eq!(
+        play("{true: a # u -> out ->} e # t"),
+        ["a b #u", "e #t", "w"]
+    );
+    assert_eq!(play("{true: a -> in ->} # t"), ["a b #t", "w"]);
+}
+
 #[test]
 fn the_same_in_a_brink_file() {
     assert_eq!(play_brink("a -> none ->"), ["a", "w"]);
     assert_eq!(play_brink("-> none ->"), ["w"]);
     assert_eq!(play_brink("a -> q ->"), ["a b", "w"]);
+    assert_eq!(play_brink("x {if true: a -> q ->} e"), ["x a b", "e", "w"]);
+    assert_eq!(play_brink("x {if true: a -> none ->} e"), ["x a e", "w"]);
 }
