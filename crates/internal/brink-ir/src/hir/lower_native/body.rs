@@ -495,9 +495,11 @@ fn lower_one_item(
             stmts.extend(lower_items(file_id, &body_items, consumed, elements, diags));
             stmts
         }
+        // A line of only tags adds no line break, as in ink: the tags go to
+        // the next text (RULED 2026-12-28, issue #3794).
         N::TAG_LINE => {
             let children: Vec<SyntaxNode> = node.children().collect();
-            lower_content_run(file_id, &children, None, elements, diags, true)
+            lower_content_run(file_id, &children, None, elements, diags, false)
         }
         N::DIVERT_STMT | N::TUNNEL_CALL => lower_divert_like(file_id, node, diags)
             .into_iter()

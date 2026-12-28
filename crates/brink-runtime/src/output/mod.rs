@@ -892,8 +892,9 @@ impl OutputBuffer {
         }
     }
 
-    /// Returns true if the unread transcript contains content, a Spring, or a
-    /// blank recognized line (issue #3766).
+    /// Returns true if the unread transcript contains content, a Spring, a
+    /// blank recognized line (issue #3766), or a tag, whose text is a
+    /// `StringValue` too (issue #3794).
     ///
     /// This mirrors the C# runtime's `outputStreamContainsContent` check,
     /// which returns true for ANY `StringValue` in the output stream.  In C#,
@@ -904,9 +905,13 @@ impl OutputBuffer {
     /// cursor advance at yield points has the same effect as `ResetOutput()`,
     /// so checking unread parts mirrors the per-`Continue()` scope.
     fn unread_has_content_or_spring(&self) -> bool {
-        self.transcript[self.cursor..]
-            .iter()
-            .any(|p| p.is_content() || matches!(p, OutputPart::Spring | OutputPart::LineRef { .. }))
+        self.transcript[self.cursor..].iter().any(|p| {
+            p.is_content()
+                || matches!(
+                    p,
+                    OutputPart::Spring | OutputPart::LineRef { .. } | OutputPart::Tag(_)
+                )
+        })
     }
 
     /// Returns true if the last part in the active target is a newline.

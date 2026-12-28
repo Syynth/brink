@@ -949,7 +949,7 @@ A *blank* line is one that renders as whitespace only — an empty-string or emp
 
 brink reproduces this at read time (issue #3533, found by the program generator's lists tier), in two halves:
 
-- A completed line is takeable only once **visible** content follows its newline (`OutputPart::is_visible` — a blank `ValueRef` is content for `is_content`, ink's `outputStreamContainsContent`, but never *extends* a line). So a blank line is not handed out on the strength of more blank content after it.
+- A completed line is takeable only once **visible** content or a tag (#3794) follows its newline (`OutputPart::is_visible` — a blank `ValueRef` is content for `is_content`, ink's `outputStreamContainsContent`, but never *extends* a line). So a blank line is not handed out on the strength of more blank content after it.
 - The yield-time flush (`flush_lines_at_yield`) drops trailing blank lines when a line was already delivered this turn (`Flow::line_delivered_this_turn`, cleared wherever `next_block_id` starts a fresh run). With nothing delivered yet, the turn's first `Continue` keeps exactly one — which is why a story that opens on a blank line still prints it, and why a run of leading blank lines collapses to one.
 
 A line carrying tags is never blank for this rule: a tag extends the line in ink's lookahead the same way visible text does.

@@ -123,19 +123,21 @@ pub fn spring() -> Stmt {
 }
 
 /// Whether a line needs a line break after its content and the divert that
-/// ends it. The break is never reached after `-> k`. A tunnel call or a thread
-/// comes back to it (#3800), and ink leaves it out only when the line has
-/// nothing before the call, or just tags.
+/// ends it. A line of only tags needs none, as in ink: its tags go to the next
+/// text (#3534, #3794). The break is never reached after `-> k`. A tunnel call
+/// or a thread comes back to it (#3800), and ink leaves it out only when the
+/// line has nothing before the call.
 pub fn line_needs_eol(content: &[Stmt], divert: Option<&Stmt>) -> bool {
+    let only_tags = matches!(content, [Stmt::Content(c)] if c.parts.is_empty());
+    if only_tags {
+        return false;
+    }
     match divert {
         None => match content.last() {
             Some(Stmt::Content(c)) => !content_ends_with_glue(&c.parts),
             last => last.is_some(),
         },
-        Some(divert) => {
-            let only_tags = matches!(content, [Stmt::Content(c)] if c.parts.is_empty());
-            divert.returns_to_line() && !content.is_empty() && !only_tags
-        }
+        Some(divert) => divert.returns_to_line() && !content.is_empty(),
     }
 }
 
