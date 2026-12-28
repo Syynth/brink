@@ -102,6 +102,23 @@ fn lower_run(
     }))
 }
 
+/// Between text and a divert right after it, ink has a space: `a-> k` shows
+/// `a K.` (#3812). It's a spring of its own, so the text's entry for
+/// translators stays as written. Tags would come between the two.
+pub fn spring_before_divert(parts: &[ContentPart], tags: &[Tag]) -> Option<Stmt> {
+    let ends_in_text = matches!(
+        parts.last(),
+        Some(ContentPart::Text(text)) if !text.ends_with(char::is_whitespace)
+    );
+    (ends_in_text && tags.is_empty()).then(|| {
+        Stmt::Content(Content {
+            ptr: None,
+            parts: vec![ContentPart::Spring],
+            tags: Vec::new(),
+        })
+    })
+}
+
 /// Whether a line needs a line break after its content and the divert that
 /// ends it. The break is never reached after `-> k`. A tunnel call or a thread
 /// comes back to it (#3800), and ink leaves it out only when the line has

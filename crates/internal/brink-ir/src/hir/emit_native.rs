@@ -715,20 +715,12 @@ fn emit_stmt_stream(
             // never carried, an observable behavior change (an extra
             // newline in play output), not just a formatting choice.
             Stmt::Content(c) => {
-                let same_line_divert = match stmts.get(i + 1) {
-                    Some(Stmt::Divert(d)) => Some(emit_divert_target(&d.target, context)?),
-                    Some(Stmt::TunnelCall(t)) if t.targets.len() == 1 => Some(format!(
-                        "{} ->",
-                        emit_divert_target(&t.targets[0], context)?
-                    )),
-                    _ => None,
-                };
-                if let Some(divert_text) = same_line_divert {
+                if let Some((divert, rest)) = same_line_divert(&stmts[i + 1..], context)? {
                     let text =
                         escape_leading_line_start_sigil(&emit_content_parts(&c.parts, context)?);
                     let tags = emit_tags_before_divert(&c.tags, context)?;
-                    let _ = writeln!(out, "{indent}{text}{tags}-> {divert_text}");
-                    i += 2;
+                    let _ = writeln!(out, "{indent}{text}{tags}{divert}");
+                    i = stmts.len() - rest.len();
                     continue;
                 }
                 emit_content_line(out, &indent, c, context)?;
@@ -843,6 +835,32 @@ fn emit_stmt_stream(
     Ok(())
 }
 
+/// The divert or tunnel call on the same line as the content before `after`,
+/// and what comes after it. A spring between the two is one ink adds (#3812),
+/// and is written as a space.
+fn same_line_divert<'a>(
+    after: &'a [Stmt],
+    context: &str,
+) -> Result<Option<(String, &'a [Stmt])>, EmitError> {
+    let (space, after) = match after {
+        [Stmt::Content(c), rest @ ..] if matches!(c.parts[..], [ContentPart::Spring]) => {
+            (" ", rest)
+        }
+        _ => ("", after),
+    };
+    Ok(match after {
+        [Stmt::Divert(d), rest @ ..] => {
+            let target = emit_divert_target(&d.target, context)?;
+            Some((format!("{space}-> {target}"), rest))
+        }
+        [Stmt::TunnelCall(t), rest @ ..] if t.targets.len() == 1 => {
+            let target = emit_divert_target(&t.targets[0], context)?;
+            Some((format!("{space}-> {target} ->"), rest))
+        }
+        _ => None,
+    })
+}
+
 /// Emit a statement stream whose *first* line carries an implicit
 /// `(label)` prefix — the G-1 shape shared by [`Stmt::LabeledBlock`] and a
 /// labeled `ChoiceSet` continuation (see this module's "Labeled lines"
@@ -867,27 +885,18 @@ fn emit_labeled_stmt_stream(
     let indent = "  ".repeat(depth);
     let mut head = format!("{indent}({})", label.text);
 
+    if let [Stmt::Content(c), after @ ..] = stmts
+        && let Some((divert, rest)) = same_line_divert(after, context)?
+    {
+        let text = emit_content_parts(&c.parts, context)?;
+        if !text.is_empty() {
+            let _ = write!(head, " {text}");
+        }
+        let tags = emit_tags_before_divert(&c.tags, context)?;
+        let _ = writeln!(out, "{head}{tags}{divert}");
+        return emit_stmt_stream(out, rest, depth, context);
+    }
     match stmts {
-        [Stmt::Content(c), Stmt::Divert(d), rest @ ..] => {
-            let text = emit_content_parts(&c.parts, context)?;
-            if !text.is_empty() {
-                let _ = write!(head, " {text}");
-            }
-            let tags = emit_tags_before_divert(&c.tags, context)?;
-            let target = emit_divert_target(&d.target, context)?;
-            let _ = writeln!(out, "{head}{tags}-> {target}");
-            emit_stmt_stream(out, rest, depth, context)
-        }
-        [Stmt::Content(c), Stmt::TunnelCall(t), rest @ ..] if t.targets.len() == 1 => {
-            let text = emit_content_parts(&c.parts, context)?;
-            if !text.is_empty() {
-                let _ = write!(head, " {text}");
-            }
-            let tags = emit_tags_before_divert(&c.tags, context)?;
-            let target = emit_divert_target(&t.targets[0], context)?;
-            let _ = writeln!(out, "{head}{tags}-> {target} ->");
-            emit_stmt_stream(out, rest, depth, context)
-        }
         [Stmt::Content(c), Stmt::EndOfLine, rest @ ..] => {
             let text = emit_content_parts(&c.parts, context)?;
             if !text.is_empty() {
@@ -899,7 +908,7 @@ fn emit_labeled_stmt_stream(
             let _ = writeln!(out, "{head}");
             emit_stmt_stream(out, rest, depth, context)
         }
-        // A `Content`-leading shape none of the three arms above matched
+        // A `Content`-leading shape nothing above matched
         // (e.g. tags or trailing statements this function doesn't yet
         // recognize) — a real gap, refused rather than guessed.
         [Stmt::Content(_), ..] => Err(unsupported(

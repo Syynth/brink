@@ -6482,3 +6482,11 @@
 - **SCOPE:** local
 - **WHAT:** Content that is only a space, as in `{x: -> k}`, is a spring. It was recognised as a line, so it had an entry in the line tables. One variant of a line (`{&a| }`) can still be just a space, because every variant needs its entry.
 - **WHY:** This is the ruling "Whitespace before glue: a spring after an inline construct" (#3507), which keeps whitespace-only text out of the line tables. #3782 and #3810 kept the space as text and went against it. Translators got 98 entries in the corpus with nothing in them but a space. No story shows different text.
+
+## The space ink puts between text and a divert is a spring of its own
+
+- **PROJECT:** brink
+- **SYSTEM:** brink-ir (ink lowering, native emitter), ink surface
+- **SCOPE:** local
+- **WHAT:** In `.ink`, `a-> k` shows `a K.` (#3812). The space is a separate spring after the text, not part of it. There is none after a value or `<>`, before tags, or on a choice line, as in ink. The converter to `.brink` writes it as a space before the arrow.
+- **WHY:** In the text, the space would change the line's entry in the line tables and make its existing translations out of date. `.brink` still shows `aK.`; whether it should match is not ruled (#3811 is the same question for another space).

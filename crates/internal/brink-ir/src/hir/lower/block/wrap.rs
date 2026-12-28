@@ -5,7 +5,7 @@ use brink_syntax::ast::{self, AstNode};
 use crate::provenance::NodeClass;
 use crate::{Block, Content, Stmt};
 
-use super::super::content::{lower_content_node_children, lower_tags};
+use super::super::content::{lower_content_node_children, lower_tags, spring_before_divert};
 use super::super::context::{LowerScope, LowerSink};
 use super::super::divert::LowerDivert;
 
@@ -42,7 +42,11 @@ pub fn wrap_content_as_block(
         } else {
             Some(scope.prov(NodeClass::Content, node))
         };
+        let spring = spring_before_divert(&parts, &tags);
         stmts.push(Stmt::Content(Content { ptr, parts, tags }));
+        if divert_stmt.is_some() {
+            stmts.extend(spring);
+        }
     }
     if let Some(d) = divert_stmt {
         stmts.push(d);
