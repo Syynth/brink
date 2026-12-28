@@ -1,0 +1,80 @@
+{
+  "steps": [
+    {
+      "text": "one\n",
+      "tags": [
+        "a {b} \\ c",
+        "a # b"
+      ],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "two y\n",
+      "tags": [
+        "a | b } c"
+      ],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "three\n",
+      "tags": [
+        "d } e"
+      ],
+      "outcome": {
+        "Choices": {
+          "presented": [
+            {
+              "text": "four",
+              "index": 0,
+              "tags": [
+                "a # b"
+              ]
+            },
+            {
+              "text": "five",
+              "index": 1,
+              "tags": [
+                "a ] [ c"
+              ]
+            },
+            {
+              "text": "six",
+              "index": 2,
+              "tags": [
+                "q -> four"
+              ]
+            }
+          ],
+          "selected": 0
+        }
+      },
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "four\n",
+      "tags": [
+        "a # b"
+      ],
+      "outcome": "Ended",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    }
+  ],
+  "outcome": "Ended",
+  "choice_path": [
+    0
+  ],
+  "initial_state": {
+    "variables": {},
+    "turn_index": 0
+  }
+}

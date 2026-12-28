@@ -860,6 +860,7 @@ fn branch_tag(p: &mut Parser<'_, '_>) {
         }
         match p.nth_raw(0) {
             HASH | NEWLINE | EOF | PIPE | R_BRACE => break,
+            BACKSLASH => super::tag::escape(p),
             _ => p.bump_text(),
         }
     }

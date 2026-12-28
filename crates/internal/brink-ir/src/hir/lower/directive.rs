@@ -83,6 +83,11 @@ pub(super) fn parse_directive_tag(tag: &ast::Tag) -> Option<ParsedDirective> {
                 first = false;
                 text.push_str(tok.text());
             }
+            // With its `\`, so `# \@x` is a plain tag.
+            rowan::NodeOrToken::Node(node) if node.kind() == SyntaxKind::ESCAPE => {
+                first = false;
+                text.push_str(&node.text().to_string());
+            }
             rowan::NodeOrToken::Node(_) => {
                 first = false;
                 dynamic = true;

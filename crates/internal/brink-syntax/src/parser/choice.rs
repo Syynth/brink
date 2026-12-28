@@ -321,6 +321,7 @@ fn choice_tag(p: &mut Parser<'_, '_>) {
         }
         match p.nth_raw(0) {
             HASH | NEWLINE | EOF | L_BRACKET | R_BRACKET | DIVERT | TUNNEL_ONWARDS => break,
+            BACKSLASH => super::tag::escape(p),
             L_BRACE => {
                 // Dynamic tag content: evaluate inline expressions
                 super::inline::inline_logic(p);
