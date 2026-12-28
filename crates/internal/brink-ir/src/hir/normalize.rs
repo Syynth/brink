@@ -680,6 +680,7 @@ fn salted_splice_sources(
 /// - **No Content stmts** (e.g., just Divert): insert new Content at position 0
 /// - **A tunnel call or thread after the last Content**: suffix and tags go in
 ///   a new Content after it, where the story comes back to the line (#3802)
+/// - **A divert or return at the end**: suffix and tags are left out
 fn splice_around(
     block: &mut Block,
     prefix: &[ContentPart],
@@ -687,6 +688,9 @@ fn splice_around(
     tags: &[Tag],
     ptr: Option<crate::Provenance>,
 ) {
+    // The story never comes back to a line that a branch leaves (#3805).
+    let leaves = matches!(block.stmts.last(), Some(Stmt::Divert(_) | Stmt::Return(_)));
+    let (suffix, tags): (&[_], &[_]) = if leaves { (&[], &[]) } else { (suffix, tags) };
     let has_prefix = !prefix.is_empty();
     let has_suffix = !suffix.is_empty();
 

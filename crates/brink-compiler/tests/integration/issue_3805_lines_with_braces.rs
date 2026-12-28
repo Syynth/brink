@@ -1,0 +1,117 @@
+//! Lines with `{…}` and tags. The expected lines are inkjs's
+//! (`tools/inkjs-oracle`), for `.brink` files too: the same line means the same
+//! in both languages.
+
+// Integration-test convention across this directory: helpers outside
+// `#[test]` fns are not covered by clippy.toml's test carve-out.
+#![allow(clippy::expect_used)]
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use brink_runtime::{DotNetRng, Step, Story};
+
+fn with_tags(text: &str, tags: &[String]) -> String {
+    std::iter::once(text.trim_end_matches('\n'))
+        .chain(tags.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join(" #")
+}
+
+/// Play a compiled story, always taking the first choice: each line with its
+/// tags after a ` #`, and each choice as `<text #tag>`.
+fn lines(data: &brink_format::StoryData) -> Vec<String> {
+    let (program, line_tables) = brink_runtime::link(data).expect("link");
+    let mut story = Story::<DotNetRng>::new(Arc::new(program), line_tables);
+    let mut lines = Vec::new();
+    for _ in 0..100 {
+        match story.continue_single().expect("runtime") {
+            Step::Line(line) => lines.push(with_tags(&line.text, &line.tags)),
+            Step::Choices(choices) => {
+                lines.extend(
+                    choices
+                        .iter()
+                        .map(|c| format!("<{}>", with_tags(&c.text, &c.tags))),
+                );
+                story.choose(0).expect("choose");
+            }
+            Step::Done | Step::End | Step::Suspended => return lines,
+        }
+    }
+    lines
+}
+
+/// Play `line`, then `w`. `k` prints `K.` and ends, `q` prints `b` and returns.
+fn ink(line: &str) -> Vec<String> {
+    let source = format!(
+        "-> s\n=== s ===\n{line}\nw\n-> END\n\
+         === q ===\nb\n->->\n=== k ===\nK.\n-> END\n"
+    );
+    let output = brink_compiler::compile("story.ink", |_| Ok(source.clone()));
+    assert!(output.is_ok(), "{:?}\n{source}", output.as_ref().err());
+    lines(&output.expect("just asserted above").data)
+}
+
+/// The same for a `.brink` file, which is read from disk.
+fn brink(line: &str) -> Vec<String> {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let source = format!(
+        "flow main() {{\n  ~ let n = 1\n  {line}\n  w\n  -> END\n}}\n\
+         flow q() {{\n  b\n  return\n}}\nflow k() {{\n  K.\n  -> END\n}}\n"
+    );
+    let dir = std::env::temp_dir().join(format!(
+        "brink-issue-3805-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let entry = dir.join("main.brink");
+    std::fs::write(&entry, &source).expect("write");
+    let output = brink_compiler::compile_path(&entry);
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(output.is_ok(), "{:?}\n{source}", output.as_ref().err());
+    lines(&output.expect("just asserted above").data)
+}
+
+/// Issue #3805: a branch that leaves the line leaves the rest of it out.
+#[test]
+fn a_branch_that_leaves_the_line_ends_it() {
+    for (line, shown) in [
+        ("x {true: a -> k} y", &["x a K."][..]),
+        ("{true: a -> k} y", &["a K."]),
+        ("{true: -> k} y", &["K."]),
+        ("x {&a -> k|b} y", &["x a K."]),
+        ("{true: a -> k} y # t", &["a K."]),
+        ("{true: a # u -> k} y # t", &["a K. #u"]),
+        ("x {true: a -> q -> k} y", &["x a b", "K."]),
+        ("x {true: a} {true: b -> k} y", &["x a b K."]),
+        ("x {true: a -> k}{true: b} y", &["x a K."]),
+        ("x {true: {true: a -> k}} y", &["x a K."]),
+    ] {
+        assert_eq!(ink(line), shown, "{line}");
+    }
+}
+
+/// The branches that stay keep it.
+#[test]
+fn a_branch_that_stays_on_the_line_keeps_the_rest() {
+    for (line, shown) in [
+        ("{false: a -> k|c} y # t", &["c y #t", "w"][..]),
+        ("{false: a -> k} y", &["y", "w"]),
+        ("{true: a -> q ->} y", &["a b", "y", "w"]),
+    ] {
+        assert_eq!(ink(line), shown, "{line}");
+    }
+}
+
+/// The same in a `.brink` file.
+#[test]
+fn a_branch_leaves_the_line_in_a_brink_file() {
+    for (line, shown) in [
+        ("x {if true: a -> k} y", &["x a K."][..]),
+        ("x {& a -> k|b} y", &["x a K."]),
+        ("x {if false: a -> k else: c} y", &["x c y", "w"]),
+    ] {
+        assert_eq!(brink(line), shown, "{line}");
+    }
+}

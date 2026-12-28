@@ -1,0 +1,32 @@
+{
+  "steps": [
+    {
+      "text": "You wait. You stay.\n",
+      "tags": [
+        "still"
+      ],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "You step out. The wind bites. The gate is open.\n",
+      "tags": [
+        "bold"
+      ],
+      "outcome": "Ended",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    }
+  ],
+  "outcome": "Ended",
+  "choice_path": [],
+  "initial_state": {
+    "variables": {
+      "brave": true
+    },
+    "turn_index": 0
+  }
+}
