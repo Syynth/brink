@@ -6,7 +6,7 @@ use crate::SyntaxKind::{
     MINUS, MULTILINE_BLOCK, MULTILINE_BRANCH_BODY, MULTILINE_BRANCH_COND, MULTILINE_BRANCH_SEQ,
     MULTILINE_BRANCHES_COND, MULTILINE_BRANCHES_SEQ, MULTILINE_CONDITIONAL, NEWLINE, PIPE, PLUS,
     R_BRACE, R_PAREN, SEQUENCE_SYMBOL_ANNOTATION, SEQUENCE_WITH_ANNOTATION,
-    SEQUENCE_WORD_ANNOTATION, STAR, TAG, TAGS, TEXT, THREAD, TILDE, TUNNEL_ONWARDS, WHITESPACE,
+    SEQUENCE_WORD_ANNOTATION, STAR, TEXT, THREAD, TILDE, TUNNEL_ONWARDS, WHITESPACE,
 };
 
 use super::Parser;
@@ -453,8 +453,10 @@ fn branchless_cond_body(p: &mut Parser<'_, '_>) {
                 p.skip_ws();
                 at_line_start = true;
             }
-            HASH if at_line_start => {
-                super::tag::tag_line(p);
+            // A mid-line `#` starts a tag too.
+            HASH => {
+                p.skip_ws();
+                super::tag::tag_line(p, true);
                 p.skip_ws();
                 at_line_start = true;
             }
@@ -611,7 +613,7 @@ fn multiline_branch_body(p: &mut Parser<'_, '_>) {
                 // A mid-line `#` genuinely starts a tag in ink (unlike
                 // `TODO` below), so this arm stays ungated. `tag_line`
                 // consumes its trailing newline.
-                super::tag::tag_line(p);
+                super::tag::tag_line(p, true);
                 at_line_start = true;
             }
             // `TODO: text` (issue #3353) — same author-note recognition as
@@ -715,7 +717,7 @@ fn multiline_branch_text(p: &mut Parser<'_, '_>) {
         }
         match p.nth_raw(0) {
             NEWLINE | L_BRACE | R_BRACE | GLUE | DIVERT | TUNNEL_ONWARDS | LINE_COMMENT
-            | BLOCK_COMMENT | BACKSLASH | EOF | THREAD => break,
+            | BLOCK_COMMENT | BACKSLASH | EOF | THREAD | HASH => break,
             _ => p.bump_text(),
         }
     }
@@ -742,10 +744,9 @@ fn branch_content(p: &mut Parser<'_, '_>) {
                 break;
             }
             PIPE | R_BRACE | NEWLINE | EOF => break,
-            HASH => {
-                branch_tags(p);
-                break;
-            }
+            HASH if super::tag::space_before_tags_is_text(p) => branch_text(p),
+            // The rest of the branch belongs to the tags, up to a divert.
+            HASH => super::tag::tags(p, &[PIPE, R_BRACE]),
             // Whitespace (or a comment) before a `{`, at the start of the
             // branch (#3782) or after earlier content (#2982): keep it as TEXT, the way `content::mixed_content`'s
             // `L_BRACE` arm does, then let the loop come back for the `{`.
@@ -834,35 +835,6 @@ fn branch_content(p: &mut Parser<'_, '_>) {
             }
         }
         started = true;
-    }
-    p.finish_node();
-}
-
-/// Parse tags inside a sequence/conditional branch.
-/// Stops at `|`, `}`, newline, or EOF (unlike regular tags which only stop
-/// at `#` and newline).
-fn branch_tags(p: &mut Parser<'_, '_>) {
-    p.start_node(TAGS);
-    while p.current() == HASH {
-        branch_tag(p);
-    }
-    p.finish_node();
-}
-
-/// Parse a single tag inside a branch: stops at `#`, `|`, `}`, newline, EOF.
-fn branch_tag(p: &mut Parser<'_, '_>) {
-    p.start_node(TAG);
-    p.skip_ws();
-    p.bump_assert(HASH);
-    loop {
-        if p.at_eof() {
-            break;
-        }
-        match p.nth_raw(0) {
-            HASH | NEWLINE | EOF | PIPE | R_BRACE => break,
-            BACKSLASH => super::tag::escape(p),
-            _ => p.bump_text(),
-        }
     }
     p.finish_node();
 }

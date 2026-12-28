@@ -32,11 +32,15 @@ impl LowerBlock for ast::BranchlessCondBody {
                 continue;
             }
             let ws_before_this = ws_before.take();
-            if matches!(
-                classified,
-                BranchChild::InlineLogic(_) | BranchChild::Escape(_) | BranchChild::DivertNode(_)
-            ) && let Some((ws, range)) = &ws_before_this
-            {
+            let ws_is_text = match &classified {
+                BranchChild::InlineLogic(_)
+                | BranchChild::Escape(_)
+                | BranchChild::DivertNode(_) => true,
+                // Between a value and a divert, also with tags there.
+                BranchChild::TagLine(tl) => tl.divert().is_some(),
+                _ => false,
+            };
+            if ws_is_text && let Some((ws, range)) = &ws_before_this {
                 acc.push_text(ws.clone(), *range);
             }
             let was_mid_line = std::mem::replace(
@@ -57,7 +61,13 @@ impl LowerBlock for ast::BranchlessCondBody {
                     acc.handle(&ll, scope, sink);
                 }
                 BranchChild::TagLine(tl) => {
+                    // As in `branch.rs`: the tags of a line with text.
+                    let after_text =
+                        acc.has_buffered_parts() && !acc.ends_with_glue() && tl.divert().is_none();
                     acc.handle(&tl, scope, sink);
+                    if after_text {
+                        acc.push_eol();
+                    }
                 }
                 BranchChild::AnnotationLine(al) => {
                     // NS-A2: never a recognized placement in branch context.

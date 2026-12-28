@@ -256,7 +256,7 @@ impl<B: BodyBackend> Integrate<Option<Stmt>> for ContentAccumulator<B> {
 
 impl<B: BodyBackend> Integrate<TagLineOutput> for ContentAccumulator<B> {
     fn integrate(&mut self, output: TagLineOutput) -> HandleResult {
-        if output.tags.is_empty() {
+        if output.tags.is_empty() && output.divert.is_none() {
             return HandleResult::Inline;
         }
         self.flush();
@@ -267,11 +267,16 @@ impl<B: BodyBackend> Integrate<TagLineOutput> for ContentAccumulator<B> {
         // "content" for the surrounding block's own newline bookkeeping
         // either (a multi-line block's trailing newline is keyed on
         // `last_was_content`).
-        self.backend.push_stmt(Stmt::Content(Content {
-            ptr: None,
-            parts: Vec::new(),
-            tags: output.tags,
-        }));
+        if !output.tags.is_empty() {
+            self.backend.push_stmt(Stmt::Content(Content {
+                ptr: None,
+                parts: Vec::new(),
+                tags: output.tags,
+            }));
+        }
+        if let Some(divert) = output.divert {
+            self.backend.push_stmt(divert);
+        }
         self.last_pushed_was_content = false;
         HandleResult::Block
     }

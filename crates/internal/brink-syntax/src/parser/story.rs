@@ -68,7 +68,7 @@ pub(crate) fn line(p: &mut Parser<'_, '_>) {
             p.finish_node();
         }
         HASH => {
-            super::tag::tag_line(p);
+            super::tag::tag_line(p, false);
         }
         KW_TODO => {
             author_warning(p);

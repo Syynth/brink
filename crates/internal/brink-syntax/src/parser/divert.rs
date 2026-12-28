@@ -11,6 +11,17 @@ pub(crate) fn at_divert(p: &Parser<'_, '_>) -> bool {
     matches!(p.current(), DIVERT | TUNNEL_ONWARDS | THREAD)
 }
 
+/// Parse the divert at the end of a line, if there is one. After a tunnel call
+/// `-> target ->`, a `->->` is a second divert on the line.
+pub(crate) fn trailing_divert(p: &mut Parser<'_, '_>) {
+    if at_divert(p) {
+        divert(p);
+        if at_divert(p) {
+            divert(p);
+        }
+    }
+}
+
 /// Parse a divert node: `thread_start` | `tunnel_onwards` | `divert_chain`.
 ///
 /// ```text

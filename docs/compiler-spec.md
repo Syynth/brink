@@ -824,6 +824,12 @@ Issues that are documented here so they are not silently rediscovered. Each shou
 
 - **`StoryData.source_checksum` hardcoded to `0`.** This field exists in the output format but is never computed. It is intended to identify a specific compilation for cache invalidation or locale overlay validation.
 
+### Where a tag ends (ink)
+
+In an `.ink` file a tag ends where ink ends it: at the next `#`, at a divert (`->`, `->->`, `<-`), at the end of the line, at the `|` or `}` of its inline branch, and at the brackets of its choice. The divert is then taken as usual, so `Hello # tag -> next` goes to `next` (issue #3797). `{…}` in a tag is a value, and a comment isn't part of the tag: `# image http://x.png` is the tag `image http:`. A `\` keeps any of these in the tag (`http:\/\/x.png`, `a \-> b`).
+
+A directive (`#@was(…)`) runs to the end of its line or to a comment, because the editor's fixes remove such a line whole. A `.brink` tag is raw text to the end of its line (`docs/prose-dialect-spec.md` §4.7).
+
 ### Tag-only lines
 
 A tag-only line (`# tag` alone on a line) contributes its tags and **nothing else**: ink's parser appends a line's `"\n"` only when the line is not pure tags (`InkParser.LineOfMixedTextAndLogic`'s `lineIsPureTag`), so the tags ride the *next* line's newline. HIR lowering matches that — `Stmt::Content` with no parts and the tags, and no `Stmt::EndOfLine` — and the line is not "content" for the surrounding block's own trailing-newline bookkeeping either (issue #3534).

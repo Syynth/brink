@@ -38,15 +38,7 @@ pub(crate) fn gather_line(p: &mut Parser<'_, '_>) {
             super::content::mixed_content(p);
         }
 
-        // Optional divert at the end of a gather line
-        if super::divert::at_divert(p) {
-            super::divert::divert(p);
-        }
-
-        // Optional tags
-        if p.current() == HASH {
-            super::tag::tags(p);
-        }
+        super::content::trailing_divert_and_tags(p);
 
         // Trailing newline
         if p.at(NEWLINE) {
