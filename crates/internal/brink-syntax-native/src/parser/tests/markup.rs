@@ -312,15 +312,17 @@ fn a_span_never_crosses_a_newline_it_is_line_scoped() {
 // ── Escape set — final (§8d.6) ────────────────────────────────────────
 
 #[test]
-fn all_five_escapes_produce_literals_with_no_errors() {
-    // `\}` joined the set on 2026-08-28 (#3156) — see `is_escapable`.
-    let src = "flow f() {\n  \\< \\{ \\# \\\\ \\}\n}\n";
+fn all_six_escapes_produce_literals_with_no_errors() {
+    // `\}` joined the set on 2026-08-28 (#3156), `\->` on 2026-12-28
+    // (#3809) — see `is_escapable`.
+    let src = "flow f() {\n  \\< \\{ \\# \\\\ \\} \\->\n}\n";
     let p = assert_lossless(src);
     assert!(p.errors().is_empty(), "errors: {:?}", p.errors());
-    assert_eq!(count_node_kind(&p.syntax(), SyntaxKind::ESCAPE), 5);
+    assert_eq!(count_node_kind(&p.syntax(), SyntaxKind::ESCAPE), 6);
     assert!(!has_node_kind(&p.syntax(), SyntaxKind::SPAN));
     assert!(!has_node_kind(&p.syntax(), SyntaxKind::INTERPOLATION));
     assert!(!has_node_kind(&p.syntax(), SyntaxKind::TAG));
+    assert!(!has_node_kind(&p.syntax(), SyntaxKind::DIVERT_STMT));
 }
 
 // ── `\}` (#3156) ─────────────────────────────────────────────────────

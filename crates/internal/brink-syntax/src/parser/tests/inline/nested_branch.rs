@@ -315,6 +315,7 @@ fn branch_with_divert() {
                             PATH
                             INLINE_BRANCHES_COND {
                                 BRANCH_CONTENT {
+                                    TEXT
                                     DIVERT_NODE {
                                         SIMPLE_DIVERT {
                                             DIVERT_TARGET_WITH_ARGS {
@@ -348,6 +349,7 @@ fn branch_with_glue() {
                             PATH
                             INLINE_BRANCHES_COND {
                                 BRANCH_CONTENT {
+                                    TEXT
                                     GLUE_NODE
                                     TEXT
                                 }
@@ -405,6 +407,7 @@ fn branch_with_thread() {
                             PATH
                             INLINE_BRANCHES_COND {
                                 BRANCH_CONTENT {
+                                    TEXT
                                     DIVERT_NODE {
                                         THREAD_START {
                                             PATH

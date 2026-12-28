@@ -1149,9 +1149,13 @@ fn emit_content_line(
     Ok(())
 }
 
-/// `->` would end the tag, so an arrow in it is written `\->` (#3799).
+/// A `}` would end the tag, and `\}` isn't an escape there.
 fn emit_tag(tag: &Tag, context: &str) -> Result<String, EmitError> {
-    Ok(emit_content_parts(&tag.parts, context)?.replace("->", "\\->"))
+    let closes = |part: &ContentPart| matches!(part, ContentPart::Text(t) if t.contains('}'));
+    if tag.parts.iter().any(closes) {
+        return Err(unsupported("`}` in a tag", context));
+    }
+    emit_content_parts(&tag.parts, context)
 }
 
 /// The tags of a line that goes on to a divert, which ends the last of them.
@@ -1170,7 +1174,13 @@ fn emit_content_parts(parts: &[ContentPart], context: &str) -> Result<String, Em
     let mut s = String::new();
     for part in parts {
         match part {
-            ContentPart::Text(t) => s.push_str(&escape_content_text(t)),
+            ContentPart::Text(t) => {
+                // An arrow can be in two pieces: ink's `-\>` is text.
+                if t.starts_with('>') && s.ends_with('-') {
+                    s.insert(s.len() - 1, '\\');
+                }
+                s.push_str(&escape_content_text(t));
+            }
             ContentPart::Glue => s.push_str("<>"),
             ContentPart::Interpolation(e) => {
                 // `{!` opens a once-only sequence in native content, so a
@@ -1214,22 +1224,23 @@ fn emit_span(span: &crate::hir::SpanPart, context: &str) -> Result<String, EmitE
 }
 
 /// Escape a content-line literal for round-trip through native `.brink`
-/// source. `\` `<` `{` `#` are exactly the escape set §8d.6 rules final
+/// source. `\` `<` `{` `}` `#` `->` are the escape set §8d.6 rules final
 /// (`parser::markup::escape`'s `is_escapable`) — each would otherwise
 /// reopen a real construct on re-parse (`<b>` a span, `{name}` an
-/// interpolation, `#tag` a tag, a bare `\` an invalid escape sequence).
+/// interpolation, `#tag` a tag, `->` a divert, `}` closes the block, a bare
+/// `\` an invalid escape sequence).
 /// This is the emit-side inverse: a HIR `Text` containing e.g. `<b>` used
 /// to round-trip as literal text before the markup grammar existed (#1716)
 /// — now it must be escaped, or it silently re-parses as a `SPAN`.
 fn escape_content_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
-        if matches!(c, '\\' | '<' | '{' | '#') {
+        if matches!(c, '\\' | '<' | '{' | '}' | '#') {
             out.push('\\');
         }
         out.push(c);
     }
-    out
+    out.replace("->", "\\->")
 }
 
 /// Guard a real body-line-position `Content` emission against a hazard

@@ -6465,3 +6465,12 @@
 - **WHAT:** **(1)** A tag ends where it does in ink: at the next `#`, a divert, the end of its `{…}` branch or part of a choice, or the end of the line (#3799). `\->` is an arrow in a tag; this is the one addition to the escapes, and only in tags. **(2)** A `{if …}` or `{& …}` that opens and closes on one line is part of that line, at its start too; over several lines it is a block (#3806). **(3)** The space beside a `{…}`, `<>` or `->` is text (#3804). **(4)** A choice line's tags belong to the part of the choice they are written in (#3807).
 - **WHY:** The maintainer ruled "match ink on the tag ending behavior". An arrow after a tag is far more likely to be a divert than tag text, and it was swallowed without a warning. The other three printed something else than ink for the same line, with no ruling behind it.
 - **NOT CHANGED:** comments in a line of `.brink` text are still printed (#1638), and a `/* … */` inside a tag stays in it.
+
+## `\->` is an arrow in `.brink` text
+
+- **PROJECT:** brink
+- **SYSTEM:** prose dialect — the escape set (#3809, §8d.6)
+- **SCOPE:** local
+- **WHAT:** `\->` joins the closed set of inline escapes, which is now `\<` `\{` `\}` `\#` `\->` `\\`. The converter from ink writes it. It covers one arrow, so `\->->` is an arrow and then a divert, as in ink. It follows the same addition for tags (#3799).
+- **WHY:** nothing could write a literal arrow in a line of text, and the converter turned an escaped one into a divert without a warning. This is the same gap that let `\}` in (#3156).
+- **NOT CHANGED:** a cue's name and a scene title, where an arrow is already text.
