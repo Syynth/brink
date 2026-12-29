@@ -437,6 +437,7 @@ fn step_impl<R: crate::rng::StoryRng>(
             let result = match val {
                 Value::Int(n) => Value::Int(-n),
                 Value::Float(n) => Value::Float(-n),
+                Value::Bool(b) => Value::Int(-i32::from(b)),
                 // Tower values negate componentwise (NS-A8, T3: glam's own
                 // `Neg` impls, wholesale — a vector is numeric).
                 Value::Vec2(v) => Value::Vec2(-v),
@@ -687,6 +688,7 @@ fn step_impl<R: crate::rng::StoryRng>(
                     ));
                 }
                 Value::Int(_) => val,
+                Value::Bool(b) => Value::Int(i32::from(b)),
                 _ => return Err(RuntimeError::TypeError("floor requires numeric".into())),
             };
             flow.value_stack.push(result);
@@ -703,6 +705,7 @@ fn step_impl<R: crate::rng::StoryRng>(
                     ));
                 }
                 Value::Int(_) => val,
+                Value::Bool(b) => Value::Int(i32::from(b)),
                 _ => return Err(RuntimeError::TypeError("ceiling requires numeric".into())),
             };
             flow.value_stack.push(result);

@@ -69,6 +69,17 @@ pub(crate) fn expression(p: &mut Parser<'_, '_>) {
     expression_bp(p, Prec::None);
 }
 
+/// Whether what comes next is an expression and then a `:`, as in a branch's
+/// condition. If not, it's text: ink too tries the expression first, and
+/// `- He said: no` isn't one.
+pub(crate) fn expression_then_colon(p: &mut Parser<'_, '_>) -> bool {
+    p.try_ahead(|ahead| {
+        let start = ahead.pos();
+        expression(ahead);
+        ahead.pos() > start && ahead.current() == COLON && ahead.errors.is_empty()
+    })
+}
+
 /// Pratt expression parser core.
 #[expect(
     clippy::too_many_lines,

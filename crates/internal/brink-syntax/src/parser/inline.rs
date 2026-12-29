@@ -2,11 +2,11 @@ use crate::SyntaxKind::{
     self, AMP, BACKSLASH, BANG, BLOCK_COMMENT, BRANCH_CONTENT, BRANCHLESS_COND_BODY, COLON,
     CONDITIONAL_WITH_EXPR, DIVERT, DOLLAR, ELSE_BRANCH, EOF, ESCAPE, GLUE, GLUE_NODE, HASH,
     IMPLICIT_SEQUENCE, INLINE_BRANCHES_COND, INLINE_BRANCHES_SEQ, INLINE_LOGIC, INNER_EXPRESSION,
-    KW_CYCLE, KW_ELSE, KW_ONCE, KW_SHUFFLE, KW_STOPPING, KW_TODO, L_BRACE, L_PAREN, LINE_COMMENT,
-    MINUS, MULTILINE_BLOCK, MULTILINE_BRANCH_BODY, MULTILINE_BRANCH_COND, MULTILINE_BRANCH_SEQ,
+    KW_CYCLE, KW_ELSE, KW_ONCE, KW_SHUFFLE, KW_STOPPING, KW_TODO, L_BRACE, LINE_COMMENT, MINUS,
+    MULTILINE_BLOCK, MULTILINE_BRANCH_BODY, MULTILINE_BRANCH_COND, MULTILINE_BRANCH_SEQ,
     MULTILINE_BRANCHES_COND, MULTILINE_BRANCHES_SEQ, MULTILINE_CONDITIONAL, NEWLINE, PIPE, PLUS,
-    R_BRACE, R_PAREN, SEQUENCE_SYMBOL_ANNOTATION, SEQUENCE_WITH_ANNOTATION,
-    SEQUENCE_WORD_ANNOTATION, STAR, TEXT, THREAD, TILDE, TUNNEL_ONWARDS, WHITESPACE,
+    R_BRACE, SEQUENCE_SYMBOL_ANNOTATION, SEQUENCE_WITH_ANNOTATION, SEQUENCE_WORD_ANNOTATION, STAR,
+    TEXT, THREAD, TILDE, TUNNEL_ONWARDS, WHITESPACE,
 };
 
 use super::Parser;
@@ -137,7 +137,14 @@ fn inner_logic(p: &mut Parser<'_, '_>, delimiter: SyntaxKind) {
         return;
     }
 
-    if delimiter == PIPE {
+    // `{He said: no|yes}`: what's before the `:` isn't a condition, so it's
+    // text and the `|` separates branches.
+    let is_sequence = delimiter == PIPE
+        || (delimiter == COLON
+            && p.current() != COLON
+            && pipe_ahead(p)
+            && !super::expression::expression_then_colon(p));
+    if is_sequence {
         // Implicit sequence: {branch|branch|...}
         // Parse first branch as content (not expression) so sentences work.
         p.start_node(IMPLICIT_SEQUENCE);
@@ -167,6 +174,22 @@ fn inner_logic(p: &mut Parser<'_, '_>, delimiter: SyntaxKind) {
         p.start_node_at(checkpoint, INNER_EXPRESSION);
         p.finish_node();
     }
+}
+
+/// Whether this `{…}` has a `|` of its own, on this line.
+fn pipe_ahead(p: &Parser<'_, '_>) -> bool {
+    let mut depth = 0u32;
+    for i in 0.. {
+        match p.nth(i) {
+            PIPE if depth == 0 => return true,
+            EOF | NEWLINE => return false,
+            L_BRACE => depth += 1,
+            R_BRACE if depth == 0 => return false,
+            R_BRACE => depth -= 1,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Parse the body after `expr :` in a conditional.
@@ -372,40 +395,15 @@ fn multiline_branch_cond(p: &mut Parser<'_, '_>) {
             p.bump();
         }
         p.skip_ws();
-    } else if !matches!(p.current(), NEWLINE | EOF | R_BRACE) && p.current() != MINUS {
-        // Try to parse as expression : condition
-        let has_condition = looks_like_condition(p);
-        if has_condition {
-            super::expression::expression(p);
-            p.skip_ws();
-            if p.current() == COLON {
-                p.bump();
-                p.skip_ws();
-            }
-        }
+    } else if super::expression::expression_then_colon(p) {
+        super::expression::expression(p);
+        p.skip_ws();
+        p.bump(); // COLON
+        p.skip_ws();
     }
 
     multiline_branch_body(p);
     p.finish_node();
-}
-
-/// Heuristic: does the current position start a condition (expression followed by `:`)?
-/// We scan ahead looking for `:` before NEWLINE or `}`.
-fn looks_like_condition(p: &Parser<'_, '_>) -> bool {
-    let mut i = 0;
-    let mut depth: u32 = 0;
-    loop {
-        let kind = p.nth(i);
-        match kind {
-            COLON if depth == 0 => return true,
-            EOF => return false,
-            NEWLINE | R_BRACE if depth == 0 => return false,
-            L_BRACE | L_PAREN => depth += 1,
-            R_BRACE | R_PAREN => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-        i += 1;
-    }
 }
 
 /// Parse branchless conditional body (content after `:` with no `-` branch markers).

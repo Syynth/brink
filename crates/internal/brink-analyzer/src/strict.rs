@@ -2845,7 +2845,7 @@ mod tests {
         // `-`, not `+`: issue #1911 (landed on `main` after this fixture was
         // first written) rules `string + int`/`string + float` legal display
         // concatenation, typing to `string` rather than `Conflicted` — `-`
-        // has no such carve-out (`is_string_numeric_concat` is scoped to
+        // has no such carve-out (`is_string_concat` is scoped to
         // `Add` only), so it still exercises a genuine same-type mismatch.
         let diags = native_strict_diags(
             "fn fold_conflicted() {\n  let items = [1, 2, 3];\n  return fold(items, 0, |a, b| {\n    let t = a + 1;\n    let t2 = a - \"oops\";\n    t2\n  });\n}\n",

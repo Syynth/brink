@@ -11,6 +11,8 @@ mod story;
 mod tag;
 mod types;
 
+use std::collections::HashMap;
+
 use crate::SyntaxKind::{
     self, BLOCK_COMMENT, COLON, COMMA, EOF, ERROR, FLOAT, IDENT, INTEGER, KW_FALSE, KW_TRUE,
     L_BRACE, L_PAREN, LINE_COMMENT, NEWLINE, PIPE, QUOTE, R_BRACE, R_PAREN,
@@ -115,6 +117,8 @@ pub(crate) struct Parser<'t, 'c> {
     /// How many more bytes may be lexed again, see [`Parser::bump_text`].
     relex_budget: usize,
     depth: u32,
+    /// What [`Parser::try_ahead`] found, by offset.
+    tried: HashMap<usize, bool>,
     builder: rowan::GreenNodeBuilder<'c>,
     errors: Vec<ParseError>,
 }
@@ -149,6 +153,7 @@ impl<'t, 'c> Parser<'t, 'c> {
             mode: Mode::default(),
             relex_budget: source.len().saturating_mul(RELEX_BUDGET_FACTOR),
             depth: 0,
+            tried: HashMap::new(),
             builder,
             errors: Vec::new(),
         };
@@ -365,6 +370,54 @@ impl<'t, 'c> Parser<'t, 'c> {
     /// Current position in the token stream (for loop-progress checks).
     fn pos(&self) -> usize {
         self.pos
+    }
+
+    /// Try `rule` on what is left of this line without taking any tokens.
+    /// `(…)` and `{…}` may span lines. `false` if there is no `:` outside of
+    /// them, which is what `rule` is there to find.
+    ///
+    /// A trial can come upon a place that needs one itself, in the `{…}` of
+    /// a string. Every place keeps its answer, or each level of these would
+    /// double the work.
+    fn try_ahead(&mut self, rule: impl FnOnce(&mut Parser<'t, 'static>) -> bool) -> bool {
+        if let Some(&answer) = self.tried.get(&self.offset) {
+            return answer;
+        }
+        let mut has_colon = false;
+        let mut depth = 0u32;
+        let mut len = 0;
+        for token in self.tokens.iter().rev() {
+            match token.kind {
+                NEWLINE | R_BRACE if depth == 0 => break,
+                COLON if depth == 0 => has_colon = true,
+                L_BRACE | L_PAREN => depth += 1,
+                R_BRACE | R_PAREN => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            len += 1;
+        }
+        let answer = has_colon && {
+            let tokens = self.tokens[self.tokens.len() - len..].to_vec();
+            let non_trivia = (0..len).filter(|&i| !tokens[i].kind.is_trivia()).collect();
+            let mut ahead = Parser {
+                source: self.source,
+                tokens,
+                non_trivia,
+                offset: self.offset,
+                pos: self.pos,
+                mode: self.mode.clone(),
+                relex_budget: 0,
+                depth: self.depth,
+                tried: std::mem::take(&mut self.tried),
+                builder: rowan::GreenNodeBuilder::new(),
+                errors: Vec::new(),
+            };
+            let answer = rule(&mut ahead);
+            self.tried = ahead.tried;
+            answer
+        };
+        self.tried.insert(self.offset, answer);
+        answer
     }
 
     // ── Consumption ─────────────────────────────────────────────

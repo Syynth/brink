@@ -6522,3 +6522,19 @@
 - **SCOPE:** narrow
 - **WHAT:** In `.ink`, a choice with neither text nor tags in it (`* []`) is the default choice, exactly like `* ->`: never shown, and taken when no other choice is left. `E195` still warns when it has no divert. A choice with only tags (`* # t`) is an ordinary choice, shown without text. Tags before `[ ]` with no text before them (`* # t [a]`) belong to the choice and to what picking it prints. `.brink` is unchanged: `* []` there is a choice without text, since its default is spelled `else { }`. The oracle comparison now includes the tags of choices.
 - **WHY:** Maintainer ruling on the open half of #3365: match ink. The tags are #3819, where brink dropped them without a warning and treated a choice with only tags as the default one. The harness had never compared the tags of choices, so nothing showed it.
+
+## Values of different types in ink's operators and list functions work as in ink
+- **WHEN:** 2026-12-28
+- **PROJECT:** brink
+- **SYSTEM:** brink-runtime (`value_ops`, `list_ops`), brink-analyzer (strict mode), both surfaces
+- **SCOPE:** narrow
+- **WHAT:** (#3823) **(1)** In `&&` and `||`, a list together with an int, float, bool or string goes by whether each counts as true. A bool together with a string is the word `true` or `false` in `+`, `==` and `!=`. A number or bool together with a string is text in `?` and `!?`. A bool counts as 1 or 0 in `-`, `FLOOR` and `CEILING`. **(2)** `LIST_VALUE` is the highest value in the list. A limit of `LIST_RANGE` that is a list means its lowest item (minimum) or highest item (maximum); an empty list, or a value that is neither a number nor a list, means no limit. **(3)** Strict mode accepts `string + bool`, which `docs/typed-mode-spec.md` §4 refused only because the runtime did. **(4)** What ink refuses stays an error. Two things stay different on purpose, since `.brink` shares the operators and ink looks odd in both: `not list` gives a bool, where ink gives 1 or 0, and `() <= ()` and `() >= ()` are true, where ink says false.
+- **WHY:** `.ink` is a full peer, and these stopped stories that work in ink. Nothing had ruled that they should differ.
+
+## A branch's condition is an expression followed by a colon; anything else is text
+- **WHEN:** 2026-12-28
+- **PROJECT:** brink
+- **SYSTEM:** brink-syntax parser, ink surface
+- **SCOPE:** narrow
+- **WHAT:** (#3824) In a `.ink` `{…}`, the parser tries to read an expression followed by `:`, as ink does. So `- -1: x` is a case, and `- He said: no` and `{He said: no|yes}` are text. Before, a branch that started with `-` never had a condition, and any `:` on the line made one of what was before it. `{: a|b}` stays E020, where ink takes `: a` as text: it's most likely a forgotten condition.
+- **WHY:** ink is the authority for `.ink`, and the first case picked the wrong branch without an error. Only trying tells the two apart, and `Parser::try_ahead` keeps each answer so that nested ones stay cheap.

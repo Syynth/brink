@@ -491,6 +491,26 @@ pub(crate) fn binary_op(
         (Value::Float(a), Value::String(b)) if op == BinaryOp::Add => {
             Ok(Value::String(format!("{a}{b}").into()))
         }
+        // String with bool: the bool as it prints, `true` or `false`.
+        (Value::String(a), Value::Bool(b))
+            if matches!(op, BinaryOp::Add | BinaryOp::Equal | BinaryOp::NotEqual) =>
+        {
+            string_op(op, a, bool_text(*b))
+        }
+        (Value::Bool(a), Value::String(b))
+            if matches!(op, BinaryOp::Add | BinaryOp::Equal | BinaryOp::NotEqual) =>
+        {
+            string_op(op, bool_text(*a), b)
+        }
+        // A list in `&&`/`||` with something else, as in `{visits && bag}`:
+        // each by whether it counts as true. ink refuses a string here
+        // unless the other side is a list.
+        (Value::List(_), Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::String(_))
+        | (Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::String(_), Value::List(_))
+            if matches!(op, BinaryOp::And | BinaryOp::Or) =>
+        {
+            bool_op(op, is_truthy(left)?, is_truthy(right)?)
+        }
         // String vs Int/Float equality: coerce numeric to string (ink type priority: String > Float > Int).
         (Value::String(a), Value::Int(b)) if op == BinaryOp::Equal || op == BinaryOp::NotEqual => {
             string_op(op, a, &b.to_string())
@@ -698,6 +718,29 @@ pub(crate) fn binary_op(
     }
 }
 
+/// How ink writes a bool where a string is wanted.
+fn bool_text(b: bool) -> &'static str {
+    if b { "true" } else { "false" }
+}
+
+/// Both sides of `?` as strings, if one is a string and the other can become
+/// one: `"route 66" ? 66`.
+pub(crate) fn as_strings(left: &Value, right: &Value) -> Option<(Arc<str>, Arc<str>)> {
+    let text = |v: &Value| -> Option<Arc<str>> {
+        match v {
+            Value::String(s) => Some(Arc::clone(s)),
+            Value::Int(n) => Some(format!("{n}").into()),
+            Value::Float(n) => Some(format!("{n}").into()),
+            Value::Bool(b) => Some(bool_text(*b).into()),
+            _ => None,
+        }
+    };
+    if !matches!(left, Value::String(_)) && !matches!(right, Value::String(_)) {
+        return None;
+    }
+    Some((text(left)?, text(right)?))
+}
+
 /// Whether a value is one of the NS-A8 numeric-tower kinds.
 pub(crate) fn is_tower(v: &Value) -> bool {
     matches!(
@@ -865,7 +908,7 @@ fn tower_binary_op(op: BinaryOp, left: &Value, right: &Value) -> Result<Value, R
 }
 
 /// Get the minimum ordinal value in a list. Returns `None` if the list is empty.
-fn list_min_ordinal(lv: &ListValue, program: &Program) -> Option<i32> {
+pub(crate) fn list_min_ordinal(lv: &ListValue, program: &Program) -> Option<i32> {
     lv.items
         .iter()
         .filter_map(|&id| program.list_item(id).map(|e| e.ordinal))
@@ -873,7 +916,7 @@ fn list_min_ordinal(lv: &ListValue, program: &Program) -> Option<i32> {
 }
 
 /// Get the maximum ordinal value in a list. Returns `None` if the list is empty.
-fn list_max_ordinal(lv: &ListValue, program: &Program) -> Option<i32> {
+pub(crate) fn list_max_ordinal(lv: &ListValue, program: &Program) -> Option<i32> {
     lv.items
         .iter()
         .filter_map(|&id| program.list_item(id).map(|e| e.ordinal))

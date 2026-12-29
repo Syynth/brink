@@ -259,3 +259,27 @@ fn cond_with_text_around() {
         }),
     );
 }
+
+/// Whether what's before a `:` is a condition is found out by trying, and
+/// here every trial holds another one. Without keeping the answers this
+/// would take 2^200 of them.
+#[test]
+fn conditions_in_the_strings_of_conditions_are_tried_once() {
+    let mut inner = "x".to_owned();
+    for _ in 0..200 {
+        inner = format!("{{\"{inner}\" == y: a|b}}");
+    }
+    let src = format!("{inner}\n");
+    assert_eq!(parse(&src).syntax().text(), src.as_str());
+}
+
+/// The same for text, which ends up as a sequence each time.
+#[test]
+fn text_that_is_no_condition_is_tried_once() {
+    let mut inner = "x".to_owned();
+    for _ in 0..200 {
+        inner = format!("{{he \"{inner}\" said: a|b}}");
+    }
+    let src = format!("{{\n- {inner}: c\n}}\n");
+    assert_eq!(parse(&src).syntax().text(), src.as_str());
+}
