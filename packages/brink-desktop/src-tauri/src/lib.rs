@@ -1087,11 +1087,17 @@ fn install_crypto_provider() {
 /// `reqwest` is already in this crate's graph via `tauri-plugin-updater`.
 /// The cap is not a nicety: without it a hostile or broken server can stream
 /// forever into memory, and this runs unattended on a launch check.
-async fn fetch_bounded(url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
+///
+/// `None` when the server says there is no such file (404). The caller
+/// decides what that means.
+async fn fetch_bounded(url: &str, max_bytes: usize) -> Result<Option<Vec<u8>>, String> {
     install_crypto_provider();
     let response = reqwest::get(url)
         .await
         .map_err(|e| format!("fetch failed: {e}"))?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
     if !response.status().is_success() {
         return Err(format!("server returned {}", response.status()));
     }
@@ -1107,7 +1113,7 @@ async fn fetch_bounded(url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
     if bytes.len() > max_bytes {
         return Err(format!("payload is larger than the {max_bytes}-byte cap"));
     }
-    Ok(bytes.to_vec())
+    Ok(Some(bytes.to_vec()))
 }
 
 /// 4 MiB — a manifest is a few hundred bytes; anything near this is wrong.
@@ -1123,8 +1129,13 @@ const MAX_ARCHIVE_BYTES: usize = 128 * 1024 * 1024;
 /// One function rather than three inlined copies, because every caller must
 /// apply the same fetch cap and the same per-entry leniency — a second
 /// hand-rolled fetch is how one of them ends up without the cap.
-async fn fetch_index() -> Result<bundle_update::BundleIndex, String> {
-    let bytes = fetch_bounded(BUNDLE_INDEX_URL, MAX_MANIFEST_BYTES).await?;
+///
+/// The file first appears when the first web bundle is published, so a
+/// missing one is an empty index, not an error (#3686).
+async fn fetch_index(url: &str) -> Result<bundle_update::BundleIndex, String> {
+    let Some(bytes) = fetch_bounded(url, MAX_MANIFEST_BYTES).await? else {
+        return Ok(bundle_update::BundleIndex::default());
+    };
     let text = String::from_utf8(bytes).map_err(|_| "the bundle index is not UTF-8".to_owned())?;
     bundle_update::parse_index(&text).map_err(|e| e.to_string())
 }
@@ -1160,7 +1171,7 @@ async fn resolve_update(app: &tauri::AppHandle) -> Result<Resolution, String> {
         .map_or_default(|path| load_settings(&path).unwrap_or_default())
         .update_policy;
 
-    let index = fetch_index().await?;
+    let index = fetch_index(BUNDLE_INDEX_URL).await?;
 
     // The policy decides both WHAT to look for and whether ordering applies.
     let (target, intent) = match &policy {
@@ -1276,7 +1287,7 @@ async fn bundle_available(app: tauri::AppHandle) -> Result<Vec<BundleOffer>, Str
     // command is the part that needs a live `AppHandle` and the network —
     // the R8 discipline: make the untestable part as small as it goes.
     Ok(offers_from_index(
-        &fetch_index().await?,
+        &fetch_index(BUNDLE_INDEX_URL).await?,
         &shell_version,
         installed.as_deref(),
         &on_disk,
@@ -1376,7 +1387,9 @@ async fn bundle_update_run(app: &tauri::AppHandle) -> Result<BundleUpdateOutcome
         .ok_or("tauri.conf.json declares no updater pubkey to verify against")?
         .to_owned();
 
-    let archive = fetch_bounded(&manifest.url, MAX_ARCHIVE_BYTES).await?;
+    let archive = fetch_bounded(&manifest.url, MAX_ARCHIVE_BYTES)
+        .await?
+        .ok_or("server returned 404 Not Found")?;
 
     // A leftover staging directory from an interrupted attempt would be
     // unpacked INTO, mixing two bundles. Clear it first.
@@ -6145,6 +6158,50 @@ mod bundle_offer_tests {
             offers.iter().map(|o| o.downloaded).collect::<Vec<_>>(),
             [false, true, true]
         );
+    }
+
+    /// Fetch the index from a server that gives every request `response`.
+    fn index_from(response: &'static str) -> Result<BundleIndex, String> {
+        use std::io::{Read as _, Write as _};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let url = format!("http://{}/i.json", listener.local_addr().expect("addr"));
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut request = [0; 4096];
+            assert!(stream.read(&mut request).expect("request") > 0);
+            stream.write_all(response.as_bytes()).expect("respond");
+        });
+        let index = tauri::async_runtime::block_on(fetch_index(&url));
+        server.join().expect("server");
+        index
+    }
+
+    /// Issue #3686: before the first web bundle is published there is no index
+    /// file. That means nothing is published, not that something went wrong.
+    #[test]
+    fn a_missing_index_lists_nothing() {
+        let missing =
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found";
+        assert_eq!(index_from(missing), Ok(BundleIndex::default()));
+    }
+
+    #[test]
+    fn other_index_failures_are_still_errors() {
+        for (response, message) in [
+            (
+                "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                "server returned 503",
+            ),
+            (
+                "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\noops",
+                "",
+            ),
+        ] {
+            let index = index_from(response);
+            let error = index.expect_err("an error");
+            assert!(error.contains(message), "{error}");
+        }
     }
 
     #[test]
