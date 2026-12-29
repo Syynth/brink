@@ -8,6 +8,8 @@
 
 /* eslint-disable @typescript-eslint/no-unused-vars */
 
+import type { Diagnostic } from "@brink/wasm-types";
+
 export default function init(): Promise<void> {
   return Promise.resolve();
 }
@@ -851,8 +853,9 @@ export class EditorSession {
    * (`crates/brink-web/src/editor/mod.rs`), the studio's actual compile
    * channel — `IdeSession::compile` -> `CompileEntryError::EntryNotFound`
    * when `entry` doesn't resolve to a loaded file. The mock has no
-   * compiler, so it cannot reproduce a diagnostics failure — but it CAN
-   * reproduce that entry-not-found failure mode by checking `entry` against
+   * compiler, so a test that wants diagnostics says which, through
+   * {@link setMockCompile}. The entry-not-found failure mode it does
+   * reproduce by itself, by checking `entry` against
    * the same {@link files} map every other op here reads. Reachable via a
    * constructor `entryFile` naming a path the provider never served, or an
    * entry file deleted after config resolution (NOT a misconfigured
@@ -869,7 +872,9 @@ export class EditorSession {
       return EditorSession.compileRefusal(`entry file not found in session: ${entry}`);
     }
     this.lastCompiledEntry = entry;
-    return JSON.stringify({ ok: true, warnings: [] });
+    const { warnings = [], error } = mockCompile?.(this.files) ?? {};
+    if (error !== undefined) return EditorSession.compileRefusal(error, warnings);
+    return JSON.stringify({ ok: true, warnings });
   }
 
   /** The entry of the most recent successful {@link compile_project} —
@@ -1338,8 +1343,8 @@ export class EditorSession {
    * no `skip_serializing_if` on the real struct, so it always ships — even
    * empty, unlike `story_bytes`, which is omitted entirely on refusal (#2589).
    */
-  private static compileRefusal(error: string): string {
-    return JSON.stringify({ ok: false, warnings: [], error });
+  private static compileRefusal(error: string, warnings: Diagnostic[] = []): string {
+    return JSON.stringify({ ok: false, warnings, error });
   }
 
   /**
@@ -2727,6 +2732,26 @@ let mockHirProjectionJson = EMPTY_HIR_PROJECTION;
 
 export function setMockHirProjection(json: string | null): void {
   mockHirProjectionJson = json ?? EMPTY_HIR_PROJECTION;
+}
+
+/** What a test's stand-in for the compiler reports. An `error` is a story
+ *  that doesn't compile. */
+export interface MockCompileOutcome {
+  warnings?: Diagnostic[];
+  error?: string;
+}
+
+/**
+ * Test hook (#3278): what `compile_project` reports. Without one, every story
+ * compiles without a single diagnostic, and a test that looks for one that
+ * should be gone can't fail. It gets the session's files, so that it can stop
+ * reporting something once the source or `brink.toml` says so. Reset with
+ * `null` in the test's afterEach.
+ */
+let mockCompile: ((files: ReadonlyMap<string, string>) => MockCompileOutcome) | null = null;
+
+export function setMockCompile(compiler: typeof mockCompile): void {
+  mockCompile = compiler;
 }
 
 export function compile(_source: string): string {
