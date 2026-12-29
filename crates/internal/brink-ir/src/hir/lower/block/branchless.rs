@@ -3,21 +3,22 @@
 use brink_syntax::ast::{self, AstNode};
 use rowan::TextRange;
 
-use crate::{Block, ChoiceSet, ChoiceSetContext, Stmt};
+use crate::Block;
 
 use super::super::backbone::BranchChild;
 use super::super::backbone::classify_branch_child;
 use super::super::choice::LowerChoice;
-use super::super::content::{ContentAccumulator, DirectBackend, HandleResult};
+use super::super::content::{ContentAccumulator, HandleResult};
 use super::super::context::{LowerScope, LowerSink, Lowered};
 use super::LowerBlock;
+use super::weave::WeaveBackend;
 
 // ─── BranchlessCondBody ─────────────────────────────────────────────
 
 impl LowerBlock for ast::BranchlessCondBody {
     #[expect(clippy::too_many_lines, reason = "one arm per BranchChild variant")]
     fn lower_block(&self, scope: &LowerScope, sink: &mut impl LowerSink) -> Lowered<Block> {
-        let mut acc = ContentAccumulator::new(DirectBackend::new(), scope.file_id);
+        let mut acc = ContentAccumulator::new(WeaveBackend::new(), scope.file_id);
         let mut is_multiline = false;
         // Whitespace trivia after something on the same line: a `Spring`
         // before `<>` (issue #3507, see `content::helpers::push_glue`) and
@@ -94,14 +95,9 @@ impl LowerBlock for ast::BranchlessCondBody {
                 }
                 BranchChild::Choice(c) => {
                     acc.flush();
+                    let depth = c.bullets().map_or(1, |b| b.depth());
                     if let Ok(choice) = c.lower_choice(scope, sink) {
-                        acc.push_stmt(Stmt::ChoiceSet(Box::new(ChoiceSet {
-                            choices: vec![choice],
-                            continuation: Block::default(),
-                            context: ChoiceSetContext::Inline,
-                            depth: 0,
-                            gather_id: None,
-                        })));
+                        acc.backend_mut().push_choice(choice, depth);
                     }
                 }
                 BranchChild::Whitespace(ws) => {
@@ -134,31 +130,6 @@ impl LowerBlock for ast::BranchlessCondBody {
         if is_multiline && acc.last_was_content() {
             acc.push_eol();
         }
-        let mut block = acc.finish();
-
-        // In a branchless body like `{true: + A choice \n body \n -> END}`,
-        // "body" and "-> END" are siblings of CHOICE in the CST, not children.
-        // They end up as trailing stmts after the ChoiceSet — unreachable past
-        // `done`. Move them into the last choice's body so they execute.
-        move_trailing_into_choice_body(&mut block.stmts);
-
-        Ok(block)
-    }
-}
-
-/// Move any stmts after the last `ChoiceSet` into that choice's body.
-fn move_trailing_into_choice_body(stmts: &mut Vec<Stmt>) {
-    if let Some(pos) = stmts.iter().rposition(|s| matches!(s, Stmt::ChoiceSet(_)))
-        && pos < stmts.len() - 1
-    {
-        let trailing: Vec<Stmt> = stmts.drain(pos + 1..).collect();
-        if let Stmt::ChoiceSet(cs) = &mut stmts[pos]
-            && let Some(choice) = cs.choices.last_mut()
-        {
-            choice.body.stmts.extend(trailing);
-            // The extend may have changed the choice body's final statement
-            // (docs/block-effect-model.md §10 row j) — re-derive `tail`.
-            choice.body.recompute_tail();
-        }
+        Ok(acc.finish())
     }
 }
