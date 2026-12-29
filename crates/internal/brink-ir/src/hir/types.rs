@@ -1530,6 +1530,27 @@ impl Block {
         }
     }
 
+    /// Make `after` what follows this nested weave, however it ends. A label
+    /// in it can be diverted to from anywhere, and the story then goes on
+    /// after the weave; so `after` is nested in the last labelled block, the
+    /// way a weave nests everything after a labelled gather.
+    pub(crate) fn continue_with(
+        &mut self,
+        after: Vec<Stmt>,
+        open: impl Fn(&ChoiceSet) -> OpenChoices,
+    ) {
+        match self.stmts.last_mut() {
+            Some(Stmt::LabeledBlock(inner)) => {
+                inner.continue_with(after, open);
+                return;
+            }
+            Some(Stmt::ChoiceSet(set)) if set.open.is_none() => set.open = Some(open(set)),
+            _ => {}
+        }
+        self.stmts.extend(after);
+        self.recompute_tail();
+    }
+
     /// The block's [`Tail`] — see the field doc for the migration status
     /// (S1, docs/block-effect-model.md §10 row j: populated, unconsumed).
     #[must_use]
@@ -1877,6 +1898,8 @@ pub struct ChoiceSet {
     /// Pre-assigned container ID for the gather target.
     /// Stamped by [`super::stamp_container_ids`].
     pub gather_id: Option<brink_format::DefinitionId>,
+    /// Set when the flow goes past these choices before the player picks one.
+    pub open: Option<OpenChoices>,
 }
 
 /// A single choice in a choice set.
@@ -3117,6 +3140,33 @@ pub struct ExternalDecl {
 pub struct IncludeSite {
     pub file_path: String,
     pub ptr: Provenance,
+}
+
+/// Choices of a nested weave that belongs to no choice: deeper ones right
+/// under a gather (`- text`, `* * choice`). As in ink, the turn doesn't end at
+/// them. What follows the nested weave plays first, and can add more choices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenChoices {
+    /// Where a choice without a gather goes in the end: the next gather after
+    /// the nested weave. `None` for the end of the enclosing choice or story.
+    /// Stamped with the other container ids.
+    pub loose_end: Option<brink_format::DefinitionId>,
+}
+
+impl OpenChoices {
+    /// Of a nested weave in the same file, before ids are stamped.
+    pub(crate) const NESTED: Self = Self { loose_end: None };
+}
+
+impl Stmt {
+    /// The gather this statement brings to its weave, if any.
+    pub(crate) fn gather_id(&self) -> Option<brink_format::DefinitionId> {
+        match self {
+            Self::ChoiceSet(set) if set.open.is_none() => set.gather_id,
+            Self::LabeledBlock(block) => block.container_id,
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]

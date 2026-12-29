@@ -607,7 +607,7 @@ fn lower_root_content_chunks(
             ctx.ids.reset_seq_counter();
             lower_block_with_children(&hir_file.root_content, &mut ctx, &mut cc, &mut gc)
         };
-        if chunk_index == last_chunk {
+        if chunk_index == last_chunk && !ends_in_open_choices(&stmts) {
             attach_root_final_gather(&mut block_children, &mut ids);
         }
         // Lambda-lifted functions (issue #1709) are appended *after* the
@@ -1288,6 +1288,7 @@ fn lower_block_with_children(
                     lir::StmtKind::ChoiceSet(lir::ChoiceSet {
                         choices,
                         gather_target,
+                        open: cs.open.is_some(),
                     }),
                     stmt_prov,
                 ));
@@ -1296,7 +1297,11 @@ fn lower_block_with_children(
                 // Build gather container from the continuation block.
                 // The HIR nests all post-gather content into the continuation,
                 // so no trailing-stmt consumption is needed.
-                let gather_container = build_continuation_container(
+                let enclosing_gather = ctx.choice_gather_target;
+                if let Some(id) = cs.open.and_then(|open| open.loose_end) {
+                    ctx.choice_gather_target = Some(id);
+                }
+                let mut gather_container = build_continuation_container(
                     &cs.continuation,
                     ctx,
                     gather_target,
@@ -1305,6 +1310,14 @@ fn lower_block_with_children(
                     gather_counter,
                     stmt_prov,
                 );
+                if cs.open.is_some()
+                    && let Some(id) = ctx.choice_gather_target
+                {
+                    let (body, inner) =
+                        (&mut gather_container.body, &mut gather_container.children);
+                    go_on_at(id, body, inner, stmt_prov);
+                }
+                ctx.choice_gather_target = enclosing_gather;
                 children.push(gather_container);
                 pos += 1;
             }
@@ -1335,34 +1348,8 @@ fn lower_block_with_children(
                 let (mut inner_stmts, mut inner_children) =
                     lower_block_with_children(labeled, ctx, choice_counter, gather_counter);
 
-                // If inside a choice body, append goto gather so the
-                // container is self-sufficient when entered via divert. After
-                // choices, that goes where they end instead: nothing after a
-                // choice set runs, and the story stopped there.
                 if let Some(gather_id) = ctx.choice_gather_target {
-                    let divert = lir::Divert {
-                        target: lir::DivertTarget::Address(gather_id),
-                        args: Vec::new(),
-                    };
-                    let ends_in_choices = inner_stmts
-                        .last()
-                        .is_some_and(|s| matches!(&s.kind, lir::StmtKind::ChoiceSet(_)));
-                    let ends_terminal = inner_stmts.last().is_some_and(|s| {
-                        matches!(
-                            &s.kind,
-                            lir::StmtKind::Divert(d) if matches!(
-                                d.target,
-                                lir::DivertTarget::Done
-                                    | lir::DivertTarget::End
-                                    | lir::DivertTarget::Address(_)
-                            )
-                        )
-                    });
-                    if ends_in_choices {
-                        patch_innermost_gather(&mut inner_children, divert);
-                    } else if !ends_terminal {
-                        inner_stmts.push(lir::Stmt::new(lir::StmtKind::Divert(divert), stmt_prov));
-                    }
+                    go_on_at(gather_id, &mut inner_stmts, &mut inner_children, stmt_prov);
                 }
 
                 children.push(lir::Container {
@@ -2081,7 +2068,9 @@ fn lower_choice_with_child(
             args: Vec::new(),
         };
 
-        if body_ends_with_choice_set {
+        if ends_in_open_choices(&body) {
+            // The body waits for one of them.
+        } else if body_ends_with_choice_set {
             // The body ends with a ChoiceSet → `done` stops execution,
             // so a divert appended to the body would be dead code.
             // Instead, patch the innermost gather container so that
@@ -2552,6 +2541,56 @@ fn collect_counting_refs_expr(
 /// or auto-generated gather name.
 const ROOT_TERMINUS_NAME: &str = "g-final";
 
+/// Send the flow on to `gather_id` where a labelled block or a gather ends,
+/// so that it's self-sufficient when entered via divert. After choices, that
+/// goes where they end instead: nothing after a choice set runs, and the
+/// story stopped there.
+fn go_on_at(
+    gather_id: brink_format::DefinitionId,
+    stmts: &mut Vec<lir::Stmt>,
+    children: &mut [lir::Container],
+    provenance: Provenance,
+) {
+    let divert = lir::Divert {
+        target: lir::DivertTarget::Address(gather_id),
+        args: Vec::new(),
+    };
+    let ends_in_choices = stmts
+        .last()
+        .is_some_and(|s| matches!(&s.kind, lir::StmtKind::ChoiceSet(_)));
+    let ends_terminal = stmts.last().is_some_and(|s| {
+        matches!(
+            &s.kind,
+            lir::StmtKind::Divert(d) if matches!(
+                d.target,
+                lir::DivertTarget::Done
+                    | lir::DivertTarget::End
+                    | lir::DivertTarget::Address(_)
+            )
+        )
+    });
+    if ends_in_choices {
+        patch_innermost_gather(children, divert);
+    } else if !ends_terminal && !ends_in_open_choices(stmts) {
+        stmts.push(lir::Stmt::new(lir::StmtKind::Divert(divert), provenance));
+    }
+}
+
+/// Whether the last choices or gather in `stmts` are open choices
+/// ([`hir::OpenChoices`]). The flow has gone past them, and waits for the
+/// player where it ends.
+fn ends_in_open_choices(stmts: &[lir::Stmt]) -> bool {
+    stmts
+        .iter()
+        .rev()
+        .find_map(|s| match &s.kind {
+            lir::StmtKind::ChoiceSet(set) => Some(set.open),
+            lir::StmtKind::EnterContainer(_) => Some(false),
+            _ => None,
+        })
+        .unwrap_or(false)
+}
+
 /// Mirror inklecate's **implicit final gather** at the end of the root weave
 /// (`FlowBase.SplitWeaveAndSubFlowContent`, `FlowBase.cs:69-72`, which appends
 /// `Gather(null, 1)` + `-> DONE` when lowering the root story): a branch that
@@ -2577,18 +2616,16 @@ const ROOT_TERMINUS_NAME: &str = "g-final";
 /// `Weave`, which becomes a nested weave *container* in the root — so a
 /// trailing gather there is entered by divert (clearing the container stack)
 /// and running out of it faults with `RanOutOfContent`, exactly as it does in
-/// brink. Terminating included files individually would silently end the flow
-/// mid-story instead, which is strictly worse than the loud fault it replaces.
+/// brink.
 ///
 /// Callers therefore apply this to the **last** root-content chunk only. For
 /// an ink project that is the entry file by construction:
 /// `compilation_closure_files` orders the closure with
 /// `IncludeGraph::topological_order(entry)`, a post-order DFS from `entry`
 /// that pushes `entry` after everything it includes, so `entry` is always the
-/// final element. (A native project's closure is `FileId`-ordered instead,
-/// but `.brink` modules have no root weave to terminate.) Positionally this
-/// is also the only correct spot: the chunks concatenate into one root body,
-/// and C#'s implicit gather sits at the very end of it.
+/// final element.
+/// (A native project's closure is `FileId`-ordered instead, but `.brink`
+/// modules have no root weave to terminate.)
 fn attach_root_final_gather(children: &mut Vec<lir::Container>, ids: &mut context::IdAllocator) {
     // `#` never appears in a lowering scope path, so this key cannot collide
     // with a real container address. Content-pure since #1504: it used to be
@@ -2647,11 +2684,11 @@ fn attach_root_final_gather(children: &mut Vec<lir::Container>, ids: &mut contex
 /// [`patch_innermost_gather`] this must never overwrite one.
 ///
 /// An `inline` gather (the wrapper a source-level standalone gather lowers to)
-/// is never patched in its own right: it is entered with `EnterContainer` and
-/// returns to its parent when exhausted, so it already falls through to the
-/// root body's own `Done`. Its *children* are still descended into, because a
-/// choice set inside it diverts — clearing the container stack — into a
-/// continuation gather that is a genuine loose end.
+/// is entered with `EnterContainer` and returns to its parent when exhausted,
+/// so in the normal flow it falls through to the root body's own `Done`. But a
+/// divert to its label, or a loose end that goes on there, clears the
+/// container stack, so it's patched like any other. One that ends in another
+/// inline gather is left to that one.
 fn patch_root_loose_end(
     children: &mut [lir::Container],
     terminus: brink_format::DefinitionId,
@@ -2663,16 +2700,13 @@ fn patch_root_loose_end(
         return false;
     };
 
-    if gather
-        .body
-        .last()
-        .is_some_and(|s| matches!(&s.kind, lir::StmtKind::ChoiceSet(_)))
-    {
+    if gather.body.last().is_some_and(|s| {
+        matches!(
+            &s.kind,
+            lir::StmtKind::ChoiceSet(_) | lir::StmtKind::EnterContainer(_)
+        )
+    }) {
         return patch_root_loose_end(&mut gather.children, terminus);
-    }
-
-    if gather.inline {
-        return false;
     }
 
     let ends_terminal = gather.body.last().is_some_and(|s| {

@@ -380,6 +380,7 @@ mod tests {
             context: ChoiceSetContext::Inline,
             depth: 0,
             gather_id: None,
+            open: None,
         }
     }
 

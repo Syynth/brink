@@ -1291,6 +1291,7 @@ mod tests {
             context: ChoiceSetContext::Weave,
             depth: 1,
             gather_id: None,
+            open: None,
         };
         let mut hir = mk_hir(vec![Stmt::ChoiceSet(Box::new(cs))]);
         normalize_file(&mut hir);
@@ -1441,6 +1442,7 @@ mod tests {
             context: ChoiceSetContext::Weave,
             depth: 1,
             gather_id: None,
+            open: None,
         };
         let cond_body = mk_block(vec![Stmt::ChoiceSet(Box::new(cs))]);
         let tail = crate::tail_from_stmts(&cond_body.stmts);

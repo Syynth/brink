@@ -101,6 +101,7 @@ pub(super) fn lower_choice_point(
         context: ChoiceSetContext::Inline,
         depth: 0,
         gather_id: None,
+        open: None,
     })));
     out
 }

@@ -230,7 +230,34 @@ fn stamp_block(
     let mut choice_counter = 0usize;
     let mut gather_counter = 0usize;
 
-    for stmt in &mut block.stmts {
+    stamp_stmts(
+        &mut block.stmts,
+        file,
+        scope_path,
+        label_scope,
+        cx,
+        seq_counter,
+        &mut choice_counter,
+        &mut gather_counter,
+    );
+}
+
+/// [`stamp_stmt`] on every statement of one body.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the same context and counters `stamp_stmt` takes"
+)]
+fn stamp_stmts(
+    stmts: &mut [hir::Stmt],
+    file: FileId,
+    scope_path: &str,
+    label_scope: &str,
+    cx: &StampCx<'_>,
+    seq_counter: &mut usize,
+    choice_counter: &mut usize,
+    gather_counter: &mut usize,
+) {
+    for stmt in stmts.iter_mut() {
         stamp_stmt(
             stmt,
             file,
@@ -238,9 +265,18 @@ fn stamp_block(
             label_scope,
             cx,
             seq_counter,
-            &mut choice_counter,
-            &mut gather_counter,
+            choice_counter,
+            gather_counter,
         );
+    }
+    // Open choices go on at the next gather, which has its id only now.
+    for i in 0..stmts.len() {
+        let next_gather = stmts[i + 1..].iter().find_map(hir::Stmt::gather_id);
+        if let hir::Stmt::ChoiceSet(cs) = &mut stmts[i]
+            && let Some(open) = &mut cs.open
+        {
+            open.loose_end = next_gather;
+        }
     }
 }
 
@@ -359,33 +395,29 @@ fn stamp_stmt(
                 let mut child_choice_counter = 0;
                 let mut child_gather_counter = 0;
                 let mut child_seq_counter = 0;
-                for body_stmt in &mut choice.body.stmts {
-                    stamp_stmt(
-                        body_stmt,
-                        file,
-                        &child_scope,
-                        label_scope,
-                        cx,
-                        &mut child_seq_counter,
-                        &mut child_choice_counter,
-                        &mut child_gather_counter,
-                    );
-                }
+                stamp_stmts(
+                    &mut choice.body.stmts,
+                    file,
+                    &child_scope,
+                    label_scope,
+                    cx,
+                    &mut child_seq_counter,
+                    &mut child_choice_counter,
+                    &mut child_gather_counter,
+                );
             }
 
             // Recurse into continuation — shares parent scope and counters.
-            for cont_stmt in &mut cs.continuation.stmts {
-                stamp_stmt(
-                    cont_stmt,
-                    file,
-                    scope_path,
-                    label_scope,
-                    cx,
-                    seq_counter,
-                    choice_counter,
-                    gather_counter,
-                );
-            }
+            stamp_stmts(
+                &mut cs.continuation.stmts,
+                file,
+                scope_path,
+                label_scope,
+                cx,
+                seq_counter,
+                choice_counter,
+                gather_counter,
+            );
         }
 
         hir::Stmt::LabeledBlock(block) => {
@@ -408,31 +440,31 @@ fn stamp_stmt(
                 let mut child_seq = 0;
                 let mut child_choice = 0;
                 let mut child_gather = 0;
-                for s in &mut block.stmts {
-                    stamp_stmt(
-                        s,
-                        file,
-                        &child_scope,
-                        label_scope,
-                        cx,
-                        &mut child_seq,
-                        &mut child_choice,
-                        &mut child_gather,
-                    );
-                }
+                stamp_stmts(
+                    &mut block.stmts,
+                    file,
+                    &child_scope,
+                    label_scope,
+                    cx,
+                    &mut child_seq,
+                    &mut child_choice,
+                    &mut child_gather,
+                );
             } else {
-                for s in &mut block.stmts {
-                    stamp_stmt(
-                        s,
-                        file,
-                        scope_path,
-                        label_scope,
-                        cx,
-                        seq_counter,
-                        choice_counter,
-                        gather_counter,
-                    );
-                }
+                // The gather after open choices. A path of its own, so that it
+                // doesn't renumber the gathers around it.
+                let path = cx.embedded_scope(&format!("{scope_path}.i"));
+                block.container_id = Some(alloc_address(&path));
+                stamp_stmts(
+                    &mut block.stmts,
+                    file,
+                    scope_path,
+                    label_scope,
+                    cx,
+                    seq_counter,
+                    choice_counter,
+                    gather_counter,
+                );
             }
         }
 
@@ -465,18 +497,16 @@ fn stamp_stmt(
                 }
 
                 // Recurse into branch body — shares parent choice/gather counters.
-                for s in &mut branch.body.stmts {
-                    stamp_stmt(
-                        s,
-                        file,
-                        &branch_scope,
-                        label_scope,
-                        cx,
-                        seq_counter,
-                        choice_counter,
-                        gather_counter,
-                    );
-                }
+                stamp_stmts(
+                    &mut branch.body.stmts,
+                    file,
+                    &branch_scope,
+                    label_scope,
+                    cx,
+                    seq_counter,
+                    choice_counter,
+                    gather_counter,
+                );
             }
         }
 
@@ -514,18 +544,16 @@ fn stamp_stmt(
                 let mut bseq = 0;
                 let mut bc = 0;
                 let mut gc = 0;
-                for s in &mut branch.body.stmts {
-                    stamp_stmt(
-                        s,
-                        file,
-                        &branch_path,
-                        label_scope,
-                        cx,
-                        &mut bseq,
-                        &mut bc,
-                        &mut gc,
-                    );
-                }
+                stamp_stmts(
+                    &mut branch.body.stmts,
+                    file,
+                    &branch_path,
+                    label_scope,
+                    cx,
+                    &mut bseq,
+                    &mut bc,
+                    &mut gc,
+                );
             }
         }
 
@@ -689,18 +717,16 @@ fn stamp_inline_part(
                 let mut bseq = 0;
                 let mut bc = 0;
                 let mut gc = 0;
-                for s in &mut branch.body.stmts {
-                    stamp_stmt(
-                        s,
-                        file,
-                        &branch_path,
-                        label_scope,
-                        cx,
-                        &mut bseq,
-                        &mut bc,
-                        &mut gc,
-                    );
-                }
+                stamp_stmts(
+                    &mut branch.body.stmts,
+                    file,
+                    &branch_path,
+                    label_scope,
+                    cx,
+                    &mut bseq,
+                    &mut bc,
+                    &mut gc,
+                );
             }
         }
         hir::ContentPart::InlineConditional(cond) => {
@@ -723,18 +749,16 @@ fn stamp_inline_part(
                 if let Some(bc) = &mut branch.condition {
                     stamp_lambdas_in_expr(bc, file, scope_path, label_scope, cx);
                 }
-                for s in &mut branch.body.stmts {
-                    stamp_stmt(
-                        s,
-                        file,
-                        &branch_scope,
-                        label_scope,
-                        cx,
-                        seq_counter,
-                        choice_counter,
-                        gather_counter,
-                    );
-                }
+                stamp_stmts(
+                    &mut branch.body.stmts,
+                    file,
+                    &branch_scope,
+                    label_scope,
+                    cx,
+                    seq_counter,
+                    choice_counter,
+                    gather_counter,
+                );
             }
         }
         _ => {}
@@ -860,9 +884,7 @@ fn rederive_stmt_inner(stmt: &mut hir::Stmt, salt: u64) {
         hir::Stmt::LabeledBlock(block) => {
             // A label-bearing construct is never cloned (`lift_index`
             // lifts it first) — this arm only sees anonymous blocks.
-            for s in &mut block.stmts {
-                rederive_stmt_inner(s, salt);
-            }
+            rederive_block_inner(block, salt);
         }
         hir::Stmt::Conditional(cond) => {
             for branch in &mut cond.branches {
@@ -969,6 +991,9 @@ fn rederive_choice_set(cs: &mut hir::ChoiceSet, salt: u64) {
         let derived = derive_id(id, "clone", salt);
         cs.gather_id = Some(derived);
         cs.continuation.container_id = Some(derived);
+    }
+    if let Some(id) = cs.open.as_mut().and_then(|open| open.loose_end.as_mut()) {
+        *id = derive_id(*id, "clone", salt);
     }
     for choice in &mut cs.choices {
         if let Some(id) = choice.container_id {
