@@ -1,0 +1,110 @@
+{
+  "steps": [
+    {
+      "text": "text in the shop\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {
+        "n": 1
+      },
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "back 1\n",
+      "tags": [],
+      "outcome": {
+        "Choices": {
+          "presented": [
+            {
+              "text": "choice",
+              "index": 0,
+              "tags": []
+            },
+            {
+              "text": "other",
+              "index": 1,
+              "tags": []
+            }
+          ],
+          "selected": 0
+        }
+      },
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "choice in the shop\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {
+        "n": 2
+      },
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "back 2\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "in the shop\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {
+        "n": 3
+      },
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "back 3\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "one\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "gathered in the shop\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {
+        "n": 4
+      },
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "back 4\n",
+      "tags": [],
+      "outcome": "Ended",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    }
+  ],
+  "outcome": "Ended",
+  "choice_path": [
+    0
+  ],
+  "initial_state": {
+    "variables": {
+      "n": 0
+    },
+    "turn_index": 0
+  }
+}

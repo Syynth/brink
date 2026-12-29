@@ -23,6 +23,19 @@ pub trait LowerDivert {
     fn lower_divert(&self, scope: &LowerScope, sink: &mut impl LowerSink) -> Lowered<Stmt>;
 }
 
+/// The diverts at the end of a line, among its children. There are two in
+/// `-> tunnel ->->`: the call, then the return.
+pub fn lower_line_diverts(
+    line: &brink_syntax::SyntaxNode,
+    scope: &LowerScope,
+    sink: &mut impl LowerSink,
+) -> Vec<Stmt> {
+    line.children()
+        .filter_map(ast::DivertNode::cast)
+        .filter_map(|divert| divert.lower_divert(scope, sink).ok())
+        .collect()
+}
+
 // ─── DivertNode ─────────────────────────────────────────────────────
 
 impl LowerDivert for ast::DivertNode {

@@ -16,7 +16,7 @@ use super::content::{
     lower_content_node_children, lower_line_content, lower_tags, spring_before_divert,
 };
 use super::context::{LowerScope, LowerSink, Lowered};
-use super::divert::LowerDivert;
+use super::divert::lower_line_diverts;
 use super::expr::LowerExpr;
 use super::helpers::name_from_ident;
 
@@ -191,15 +191,15 @@ impl LowerChoice for ast::Choice {
             d.simple_divert()
                 .is_some_and(|sd| sd.targets().next().is_none())
         });
-        let line_divert = if has_empty_simple_divert {
-            None
+        let line_diverts = if has_empty_simple_divert {
+            Vec::new()
         } else {
-            self.divert().and_then(|d| d.lower_divert(scope, sink).ok())
+            lower_line_diverts(self.syntax(), scope, sink)
         };
-        let mut body = lower_choice_body(self, self.divert().is_some(), scope, sink);
+        let mut body = lower_choice_body(self, scope, sink);
 
         let mut preamble = Vec::new();
-        preamble.extend(line_divert);
+        preamble.extend(line_diverts);
         preamble.push(Stmt::EndOfLine);
         preamble.append(&mut body.stmts);
         body.stmts = preamble;
@@ -262,38 +262,20 @@ impl LowerChoice for ast::Choice {
 /// Lower the body of a choice using the classifier + accumulator pattern.
 ///
 /// The choice's structural children (bullets, label, content regions, tags)
-/// are skipped by the classifier (they're `Structural`/`Trivia`). Only
-/// body-level children (content lines, logic lines, diverts, inline logic)
-/// are dispatched through the accumulator.
-fn lower_choice_body(
-    choice: &ast::Choice,
-    skip_divert: bool,
-    scope: &LowerScope,
-    sink: &mut impl LowerSink,
-) -> Block {
-    let choice_divert_range = if skip_divert {
-        choice.divert().map(|d| d.syntax().text_range())
-    } else {
-        None
-    };
-
+/// are skipped by the classifier (they're `Structural`/`Trivia`), and the
+/// choice line's own diverts are lowered by the caller. Only body-level
+/// children (content lines, logic lines, inline logic) are dispatched through
+/// the accumulator.
+fn lower_choice_body(choice: &ast::Choice, scope: &LowerScope, sink: &mut impl LowerSink) -> Block {
     let mut acc = ContentAccumulator::new(DirectBackend::new(), scope.file_id);
 
     for child in choice.syntax().children() {
-        // Skip the inline divert if it was already captured.
-        if choice_divert_range.is_some_and(|r| r == child.text_range()) {
-            continue;
-        }
-
         match classify_body_child(&child) {
             BodyChild::ContentLine(cl) => {
                 acc.handle(&cl, scope, sink);
             }
             BodyChild::LogicLine(ll) => {
                 acc.handle(&ll, scope, sink);
-            }
-            BodyChild::DivertNode(dn) => {
-                acc.handle(&dn, scope, sink);
             }
             BodyChild::InlineLogic(il) => {
                 acc.handle(&il, scope, sink);
@@ -309,7 +291,8 @@ fn lower_choice_body(
                 super::directive::handle_annotation_line(&al, sink);
             }
             // Choice structural parts + weave items are skipped.
-            BodyChild::Choice(_)
+            BodyChild::DivertNode(_)
+            | BodyChild::Choice(_)
             | BodyChild::Gather(_)
             | BodyChild::Structural
             | BodyChild::Trivia => {}
@@ -331,9 +314,7 @@ pub fn lower_gather_to_block(
         .label()
         .and_then(|l| name_from_ident(&l.identifier()?));
 
-    let divert_stmt = gather
-        .divert()
-        .and_then(|d| d.lower_divert(scope, sink).ok());
+    let diverts = lower_line_diverts(gather.syntax(), scope, sink);
     let tags = lower_tags(gather.tags(), scope, sink);
     let mut stmts = lower_line_content(
         gather.mixed_content().as_ref().map(AstNode::syntax),
@@ -345,13 +326,13 @@ pub fn lower_gather_to_block(
     if let Some(Stmt::Content(last)) = stmts.last_mut() {
         keep_space_before_tags(&mut last.parts, gather.tags().as_ref().map(AstNode::syntax));
     }
-    let needs_eol = line_needs_eol(&stmts, divert_stmt.as_ref());
-    if divert_stmt.is_some()
+    let needs_eol = line_needs_eol(&stmts, &diverts);
+    if !diverts.is_empty()
         && let Some(Stmt::Content(last)) = stmts.last()
     {
         stmts.extend(spring_before_divert(&last.parts, &last.tags));
     }
-    stmts.extend(divert_stmt);
+    stmts.extend(diverts);
     if needs_eol {
         stmts.push(Stmt::EndOfLine);
     }

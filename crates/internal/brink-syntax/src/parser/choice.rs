@@ -96,9 +96,7 @@ pub(crate) fn choice(p: &mut Parser<'_, '_>) {
 
     // Optional trailing divert
     p.skip_ws();
-    if super::divert::at_divert(p) {
-        super::divert::divert(p);
-    }
+    super::divert::trailing_divert(p);
 
     // Optional trailing tags (after divert)
     if p.current() == HASH {

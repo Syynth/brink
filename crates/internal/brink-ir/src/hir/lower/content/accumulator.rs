@@ -217,10 +217,10 @@ impl<B: BodyBackend> ContentAccumulator<B> {
 
 impl<B: BodyBackend> Integrate<ContentLineOutput> for ContentAccumulator<B> {
     fn integrate(&mut self, output: ContentLineOutput) -> HandleResult {
-        if output.content.is_empty() && output.divert.is_none() {
+        if output.content.is_empty() && output.diverts.is_empty() {
             return HandleResult::Inline;
         }
-        for stmt in output.content.into_iter().chain(output.divert) {
+        for stmt in output.content.into_iter().chain(output.diverts) {
             self.push_stmt(stmt);
         }
         if output.needs_eol {
@@ -274,12 +274,12 @@ impl<B: BodyBackend> Integrate<Option<Stmt>> for ContentAccumulator<B> {
 
 impl<B: BodyBackend> Integrate<TagLineOutput> for ContentAccumulator<B> {
     fn integrate(&mut self, output: TagLineOutput) -> HandleResult {
-        if output.tags.is_empty() && output.divert.is_none() {
+        if output.tags.is_empty() && output.diverts.is_empty() {
             return HandleResult::Inline;
         }
         // In a block, the tags can follow text, whose line ends here.
         let ends_text = self.has_buffered_parts()
-            && match &output.divert {
+            && match output.diverts.last() {
                 None => !self.ends_with_glue(),
                 Some(divert) => divert.returns_to_line(),
             };
@@ -298,7 +298,7 @@ impl<B: BodyBackend> Integrate<TagLineOutput> for ContentAccumulator<B> {
                 tags: output.tags,
             }));
         }
-        if let Some(divert) = output.divert {
+        for divert in output.diverts {
             self.backend.push_stmt(divert);
         }
         self.last_pushed_was_content = false;
