@@ -552,7 +552,7 @@ fn caller() {
         caller_id,
         &hir_inputs,
         &analysis.index,
-        &analysis.resolutions,
+        &brink_analyzer::ResolutionsByFile::new(&analysis.resolutions),
         &inferable,
         &brink_analyzer::IndexNames::from_index(&analysis.index),
         None,

@@ -2148,8 +2148,7 @@ impl ListMemberOn {
 
     /// Returns the explicit integer value assigned to this member, if any.
     pub fn value(&self) -> Option<i64> {
-        self.value_token()
-            .and_then(|t| t.text().parse::<i64>().ok())
+        list_member_value(&self.syntax)
     }
 }
 
@@ -2171,9 +2170,15 @@ impl ListMemberOff {
 
     /// Returns the explicit integer value assigned to this member, if any.
     pub fn value(&self) -> Option<i64> {
-        self.value_token()
-            .and_then(|t| t.text().parse::<i64>().ok())
+        list_member_value(&self.syntax)
     }
+}
+
+/// The integer after a list member's `=`, with its `-` if it has one.
+fn list_member_value(member: &SyntaxNode) -> Option<i64> {
+    let value: i64 = support::token(member, INTEGER)?.text().parse().ok()?;
+    let negative = support::token(member, MINUS).is_some();
+    Some(if negative { -value } else { value })
 }
 
 // ── FunctionParamList ────────────────────────────────────────────────

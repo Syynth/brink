@@ -59,6 +59,7 @@ pub(crate) use body::{is_string_concat, lambda_own_bindings};
 pub(crate) use intrinsics::{intrinsic_effects, intrinsic_returns_option};
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use brink_format::{DefinitionId, DefinitionTag};
 use brink_ir::{
@@ -585,19 +586,49 @@ pub struct Def<'a> {
     pub native: bool,
 }
 
-/// Per-file resolution lookup: a `Path`'s range is only unique within its
-/// own file, so resolutions must never be merged across files.
-pub(crate) fn index_resolutions_by_file(
-    resolutions: &ResolutionMap,
-) -> BTreeMap<FileId, BTreeMap<(u32, u32), DefinitionId>> {
-    let mut by_file: BTreeMap<FileId, BTreeMap<(u32, u32), DefinitionId>> = BTreeMap::new();
-    for r in resolutions {
-        by_file
-            .entry(r.file)
-            .or_default()
-            .insert(range_key(r.range), r.target);
+/// What one file's references resolve to, by range.
+type FileResolutions = BTreeMap<(u32, u32), DefinitionId>;
+
+/// What each reference resolves to, by file and then by range: a `Path`'s
+/// range is only unique within its own file.
+///
+/// Building it reads every resolution, so a caller that infers a project one
+/// def at a time builds it once per file and shares it, or the work grows
+/// with the square of the file.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResolutionsByFile(BTreeMap<FileId, Arc<FileResolutions>>);
+
+impl ResolutionsByFile {
+    #[must_use]
+    pub fn new(resolutions: &ResolutionMap) -> Self {
+        let mut by_file: BTreeMap<FileId, FileResolutions> = BTreeMap::new();
+        for r in resolutions {
+            by_file
+                .entry(r.file)
+                .or_default()
+                .insert(range_key(r.range), r.target);
+        }
+        Self(
+            by_file
+                .into_iter()
+                .map(|(file, ranges)| (file, Arc::new(ranges)))
+                .collect(),
+        )
     }
-    by_file
+
+    /// Add the files of `other`, which this one doesn't have.
+    pub fn extend(&mut self, other: &Self) {
+        self.0.extend(
+            other
+                .0
+                .iter()
+                .map(|(file, ranges)| (*file, Arc::clone(ranges))),
+        );
+    }
+
+    pub(crate) fn get(&self, file: FileId) -> Option<&FileResolutions> {
+        self.0.get(&file).map(Arc::as_ref)
+    }
 }
 
 /// Every file's own declared module, read off any one symbol the index
@@ -1034,7 +1065,7 @@ impl IndexNames {
 struct ProjectCtx<'a> {
     index: &'a SymbolIndex,
     globals: &'a BTreeMap<DefinitionId, Ty>,
-    by_file: &'a BTreeMap<FileId, BTreeMap<(u32, u32), DefinitionId>>,
+    by_file: &'a ResolutionsByFile,
     inferable: &'a BTreeSet<DefinitionId>,
     names: &'a IndexNames,
     /// Declared struct field types. [`ShapeTable::EMPTY`] in the passes that
@@ -1052,7 +1083,7 @@ impl<'a> ProjectCtx<'a> {
     fn new(
         index: &'a SymbolIndex,
         globals: &'a BTreeMap<DefinitionId, Ty>,
-        by_file: &'a BTreeMap<FileId, BTreeMap<(u32, u32), DefinitionId>>,
+        by_file: &'a ResolutionsByFile,
         inferable: &'a BTreeSet<DefinitionId>,
         names: &'a IndexNames,
         shapes: &'a ShapeTable,
@@ -1076,7 +1107,7 @@ impl<'a> ProjectCtx<'a> {
     ) -> BodyCtx<'a> {
         static EMPTY: BTreeMap<(u32, u32), DefinitionId> = BTreeMap::new();
         BodyCtx {
-            resolution_by_range: self.by_file.get(&def.file).unwrap_or(&EMPTY),
+            resolution_by_range: self.by_file.get(def.file).unwrap_or(&EMPTY),
             index: self.index,
             globals: self.globals,
             known_sigs,
@@ -1257,7 +1288,7 @@ pub fn infer_project(
     manifest: Option<&HostManifest>,
     inline_docs: &BTreeMap<(SymbolKind, String), DocBlock>,
 ) -> InferenceResult {
-    let by_file = index_resolutions_by_file(resolutions);
+    let by_file = ResolutionsByFile::new(resolutions);
     let globals = collect_globals(files, index, manifest);
     let defs = collect_defs(files, index);
     let inferable: BTreeSet<DefinitionId> = defs.iter().map(|d| d.id).collect();
@@ -1376,12 +1407,11 @@ pub fn call_edges(
     def: DefinitionId,
     declaring_file_hir: &[(FileId, &HirFile)],
     index: &SymbolIndex,
-    resolutions: &ResolutionMap,
+    resolutions: &ResolutionsByFile,
     inferable: &BTreeSet<DefinitionId>,
     names: &IndexNames,
     manifest: Option<&HostManifest>,
 ) -> BTreeSet<DefinitionId> {
-    let by_file = index_resolutions_by_file(resolutions);
     let Some(d) = find_def(def, declaring_file_hir, index) else {
         return BTreeSet::new();
     };
@@ -1389,7 +1419,7 @@ pub fn call_edges(
     let ctx = ProjectCtx::new(
         index,
         &empty_globals,
-        &by_file,
+        resolutions,
         inferable,
         names,
         ShapeTable::EMPTY,
@@ -1424,11 +1454,10 @@ pub fn referenced_globals(
     def: DefinitionId,
     declaring_file_hir: &[(FileId, &HirFile)],
     index: &SymbolIndex,
-    resolutions: &ResolutionMap,
+    resolutions: &ResolutionsByFile,
     names: &IndexNames,
     manifest: Option<&HostManifest>,
 ) -> BTreeSet<DefinitionId> {
-    let by_file = index_resolutions_by_file(resolutions);
     let Some(d) = find_def(def, declaring_file_hir, index) else {
         return BTreeSet::new();
     };
@@ -1437,7 +1466,7 @@ pub fn referenced_globals(
     let ctx = ProjectCtx::new(
         index,
         &empty_globals,
-        &by_file,
+        resolutions,
         &empty_inferable,
         names,
         ShapeTable::EMPTY,
@@ -1472,12 +1501,11 @@ pub fn def_effect_atoms(
     def: DefinitionId,
     declaring_file_hir: &[(FileId, &HirFile)],
     index: &SymbolIndex,
-    resolutions: &ResolutionMap,
+    resolutions: &ResolutionsByFile,
     inferable: &BTreeSet<DefinitionId>,
     names: &IndexNames,
     manifest: Option<&HostManifest>,
 ) -> EffectAtoms {
-    let by_file = index_resolutions_by_file(resolutions);
     let Some(d) = find_def(def, declaring_file_hir, index) else {
         return EffectAtoms::default();
     };
@@ -1485,7 +1513,7 @@ pub fn def_effect_atoms(
     let ctx = ProjectCtx::new(
         index,
         &empty_globals,
-        &by_file,
+        resolutions,
         inferable,
         names,
         ShapeTable::EMPTY,
@@ -1525,6 +1553,7 @@ pub fn effects_project(
     resolutions: &ResolutionMap,
     manifest: Option<&HostManifest>,
 ) -> BTreeMap<DefinitionId, EffectRow> {
+    let resolutions = &ResolutionsByFile::new(resolutions);
     let defs = collect_defs(files, index);
     let inferable: BTreeSet<DefinitionId> = defs.iter().map(|d| d.id).collect();
 
@@ -1662,7 +1691,7 @@ pub fn solve_scc(
     batch: &BTreeSet<DefinitionId>,
     defs: &[Def<'_>],
     index: &SymbolIndex,
-    resolutions: &ResolutionMap,
+    resolutions: &ResolutionsByFile,
     globals: &BTreeMap<DefinitionId, Ty>,
     inferable: &BTreeSet<DefinitionId>,
     mut known_sigs: BTreeMap<DefinitionId, InferredSig>,
@@ -1675,9 +1704,16 @@ pub fn solve_scc(
     BTreeMap<DefinitionId, BodyTypes>,
 ) {
     known_sigs.extend(collect_external_sigs(index, manifest, inline_docs));
-    let by_file = index_resolutions_by_file(resolutions);
     let by_id: BTreeMap<DefinitionId, &Def<'_>> = defs.iter().map(|d| (d.id, d)).collect();
-    let ctx = ProjectCtx::new(index, globals, &by_file, inferable, names, shapes, manifest);
+    let ctx = ProjectCtx::new(
+        index,
+        globals,
+        resolutions,
+        inferable,
+        names,
+        shapes,
+        manifest,
+    );
 
     let bodies = solve_one_batch(batch, &by_id, &ctx, &mut known_sigs);
     let signatures: BTreeMap<DefinitionId, InferredSig> = batch
@@ -1880,7 +1916,7 @@ mod tests {
             .copied()
             .expect("heal def indexed");
         let empty_globals: BTreeMap<DefinitionId, Ty> = BTreeMap::new();
-        let by_file: BTreeMap<FileId, BTreeMap<(u32, u32), DefinitionId>> = BTreeMap::new();
+        let by_file = ResolutionsByFile::default();
         let inferable: BTreeSet<DefinitionId> = [id].into_iter().collect();
         let names = IndexNames::from_index(&index);
         let ctx = ProjectCtx::new(
@@ -1931,7 +1967,7 @@ mod tests {
             "fixture must have non-empty root content to mint the synthetic def"
         );
         let empty_globals: BTreeMap<DefinitionId, Ty> = BTreeMap::new();
-        let by_file: BTreeMap<FileId, BTreeMap<(u32, u32), DefinitionId>> = BTreeMap::new();
+        let by_file = ResolutionsByFile::default();
         let inferable: BTreeSet<DefinitionId> = BTreeSet::new();
         let names = IndexNames::from_index(&index);
         let ctx = ProjectCtx::new(
@@ -3180,7 +3216,7 @@ mod tests {
             main_id,
             &files,
             &index,
-            &res,
+            &ResolutionsByFile::new(&res),
             &inferable,
             &IndexNames::from_index(&index),
             None,
@@ -3194,7 +3230,7 @@ mod tests {
             use_it_id,
             &files,
             &index,
-            &res,
+            &ResolutionsByFile::new(&res),
             &inferable,
             &IndexNames::from_index(&index),
             None,
@@ -3213,7 +3249,7 @@ mod tests {
                 bogus,
                 &files,
                 &index,
-                &res,
+                &ResolutionsByFile::new(&res),
                 &inferable,
                 &IndexNames::from_index(&index),
                 None
@@ -3278,7 +3314,7 @@ mod tests {
             spend_id,
             &files,
             &index,
-            &res,
+            &ResolutionsByFile::new(&res),
             &IndexNames::from_index(&index),
             None,
         );
@@ -3304,7 +3340,7 @@ mod tests {
                 main_id,
                 &files,
                 &index,
-                &res,
+                &ResolutionsByFile::new(&res),
                 &IndexNames::from_index(&index),
                 None
             )
@@ -3366,7 +3402,7 @@ mod tests {
                 def,
                 &files,
                 &index,
-                &res,
+                &ResolutionsByFile::new(&res),
                 &defs,
                 &IndexNames::from_index(&index),
                 None,
@@ -3407,7 +3443,7 @@ mod tests {
                     id,
                     &files,
                     &index,
-                    &res,
+                    &ResolutionsByFile::new(&res),
                     &IndexNames::from_index(&index),
                     None,
                 ));
@@ -3425,7 +3461,7 @@ mod tests {
                 batch,
                 &batch_defs,
                 &index,
-                &res,
+                &ResolutionsByFile::new(&res),
                 &globals,
                 &defs,
                 known_sigs.clone(),
@@ -3487,7 +3523,7 @@ mod tests {
                 def,
                 &files,
                 &index,
-                &res,
+                &ResolutionsByFile::new(&res),
                 &inferable,
                 &IndexNames::from_index(&index),
                 None,
@@ -4349,7 +4385,7 @@ mod tests {
                 id_of(&index, name),
                 &files,
                 &index,
-                &res,
+                &ResolutionsByFile::new(&res),
                 &inferable,
                 &IndexNames::from_index(&index),
                 None,
@@ -4393,7 +4429,7 @@ mod tests {
             id_of(&index, "hands_out"),
             &files,
             &index,
-            &res,
+            &ResolutionsByFile::new(&res),
             &inferable,
             &IndexNames::from_index(&index),
             None,
@@ -4421,7 +4457,7 @@ mod tests {
             id_of(&index, "hands_out"),
             &files,
             &index,
-            &res,
+            &ResolutionsByFile::new(&res),
             &inferable,
             &IndexNames::from_index(&index),
             None,

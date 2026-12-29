@@ -1,0 +1,80 @@
+{
+  "steps": [
+    {
+      "text": "Mood -1, door 2: Bad, Open.\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "As bad as minus one.\n",
+      "tags": [],
+      "outcome": {
+        "Choices": {
+          "presented": [
+            {
+              "text": "Cheer up",
+              "index": 0,
+              "tags": []
+            },
+            {
+              "text": "Close the door",
+              "index": 1,
+              "tags": []
+            }
+          ],
+          "selected": 0
+        }
+      },
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "Mood 0, door 2: Fine, Open.\n",
+      "tags": [],
+      "outcome": {
+        "Choices": {
+          "presented": [
+            {
+              "text": "Close the door",
+              "index": 0,
+              "tags": []
+            }
+          ],
+          "selected": 0
+        }
+      },
+      "variable_changes": {
+        "mood": "Fine"
+      },
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "Now 3, and all moods are Awful, Bad, Fine.\n",
+      "tags": [],
+      "outcome": "Ended",
+      "variable_changes": {
+        "Door": "Shut"
+      },
+      "visit_changes": {},
+      "turn_index": 2
+    }
+  ],
+  "outcome": "Ended",
+  "choice_path": [
+    0,
+    0
+  ],
+  "initial_state": {
+    "variables": {
+      "Mood": "",
+      "Door": "Open",
+      "mood": "Bad"
+    },
+    "turn_index": 0
+  }
+}

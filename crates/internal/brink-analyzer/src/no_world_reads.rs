@@ -41,7 +41,7 @@
 //! defs per handler and many handlers per project, so paying the
 //! whole-project walk on every visited node would be quadratic in the
 //! project's call-graph size. Same for the per-file resolution index
-//! (`crate::infer::index_resolutions_by_file`): built once, not rebuilt by
+//! (`crate::infer::ResolutionsByFile`): built once, not rebuilt by
 //! filtering the whole project's [`ResolutionMap`] on every node. What this
 //! module does NOT reuse is the
 //! aggregated [`crate::EffectRow`]/[`crate::EffectAtoms`] shape itself:
@@ -122,7 +122,7 @@ use brink_ir::{
 use rowan::TextRange;
 
 use crate::external_check::SymbolMeta;
-use crate::infer::{collect_defs, index_resolutions_by_file};
+use crate::infer::{ResolutionsByFile, collect_defs};
 
 /// `(start, end)` key for range-indexed lookups (`TextRange` has no `Ord`) —
 /// the same convention [`crate::fn_values`]/[`crate::await_purity`] use.
@@ -179,7 +179,7 @@ pub fn check(
         .into_iter()
         .map(|d| (d.id, d))
         .collect();
-    let resolutions_by_file = index_resolutions_by_file(resolutions);
+    let resolutions_by_file = ResolutionsByFile::new(resolutions);
 
     let mut out = Vec::new();
     // Dedup across handlers sharing a helper: two handlers reaching the
@@ -215,7 +215,7 @@ pub fn check(
                 continue;
             };
             let def_file = d.file;
-            let Some(by_range) = resolutions_by_file.get(&def_file) else {
+            let Some(by_range) = resolutions_by_file.get(def_file) else {
                 continue;
             };
 

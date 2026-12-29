@@ -348,6 +348,27 @@ fn list_single_on_with_value() {
     );
 }
 
+/// A value can be negative, and can come after the bracket (#3825).
+#[test]
+fn list_negative_value_and_value_after_the_bracket() {
+    assert_equivalent(
+        parse("LIST items = x = -1, (y) = 2\n"),
+        cst!(SOURCE_FILE {
+            LIST_DECL {
+                IDENTIFIER
+                LIST_DEF {
+                    LIST_MEMBER {
+                        LIST_MEMBER_OFF
+                    }
+                    LIST_MEMBER {
+                        LIST_MEMBER_ON
+                    }
+                }
+            }
+        }),
+    );
+}
+
 /// `LIST kw = or, and, not` — keyword members (off).
 #[test]
 fn list_keyword_members_off() {
