@@ -240,7 +240,7 @@ impl Analyzer {
             // like any other `ExprStmt`; `EndElementRun` carries none, like
             // `EndOfLine`.
             Stmt::ExprStmt(e) | Stmt::AttachElement(e) => self.record_reads(e, pos),
-            Stmt::EndOfLine | Stmt::EndElementRun => {}
+            Stmt::EndOfLine | Stmt::EndElementRun | Stmt::Include(_) => {}
             Stmt::LogicBlock(lb) => {
                 for bs in &lb.stmts {
                     self.walk_block_stmt(bs);

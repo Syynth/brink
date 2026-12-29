@@ -643,7 +643,8 @@ fn stmt_anchor(stmt: &Stmt) -> Option<TextRange> {
         | Stmt::ExprStmt(_)
         | Stmt::EndOfLine
         | Stmt::AttachElement(_)
-        | Stmt::EndElementRun => None,
+        | Stmt::EndElementRun
+        | Stmt::Include(_) => None,
     }
 }
 

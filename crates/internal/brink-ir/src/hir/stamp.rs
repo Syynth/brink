@@ -451,8 +451,8 @@ fn stamp_stmt(
                     &mut child_gather,
                 );
             } else {
-                // The gather after open choices. A path of its own, so that it
-                // doesn't renumber the gathers around it.
+                // The gather after open choices or an `INCLUDE`. A path of its own,
+                // so that it doesn't renumber the gathers around it.
                 let path = cx.embedded_scope(&format!("{scope_path}.i"));
                 block.container_id = Some(alloc_address(&path));
                 stamp_stmts(
@@ -655,7 +655,7 @@ fn stamp_stmt(
         hir::Stmt::ExprStmt(e) | hir::Stmt::AttachElement(e) => {
             stamp_lambdas_in_expr(e, file, scope_path, label_scope, cx);
         }
-        hir::Stmt::EndOfLine | hir::Stmt::EndElementRun => {}
+        hir::Stmt::EndOfLine | hir::Stmt::EndElementRun | hir::Stmt::Include(_) => {}
         hir::Stmt::LogicBlock(lb) => {
             stamp_lambdas_in_block_stmts(&mut lb.stmts, file, scope_path, label_scope, cx);
         }
@@ -812,195 +812,232 @@ pub(crate) fn derive_id(base: DefinitionId, kind: &str, salt: u64) -> Definition
 /// index is computed from the ORIGINAL container's visit count, so every
 /// clone advances one shared state while keeping a distinct body.
 pub(crate) fn rederive_cloned_parts(parts: &mut [hir::ContentPart], salt: u64) {
-    rederive_parts_inner(parts, salt);
+    if salt != 0 {
+        rederive_parts_inner(
+            parts,
+            CloneIds {
+                salt,
+                own_state: false,
+            },
+        );
+    }
+}
+
+/// Derive new container ids for a whole copy of a file's root content, the
+/// second time it's `INCLUDE`d. `copy` 0 is the original.
+pub(crate) fn rederive_cloned_block(block: &mut hir::Block, copy: u64) {
+    if copy != 0 {
+        let clone = CloneIds {
+            salt: copy,
+            own_state: true,
+        };
+        rederive_block_inner(block, clone);
+    }
+}
+
+/// How the ids of one clone follow from the original's.
+#[derive(Clone, Copy)]
+struct CloneIds {
+    salt: u64,
+    /// Whether stateful alternatives count on their own, apart from the
+    /// original's (#3401).
+    own_state: bool,
+}
+
+impl CloneIds {
+    fn id(self, original: DefinitionId) -> DefinitionId {
+        derive_id(original, "clone", self.salt)
+    }
 }
 
 /// The #3401 clone rule for a stateful alternative: a derived wrapper id
 /// (this clone's body is its own container), branch ids derived like any
 /// cloned block, and `counter_id` pinned to the ORIGINAL — a clone of a
 /// clone keeps the first original, never a derived intermediate.
-fn rederive_cloned_sequence(seq: &mut hir::Sequence, salt: u64) {
+fn rederive_cloned_sequence(seq: &mut hir::Sequence, clone: CloneIds) {
     if let Some(id) = seq.container_id {
-        seq.counter_id.get_or_insert(id);
-        seq.container_id = Some(derive_id(id, "clone", salt));
+        if !clone.own_state {
+            seq.counter_id.get_or_insert(id);
+        } else if let Some(counter) = &mut seq.counter_id {
+            *counter = clone.id(*counter);
+        }
+        seq.container_id = Some(clone.id(id));
     }
     for branch in &mut seq.branches {
         if let Some(id) = branch.body.container_id {
-            branch.body.container_id = Some(derive_id(id, "clone", salt));
+            branch.body.container_id = Some(clone.id(id));
         }
-        rederive_block_inner(&mut branch.body, salt);
+        rederive_block_inner(&mut branch.body, clone);
     }
 }
 
-fn rederive_parts_inner(parts: &mut [hir::ContentPart], salt: u64) {
-    if salt == 0 {
-        return;
-    }
+fn rederive_parts_inner(parts: &mut [hir::ContentPart], clone: CloneIds) {
     for part in parts {
         match part {
-            hir::ContentPart::InlineSequence(seq) => rederive_cloned_sequence(seq, salt),
+            hir::ContentPart::InlineSequence(seq) => rederive_cloned_sequence(seq, clone),
             hir::ContentPart::InlineConditional(cond) => {
                 if let hir::CondKind::Switch(e) = &mut cond.kind {
-                    rederive_cloned_expr(e, salt);
+                    rederive_cloned_expr(e, clone);
                 }
                 for branch in &mut cond.branches {
                     if let Some(id) = branch.container_id {
-                        branch.container_id = Some(derive_id(id, "clone", salt));
+                        branch.container_id = Some(clone.id(id));
                     }
                     if let Some(c) = &mut branch.condition {
-                        rederive_cloned_expr(c, salt);
+                        rederive_cloned_expr(c, clone);
                     }
-                    rederive_block_inner(&mut branch.body, salt);
+                    rederive_block_inner(&mut branch.body, clone);
                 }
             }
-            hir::ContentPart::Interpolation(e) => rederive_cloned_expr(e, salt),
+            hir::ContentPart::Interpolation(e) => rederive_cloned_expr(e, clone),
             hir::ContentPart::Span(span) => {
-                rederive_parts_inner(&mut span.children, salt);
+                rederive_parts_inner(&mut span.children, clone);
             }
             hir::ContentPart::Text(_) | hir::ContentPart::Glue | hir::ContentPart::Spring => {}
         }
     }
 }
 
-fn rederive_content(content: &mut hir::Content, salt: u64) {
-    rederive_parts_inner(&mut content.parts, salt);
+fn rederive_content(content: &mut hir::Content, clone: CloneIds) {
+    rederive_parts_inner(&mut content.parts, clone);
     for tag in &mut content.tags {
-        rederive_parts_inner(&mut tag.parts, salt);
+        rederive_parts_inner(&mut tag.parts, clone);
     }
 }
 
-fn rederive_block_inner(block: &mut hir::Block, salt: u64) {
+fn rederive_block_inner(block: &mut hir::Block, clone: CloneIds) {
     if let Some(id) = block.container_id {
-        block.container_id = Some(derive_id(id, "clone", salt));
+        block.container_id = Some(clone.id(id));
     }
     for stmt in &mut block.stmts {
-        rederive_stmt_inner(stmt, salt);
+        rederive_stmt_inner(stmt, clone);
     }
 }
 
-fn rederive_stmt_inner(stmt: &mut hir::Stmt, salt: u64) {
+fn rederive_stmt_inner(stmt: &mut hir::Stmt, clone: CloneIds) {
     match stmt {
-        hir::Stmt::ChoiceSet(cs) => rederive_choice_set(cs, salt),
+        hir::Stmt::ChoiceSet(cs) => rederive_choice_set(cs, clone),
         hir::Stmt::LabeledBlock(block) => {
-            // A label-bearing construct is never cloned (`lift_index`
-            // lifts it first) — this arm only sees anonymous blocks.
-            rederive_block_inner(block, salt);
+            // The lift never clones one with a label (`lift_index` lifts it
+            // first); a file that's `INCLUDE`d twice does. The label leads to
+            // the first copy.
+            rederive_block_inner(block, clone);
         }
         hir::Stmt::Conditional(cond) => {
             for branch in &mut cond.branches {
                 if let Some(id) = branch.container_id {
-                    branch.container_id = Some(derive_id(id, "clone", salt));
+                    branch.container_id = Some(clone.id(id));
                 }
-                rederive_block_inner(&mut branch.body, salt);
+                rederive_block_inner(&mut branch.body, clone);
             }
         }
-        hir::Stmt::Sequence(seq) => rederive_cloned_sequence(seq, salt),
-        hir::Stmt::Content(content) => rederive_content(content, salt),
+        hir::Stmt::Sequence(seq) => rederive_cloned_sequence(seq, clone),
+        hir::Stmt::Content(content) => rederive_content(content, clone),
         hir::Stmt::Divert(d) => {
             for a in &mut d.target.args {
-                rederive_cloned_expr(a, salt);
+                rederive_cloned_expr(a, clone);
             }
         }
         hir::Stmt::TunnelCall(t) => {
             for target in &mut t.targets {
                 for a in &mut target.args {
-                    rederive_cloned_expr(a, salt);
+                    rederive_cloned_expr(a, clone);
                 }
             }
         }
         hir::Stmt::ThreadStart(t) => {
             for a in &mut t.target.args {
-                rederive_cloned_expr(a, salt);
+                rederive_cloned_expr(a, clone);
             }
         }
         hir::Stmt::TempDecl(t) => {
             if let Some(e) = &mut t.value {
-                rederive_cloned_expr(e, salt);
+                rederive_cloned_expr(e, clone);
             }
         }
         hir::Stmt::Assignment(a) => {
-            rederive_cloned_expr(&mut a.target, salt);
-            rederive_cloned_expr(&mut a.value, salt);
+            rederive_cloned_expr(&mut a.target, clone);
+            rederive_cloned_expr(&mut a.value, clone);
         }
         hir::Stmt::Return(r) => {
             if let Some(e) = &mut r.value {
-                rederive_cloned_expr(e, salt);
+                rederive_cloned_expr(e, clone);
             }
             for a in &mut r.onwards_args {
-                rederive_cloned_expr(a, salt);
+                rederive_cloned_expr(a, clone);
             }
         }
         hir::Stmt::ExprStmt(e) | hir::Stmt::AttachElement(e) => {
-            rederive_cloned_expr(e, salt);
+            rederive_cloned_expr(e, clone);
         }
         hir::Stmt::LogicBlock(lb) => {
             for s in &mut lb.stmts {
-                rederive_cloned_block_stmt(s, salt);
+                rederive_cloned_block_stmt(s, clone);
             }
         }
         hir::Stmt::Await(a) => {
             if let Some(c) = &mut a.condition {
-                rederive_cloned_expr(c, salt);
+                rederive_cloned_expr(c, clone);
             }
         }
-        hir::Stmt::EndOfLine | hir::Stmt::EndElementRun => {}
+        hir::Stmt::EndOfLine | hir::Stmt::EndElementRun | hir::Stmt::Include(_) => {}
     }
 }
 
 /// The `BlockStmt` half of the cloned-lambda walk: `BlockStmt` mints no
 /// container ids of its own, but its expressions can hold nested lambdas.
-fn rederive_cloned_block_stmt(stmt: &mut hir::BlockStmt, salt: u64) {
+fn rederive_cloned_block_stmt(stmt: &mut hir::BlockStmt, clone: CloneIds) {
     match stmt {
         hir::BlockStmt::TempDecl(t) => {
             if let Some(e) = &mut t.value {
-                rederive_cloned_expr(e, salt);
+                rederive_cloned_expr(e, clone);
             }
         }
         hir::BlockStmt::Assignment(a) => {
-            rederive_cloned_expr(&mut a.target, salt);
-            rederive_cloned_expr(&mut a.value, salt);
+            rederive_cloned_expr(&mut a.target, clone);
+            rederive_cloned_expr(&mut a.value, clone);
         }
         hir::BlockStmt::Return(r) => {
             if let Some(e) = &mut r.value {
-                rederive_cloned_expr(e, salt);
+                rederive_cloned_expr(e, clone);
             }
             for a in &mut r.onwards_args {
-                rederive_cloned_expr(a, salt);
+                rederive_cloned_expr(a, clone);
             }
         }
-        hir::BlockStmt::If(i) => rederive_cloned_if(i, salt),
+        hir::BlockStmt::If(i) => rederive_cloned_if(i, clone),
         hir::BlockStmt::While(w) => {
-            rederive_cloned_expr(&mut w.condition, salt);
+            rederive_cloned_expr(&mut w.condition, clone);
             for s in &mut w.body {
-                rederive_cloned_block_stmt(s, salt);
+                rederive_cloned_block_stmt(s, clone);
             }
         }
         hir::BlockStmt::For(f) => {
-            rederive_cloned_expr(&mut f.iterable, salt);
+            rederive_cloned_expr(&mut f.iterable, clone);
             for s in &mut f.body {
-                rederive_cloned_block_stmt(s, salt);
+                rederive_cloned_block_stmt(s, clone);
             }
         }
-        hir::BlockStmt::ExprStmt(e) => rederive_cloned_expr(e, salt),
+        hir::BlockStmt::ExprStmt(e) => rederive_cloned_expr(e, clone),
         _ => {}
     }
 }
 
-fn rederive_choice_set(cs: &mut hir::ChoiceSet, salt: u64) {
+fn rederive_choice_set(cs: &mut hir::ChoiceSet, clone: CloneIds) {
     if let Some(id) = cs.gather_id {
-        let derived = derive_id(id, "clone", salt);
+        let derived = clone.id(id);
         cs.gather_id = Some(derived);
         cs.continuation.container_id = Some(derived);
     }
     if let Some(id) = cs.open.as_mut().and_then(|open| open.loose_end.as_mut()) {
-        *id = derive_id(*id, "clone", salt);
+        *id = clone.id(*id);
     }
     for choice in &mut cs.choices {
         if let Some(id) = choice.container_id {
-            choice.container_id = Some(derive_id(id, "clone", salt));
+            choice.container_id = Some(clone.id(id));
         }
         if let Some(c) = &mut choice.condition {
-            rederive_cloned_expr(c, salt);
+            rederive_cloned_expr(c, clone);
         }
         let regions = [
             &mut choice.start_content,
@@ -1008,28 +1045,28 @@ fn rederive_choice_set(cs: &mut hir::ChoiceSet, salt: u64) {
             &mut choice.inner_content,
         ];
         for content in regions.into_iter().flatten() {
-            rederive_content(content, salt);
+            rederive_content(content, clone);
         }
         for tag in &mut choice.tags {
-            rederive_parts_inner(&mut tag.parts, salt);
+            rederive_parts_inner(&mut tag.parts, clone);
         }
-        rederive_block_inner(&mut choice.body, salt);
+        rederive_block_inner(&mut choice.body, clone);
     }
     for s in &mut cs.continuation.stmts {
-        rederive_stmt_inner(s, salt);
+        rederive_stmt_inner(s, clone);
     }
 }
 
-fn rederive_cloned_if(i: &mut hir::IfStmt, salt: u64) {
-    rederive_cloned_expr(&mut i.condition, salt);
+fn rederive_cloned_if(i: &mut hir::IfStmt, clone: CloneIds) {
+    rederive_cloned_expr(&mut i.condition, clone);
     for s in &mut i.body {
-        rederive_cloned_block_stmt(s, salt);
+        rederive_cloned_block_stmt(s, clone);
     }
     match &mut i.else_branch {
-        Some(hir::ElseBranch::ElseIf(nested)) => rederive_cloned_if(nested, salt),
+        Some(hir::ElseBranch::ElseIf(nested)) => rederive_cloned_if(nested, clone),
         Some(hir::ElseBranch::Else(stmts)) => {
             for s in stmts {
-                rederive_cloned_block_stmt(s, salt);
+                rederive_cloned_block_stmt(s, clone);
             }
         }
         None => {}
@@ -1040,77 +1077,77 @@ fn rederive_cloned_if(i: &mut hir::IfStmt, salt: u64) {
 /// [`stamp_lambdas_in_expr`]'s reachability, minus the structural walks a
 /// clone can't contain (a fragment's statements go through
 /// [`rederive_cloned_stmt`]).
-fn rederive_cloned_expr(expr: &mut hir::Expr, salt: u64) {
+fn rederive_cloned_expr(expr: &mut hir::Expr, clone: CloneIds) {
     match expr {
         hir::Expr::Lambda(l) => {
             if let Some(id) = l.container_id {
-                l.container_id = Some(derive_id(id, "clone", salt));
+                l.container_id = Some(clone.id(id));
             }
             match &mut l.body {
-                hir::LambdaBody::Expr(e) => rederive_cloned_expr(e, salt),
+                hir::LambdaBody::Expr(e) => rederive_cloned_expr(e, clone),
                 hir::LambdaBody::Block { stmts, tail } => {
                     for s in stmts.iter_mut() {
-                        rederive_cloned_block_stmt(s, salt);
+                        rederive_cloned_block_stmt(s, clone);
                     }
                     if let Some(t) = tail {
-                        rederive_cloned_expr(t, salt);
+                        rederive_cloned_expr(t, clone);
                     }
                 }
             }
         }
         hir::Expr::Prefix(_, inner) | hir::Expr::Postfix(inner, _) => {
-            rederive_cloned_expr(inner, salt);
+            rederive_cloned_expr(inner, clone);
         }
         hir::Expr::Infix(ie) => {
-            rederive_cloned_expr(&mut ie.lhs, salt);
-            rederive_cloned_expr(&mut ie.rhs, salt);
+            rederive_cloned_expr(&mut ie.lhs, clone);
+            rederive_cloned_expr(&mut ie.rhs, clone);
         }
         hir::Expr::Call(_, args) => {
             for a in args {
-                rederive_cloned_expr(a, salt);
+                rederive_cloned_expr(a, clone);
             }
         }
         hir::Expr::ArrayLiteral(a) => {
             for e in &mut a.elements {
-                rederive_cloned_expr(e, salt);
+                rederive_cloned_expr(e, clone);
             }
         }
         hir::Expr::MapLiteral(m) => {
             for (k, v) in &mut m.entries {
-                rederive_cloned_expr(k, salt);
-                rederive_cloned_expr(v, salt);
+                rederive_cloned_expr(k, clone);
+                rederive_cloned_expr(v, clone);
             }
         }
         hir::Expr::Index(idx) => {
-            rederive_cloned_expr(&mut idx.base, salt);
-            rederive_cloned_expr(&mut idx.index, salt);
+            rederive_cloned_expr(&mut idx.base, clone);
+            rederive_cloned_expr(&mut idx.index, clone);
         }
         hir::Expr::Range(r) => {
-            rederive_cloned_expr(&mut r.start, salt);
-            rederive_cloned_expr(&mut r.end, salt);
+            rederive_cloned_expr(&mut r.start, clone);
+            rederive_cloned_expr(&mut r.end, clone);
         }
         hir::Expr::StructLiteral(sl) => {
             for (_, v) in &mut sl.fields {
-                rederive_cloned_expr(v, salt);
+                rederive_cloned_expr(v, clone);
             }
         }
-        hir::Expr::FieldAccess(fa) => rederive_cloned_expr(&mut fa.base, salt),
+        hir::Expr::FieldAccess(fa) => rederive_cloned_expr(&mut fa.base, clone),
         hir::Expr::FnLiteral(fl) => {
             for a in &mut fl.args {
-                rederive_cloned_expr(a, salt);
+                rederive_cloned_expr(a, clone);
             }
         }
-        hir::Expr::RefArg(ra) => rederive_cloned_expr(&mut ra.operand, salt),
+        hir::Expr::RefArg(ra) => rederive_cloned_expr(&mut ra.operand, clone),
         hir::Expr::String(s) => {
             for part in &mut s.parts {
                 if let hir::StringPart::Interpolation(inner) = part {
-                    rederive_cloned_expr(inner, salt);
+                    rederive_cloned_expr(inner, clone);
                 }
             }
         }
         hir::Expr::Fragment(stmts) => {
             for s in stmts {
-                rederive_stmt_inner(s, salt);
+                rederive_stmt_inner(s, clone);
             }
         }
         hir::Expr::Path(_)
@@ -1433,18 +1470,16 @@ fn stamp_lambdas_in_content_part(
                 let mut seq = 0;
                 let mut cc = 0;
                 let mut gc = 0;
-                for s in &mut b.body.stmts {
-                    stamp_stmt(
-                        s,
-                        file,
-                        &branch_scope,
-                        label_scope,
-                        cx,
-                        &mut seq,
-                        &mut cc,
-                        &mut gc,
-                    );
-                }
+                stamp_stmts(
+                    &mut b.body.stmts,
+                    file,
+                    &branch_scope,
+                    label_scope,
+                    cx,
+                    &mut seq,
+                    &mut cc,
+                    &mut gc,
+                );
             }
         }
         hir::ContentPart::InlineSequence(seq) => {
@@ -1455,18 +1490,16 @@ fn stamp_lambdas_in_content_part(
                 let mut sc = 0;
                 let mut cc = 0;
                 let mut gc = 0;
-                for s in &mut b.body.stmts {
-                    stamp_stmt(
-                        s,
-                        file,
-                        &branch_scope,
-                        label_scope,
-                        cx,
-                        &mut sc,
-                        &mut cc,
-                        &mut gc,
-                    );
-                }
+                stamp_stmts(
+                    &mut b.body.stmts,
+                    file,
+                    &branch_scope,
+                    label_scope,
+                    cx,
+                    &mut sc,
+                    &mut cc,
+                    &mut gc,
+                );
             }
         }
         hir::ContentPart::Span(span) => {

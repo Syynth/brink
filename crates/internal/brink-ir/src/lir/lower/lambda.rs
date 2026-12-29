@@ -214,6 +214,7 @@ fn lift(
             file_paths: ctx.file_paths,
             root_id: ctx.root_id,
             choice_gather_target: None,
+            file_positions: crate::determinism::LookupMap::new(),
             next_block_slot: &mut block_slot,
             block_scopes: Vec::new(),
             as_binding_slots: LookupSet::new(),

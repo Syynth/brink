@@ -345,7 +345,7 @@ impl Collector {
             Stmt::Conditional(c) => self.walk_conditional(c, prefix),
             Stmt::Sequence(s) => self.walk_sequence(s, prefix),
             Stmt::ExprStmt(e) | Stmt::AttachElement(e) => self.walk_expr(e, prefix),
-            Stmt::EndOfLine | Stmt::EndElementRun => {}
+            Stmt::EndOfLine | Stmt::EndElementRun | Stmt::Include(_) => {}
             Stmt::LogicBlock(lb) => self.walk_logic_block(lb),
             Stmt::Await(a) => {
                 self.check_range(a.ptr.text_range());

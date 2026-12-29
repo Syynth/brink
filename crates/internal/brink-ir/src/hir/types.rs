@@ -81,6 +81,11 @@ pub struct HirFile {
     /// covers the whole directive tag for the dialect gate (`#@module` is
     /// brink-only) and diagnostics.
     pub module: Option<ModuleDecl>,
+    /// Whether the file has anything outside its knots: text, a `VAR`, an
+    /// `INCLUDE`, a `TODO:`. In ink, an `INCLUDE` of a file that has nothing
+    /// doesn't touch the weave it stands in (#1564). `false` for a `.brink`
+    /// file, which can't be `INCLUDE`d.
+    pub joins_weave: bool,
     /// `IMPORT` statements (M-2, docs/modules-spec.md §2). Brink-dialect
     /// only — the dialect gate rejects each under strict-ink. Empty for the
     /// entire pre-modules world.
@@ -1551,6 +1556,21 @@ impl Block {
         self.recompute_tail();
     }
 
+    /// Whether the text this block ends with comes after an `INCLUDE`, with
+    /// no choice or gather in between. In ink, such an end doesn't go on to
+    /// the next gather.
+    pub(crate) fn ends_after_include(&self) -> bool {
+        for stmt in self.stmts.iter().rev() {
+            match stmt {
+                Stmt::Include(IncludeMark::File { .. }) => return true,
+                Stmt::LabeledBlock(inner) => return inner.ends_after_include(),
+                Stmt::ChoiceSet(set) => return set.continuation.ends_after_include(),
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// The block's [`Tail`] — see the field doc for the migration status
     /// (S1, docs/block-effect-model.md §10 row j: populated, unconsumed).
     #[must_use]
@@ -1697,6 +1717,9 @@ pub enum Stmt {
     /// [`super::lower_native::element::try_claim`]'s attach-mode rewrite —
     /// never constructed standalone.
     EndElementRun,
+    /// `INCLUDE file` in the root content (#1564). ink plays the included
+    /// file's own root content right here.
+    Include(IncludeMark),
 }
 
 impl Stmt {
@@ -2627,7 +2650,7 @@ fn push_stmt_exprs<'a>(stmt: &'a Stmt, out: &mut Vec<&'a Expr>) {
             }
         }
         Stmt::ExprStmt(e) | Stmt::AttachElement(e) => out.push(e),
-        Stmt::EndOfLine | Stmt::EndElementRun => {}
+        Stmt::EndOfLine | Stmt::EndElementRun | Stmt::Include(_) => {}
         Stmt::LogicBlock(lb) => {
             for s in &lb.stmts {
                 push_block_stmt_exprs(s, out);
@@ -3139,23 +3162,56 @@ pub struct ExternalDecl {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IncludeSite {
     pub file_path: String,
+    /// Whether it stands in the root content. Inside a knot or a `{…}` block,
+    /// the file's text never plays, as in ink; its knots and variables still
+    /// count, which they don't in ink.
+    pub plays_text: bool,
     pub ptr: Provenance,
 }
 
-/// Choices of a nested weave that belongs to no choice: deeper ones right
-/// under a gather (`- text`, `* * choice`). As in ink, the turn doesn't end at
-/// them. What follows the nested weave plays first, and can add more choices.
+/// What [`Stmt::Include`] stands for: before and after files are linked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IncludeMark {
+    /// The `INCLUDE` line, as lowered from its file.
+    Site {
+        site: IncludeSite,
+        /// Whether it stands under a choice, with no gather in between. What
+        /// follows it is in the choice's body, as if the `INCLUDE` weren't
+        /// there; linking takes it out when the file joins the weave.
+        under_choice: bool,
+    },
+    /// Only in the root content that LIR lowering links together: the
+    /// statements after this one, up to the end of the block, are from this
+    /// file.
+    File {
+        file: crate::FileId,
+        /// Where the file's own gathers go when they end. Nowhere, usually:
+        /// ink runs out of content, or falls through to what follows.
+        loose_end: Option<brink_format::DefinitionId>,
+    },
+}
+
+/// Choices of a nested weave that belongs to no choice: an `INCLUDE`d file's
+/// (#1564), or deeper ones right under a gather (`- text`, `* * choice`). As
+/// in ink, the turn doesn't end at them. What follows the nested weave plays
+/// first, and can add more choices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OpenChoices {
     /// Where a choice without a gather goes in the end: the next gather after
     /// the nested weave. `None` for the end of the enclosing choice or story.
     /// Stamped with the other container ids.
     pub loose_end: Option<brink_format::DefinitionId>,
+    /// Whether the nested weave's own last gather goes there too. In ink, one
+    /// of an `INCLUDE`d file doesn't when it has the same depth.
+    pub gather_goes_on: bool,
 }
 
 impl OpenChoices {
     /// Of a nested weave in the same file, before ids are stamped.
-    pub(crate) const NESTED: Self = Self { loose_end: None };
+    pub(crate) const NESTED: Self = Self {
+        loose_end: None,
+        gather_goes_on: true,
+    };
 }
 
 impl Stmt {

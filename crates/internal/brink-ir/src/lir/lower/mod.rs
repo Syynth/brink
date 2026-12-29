@@ -4,6 +4,7 @@ mod content;
 mod context;
 mod decls;
 mod expr;
+mod includes;
 mod lambda;
 pub mod recognize;
 mod stmts;
@@ -26,6 +27,7 @@ pub use chunk::ScopeChunk;
 pub use context::{
     AnalyzerTables, CoalesceLookup, CoalesceShape, TypeMode, UfcsLookup, UfcsVerdict,
 };
+pub use includes::IncludeTargets;
 pub use structs::{StructFieldEntry, StructShapeData, StructShapeEntry, build_struct_shape_data};
 
 /// Reserved-name recognition (issue #2863): the canonical answer to "is
@@ -173,6 +175,7 @@ pub fn lower_to_program_with_type_mode(
         file_paths,
         &struct_ctx,
         tables,
+        &IncludeTargets::new(),
     );
 
     // Diagnostic order mirrors the old monolithic path exactly: declaration
@@ -537,12 +540,14 @@ pub fn build_prelude(
 /// single temp/block-slot frame across the whole root scope (files share one
 /// call frame — `LowerCtx::next_block_slot`). Returns each `(chunk,
 /// lowering-diagnostics)` pair in `files` order plus the total root temp-slot
-/// count. This is the root-content half of the old `lower_root`, unchanged.
+/// count. Every included file's content is in the last chunk, where its
+/// `INCLUDE` stands ([`includes::link`]).
 ///
 /// The synthesized root terminus ([`attach_root_final_gather`]) is attached to
 /// the **last** chunk only — see that function's doc for why that is the one
 /// place C# puts it.
 #[must_use]
+#[expect(clippy::too_many_arguments, reason = "the whole program's tables")]
 fn lower_root_content_chunks(
     files: &[(FileId, &hir::HirFile)],
     resolutions: &ResolutionLookup,
@@ -551,6 +556,7 @@ fn lower_root_content_chunks(
     file_paths: &LookupMap<FileId, String>,
     struct_ctx: &context::StructCtx<'_>,
     tables: context::AnalyzerTables<'_>,
+    include_targets: &IncludeTargets,
 ) -> (Vec<(chunk::ScopeChunk, Vec<crate::Diagnostic>)>, u16) {
     let mut chunks = Vec::new();
 
@@ -567,6 +573,15 @@ fn lower_root_content_chunks(
     // may carry the synthesized terminus (issue #1502). See
     // `attach_root_final_gather`.
     let last_chunk = files.len().saturating_sub(1);
+
+    // The entry file is the last one, and holds all the text there is once
+    // its `INCLUDE`s are in place (#1564).
+    let (linked, mut include_warnings) = files
+        .last()
+        .filter(|_| !include_targets.is_empty())
+        .map(|&(entry, _)| includes::link(entry, files, include_targets))
+        .unzip();
+    let empty = hir::Block::default();
 
     for (chunk_index, &(file_id, hir_file)) in files.iter().enumerate() {
         let mut local_names = NameTable::new();
@@ -605,8 +620,17 @@ fn lower_root_content_chunks(
             let mut cc = 0;
             let mut gc = 0;
             ctx.ids.reset_seq_counter();
-            lower_block_with_children(&hir_file.root_content, &mut ctx, &mut cc, &mut gc)
+            let content = match &linked {
+                None => &hir_file.root_content,
+                Some(linked) if chunk_index == last_chunk => linked,
+                Some(_) => &empty,
+            };
+            lower_block_with_children(content, &mut ctx, &mut cc, &mut gc)
         };
+        if chunk_index == last_chunk {
+            diagnostics.extend(includes::lost_text(files, include_targets));
+            diagnostics.extend(include_warnings.take().into_iter().flatten());
+        }
         if chunk_index == last_chunk && !ends_in_open_choices(&stmts) {
             attach_root_final_gather(&mut block_children, &mut ids);
         }
@@ -782,6 +806,7 @@ pub fn lower_root_content_for_prelude(
     resolutions: &ResolutionMap,
     file_paths: &LookupMap<FileId, String>,
     tables: context::AnalyzerTables<'_>,
+    include_targets: &IncludeTargets,
 ) -> (Vec<(chunk::ScopeChunk, Vec<crate::Diagnostic>)>, u16) {
     let resolutions = ResolutionLookup::build(resolutions);
     let struct_ctx = prelude.struct_ctx();
@@ -793,6 +818,7 @@ pub fn lower_root_content_for_prelude(
         file_paths,
         &struct_ctx,
         tables,
+        include_targets,
     )
 }
 
@@ -1234,6 +1260,7 @@ fn lower_block_with_children(
     let mut stmts = Vec::new();
     let mut children = Vec::new();
     let mut pos = 0;
+    let file = ctx.file;
     // Issue #1992 review finding F1: a code-ground body's `> text` split
     // (`hir::lower_native::body::mark_split_logic_block_scopes`) opens one
     // shared T1b scope across every split `LogicBlock` run, but leaves the
@@ -1310,8 +1337,10 @@ fn lower_block_with_children(
                     gather_counter,
                     stmt_prov,
                 );
-                if cs.open.is_some()
+                if let Some(open) = cs.open
                     && let Some(id) = ctx.choice_gather_target
+                    && (open.gather_goes_on || gather_container.body.is_empty())
+                    && !cs.continuation.ends_after_include()
                 {
                     let (body, inner) =
                         (&mut gather_container.body, &mut gather_container.children);
@@ -1321,6 +1350,15 @@ fn lower_block_with_children(
                 children.push(gather_container);
                 pos += 1;
             }
+            hir::Stmt::Include(hir::IncludeMark::File { file, loose_end }) => {
+                ctx.switch_file(*file, choice_counter, gather_counter);
+                if loose_end.is_some() {
+                    ctx.choice_gather_target = *loose_end;
+                }
+                pos += 1;
+            }
+            // Only in a program lowered without include targets.
+            hir::Stmt::Include(hir::IncludeMark::Site { .. }) => pos += 1,
             hir::Stmt::LabeledBlock(labeled) => {
                 // Labeled block wrapping content (standalone gather or opening
                 // gather pattern). Enter the wrapper container so execution
@@ -1348,7 +1386,9 @@ fn lower_block_with_children(
                 let (mut inner_stmts, mut inner_children) =
                     lower_block_with_children(labeled, ctx, choice_counter, gather_counter);
 
-                if let Some(gather_id) = ctx.choice_gather_target {
+                if let Some(gather_id) = ctx.choice_gather_target
+                    && !labeled.ends_after_include()
+                {
                     go_on_at(gather_id, &mut inner_stmts, &mut inner_children, stmt_prov);
                 }
 
@@ -1751,6 +1791,10 @@ fn lower_block_with_children(
         ctx.pop_block_scope();
     }
 
+    // What follows an `INCLUDE` can be nested in the included file's last
+    // block. Out here it's that file again.
+    ctx.switch_file(file, choice_counter, gather_counter);
+
     (stmts, children)
 }
 
@@ -2058,7 +2102,10 @@ fn lower_choice_with_child(
             lir::StmtKind::Divert(d) if matches!(d.target, lir::DivertTarget::Done | lir::DivertTarget::End)
         )
     });
-    if !ends_with_terminal && let Some(gather_id) = gather_target {
+    if !ends_with_terminal
+        && !choice.body.ends_after_include()
+        && let Some(gather_id) = gather_target
+    {
         let body_ends_with_choice_set = body
             .last()
             .is_some_and(|s| matches!(&s.kind, lir::StmtKind::ChoiceSet(_)));
@@ -2167,6 +2214,7 @@ fn make_ctx<'a>(
         file_paths,
         root_id,
         choice_gather_target: None,
+        file_positions: LookupMap::new(),
         next_block_slot,
         block_scopes: Vec::new(),
         as_binding_slots: LookupSet::new(),
@@ -2616,14 +2664,14 @@ fn ends_in_open_choices(stmts: &[lir::Stmt]) -> bool {
 /// `Weave`, which becomes a nested weave *container* in the root — so a
 /// trailing gather there is entered by divert (clearing the container stack)
 /// and running out of it faults with `RanOutOfContent`, exactly as it does in
-/// brink.
+/// brink ([`includes`], [`hir::OpenChoices`]).
 ///
 /// Callers therefore apply this to the **last** root-content chunk only. For
 /// an ink project that is the entry file by construction:
 /// `compilation_closure_files` orders the closure with
 /// `IncludeGraph::topological_order(entry)`, a post-order DFS from `entry`
 /// that pushes `entry` after everything it includes, so `entry` is always the
-/// final element.
+/// final element. Its chunk holds the included files' content too (#1564).
 /// (A native project's closure is `FileId`-ordered instead, but `.brink`
 /// modules have no root weave to terminate.)
 fn attach_root_final_gather(children: &mut Vec<lir::Container>, ids: &mut context::IdAllocator) {

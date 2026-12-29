@@ -36,6 +36,8 @@ pub const CATEGORIES: &[(&str, &str)] = &[
     ("E151", "Choices"),
     ("E195", "Choices"),
     ("E197", "Choices"),
+    ("E198", "Flow"),
+    ("E199", "Flow"),
     // `~` lines and what they evaluate to.
     ("E014", "Logic"),
     // A `~ temp` read on a path its declaration does not dominate (#3354).

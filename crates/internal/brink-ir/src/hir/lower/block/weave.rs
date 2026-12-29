@@ -3,12 +3,13 @@
 
 use brink_syntax::ast::{self, AstNode};
 
-use crate::{Block, Choice, ChoiceSet, ChoiceSetContext, Name, OpenChoices, Stmt};
+use crate::{Block, Choice, ChoiceSet, ChoiceSetContext, IncludeMark, Name, OpenChoices, Stmt};
 
 use super::super::backbone::{BodyChild, classify_body_child};
 use super::super::choice::{LowerChoice, lower_gather_to_block};
 use super::super::content::{BodyBackend, ContentAccumulator};
 use super::super::context::{LowerScope, LowerSink, Lowered};
+use super::super::structure::include_site;
 use super::LowerBlock;
 
 // ─── WeaveBackend ───────────────────────────────────────────────────
@@ -57,9 +58,11 @@ impl BodyBackend for WeaveBackend {
     }
 
     fn finish(self) -> Block {
+        let mut items = self.items;
+        mark_includes_under_choices(&mut items);
         match self.base_depth {
-            Some(depth) => fold_weave_at_depth(self.items, depth, Before::Text),
-            None => fold_weave(self.items),
+            Some(depth) => fold_weave_at_depth(items, depth, Before::Text),
+            None => fold_weave(items),
         }
     }
 }
@@ -138,6 +141,20 @@ pub fn lower_weave_body(
                 }
             }
 
+            // The file's text plays here (#1564), but only in the root
+            // content. In a knot, ink plays none of it.
+            BodyChild::Include(include) => {
+                let site = include_site(scope, &include);
+                if site.plays_text {
+                    acc.flush();
+                    acc.backend_mut()
+                        .push_stmt(Stmt::Include(IncludeMark::Site {
+                            site,
+                            under_choice: false,
+                        }));
+                }
+            }
+
             BodyChild::Structural | BodyChild::Trivia => {}
         }
     }
@@ -151,6 +168,22 @@ pub enum WeaveItem {
     Choice { choice: Box<Choice>, depth: usize },
     Continuation { block: Block, depth: usize },
     Stmt(Stmt),
+}
+
+/// Which `INCLUDE`s come after a choice, with no gather in between. In the
+/// folded weave, that's no longer clear.
+fn mark_includes_under_choices(items: &mut [WeaveItem]) {
+    let mut in_choice = false;
+    for item in items {
+        match item {
+            WeaveItem::Choice { .. } => in_choice = true,
+            WeaveItem::Continuation { .. } => in_choice = false,
+            WeaveItem::Stmt(Stmt::Include(IncludeMark::Site { under_choice, .. })) => {
+                *under_choice = in_choice;
+            }
+            WeaveItem::Stmt(_) => {}
+        }
+    }
 }
 
 /// Fold a flat stream of `WeaveItem`s into a recursively nested `Block`.
@@ -235,7 +268,11 @@ fn fold_weave_at_depth(items: Vec<WeaveItem>, base_depth: usize, before: Before)
                         // Recurse: fold the new gather + remaining items.
                         let mut remaining = vec![WeaveItem::Continuation { block, depth }];
                         remaining.extend(iter);
-                        let nested = fold_weave_at_depth(remaining, base_depth, Before::Text);
+                        let nested = fold_weave_at_depth(
+                            remaining,
+                            base_depth,
+                            Before::stmts(&gather_stmts),
+                        );
                         gather_stmts.extend(nested.stmts);
 
                         let prev_tail = crate::tail_from_stmts(&gather_stmts);
@@ -253,7 +290,10 @@ fn fold_weave_at_depth(items: Vec<WeaveItem>, base_depth: usize, before: Before)
                             tail,
                         };
                     }
-                    if block.label.is_none() && before == Before::NestedWeave {
+                    if block.label.is_none()
+                        && (before == Before::NestedWeave
+                            || Before::stmts(&stmts) == Before::NestedWeave)
+                    {
                         let mut gather = block;
                         let nested = fold_weave_at_depth(iter.collect(), base_depth, Before::Text);
                         gather.stmts.extend(nested.stmts);
@@ -348,9 +388,19 @@ fn ends_in_choices(block: &Block) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Before {
     Text,
-    /// Open choices ([`OpenChoices`]). A gather needs a
+    /// An `INCLUDE` or open choices ([`OpenChoices`]). A gather needs a
     /// container of its own, for loose ends to go to.
     NestedWeave,
+}
+
+impl Before {
+    fn stmts(stmts: &[Stmt]) -> Self {
+        if stmts.iter().any(|s| matches!(s, Stmt::Include(_))) {
+            Self::NestedWeave
+        } else {
+            Self::Text
+        }
+    }
 }
 
 /// Extract runs of deeper-depth items and recursively fold them into nested blocks,

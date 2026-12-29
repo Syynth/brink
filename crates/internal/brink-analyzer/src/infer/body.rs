@@ -4754,7 +4754,7 @@ impl InferPass<'_, '_> {
             Stmt::ExprStmt(e) | Stmt::AttachElement(e) => {
                 self.infer_expr(e);
             }
-            Stmt::EndOfLine | Stmt::EndElementRun => {}
+            Stmt::EndOfLine | Stmt::EndElementRun | Stmt::Include(_) => {}
             Stmt::LogicBlock(lb) => self.infer_logic_block(lb),
             // `~ await <cond>` (docs/flow-suspension-spec.md §3): the condition
             // sits in condition position (no forcing) — its reads become the

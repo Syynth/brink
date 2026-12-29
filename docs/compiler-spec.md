@@ -49,7 +49,7 @@ brink-ir::hir produces a **rich semantic tree** — it preserves the full struct
 
 - **Weave folding:** flat choices/gathers (identified by bullet/dash count) → recursively nested `ChoiceSet`/`Gather` tree. Nested bullet levels (`* *`) produce nested `ChoiceSet`s inside the parent choice's body. Conditional blocks are structurally opaque — the HIR preserves them as `Stmt::Conditional` within the choice body; weave transparency for choices inside conditionals is a runtime/codegen concern (see [Ink semantics](#ink-semantics-compiler-perspective)).
 - **Implicit structure:** top-level content before first knot → root content block.
-- **INCLUDE recording:** records INCLUDE sites. The actual cross-file merge happens in brink-analyzer; brink-ir::hir exports `fold_weave` which the analyzer calls on the merged content.
+- **INCLUDE recording:** records INCLUDE sites, and a `Stmt::Include` where each one stands in the root content. Every file is folded, stamped and normalized on its own; LIR lowering puts the included files' root content in place (`lir::lower::includes`).
 - **First-stitch auto-enter:** the first stitch in a knot is entered via implicit divert; other stitches require explicit diverts. Stitches with parameters are never auto-entered.
 - **Strip trivia and syntactic sugar:** comments, whitespace, and surface syntax are removed; semantic content is preserved.
 - **Multi-line conditional arms start with a newline:** every arm of a multi-line conditional — the implicit first arm of `{ cond:`, each `- cond:` / `- else:` arm, each switch arm, each block-sequence branch — lowers with a leading `Stmt::EndOfLine`, matching inklecate's `["\n", "^text", "\n", …]` branch containers (issue #3523). The runtime dedupes it whenever output already ends in a newline, which is almost always; it is observable exactly when the content before the block does not end in one — a printing function called in the condition, whose trailing newline the function-end trim removed — and there ink starts the arm on a new line.
@@ -363,7 +363,7 @@ Implemented features:
 
 Key semantics from the reference C# ink implementation relevant to compilation:
 
-- **INCLUDE with top-level content:** top-level content from included files is merged inline at the INCLUDE location. Knots/stitches are separated and appended to the end of the story.
+- **INCLUDE with top-level content:** top-level content from included files is merged inline at the INCLUDE location, as a weave of its own (#1564). Choices the file ends with don't end the turn: what follows the `INCLUDE` plays first, its choices join them, and they go on at the next gather after the `INCLUDE`. Under a choice, the file's content belongs to the choice and what follows the `INCLUDE` doesn't (`E199`); in a knot or a block, the file's text never plays (`E198`). Knots/stitches are separated and appended to the end of the story.
 - **Stitch fall-through:** stitches do NOT fall through. The first stitch in a knot is auto-entered via an implicit divert emitted by the compiler. Other stitches require explicit `-> stitch_name`. Stitches with parameters are never auto-entered.
 - **Root entry point:** all top-level content becomes an implicit root container. The compiler appends an implicit gather + `-> DONE` so the story terminates gracefully.
 - **Gathers:** convergence points in the HIR (with optional labels, content, and tags). Gathers do not own a body — content after a gather is the next sibling statement in the parent block. At the bytecode level, gathers become named containers that choice branches divert to — LIR lowering handles the container creation.
@@ -371,7 +371,7 @@ Key semantics from the reference C# ink implementation relevant to compilation:
 
 ## Diagnostic Codes
 
-Every diagnostic the compiler can emit has a stable code (`E001`–`E197`, with
+Every diagnostic the compiler can emit has a stable code (`E001`–`E199`, with
 `E177` reserved and unused) and a
 per-code reference file under [`docs/diagnostics/`](diagnostics/) with a summary,
 explanation, minimal repro, and fix guidance. `DiagnosticCode::as_str` /
@@ -601,6 +601,8 @@ through the real native driver.
 | [`E195`](diagnostics/E195.md) | A `*`/`+` choice line has no divert (even an empty `* ->`), no tag directly on the line, and no text in any of its three same-line content regions — matching inklecate's "Choice is completely empty" warning; a `(label)` or `{condition}` guard does NOT exempt it either, matching the reference. Ink surface only (raised from `hir::lower::choice`); the same rule is not wired into native's `{? … }` surface, where a body-only divert is the ordinary idiom. Warning, `[lints]`-overridable. |
 | [`E196`](diagnostics/E196.md) | A classic ink built-in called with arguments inklecate's compiler refuses, in inklecate's wording: the wrong argument count for any built-in; a bare knot/stitch/label name or a literal passed to `TURNS_SINCE`/`READ_COUNT`; a float or bool literal passed to `RANDOM`/`SEED_RANDOM` (#3363, #3364). Raised from LIR lowering (`check_builtin_args`). Error: every shape also faults at runtime, so it is not compat-deny. What only inklecate's runtime rejects is left to `RuntimeError::InvalidBuiltinArgument`. |
 | [`E197`](diagnostics/E197.md) | A `*`/`+` choice with an explicit but empty `[]` and no text before it (`* [] some text`), matching inklecate's "Blank choice" warning (#3480). Steps aside for E195 when the whole choice is empty and has no divert; otherwise fires whatever follows the brackets, and a divert, tag, label or condition does not exempt it. A space inside the brackets is content, so `* [ ] text` is clean. Ink surface only (raised from `hir::lower::choice`). Warning, `[lints]`-overridable. |
+| [`E198`](diagnostics/E198.md) | An `INCLUDE` inside a knot or a `{…}` block, of a file with text outside its knots. As in ink, the text never plays (#1564). Raised when files are linked (`lir::lower::includes`). Warning, `[lints]`-overridable. |
+| [`E199`](diagnostics/E199.md) | An `INCLUDE` under a choice, of a file with anything outside its knots. As in ink, the file's content belongs to the choice, and what follows the `INCLUDE` plays before the choices are offered (#1564). Raised with E198. Warning, `[lints]`-overridable. |
 
 ## Compat-deny diagnostics
 

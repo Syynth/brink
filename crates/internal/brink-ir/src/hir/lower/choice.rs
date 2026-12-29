@@ -294,6 +294,7 @@ fn lower_choice_body(choice: &ast::Choice, scope: &LowerScope, sink: &mut impl L
             BodyChild::DivertNode(_)
             | BodyChild::Choice(_)
             | BodyChild::Gather(_)
+            | BodyChild::Include(_)
             | BodyChild::Structural
             | BodyChild::Trivia => {}
         }

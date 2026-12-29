@@ -286,6 +286,7 @@ fn empty_hir() -> HirFile {
         structs: Vec::new(),
         externals: Vec::new(),
         includes: Vec::new(),
+        joins_weave: false,
         module: None,
         imports: Vec::new(),
         visibility: Vec::new(),

@@ -237,7 +237,8 @@ fn walk_block(file_id: FileId, block: &Block, diags: &mut Vec<Diagnostic>) {
             | Stmt::LogicBlock(_)
             | Stmt::Await(_)
             | Stmt::AttachElement(_)
-            | Stmt::EndElementRun => {}
+            | Stmt::EndElementRun
+            | Stmt::Include(_) => {}
         }
     }
 }

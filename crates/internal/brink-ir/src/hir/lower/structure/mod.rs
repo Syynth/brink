@@ -19,7 +19,7 @@ use super::context::{EffectSink, LowerScope, LowerSink};
 use super::decl::DeclareSymbols;
 
 use import::lower_import;
-use include::lower_include;
+pub use include::include_site;
 use knot::lower_knot;
 use stitch::lower_top_level_stitch;
 
@@ -208,10 +208,7 @@ fn lower_decl_head(
         .filter_map(ast::ExternalDecl::cast)
         .filter_map(|e| e.declare_and_lower(scope, sink).ok())
         .collect();
-    let includes: Vec<IncludeSite> = file
-        .includes()
-        .filter_map(|i| lower_include(scope, &i, sink).ok())
-        .collect();
+    let includes: Vec<IncludeSite> = file.includes().map(|i| include_site(scope, &i)).collect();
     DeclHead {
         variables,
         constants,
@@ -310,6 +307,12 @@ fn assemble_hir_file(
         externals: head.externals,
         includes: head.includes,
         module,
+        joins_weave: file.syntax().children().any(|node| {
+            !matches!(
+                node.kind(),
+                SyntaxKind::KNOT_DEF | SyntaxKind::STITCH_DEF | SyntaxKind::EMPTY_LINE
+            )
+        }),
         imports,
         visibility,
         was_directives,

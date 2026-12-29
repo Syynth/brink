@@ -9,6 +9,7 @@ mod driver;
 mod e0xx_diagnostics;
 mod fs2_await;
 mod golden_i078;
+mod issue_1564_include_in_place;
 mod issue_2856_builtin_shadow;
 mod issue_2872_e063_policy_audit;
 mod issue_2960_choice_midline_comment;

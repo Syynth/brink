@@ -50,7 +50,9 @@ pub(super) fn stmt_provenance(stmt: &hir::Stmt, ctx: &LowerCtx<'_>) -> crate::Pr
             .map_or(ctx.current_stmt_provenance, |r| {
                 ctx.provenance_at(r, crate::NodeClass::Expr)
             }),
-        hir::Stmt::EndOfLine | hir::Stmt::EndElementRun => ctx.current_stmt_provenance,
+        hir::Stmt::EndOfLine | hir::Stmt::EndElementRun | hir::Stmt::Include(_) => {
+            ctx.current_stmt_provenance
+        }
     }
 }
 
@@ -255,6 +257,8 @@ pub(super) fn lower_stmt(stmt: &hir::Stmt, ctx: &mut LowerCtx<'_>) -> Option<lir
         // expression itself lowers.
         hir::Stmt::AttachElement(expr) => Some(lir::StmtKind::AttachElement(lower_expr(expr, ctx))),
         hir::Stmt::EndElementRun => Some(lir::StmtKind::EndElementRun),
+        // `lower_block_with_children` handles it: nothing to run.
+        hir::Stmt::Include(_) => None,
     };
     kind.map(|k| lir::Stmt::new(k, provenance))
 }

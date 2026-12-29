@@ -40,6 +40,7 @@ pub use lower::{
 pub(crate) use normalize::extend_with_branch;
 pub use normalize::{SYNTHETIC_TEMP_PREFIX, is_synthetic_temp_name, normalize_file};
 pub use spans::expr_span;
+pub(crate) use stamp::{derive_id, rederive_cloned_block};
 pub use stamp::{root_content_scope_path, stamp_container_ids};
 pub use types::*;
 pub use visit::{ContentContext, HirVisitor, walk_block};

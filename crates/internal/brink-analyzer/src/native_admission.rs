@@ -202,7 +202,8 @@ fn walk_block(file_id: FileId, block: &Block, in_choice_body: bool, diags: &mut 
             | Stmt::LogicBlock(_)
             | Stmt::Await(_)
             | Stmt::AttachElement(_)
-            | Stmt::EndElementRun => {}
+            | Stmt::EndElementRun
+            | Stmt::Include(_) => {}
         }
     }
 }

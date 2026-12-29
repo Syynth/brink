@@ -218,7 +218,7 @@ fn collect_block(block: &hir::Block, out: &mut Vec<Provenance>) {
             hir::Stmt::LogicBlock(lb) => push(out, lb.ptr),
             hir::Stmt::ExprStmt(_) | hir::Stmt::EndOfLine | hir::Stmt::Await(_) => {}
             // Issue #2108: neither carries a `Provenance`/`ptr` of its own.
-            hir::Stmt::AttachElement(_) | hir::Stmt::EndElementRun => {}
+            hir::Stmt::AttachElement(_) | hir::Stmt::EndElementRun | hir::Stmt::Include(_) => {}
         }
     }
 }
@@ -337,6 +337,7 @@ fn garble_file(hir: &mut HirFile) {
         externals,
         includes,
         module: _,
+        joins_weave: _,
         imports: _,
         visibility: _,
         was_directives: _,
@@ -477,7 +478,7 @@ fn garble_stmt(stmt: &mut hir::Stmt) {
             }
         }
         hir::Stmt::AttachElement(e) => garble_expr(e),
-        hir::Stmt::EndElementRun => {}
+        hir::Stmt::EndElementRun | hir::Stmt::Include(_) => {}
     }
 }
 

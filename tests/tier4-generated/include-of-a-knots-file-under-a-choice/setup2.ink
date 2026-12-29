@@ -1,0 +1,1 @@
+VAR other = 4

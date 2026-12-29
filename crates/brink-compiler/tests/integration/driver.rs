@@ -2748,12 +2748,11 @@ The value is {add(3, 4)}.
 
 // ── Include file ordering ────────────────────────────────────────────
 
-/// Content from included files should appear before the including file's
-/// content, matching ink's INCLUDE-as-paste semantics.
+/// Content from included files plays where their `INCLUDE` stands.
 #[test]
-fn include_content_appears_before_main() {
+fn include_content_appears_in_place() {
     let files: HashMap<&str, &str> = HashMap::from([
-        ("main.ink", "INCLUDE a.ink\nINCLUDE b.ink\nThis is main.\n"),
+        ("main.ink", "INCLUDE a.ink\nThis is main.\nINCLUDE b.ink\n"),
         ("a.ink", "This is A.\n"),
         ("b.ink", "This is B.\n"),
     ]);
@@ -2763,8 +2762,8 @@ fn include_content_appears_before_main() {
     let lines = story.continue_maximally().unwrap();
     let result: String = lines.iter().map(Step::text).collect();
     assert_eq!(
-        result, "This is A.\nThis is B.\nThis is main.\n",
-        "included file content must appear before main file content"
+        result, "This is A.\nThis is main.\nThis is B.\n",
+        "included file content must appear where its INCLUDE is"
     );
 }
 

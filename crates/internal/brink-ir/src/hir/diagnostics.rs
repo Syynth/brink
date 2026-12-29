@@ -2145,6 +2145,18 @@ pub enum DiagnosticCode {
     /// is clean; a comment there is elided, so `* [/* c */] text` is not.
     /// `Warning`, `[lints]`-overridable: the story still compiles.
     E197,
+    /// An `INCLUDE` inside a knot or a `{…}` block, of a file with text
+    /// outside its knots (#1564). As in ink, that text never plays. The
+    /// file's knots and variables do count, unlike in ink. `Warning`,
+    /// `[lints]`-overridable. Raised when files are linked
+    /// (`lir::lower::includes`), since the text is in another file.
+    E198,
+    /// An `INCLUDE` under a choice, with no gather in between (#1564). As in
+    /// ink, the file's content belongs to that choice, but what follows the
+    /// `INCLUDE` plays before the choices are offered. Not raised for a file
+    /// with nothing outside its knots. `Warning`, `[lints]`-overridable.
+    /// Raised with `E198`.
+    E199,
 }
 
 impl DiagnosticCode {
@@ -2354,6 +2366,8 @@ impl DiagnosticCode {
         Self::E195,
         Self::E196,
         Self::E197,
+        Self::E198,
+        Self::E199,
     ];
 
     /// The stable string representation (e.g., `"E001"`).
@@ -2560,6 +2574,8 @@ impl DiagnosticCode {
             Self::E195 => "E195",
             Self::E196 => "E196",
             Self::E197 => "E197",
+            Self::E198 => "E198",
+            Self::E199 => "E199",
         }
     }
 
@@ -2897,6 +2913,8 @@ impl DiagnosticCode {
             Self::E195 => "choice has neither display text nor a divert",
             Self::E196 => "built-in function called with arguments ink rejects",
             Self::E197 => "choice has an empty `[]` and no text before it",
+            Self::E198 => "text of a file included inside a knot or block never plays",
+            Self::E199 => "`INCLUDE` under a choice",
         }
     }
 
@@ -2982,7 +3000,11 @@ impl DiagnosticCode {
             // this family.
             | Self::E195
             // E197 (#3480): inklecate only warns on a blank `[]` choice.
-            | Self::E197 => Severity::Warning,
+            | Self::E197
+            // E198 (#1564): ink drops the text without a word.
+            | Self::E198
+            // E199 (#1564): so does it with an `INCLUDE` under a choice.
+            | Self::E199 => Severity::Warning,
             // Issue #1674: the one code whose *default* is the `Info`
             // advisory tier rather than `Warning` — RULED "off or info by
             // default" (a single-shot project should not be nagged) while
@@ -3313,6 +3335,8 @@ impl DiagnosticCode {
             "E195" => Some(Self::E195),
             "E196" => Some(Self::E196),
             "E197" => Some(Self::E197),
+            "E198" => Some(Self::E198),
+            "E199" => Some(Self::E199),
             _ => None,
         }
     }

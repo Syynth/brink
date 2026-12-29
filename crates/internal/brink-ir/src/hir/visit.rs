@@ -285,7 +285,7 @@ fn walk_stmt(stmt: &Stmt, ctx: ContentContext, v: &mut impl HirVisitor) {
         Stmt::Conditional(c) => walk_conditional(c, ctx, v),
         Stmt::Sequence(s) => walk_sequence(s, ctx, v),
         Stmt::ExprStmt(e) | Stmt::AttachElement(e) => walk_expr(e, v),
-        Stmt::EndOfLine | Stmt::EndElementRun => {}
+        Stmt::EndOfLine | Stmt::EndElementRun | Stmt::Include(_) => {}
         Stmt::LogicBlock(lb) => walk_logic_block(lb, v),
         Stmt::Await(a) => {
             if let Some(e) = &a.condition {

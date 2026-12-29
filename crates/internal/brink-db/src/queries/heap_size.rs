@@ -254,7 +254,8 @@ fn stmt_heap(s: &Stmt) -> usize {
         | Stmt::Await(_)
         | Stmt::EndOfLine
         | Stmt::AttachElement(_)
-        | Stmt::EndElementRun => 0,
+        | Stmt::EndElementRun
+        | Stmt::Include(_) => 0,
     }
 }
 

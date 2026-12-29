@@ -1,18 +1,14 @@
-//! Include lowering: `lower_include`.
+//! Include lowering: `include_site`.
 
+use brink_syntax::SyntaxKind;
 use brink_syntax::ast::{self, AstNode};
 
 use crate::IncludeSite;
 use crate::provenance::NodeClass;
 
-use super::super::context::{LowerScope, LowerSink, Lowered};
+use super::super::context::LowerScope;
 
-#[expect(clippy::unnecessary_wraps)]
-pub(super) fn lower_include(
-    scope: &LowerScope,
-    inc: &ast::IncludeStmt,
-    _sink: &mut impl LowerSink,
-) -> Lowered<IncludeSite> {
+pub fn include_site(scope: &LowerScope, inc: &ast::IncludeStmt) -> IncludeSite {
     // The parser always materializes a FILE_PATH node inside INCLUDE_STMT
     // (possibly empty) and reports E037 if it's missing. So file_path() is
     // guaranteed to return Some (lane-A audit, #709: E011 is unreachable).
@@ -26,8 +22,13 @@ pub(super) fn lower_include(
         .strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))
         .unwrap_or(trimmed);
-    Ok(IncludeSite {
+    let plays_text = inc
+        .syntax()
+        .parent()
+        .is_some_and(|parent| parent.kind() == SyntaxKind::SOURCE_FILE);
+    IncludeSite {
         file_path: cleaned.to_owned(),
+        plays_text,
         ptr: scope.prov(NodeClass::Include, inc.syntax()),
-    })
+    }
 }

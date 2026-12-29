@@ -916,7 +916,11 @@ fn stmt_extent(stmt: &Stmt) -> Option<TextRange> {
         Stmt::Sequence(s) => Some(s.ptr.text_range()),
         // Issue #2108: `AttachElement`/`EndElementRun` carry no
         // `Provenance`/`ptr` of their own.
-        Stmt::ExprStmt(_) | Stmt::EndOfLine | Stmt::AttachElement(_) | Stmt::EndElementRun => None,
+        Stmt::ExprStmt(_)
+        | Stmt::EndOfLine
+        | Stmt::AttachElement(_)
+        | Stmt::EndElementRun
+        | Stmt::Include(_) => None,
         Stmt::LogicBlock(lb) => Some(lb.ptr.text_range()),
         Stmt::Await(a) => Some(a.ptr.text_range()),
     }

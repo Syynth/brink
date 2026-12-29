@@ -274,7 +274,11 @@ fn stmt_range(stmt: &Stmt) -> Option<rowan::TextRange> {
         Stmt::LabeledBlock(b) => b.label.as_ref().map(|l| l.range),
         // Issue #2108: `AttachElement`/`EndElementRun` carry no
         // `Provenance`/`ptr` of their own.
-        Stmt::ExprStmt(_) | Stmt::EndOfLine | Stmt::AttachElement(_) | Stmt::EndElementRun => None,
+        Stmt::ExprStmt(_)
+        | Stmt::EndOfLine
+        | Stmt::AttachElement(_)
+        | Stmt::EndElementRun
+        | Stmt::Include(_) => None,
         Stmt::LogicBlock(lb) => Some(lb.ptr.text_range()),
         Stmt::Await(a) => Some(a.ptr.text_range()),
     }
@@ -337,6 +341,7 @@ mod tests {
             structs: Vec::new(),
             externals: Vec::new(),
             includes: Vec::new(),
+            joins_weave: false,
             module: None,
             imports: Vec::new(),
             visibility: Vec::new(),
