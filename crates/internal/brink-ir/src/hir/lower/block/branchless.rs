@@ -63,6 +63,7 @@ impl LowerBlock for ast::BranchlessCondBody {
                     acc.handle(&ll, scope, sink);
                 }
                 BranchChild::TagLine(tl) => {
+                    acc.keep_space_before_tags(tl.syntax());
                     acc.handle(&tl, scope, sink);
                 }
                 BranchChild::AnnotationLine(al) => {

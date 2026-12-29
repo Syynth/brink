@@ -113,6 +113,37 @@ pub fn spring_before_divert(parts: &[ContentPart], tags: &[Tag]) -> Option<Stmt>
     (ends_in_text && tags.is_empty()).then(spring)
 }
 
+/// ink counts a space between `<>` and a tag: `x<> # t` and then `a` show
+/// `x a` (#3793).
+///
+/// `tags` is the node of the tag or tags after `parts`, in either language.
+/// The space can be inside it or in front of it, so this looks back from the
+/// `#`.
+pub fn keep_space_before_tags<L: rowan::Language>(
+    parts: &mut Vec<ContentPart>,
+    tags: Option<&rowan::SyntaxNode<L>>,
+) {
+    let has_space = match parts.as_slice() {
+        [.., ContentPart::Text(text), ContentPart::Glue] => text.ends_with(char::is_whitespace),
+        [.., ContentPart::Spring, ContentPart::Glue] => true,
+        [.., ContentPart::Glue] => false,
+        _ => return,
+    };
+    let hash = tags
+        .into_iter()
+        .flat_map(rowan::SyntaxNode::descendants_with_tokens)
+        .filter_map(rowan::NodeOrToken::into_token)
+        .find(|token| token.text() == "#");
+    let is_space = |token: &rowan::SyntaxToken<L>| token.text().trim().is_empty();
+    let written = std::iter::successors(hash, rowan::SyntaxToken::prev_token)
+        .skip(1)
+        .take_while(|token| is_space(token) || token.text().starts_with("/*"))
+        .any(|token| is_space(&token));
+    if written && !has_space {
+        parts.push(ContentPart::Spring);
+    }
+}
+
 /// A space that shows only between two pieces of text, as its own statement.
 pub fn spring() -> Stmt {
     Stmt::Content(Content {

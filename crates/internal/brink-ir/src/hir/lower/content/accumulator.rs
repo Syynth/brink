@@ -88,6 +88,11 @@ impl<B: BodyBackend> ContentAccumulator<B> {
         }
     }
 
+    /// See [`super::helpers::keep_space_before_tags`].
+    pub fn keep_space_before_tags(&mut self, tags: &brink_syntax::SyntaxNode) {
+        super::helpers::keep_space_before_tags(&mut self.parts, Some(tags));
+    }
+
     pub fn has_buffered_parts(&self) -> bool {
         !self.parts.is_empty()
     }

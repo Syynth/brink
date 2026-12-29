@@ -36,6 +36,7 @@ use brink_syntax_native::ast::{self, AstNode as _};
 
 use crate::Provenance;
 use crate::hir::FileId;
+use crate::hir::lower::{content_ends_with_glue, keep_space_before_tags};
 use crate::provenance::NodeClass;
 use crate::{
     Assignment, Block, BlockStmt, Content, ContentPart, Diagnostic, DiagnosticCode, Divert,
@@ -1013,9 +1014,8 @@ pub(super) fn lower_content_run(
                 i += 1;
             }
             N::TAG => {
-                if let Some(t) = ast::Tag::cast(node.clone()) {
-                    tags.push(lower_tag(file_id, &t, diags));
-                }
+                keep_space_before_tags(&mut parts, Some(node));
+                tags.extend(ast::Tag::cast(node.clone()).map(|t| lower_tag(file_id, &t, diags)));
                 i += 1;
             }
             N::DIVERT_STMT | N::TUNNEL_CALL => {
@@ -1107,7 +1107,7 @@ fn flush_content(
     if parts.is_empty() && tags.is_empty() {
         return;
     }
-    let ends_glue = matches!(parts.last(), Some(ContentPart::Glue));
+    let ends_glue = content_ends_with_glue(parts);
     out.push(Stmt::Content(Content {
         ptr,
         parts: std::mem::take(parts),

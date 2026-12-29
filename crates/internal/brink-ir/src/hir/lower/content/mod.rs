@@ -17,8 +17,8 @@ mod tag_line;
 pub use accumulator::ContentAccumulator;
 pub use content_line::ContentLineOutput;
 pub use helpers::{
-    line_needs_eol, lower_content_node_children, lower_line_content, lower_tags, spring,
-    spring_before_divert,
+    keep_space_before_tags, line_needs_eol, lower_content_node_children, lower_line_content,
+    lower_tags, spring, spring_before_divert,
 };
 pub use logic_line::LogicLineOutput;
 

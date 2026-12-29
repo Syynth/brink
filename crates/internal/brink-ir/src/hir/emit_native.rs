@@ -731,7 +731,7 @@ fn emit_stmt_stream(
                 if let Some((divert, rest)) = same_line_divert(&stmts[i + 1..], context)? {
                     let text =
                         escape_leading_line_start_sigil(&emit_content_parts(&c.parts, context)?);
-                    let tags = emit_tags_before_divert(&c.tags, context)?;
+                    let tags = emit_tags_before_divert(&c.parts, &c.tags, context)?;
                     let _ = writeln!(out, "{indent}{text}{tags}{divert}");
                     i = stmts.len() - rest.len();
                     continue;
@@ -903,7 +903,7 @@ fn emit_labeled_stmt_stream(
         if !text.is_empty() {
             let _ = write!(head, " {text}");
         }
-        let tags = emit_tags_before_divert(&c.tags, context)?;
+        let tags = emit_tags_before_divert(&c.parts, &c.tags, context)?;
         let _ = writeln!(out, "{head}{tags}{divert}");
         return emit_stmt_stream(out, rest, depth, context);
     }
@@ -1161,8 +1161,23 @@ fn emit_content_line(
     context: &str,
 ) -> Result<(), EmitError> {
     let text = escape_leading_line_start_sigil(&emit_content_parts(&c.parts, context)?);
-    let _ = writeln!(out, "{indent}{text}{}", emit_tags(&c.tags, context)?);
+    let tags = emit_tags_after(&c.parts, &c.tags, context)?;
+    let _ = writeln!(out, "{indent}{text}{tags}");
     Ok(())
+}
+
+/// The tags after a line's content. The space before them only means
+/// something after glue, where it is there if `parts` say so (#3793).
+fn emit_tags_after(
+    parts: &[ContentPart],
+    tags: &[Tag],
+    context: &str,
+) -> Result<String, EmitError> {
+    let mut out = emit_tags(tags, context)?;
+    if matches!(parts.last(), Some(ContentPart::Glue)) && !out.is_empty() {
+        out.remove(0);
+    }
+    Ok(out)
 }
 
 /// A `}` would end the tag, and `\}` isn't an escape there.
@@ -1175,8 +1190,12 @@ fn emit_tag(tag: &Tag, context: &str) -> Result<String, EmitError> {
 }
 
 /// The tags of a line that goes on to a divert, which ends the last of them.
-fn emit_tags_before_divert(tags: &[Tag], context: &str) -> Result<String, EmitError> {
-    let mut out = emit_tags(tags, context)?;
+fn emit_tags_before_divert(
+    parts: &[ContentPart],
+    tags: &[Tag],
+    context: &str,
+) -> Result<String, EmitError> {
+    let mut out = emit_tags_after(parts, tags, context)?;
     if !out.is_empty() {
         out.push(' ');
     }
@@ -1201,7 +1220,7 @@ fn emit_tags(tags: &[Tag], context: &str) -> Result<String, EmitError> {
 
 fn emit_content_parts(parts: &[ContentPart], context: &str) -> Result<String, EmitError> {
     let mut s = String::new();
-    for part in parts {
+    for (i, part) in parts.iter().enumerate() {
         match part {
             ContentPart::Text(t) => {
                 // An arrow can be in two pieces: ink's `-\>` is text.
@@ -1220,6 +1239,13 @@ fn emit_content_parts(parts: &[ContentPart], context: &str) -> Result<String, Em
                 } else {
                     let _ = write!(s, "{{{rendered}}}");
                 }
+            }
+            ContentPart::Spring if matches!(parts.get(i + 1), Some(ContentPart::Glue)) => {
+                s.push(' ');
+            }
+            // Before a tag: `emit_tags_after` writes it.
+            ContentPart::Spring
+                if i + 1 == parts.len() && matches!(parts[..i].last(), Some(ContentPart::Glue)) => {
             }
             ContentPart::Spring => return Err(unsupported("word-break spring", context)),
             ContentPart::InlineConditional(_) => {

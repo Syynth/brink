@@ -82,7 +82,10 @@ pub fn lower_postfix_op(pe: &ast::PostfixExpr) -> Option<PostfixOp> {
 }
 
 pub fn content_ends_with_glue(parts: &[ContentPart]) -> bool {
-    matches!(parts.last(), Some(ContentPart::Glue))
+    matches!(
+        parts,
+        [.., ContentPart::Glue] | [.., ContentPart::Glue, ContentPart::Spring]
+    )
 }
 
 /// Returns true if the expression tree contains a function call.
