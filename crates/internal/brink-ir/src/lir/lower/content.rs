@@ -140,6 +140,15 @@ pub(super) fn sequence_counting_flags(seq: &hir::Sequence) -> CountingFlags {
 
 /// Lower an inline sequence into a wrapper container and return `EnterSequence`.
 fn lower_inline_sequence(seq: &hir::Sequence, ctx: &mut LowerCtx<'_>) -> lir::ContentPart {
+    // The variants of a line (`{x|y} # {a|b}`) each hold the same tag, so one
+    // sequence can come here more than once. It's one container: a real copy
+    // has an id of its own.
+    if let Some(id) = seq.container_id
+        && seq.counter_id.is_none()
+        && ctx.ids.is_bodied_emitted(id)
+    {
+        return lir::ContentPart::EnterSequence(id);
+    }
     // Count existing pending children to derive a unique sequence index.
     let seq_idx = ctx
         .pending_children
@@ -148,9 +157,9 @@ fn lower_inline_sequence(seq: &hir::Sequence, ctx: &mut LowerCtx<'_>) -> lir::Co
         .count();
     // #3275 (stage 3a): a weave-line construct arrives pre-stamped (or
     // clone-derived) — read that id so the compiled container matches what
-    // the pristine HIR carries. Content-embedded shapes the stamp walk
-    // deliberately leaves alone (choice text, tags, span children, lambda
-    // fragments) still arrive `None` and keep the derived-path mint.
+    // the pristine HIR carries. So does one in a choice's text, a tag, a
+    // string or a span; only HIR that was never stamped (in-crate tests)
+    // arrives `None` and keeps the derived-path mint.
     let wrapper_id = seq
         .container_id
         .unwrap_or_else(|| ctx.alloc_sequence_id(seq_idx));

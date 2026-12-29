@@ -4,13 +4,13 @@ use crate::{DiagnosticCode, Stmt, Tag};
 
 use super::super::context::{LowerScope, LowerSink, Lowered};
 use super::super::directive::{self, TagLineClass};
-use super::super::divert::LowerDivert;
+use super::super::divert::lower_line_diverts;
 use super::LowerBody;
 use super::helpers::{lower_tag, lower_tags};
 
 pub struct TagLineOutput {
     pub tags: Vec<Tag>,
-    pub divert: Option<Stmt>,
+    pub diverts: Vec<Stmt>,
 }
 
 impl LowerBody for ast::TagLine {
@@ -39,9 +39,7 @@ impl LowerBody for ast::TagLine {
                 })
             }
         };
-        let divert = self
-            .divert()
-            .and_then(|dn| dn.lower_divert(scope, sink).ok());
-        Ok(TagLineOutput { tags, divert })
+        let diverts = lower_line_diverts(self.syntax(), scope, sink);
+        Ok(TagLineOutput { tags, diverts })
     }
 }

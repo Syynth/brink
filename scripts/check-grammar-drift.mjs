@@ -175,7 +175,7 @@ export const SCANNED_EXTENSIONS = [".md", ".rs", ".ts", ".tsx", ".mts", ".cts"];
  * trivia/blank-line-consuming primitives whose names use this codebase's
  * OTHER whitespace vocabulary — "trivia", "blank lines" — not "ws"/
  * "whitespace", so the name-based census above can't see them:
- * `skip_struct_body_trivia` (`parser/declaration.rs`) and
+ * `skip_line_breaks` (`parser/declaration.rs`) and
  * `skip_blank_lines` (`parser/inline.rs`). Both are asserted zero-or-more
  * by a dedicated real-repo test in check-grammar-drift.test.mjs (see
  * `KNOWN_UNCOVERED_TRIVIA_PRIMITIVES`) rather than by this pin's census, so
@@ -217,7 +217,7 @@ export const EXPECTED_WHITESPACE_PRIMITIVE = "skip_ws";
  * guard's premise with no test noticing.
  */
 export const KNOWN_UNCOVERED_TRIVIA_PRIMITIVES = [
-  { name: "skip_struct_body_trivia", path: `${PARSER_SRC_DIR}/declaration.rs` },
+  { name: "skip_line_breaks", path: `${PARSER_SRC_DIR}/declaration.rs` },
   { name: "skip_blank_lines", path: `${PARSER_SRC_DIR}/inline.rs` },
 ];
 

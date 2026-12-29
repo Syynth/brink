@@ -179,7 +179,15 @@ pub fn classify_branch_child(
             //
             // Error-recovery nodes appear on malformed input (the parser has
             // already diagnosed them); skip rather than panic.
-            SyntaxKind::AUTHOR_WARNING | SyntaxKind::ERROR => BranchChild::Trivia,
+            //
+            // Declarations are global wherever they stand: `lower_decl_head`
+            // collects them from the whole tree.
+            SyntaxKind::AUTHOR_WARNING
+            | SyntaxKind::VAR_DECL
+            | SyntaxKind::CONST_DECL
+            | SyntaxKind::LIST_DECL
+            | SyntaxKind::EXTERNAL_DECL
+            | SyntaxKind::ERROR => BranchChild::Trivia,
             other if other.is_token() => BranchChild::Trivia,
             other => {
                 debug_assert!(

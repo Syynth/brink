@@ -1239,9 +1239,9 @@ fn boundary_two_consecutive_knots() {
     );
 }
 
-/// Knot terminates at EXTERNAL declaration.
+/// An EXTERNAL declaration doesn't end the knot it stands in.
 #[test]
-fn boundary_knot_terminates_at_external() {
+fn boundary_knot_goes_on_after_external() {
     assert_equivalent(
         parse("== k ==\nA.\nEXTERNAL greet()\n"),
         cst!(SOURCE_FILE {
@@ -1255,10 +1255,10 @@ fn boundary_knot_terminates_at_external() {
                             TEXT
                         }
                     }
+                    EXTERNAL_DECL {
+                        IDENTIFIER
+                    }
                 }
-            }
-            EXTERNAL_DECL {
-                IDENTIFIER
             }
         }),
     );
@@ -1371,9 +1371,9 @@ fn boundary_stitch_ends_at_next_knot() {
     );
 }
 
-/// Stitch terminates at EXTERNAL declaration.
+/// An EXTERNAL declaration doesn't end the stitch it stands in.
 #[test]
-fn boundary_stitch_terminates_at_external() {
+fn boundary_stitch_goes_on_after_external() {
     assert_equivalent(
         parse("== k ==\n= s\nA.\nEXTERNAL greet()\n"),
         cst!(SOURCE_FILE {
@@ -1392,12 +1392,12 @@ fn boundary_stitch_terminates_at_external() {
                                     TEXT
                                 }
                             }
+                            EXTERNAL_DECL {
+                                IDENTIFIER
+                            }
                         }
                     }
                 }
-            }
-            EXTERNAL_DECL {
-                IDENTIFIER
             }
         }),
     );
@@ -1640,33 +1640,18 @@ fn inline_var_in_knot_body_not_source_file() {
     );
 }
 
-/// EXTERNAL is NOT in `KNOT_BODY` — it's a sibling at `SOURCE_FILE` level.
+/// EXTERNAL is in `KNOT_BODY`, like VAR: the lines after it are still the
+/// knot's.
 #[test]
-fn external_not_in_knot_body() {
-    let p = parse("== k ==\nA.\nEXTERNAL greet()\n");
-    let root = p.syntax();
-
-    // EXTERNAL_DECL should be a direct child of SOURCE_FILE
-    let has_external_at_top = root
-        .children()
-        .any(|n| n.kind() == SyntaxKind::EXTERNAL_DECL);
-    assert!(
-        has_external_at_top,
-        "EXTERNAL_DECL must be a SOURCE_FILE child"
-    );
-
-    // EXTERNAL_DECL should NOT be inside KNOT_BODY
-    let knot_body = root
+fn external_in_knot_body() {
+    let p = parse("== k ==\nEXTERNAL greet()\nA.\n");
+    let knot_body = p
+        .syntax()
         .descendants()
         .find(|n| n.kind() == SyntaxKind::KNOT_BODY)
         .expect("expected KNOT_BODY");
-    let has_external_in_body = knot_body
-        .descendants()
-        .any(|n| n.kind() == SyntaxKind::EXTERNAL_DECL);
-    assert!(
-        !has_external_in_body,
-        "EXTERNAL_DECL must not be inside KNOT_BODY",
-    );
+    let kinds: Vec<_> = knot_body.children().map(|n| n.kind()).collect();
+    assert_eq!(kinds, [SyntaxKind::EXTERNAL_DECL, SyntaxKind::CONTENT_LINE]);
 }
 
 /// Stitch params: `KNOT_PARAMS` appears in `STITCH_HEADER`.

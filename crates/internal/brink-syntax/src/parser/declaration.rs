@@ -317,7 +317,7 @@ pub(crate) fn list_declaration(p: &mut Parser<'_, '_>) {
     p.finish_node();
     p.skip_ws();
     p.expect(EQ);
-    p.skip_ws();
+    skip_line_breaks(p);
     list_definition(p);
     p.skip_ws();
     if p.at(NEWLINE) {
@@ -326,18 +326,27 @@ pub(crate) fn list_declaration(p: &mut Parser<'_, '_>) {
     p.finish_node();
 }
 
+/// The members of a list. As in ink, they can be on several lines: a line
+/// can break after the `=` and on either side of a comma.
 fn list_definition(p: &mut Parser<'_, '_>) {
     p.start_node(LIST_DEF);
     list_member(p);
-    loop {
-        p.skip_ws();
-        if !p.eat(COMMA) {
-            break;
-        }
-        p.skip_ws();
+    while at_comma_after_line_breaks(p) {
+        skip_line_breaks(p);
+        p.expect(COMMA);
+        skip_line_breaks(p);
         list_member(p);
     }
     p.finish_node();
+}
+
+/// Whether the next thing that isn't a line break is a comma.
+fn at_comma_after_line_breaks(p: &Parser<'_, '_>) -> bool {
+    let mut n = 0;
+    while p.nth(n) == NEWLINE {
+        n += 1;
+    }
+    p.nth(n) == COMMA
 }
 
 fn list_member(p: &mut Parser<'_, '_>) {
@@ -414,22 +423,22 @@ pub(crate) fn struct_declaration(p: &mut Parser<'_, '_>) {
         return;
     }
     p.depth += 1;
-    skip_struct_body_trivia(p);
+    skip_line_breaks(p);
     if p.current() != R_BRACE {
         struct_field_decl(p);
         loop {
-            skip_struct_body_trivia(p);
+            skip_line_breaks(p);
             if !p.eat(COMMA) {
                 break;
             }
-            skip_struct_body_trivia(p);
+            skip_line_breaks(p);
             if p.current() == R_BRACE {
                 break; // trailing comma
             }
             struct_field_decl(p);
         }
     }
-    skip_struct_body_trivia(p);
+    skip_line_breaks(p);
     p.expect(R_BRACE);
     p.depth -= 1;
     p.skip_ws();
@@ -439,17 +448,12 @@ pub(crate) fn struct_declaration(p: &mut Parser<'_, '_>) {
     p.finish_node();
 }
 
-/// Consume whitespace/comment trivia interleaved with `NEWLINE`s — unlike
-/// every other brace-delimited construct in this grammar (`#{…}` map
-/// literals, `~ { … }` blocks), a `STRUCT` declaration's body is legal
-/// across multiple physical lines (docs/typed-mode-spec.md §6: "single-line
-/// form is legal for short structs"; multi-line is the common case). Plain
-/// `Parser::skip_ws` never eats `NEWLINE` (it terminates lines/delimits
-/// blocks everywhere else in the grammar) — this is the one place a
-/// `NEWLINE` between two struct-body tokens is itself just layout. Every
-/// `NEWLINE` consumed here still lands as a token in the `STRUCT_DECL`
-/// subtree, so the source round-trips losslessly.
-fn skip_struct_body_trivia(p: &mut Parser<'_, '_>) {
+/// Skip whitespace, comments and line breaks, where a declaration can go on
+/// to the next line: in a `STRUCT` body (docs/typed-mode-spec.md §6) and
+/// between the members of a `LIST`. Everywhere else a line break ends the
+/// line, so `Parser::skip_ws` never takes one. The tokens stay in the
+/// declaration's subtree, so the source round-trips.
+fn skip_line_breaks(p: &mut Parser<'_, '_>) {
     loop {
         p.skip_ws();
         if p.current() == NEWLINE {
@@ -498,10 +502,11 @@ pub(crate) fn at_declaration(p: &Parser<'_, '_>) -> bool {
 }
 
 /// Returns `true` if the current token starts a declaration that can appear
-/// inside a knot/stitch body. C# treats `VAR`, `CONST`, and `LIST` as
-/// valid at all statement levels — they don't terminate the body.
+/// inside a knot/stitch body or a `{…}` block. ink allows `VAR`, `CONST`,
+/// `LIST` and `EXTERNAL` wherever a statement can stand, and what follows
+/// them still belongs to the body they're in.
 pub(crate) fn at_inline_declaration(p: &Parser<'_, '_>) -> bool {
-    matches!(p.current(), KW_VAR | KW_CONST | KW_LIST)
+    matches!(p.current(), KW_VAR | KW_CONST | KW_LIST | KW_EXTERNAL)
 }
 
 /// Dispatch to the correct declaration parser.

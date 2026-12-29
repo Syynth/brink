@@ -153,17 +153,17 @@ pub fn spring() -> Stmt {
     })
 }
 
-/// Whether a line needs a line break after its content and the divert that
-/// ends it. A line of only tags needs none, as in ink: its tags go to the next
+/// Whether a line needs a line break after its content and the diverts that
+/// end it. A line of only tags needs none, as in ink: its tags go to the next
 /// text (#3534, #3794). The break is never reached after `-> k`. A tunnel call
 /// or a thread comes back to it (#3800), and ink leaves it out only when the
 /// line has nothing before the call.
-pub fn line_needs_eol(content: &[Stmt], divert: Option<&Stmt>) -> bool {
+pub fn line_needs_eol(content: &[Stmt], diverts: &[Stmt]) -> bool {
     let only_tags = matches!(content, [Stmt::Content(c)] if c.parts.is_empty());
     if only_tags {
         return false;
     }
-    match divert {
+    match diverts.last() {
         None => match content.last() {
             Some(Stmt::Content(c)) => !content_ends_with_glue(&c.parts),
             last => last.is_some(),
@@ -190,7 +190,8 @@ fn lower_content_elements(
     let mut after_text = false;
     for child in children {
         let rowan::NodeOrToken::Node(child_node) = child else {
-            ws_before = child.kind() == SyntaxKind::WHITESPACE;
+            // A comment is no part of the line: a space before it still counts.
+            ws_before |= child.kind() == SyntaxKind::WHITESPACE;
             continue;
         };
         let ws_before_this = std::mem::take(&mut ws_before);
@@ -247,10 +248,15 @@ fn lower_content_elements(
 /// mints for a choice's start text — and not a `Text(" ")`, which would leak
 /// whitespace-only text into line recognition and the line tables.
 ///
-/// Only an inline construct earns the spring: after TEXT the space is
-/// already in the text, after another `Glue` there is nothing to separate.
+/// An escaped character needs it as well: `a \# <>` then `b` is `a # b`
+/// (#3835). After TEXT the space is already in the text, and after another
+/// `Glue` there is nothing to separate.
 pub(super) fn push_glue(parts: &mut Vec<ContentPart>, ws_before_glue: bool) {
-    if ws_before_glue && is_inline_construct(parts.last()) {
+    let ends_in_word = matches!(
+        parts.last(),
+        Some(ContentPart::Text(text)) if !text.ends_with(char::is_whitespace)
+    );
+    if ws_before_glue && (ends_in_word || is_inline_construct(parts.last())) {
         parts.push(ContentPart::Spring);
     }
     parts.push(ContentPart::Glue);

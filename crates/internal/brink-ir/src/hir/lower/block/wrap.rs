@@ -9,7 +9,7 @@ use super::super::content::{
     keep_space_before_tags, lower_content_node_children, lower_tags, spring_before_divert,
 };
 use super::super::context::{LowerScope, LowerSink};
-use super::super::divert::LowerDivert;
+use super::super::divert::lower_line_diverts;
 
 // ─── Wrap content as block ──────────────────────────────────────────
 
@@ -39,10 +39,7 @@ pub fn wrap_content_as_block(
 ) -> Block {
     let mut parts = lead_with_spring(lower_content_node_children(node, scope, sink));
 
-    let divert_stmt = node
-        .children()
-        .find_map(ast::DivertNode::cast)
-        .and_then(|dn| dn.lower_divert(scope, sink).ok());
+    let diverts = lower_line_diverts(node, scope, sink);
 
     let tags = node.children().find_map(ast::Tags::cast);
     keep_space_before_tags(&mut parts, tags.as_ref().map(AstNode::syntax));
@@ -66,13 +63,11 @@ pub fn wrap_content_as_block(
         };
         let spring = spring_before_divert(&parts, &tags);
         stmts.push(Stmt::Content(Content { ptr, parts, tags }));
-        if divert_stmt.is_some() {
+        if !diverts.is_empty() {
             stmts.extend(spring);
         }
     }
-    if let Some(d) = divert_stmt {
-        stmts.push(d);
-    }
+    stmts.extend(diverts);
     if stmts.is_empty() {
         return Block::default();
     }

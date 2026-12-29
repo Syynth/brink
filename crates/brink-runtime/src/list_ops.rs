@@ -168,7 +168,8 @@ pub(crate) fn list_max(flow: &mut Flow, program: &Program) -> Result<(), Runtime
         .items
         .iter()
         .filter_map(|&id| program.list_item(id).map(|e| (id, e.ordinal)))
-        .max_by_key(|&(_, ord)| ord)
+        // The first of several highest, like ink. `max_by_key` takes the last.
+        .min_by_key(|&(_, ord)| core::cmp::Reverse(ord))
         .map(|(id, _)| id);
     let items = max_item.map_or_else(Vec::new, |id| vec![id]);
     flow.value_stack

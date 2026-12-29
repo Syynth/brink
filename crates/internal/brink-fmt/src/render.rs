@@ -373,25 +373,15 @@ fn format_choice(raw: &str, depth: u32) -> String {
 fn format_gather(raw: &str) -> String {
     let trimmed = raw.trim();
 
-    let mut chars = trimmed.chars().peekable();
-    let mut dash_count = 0u32;
-    while let Some(&c) = chars.peek() {
-        if c == '-' {
-            dash_count += 1;
-            chars.next();
-        } else {
-            break;
-        }
-    }
-
-    if dash_count == 0 {
-        dash_count = 1;
-    }
-
-    let rest: String = chars.collect();
-    let rest = rest.trim_start();
-
-    let dashes: String = std::iter::repeat_n('-', dash_count as usize).collect();
+    // The last dash of `-->k` belongs to the divert.
+    let run = trimmed.len() - trimmed.trim_start_matches('-').len();
+    let dash_count = if trimmed[run..].starts_with('>') {
+        run.saturating_sub(1)
+    } else {
+        run
+    };
+    let rest = trimmed[dash_count..].trim_start();
+    let dashes = "-".repeat(dash_count.max(1));
 
     if rest.is_empty() {
         dashes
@@ -872,7 +862,7 @@ fn struct_decl_name(node: &SyntaxNode) -> String {
 /// Render every field declaration and comment directly inside a multiline
 /// `STRUCT_DECL` body, in source order, with trailing commas on each field.
 /// Comments are direct children of `STRUCT_DECL` (see
-/// `skip_struct_body_trivia` in the parser) rather than living inside any
+/// `skip_line_breaks` in the parser) rather than living inside any
 /// field node, so — mirroring `render_stmt_block` — this walks the node's
 /// direct children/tokens between the braces instead of iterating field
 /// nodes alone; that preserves leading, interleaved, and same-line trailing
@@ -945,7 +935,7 @@ fn format_struct_decl_single_line(node: &SyntaxNode, base_indent: &str) -> Strin
     out.push_str(" = #{");
 
     // Comments are direct children of `STRUCT_DECL` (see
-    // `skip_struct_body_trivia` in the parser), not children of any field
+    // `skip_line_breaks` in the parser), not children of any field
     // node — a single-line struct can only contain `BLOCK_COMMENT`s (a
     // `LINE_COMMENT` forces a `NEWLINE`, which would make the struct
     // multiline), but they still need to be preserved rather than dropped.

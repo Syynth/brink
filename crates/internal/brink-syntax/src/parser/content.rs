@@ -21,7 +21,7 @@ pub(crate) fn content_line(p: &mut Parser<'_, '_>) {
     trailing_divert_and_tags(p);
     if p.at(NEWLINE) {
         p.bump();
-    } else if !p.at_eof() {
+    } else if !p.at(EOF) {
         p.error("expected newline at end of content line".into());
     }
     p.finish_node();

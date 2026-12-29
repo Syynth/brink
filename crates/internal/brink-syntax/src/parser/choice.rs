@@ -96,9 +96,7 @@ pub(crate) fn choice(p: &mut Parser<'_, '_>) {
 
     // Optional trailing divert
     p.skip_ws();
-    if super::divert::at_divert(p) {
-        super::divert::divert(p);
-    }
+    super::divert::trailing_divert(p);
 
     // Optional trailing tags (after divert)
     if p.current() == HASH {
@@ -108,7 +106,7 @@ pub(crate) fn choice(p: &mut Parser<'_, '_>) {
     // Trailing newline
     if p.at(NEWLINE) {
         p.bump();
-    } else if !p.at_eof() {
+    } else if !p.at(EOF) {
         p.error("expected newline after choice".into());
     }
 
