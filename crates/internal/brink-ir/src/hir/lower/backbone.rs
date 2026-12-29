@@ -187,6 +187,7 @@ pub fn classify_branch_child(
             | SyntaxKind::CONST_DECL
             | SyntaxKind::LIST_DECL
             | SyntaxKind::EXTERNAL_DECL
+            | SyntaxKind::INCLUDE_STMT
             | SyntaxKind::ERROR => BranchChild::Trivia,
             other if other.is_token() => BranchChild::Trivia,
             other => {

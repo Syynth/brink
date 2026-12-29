@@ -1,9 +1,9 @@
 use crate::SyntaxKind::{
-    COLON, COMMA, CONST_DECL, EQ, EXTERNAL_DECL, FILE_PATH, FUNCTION_PARAM_LIST, HASH, IDENT,
-    IDENTIFIER, IMPORT_ITEM, IMPORT_LIST, IMPORT_MODULE, IMPORT_STMT, INCLUDE_STMT, INTEGER,
-    KW_CONST, KW_EXTERNAL, KW_IMPORT, KW_INCLUDE, KW_LIST, KW_VAR, L_BRACE, L_PAREN, LIST_DECL,
-    LIST_DEF, LIST_MEMBER, LIST_MEMBER_OFF, LIST_MEMBER_ON, MINUS, NEWLINE, R_BRACE, R_PAREN,
-    STRUCT_DECL, STRUCT_FIELD_DECL, VAR_DECL,
+    BLOCK_COMMENT, COLON, COMMA, CONST_DECL, EQ, EXTERNAL_DECL, FILE_PATH, FUNCTION_PARAM_LIST,
+    HASH, IDENT, IDENTIFIER, IMPORT_ITEM, IMPORT_LIST, IMPORT_MODULE, IMPORT_STMT, INCLUDE_STMT,
+    INTEGER, KW_CONST, KW_EXTERNAL, KW_IMPORT, KW_INCLUDE, KW_LIST, KW_VAR, L_BRACE, L_PAREN,
+    LINE_COMMENT, LIST_DECL, LIST_DEF, LIST_MEMBER, LIST_MEMBER_OFF, LIST_MEMBER_ON, MINUS,
+    NEWLINE, R_BRACE, R_PAREN, STRUCT_DECL, STRUCT_FIELD_DECL, VAR_DECL,
 };
 
 use super::Parser;
@@ -14,7 +14,7 @@ use super::types::{at_type_annotation, type_annotation, type_expr};
 ///
 /// ```text
 /// include_statement = { "INCLUDE" ~ INLINE_WS* ~ file_path }
-/// file_path = { (!NEWLINE ~ ANY)+ }
+/// file_path = { (!(NEWLINE | COMMENT) ~ ANY)+ }
 /// ```
 ///
 /// Whitespace after `INCLUDE` is **optional** (`INLINE_WS*`, not `+`) —
@@ -32,15 +32,16 @@ pub(crate) fn include_statement(p: &mut Parser<'_, '_>) {
     p.bump(); // KW_INCLUDE
     p.skip_ws();
 
-    // file_path: everything until newline
+    // file_path: everything until the line ends, or a comment starts
     p.start_node(FILE_PATH);
     if p.at_eof() || p.nth_raw(0) == NEWLINE {
         p.error("expected file path".into());
     }
-    while !p.at_eof() && p.nth_raw(0) != NEWLINE {
+    while !p.at_eof() && !matches!(p.nth_raw(0), NEWLINE | LINE_COMMENT | BLOCK_COMMENT) {
         p.bump();
     }
     p.finish_node();
+    p.skip_ws();
 
     if p.at(NEWLINE) {
         p.bump();
@@ -506,7 +507,10 @@ pub(crate) fn at_declaration(p: &Parser<'_, '_>) -> bool {
 /// `LIST` and `EXTERNAL` wherever a statement can stand, and what follows
 /// them still belongs to the body they're in.
 pub(crate) fn at_inline_declaration(p: &Parser<'_, '_>) -> bool {
-    matches!(p.current(), KW_VAR | KW_CONST | KW_LIST | KW_EXTERNAL)
+    matches!(
+        p.current(),
+        KW_VAR | KW_CONST | KW_LIST | KW_EXTERNAL | KW_INCLUDE
+    )
 }
 
 /// Dispatch to the correct declaration parser.

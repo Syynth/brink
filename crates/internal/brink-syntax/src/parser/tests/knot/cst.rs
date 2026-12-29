@@ -1264,9 +1264,9 @@ fn boundary_knot_goes_on_after_external() {
     );
 }
 
-/// Knot terminates at INCLUDE statement.
+/// A knot goes on after an INCLUDE, as in ink.
 #[test]
-fn boundary_knot_terminates_at_include() {
+fn boundary_knot_goes_on_after_include() {
     assert_equivalent(
         parse("== k ==\nA.\nINCLUDE other.ink\n"),
         cst!(SOURCE_FILE {
@@ -1280,10 +1280,10 @@ fn boundary_knot_terminates_at_include() {
                             TEXT
                         }
                     }
+                    INCLUDE_STMT {
+                        FILE_PATH
+                    }
                 }
-            }
-            INCLUDE_STMT {
-                FILE_PATH
             }
         }),
     );

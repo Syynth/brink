@@ -21,10 +21,11 @@ pub(super) fn lower_include(
         unreachable!("parser guarantees FILE_PATH node in INCLUDE_STMT")
     };
     let raw = file_path.text();
-    let cleaned = raw
+    let trimmed = raw.trim();
+    let cleaned = trimmed
         .strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))
-        .unwrap_or(&raw);
+        .unwrap_or(trimmed);
     Ok(IncludeSite {
         file_path: cleaned.to_owned(),
         ptr: scope.prov(NodeClass::Include, inc.syntax()),
