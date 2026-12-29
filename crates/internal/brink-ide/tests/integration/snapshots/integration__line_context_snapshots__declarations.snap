@@ -8,7 +8,7 @@ expression: "render_fixture(\"\\\nINCLUDE a.ink\nINCLUDE b.ink\nVAR health = 100
   2 |VAR health = 100| VarDecl w=0/TopLevel
   3 |CONST MAX = 10| VarDecl w=0/TopLevel
   4 |LIST moods = happy, sad,| VarDecl w=0/TopLevel
-  5 |    angry| Narrative w=0/TopLevel
+  5 |    angry| VarDecl w=0/TopLevel
   6 |EXTERNAL play_sound(name)| External w=0/TopLevel
   7 |=== start ===| KnotHeader w=0/TopLevel
   8 |-> END| Divert w=0/TopLevel
@@ -19,7 +19,7 @@ expression: "render_fixture(\"\\\nINCLUDE a.ink\nINCLUDE b.ink\nVAR health = 100
   2 |VAR health = 100| VarDecl w=0/TopLevel
   3 |CONST MAX = 10| VarDecl w=0/TopLevel
   4 |LIST moods = happy, sad,| VarDecl w=0/TopLevel
-  5 |    angry| Narrative w=0/TopLevel
+  5 |    angry| VarDecl w=0/TopLevel
   6 |EXTERNAL play_sound(name)| External w=0/TopLevel
   7 |=== start ===| KnotHeader w=0/TopLevel
   8 |-> END| Divert w=0/TopLevel
@@ -28,6 +28,6 @@ expression: "render_fixture(\"\\\nINCLUDE a.ink\nINCLUDE b.ink\nVAR health = 100
 0..1 from_start=false kind=Structural text=Some("INCLUDE … (2 files)")
 7..8 from_start=false kind=Structural text=None
 == RUNS (base) ==
-2..4 Machinery
+2..5 Machinery
 == RUNS (at-cue dialect) ==
-2..4 Machinery
+2..5 Machinery

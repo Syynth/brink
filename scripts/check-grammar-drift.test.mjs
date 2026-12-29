@@ -585,7 +585,7 @@ describe("Whitespace-primitive premise pin (#2728)", () => {
   });
 
   describe("KNOWN_UNCOVERED_TRIVIA_PRIMITIVES — real-repo siblings the name-based census can't see", () => {
-    it("skip_struct_body_trivia and skip_blank_lines exist and still match zero-or-more today", () => {
+    it("skip_line_breaks and skip_blank_lines exist and still match zero-or-more today", () => {
       assert.ok(KNOWN_UNCOVERED_TRIVIA_PRIMITIVES.length > 0);
       for (const { name, path } of KNOWN_UNCOVERED_TRIVIA_PRIMITIVES) {
         const text = readFileSync(join(REPO_ROOT, path), "utf8");

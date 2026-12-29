@@ -559,7 +559,8 @@ fn apply_structural_view(
     for span in &projection.spans {
         let start_line = idx.line_col(span.range.start()).0 as usize;
         match span.kind {
-            SpanKind::VarDecl | SpanKind::ConstDecl | SpanKind::ListDecl => {
+            // `ListMember`: a list's values can go on over several lines.
+            SpanKind::VarDecl | SpanKind::ConstDecl | SpanKind::ListDecl | SpanKind::ListMember => {
                 set_element(ctx, start_line, LineElement::VarDecl);
             }
             SpanKind::External => set_element(ctx, start_line, LineElement::External),

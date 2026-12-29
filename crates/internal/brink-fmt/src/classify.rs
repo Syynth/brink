@@ -196,7 +196,7 @@ fn comment_handled_by_construct(tok: &brink_syntax::SyntaxToken) -> bool {
             // `render_struct_decl` / `format_struct_decl_single_line` walk
             // only the region strictly between `#{` and `}` (comments there
             // are direct children of `STRUCT_DECL`, see the parser's
-            // `skip_struct_body_trivia`). A comment outside the braces
+            // `skip_line_breaks`). A comment outside the braces
             // (e.g. `STRUCT Point /* c */ = #{…}`) would be dropped.
             SyntaxKind::STRUCT_DECL => {
                 let open = anc

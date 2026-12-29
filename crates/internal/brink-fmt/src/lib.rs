@@ -1057,7 +1057,7 @@ STRUCT Point=#{x:int,y: float}
         assert_eq!(fmt(&once), once, "formatting is idempotent");
     }
 
-    // `skip_struct_body_trivia` (brink-syntax parser/declaration.rs) bumps
+    // `skip_line_breaks` (brink-syntax parser/declaration.rs) bumps
     // `LINE_COMMENT`/`BLOCK_COMMENT` tokens as direct children of
     // `STRUCT_DECL`, not as children of any `STRUCT_FIELD_DECL`. The
     // multiline and single-line renderers both need to walk the node's own
