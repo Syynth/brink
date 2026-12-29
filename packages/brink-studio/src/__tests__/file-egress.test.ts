@@ -509,6 +509,91 @@ describe("file.save / file.saveAll", () => {
 
 // ── StudioApi pull surface ──────────────────────────────────────────
 
+// Everything an edit sets off hangs off one 500 ms timer in the view. A tab
+// switch or an open Settings takes the view away, and once took that with it
+// (#3137).
+describe("a view that goes away right after an edit", () => {
+  async function harness() {
+    const { project, batches } = await makeProject();
+    const onCompileResult = vi.fn();
+    const documents = new DocumentSessions(project, { onCompileResult });
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const mount = () => {
+      const dispose = documents.mountView("main.ink", "g1", container);
+      const dom = container.querySelector<HTMLElement>(".cm-editor");
+      const view = dom === null ? null : EditorView.findFromDOM(dom);
+      if (view === null) throw new Error("no editor mounted");
+      return { dispose, view };
+    };
+    const settle = () => vi.advanceTimersByTimeAsync(2000);
+    const { dispose, view } = mount();
+    await settle();
+    onCompileResult.mockClear();
+    return { project, batches, documents, onCompileResult, mount, settle, dispose, view };
+  }
+  const edit = (view: EditorView) =>
+    view.dispatch({ changes: { from: 0, to: 0, insert: "// edited\n" } });
+
+  it("leaves the file marked as changed, and tells the host", async () => {
+    const h = await harness();
+    edit(h.view);
+    h.dispose();
+    expect(h.project.dirtyPaths()).toEqual(["main.ink"]);
+    await h.settle();
+    expect(h.batches.flat().map((change) => change.content)).toEqual([`// edited\n${MAIN_INK}`]);
+  });
+
+  it("still delivers a compile of the edit", async () => {
+    const h = await harness();
+    edit(h.view);
+    h.dispose();
+    await h.settle();
+    expect(h.onCompileResult).toHaveBeenCalledTimes(1);
+  });
+
+  it("delivers a compile that was already running", async () => {
+    const h = await harness();
+    edit(h.view);
+    // The timer fires, but nothing awaited has landed yet.
+    vi.advanceTimersByTime(500);
+    h.dispose();
+    expect(h.onCompileResult).not.toHaveBeenCalled();
+    await h.settle();
+    expect(h.onCompileResult).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a file that was emptied, but not one that was deleted", async () => {
+    const emptied = await harness();
+    emptied.view.dispatch({ changes: { from: 0, to: MAIN_INK.length, insert: "" } });
+    emptied.dispose();
+    expect(emptied.project.dirtyPaths()).toEqual(["main.ink"]);
+
+    const deleted = await harness();
+    edit(deleted.view);
+    deleted.project.getSession().removeFile("main.ink");
+    const notify = vi.spyOn(deleted.project, "notifyFileChanged");
+    deleted.dispose();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("reports nothing when there was no edit", async () => {
+    const h = await harness();
+    const notify = vi.spyOn(h.project, "notifyFileChanged");
+    const compile = vi.spyOn(h.project, "compileProjectAsync");
+    h.dispose();
+    const again = h.mount();
+    await h.settle();
+    notify.mockClear();
+    compile.mockClear();
+    again.dispose();
+    await h.settle();
+    expect(notify).not.toHaveBeenCalled();
+    expect(compile).not.toHaveBeenCalled();
+    expect(h.project.dirtyPaths()).toEqual([]);
+  });
+});
+
 describe("StudioApi egress surface", () => {
   it("getFiles / getDirtyFiles read through the project; dirtyFiles rides public state", async () => {
     const { project } = await makeProject({ withHook: false });

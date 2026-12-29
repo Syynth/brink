@@ -392,6 +392,11 @@ interface ViewSlot {
    *  re-applies it correctly once measurement settles. */
   scrollSnapshot: StateEffect<unknown> | null;
   extensions: Extension[] | null;
+  /** The author's edits in this view that the project hasn't been told of
+   *  yet: not marked as changed, nothing for the host. */
+  unreported: boolean;
+  /** The author's edits in this view that no delivered compile has yet. */
+  uncompiled: boolean;
 }
 
 /** Documents whose last scroll offset is remembered after their tab closes.
@@ -621,6 +626,8 @@ export class DocumentSessions {
         scrollTop: this.scrollMemory.get(docKey) ?? 0,
         scrollSnapshot: null,
         extensions: null,
+        unreported: false,
+        uncompiled: false,
       };
       this.slots.set(id, slot);
     }
@@ -748,6 +755,7 @@ export class DocumentSessions {
     refreshBreakpointsInView(view);
 
     return () => {
+      this.settleEdits(slot);
       this.unmountSlot(slot, { snapshot: true });
     };
   }
@@ -1210,7 +1218,28 @@ export class DocumentSessions {
   private flushSlot(slot: ViewSlot): void {
     if (slot.view === null) return;
     slot.handle?.pushSource(slot.view.state.doc.toString());
+    this.reportEdits(slot);
+  }
+
+  private reportEdits(slot: ViewSlot): void {
+    slot.unreported = false;
     this.project.notifyFileChanged(slot.path);
+  }
+
+  /**
+   * Do now what a view that is about to go away still owes for its edits.
+   * Both normally ride the view's debounced compile, which goes with it. So
+   * a tab switch right after an edit left the file unmarked, where "Save
+   * All" skipped it, and left the Story Graph on the old program (#3137).
+   * The session has the text already.
+   */
+  private settleEdits(slot: ViewSlot): void {
+    // A file that was deleted meanwhile has nothing to report.
+    if (slot.unreported && this.project.getSession().getFileSource(slot.path) !== null) {
+      this.reportEdits(slot);
+    }
+    if (slot.uncompiled) this.triggerCompile();
+    slot.uncompiled = false;
   }
 
   // ── Private: mount plumbing ──────────────────────────────────────
@@ -1405,7 +1434,7 @@ export class DocumentSessions {
       dialect: this.project.getConfiguredDialogueDialect() ?? this.options.dialect,
       compile: (source) => {
         slot.handle?.pushSource(source);
-        project.notifyFileChanged(slot.path);
+        this.reportEdits(slot);
         // Kick off async INCLUDE resolution — next compile picks up new files.
         // Rejects if destroy() lands mid-await (#2802's assertLive, this PR) —
         // this call site has no result to await and nothing to react to a
@@ -1417,7 +1446,10 @@ export class DocumentSessions {
         // under its own staleness guards.
         return project.compileProjectAsync();
       },
-      onCompile: (result) => this.deliverCompile(result),
+      onCompile: (result) => {
+        slot.uncompiled = false;
+        this.deliverCompile(result);
+      },
       // No re-push (#14): the source for this transaction was already pushed by
       // the elementTypeField StateField (CM runs StateFields before decoration
       // facets), so every per-keystroke query just reads by DocId.
@@ -1756,6 +1788,8 @@ export class DocumentSessions {
       );
 
       if (update.docChanged && !mirrored) {
+        slot.unreported = true;
+        slot.uncompiled = true;
         this.callbacks.onDocEdited?.(slot.docKey, slot.groupId);
         perfTime("cm.slotListener.mirrorEdit", () =>
           this.mirrorEdit(slot, update.changes, docString(update.state)),

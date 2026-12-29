@@ -230,16 +230,9 @@ test.describe.skip("story graph document", () => {
     // Prove the edit landed before blaming the graph for not showing it.
     await expect(page.locator(".cm-content").first()).toContainText("xyzzy");
 
-    // This settle is NOT ordinary flakiness padding — it waits for a
-    // RECOMPILE (#3137). The graph renders the last compiled program, and the
-    // compile is debounced 500ms in `diagnostics.ts`; `destroy()` cancels a
-    // pending one, and opening the graph unmounts the editor (one occupant).
-    // So opening it inside that window shows the pre-edit program.
-    //
-    // Note what this is NOT: the SOURCE is not lost. It reaches the session
-    // synchronously on the transaction, so a save writes the right text —
-    // measured, after an earlier version of this comment claimed otherwise.
-    await page.waitForTimeout(2500);
+    // Straight away, within the editor's 500 ms compile timer. Opening the
+    // graph takes the editor away, and must not take the compile with it
+    // (#3137).
     await openStoryGraph(page);
     await expect(graphNode(page, "xyzzy")).toBeAttached({ timeout: 15000 });
   });
