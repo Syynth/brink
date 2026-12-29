@@ -201,15 +201,14 @@ fn fold_weave_at_depth(items: Vec<WeaveItem>, base_depth: usize) -> Block {
             }
             WeaveItem::Continuation { block, depth } => {
                 if choice_acc.is_empty() {
-                    // When a new labeled gather arrives while a previous
-                    // labeled gather is pending, nest the new gather (and
-                    // everything after it) inside the previous one.  This
-                    // mirrors inklecate's tail-nesting: `-> opts` loops
-                    // back to opts, and because test is nested inside opts,
-                    // test is naturally re-entered.
+                    // When a gather arrives while a previous labeled gather
+                    // is pending, nest it (and everything after it) inside
+                    // the previous one.  This mirrors inklecate's
+                    // tail-nesting: `-> opts` loops back to opts, and because
+                    // test is nested inside opts, test is naturally
+                    // re-entered.
                     if let Some(start) = gather_stmts_start.take()
                         && let Some(prev_label) = last_standalone_label.take()
-                        && block.label.is_some()
                     {
                         let mut gather_stmts = stmts.split_off(start);
                         // Recurse: fold the new gather + remaining items.
