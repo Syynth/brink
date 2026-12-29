@@ -153,7 +153,7 @@ run=$(run_with_timeout 120 gh run list --repo Syynth/brink --workflow=desktop-re
 # The workflow names artifacts brink-desktop-<matrix.artifact>.
 run_with_timeout 600 gh run download "$run" --repo Syynth/brink -n brink-desktop-linux-x86_64 -D "$art" \
   || die "brink-desktop-linux-x86_64 artifact missing on run $run"
-find "$art" -mindepth 2 -type f -exec sh -c 'for f do mv -n "$f" "$1"; done' sh "$art" {} +
+find "$art" -mindepth 2 -type f -exec sh -c 'dest=$1; shift; for f do mv -n "$f" "$dest"; done' sh "$art" {} +
 find "$art" -mindepth 1 -type d -empty -delete
 
 # GitHub rewrites asset names on upload ([^A-Za-z0-9._-] -> '.'); normalize

@@ -996,6 +996,12 @@ jobs:
       - name: Typecheck
         if: ${{ !contains(needs.plan.outputs.skip, ',frontend,') }}
         run: pnpm --filter @brink-lang/studio typecheck
+      # What `pnpm release` builds before it publishes (#3279). The type
+      # declarations are built from each package's own dependencies, so this
+      # catches a missing one that the typecheck's alias map hides.
+      - name: Build the published packages
+        if: ${{ !contains(needs.plan.outputs.skip, ',frontend,') }}
+        run: pnpm run build:packages
       # ink-editor's own suite (#2559) — runs before the studio suite so a
       # regression in the published editor package is attributed to the
       # right package's CI step rather than surfacing only as a studio

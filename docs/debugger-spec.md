@@ -835,17 +835,12 @@ The construct is statement-only and tunnel-only: awaiting composition
 happens through `Tunnel` frames, never `Function`
 (`docs/flow-suspension-spec.md` §4).
 
-⚠ **Contested claim, do not rely on it here.** `docs/flow-suspension-spec.md`
-§3 also says "Mid-expression `await` is permanently out (statement only)",
-but the later block/effect-model ruling (`docs/decision-log.md`,
-2026-07-20) ruled that "any operand-position suspension (await, choice,
-coroutine call — no carve-out) is legal at the surface and ANF-lowered to
-a statement boundary." The two disagree and the spec was never updated; a
-third gap between `effects-spec.md` §13.1 and `flow-suspension-spec.md`
-§3 is already flagged in the log as deferred "for a later pass". Tracked
-in #3194. The stepping model below holds either way — ANF lowering means
-a park is a statement boundary *by the time it reaches LIR*, which is the
-only level this document maps.
+A park inside an expression isn't accepted today, but it is ruled legal:
+lowering is to move it to a statement of its own
+(`docs/flow-suspension-spec.md` §3, `docs/block-effect-model.md` §8). The
+stepping model below holds either way, because a park is a statement
+boundary *by the time it reaches LIR*, which is the only level this
+document maps.
 
 A park does not push or pop a `CallFrameType` — it suspends the **entire
 flow** via the FlowFrame model (`docs/flow-suspension-spec.md` §2) and
