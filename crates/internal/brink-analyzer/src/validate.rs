@@ -126,6 +126,12 @@ fn block_has_divert(block: &Block) -> bool {
         Stmt::Divert(_) | Stmt::TunnelCall(_) | Stmt::ThreadStart(_) => true,
         Stmt::Conditional(cond) => cond.branches.iter().all(|b| block_has_divert(&b.body)),
         Stmt::LabeledBlock(inner) => block_has_divert(inner),
+        // Nested choices end at the gather after them, or each on its own.
+        Stmt::ChoiceSet(cs) => {
+            block_has_divert(&cs.continuation)
+                || (cs.continuation.stmts.is_empty()
+                    && cs.choices.iter().all(choice_has_explicit_divert))
+        }
         _ => false,
     })
 }
