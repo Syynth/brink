@@ -1,6 +1,6 @@
 use crate::SyntaxKind::{
-    DIVERT, EOF, GATHER, GATHER_DASHES, HASH, IDENT, L_PAREN, MINUS, NEWLINE, PLUS, R_PAREN, STAR,
-    THREAD, TUNNEL_ONWARDS,
+    DIVERT, EOF, GATHER, GATHER_DASHES, HASH, IDENT, KW_TODO, L_PAREN, MINUS, NEWLINE, PLUS,
+    R_PAREN, STAR, THREAD, TILDE, TUNNEL_ONWARDS,
 };
 
 use super::Parser;
@@ -13,6 +13,9 @@ use super::Parser;
 ///
 /// When `*` or `+` follows the dashes (and optional label), the gather embeds
 /// an inline choice — e.g. `- * hello` is a gather with a choice on the same line.
+///
+/// Before a logic line, a declaration or a `TODO`, the gather ends without its
+/// `NEWLINE`: `- ~ x = 1` is a gather and then a logic line.
 pub(crate) fn gather_line(p: &mut Parser<'_, '_>) {
     p.start_node(GATHER);
 
@@ -24,6 +27,13 @@ pub(crate) fn gather_line(p: &mut Parser<'_, '_>) {
     if p.current() == L_PAREN && p.nth(1) == IDENT && p.nth(2) == R_PAREN {
         super::choice::label(p);
         p.skip_ws();
+    }
+
+    // A statement on the same line (`- ~ x = 1`) is parsed next, as if it
+    // stood on a line of its own.
+    if matches!(p.current(), TILDE | KW_TODO) || super::declaration::at_declaration(p) {
+        p.finish_node();
+        return;
     }
 
     // Inline choice on the same line (e.g. `- * hello`)
