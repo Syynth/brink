@@ -14,7 +14,8 @@
 // Run the harness directly with `pnpm test:refresh-lockfiles` when iterating —
 // its own output names each assertion.
 
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
@@ -40,4 +41,16 @@ test("scripts/refresh-excluded-lockfiles.test.sh passes", { timeout: 120_000 }, 
   // Non-vacuity: a harness that ran nothing would also exit 0.
   const passes = (output.match(/^ok - /gm) ?? []).length;
   assert.equal(passes >= 15, true, `expected the harness to report 15+ assertions, saw ${passes}:\n${output}`);
+});
+
+// Without the table, cargo refuses the crate in a git worktree that is inside
+// another checkout: it takes the outer checkout for the crate's workspace
+// (#3151).
+test("every separate workspace has a [workspace] table", () => {
+  const root = resolve(here, "..");
+  const lockfiles = execFileSync("git", ["ls-files", "*/Cargo.lock"], { cwd: root, encoding: "utf8" });
+  const manifests = lockfiles.trim().split("\n").map((path) => path.replace(/lock$/, "toml"));
+  assert.ok(manifests.length >= 8, `found only ${manifests.join(", ")}`);
+  const without = manifests.filter((path) => !/^\[workspace\]/m.test(readFileSync(join(root, path), "utf8")));
+  assert.deepEqual(without, []);
 });

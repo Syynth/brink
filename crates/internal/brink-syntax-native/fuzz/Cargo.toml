@@ -7,6 +7,10 @@ edition = "2024"
 [package.metadata]
 cargo-fuzz = true
 
+# Its own workspace. The root `exclude` alone isn't enough in a git worktree
+# inside another checkout: cargo then goes on to the outer checkout (#3151).
+[workspace]
+
 [dependencies]
 libfuzzer-sys = "0.4"
 brink-syntax-native = { path = ".." }

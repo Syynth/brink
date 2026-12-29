@@ -4,6 +4,10 @@ version = "0.0.1"
 edition = "2024"
 publish = false
 
+# Its own workspace. The root `exclude` alone isn't enough in a git worktree
+# inside another checkout: cargo then goes on to the outer checkout (#3151).
+[workspace]
+
 [dependencies]
 brink-runtime = { path = "../../../crates/brink-runtime" }
 # `test-util` (issue #2168): this tool compiles a fixture story straight off
