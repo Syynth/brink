@@ -3164,6 +3164,93 @@ fn native_homonym_flows_coexist_under_the_default_dialect() {
     }
 }
 
+/// A background pass that still has a file when it is closed must not put the
+/// file's diagnostics back: no later pass has the file, so nothing would ever
+/// clear them.
+#[test]
+fn closing_a_file_clears_its_diagnostics_for_good() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_brink-lsp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("failed to start brink-lsp");
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let notify = |stdin: &mut _, method: &str, params: Value| {
+        send(
+            stdin,
+            &json!({"jsonrpc": "2.0", "method": method, "params": params}),
+        );
+    };
+
+    send(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"capabilities": {}, "rootUri": Value::Null},
+        }),
+    );
+    let _ = recv_response(&mut stdout, 1);
+    notify(&mut stdin, "initialized", json!({}));
+
+    let uri = "file:///tmp/closed_file_test_story.ink";
+    notify(
+        &mut stdin,
+        "textDocument/didOpen",
+        json!({"textDocument": {
+            "uri": uri, "languageId": "ink", "version": 1, "text": "-> nowhere\n",
+        }}),
+    );
+    let shows_an_error = |msg: &Value| {
+        msg["method"] == "textDocument/publishDiagnostics"
+            && msg["params"]["uri"] == uri
+            && msg["params"]["diagnostics"]
+                .as_array()
+                .is_some_and(|diags| !diags.is_empty())
+    };
+    while !shows_an_error(&recv(&mut stdout)) {}
+
+    // Starts a pass, and closes the file while it may be running.
+    notify(
+        &mut stdin,
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": "Hi.\n-> nowhere\n"}],
+        }),
+    );
+    notify(
+        &mut stdin,
+        "textDocument/didClose",
+        json!({"textDocument": {"uri": uri}}),
+    );
+
+    let mut closed = false;
+    loop {
+        let msg = recv(&mut stdout);
+        if msg["method"] == "textDocument/publishDiagnostics" && msg["params"]["uri"] == uri {
+            assert!(
+                !closed || !shows_an_error(&msg),
+                "diagnostics of a closed file: {msg}"
+            );
+            // The change's own quick publish is empty too, but has a version.
+            closed |= !shows_an_error(&msg) && msg["params"]["version"].is_null();
+        } else if msg["method"] == "$/brink/backgroundAnalysisComplete"
+            && msg["params"]["file_count"] == 0
+            && closed
+        {
+            break;
+        }
+    }
+
+    drop(stdin);
+    drop(stdout);
+    let _ = child.wait();
+}
+
 /// Undeclared-rename detection (issue #1672 part 2, docs/modules-spec.md
 /// §5): hand-renaming a knot — a plain text edit, never going through the
 /// IDE's own F2 rename refactor (`brink_ide::rename`, which stamps `#@was`
@@ -3276,34 +3363,23 @@ fn hand_renaming_a_knot_surfaces_an_undeclared_rename_hint_that_survives_backgro
         if msg["method"] == "textDocument/publishDiagnostics" && msg["params"]["uri"] == file_uri {
             if let Some(diags) = msg["params"]["diagnostics"].as_array() {
                 last_diags_for_uri = Some(diags.clone());
-                if diags.iter().any(|d| d["code"] == "rename-suspicion") {
-                    first_seen_suspicion = true;
-                }
+                let has_hint = diags.iter().any(|d| d["code"] == "rename-suspicion");
+                // A pass that was already running when the rename arrived
+                // knows only the old text. Its results are older than the
+                // rename's own and must not replace them (#3094).
+                assert!(
+                    has_hint || !first_seen_suspicion,
+                    "a later publish took the hint away: {diags:?}"
+                );
+                first_seen_suspicion |= has_hint;
             }
         } else if first_seen_suspicion
             && msg["method"] == "$/brink/backgroundAnalysisComplete"
             && msg["params"]["file_count"].as_u64().is_some_and(|c| c >= 1)
-            && last_diags_for_uri
-                .as_ref()
-                .is_some_and(|diags| diags.iter().any(|d| d["code"] == "rename-suspicion"))
         {
-            // A background pass completing *after* the hint first appeared
-            // is the stop signal — but only once the LAST publish for the
-            // file still carries the hint. The first completion after the
-            // hint is NOT guaranteed to be the pass that read the renamed
-            // db: a pass already in flight when `did_change` landed (e.g.
-            // the startup-triggered one, reading pre-rename content) can
-            // complete after `publish_perfile_diagnostics` set
-            // `first_seen_suspicion`, clobbering the per-file publish with
-            // a stale empty set — the exact ordering a contended CI runner
-            // produced (PR #3290's `Test` job). When that happens, the
-            // buffered wakeup (`tokio::sync::Notify::notify_one` holds at
-            // least one) still owes us a further pass that DID read the
-            // renamed content, so keep reading; its publish re-carries the
-            // hint and its completion satisfies this arm. Coalescing can
-            // merge triggers into that one pass but never drops the
-            // buffered wakeup, so this cannot hang — and `MAX_MESSAGES`
-            // bounds the loop regardless.
+            // Every edit wakes the loop after its own publish, so a pass that
+            // has read the rename is done or still to come. This may be the
+            // completion of an older one, which published nothing here.
             break;
         }
     }
