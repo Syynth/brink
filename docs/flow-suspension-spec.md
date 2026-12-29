@@ -1,4 +1,4 @@
-# Flow suspension & `await` — the FlowFrame model
+# Flow suspension — the FlowFrame model
 
 Status: **DESIGNED 2026-07-16, implementation parked** (post-T2; its
 own milestone when scheduled — format + compiler + runtime + host
@@ -8,12 +8,27 @@ contract this plugs into), `docs/t1c-spec.md` (fn-value conditions),
 `docs/modules-spec.md` §5 (the rehydration machinery frame drift
 rides). Tracked at #889.
 
+**What an author writes** differs per surface. Both lower to the same HIR
+node, `AwaitStmt`:
+
+| surface | one-shot | persistent |
+|---|---|---|
+| `.brink` | `until <cond>;` | none |
+| `.ink` (brink extension) | `~ await <cond>` | `while await <cond> { … }`, inside a `~ { … }` block |
+
+`await` was retired in `.brink` on 2026-07-23 (§3). In the rest of this
+document "await", "await site" and "awaiting" name the mechanism, on either
+surface.
+
+**Neither compiles to a story yet.** Both parse, and lowering stops with
+`E052`.
+
 ## 1. Why this exists
 
 Two needs converge on one model:
 
 - **Yielding flows**: ink that sleeps and wakes —
-  `~ while await alarm_raised { … }` — ambient NPC logic written as
+  `while await alarm_raised { … }` — ambient NPC logic written as
   ink, parked at zero cost between wakes (the §13.1 wake contract).
 - **Durable save-at-any-park**: today's `SaveState` carries world
   state only (globals/visits/RNG — verified: no position or callstack
@@ -59,19 +74,51 @@ container/DefinitionId identity — the same contract as saves,
 computation = a state-machine *value*) at ink's granularity, built
 from save-grade materials.
 
-## 3. `await` — RULED syntax
+## 3. The park statement: `until` and `~ await` — RULED syntax
 
-Statement position, logic blocks only (the seam rule keeps narrative
-out of hot loops). The facility doctrine demands syntax: an intrinsic
-call that split the turn would lie about its call shape.
+A park waits for a **condition**, not for a value: the flow stops until the
+condition is true, and the wake machinery evaluates it again when something
+it reads has changed.
+
+### `.brink`: `until`
+
+```brink
+until gold > 100;             // in code
+~ until gold > 100            // on a line of its own in prose
+```
+
+Ruled 2026-07-23 (`docs/decision-log.md`, "Code-ground sitting", items 4–8):
+
+- **`until`, not `await`.** `await` suggests a value that arrives later.
+- **The condition is pure and boolean, and the checker enforces it.** The
+  wake machinery evaluates it again and again, and what it reads is what
+  the flow wakes on. The purity check (`E105`) runs today only in a project
+  with `dialect = "brink"`; whether it should always run for `.brink` is
+  open (`docs/effects-spec.md` §10, #2099).
+- **`until` is written; suspending is inferred.** A flow with an `until` in
+  it, or a call that suspends, gets that in its effect row. The author
+  annotates nothing.
+- **There is no construct that waits for a value.** A value from the engine
+  or another flow is a plain call, return or choice, which may suspend.
+- **Waiting for time is a condition too:** `until elapsed(seconds(5));`. That
+  makes "the door opens, or 30 seconds pass" one condition. It needs a clock
+  the engine provides.
+
+### `.ink`: `~ await`
+
+Whether this should be renamed to match `.brink` is open (#3195).
 
 ```ink
 ~ await gold > 100            // one-shot (wake_once semantics)
 ~ await some_fn_value         // dynamic condition: fn(): bool value
-~ while await alarm_raised {  // persistent; exits when the host
-    // bounded work            //   cancels the policy (false arm)
+~ {
+    while await alarm_raised {  // persistent; exits when the host
+        // bounded work         //   cancels the policy (false arm)
+    }
 }
 ```
+
+### Both
 
 - **Direct-expression conditions** capture as compiler-synthesized
   pure fns. Their identity = the await site's synthesized
@@ -85,7 +132,10 @@ call that split the turn would lie about its call shape.
   arm → clean loop exit.
 - Host wake *sources* (next-frame etc.) remain host-side API
   (`wake_when`, §13.1); an ink spelling for them is PROPOSED-only.
-- **Mid-expression `await` is permanently out** (statement only).
+- **Position.** Today both are statements only. This section used to rule out
+  a park inside an expression for good; the 2026-07-20 ruling
+  (`docs/block-effect-model.md` §8) dropped that. Such a park is to be moved
+  to a statement of its own when lowering, which isn't built.
 
 ## 4. Composition: tunnels await, functions never — RULED
 

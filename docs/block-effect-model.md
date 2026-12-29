@@ -376,9 +376,8 @@ synchronous per §4 — coloring is unaffected.)
   The ladder (§4 here) is a superset; the fn/tunnel boundary is two of its
   rungs. Nothing in §4 there is contradicted.
 - **`flow-suspension-spec` §3 (`await` statement-only) — a *surface* rule,
-  scoped to await.** This model liberalizes *choice/value* blocks (via
-  ANF), not await, unless overridden. §3's machinery is untouched; only its
-  surface reach is discussed.
+  scoped to await, now dropped.** §8 above rules that await gets the same
+  liberal surface as choice and value blocks. §3's machinery is untouched.
 - **`flow-suspension-spec` §2/§5/§11 (FlowFrame, spill, splitting) —
   reused wholesale** as the coroutine substrate.
 - **`effects-spec` — extended, not forked.** New rows (Emit, Transfer,
