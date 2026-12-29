@@ -2,8 +2,8 @@ use crate::SyntaxKind::{
     COLON, COMMA, CONST_DECL, EQ, EXTERNAL_DECL, FILE_PATH, FUNCTION_PARAM_LIST, HASH, IDENT,
     IDENTIFIER, IMPORT_ITEM, IMPORT_LIST, IMPORT_MODULE, IMPORT_STMT, INCLUDE_STMT, INTEGER,
     KW_CONST, KW_EXTERNAL, KW_IMPORT, KW_INCLUDE, KW_LIST, KW_VAR, L_BRACE, L_PAREN, LIST_DECL,
-    LIST_DEF, LIST_MEMBER, LIST_MEMBER_OFF, LIST_MEMBER_ON, NEWLINE, R_BRACE, R_PAREN, STRUCT_DECL,
-    STRUCT_FIELD_DECL, VAR_DECL,
+    LIST_DEF, LIST_MEMBER, LIST_MEMBER_OFF, LIST_MEMBER_ON, MINUS, NEWLINE, R_BRACE, R_PAREN,
+    STRUCT_DECL, STRUCT_FIELD_DECL, VAR_DECL,
 };
 
 use super::Parser;
@@ -292,8 +292,12 @@ pub(crate) fn const_declaration(p: &mut Parser<'_, '_>) {
 /// list_declaration = { "LIST" ~ INLINE_WS* ~ identifier ~ INLINE_WS* ~ "=" ~ INLINE_WS* ~ list_definition ~ NEWLINE }
 /// list_definition = { list_member ~ ("," ~ list_member)* }
 /// list_member = { list_member_on | list_member_off }
-/// list_member_on = { "(" ~ identifier ~ ("=" ~ integer)? ~ ")" }
-/// list_member_off = { identifier ~ ("=" ~ integer)? }
+/// list_member_on = {
+///     "(" ~ identifier ~ list_member_value? ~ ")"
+///   | "(" ~ identifier ~ ")" ~ list_member_value?
+/// }
+/// list_member_off = { identifier ~ list_member_value? }
+/// list_member_value = { "=" ~ "-"? ~ integer }
 /// ```
 ///
 /// Whitespace after `LIST` is **optional** (`INLINE_WS*`, not `+`) — same
@@ -339,7 +343,7 @@ fn list_definition(p: &mut Parser<'_, '_>) {
 fn list_member(p: &mut Parser<'_, '_>) {
     p.start_node(LIST_MEMBER);
     if p.current() == L_PAREN {
-        // list_member_on: (ident) or (ident = int)
+        // list_member_on: (ident), (ident = int) or (ident) = int
         p.start_node(LIST_MEMBER_ON);
         p.bump(); // (
         p.skip_ws();
@@ -347,25 +351,33 @@ fn list_member(p: &mut Parser<'_, '_>) {
         // C# reference: InkParser_Logic.cs treats list item names as plain identifiers.
         p.expect_ident_or_keyword();
         p.skip_ws();
-        if p.eat(EQ) {
+        if p.eat(R_PAREN) {
+            list_member_value(p);
+        } else {
+            list_member_value(p);
             p.skip_ws();
-            p.expect(INTEGER);
+            p.expect(R_PAREN);
         }
-        p.skip_ws();
-        p.expect(R_PAREN);
         p.finish_node();
     } else {
         // list_member_off: ident or ident = int
         p.start_node(LIST_MEMBER_OFF);
         p.expect_ident_or_keyword();
-        p.skip_ws();
-        if p.eat(EQ) {
-            p.skip_ws();
-            p.expect(INTEGER);
-        }
+        list_member_value(p);
         p.finish_node();
     }
     p.finish_node();
+}
+
+/// Parse a list member's `= int` or `= -int`, if there is one.
+fn list_member_value(p: &mut Parser<'_, '_>) {
+    p.skip_ws();
+    if p.eat(EQ) {
+        p.skip_ws();
+        p.eat(MINUS);
+        p.skip_ws();
+        p.expect(INTEGER);
+    }
 }
 
 /// Parse `STRUCT Name = #{ field: type, … }\n` (TM-4b,

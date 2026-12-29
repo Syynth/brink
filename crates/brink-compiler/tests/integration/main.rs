@@ -63,6 +63,7 @@ mod issue_3819_choice_tags;
 mod issue_3821_skipped_choice_tags;
 mod issue_3823_mixed_types;
 mod issue_3824_branch_conditions;
+mod issue_3825_list_values;
 mod ns_a4_ordering;
 mod seq_verbs;
 mod t1b_dialect_gate;
