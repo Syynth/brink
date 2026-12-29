@@ -1,0 +1,115 @@
+{
+  "steps": [
+    {
+      "text": "sad\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "He said: nothing much\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "He said: no it is 8:30 some\n",
+      "tags": [],
+      "outcome": {
+        "Choices": {
+          "presented": [
+            {
+              "text": "Again",
+              "index": 0,
+              "tags": []
+            },
+            {
+              "text": "Stop",
+              "index": 1,
+              "tags": []
+            }
+          ],
+          "selected": 0
+        }
+      },
+      "variable_changes": {
+        "mood": -2
+      },
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "very\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "sad\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "low\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "yes it is 9:30 some\n",
+      "tags": [],
+      "outcome": {
+        "Choices": {
+          "presented": [
+            {
+              "text": "Again",
+              "index": 0,
+              "tags": []
+            },
+            {
+              "text": "Stop",
+              "index": 1,
+              "tags": []
+            }
+          ],
+          "selected": 1
+        }
+      },
+      "variable_changes": {
+        "mood": -3
+      },
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "",
+      "tags": [],
+      "outcome": "Ended",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 2
+    }
+  ],
+  "outcome": "Ended",
+  "choice_path": [
+    0,
+    1
+  ],
+  "initial_state": {
+    "variables": {
+      "mood": -1
+    },
+    "turn_index": 0
+  }
+}

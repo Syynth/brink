@@ -31,6 +31,33 @@ fn multiline_two_cond_branches() {
     );
 }
 
+/// A case can start with a minus, and text can have a colon (#3824).
+#[test]
+fn multiline_minus_case_and_text_with_a_colon() {
+    assert_equivalent(
+        parse("{\n- -1: a\n- he said: b\n}\n"),
+        cst!(SOURCE_FILE {
+            MULTILINE_BLOCK {
+                MULTILINE_BRANCHES_COND {
+                    MULTILINE_BRANCH_COND {
+                        PREFIX_EXPR {
+                            INTEGER_LIT
+                        }
+                        MULTILINE_BRANCH_BODY {
+                            TEXT
+                        }
+                    }
+                    MULTILINE_BRANCH_COND {
+                        MULTILINE_BRANCH_BODY {
+                            TEXT
+                        }
+                    }
+                }
+            }
+        }),
+    );
+}
+
 /// Three conditional branches with else.
 #[test]
 fn multiline_three_cond_branches() {
