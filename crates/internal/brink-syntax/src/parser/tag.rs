@@ -18,7 +18,7 @@ pub(crate) fn tag_line(p: &mut Parser<'_, '_>, in_block: bool) {
     super::divert::trailing_divert(p);
     if p.at(NEWLINE) {
         p.bump();
-    } else if !p.at_eof() && (!in_block || !p.at(R_BRACE)) {
+    } else if !p.at(EOF) && (!in_block || !p.at(R_BRACE)) {
         p.error("expected newline after tags".into());
     }
     p.finish_node();

@@ -108,7 +108,7 @@ pub(crate) fn choice(p: &mut Parser<'_, '_>) {
     // Trailing newline
     if p.at(NEWLINE) {
         p.bump();
-    } else if !p.at_eof() {
+    } else if !p.at(EOF) {
         p.error("expected newline after choice".into());
     }
 
