@@ -31,73 +31,34 @@ async function runPaletteCommand(page: Page, title: string): Promise<void> {
   await page.keyboard.press("Enter");
 }
 
-/**
- * Drive the session to the named choice and click it. Two phases, each robust
- * to slow CI runners (the source of the prior flake):
- *
- * 1. **Advance the intro** by clicking Continue, waiting for the transcript to
- *    actually grow between clicks (never reads a half-rendered choice set),
- *    until the target choice first appears.
- * 2. **Select the target** by retry-clicking *only* the target button. The pane
- *    renders `hasPending ? [Continue] : [choices]` and `hasPending` can briefly
- *    flicker at a choice point, so the target button comes and goes — but a
- *    locator scoped to its text can never match Continue, so retrying can only
- *    ever land the real choice (never advance past it), it just waits out the
- *    flicker. We deliberately stop clicking Continue here: dispatching continue
- *    at a choice point is what aggravates the wobble.
- */
+/** Click Continue until the named choice is on offer, then pick it. */
 async function continueToChoice(pane: Locator, choice: string): Promise<void> {
   const target = pane.locator(".choices button", { hasText: choice });
   const continueBtn = pane.locator(".choices button", { hasText: "Continue" });
 
-  // Phase 1 — advance until the choice point is reached.
-  for (let i = 0; i < 40; i++) {
-    await expect(pane.locator(".choices button").first()).toBeVisible();
-    if ((await target.count()) > 0) break;
-    if ((await continueBtn.count()) === 0) {
-      await pane.page().waitForTimeout(50); // transient empty render — settle
-      continue;
-    }
-    const before = (await pane.locator(".story-text").textContent()) ?? "";
-    await continueBtn.first().click();
-    // Wait for PROGRESS, which is not the same as changed text (#3011). Now
-    // that a reveal advances one line, that line can carry no visible text at
-    // all — `appendLines` skips empty strings, and a `done` boundary has none —
-    // so a legitimate advance can leave the transcript byte-identical. Under
-    // the old run-to-pause reveal a batch almost always contained something
-    // visible, which is why polling on text alone used to hold. Treat the
-    // choice list appearing as progress too, or a story that steps onto a
-    // choice via a textless line hangs here for the full timeout.
-    await expect
-      .poll(
-        async () => {
-          const text = (await pane.locator(".story-text").textContent()) ?? "";
-          const atChoice = (await target.count()) > 0;
-          return text !== before || atChoice;
-        },
-        { timeout: 10000 },
-      )
-      .toBe(true);
-  }
+  // The story also plays on by itself, so the choices can arrive while a
+  // click on Continue is on its way, and take the button's place for good.
+  // Without its own limit that click would wait until the test runs out
+  // (#3220). A click too many does no harm here.
+  await expect
+    .poll(
+      async () => {
+        if ((await target.count()) > 0) return true;
+        await continueBtn.first().click({ timeout: 1000 }).catch(() => {});
+        return false;
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true);
 
-  // Phase 2 — pick the target, riding out any hasPending flicker (the button
-  // comes and goes as the player re-renders choices↔Continue). Retry-clicking a
-  // text-scoped locator can only ever land the real choice, never advance past
-  // it. If the wobble is bad enough that no window opens here, the test-level
-  // retry re-runs from a fresh `page.goto` (a clean session that isn't stuck).
-  await expect(async () => {
-    await target.first().click({ timeout: 1000 });
-  }).toPass({ timeout: 20000 });
+  // Once, and with no limit of its own. The card takes most of a second to
+  // turn over, and Playwright clicks when it is still. A click cut off after
+  // it landed looks like a failed one, and trying again then looks for a
+  // choice that has already been picked.
+  await target.first().click();
 }
 
 test.describe("player document", () => {
-  // The player's `hasPending` briefly oscillates at a choice point (a known
-  // render wobble — see the follow-up ticket), so the choice-driving tests can
-  // rarely fail to land a click within a run. Retry from a fresh page in that
-  // case; a retry gets a clean (un-stuck) session. The non-choice tests here
-  // are unaffected (they pass first try).
-  test.describe.configure({ retries: 2 });
-
   // The default (toppled-temple) project. Since W7/#3300 (RULED: no
   // auto-start) the startup compile leaves the Player idle — tests that
   // drive story CONTENT call ensureStoryStarted themselves; the layout
@@ -133,8 +94,7 @@ test.describe("player document", () => {
     page,
   }) => {
     await ensureStoryStarted(page);
-    // Driving the story to a choice point + riding out the player's hasPending
-    // render flicker legitimately takes longer than a simple UI test.
+    // Driving the story to a choice point takes longer than a simple UI test.
     test.slow();
     const pane = page.locator(".player-pane");
     // The startup compile auto-starts the session.
@@ -210,7 +170,7 @@ test.describe("player document", () => {
   test("Mod-\\ duplicates the player tab: two live views of one session", async ({
     page,
   }) => {
-    test.slow(); // drives the story to a choice + rides the hasPending flicker
+    test.slow(); // drives the story to a choice
     await ensureStoryStarted(page);
     const pane = page.locator(".player-pane");
     await expect(pane.locator(".story-text")).toContainText("Toppled Temple", {
