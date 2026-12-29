@@ -3,7 +3,6 @@ mod convert;
 mod semantic_tokens;
 
 use std::collections::HashMap;
-use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::{Notify, watch};
@@ -22,7 +21,6 @@ async fn main() {
     let stdout = tokio::io::stdout();
 
     let db = Arc::new(Mutex::new(NativeProjects::new()));
-    let generation = Arc::new(AtomicU64::new(0));
     let trigger = Arc::new(Notify::new());
     let (analysis_tx, analysis_rx) = watch::channel(None);
     // Client-declared dialect + TM-3 typed-mode policy (#599, #660):
@@ -49,7 +47,6 @@ async fn main() {
         // Spawn the background analysis loop
         tokio::spawn(backend::analysis_loop(
             Arc::clone(&db),
-            Arc::clone(&generation),
             Arc::clone(&trigger),
             analysis_tx,
             client.clone(),
@@ -63,7 +60,6 @@ async fn main() {
             Arc::clone(&db),
             analysis_rx,
             Arc::clone(&trigger),
-            Arc::clone(&generation),
             publisher,
             language.clone(),
             Arc::clone(&previous_manifests),

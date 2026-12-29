@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use brink_analyzer::{AnalysisOptions, AnalysisResult, Dialect, LintLevel, LintPolicy, TypePolicy};
@@ -408,11 +407,23 @@ impl DiagnosticsPublisher {
         }
     }
 
-    /// Forget a file's last-published record (on close/delete) so a later
-    /// reopen republishes from scratch instead of being deduped against a
-    /// now-stale set.
-    async fn forget(&self, file_id: brink_ir::FileId) {
-        self.state.lock().await.remove(&file_id);
+    /// Clear what the client shows for a file that was closed or deleted, at
+    /// the `generation` of its removal. The record stays, so a pass that
+    /// still has the file can't put its old diagnostics back: no later pass
+    /// would clear them. A reopened file has a newer generation.
+    async fn clear(&self, file_id: Option<brink_ir::FileId>, uri: Url, generation: u64) {
+        let mut state = self.state.lock().await;
+        self.client.publish_diagnostics(uri, vec![], None).await;
+        if let Some(file_id) = file_id {
+            state.insert(
+                file_id,
+                PublishRecord {
+                    generation,
+                    tier: PublishTier::Analysis,
+                    diags: vec![],
+                },
+            );
+        }
     }
 }
 
@@ -421,7 +432,6 @@ pub struct Backend {
     db: Arc<Mutex<NativeProjects>>,
     analysis_rx: watch::Receiver<Option<Arc<ProjectAnalyses>>>,
     analysis_trigger: Arc<Notify>,
-    generation: Arc<AtomicU64>,
     publisher: DiagnosticsPublisher,
     workspace_roots: Arc<Mutex<Vec<PathBuf>>>,
     language: LanguageOptions,
@@ -510,13 +520,11 @@ fn rename_suspicion_diags(
 }
 
 impl Backend {
-    #[expect(clippy::too_many_arguments)]
     pub fn new(
         client: Client,
         db: Arc<Mutex<NativeProjects>>,
         analysis_rx: watch::Receiver<Option<Arc<ProjectAnalyses>>>,
         analysis_trigger: Arc<Notify>,
-        generation: Arc<AtomicU64>,
         publisher: DiagnosticsPublisher,
         language: LanguageOptions,
         previous_manifests: Arc<Mutex<HashMap<brink_ir::FileId, brink_ir::SymbolManifest>>>,
@@ -526,7 +534,6 @@ impl Backend {
             db,
             analysis_rx,
             analysis_trigger,
-            generation,
             publisher,
             workspace_roots: Arc::new(Mutex::new(Vec::new())),
             language,
@@ -819,7 +826,7 @@ impl Backend {
             // edits coalesced — ties or beats it and wins the anti-downgrade
             // exchange, while a *routine* edit's set still out-generations the
             // previous analysis and shows instantly.
-            let generation = self.generation.load(Ordering::Relaxed);
+            let generation = db.generation();
             (file_id, generation, lsp_diags)
         };
 
@@ -871,8 +878,17 @@ impl Backend {
     fn mutate_db<R>(&self, f: impl FnOnce(&mut NativeProjects) -> R) -> R {
         let mut db = lock_db(&self.db);
         let out = f(&mut db);
-        self.generation.fetch_add(1, Ordering::Relaxed);
+        db.advance_generation();
         out
+    }
+
+    /// Remove a file. Returns its id, if it was known, and the generation of
+    /// the content without it.
+    fn remove_file(&self, path: &str) -> (Option<brink_ir::FileId>, u64) {
+        let mut db = lock_db(&self.db);
+        let file_id = db.file_id(path);
+        db.remove_file(path);
+        (file_id, db.advance_generation())
     }
 
     /// Notify the background analysis task that inputs changed. The content
@@ -950,7 +966,7 @@ impl Backend {
         // Content added — advance the generation under this same lock (see
         // `mutate_db`); this path can't use the helper because it keeps reading
         // the db (include chasing) after the mutation.
-        self.generation.fetch_add(1, Ordering::Relaxed);
+        db.advance_generation();
 
         // Collect includes to chase (release the lock first)
         let includes = db
@@ -2033,22 +2049,15 @@ impl LanguageServer for Backend {
                     // Never gated by the ignored-dir guard above: a path
                     // can be legitimately tracked despite living under an
                     // ignored dir (see the CREATED/CHANGED arm), and for an
-                    // untracked path `remove_file`/`forget` below are
-                    // harmless no-ops — so deletions always run the full
+                    // untracked path `remove_file`/`clear` below are
+                    // harmless — so deletions always run the full
                     // sync + diagnostics clear (#1415 review finding: the
                     // blanket guard was leaving deleted-but-still-tracked
                     // ignored-dir files permanently stale in `ProjectDb`
                     // with never-cleared diagnostics).
-                    let file_id = self.mutate_db(|db| {
-                        let fid = db.file_id(&path);
-                        db.remove_file(&path);
-                        fid
-                    });
-                    if let Some(fid) = file_id {
-                        self.publisher.forget(fid).await;
-                    }
-                    self.client
-                        .publish_diagnostics(change.uri.clone(), vec![], None)
+                    let (file_id, generation) = self.remove_file(&path);
+                    self.publisher
+                        .clear(file_id, change.uri.clone(), generation)
                         .await;
                     changed = true;
                 }
@@ -2147,27 +2156,18 @@ impl LanguageServer for Backend {
             return;
         };
 
-        let file_id = self.mutate_db(|db| {
-            let fid = db.file_id(&path);
-            db.remove_file(&path);
-            fid
-        });
-
-        // Drop the last-published record so a reopen republishes from scratch.
-        if let Some(fid) = file_id {
-            self.publisher.forget(fid).await;
-            // Same reasoning for the undeclared-rename manifest baseline
-            // (issue #1672 part 2): a reopen has no "previous compile" of
-            // its own yet, so a stale entry from before the close must not
-            // survive to be diffed against the reopened file's first edit.
-            if let Ok(mut guard) = self.previous_manifests.lock() {
-                guard.remove(&fid);
-            }
-        }
-
-        self.client
-            .publish_diagnostics(params.text_document.uri, vec![], None)
+        let (file_id, generation) = self.remove_file(&path);
+        self.publisher
+            .clear(file_id, params.text_document.uri, generation)
             .await;
+        // A reopen has no "previous compile" of its own yet, so an entry from
+        // before the close must not survive to be diffed against the reopened
+        // file's first edit (issue #1672 part 2).
+        if let Some(fid) = file_id
+            && let Ok(mut guard) = self.previous_manifests.lock()
+        {
+            guard.remove(&fid);
+        }
         self.trigger_analysis();
     }
 
@@ -3250,10 +3250,8 @@ struct BackgroundAnalysisCompleteParams {
 /// iteration so a client that (re-)declares either gets diagnostics
 /// analyzed under the current values on the very next background pass, with
 /// no separate propagation step needed.
-#[expect(clippy::too_many_arguments)]
 pub async fn analysis_loop(
     db: Arc<Mutex<NativeProjects>>,
-    generation: Arc<AtomicU64>,
     trigger: Arc<Notify>,
     tx: watch::Sender<Option<Arc<ProjectAnalyses>>>,
     client: Client,
@@ -3292,13 +3290,11 @@ pub async fn analysis_loop(
         // itself now (issue #2335).
         let opts = language.analysis_options();
 
-        // Snapshot inputs under lock, reading the generation in the same locked
-        // block so `(content, generation)` is a consistent pair: it reflects
-        // exactly the content-revision folded into this pass. For any edit this
-        // pass includes, that is `>=` the generation the edit's per-file publish
-        // carried (both read the revision under the db lock; the analysis reads
-        // at-or-after the write). Tagged `Analysis`, this therefore wins the
-        // `DiagnosticsPublisher` anti-downgrade rule against that per-file set.
+        // The snapshot carries the generation of its content. That is `>=` the
+        // generation of the per-file publish of any edit this pass includes,
+        // so, tagged `Analysis`, this pass wins the `DiagnosticsPublisher`
+        // anti-downgrade rule against that publish. It is older than any edit
+        // that arrives from here on, so it loses to that one's.
         // Issue #1580: `Backend` may now hold several independent native
         // projects (one per governing `brink.toml`, plus ink's own
         // default) rather than one shared db. `NativeProjects::
@@ -3315,13 +3311,13 @@ pub async fn analysis_loop(
             let mut db = lock_db(&db);
             db.snapshot_for_analysis(&opts)
         };
-        let generation = generation.load(Ordering::Relaxed);
         let AnalysisSnapshot {
             analyses,
             file_meta,
             per_file_diags,
             file_suppressions,
             manifests,
+            generation,
         } = snap;
 
         // Per-root results were computed inside the locked snapshot pass

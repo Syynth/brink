@@ -345,6 +345,8 @@ pub(crate) struct AnalysisSnapshot {
     pub per_file_diags: Vec<(FileId, Vec<Diagnostic>)>,
     pub file_suppressions: HashMap<FileId, Suppressions>,
     pub manifests: HashMap<FileId, SymbolManifest>,
+    /// [`NativeProjects::generation`] of the content all of this comes from.
+    pub generation: u64,
 }
 
 /// Multiple independent native projects, one [`brink_db::ProjectDb`] per
@@ -380,6 +382,8 @@ pub(crate) struct NativeProjects {
     /// relies on — a mount happening to exist is not a file the user
     /// opened or the workspace scan found on disk.
     mounted_std_ids: HashSet<FileId>,
+    /// See [`Self::generation`].
+    generation: u64,
 }
 
 impl NativeProjects {
@@ -390,9 +394,26 @@ impl NativeProjects {
             key_index: HashMap::new(),
             owner: HashMap::new(),
             mounted_std_ids: HashSet::new(),
+            generation: 0,
         };
         this.ensure_index(NativeProjectKey::Default);
         this
+    }
+
+    /// The revision of the content, which orders publishes of diagnostics.
+    ///
+    /// It is in here, behind the one lock, so that nobody can read it apart
+    /// from the content it belongs to. The analysis loop once read it just
+    /// after it let go of the lock: an edit in between gave the old text's
+    /// diagnostics the new edit's revision, and they won (#3094).
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Count a change of the content, and return the new revision.
+    pub(crate) fn advance_generation(&mut self) -> u64 {
+        self.generation += 1;
+        self.generation
     }
 
     /// The [`NativeProjectKey::Default`] project's index — always present
@@ -784,6 +805,7 @@ impl NativeProjects {
             per_file_diags,
             file_suppressions,
             manifests,
+            generation: self.generation,
         }
     }
 }
