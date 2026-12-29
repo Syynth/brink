@@ -1332,12 +1332,21 @@ fn lower_block_with_children(
                     .is_some_and(|label| ctx.lookup_address_id(&label.text).is_some());
 
                 // Lower the labeled block's contents
-                let (mut inner_stmts, inner_children) =
+                let (mut inner_stmts, mut inner_children) =
                     lower_block_with_children(labeled, ctx, choice_counter, gather_counter);
 
                 // If inside a choice body, append goto gather so the
-                // container is self-sufficient when entered via divert.
+                // container is self-sufficient when entered via divert. After
+                // choices, that goes where they end instead: nothing after a
+                // choice set runs, and the story stopped there.
                 if let Some(gather_id) = ctx.choice_gather_target {
+                    let divert = lir::Divert {
+                        target: lir::DivertTarget::Address(gather_id),
+                        args: Vec::new(),
+                    };
+                    let ends_in_choices = inner_stmts
+                        .last()
+                        .is_some_and(|s| matches!(&s.kind, lir::StmtKind::ChoiceSet(_)));
                     let ends_terminal = inner_stmts.last().is_some_and(|s| {
                         matches!(
                             &s.kind,
@@ -1347,16 +1356,12 @@ fn lower_block_with_children(
                                     | lir::DivertTarget::End
                                     | lir::DivertTarget::Address(_)
                             )
-                        ) || matches!(&s.kind, lir::StmtKind::ChoiceSet(_))
+                        )
                     });
-                    if !ends_terminal {
-                        inner_stmts.push(lir::Stmt::new(
-                            lir::StmtKind::Divert(lir::Divert {
-                                target: lir::DivertTarget::Address(gather_id),
-                                args: Vec::new(),
-                            }),
-                            stmt_prov,
-                        ));
+                    if ends_in_choices {
+                        patch_innermost_gather(&mut inner_children, divert);
+                    } else if !ends_terminal {
+                        inner_stmts.push(lir::Stmt::new(lir::StmtKind::Divert(divert), stmt_prov));
                     }
                 }
 
