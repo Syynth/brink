@@ -388,7 +388,10 @@ impl ContainerEmitter<'_> {
         //
         // Inside a conditional branch, the yield is deferred to the outer
         // gather/container — emitting it here would block flow to the gather.
-        if !self.in_conditional_branch {
+        //
+        // Open choices don't end the turn either: what follows them comes
+        // first (#1564).
+        if !self.in_conditional_branch && !cs.open {
             self.emit(Opcode::Yield);
         }
     }

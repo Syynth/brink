@@ -2,6 +2,7 @@
 // (issue #3380, docs/program-generator-spec.md §5).
 //
 //   pnpm promote:generated -- --name <case-name> --story <story.ink> \
+//       [--include <file.ink>]... \
 //       --property <property> [--seed <seed>] [--issue #NNNN] \
 //       [--expected-mismatch #NNNN] [--source proptest|probe] [--force]
 //   pnpm promote:generated -- --name <case-name> --from-log <failing-run.log> …
@@ -24,6 +25,9 @@
 // `minimal failing input:` dump) and extracts that story, so a CI log can be
 // promoted without retyping it.
 //
+// `--include` takes a file the story `INCLUDE`s, once for each. It's copied
+// next to `story.ink`, so the story has to name it without a folder.
+//
 // Every child process here carries a `timeout` (scripts/check-scripts.mjs
 // check 4's discipline for Node scripts): a wedged cargo or node never
 // hangs a promotion.
@@ -39,7 +43,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = resolve(fileURLToPath(import.meta.url), "..");
@@ -73,6 +77,7 @@ export function parseArgs(argv) {
     name: null,
     story: null,
     fromLog: null,
+    includes: [],
     property: null,
     seed: null,
     issue: null,
@@ -90,6 +95,7 @@ export function parseArgs(argv) {
     switch (a) {
       case "--name": opts.name = takeValue(a, i++); break;
       case "--story": opts.story = takeValue(a, i++); break;
+      case "--include": opts.includes.push(takeValue(a, i++)); break;
       case "--from-log": opts.fromLog = takeValue(a, i++); break;
       case "--property": opts.property = takeValue(a, i++); break;
       case "--seed": opts.seed = takeValue(a, i++); break;
@@ -112,6 +118,10 @@ export function parseArgs(argv) {
   if (!opts.property) throw new PromoteError("--property is required (the property or probe that produced the story)");
   if (opts.source !== "proptest" && opts.source !== "probe") {
     throw new PromoteError(`--source must be proptest or probe, not ${opts.source}`);
+  }
+  const fileNames = ["story.ink", ...opts.includes.map((f) => basename(f))];
+  if (new Set(fileNames).size !== fileNames.length) {
+    throw new PromoteError("every --include needs a file name of its own, other than story.ink");
   }
   for (const [flag, v] of [["--issue", opts.issue], ["--expected-mismatch", opts.expectedMismatch]]) {
     if (v !== null && !ISSUE_RE.test(v)) throw new PromoteError(`${flag} must look like #1234, not ${v}`);
@@ -237,6 +247,10 @@ export function promote(opts, deps = {}) {
 
   const story = opts.story ? readFileSync(opts.story, "utf8") : extractSourceFromLog(readFileSync(opts.fromLog, "utf8"));
   if (!story.trim()) throw new PromoteError("the story is empty");
+  const files = [
+    ["story.ink", story],
+    ...(opts.includes ?? []).map((f) => [basename(f), readFileSync(f, "utf8")]),
+  ];
   const existed = existsSync(caseDir);
   if (existed && !opts.force) throw new PromoteError(`case exists: ${caseDir} (pass --force to overwrite)`);
 
@@ -244,7 +258,7 @@ export function promote(opts, deps = {}) {
   const scratch = mkdtempSync(join(tmpdir(), "brink-promote-"));
   try {
     const storyPath = join(scratch, "story.ink");
-    writeFileSync(storyPath, story);
+    for (const [name, text] of files) writeFileSync(join(scratch, name), text);
     try {
       runners.compileWithBrink(storyPath, join(scratch, "story.inkb"));
     } catch (e) {
@@ -263,7 +277,7 @@ export function promote(opts, deps = {}) {
     // 3. write the case.
     if (existed) rmSync(caseDir, { recursive: true, force: true });
     mkdirSync(join(caseDir, "oracle"), { recursive: true });
-    writeFileSync(join(caseDir, "story.ink"), story);
+    for (const [name, text] of files) writeFileSync(join(caseDir, name), text);
     for (const f of readdirSync(oracleScratch)) {
       if (f.endsWith(".oracle.json")) writeFileSync(join(caseDir, "oracle", f), readFileSync(join(oracleScratch, f)));
     }
@@ -302,7 +316,7 @@ function main(argv) {
     opts = parseArgs(argv);
   } catch (e) {
     console.error(`promote-generated: ${e.message}`);
-    console.error("usage: pnpm promote:generated -- --name <case> (--story <story.ink> | --from-log <log>) --property <name> [--seed <s>] [--issue #N] [--expected-mismatch #N] [--source proptest|probe] [--force]");
+    console.error("usage: pnpm promote:generated -- --name <case> (--story <story.ink> | --from-log <log>) [--include <file.ink>]... --property <name> [--seed <s>] [--issue #N] [--expected-mismatch #N] [--source proptest|probe] [--force]");
     console.error("       pnpm promote:generated -- --name <case> --rebless-csharp");
     return 2;
   }

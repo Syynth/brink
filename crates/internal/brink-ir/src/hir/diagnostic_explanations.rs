@@ -797,4 +797,42 @@ clean. A comment is not: it is elided before the check, so
 It is a `Warning`, overridable through `[lints]`: the story still compiles
 and plays, as it does in inklecate.",
     ),
+    (
+        DiagnosticCode::E198,
+        r"Outside all knots, an included file's text plays right where the `INCLUDE`
+is, as in ink. Inside a knot, a stitch or a `{…}` block, ink ignores the
+`INCLUDE`, so none of the text plays. brink plays none of it either, and this
+warning says so.
+
+In brink, everything else in the file still works: its knots, variables,
+lists and functions are part of the story wherever the `INCLUDE` is. ink
+doesn't find those either, unless another `INCLUDE` outside all knots brings
+the file in. The warning only appears when the file has text, choices or code
+outside its knots.
+
+A knot goes on until the next one starts, so an `INCLUDE` anywhere below the
+first knot is inside a knot.
+
+It is a `Warning`, overridable through `[lints]`: the story still compiles
+and plays, as it does in ink.",
+    ),
+    (
+        DiagnosticCode::E199,
+        r#"In ink, an included file is a piece of story of its own, put where the
+`INCLUDE` stands. Under a choice, that rarely does what it looks like:
+
+- The file's text plays only after that choice is picked.
+- What follows the `INCLUDE`, up to the next choice or gather, plays before
+  the choices are offered.
+- After the file's text, the story stops with "ran out of content". It goes
+  on to the next gather only if the file ends in choices.
+
+brink plays it the same way, and this warning says so.
+
+It doesn't appear for a file with nothing outside its knots. Such an
+`INCLUDE` changes nothing about the choice it's under.
+
+It is a `Warning`, overridable through `[lints]`: the story still compiles
+and plays, as it does in ink."#,
+    ),
 ];

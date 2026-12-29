@@ -190,6 +190,7 @@ fn e134_include_site_is_refused() {
     let mut hir = lower_native_fixture("flow greet() {\n  Hello, world.\n}\n");
     hir.includes.push(IncludeSite {
         file_path: "other.ink".to_string(),
+        plays_text: true,
         ptr: Provenance::synthetic(NodeClass::Divert, synthetic_range()),
     });
     let diags = brink_analyzer::validate_native_accept_list(FileId(0), &hir);

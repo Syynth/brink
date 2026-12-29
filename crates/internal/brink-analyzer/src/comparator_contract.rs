@@ -453,7 +453,8 @@ fn collect_stmt(stmt: &Stmt, ctx: &CollectCtx<'_>, out: &mut Vec<ComparatorSite>
         | Stmt::TunnelCall(_)
         | Stmt::ThreadStart(_)
         | Stmt::EndOfLine
-        | Stmt::EndElementRun => {}
+        | Stmt::EndElementRun
+        | Stmt::Include(_) => {}
     }
 }
 

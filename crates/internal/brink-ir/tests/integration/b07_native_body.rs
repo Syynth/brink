@@ -190,6 +190,7 @@ fn stmt_kind(s: &Stmt) -> &'static str {
         Stmt::Await(_) => "Await",
         Stmt::AttachElement(_) => "AttachElement",
         Stmt::EndElementRun => "EndElementRun",
+        Stmt::Include(_) => "Include",
     }
 }
 

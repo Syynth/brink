@@ -1641,7 +1641,8 @@ fn check_void_stmt(
         | Stmt::Return(_)
         | Stmt::ExprStmt(_)
         | Stmt::EndOfLine
-        | Stmt::EndElementRun => {}
+        | Stmt::EndElementRun
+        | Stmt::Include(_) => {}
     }
 }
 
@@ -1952,7 +1953,8 @@ fn collect_temps_stmt(
         | Stmt::Await(_)
         | Stmt::EndOfLine
         | Stmt::AttachElement(_)
-        | Stmt::EndElementRun => {}
+        | Stmt::EndElementRun
+        | Stmt::Include(_) => {}
     }
 }
 

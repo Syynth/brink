@@ -474,8 +474,10 @@ impl SourceFile {
         support::children(&self.syntax)
     }
 
+    /// Every `INCLUDE`, wherever it stands: a file is part of the story even
+    /// when a knot or a block includes it.
     pub fn includes(&self) -> impl Iterator<Item = IncludeStmt> {
-        support::children(&self.syntax)
+        self.syntax.descendants().filter_map(IncludeStmt::cast)
     }
 
     /// `IMPORT` statements (M-2, docs/modules-spec.md §2). Top-level only.

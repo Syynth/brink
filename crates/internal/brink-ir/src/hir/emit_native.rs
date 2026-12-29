@@ -842,6 +842,8 @@ fn emit_stmt_stream(
             Stmt::AttachElement(_) | Stmt::EndElementRun => {
                 return Err(unsupported("attach-mode element rewrite", context));
             }
+            // A file with one is refused as a whole; `.brink` has no spelling.
+            Stmt::Include(_) => return Err(unsupported("INCLUDE", context)),
         }
         i += 1;
     }

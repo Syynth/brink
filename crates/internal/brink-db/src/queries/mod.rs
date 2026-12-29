@@ -723,6 +723,29 @@ pub(crate) fn suppressions_query(db: &dyn salsa::Database, file: SourceFile) -> 
     out
 }
 
+/// The file each `INCLUDE` in `including` names, resolved as
+/// [`include_graph_query`] does.
+fn include_targets<'f>(
+    db: &dyn salsa::Database,
+    files: &[SourceFile],
+    including: impl Iterator<Item = &'f SourceFile>,
+) -> brink_ir::lir::IncludeTargets {
+    let path_to_id: LookupMap<&str, FileId> = files
+        .iter()
+        .map(|f| (f.path(db).as_str(), f.file_id(db)))
+        .collect();
+    let mut targets = brink_ir::lir::IncludeTargets::new();
+    for file in including {
+        for site in &raw_lowered_query(db, *file).hir.includes {
+            let resolved = resolve_include_path(file.path(db), &site.file_path);
+            if let Some(&target) = path_to_id.get(resolved.as_str()) {
+                targets.insert((file.file_id(db), site.file_path.clone()), target);
+            }
+        }
+    }
+    targets
+}
+
 /// The `INCLUDE` graph over the whole project. Always complete — edges are
 /// derived from every file's HIR against the full path set, so the old
 /// "rebuild after batch load" step no longer exists.
@@ -2813,12 +2836,14 @@ pub(crate) fn lir_lowering_query(db: &dyn salsa::Database, project: ProjectInput
     let ufcs = &ufcs_resolution_query(db, project).table;
     let coalesce = coalesce_types_query(db, project);
     let tables = brink_ir::lir::AnalyzerTables { ufcs, coalesce };
+    let include_targets = include_targets(db, files, topo.iter().filter_map(|id| by_id.get(id)));
     let (root_chunks, root_temp_slots) = brink_ir::lir::lower_root_content_for_prelude(
         &prelude,
         &resolved.index,
         &resolved.resolutions,
         &paths,
         tables,
+        &include_targets,
     );
 
     // Interleave in walk order (per file: root content, then that file's

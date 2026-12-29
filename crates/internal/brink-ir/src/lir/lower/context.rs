@@ -616,6 +616,9 @@ pub struct LowerCtx<'a> {
     /// regardless of whether they're entered via `enter_container`
     /// (structured) or `goto` (ink divert).
     pub choice_gather_target: Option<brink_format::DefinitionId>,
+    /// Where lowering stood in each file of the root content, for
+    /// [`LowerCtx::switch_file`].
+    pub file_positions: LookupMap<FileId, FilePosition>,
     /// Next free temp slot for T1b block-scoped locals (explicit `temp`
     /// declarations inside `~ { … }`, `for` loop variables, and
     /// compiler-synthesized temps for indexed-assignment/for-loop
@@ -747,7 +750,41 @@ pub struct LowerCtx<'a> {
     pub current_stmt_provenance: Provenance,
 }
 
+/// See [`LowerCtx::file_positions`].
+#[derive(Debug, Clone, Default)]
+pub struct FilePosition {
+    scope_path: String,
+    sequences: usize,
+    choices: usize,
+    gathers: usize,
+    loose_end: Option<DefinitionId>,
+}
+
 impl<'a> LowerCtx<'a> {
+    /// Go on with statements of `file` (#1564). Paths and counters are the
+    /// file's own, so its containers are named as if it stood alone. So is
+    /// where loose ends go: a gather in an included file runs out there, and
+    /// its choices say themselves where they go on ([`crate::hir::OpenChoices`]).
+    pub fn switch_file(&mut self, file: FileId, choices: &mut usize, gathers: &mut usize) {
+        if file == self.file {
+            return;
+        }
+        let next = self.file_positions.remove(&file).unwrap_or_default();
+        let left = FilePosition {
+            scope_path: std::mem::replace(&mut self.scope_path, next.scope_path),
+            sequences: std::mem::replace(&mut self.ids.seq_counter, next.sequences),
+            choices: std::mem::replace(choices, next.choices),
+            gathers: std::mem::replace(gathers, next.gathers),
+            loose_end: std::mem::replace(&mut self.choice_gather_target, next.loose_end),
+        };
+        self.file_positions.insert(self.file, left);
+        self.file = file;
+        self.ids
+            .set_path_prefix(crate::hir::root_content_scope_path(
+                self.file_paths.get(&file).map(String::as_str),
+            ));
+    }
+
     /// Resolve a HIR path at the given range. Returns the resolved `SymbolInfo`.
     pub fn resolve_path(&self, range: TextRange) -> Option<&'a SymbolInfo> {
         let id = self.resolutions.resolve(self.file, range)?;

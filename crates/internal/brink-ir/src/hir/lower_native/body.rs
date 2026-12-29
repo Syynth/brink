@@ -850,7 +850,8 @@ pub(super) fn fixup_return_kind(is_function: bool, block: &mut Block) {
             | Stmt::EndOfLine
             | Stmt::Await(_)
             | Stmt::AttachElement(_)
-            | Stmt::EndElementRun => {}
+            | Stmt::EndElementRun
+            | Stmt::Include(_) => {}
         }
     }
     block.recompute_tail();

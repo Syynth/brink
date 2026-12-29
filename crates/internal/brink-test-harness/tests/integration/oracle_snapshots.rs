@@ -125,7 +125,11 @@ fn index_by_choice_path(episodes: &[Episode]) -> HashMap<&[usize], &Episode> {
 /// `tier1/variables/I014-variable-swap-recurse` and its twin
 /// `variable-swap-recurse` printed "12" where ink prints "1 2". CASES
 /// 384 -> 386 pass, 6 -> 4 fail of 414.
-const RATCHET_EPISODE_COUNT: usize = 5629;
+///
+/// 2026-12-29 (#1564): 5629 -> 5636. An `INCLUDE`d file's content plays
+/// where its `INCLUDE` stands, and its choices join the main file's. CASES
+/// 386 -> 389 pass, 4 -> 1 fail of 414.
+const RATCHET_EPISODE_COUNT: usize = 5636;
 
 #[test]
 #[expect(clippy::too_many_lines)]

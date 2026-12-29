@@ -429,7 +429,7 @@ fn walk_stmts(stmts: &[Stmt], push: &mut impl FnMut(&Name, &str)) {
                     walk_expr_for_lambdas(cond, push);
                 }
             }
-            Stmt::EndOfLine | Stmt::EndElementRun => {}
+            Stmt::EndOfLine | Stmt::EndElementRun | Stmt::Include(_) => {}
         }
     }
 }
@@ -1351,6 +1351,7 @@ mod tests {
             structs: _,
             includes: _,
             module: _,
+            joins_weave: _,
             imports: _,
             visibility: _,
             was_directives: _,

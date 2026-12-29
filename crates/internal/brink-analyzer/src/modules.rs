@@ -640,6 +640,7 @@ mod tests {
             structs: Vec::new(),
             externals: Vec::new(),
             includes: Vec::new(),
+            joins_weave: false,
             module: Some(ModuleDecl {
                 name: name.to_string(),
                 range: range(0, 1),

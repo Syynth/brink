@@ -572,6 +572,9 @@ pub struct ChoiceSet {
     /// The gather container that loose-end choices implicitly divert to.
     /// `None` if all choices have explicit diverts.
     pub gather_target: Option<DefinitionId>,
+    /// The turn doesn't end here: what follows the choices comes first
+    /// (#1564, [`crate::hir::OpenChoices`]).
+    pub open: bool,
 }
 
 /// A single choice within a choice set.

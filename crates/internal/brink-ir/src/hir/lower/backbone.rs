@@ -27,6 +27,7 @@ pub enum BodyChild {
     MultilineBlock(ast::MultilineBlock),
     Choice(ast::Choice),
     Gather(ast::Gather),
+    Include(ast::IncludeStmt),
     Structural,
     Trivia,
 }
@@ -59,6 +60,9 @@ pub fn classify_body_child(node: &brink_syntax::SyntaxNode) -> BodyChild {
         SyntaxKind::GATHER => {
             ast::Gather::cast(node.clone()).map_or(BodyChild::Trivia, BodyChild::Gather)
         }
+        SyntaxKind::INCLUDE_STMT => {
+            ast::IncludeStmt::cast(node.clone()).map_or(BodyChild::Trivia, BodyChild::Include)
+        }
         // Structural children — handled by the parent, skipped here.
         SyntaxKind::KNOT_DEF
         | SyntaxKind::KNOT_HEADER
@@ -69,7 +73,6 @@ pub fn classify_body_child(node: &brink_syntax::SyntaxNode) -> BodyChild {
         | SyntaxKind::LIST_DECL
         | SyntaxKind::STRUCT_DECL
         | SyntaxKind::EXTERNAL_DECL
-        | SyntaxKind::INCLUDE_STMT
         | SyntaxKind::IMPORT_STMT
         | SyntaxKind::STRAY_CLOSING_BRACE
         | SyntaxKind::AUTHOR_WARNING
@@ -187,6 +190,7 @@ pub fn classify_branch_child(
             | SyntaxKind::CONST_DECL
             | SyntaxKind::LIST_DECL
             | SyntaxKind::EXTERNAL_DECL
+            | SyntaxKind::INCLUDE_STMT
             | SyntaxKind::ERROR => BranchChild::Trivia,
             other if other.is_token() => BranchChild::Trivia,
             other => {
@@ -235,6 +239,7 @@ pub fn lower_simple_body(
             }
             BodyChild::Choice(_)
             | BodyChild::Gather(_)
+            | BodyChild::Include(_)
             | BodyChild::Structural
             | BodyChild::Trivia => {}
         }

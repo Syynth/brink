@@ -406,7 +406,8 @@ fn collect_stmt<'a>(stmt: &'a Stmt, out: &mut Vec<AwaitSite<'a>>) {
         // `await` (a statement-level construct, never an expression), and
         // `EndElementRun` carries no expression at all.
         | Stmt::AttachElement(_)
-        | Stmt::EndElementRun => {}
+        | Stmt::EndElementRun
+        | Stmt::Include(_) => {}
     }
 }
 

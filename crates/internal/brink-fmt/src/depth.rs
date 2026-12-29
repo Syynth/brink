@@ -204,7 +204,8 @@ fn walk_stmt_for_depth(
         | brink_ir::Stmt::EndOfLine
         | brink_ir::Stmt::LogicBlock(_)
         | brink_ir::Stmt::AttachElement(_)
-        | brink_ir::Stmt::EndElementRun => {}
+        | brink_ir::Stmt::EndElementRun
+        | brink_ir::Stmt::Include(_) => {}
     }
 }
 
@@ -228,7 +229,8 @@ fn stmt_start_line(stmt: &brink_ir::Stmt, line_starts: &[usize]) -> Option<usize
         brink_ir::Stmt::ExprStmt(_)
         | brink_ir::Stmt::EndOfLine
         | brink_ir::Stmt::AttachElement(_)
-        | brink_ir::Stmt::EndElementRun => return None,
+        | brink_ir::Stmt::EndElementRun
+        | brink_ir::Stmt::Include(_) => return None,
         brink_ir::Stmt::LogicBlock(lb) => lb.ptr.text_range(),
         brink_ir::Stmt::Await(a) => a.ptr.text_range(),
     };

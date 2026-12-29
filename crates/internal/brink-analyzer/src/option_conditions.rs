@@ -264,7 +264,7 @@ fn check_stmt(stmt: &Stmt, file: FileId, ctx: &MistypeCtx<'_>, out: &mut Vec<Dia
         // position — no `Option[T]` truthiness check applies here, same as
         // `ExprStmt`. Still walked for an embedded lambda's own body.
         Stmt::ExprStmt(e) | Stmt::AttachElement(e) => walk_expr_for_lambdas(e, file, ctx, out),
-        Stmt::EndOfLine | Stmt::EndElementRun => {}
+        Stmt::EndOfLine | Stmt::EndElementRun | Stmt::Include(_) => {}
     }
 }
 
@@ -1395,6 +1395,7 @@ mod tests {
             externals: _,
             includes: _,
             module: _,
+            joins_weave: _,
             imports: _,
             visibility: _,
             was_directives: _,
