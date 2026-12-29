@@ -357,7 +357,7 @@ pub fn collect_lists(
 
             for member in &list_decl.members {
                 let ordinal = member.value.unwrap_or(next_ordinal);
-                next_ordinal = ordinal + 1;
+                next_ordinal = ordinal.wrapping_add(1);
 
                 let qualified = format!("{}.{}", list_decl.name.text, member.name.text);
                 let item_name = names.intern(&qualified);

@@ -381,7 +381,7 @@ not a unilateral call inside an unrelated issue.
 | `prev` | `fn prev(s: Mood): Option<Mood>` | flags | · | val | `F:malformed` | **Option** | `-1` (frozen) |
 
 `rand::pick` accepts a flags subset (§7). The numeric coupling
-(explicit flag values, subsets↔ints) stays **frozen** — never respelled.
+(subsets↔ints) stays **frozen** — never respelled. Explicit flag values are allowed (#3827).
 Operator forms (`?`, `^`, `+=`/`-=`) ⏳ code-dialect sitting.
 
 ---

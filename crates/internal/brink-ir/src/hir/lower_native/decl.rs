@@ -125,7 +125,7 @@ pub(super) fn lower_const_decl(
     })
 }
 
-/// `flags Name = (member), member, …` — the charter's renamed `LIST`
+/// `flags Name = (member), member = 5, …` — the charter's renamed `LIST`
 /// (§11), reusing ink's `ListDecl`/`ListMember` HIR shape verbatim.
 pub(super) fn lower_flags_decl(
     file_id: FileId,
@@ -148,10 +148,7 @@ pub(super) fn lower_flags_decl(
             }
             member_name.map(|n| ListMember {
                 name: n,
-                // No ordinal-value grammar in this skeleton
-                // (`parser/decl.rs::flags_member`) — unlike ink's
-                // `item = 5`, native flags members are name(+active)-only.
-                value: None,
+                value: m.value(),
                 is_active: m.is_active(),
             })
         })

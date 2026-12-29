@@ -329,7 +329,9 @@ Walked the full remaining concept inventory; every item disposed:
   the concept is an ordered domain of named symbols with
   subset-valued variables; `list` is reserved for real sequences
   (stdlib season), `states` is radioactive (#905), `set` reads as an
-  imperative. `flags Mood = (calm), wary, hostile`.
+  imperative. `flags Mood = (calm), wary, hostile`. An item can have a
+  value of its own, `flags Coin = (penny = 1), dime = 10` (RULED
+  2026-12-29, #3827); one without counts on from the item before.
 - **Trivia — KEPT**: `//`, `/* */`, `TODO:`.
 
 New sibling work discovered by the sitting: **#1087 — an `emits`

@@ -6,7 +6,9 @@
 //! without pre-building every accessor a later lowering pass might want
 //! (that's additive, not a re-architecture, when it's actually needed).
 
-use crate::SyntaxKind::{self, DOC_COMMENT_INNER, DOC_COMMENT_OUTER, HASH, IDENT, L_PAREN};
+use crate::SyntaxKind::{
+    self, DOC_COMMENT_INNER, DOC_COMMENT_OUTER, HASH, IDENT, INTEGER, L_PAREN, MINUS,
+};
 use crate::ast::AstNode as _;
 use crate::ast::ast_node;
 use crate::ast::support;
@@ -509,6 +511,14 @@ impl FlagsMemberList {
 impl FlagsMember {
     pub fn name_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, IDENT)
+    }
+
+    /// The value after `=` (`name = 2`, `name = -2`), if there is one. `None`
+    /// too for one the parser has refused.
+    pub fn value(&self) -> Option<i32> {
+        let digits = support::token(&self.syntax, INTEGER)?;
+        let sign = support::token(&self.syntax, MINUS).map_or("", |_| "-");
+        format!("{sign}{}", digits.text()).parse().ok()
     }
 
     /// `true` for a parenthesized member (`(name)`, the default-on entry).

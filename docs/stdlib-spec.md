@@ -419,10 +419,14 @@ precedent, oracle byte-identical):
   or empty subset **faults** — a malformed question is a bug, not
   absence (the doctrine's two halves in one verb). Ink's own
   `+1`/`-1` stepping stays frozen.
-- **The numeric coupling — FROZEN (RULED 2026-07-18)**: ink's
-  explicit numeric values on flags and the subsets↔ints
-  conversions stay on the ink-frozen surface, never respelled.
-  Native flags are pure ordered symbols; ordinal queries go
+- **Explicit values — ALLOWED (RULED 2026-12-29, #3827, revising the
+  2026-07-18 freeze)**: `flags Coin = penny = 1, dime = 10` declares
+  what ink's `LIST` does, so converted stories keep their meaning. A
+  value sets the item's place in the domain order. `index_of` still
+  means the position, not the value.
+- **The numeric coupling — otherwise FROZEN (RULED 2026-07-18)**: the
+  subsets↔ints conversions stay on the ink-frozen surface, never
+  respelled. Ordinal queries go
   through `index_of` (the author writes it and owns the int);
   "symbol with data" is enums-with-payloads' job. Migrating
   stories that do LIST arithmetic keep that code on the frozen
