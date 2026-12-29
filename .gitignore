@@ -13,6 +13,7 @@ crates/brink-web/www/pkg/
 node_modules
 node_modules/
 packages/brink-studio/dist/
+packages/dialect/dist/
 packages/brink-studio/dist-embed/
 test-results/
 
