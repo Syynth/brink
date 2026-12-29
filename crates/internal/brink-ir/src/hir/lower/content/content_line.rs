@@ -6,7 +6,9 @@ use crate::provenance::NodeClass;
 use super::super::context::{LowerScope, LowerSink, Lowered};
 use super::super::divert::LowerDivert;
 use super::LowerBody;
-use super::helpers::{line_needs_eol, lower_line_content, lower_tags, spring_before_divert};
+use super::helpers::{
+    keep_space_before_tags, line_needs_eol, lower_line_content, lower_tags, spring_before_divert,
+};
 
 /// Structured output from lowering a [`ast::ContentLine`].
 pub struct ContentLineOutput {
@@ -34,6 +36,9 @@ impl LowerBody for ast::ContentLine {
             scope,
             sink,
         );
+        if let Some(Stmt::Content(last)) = content.last_mut() {
+            keep_space_before_tags(&mut last.parts, self.tags().as_ref().map(AstNode::syntax));
+        }
         let divert = self
             .divert()
             .and_then(|dn| dn.lower_divert(scope, sink).ok());

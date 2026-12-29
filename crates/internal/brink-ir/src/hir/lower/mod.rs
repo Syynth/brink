@@ -30,10 +30,11 @@ pub use block::LowerBlock;
 pub use choice::LowerChoice;
 pub use conditional::{LowerConditional, LowerSequence};
 pub use content::{BodyBackend, LowerBody};
-pub(in crate::hir) use content::{spring, spring_before_divert};
+pub(in crate::hir) use content::{keep_space_before_tags, spring, spring_before_divert};
 pub use decl::DeclareSymbols;
 pub use divert::LowerDivert;
 pub use expr::LowerExpr;
+pub(in crate::hir) use helpers::content_ends_with_glue;
 
 // Re-export backbone.
 pub use backbone::{

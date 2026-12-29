@@ -12,8 +12,8 @@ use crate::{
 
 use super::backbone::{BodyChild, classify_body_child};
 use super::content::{
-    ContentAccumulator, DirectBackend, line_needs_eol, lower_content_node_children,
-    lower_line_content, lower_tags, spring_before_divert,
+    ContentAccumulator, DirectBackend, keep_space_before_tags, line_needs_eol,
+    lower_content_node_children, lower_line_content, lower_tags, spring_before_divert,
 };
 use super::context::{LowerScope, LowerSink, Lowered};
 use super::divert::LowerDivert;
@@ -342,6 +342,9 @@ pub fn lower_gather_to_block(
         scope,
         sink,
     );
+    if let Some(Stmt::Content(last)) = stmts.last_mut() {
+        keep_space_before_tags(&mut last.parts, gather.tags().as_ref().map(AstNode::syntax));
+    }
     let needs_eol = line_needs_eol(&stmts, divert_stmt.as_ref());
     if divert_stmt.is_some()
         && let Some(Stmt::Content(last)) = stmts.last()

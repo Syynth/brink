@@ -66,6 +66,7 @@ fn lower_branch_body_from_syntax(
                     flush_pending_ws(&mut acc, &mut pending_ws);
                 }
                 pending_ws = None;
+                acc.keep_space_before_tags(tl.syntax());
                 acc.handle(&tl, scope, sink);
             }
             BranchChild::AnnotationLine(al) => {

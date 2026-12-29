@@ -34,7 +34,8 @@ fn steps(data: &StoryData) -> Vec<(String, Vec<String>)> {
 fn compile_ink(body: &str) -> StoryData {
     let source = format!(
         "VAR n = 1\n-> s\n=== s ===\n{body}\n- -> END\n\
-         === q ===\nQ\n->->\n=== function f() ===\n~ return\n"
+         === q ===\nQ\n->->\n=== function f() ===\n~ return\n\
+         === function sound() ===\n<> # t\n"
     );
     let output = brink_compiler::compile("story.ink", |_| Ok(source.clone()));
     assert!(output.is_ok(), "{:?}\n{source}", output.as_ref().err());
@@ -210,5 +211,36 @@ fn a_tag_does_not_keep_glue_alive() {
             "A <>\n# t\nHi\nThere",
             &[("A Hi\n", &["t"]), ("There\n", &[])],
         ),
+    ]);
+}
+
+/// Issue #3793: a space between `<>` and a tag shows before the next text, as
+/// in ink.
+#[test]
+fn a_space_between_glue_and_a_tag_counts() {
+    let spaced: Expected = &[("x a\n", &["t"])];
+    let joined: Expected = &[("xa\n", &["t"])];
+    check(&[
+        ("x<> # t\na", spaced),
+        ("x <># t\na", spaced),
+        ("x <> # t\na", spaced),
+        ("x<> /* c */# t\na", spaced),
+        ("x<># t\na", joined),
+        ("- x<> # t\na", spaced),
+        ("x{n:<> # t}\na", spaced),
+        ("{n:\nx<> # t\na\n}", spaced),
+        ("{\n- n: x<> # t\na\n}", spaced),
+        ("x<> # t\n-> q ->", &[("x Q\n", &["t"])]),
+        ("x\n<> # t\na", spaced),
+        ("x\n<># t\na", joined),
+        // A function that only sends a tag, called in each way.
+        ("x{sound()}\na", spaced),
+        ("x\n~ sound()\na", spaced),
+        ("x\n{sound()}a", spaced),
+    ]);
+    check_brink(&[
+        ("x<> #t\na", spaced),
+        ("x <>#t\na", spaced),
+        ("x<>#t\na", joined),
     ]);
 }

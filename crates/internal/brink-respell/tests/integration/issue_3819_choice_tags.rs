@@ -61,3 +61,15 @@ fn a_default_choice_with_nothing_after_it_compiles() {
     assert!(brink.contains("else {}\n"), "{brink}");
     assert_eq!(play(&brink).len(), 3, "{brink}");
 }
+
+/// The space between glue and a tag shows (#3793), so it's written only where
+/// ink has one. Before glue it has a spelling after a value too.
+#[test]
+fn a_space_beside_glue_is_kept() {
+    let ink = "VAR n = 1\n{n} <>\na<> # t\nb<># u\nc\n-> END\n";
+    let brink = respell_ink_source(ink).expect("respells");
+    for line in ["{n} <>\n", "a<> #t\n", "b<>#u\n"] {
+        assert!(brink.contains(line), "no `{line}` in:\n{brink}");
+    }
+    assert_eq!(play(&brink)[0].0, "1 a bc\n", "{brink}");
+}
