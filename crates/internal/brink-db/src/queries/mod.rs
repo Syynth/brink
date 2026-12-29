@@ -96,8 +96,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use brink_analyzer::{
-    AnalysisOptions, CallGraph, HarvestIndex, HarvestNames, ImportScope, InferenceResult, SccGraph,
-    Sig, TypePolicy,
+    AnalysisOptions, CallGraph, HarvestIndex, HarvestNames, ImportScope, InferenceResult,
+    ResolutionsByFile, SccGraph, Sig, TypePolicy,
 };
 use brink_format::{
     CallAtom, CapabilityParam, DefinitionId, DirectEffects, EffectRowEntry, NameId, StoryData,
@@ -162,8 +162,11 @@ impl salsa::Database for BrinkDatabase {}
 
 impl Default for BrinkDatabase {
     fn default() -> Self {
+        let storage = salsa::Storage::builder();
+        #[cfg(test)]
+        let storage = storage.event_callback(Box::new(tests::record_query_run));
         Self {
-            storage: salsa::Storage::builder()
+            storage: storage
                 // Inputs + interned keys.
                 .ingredient::<SourceFile>()
                 .ingredient::<ProjectInput>()
@@ -215,6 +218,7 @@ impl Default for BrinkDatabase {
                 // `per_file_diagnostics_query` both now call.
                 .ingredient::<file_import_scope_query>()
                 .ingredient::<resolve_query>()
+                .ingredient::<resolutions_by_file_query>()
                 .ingredient::<signature_query>()
                 // Issue #530: the per-file locals path signature_query
                 // itself can't take — see local_signature_query's doc.
@@ -1278,6 +1282,20 @@ pub(crate) fn resolve_query(
     brink_analyzer::resolve(file.file_id(db), &lowered.manifest, index, scope)
 }
 
+/// One file's resolutions as the per-def inference queries look them up. Each
+/// of those used to build this itself, from the whole file's resolutions.
+///
+/// `lru = 4096`: per-file runaway-guard ceiling (issue #647).
+#[salsa::tracked(returns(ref), lru = 4096)]
+pub(crate) fn resolutions_by_file_query(
+    db: &dyn salsa::Database,
+    project: ProjectInput,
+    file: SourceFile,
+) -> ResolutionsByFile {
+    let (resolutions, _diags) = resolve_query(db, project, file);
+    ResolutionsByFile::new(resolutions)
+}
+
 /// Interned key for [`signature_query`] and [`local_signature_query`].
 /// Keyed on the content-addressed [`DefinitionId`] alone: colliding ids
 /// among non-local declarations (duplicate names across files) map to a
@@ -1618,7 +1636,7 @@ pub(crate) fn referenced_globals_query<'db>(
         return Arc::new(BTreeSet::new());
     };
     let hir = &lowered_query(db, project, *file).hir;
-    let (resolutions, _diags) = resolve_query(db, project, *file);
+    let resolutions = resolutions_by_file_query(db, project, *file);
     Arc::new(brink_analyzer::referenced_globals(
         def_id,
         &[(declaring_file, hir)],
@@ -1668,7 +1686,7 @@ pub(crate) fn call_edges_query<'db>(
         return Arc::new(BTreeSet::new());
     };
     let hir = &lowered_query(db, project, *file).hir;
-    let (resolutions, _diags) = resolve_query(db, project, *file);
+    let resolutions = resolutions_by_file_query(db, project, *file);
     let inferable = inferable_defs_query(db, project);
     Arc::new(brink_analyzer::call_edges(
         def_id,
@@ -1867,12 +1885,11 @@ pub(crate) fn solve_scc_query<'db>(
 
     // Narrowed resolutions (Ruling 2b): only this batch's own declaring
     // files' `resolve_query` results, deduplicated by file.
-    let mut resolutions = ResolutionMap::new();
+    let mut resolutions = ResolutionsByFile::default();
     let member_files: BTreeSet<FileId> = member_bodies.values().map(|b| b.file).collect();
     for file_id in member_files {
         if let Some(file) = project.files(db).iter().find(|f| f.file_id(db) == file_id) {
-            let (file_map, _diags) = resolve_query(db, project, *file);
-            resolutions.extend(file_map.iter().cloned());
+            resolutions.extend(resolutions_by_file_query(db, project, *file));
         }
     }
 
@@ -1943,7 +1960,7 @@ pub(crate) fn def_effect_atoms_query<'db>(
         return Arc::new(brink_analyzer::EffectAtoms::default());
     };
     let hir = &lowered_query(db, project, *file).hir;
-    let (resolutions, _diags) = resolve_query(db, project, *file);
+    let resolutions = resolutions_by_file_query(db, project, *file);
     let inferable = inferable_defs_query(db, project);
     Arc::new(brink_analyzer::def_effect_atoms(
         def_id,
@@ -3522,8 +3539,83 @@ fn lower_native_file(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
     use super::{DefKey, call_graph_query, def_effect_atoms_query, inferable_defs_query};
     use crate::db::ProjectDb;
+
+    thread_local! {
+        /// The queries that ran on this thread, which is one test's.
+        static QUERY_RUNS: RefCell<Vec<salsa::DatabaseKeyIndex>> = const { RefCell::new(Vec::new()) };
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the signature salsa's event callback has"
+    )]
+    pub(super) fn record_query_run(event: salsa::Event) {
+        if let salsa::EventKind::WillExecute { database_key } = event.kind {
+            QUERY_RUNS.with_borrow_mut(|runs| runs.push(database_key));
+        }
+    }
+
+    /// How often the query `name` ran since the last call.
+    fn take_runs_of(db: &ProjectDb, name: &str) -> usize {
+        use salsa::Database as _;
+        QUERY_RUNS
+            .take()
+            .iter()
+            .filter(|key| {
+                db.test_salsa()
+                    .ingredient_debug_name(key.ingredient_index())
+                    == name
+            })
+            .count()
+    }
+
+    /// The per-knot queries share one lookup table of their file's
+    /// resolutions. Building it for each knot made the analysis of a file
+    /// grow with the square of its size.
+    #[test]
+    fn a_files_resolutions_are_indexed_once_for_all_its_knots() {
+        use std::fmt::Write as _;
+
+        let knots = |file: &str, text: &str| {
+            (0..50).fold(String::new(), |mut source, i| {
+                let _ = write!(
+                    source,
+                    "=== {file}{i}\n{text} {{gold}}\n~ gold++\n-> {file}{}\n",
+                    (i + 1) % 50
+                );
+                source
+            })
+        };
+        let mut db = ProjectDb::new();
+        db.set_file(
+            "a.ink",
+            format!("INCLUDE b.ink\nVAR gold = 1\n{}", knots("a", "one")),
+        );
+        db.set_file("b.ink", knots("b", "one"));
+        let _ = take_runs_of(&db, "resolutions_by_file_query");
+
+        let defs = {
+            let (salsa, project) = db.salsa_and_project();
+            inferable_defs_query(salsa, project).clone()
+        };
+        assert_eq!(defs.len(), 100);
+        let infer = |db: &ProjectDb| {
+            for &def in &defs {
+                assert!(db.infer_body(def).is_some());
+                assert!(db.effects(def).is_some());
+            }
+        };
+        infer(&db);
+        assert_eq!(take_runs_of(&db, "resolutions_by_file_query"), 2);
+
+        db.set_file("b.ink", knots("b", "another"));
+        infer(&db);
+        assert_eq!(take_runs_of(&db, "resolutions_by_file_query"), 1);
+    }
 
     /// Issue #1736 finding (BLOCKING): the parity tests in
     /// `crates/internal/brink-db/tests/query_equivalence.rs` compare the two
