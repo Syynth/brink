@@ -6538,3 +6538,11 @@
 - **SCOPE:** narrow
 - **WHAT:** (#3824) In a `.ink` `{…}`, the parser tries to read an expression followed by `:`, as ink does. So `- -1: x` is a case, and `- He said: no` and `{He said: no|yes}` are text. Before, a branch that started with `-` never had a condition, and any `:` on the line made one of what was before it. `{: a|b}` stays E020, where ink takes `: a` as text: it's most likely a forgotten condition.
 - **WHY:** ink is the authority for `.ink`, and the first case picked the wrong branch without an error. Only trying tells the two apart, and `Parser::try_ahead` keeps each answer so that nested ones stay cheap.
+
+## A tag after `<>` does not keep the glue alive, unlike in ink
+- **WHEN:** 2026-12-29
+- **PROJECT:** brink
+- **SYSTEM:** brink-runtime (output), both surfaces
+- **SCOPE:** narrow
+- **WHAT:** (#3818) In `A <>`, `# t`, `Hi`, `There`, brink prints `A Hi` and `There`. ink prints `A HiThere`: once a tag comes between `<>` and the next text, it joins every line up to the next stop. This is an intended difference from ink, not a defect.
+- **WHY:** Maintainer ruling. Glue ends once text follows it, and ink does that too when there is no tag in between. With one, its `RemoveExistingGlue` stops looking at the tag, which reads as a mistake, and matching it would cost stories their line breaks.

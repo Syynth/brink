@@ -198,3 +198,17 @@ fn a_gather_with_only_tags_adds_no_line() {
         ),
     ]);
 }
+
+/// Issue #3818: a tag between `<>` and the next text doesn't keep the glue
+/// alive after that text. ink's does, and swallows every line break up to the
+/// next stop (`A HiThere`). RULED: brink keeps them.
+#[test]
+fn a_tag_does_not_keep_glue_alive() {
+    check(&[
+        ("A <>\nHi\nThere", &[("A Hi\n", &[]), ("There\n", &[])]),
+        (
+            "A <>\n# t\nHi\nThere",
+            &[("A Hi\n", &["t"]), ("There\n", &[])],
+        ),
+    ]);
+}
