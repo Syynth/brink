@@ -373,25 +373,15 @@ fn format_choice(raw: &str, depth: u32) -> String {
 fn format_gather(raw: &str) -> String {
     let trimmed = raw.trim();
 
-    let mut chars = trimmed.chars().peekable();
-    let mut dash_count = 0u32;
-    while let Some(&c) = chars.peek() {
-        if c == '-' {
-            dash_count += 1;
-            chars.next();
-        } else {
-            break;
-        }
-    }
-
-    if dash_count == 0 {
-        dash_count = 1;
-    }
-
-    let rest: String = chars.collect();
-    let rest = rest.trim_start();
-
-    let dashes: String = std::iter::repeat_n('-', dash_count as usize).collect();
+    // The last dash of `-->k` belongs to the divert.
+    let run = trimmed.len() - trimmed.trim_start_matches('-').len();
+    let dash_count = if trimmed[run..].starts_with('>') {
+        run.saturating_sub(1)
+    } else {
+        run
+    };
+    let rest = trimmed[dash_count..].trim_start();
+    let dashes = "-".repeat(dash_count.max(1));
 
     if rest.is_empty() {
         dashes

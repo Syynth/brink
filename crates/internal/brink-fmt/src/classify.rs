@@ -7,8 +7,8 @@
 //! stream that rendering consumes.
 
 use brink_syntax::ParseError;
-use brink_syntax::SyntaxNode;
 use brink_syntax::syntax_kind::SyntaxKind;
+use brink_syntax::{SyntaxNode, SyntaxToken};
 use rowan::NodeOrToken;
 
 use crate::depth::{build_line_starts, line_for_offset};
@@ -221,6 +221,10 @@ fn comment_handled_by_construct(tok: &brink_syntax::SyntaxToken) -> bool {
 }
 
 /// Walk CST to classify line kinds. Depth is already set from HIR.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per kind of line; splitting it would scatter the list"
+)]
 fn classify_node(
     node: &SyntaxNode,
     line_starts: &[usize],
@@ -232,6 +236,17 @@ fn classify_node(
         let line_idx = line_for_offset(line_starts, start_offset);
 
         if line_idx < lines.len() && lines[line_idx].kind == LineKind::BlockComment {
+            continue;
+        }
+
+        // A line belongs to what starts it: `- ~ x = 1` and `- * a` are the
+        // gather's, and `- else: * b` is the branch's.
+        if is_line_statement(child.kind()) && !starts_line(&child) {
+            if child.kind() == SyntaxKind::CHOICE {
+                classify_node(&child, line_starts, errors, lines);
+            } else if spans_lines(&child) {
+                mark_verbatim_span(&child, line_starts, lines);
+            }
             continue;
         }
 
@@ -302,6 +317,13 @@ fn classify_node(
                 if line_idx < lines.len() {
                     lines[line_idx].kind = LineKind::Tag;
                 }
+            }
+            // `render()` writes a declaration as one line. One on several lines
+            // (a `LIST`, or any with a comment that long) keeps its layout.
+            SyntaxKind::VAR_DECL | SyntaxKind::CONST_DECL | SyntaxKind::LIST_DECL
+                if spans_lines(&child) =>
+            {
+                mark_verbatim_span(&child, line_starts, lines);
             }
             SyntaxKind::VAR_DECL | SyntaxKind::CONST_DECL | SyntaxKind::LIST_DECL => {
                 if line_idx < lines.len() {
@@ -478,6 +500,34 @@ fn choice_depth(node: &SyntaxNode) -> u32 {
         }
     }
     1
+}
+
+/// Does `node` go on past the line it starts on?
+fn spans_lines(node: &SyntaxNode) -> bool {
+    node.text().to_string().trim_end().contains('\n')
+}
+
+/// Can a statement of this `kind` follow something else on its line?
+fn is_line_statement(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::CHOICE
+            | SyntaxKind::LOGIC_LINE
+            | SyntaxKind::VAR_DECL
+            | SyntaxKind::CONST_DECL
+            | SyntaxKind::LIST_DECL
+            | SyntaxKind::EXTERNAL_DECL
+            | SyntaxKind::INCLUDE_STMT
+            | SyntaxKind::IMPORT_STMT
+    )
+}
+
+/// Is there nothing but space before `node` on its line?
+fn starts_line(node: &SyntaxNode) -> bool {
+    let before = node.first_token().and_then(|t| t.prev_token());
+    std::iter::successors(before, SyntaxToken::prev_token)
+        .find(|t| t.kind() != SyntaxKind::WHITESPACE)
+        .is_none_or(|t| t.text().ends_with('\n'))
 }
 
 /// Count the number of dash tokens in a GATHER node.

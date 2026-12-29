@@ -209,6 +209,48 @@ mod tests {
         assert_eq!(result, "- gathered\n");
     }
 
+    /// A line belongs to what starts it, whatever else is on it.
+    #[test]
+    fn a_statement_after_a_dash_keeps_the_dash() {
+        for (input, expected) in [
+            ("-   ~ x = 5\n", "- ~ x = 5\n"),
+            ("- (l)  ~ x = 5\n", "- (l)  ~ x = 5\n"),
+            ("-   VAR x = 5\n", "- VAR x = 5\n"),
+            ("-   TODO: later\n", "- TODO: later\n"),
+            ("-   * a\n", "- * a\n"),
+            ("-->k\n", "- ->k\n"),
+            ("--->k\n", "-- ->k\n"),
+        ] {
+            let result = fmt(input);
+            assert_eq!(result.trim_start(), expected, "for {input:?}");
+            assert_eq!(fmt(&result), result, "for {input:?}");
+        }
+    }
+
+    #[test]
+    fn a_statement_after_a_branch_keeps_the_branch() {
+        let input = "{\n- x: * a\n- y: ~ z = 1\n- else: VAR w = 1\n}\n";
+        let result = fmt(input);
+        let lines: Vec<_> = result.lines().map(str::trim).collect();
+        assert_eq!(
+            lines,
+            ["{", "- x: * a", "- y: ~ z = 1", "- else: VAR w = 1", "}"]
+        );
+    }
+
+    /// One on several lines keeps its layout.
+    #[test]
+    fn a_list_over_several_lines_is_kept() {
+        let input = "LIST l =\n    a,\n    (b)\n    , c = 7\ntext\n";
+        assert_eq!(fmt(input), input);
+    }
+
+    #[test]
+    fn a_code_block_after_a_dash_is_kept() {
+        let input = "- ~ {\n    x = 1\n  }\n";
+        assert_eq!(fmt(input), input);
+    }
+
     #[test]
     fn logic_line_formatting() {
         let input = "~   x = 5\n";
