@@ -471,6 +471,11 @@ fn branchless_cond_body(p: &mut Parser<'_, '_>) {
                 p.skip_ws();
                 at_line_start = true;
             }
+            _ if at_line_start && super::declaration::at_inline_declaration(p) => {
+                super::declaration::declaration(p);
+                p.skip_ws();
+                at_line_start = true;
+            }
             TILDE if at_line_start => {
                 p.skip_ws();
                 super::logic::logic_line(p);
@@ -624,6 +629,10 @@ fn multiline_branch_body(p: &mut Parser<'_, '_>) {
             // too; the guard, not the text scanner, is what keeps it out).
             KW_TODO if at_line_start => {
                 super::story::author_warning_in_branch(p);
+                at_line_start = true;
+            }
+            _ if at_line_start && super::declaration::at_inline_declaration(p) => {
+                super::declaration::declaration(p);
                 at_line_start = true;
             }
             TILDE if at_line_start => {

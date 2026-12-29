@@ -158,8 +158,8 @@ fn emit_author_warnings(sink: &mut EffectSink, node: &SyntaxNode, skip: SkipInsi
 // ─── Source file ────────────────────────────────────────────────────
 
 /// The declaration half of [`lower_source_file`] that precedes knots in
-/// emission order: `VAR`/`CONST`/`LIST` (whole-tree — global regardless of
-/// nesting), `STRUCT`, `EXTERNAL`, and `INCLUDE`. Split out (#3088) so
+/// emission order: `VAR`/`CONST`/`LIST`/`EXTERNAL` (whole-tree — global
+/// regardless of nesting), `STRUCT`, and `INCLUDE`. Split out (#3088) so
 /// [`lower_declarations`] can harvest exactly these without lowering every
 /// knot; [`lower_source_file`] composes it back in the identical order.
 struct DeclHead {
@@ -176,8 +176,8 @@ fn lower_decl_head(
     sink: &mut impl LowerSink,
     file: &ast::SourceFile,
 ) -> DeclHead {
-    // In ink, VAR/CONST/LIST are always global regardless of where they
-    // appear. Walk the entire tree to collect them all.
+    // In ink, VAR/CONST/LIST/EXTERNAL are always global regardless of where
+    // they appear. Walk the entire tree to collect them all.
     let variables = file
         .syntax()
         .descendants()
@@ -203,7 +203,9 @@ fn lower_decl_head(
         .filter_map(|s| s.declare_and_lower(scope, sink).ok())
         .collect();
     let externals = file
-        .externals()
+        .syntax()
+        .descendants()
+        .filter_map(ast::ExternalDecl::cast)
         .filter_map(|e| e.declare_and_lower(scope, sink).ok())
         .collect();
     let includes: Vec<IncludeSite> = file

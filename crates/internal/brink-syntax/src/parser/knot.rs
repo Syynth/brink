@@ -149,8 +149,8 @@ fn knot_param_decl(p: &mut Parser<'_, '_>) {
 
 /// Parse the body of a knot (lines + stitches until the next knot or EOF).
 ///
-/// VAR, CONST, and LIST declarations are parsed inline (C# allows them at
-/// any statement level). Only INCLUDE and EXTERNAL terminate the body.
+/// VAR, CONST, LIST and EXTERNAL declarations are parsed inline (ink allows
+/// them wherever a statement can stand). Only INCLUDE terminates the body.
 fn knot_body(p: &mut Parser<'_, '_>) {
     p.start_node(KNOT_BODY);
     loop {
@@ -158,7 +158,7 @@ fn knot_body(p: &mut Parser<'_, '_>) {
         if p.at_eof() || at_knot(p) {
             break;
         }
-        // INCLUDE/EXTERNAL terminate the body (but not VAR/CONST/LIST)
+        // INCLUDE terminates the body (but not the other declarations)
         if super::declaration::at_declaration(p) && !super::declaration::at_inline_declaration(p) {
             break;
         }

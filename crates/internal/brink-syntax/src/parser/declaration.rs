@@ -502,10 +502,11 @@ pub(crate) fn at_declaration(p: &Parser<'_, '_>) -> bool {
 }
 
 /// Returns `true` if the current token starts a declaration that can appear
-/// inside a knot/stitch body. C# treats `VAR`, `CONST`, and `LIST` as
-/// valid at all statement levels — they don't terminate the body.
+/// inside a knot/stitch body or a `{…}` block. ink allows `VAR`, `CONST`,
+/// `LIST` and `EXTERNAL` wherever a statement can stand, and what follows
+/// them still belongs to the body they're in.
 pub(crate) fn at_inline_declaration(p: &Parser<'_, '_>) -> bool {
-    matches!(p.current(), KW_VAR | KW_CONST | KW_LIST)
+    matches!(p.current(), KW_VAR | KW_CONST | KW_LIST | KW_EXTERNAL)
 }
 
 /// Dispatch to the correct declaration parser.
