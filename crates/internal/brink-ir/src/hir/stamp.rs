@@ -30,6 +30,8 @@
 //! path, so naming a container makes everything inside it independent of
 //! sibling edits — the strongest form of the E157 remediation.
 
+use std::cell::RefCell;
+
 use brink_format::{DefinitionId, DefinitionTag, IdHasher};
 
 use crate::FileId;
@@ -110,6 +112,10 @@ pub fn stamp_container_ids(
     index: &SymbolIndex,
     file_paths: &LookupMap<FileId, String>,
 ) {
+    let cx = &StampCx {
+        index,
+        embedded: RefCell::default(),
+    };
     for (file_id, hir_file) in files {
         // Root content — scoped by the owning file (#1504), counters start
         // at 0. The *label* scope stays empty: root labels are addressed by
@@ -121,7 +127,7 @@ pub fn stamp_container_ids(
             *file_id,
             &root_scope,
             "",
-            index,
+            cx,
             &mut seq,
         );
 
@@ -135,10 +141,10 @@ pub fn stamp_container_ids(
         // `collect_globals`) — exactly `root_scope` itself, the same
         // qualifier root content's own anonymous containers use.
         for cst in &mut hir_file.constants {
-            stamp_lambdas_in_expr(&mut cst.value, *file_id, &root_scope, "", index);
+            stamp_lambdas_in_expr(&mut cst.value, *file_id, &root_scope, "", cx);
         }
         for var in &mut hir_file.variables {
-            stamp_lambdas_in_expr(&mut var.value, *file_id, &root_scope, "", index);
+            stamp_lambdas_in_expr(&mut var.value, *file_id, &root_scope, "", cx);
         }
 
         for knot in &mut hir_file.knots {
@@ -170,7 +176,7 @@ pub fn stamp_container_ids(
                 *file_id,
                 &knot_scope,
                 knot_path,
-                index,
+                cx,
                 &mut seq,
             );
 
@@ -183,11 +189,32 @@ pub fn stamp_container_ids(
                     *file_id,
                     &stitch_scope,
                     &stitch_path,
-                    index,
+                    cx,
                     &mut seq,
                 );
             }
         }
+    }
+}
+
+/// What the walk needs everywhere.
+struct StampCx<'a> {
+    index: &'a SymbolIndex,
+    /// How many embedded constructs each scope has had so far.
+    embedded: RefCell<LookupMap<String, usize>>,
+}
+
+impl StampCx<'_> {
+    /// A path of its own for the next construct that `scope_path` holds
+    /// somewhere other than on a plain line: a `{…}` in a choice's text, a
+    /// tag, a string or a markup span. Those aren't numbered with the lines
+    /// (`s-{n}`, `b-{n}`), so they get numbers of their own.
+    fn embedded_scope(&self, scope_path: &str) -> String {
+        let mut embedded = self.embedded.borrow_mut();
+        let next = embedded.entry(scope_path.to_owned()).or_default();
+        let path = qualify(scope_path, &format!("t-{next}"));
+        *next += 1;
+        path
     }
 }
 
@@ -197,7 +224,7 @@ fn stamp_block(
     file: FileId,
     scope_path: &str,
     label_scope: &str,
-    index: &SymbolIndex,
+    cx: &StampCx<'_>,
     seq_counter: &mut usize,
 ) {
     let mut choice_counter = 0usize;
@@ -209,7 +236,7 @@ fn stamp_block(
             file,
             scope_path,
             label_scope,
-            index,
+            cx,
             seq_counter,
             &mut choice_counter,
             &mut gather_counter,
@@ -245,7 +272,7 @@ fn stamp_stmt(
     file: FileId,
     scope_path: &str,
     label_scope: &str,
-    index: &SymbolIndex,
+    cx: &StampCx<'_>,
     seq_counter: &mut usize,
     choice_counter: &mut usize,
     gather_counter: &mut usize,
@@ -255,7 +282,7 @@ fn stamp_stmt(
             // Gather container ID — from label lookup or scope path.
             let gather_id = if let Some(ref label) = cs.continuation.label {
                 let label_path = qualify(label_scope, &label.text);
-                lookup_label_id(index, file, &label_path)
+                lookup_label_id(cx.index, file, &label_path)
                     .unwrap_or_else(|| alloc_address(&format!("{scope_path}.g-{gather_counter}")))
             } else {
                 alloc_address(&format!("{scope_path}.g-{gather_counter}"))
@@ -278,7 +305,7 @@ fn stamp_stmt(
             for choice in &mut cs.choices {
                 let choice_id = if let Some(ref label) = choice.label {
                     let label_path = qualify(label_scope, &label.text);
-                    lookup_label_id(index, file, &label_path).unwrap_or_else(|| {
+                    lookup_label_id(cx.index, file, &label_path).unwrap_or_else(|| {
                         alloc_address(&format!("{scope_path}.c-{choice_counter}"))
                     })
                 } else {
@@ -295,7 +322,7 @@ fn stamp_stmt(
                 // below gets the narrowed `.c-{n}` scope) — so these stamp
                 // at the parent `scope_path`, not `child_scope`.
                 if let Some(cond) = &mut choice.condition {
-                    stamp_lambdas_in_expr(cond, file, scope_path, label_scope, index);
+                    stamp_lambdas_in_expr(cond, file, scope_path, label_scope, cx);
                 }
                 for c in [
                     &mut choice.start_content,
@@ -305,11 +332,11 @@ fn stamp_stmt(
                 .into_iter()
                 .flatten()
                 {
-                    stamp_lambdas_in_content(c, file, scope_path, label_scope, index);
+                    stamp_lambdas_in_content(c, file, scope_path, label_scope, cx);
                 }
                 for tag in &mut choice.tags {
                     for part in &mut tag.parts {
-                        stamp_lambdas_in_content_part(part, file, scope_path, label_scope, index);
+                        stamp_lambdas_in_content_part(part, file, scope_path, label_scope, cx);
                     }
                 }
 
@@ -338,7 +365,7 @@ fn stamp_stmt(
                         file,
                         &child_scope,
                         label_scope,
-                        index,
+                        cx,
                         &mut child_seq_counter,
                         &mut child_choice_counter,
                         &mut child_gather_counter,
@@ -353,7 +380,7 @@ fn stamp_stmt(
                     file,
                     scope_path,
                     label_scope,
-                    index,
+                    cx,
                     seq_counter,
                     choice_counter,
                     gather_counter,
@@ -367,7 +394,7 @@ fn stamp_stmt(
                     .label
                     .as_ref()
                     .map_or_default(|l| qualify(label_scope, &l.text));
-                let label_id = lookup_label_id(index, file, &label_path)
+                let label_id = lookup_label_id(cx.index, file, &label_path)
                     .unwrap_or_else(|| alloc_address(&label_path));
                 block.container_id = Some(label_id);
 
@@ -387,7 +414,7 @@ fn stamp_stmt(
                         file,
                         &child_scope,
                         label_scope,
-                        index,
+                        cx,
                         &mut child_seq,
                         &mut child_choice,
                         &mut child_gather,
@@ -400,7 +427,7 @@ fn stamp_stmt(
                         file,
                         scope_path,
                         label_scope,
-                        index,
+                        cx,
                         seq_counter,
                         choice_counter,
                         gather_counter,
@@ -421,7 +448,7 @@ fn stamp_stmt(
             // branch_scope` is set) — issue #1727 stamps a lambda there at
             // the parent `scope_path`, matching that order.
             if let hir::CondKind::Switch(e) = &mut cond.kind {
-                stamp_lambdas_in_expr(e, file, scope_path, label_scope, index);
+                stamp_lambdas_in_expr(e, file, scope_path, label_scope, cx);
             }
 
             for (branch_idx, branch) in cond.branches.iter_mut().enumerate() {
@@ -434,7 +461,7 @@ fn stamp_stmt(
                 branch.container_id = Some(branch_id);
 
                 if let Some(bc) = &mut branch.condition {
-                    stamp_lambdas_in_expr(bc, file, scope_path, label_scope, index);
+                    stamp_lambdas_in_expr(bc, file, scope_path, label_scope, cx);
                 }
 
                 // Recurse into branch body — shares parent choice/gather counters.
@@ -444,7 +471,7 @@ fn stamp_stmt(
                         file,
                         &branch_scope,
                         label_scope,
-                        index,
+                        cx,
                         seq_counter,
                         choice_counter,
                         gather_counter,
@@ -493,7 +520,7 @@ fn stamp_stmt(
                         file,
                         &branch_path,
                         label_scope,
-                        index,
+                        cx,
                         &mut bseq,
                         &mut bc,
                         &mut gc,
@@ -532,7 +559,7 @@ fn stamp_stmt(
                     file,
                     scope_path,
                     label_scope,
-                    index,
+                    cx,
                     seq_counter,
                     choice_counter,
                     gather_counter,
@@ -550,47 +577,47 @@ fn stamp_stmt(
                     part,
                     hir::ContentPart::InlineSequence(_) | hir::ContentPart::InlineConditional(_)
                 ) {
-                    stamp_lambdas_in_content_part(part, file, scope_path, label_scope, index);
+                    stamp_lambdas_in_content_part(part, file, scope_path, label_scope, cx);
                 }
             }
             for tag in &mut content.tags {
                 for part in &mut tag.parts {
-                    stamp_lambdas_in_content_part(part, file, scope_path, label_scope, index);
+                    stamp_lambdas_in_content_part(part, file, scope_path, label_scope, cx);
                 }
             }
         }
         hir::Stmt::Divert(d) => {
             for a in &mut d.target.args {
-                stamp_lambdas_in_expr(a, file, scope_path, label_scope, index);
+                stamp_lambdas_in_expr(a, file, scope_path, label_scope, cx);
             }
         }
         hir::Stmt::TunnelCall(t) => {
             for target in &mut t.targets {
                 for a in &mut target.args {
-                    stamp_lambdas_in_expr(a, file, scope_path, label_scope, index);
+                    stamp_lambdas_in_expr(a, file, scope_path, label_scope, cx);
                 }
             }
         }
         hir::Stmt::ThreadStart(t) => {
             for a in &mut t.target.args {
-                stamp_lambdas_in_expr(a, file, scope_path, label_scope, index);
+                stamp_lambdas_in_expr(a, file, scope_path, label_scope, cx);
             }
         }
         hir::Stmt::TempDecl(t) => {
             if let Some(e) = &mut t.value {
-                stamp_lambdas_in_expr(e, file, scope_path, label_scope, index);
+                stamp_lambdas_in_expr(e, file, scope_path, label_scope, cx);
             }
         }
         hir::Stmt::Assignment(a) => {
-            stamp_lambdas_in_expr(&mut a.target, file, scope_path, label_scope, index);
-            stamp_lambdas_in_expr(&mut a.value, file, scope_path, label_scope, index);
+            stamp_lambdas_in_expr(&mut a.target, file, scope_path, label_scope, cx);
+            stamp_lambdas_in_expr(&mut a.value, file, scope_path, label_scope, cx);
         }
         hir::Stmt::Return(r) => {
             if let Some(e) = &mut r.value {
-                stamp_lambdas_in_expr(e, file, scope_path, label_scope, index);
+                stamp_lambdas_in_expr(e, file, scope_path, label_scope, cx);
             }
             for a in &mut r.onwards_args {
-                stamp_lambdas_in_expr(a, file, scope_path, label_scope, index);
+                stamp_lambdas_in_expr(a, file, scope_path, label_scope, cx);
             }
         }
         // Issue #2108: the attach handler's call expression could embed a
@@ -598,11 +625,11 @@ fn stamp_stmt(
         // `ExprStmt` does. `EndElementRun` carries no expression, like
         // `EndOfLine`.
         hir::Stmt::ExprStmt(e) | hir::Stmt::AttachElement(e) => {
-            stamp_lambdas_in_expr(e, file, scope_path, label_scope, index);
+            stamp_lambdas_in_expr(e, file, scope_path, label_scope, cx);
         }
         hir::Stmt::EndOfLine | hir::Stmt::EndElementRun => {}
         hir::Stmt::LogicBlock(lb) => {
-            stamp_lambdas_in_block_stmts(&mut lb.stmts, file, scope_path, label_scope, index);
+            stamp_lambdas_in_block_stmts(&mut lb.stmts, file, scope_path, label_scope, cx);
         }
         // `await` (docs/flow-suspension-spec.md §3): the resume-container
         // synthesis (§3, a synthetic container id + tunnel-return stack) is
@@ -612,7 +639,7 @@ fn stamp_stmt(
         // embed a lambda, so it still gets scanned.
         hir::Stmt::Await(a) => {
             if let Some(c) = &mut a.condition {
-                stamp_lambdas_in_expr(c, file, scope_path, label_scope, index);
+                stamp_lambdas_in_expr(c, file, scope_path, label_scope, cx);
             }
         }
     }
@@ -635,7 +662,7 @@ fn stamp_inline_part(
     file: FileId,
     scope_path: &str,
     label_scope: &str,
-    index: &SymbolIndex,
+    cx: &StampCx<'_>,
     seq_counter: &mut usize,
     choice_counter: &mut usize,
     gather_counter: &mut usize,
@@ -668,7 +695,7 @@ fn stamp_inline_part(
                         file,
                         &branch_path,
                         label_scope,
-                        index,
+                        cx,
                         &mut bseq,
                         &mut bc,
                         &mut gc,
@@ -684,7 +711,7 @@ fn stamp_inline_part(
             *seq_counter += 1;
             let cond_scope = format!("b-{cond_idx}");
             if let hir::CondKind::Switch(e) = &mut cond.kind {
-                stamp_lambdas_in_expr(e, file, scope_path, label_scope, index);
+                stamp_lambdas_in_expr(e, file, scope_path, label_scope, cx);
             }
             for (branch_idx, branch) in cond.branches.iter_mut().enumerate() {
                 let branch_scope = if scope_path.is_empty() {
@@ -694,7 +721,7 @@ fn stamp_inline_part(
                 };
                 branch.container_id = Some(alloc_address(&branch_scope));
                 if let Some(bc) = &mut branch.condition {
-                    stamp_lambdas_in_expr(bc, file, scope_path, label_scope, index);
+                    stamp_lambdas_in_expr(bc, file, scope_path, label_scope, cx);
                 }
                 for s in &mut branch.body.stmts {
                     stamp_stmt(
@@ -702,7 +729,7 @@ fn stamp_inline_part(
                         file,
                         &branch_scope,
                         label_scope,
-                        index,
+                        cx,
                         seq_counter,
                         choice_counter,
                         gather_counter,
@@ -811,6 +838,13 @@ fn rederive_parts_inner(parts: &mut [hir::ContentPart], salt: u64) {
     }
 }
 
+fn rederive_content(content: &mut hir::Content, salt: u64) {
+    rederive_parts_inner(&mut content.parts, salt);
+    for tag in &mut content.tags {
+        rederive_parts_inner(&mut tag.parts, salt);
+    }
+}
+
 fn rederive_block_inner(block: &mut hir::Block, salt: u64) {
     if let Some(id) = block.container_id {
         block.container_id = Some(derive_id(id, "clone", salt));
@@ -839,12 +873,7 @@ fn rederive_stmt_inner(stmt: &mut hir::Stmt, salt: u64) {
             }
         }
         hir::Stmt::Sequence(seq) => rederive_cloned_sequence(seq, salt),
-        hir::Stmt::Content(content) => {
-            rederive_parts_inner(&mut content.parts, salt);
-            for tag in &mut content.tags {
-                rederive_parts_inner(&mut tag.parts, salt);
-            }
-        }
+        hir::Stmt::Content(content) => rederive_content(content, salt),
         hir::Stmt::Divert(d) => {
             for a in &mut d.target.args {
                 rederive_cloned_expr(a, salt);
@@ -947,6 +976,17 @@ fn rederive_choice_set(cs: &mut hir::ChoiceSet, salt: u64) {
         }
         if let Some(c) = &mut choice.condition {
             rederive_cloned_expr(c, salt);
+        }
+        let regions = [
+            &mut choice.start_content,
+            &mut choice.bracket_content,
+            &mut choice.inner_content,
+        ];
+        for content in regions.into_iter().flatten() {
+            rederive_content(content, salt);
+        }
+        for tag in &mut choice.tags {
+            rederive_parts_inner(&mut tag.parts, salt);
         }
         rederive_block_inner(&mut choice.body, salt);
     }
@@ -1088,61 +1128,61 @@ fn stamp_lambdas_in_expr(
     file: FileId,
     scope_path: &str,
     label_scope: &str,
-    index: &SymbolIndex,
+    cx: &StampCx<'_>,
 ) {
     match expr {
-        hir::Expr::Lambda(l) => stamp_lambda(l, file, scope_path, label_scope, index),
+        hir::Expr::Lambda(l) => stamp_lambda(l, file, scope_path, label_scope, cx),
         hir::Expr::Prefix(_, inner) | hir::Expr::Postfix(inner, _) => {
-            stamp_lambdas_in_expr(inner, file, scope_path, label_scope, index);
+            stamp_lambdas_in_expr(inner, file, scope_path, label_scope, cx);
         }
         hir::Expr::Infix(ie) => {
-            stamp_lambdas_in_expr(&mut ie.lhs, file, scope_path, label_scope, index);
-            stamp_lambdas_in_expr(&mut ie.rhs, file, scope_path, label_scope, index);
+            stamp_lambdas_in_expr(&mut ie.lhs, file, scope_path, label_scope, cx);
+            stamp_lambdas_in_expr(&mut ie.rhs, file, scope_path, label_scope, cx);
         }
         hir::Expr::Call(_, args) => {
             for a in args {
-                stamp_lambdas_in_expr(a, file, scope_path, label_scope, index);
+                stamp_lambdas_in_expr(a, file, scope_path, label_scope, cx);
             }
         }
         hir::Expr::ArrayLiteral(a) => {
             for e in &mut a.elements {
-                stamp_lambdas_in_expr(e, file, scope_path, label_scope, index);
+                stamp_lambdas_in_expr(e, file, scope_path, label_scope, cx);
             }
         }
         hir::Expr::MapLiteral(m) => {
             for (k, v) in &mut m.entries {
-                stamp_lambdas_in_expr(k, file, scope_path, label_scope, index);
-                stamp_lambdas_in_expr(v, file, scope_path, label_scope, index);
+                stamp_lambdas_in_expr(k, file, scope_path, label_scope, cx);
+                stamp_lambdas_in_expr(v, file, scope_path, label_scope, cx);
             }
         }
         hir::Expr::Index(idx) => {
-            stamp_lambdas_in_expr(&mut idx.base, file, scope_path, label_scope, index);
-            stamp_lambdas_in_expr(&mut idx.index, file, scope_path, label_scope, index);
+            stamp_lambdas_in_expr(&mut idx.base, file, scope_path, label_scope, cx);
+            stamp_lambdas_in_expr(&mut idx.index, file, scope_path, label_scope, cx);
         }
         hir::Expr::Range(r) => {
-            stamp_lambdas_in_expr(&mut r.start, file, scope_path, label_scope, index);
-            stamp_lambdas_in_expr(&mut r.end, file, scope_path, label_scope, index);
+            stamp_lambdas_in_expr(&mut r.start, file, scope_path, label_scope, cx);
+            stamp_lambdas_in_expr(&mut r.end, file, scope_path, label_scope, cx);
         }
         hir::Expr::StructLiteral(sl) => {
             for (_, v) in &mut sl.fields {
-                stamp_lambdas_in_expr(v, file, scope_path, label_scope, index);
+                stamp_lambdas_in_expr(v, file, scope_path, label_scope, cx);
             }
         }
         hir::Expr::FieldAccess(fa) => {
-            stamp_lambdas_in_expr(&mut fa.base, file, scope_path, label_scope, index);
+            stamp_lambdas_in_expr(&mut fa.base, file, scope_path, label_scope, cx);
         }
         hir::Expr::FnLiteral(fl) => {
             for a in &mut fl.args {
-                stamp_lambdas_in_expr(a, file, scope_path, label_scope, index);
+                stamp_lambdas_in_expr(a, file, scope_path, label_scope, cx);
             }
         }
         hir::Expr::RefArg(ra) => {
-            stamp_lambdas_in_expr(&mut ra.operand, file, scope_path, label_scope, index);
+            stamp_lambdas_in_expr(&mut ra.operand, file, scope_path, label_scope, cx);
         }
         hir::Expr::String(s) => {
             for part in &mut s.parts {
                 if let hir::StringPart::Interpolation(inner) = part {
-                    stamp_lambdas_in_expr(inner, file, scope_path, label_scope, index);
+                    stamp_lambdas_in_expr(inner, file, scope_path, label_scope, cx);
                 }
             }
         }
@@ -1150,10 +1190,11 @@ fn stamp_lambdas_in_expr(
         // their own `Stmt::Content`/`EndOfLine` shape and lower through the
         // ordinary per-statement path at the *current* `ctx.scope_path`,
         // unchanged (`lir::lower::expr`'s `Fragment` arm reuses `ctx`
-        // as-is, never pushing a new scope) — so a lambda inside one stamps
-        // at this same `scope_path`, with fresh local counters exactly like
-        // a choice body gets (this fragment is its own isolated statement
-        // list, not sharing the enclosing frame's structural counters).
+        // as-is, never pushing a new scope). This fragment is its own
+        // isolated statement list, not sharing the enclosing frame's
+        // structural counters, so it gets fresh ones and a scope path of its
+        // own (`StampCx::embedded_scope`): two fragments in one scope, like
+        // `"{a|b}"` and `"{c|d}"`, must not mint the same ids.
         // `file` is threaded through (issue #2215) so that traversal still
         // gets the same same-file-preferred [`lookup_label_id`] lookup the
         // primary weave walk gets — see that function's doc for the
@@ -1169,6 +1210,7 @@ fn stamp_lambdas_in_expr(
         // `InlineConditional`/`InlineSequence` shape handled below, just
         // one level deeper.
         hir::Expr::Fragment(stmts) => {
+            let own_scope = cx.embedded_scope(scope_path);
             let mut seq = 0;
             let mut cc = 0;
             let mut gc = 0;
@@ -1176,9 +1218,9 @@ fn stamp_lambdas_in_expr(
                 stamp_stmt(
                     s,
                     file,
-                    scope_path,
+                    &own_scope,
                     label_scope,
-                    index,
+                    cx,
                     &mut seq,
                     &mut cc,
                     &mut gc,
@@ -1205,18 +1247,18 @@ fn stamp_lambda(
     file: FileId,
     scope_path: &str,
     label_scope: &str,
-    index: &SymbolIndex,
+    cx: &StampCx<'_>,
 ) {
     let offset = u32::from(l.ptr.text_range().start());
     let own_path = qualify(scope_path, &format!("#lambda-{offset}"));
     l.container_id = Some(alloc_address(&own_path));
 
     match &mut l.body {
-        hir::LambdaBody::Expr(e) => stamp_lambdas_in_expr(e, file, &own_path, label_scope, index),
+        hir::LambdaBody::Expr(e) => stamp_lambdas_in_expr(e, file, &own_path, label_scope, cx),
         hir::LambdaBody::Block { stmts, tail } => {
-            stamp_lambdas_in_block_stmts(stmts, file, &own_path, label_scope, index);
+            stamp_lambdas_in_block_stmts(stmts, file, &own_path, label_scope, cx);
             if let Some(t) = tail {
-                stamp_lambdas_in_expr(t, file, &own_path, label_scope, index);
+                stamp_lambdas_in_expr(t, file, &own_path, label_scope, cx);
             }
         }
     }
@@ -1232,10 +1274,10 @@ fn stamp_lambdas_in_block_stmts(
     file: FileId,
     scope_path: &str,
     label_scope: &str,
-    index: &SymbolIndex,
+    cx: &StampCx<'_>,
 ) {
     for s in stmts {
-        stamp_lambdas_in_block_stmt(s, file, scope_path, label_scope, index);
+        stamp_lambdas_in_block_stmt(s, file, scope_path, label_scope, cx);
     }
 }
 
@@ -1244,41 +1286,41 @@ fn stamp_lambdas_in_block_stmt(
     file: FileId,
     scope_path: &str,
     label_scope: &str,
-    index: &SymbolIndex,
+    cx: &StampCx<'_>,
 ) {
     match stmt {
         hir::BlockStmt::TempDecl(t) => {
             if let Some(e) = &mut t.value {
-                stamp_lambdas_in_expr(e, file, scope_path, label_scope, index);
+                stamp_lambdas_in_expr(e, file, scope_path, label_scope, cx);
             }
         }
         hir::BlockStmt::Assignment(a) => {
-            stamp_lambdas_in_expr(&mut a.target, file, scope_path, label_scope, index);
-            stamp_lambdas_in_expr(&mut a.value, file, scope_path, label_scope, index);
+            stamp_lambdas_in_expr(&mut a.target, file, scope_path, label_scope, cx);
+            stamp_lambdas_in_expr(&mut a.value, file, scope_path, label_scope, cx);
         }
         hir::BlockStmt::Return(r) => {
             if let Some(e) = &mut r.value {
-                stamp_lambdas_in_expr(e, file, scope_path, label_scope, index);
+                stamp_lambdas_in_expr(e, file, scope_path, label_scope, cx);
             }
             for a in &mut r.onwards_args {
-                stamp_lambdas_in_expr(a, file, scope_path, label_scope, index);
+                stamp_lambdas_in_expr(a, file, scope_path, label_scope, cx);
             }
         }
-        hir::BlockStmt::If(i) => stamp_lambdas_in_if_stmt(i, file, scope_path, label_scope, index),
+        hir::BlockStmt::If(i) => stamp_lambdas_in_if_stmt(i, file, scope_path, label_scope, cx),
         hir::BlockStmt::While(w) => {
-            stamp_lambdas_in_expr(&mut w.condition, file, scope_path, label_scope, index);
-            stamp_lambdas_in_block_stmts(&mut w.body, file, scope_path, label_scope, index);
+            stamp_lambdas_in_expr(&mut w.condition, file, scope_path, label_scope, cx);
+            stamp_lambdas_in_block_stmts(&mut w.body, file, scope_path, label_scope, cx);
         }
         hir::BlockStmt::For(f) => {
-            stamp_lambdas_in_expr(&mut f.iterable, file, scope_path, label_scope, index);
-            stamp_lambdas_in_block_stmts(&mut f.body, file, scope_path, label_scope, index);
+            stamp_lambdas_in_expr(&mut f.iterable, file, scope_path, label_scope, cx);
+            stamp_lambdas_in_block_stmts(&mut f.body, file, scope_path, label_scope, cx);
         }
         hir::BlockStmt::ExprStmt(e) => {
-            stamp_lambdas_in_expr(e, file, scope_path, label_scope, index);
+            stamp_lambdas_in_expr(e, file, scope_path, label_scope, cx);
         }
         hir::BlockStmt::Await(a) => {
             if let Some(c) = &mut a.condition {
-                stamp_lambdas_in_expr(c, file, scope_path, label_scope, index);
+                stamp_lambdas_in_expr(c, file, scope_path, label_scope, cx);
             }
         }
         hir::BlockStmt::Break(_) | hir::BlockStmt::Continue(_) => {}
@@ -1290,16 +1332,16 @@ fn stamp_lambdas_in_if_stmt(
     file: FileId,
     scope_path: &str,
     label_scope: &str,
-    index: &SymbolIndex,
+    cx: &StampCx<'_>,
 ) {
-    stamp_lambdas_in_expr(&mut i.condition, file, scope_path, label_scope, index);
-    stamp_lambdas_in_block_stmts(&mut i.body, file, scope_path, label_scope, index);
+    stamp_lambdas_in_expr(&mut i.condition, file, scope_path, label_scope, cx);
+    stamp_lambdas_in_block_stmts(&mut i.body, file, scope_path, label_scope, cx);
     match &mut i.else_branch {
         Some(hir::ElseBranch::ElseIf(nested)) => {
-            stamp_lambdas_in_if_stmt(nested, file, scope_path, label_scope, index);
+            stamp_lambdas_in_if_stmt(nested, file, scope_path, label_scope, cx);
         }
         Some(hir::ElseBranch::Else(stmts)) => {
-            stamp_lambdas_in_block_stmts(stmts, file, scope_path, label_scope, index);
+            stamp_lambdas_in_block_stmts(stmts, file, scope_path, label_scope, cx);
         }
         None => {}
     }
@@ -1312,14 +1354,14 @@ fn stamp_lambdas_in_content(
     file: FileId,
     scope_path: &str,
     label_scope: &str,
-    index: &SymbolIndex,
+    cx: &StampCx<'_>,
 ) {
     for part in &mut content.parts {
-        stamp_lambdas_in_content_part(part, file, scope_path, label_scope, index);
+        stamp_lambdas_in_content_part(part, file, scope_path, label_scope, cx);
     }
     for tag in &mut content.tags {
         for part in &mut tag.parts {
-            stamp_lambdas_in_content_part(part, file, scope_path, label_scope, index);
+            stamp_lambdas_in_content_part(part, file, scope_path, label_scope, cx);
         }
     }
 }
@@ -1329,9 +1371,10 @@ fn stamp_lambdas_in_content(
 /// LIR lowering (`lir::lower::content::lower_content_part` never pushes a
 /// scope for these, unlike the weave-statement `Stmt::Conditional`/
 /// `Stmt::Sequence` forms that reuse the same `hir::Conditional`/`Sequence`
-/// structs) — so their branch bodies stamp at the *same* `scope_path`,
-/// with fresh local structural counters since these bodies are not part of
-/// the enclosing frame's own folded weave.
+/// structs). Their branch bodies are not part of the enclosing frame's own
+/// folded weave either, so each construct gets a scope path of its own
+/// (`StampCx::embedded_scope`) and each branch fresh local counters under
+/// it. Lowering reads the ids stamped here and never re-derives them.
 ///
 /// `file` is threaded through the branch bodies' `stamp_stmt` calls (issue
 /// #2215): native's annotated-brace family shares one grammar rule for a
@@ -1346,20 +1389,22 @@ fn stamp_lambdas_in_content_part(
     file: FileId,
     scope_path: &str,
     label_scope: &str,
-    index: &SymbolIndex,
+    cx: &StampCx<'_>,
 ) {
     match part {
         hir::ContentPart::Interpolation(e) => {
-            stamp_lambdas_in_expr(e, file, scope_path, label_scope, index);
+            stamp_lambdas_in_expr(e, file, scope_path, label_scope, cx);
         }
         hir::ContentPart::InlineConditional(cond) => {
             if let hir::CondKind::Switch(e) = &mut cond.kind {
-                stamp_lambdas_in_expr(e, file, scope_path, label_scope, index);
+                stamp_lambdas_in_expr(e, file, scope_path, label_scope, cx);
             }
-            for b in &mut cond.branches {
+            let own_scope = cx.embedded_scope(scope_path);
+            for (branch_idx, b) in cond.branches.iter_mut().enumerate() {
                 if let Some(c) = &mut b.condition {
-                    stamp_lambdas_in_expr(c, file, scope_path, label_scope, index);
+                    stamp_lambdas_in_expr(c, file, scope_path, label_scope, cx);
                 }
+                let branch_scope = format!("{own_scope}.{branch_idx}");
                 let mut seq = 0;
                 let mut cc = 0;
                 let mut gc = 0;
@@ -1367,9 +1412,9 @@ fn stamp_lambdas_in_content_part(
                     stamp_stmt(
                         s,
                         file,
-                        scope_path,
+                        &branch_scope,
                         label_scope,
-                        index,
+                        cx,
                         &mut seq,
                         &mut cc,
                         &mut gc,
@@ -1378,7 +1423,10 @@ fn stamp_lambdas_in_content_part(
             }
         }
         hir::ContentPart::InlineSequence(seq) => {
-            for b in &mut seq.branches {
+            let own_scope = cx.embedded_scope(scope_path);
+            seq.container_id = Some(alloc_address(&own_scope));
+            for (branch_idx, b) in seq.branches.iter_mut().enumerate() {
+                let branch_scope = format!("{own_scope}.{branch_idx}");
                 let mut sc = 0;
                 let mut cc = 0;
                 let mut gc = 0;
@@ -1386,9 +1434,9 @@ fn stamp_lambdas_in_content_part(
                     stamp_stmt(
                         s,
                         file,
-                        scope_path,
+                        &branch_scope,
                         label_scope,
-                        index,
+                        cx,
                         &mut sc,
                         &mut cc,
                         &mut gc,
@@ -1398,7 +1446,7 @@ fn stamp_lambdas_in_content_part(
         }
         hir::ContentPart::Span(span) => {
             for child in &mut span.children {
-                stamp_lambdas_in_content_part(child, file, scope_path, label_scope, index);
+                stamp_lambdas_in_content_part(child, file, scope_path, label_scope, cx);
             }
         }
         hir::ContentPart::Text(_) | hir::ContentPart::Glue | hir::ContentPart::Spring => {}
