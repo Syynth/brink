@@ -159,6 +159,23 @@ describe("promote (injected runners)", () => {
     }
   });
 
+  it("keeps the files that the story includes next to it", () => {
+    const t = scratchTier();
+    try {
+      const scene = join(t.root, "scene.ink");
+      writeFileSync(scene, "A scene.\n");
+      const args = ["--name", "c", "--story", t.storyPath, "--property", "p", "--include", scene];
+      const seen = [];
+      const compileWithBrink = (story) => seen.push(readFileSync(join(story, "..", "scene.ink"), "utf8"));
+      promote(parseArgs(args), { tierDir: t.tierDir, countFile: t.countFile, runners: { compileWithBrink, inkjsOracle: fakeOracle } });
+      assert.deepEqual(seen, ["A scene.\n"]);
+      assert.equal(readFileSync(join(t.tierDir, "c", "scene.ink"), "utf8"), "A scene.\n");
+      assert.throws(() => parseArgs([...args, "--include", "other/scene.ink"]), /file name of its own/);
+    } finally {
+      rmSync(t.root, { recursive: true, force: true });
+    }
+  });
+
   it("refuses a story brink rejects, and one the oracle cannot golden, writing nothing", () => {
     const t = scratchTier();
     try {

@@ -69,6 +69,7 @@ Stories that came out of the generator (issue #3380, `docs/program-generator-spe
 | File | Description |
 |------|-------------|
 | `story.ink` | The shrunk story |
+| other `*.ink` | Files it `INCLUDE`s, passed to the script with `--include` |
 | `oracle/*.oracle.json` | Golden episodes, same shape as the C# oracle's |
 | `case.toml` | `[provenance]`: `source` (`proptest`/`probe`), `property`, optional `seed`, `oracle-source` (`inkjs`/`csharp`), optional `issue`; plus `[source] expected_mismatch` when the case pins a known open divergence |
 
