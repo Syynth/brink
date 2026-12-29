@@ -321,10 +321,11 @@ pub enum SyntaxKind {
     VAR_DECL,
     /// `const name = expr`.
     CONST_DECL,
-    /// `flags Name = (member), member, …` (charter §11).
+    /// `flags Name = (member), member = 5, …` (charter §11).
     FLAGS_DECL,
     FLAGS_MEMBER_LIST,
-    /// One flag member; a parenthesized member is the default-on entry.
+    /// One flag member, `name` or `name = 5`; a parenthesized member is the
+    /// default-on entry.
     FLAGS_MEMBER,
     /// `struct Name { field: type, … }` (charter §13.1's sibling; concrete
     /// grammar shape here, no field-type semantics checked).

@@ -16,10 +16,10 @@
 
 use crate::SyntaxKind::{
     COLON, COMMA, CONST_DECL, EOF, EQ, EXTERN_DECL, FLAGS_DECL, FLAGS_MEMBER, FLAGS_MEMBER_LIST,
-    FLOW_DECL, FN_DECL, GT, HASH, IDENT, IMPORT_DECL, KW_AS, KW_CONST, KW_EXTERN, KW_FLAGS,
-    KW_FLOW, KW_FN, KW_MODULE, KW_PUB, KW_REF, KW_STRUCT, KW_VAR, L_BRACE, L_PAREN, MODULE_DECL,
-    NEWLINE, PARAM, PARAM_LIST, R_BRACE, R_PAREN, STRUCT_DECL, STRUCT_FIELD, TILDE, USE_DECL,
-    USE_TREE, USE_TREE_LIST, VAR_DECL,
+    FLOW_DECL, FN_DECL, GT, HASH, IDENT, IMPORT_DECL, INTEGER, KW_AS, KW_CONST, KW_EXTERN,
+    KW_FLAGS, KW_FLOW, KW_FN, KW_MODULE, KW_PUB, KW_REF, KW_STRUCT, KW_VAR, L_BRACE, L_PAREN,
+    MINUS, MODULE_DECL, NEWLINE, PARAM, PARAM_LIST, R_BRACE, R_PAREN, STRUCT_DECL, STRUCT_FIELD,
+    TILDE, USE_DECL, USE_TREE, USE_TREE_LIST, VAR_DECL,
 };
 
 use super::Parser;
@@ -437,7 +437,7 @@ pub(super) fn binding_annotation(p: &mut Parser<'_, '_>) {
 
 // ── flags ────────────────────────────────────────────────────────────
 
-/// `flags Name = (member), member, …` (charter §11: renamed `LIST`).
+/// `flags Name = (member), member = 5, …` (charter §11: renamed `LIST`).
 pub(crate) fn flags_decl(p: &mut Parser<'_, '_>, doc: Option<rowan::Checkpoint>) {
     super::doc_comment::open_with_doc(p, FLAGS_DECL, doc);
     eat_pub(p);
@@ -493,11 +493,45 @@ fn flags_member(p: &mut Parser<'_, '_>) {
     p.start_node(FLAGS_MEMBER);
     if p.eat(L_PAREN) {
         p.expect(IDENT);
+        flags_member_value(p);
         p.expect(R_PAREN);
+        if p.at(EQ) {
+            p.error("a flags item's value goes inside the brackets: `(name = 2)`".to_owned());
+            flags_member_value(p);
+        }
     } else {
         p.expect(IDENT);
+        flags_member_value(p);
     }
     p.finish_node();
+}
+
+/// A member's `= 5` or `= -5`, if there is one (ruled for #3827). Members
+/// without one count on from the member before, as in ink's `LIST`.
+fn flags_member_value(p: &mut Parser<'_, '_>) {
+    if !p.eat(EQ) {
+        return;
+    }
+    let sign = if p.eat(MINUS) { "-" } else { "" };
+    if !p.at(INTEGER) {
+        let message = "expected a whole number as the flags item's value";
+        if matches!(p.current(), COMMA | R_PAREN | NEWLINE | EOF) {
+            p.error(message.to_owned());
+        } else {
+            // Step over it, so the members after it are still read.
+            p.skip_ws();
+            p.error_recover(message);
+        }
+        return;
+    }
+    if format!("{sign}{}", p.nth_text(0)).parse::<i32>().is_err() {
+        p.error(format!(
+            "this value is too large or too small: a flags item can have one from {} to {}",
+            i32::MIN,
+            i32::MAX
+        ));
+    }
+    p.expect(INTEGER);
 }
 
 // ── struct ───────────────────────────────────────────────────────────

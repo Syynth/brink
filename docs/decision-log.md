@@ -6546,3 +6546,11 @@
 - **SCOPE:** narrow
 - **WHAT:** (#3818) In `A <>`, `# t`, `Hi`, `There`, brink prints `A Hi` and `There`. ink prints `A HiThere`: once a tag comes between `<>` and the next text, it joins every line up to the next stop. This is an intended difference from ink, not a defect.
 - **WHY:** Maintainer ruling. Glue ends once text follows it, and ink does that too when there is no tag in between. With one, its `RemoveExistingGlue` stops looking at the tag, which reads as a mistake, and matching it would cost stories their line breaks.
+
+## A `flags` item in `.brink` can have a value
+- **WHEN:** 2026-12-29
+- **PROJECT:** brink
+- **SYSTEM:** language design (native surface) + `brink-syntax-native` parser
+- **SCOPE:** narrow
+- **WHAT:** (#3827) `flags Mood = awful = 2, bad, (fine = -7)` is allowed. An item without a value counts on from the one before, as in ink's `LIST`. The value goes inside the brackets of an item that starts in the set; `(fine) = 2`, which ink also takes, is an error that says so. **This revises "Flags ruled: the LIST-op audit lands; the numeric coupling is frozen" (2026-07-18)** for the declaration only: there are still no native verbs that turn flags into numbers or back, and `index_of` still means an item's position, not its value.
+- **WHY:** Maintainer ruling. Items have an underlying number anyway, and without a way to write it a list like `ten = 10, twenty = 20` can't move from `.ink`. The costs (order that isn't the order in the source, gaps, two items with one number) only arise where an author writes a value.

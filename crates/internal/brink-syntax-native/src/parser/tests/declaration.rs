@@ -692,6 +692,82 @@ fn flags_member_all_parenthesized() {
     assert!(members.iter().all(ast::FlagsMember::is_active));
 }
 
+/// A member's name, value and active mark.
+type FlagsShape = (String, Option<i32>, bool);
+
+/// Each member, plus the parse errors.
+fn flags_values(src: &str) -> (Vec<FlagsShape>, Vec<String>) {
+    let p = assert_lossless(src);
+    let decl: ast::FlagsDecl = find_child(&p.syntax()).expect("flags decl");
+    let members = decl
+        .member_list()
+        .expect("member list")
+        .members()
+        .map(|m| {
+            let name = m.name_token().expect("name").text().to_string();
+            (name, m.value(), m.is_active())
+        })
+        .collect();
+    let errors = p.errors().iter().map(|e| e.message.clone()).collect();
+    (members, errors)
+}
+
+#[test]
+fn flags_members_can_have_a_value() {
+    let (members, errors) = flags_values(
+        "flags F = a = 2, b, (c = 5), (d), e = -3, f = - 4, (g = -2147483648), h = 2147483647\n",
+    );
+    assert!(errors.is_empty(), "errors: {errors:?}");
+    let expected = [
+        ("a", Some(2), false),
+        ("b", None, false),
+        ("c", Some(5), true),
+        ("d", None, true),
+        ("e", Some(-3), false),
+        ("f", Some(-4), false),
+        ("g", Some(i32::MIN), true),
+        ("h", Some(i32::MAX), false),
+    ];
+    assert_eq!(
+        members,
+        expected.map(|(name, value, active)| (name.to_string(), value, active))
+    );
+}
+
+#[test]
+fn flags_values_that_are_no_whole_number_are_refused() {
+    for (member, message) in [
+        ("a = x", "expected a whole number"),
+        ("a = 1.5", "expected a whole number"),
+        ("a = --2", "expected a whole number"),
+        ("a =", "expected a whole number"),
+        ("(a = )", "expected a whole number"),
+        ("a = 2147483648", "too large"),
+        ("a = -2147483649", "too large"),
+        ("(a) = 2", "inside the brackets"),
+    ] {
+        let (_, errors) = flags_values(&format!("flags F = {member}\n"));
+        assert!(
+            errors.iter().any(|e| e.contains(message)),
+            "{member}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn flags_members_after_a_wrong_value_are_still_read() {
+    for value in ["x", "1.5", ""] {
+        let (members, errors) = flags_values(&format!("flags F = a = {value}, (b = 2)\n"));
+        let expected = [("a", None, false), ("b", Some(2), true)];
+        assert_eq!(
+            members,
+            expected.map(|(name, value, active)| (name.to_string(), value, active)),
+            "{value}"
+        );
+        assert_eq!(errors.len(), 1, "{value}: {errors:?}");
+    }
+}
+
 #[test]
 fn flags_decl_single_member() {
     let p = assert_lossless("flags Solo = only\n");
@@ -1871,8 +1947,19 @@ mod prop {
     }
 
     fn arb_flags_member() -> impl Strategy<Value = String> {
-        (arb_ident(), prop::bool::ANY)
-            .prop_map(|(name, active)| if active { format!("({name})") } else { name })
+        (
+            arb_ident(),
+            prop::option::of(prop::num::i32::ANY),
+            prop::bool::ANY,
+        )
+            .prop_map(|(name, value, active)| {
+                let member = value.map_or(name.clone(), |v| format!("{name} = {v}"));
+                if active {
+                    format!("({member})")
+                } else {
+                    member
+                }
+            })
     }
 
     fn arb_flags_decl() -> impl Strategy<Value = String> {

@@ -516,7 +516,7 @@ fn list_members_hover(db: &ProjectDb, info: &brink_ir::SymbolInfo) -> String {
         .iter()
         .map(|m| {
             let value = m.value.unwrap_or(next_ordinal);
-            next_ordinal = value.saturating_add(1);
+            next_ordinal = value.wrapping_add(1);
             let mut t = format!("{} = {value}", m.name.text);
             if m.is_active {
                 t = format!("({t})");
