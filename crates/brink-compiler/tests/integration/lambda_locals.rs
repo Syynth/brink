@@ -176,3 +176,51 @@ fn two_variables_of_one_name_with_different_written_types() {
     );
     assert_eq!(got, error("E142", "y.dbl"));
 }
+
+/// A lambda's parameter without a type takes it from the written type of the
+/// variable that the lambda is declared as (#2019, ruled for declarations).
+#[test]
+fn a_parameter_takes_its_type_from_the_variable() {
+    for (declaration, prints) in [
+        ("fn(int): int = |x| x", "5"),
+        ("fn(int): int = |x| x.dbl()", "10"),
+        ("fn(int): int = |x| { let y: int = x; y.dbl() }", "10"),
+        ("fn(int): int = |x| 1", "1"),
+        ("fn(int): int = |x| { x }", "5"),
+        // In a lambda inside it too.
+        (
+            "fn(int): int = |x| { let h = |y: int|: int { x.dbl() + y }; h(1) }",
+            "11",
+        ),
+        // What is written on the parameter is more specific.
+        ("fn(int): float = |x: int| { x + 0.5 }", "5.5"),
+    ] {
+        let got = run(&format!("let f: {declaration};\n  return INT(f(5));"));
+        let whole = prints.split('.').next().unwrap();
+        assert_eq!(got.as_deref(), Ok(whole), "{declaration}");
+    }
+    let array = run("let f: fn(Array<int>): int = |x| x.len();\n  return f([4, 5]);");
+    assert_eq!(array.as_deref(), Ok("2"));
+    let two = run("let f: fn(int, Array<int>): int = |x, y| x + len(y);\n  return f(5, [1]);");
+    assert_eq!(two.as_deref(), Ok("6"));
+}
+
+#[test]
+fn a_lambda_that_disagrees_with_its_variables_type() {
+    // The parameter is a string, whatever the lambda does with it.
+    let got = run("let f: fn(string): int = |x| x * 2;\n  return f(\"a\");");
+    assert_eq!(got, error("E174", "x"));
+    // A type on the parameter wins, so the lambda as a whole doesn't fit.
+    let got = run("let f: fn(string): int = |x: int| x * 2;\n  return 1;");
+    assert_eq!(got, error("E063", "f"));
+    // Nothing is taken over when the number of parameters differs.
+    let got = run("let f: fn(int): int = |x, y| x * 2 + y * 2;\n  return 1;");
+    assert_eq!(got, error("E063", "f"));
+}
+
+/// Only a declaration does this. The rest of #2019 waits for a ruling.
+#[test]
+fn an_assigned_lambda_needs_its_own_parameter_types() {
+    let got = run("let f: fn(int): int = |x| x;\n  f = |z| z;\n  return f(5);");
+    assert_eq!(got, error("E065", "z"));
+}

@@ -1347,6 +1347,12 @@ fn check_lambda_annotation_mismatches(
             };
             for fact in &body.lambda_annotation_mismatches {
                 let message = match &fact.param_name {
+                    Some(name) if fact.from_declaration => format!(
+                        "lambda parameter `{name}` is `{}` in the type its variable is declared \
+                         with, but its body infers `{}`",
+                        fact.expected.display(),
+                        fact.found.display()
+                    ),
                     Some(name) => format!(
                         "lambda parameter `{name}` is annotated `{}` but its body infers `{}`",
                         fact.expected.display(),

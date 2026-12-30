@@ -907,6 +907,7 @@ mod tests {
             .push(LambdaAnnotationMismatch {
                 range: rowan::TextRange::new(rowan::TextSize::new(0), rowan::TextSize::new(1)),
                 param_name: Some("very_long_param_name".to_string()),
+                from_declaration: false,
                 expected: Ty::Int,
                 found: Ty::String,
             });

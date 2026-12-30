@@ -1310,6 +1310,32 @@ impl InferPass<'_, '_> {
         });
     }
 
+    /// The type of the value that a declaration starts with.
+    ///
+    /// When that is a lambda, the declaration's written type also gives a type
+    /// to the lambda's parameters that have none (issue #2019, ruled for
+    /// declarations only). So `let d: fn(int): int = |x| x + 1` types `x`.
+    fn infer_initializer(&mut self, t: &brink_ir::TempDecl) -> Ty {
+        let Some(value) = &t.value else {
+            return Ty::Unknown;
+        };
+        let Expr::Lambda(l) = value else {
+            return self.infer_expr(value);
+        };
+        let declared = t
+            .annotation
+            .as_ref()
+            .and_then(|te| crate::annotations::resolve(te, &self.ctx.type_names()));
+        match declared {
+            // With another number of parameters, which one is which is a
+            // guess. `check_declared_temp_init` reports it.
+            Some(Ty::Fn(params, _, _)) if params.len() == l.params.len() => {
+                self.infer_lambda(l, Some(&params))
+            }
+            _ => self.infer_lambda(l, None),
+        }
+    }
+
     /// Issue #1877: check a plain assignment's RHS type (`found`) against
     /// `target`'s already-known declared type — a VAR/CONST's declaration-
     /// derived type (`ctx.globals`), or an annotated `~ temp`'s ascription
@@ -2341,7 +2367,7 @@ impl InferPass<'_, '_> {
             // lambda's is the unknown top element: composing one would mean
             // naming a creation target, and a lambda has no `DefinitionId`
             // until LIR mints it (#1727). See `infer_lambda`.
-            Expr::Lambda(l) => self.infer_lambda(l),
+            Expr::Lambda(l) => self.infer_lambda(l, None),
             // NS-A5 range literals (docs/stdlib-spec.md §7, F7): both
             // bounds are ints (`observe` narrows int-typed slots used as
             // bounds; the runtime op faults on anything else — harvested
@@ -3120,7 +3146,12 @@ impl InferPass<'_, '_> {
                   functions would scatter the exact frame-scoping hazards \
                   this function's own doc walks through in order"
     )]
-    fn infer_lambda(&mut self, l: &brink_ir::LambdaExpr) -> Ty {
+    ///
+    /// `expected`: the parameter types that the lambda's own declaration has
+    /// written on it, one for each parameter. A parameter without a type
+    /// takes its own from there, and everything below treats that as if it
+    /// were written on the parameter.
+    fn infer_lambda(&mut self, l: &brink_ir::LambdaExpr, expected: Option<&[Ty]>) -> Ty {
         // Issue #1779: shadow this lambda's own param names for the whole
         // duration of walking its body — `stmts` *and* the tail/expr value
         // below, an expression-bodied lambda has no `stmts` to bracket at
@@ -3233,14 +3264,24 @@ impl InferPass<'_, '_> {
         // shadowing so it reflects the body's *own* re-binds, not whatever
         // the shadow just cleared.
         let type_names = self.ctx.type_names();
-        for p in &l.params {
+        let written_params: Vec<Option<Ty>> = l
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| match &p.annotation {
+                Some(te) => crate::annotations::resolve(te, &type_names),
+                None => expected
+                    .and_then(|types| types.get(i))
+                    .filter(|ty| !ty.is_unresolved())
+                    .cloned(),
+            })
+            .collect();
+        for (p, written) in l.params.iter().zip(&written_params) {
             if body_bound_names.contains(&p.name.text) {
                 continue;
             }
-            if let Some(te) = &p.annotation
-                && let Some(ty) = crate::annotations::resolve(te, &type_names)
-            {
-                self.annotated.insert(p.name.text.clone(), ty);
+            if let Some(ty) = written {
+                self.annotated.insert(p.name.text.clone(), ty.clone());
             }
         }
         // Issue #1910: capture the body's own derivation of the lambda's
@@ -3406,6 +3447,17 @@ impl InferPass<'_, '_> {
                 (ty, narrowed)
             }
         };
+        // The checks that run later read a parameter's written type from the
+        // lambda itself. One from the declaration isn't there.
+        for (p, written) in l.params.iter().zip(&written_params) {
+            if p.annotation.is_none()
+                && let Some(ty) = written
+            {
+                declared
+                    .entry(p.name.text.clone())
+                    .or_insert_with(|| ty.clone());
+            }
+        }
         self.lambda_locals.push(LambdaLocals {
             range: l.ptr.text_range(),
             types: declared,
@@ -3493,22 +3545,16 @@ impl InferPass<'_, '_> {
             .params
             .iter()
             .zip(narrowed_params)
-            .map(|(p, inferred)| {
+            .zip(written_params)
+            .map(|((p, inferred), written)| {
                 if body_bound_names.contains(&p.name.text) {
                     return if inferred.is_unknown() {
-                        p.annotation
-                            .as_ref()
-                            .and_then(|te| crate::annotations::resolve(te, &type_names))
-                            .unwrap_or(inferred)
+                        written.unwrap_or(inferred)
                     } else {
                         inferred
                     };
                 }
-                let declared = p
-                    .annotation
-                    .as_ref()
-                    .and_then(|te| crate::annotations::resolve(te, &type_names));
-                match declared {
+                match written {
                     Some(declared_ty) => {
                         // Review finding on #1994 (measured at head c1be12d
                         // via `strict::native_strict_diags`): a plain
@@ -3530,16 +3576,15 @@ impl InferPass<'_, '_> {
                         {
                             self.lambda_annotation_mismatches
                                 .push(LambdaAnnotationMismatch {
-                                    // `p.annotation` is `Some` whenever `declared`
-                                    // resolved (the `and_then` above), so this
-                                    // always finds the written annotation's own
-                                    // range rather than falling back to the
-                                    // lambda's whole span.
+                                    // The type's own range, or the
+                                    // parameter's when the type comes from
+                                    // the declaration.
                                     range: p
                                         .annotation
                                         .as_ref()
-                                        .map_or(l.ptr.range, brink_ir::TypeExpr::range),
+                                        .map_or(p.name.range, brink_ir::TypeExpr::range),
                                     param_name: Some(p.name.text.clone()),
+                                    from_declaration: p.annotation.is_none(),
                                     expected: declared_ty.clone(),
                                     found: inferred,
                                 });
@@ -3595,6 +3640,7 @@ impl InferPass<'_, '_> {
                                 .as_ref()
                                 .map_or(l.ptr.range, brink_ir::TypeExpr::range),
                             param_name: None,
+                            from_declaration: false,
                             expected: declared_ty.clone(),
                             found: body_ty,
                         });
@@ -4631,7 +4677,7 @@ impl InferPass<'_, '_> {
             Stmt::ThreadStart(t) => self.infer_target(&t.target),
             Stmt::TempDecl(t) => {
                 self.register_ascription(t);
-                let ty = t.value.as_ref().map_or(Ty::Unknown, |e| self.infer_expr(e));
+                let ty = self.infer_initializer(t);
                 // Issue #1877: the initializer's own type checked against
                 // this `~ temp`'s explicit ascription, if any.
                 self.check_declared_temp_init(t, &ty);
@@ -4876,7 +4922,7 @@ impl InferPass<'_, '_> {
         match bs {
             BlockStmt::TempDecl(t) => {
                 self.register_ascription(t);
-                let ty = t.value.as_ref().map_or(Ty::Unknown, |e| self.infer_expr(e));
+                let ty = self.infer_initializer(t);
                 // Issue #1877: see `Stmt::TempDecl`'s twin above.
                 self.check_declared_temp_init(t, &ty);
                 // Issue #2906: see `Stmt::TempDecl`'s twin above.
@@ -5283,7 +5329,7 @@ mod tests {
             container_id: None,
         };
 
-        pass.infer_lambda(&lambda);
+        pass.infer_lambda(&lambda, None);
         pass.resolve_pending_value_calls();
 
         assert!(
@@ -5380,7 +5426,7 @@ mod tests {
             container_id: None,
         };
 
-        pass.infer_lambda(&lambda);
+        pass.infer_lambda(&lambda, None);
         pass.resolve_pending_value_calls();
 
         assert!(
@@ -5522,7 +5568,7 @@ mod tests {
             container_id: None,
         };
 
-        pass.infer_lambda(&lambda);
+        pass.infer_lambda(&lambda, None);
 
         // Every frame-scoped field must be restored to its pre-walk value.
         // If any one of them is not properly snapshotted/restored around
@@ -5662,7 +5708,7 @@ mod tests {
             container_id: None,
         };
 
-        pass.infer_lambda(&lambda);
+        pass.infer_lambda(&lambda, None);
 
         assert_eq!(
             pass.local_fn_origins.get("x"),
@@ -5748,7 +5794,7 @@ mod tests {
             container_id: None,
         };
 
-        let ty = pass.infer_lambda(&lambda);
+        let ty = pass.infer_lambda(&lambda, None);
         assert_eq!(
             ty,
             Ty::Fn(vec![Ty::Int], Box::new(Ty::Int), FnRow::unknown()),
@@ -5811,7 +5857,7 @@ mod tests {
             container_id: None,
         };
 
-        let ty = pass.infer_lambda(&lambda);
+        let ty = pass.infer_lambda(&lambda, None);
         assert_eq!(
             ty,
             Ty::Fn(vec![Ty::Int], Box::new(Ty::Int), FnRow::unknown()),
@@ -5882,7 +5928,7 @@ mod tests {
             container_id: None,
         };
 
-        let ty = pass.infer_lambda(&lambda);
+        let ty = pass.infer_lambda(&lambda, None);
         assert_eq!(
             ty,
             Ty::Fn(vec![Ty::Int], Box::new(Ty::Int), FnRow::unknown()),
@@ -5944,7 +5990,7 @@ mod tests {
             container_id: None,
         };
 
-        let ty = pass.infer_lambda(&lambda);
+        let ty = pass.infer_lambda(&lambda, None);
         assert_eq!(
             ty,
             Ty::Fn(Vec::new(), Box::new(Ty::Int), FnRow::unknown()),
@@ -5957,6 +6003,7 @@ mod tests {
             vec![LambdaAnnotationMismatch {
                 range: return_annotation_range,
                 param_name: None,
+                from_declaration: false,
                 expected: Ty::Int,
                 found: Ty::String,
             }],
@@ -6041,7 +6088,7 @@ mod tests {
             container_id: None,
         };
 
-        let ty = pass.infer_lambda(&lambda);
+        let ty = pass.infer_lambda(&lambda, None);
         assert_eq!(
             ty,
             Ty::Fn(vec![Ty::Int], Box::new(Ty::Unknown), FnRow::unknown()),
@@ -6054,6 +6101,7 @@ mod tests {
             vec![LambdaAnnotationMismatch {
                 range: annotation_range,
                 param_name: Some("x".to_string()),
+                from_declaration: false,
                 expected: Ty::Int,
                 found: Ty::Bool,
             }],
@@ -6135,7 +6183,7 @@ mod tests {
             container_id: None,
         };
 
-        let ty = pass.infer_lambda(&lambda);
+        let ty = pass.infer_lambda(&lambda, None);
         assert_eq!(
             ty,
             Ty::Fn(vec![Ty::Bool], Box::new(Ty::Unknown), FnRow::unknown()),

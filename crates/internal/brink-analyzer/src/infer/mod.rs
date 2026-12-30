@@ -363,6 +363,9 @@ pub struct LambdaAnnotationMismatch {
     /// `Some(param name)` for a mismatched parameter annotation, `None` for
     /// the lambda's own return annotation.
     pub param_name: Option<String>,
+    /// Whether the type is written on the variable that the lambda is
+    /// declared as, and not on the parameter itself.
+    pub from_declaration: bool,
     /// The written annotation's resolved type — what now governs this
     /// slot's type.
     pub expected: Ty,
