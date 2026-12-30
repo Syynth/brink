@@ -364,6 +364,7 @@ pub fn check(
     // `check_value_calls` above deliberately never covered (that pass is
     // calls *through a value* specifically).
     out.extend(check_direct_call_args(files, index, inference));
+    out.extend(check_indexes(files, index, inference));
     // Issue #1877 (the remainder of #1864 that PR #1875 left): a `~ temp`
     // initializer against its own ascription, and a plain assignment
     // against its target's already-known declared type — direct-call
@@ -1197,6 +1198,33 @@ fn check_direct_call_args(
                         fact.found.display(),
                         fact.expected.display()
                     ),
+                    code: brink_ir::DiagnosticCode::E063,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Report every [`crate::infer::IndexMismatch`] as `E063`.
+fn check_indexes(
+    files: &[(FileId, &HirFile)],
+    index: &SymbolIndex,
+    inference: &InferenceResult,
+) -> Vec<brink_ir::Diagnostic> {
+    let mut out = Vec::new();
+    for &(file, hir) in files {
+        let bodies = body_def_ids(file, hir, index);
+        for body in bodies.iter().filter_map(|id| inference.bodies.get(id)) {
+            for fact in &body.index_mismatches {
+                let expected = match fact.base {
+                    Ty::Map(..) => "a map's key has to be an `int`, a `string` or a `bool`",
+                    _ => "an array's index has to be an `int`",
+                };
+                out.push(brink_ir::Diagnostic {
+                    file,
+                    range: fact.range,
+                    message: format!("{expected}, and this is a `{}`", fact.found.display()),
                     code: brink_ir::DiagnosticCode::E063,
                 });
             }

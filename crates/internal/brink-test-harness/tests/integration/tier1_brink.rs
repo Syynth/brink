@@ -15,7 +15,7 @@
 
 use std::path::{Path, PathBuf};
 
-use brink_compiler::{AnalysisOptions, Dialect};
+use brink_compiler::{AnalysisOptions, Dialect, TypePolicy};
 use brink_runtime::{DotNetRng, Step, Story};
 
 fn corpus_dir() -> PathBuf {
@@ -1374,8 +1374,13 @@ fn strict_ink_rejects_an_unresolved_stdlib_call() {
 // ── T1b-3 runtime faults (value-model-spec-spec §6, t1b-surface-spec §6) ──
 
 fn run_to_error(source: &str) -> brink_runtime::RuntimeError {
+    run_to_error_with(source, None)
+}
+
+fn run_to_error_with(source: &str, types: Option<TypePolicy>) -> brink_runtime::RuntimeError {
     let options = AnalysisOptions {
         dialect: Dialect::Brink,
+        types,
         ..AnalysisOptions::default()
     };
     let output =
@@ -1571,7 +1576,7 @@ fn map_index_get_absent_key_still_faults() {
 #[test]
 fn map_index_get_with_non_key_domain_float_faults() {
     let source = "VAR m: Map<string, int> = #{}\n~ {\n    m = #{\"a\": 1}\n    temp x = m[3.5]\n}\nDone.\n-> END\n";
-    let err = run_to_error(source);
+    let err = run_to_error_with(source, Some(TypePolicy::Gradual));
     assert!(
         matches!(err, brink_runtime::RuntimeError::InvalidMapKeyType("float")),
         "expected InvalidMapKeyType(\"float\"), got {err:?}"
@@ -1581,7 +1586,7 @@ fn map_index_get_with_non_key_domain_float_faults() {
 #[test]
 fn map_index_set_with_non_key_domain_float_faults() {
     let source = "VAR m: Map<string, int> = #{}\n~ {\n    m = #{\"a\": 1}\n    m[3.5] = 9\n}\nDone.\n-> END\n";
-    let err = run_to_error(source);
+    let err = run_to_error_with(source, Some(TypePolicy::Gradual));
     assert!(
         matches!(err, brink_runtime::RuntimeError::InvalidMapKeyType("float")),
         "expected InvalidMapKeyType(\"float\"), got {err:?}"

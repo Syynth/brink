@@ -33,7 +33,7 @@ use rowan::TextRange;
 use super::effects::FnArgOrigins;
 use super::ty::{FnRow, TowerTy, Ty, assignable, coalesce, ref_assignable, unify, unify_all};
 use super::{
-    DirectCallArgMismatch, FieldAssignMismatch, InferredSig,
+    DirectCallArgMismatch, FieldAssignMismatch, IndexMismatch, InferredSig,
     LambdaAnnotationMismatch, LambdaEscapeSlot, TypedAssignMismatch, UfcsCallArgs,
     UnknownFieldRead, ValueCallFact, ValueCallKind, range_key,
 };
@@ -225,6 +225,8 @@ pub(super) struct BodyResult {
     pub field_assign_mismatches: Vec<FieldAssignMismatch>,
     /// See [`UnknownFieldRead`].
     pub unknown_field_reads: Vec<UnknownFieldRead>,
+    /// See [`super::IndexMismatch`].
+    pub index_mismatches: Vec<IndexMismatch>,
     /// Issue #1994: see [`super::LambdaAnnotationMismatch`]. Recorded
     /// unconditionally by every `infer_lambda` call this body walk reaches
     /// (including nested lambdas); reported only by strict mode, as
@@ -315,6 +317,7 @@ fn new_pass<'a, 'b>(
         typed_assign_mismatches: Vec::new(),
         field_assign_mismatches: Vec::new(),
         unknown_field_reads: Vec::new(),
+        index_mismatches: Vec::new(),
         temp_init_shapes: BTreeMap::new(),
         reassigned_temps: BTreeSet::new(),
         pending_inferred_field_assign_mismatches: Vec::new(),
@@ -460,6 +463,7 @@ pub(super) fn infer_def_body(def: &super::Def<'_>, ctx: &BodyCtx<'_>) -> BodyRes
         direct_call_arg_mismatches: pass.direct_call_arg_mismatches,
         typed_assign_mismatches: pass.typed_assign_mismatches,
         field_assign_mismatches: pass.field_assign_mismatches,
+        index_mismatches: pass.index_mismatches,
         unknown_field_reads: pass
             .unknown_field_reads
             .into_iter()
@@ -732,6 +736,8 @@ struct InferPass<'a, 'b> {
     /// follows (issue #2906). [`Self::settle_unknown_field_reads_from`]
     /// decides that and clears the name.
     unknown_field_reads: Vec<(UnknownFieldRead, Option<String>)>,
+    /// See [`BodyResult::index_mismatches`].
+    index_mismatches: Vec<IndexMismatch>,
     /// Issue #2906: an unannotated `~ temp name = expr` local's own
     /// initializer-inferred shape, by name — recorded only when `expr`'s
     /// own inferred type is a concrete `Ty::Struct(_)` (mirrors
@@ -2224,8 +2230,16 @@ impl InferPass<'_, '_> {
                 if let Ty::Map(k, _) = &base {
                     self.observe(&idx.index, k);
                 }
-                self.infer_expr(&idx.index);
-                match self.or_own_annotation(&idx.base, base) {
+                let found = self.infer_expr(&idx.index);
+                let base = self.or_own_annotation(&idx.base, base);
+                if !can_index(&base, &found) {
+                    self.index_mismatches.push(IndexMismatch {
+                        range: idx.ptr.text_range(),
+                        base: base.clone(),
+                        found,
+                    });
+                }
+                match base {
                     Ty::Array(elem) => *elem,
                     Ty::Map(_, v) => *v,
                     _ => Ty::Unknown,
@@ -2874,6 +2888,7 @@ impl InferPass<'_, '_> {
             // Cumulative like the mismatches above; a lambda settles its own
             // reads before its frame closes.
             unknown_field_reads: _,
+            index_mismatches: _,
             // Issue #2906 (BLOCKING review finding): frame-scoped, restored
             // on lambda-frame close — see the fields' own docs.
             temp_init_shapes,
@@ -4926,6 +4941,19 @@ impl InferPass<'_, '_> {
     }
 }
 
+/// Whether `index` can be used on `base`, as far as their types say. Any key
+/// type is fine for a map, whatever its other keys are: `m[3] = 2` works on a
+/// map with text keys.
+fn can_index(base: &Ty, index: &Ty) -> bool {
+    match base {
+        Ty::Array(_) => index.is_unresolved() || *index == Ty::Int,
+        Ty::Map(..) => {
+            index.is_unresolved() || matches!(index, Ty::Int | Ty::String | Ty::Bool | Ty::Content)
+        }
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use brink_format::DefinitionTag;
@@ -5019,6 +5047,7 @@ mod tests {
             typed_assign_mismatches: Vec::new(),
             field_assign_mismatches: Vec::new(),
             unknown_field_reads: Vec::new(),
+            index_mismatches: Vec::new(),
             temp_init_shapes: BTreeMap::new(),
             reassigned_temps: BTreeSet::new(),
             pending_inferred_field_assign_mismatches: Vec::new(),

@@ -104,3 +104,33 @@ fn a_divert_argument_follows_the_rules_of_a_call() {
     let output = ink(&widened, TypePolicy::Strict).expect("compiles");
     assert_eq!(play(&output), "2.5\n");
 }
+
+/// An index that would stop the story whatever the array or map holds.
+#[test]
+fn an_index_of_the_wrong_type_is_an_error() {
+    let array = "~ temp a = #[1, 2]\n";
+    let map = "~ temp m = #{\"a\": 1}\n";
+    for (setup, line, at) in [
+        (array, "{a[\"x\"]}", "a[\"x\"]"),
+        (array, "{a[true]}", "a[true]"),
+        (array, "{a[0.5]}", "a[0.5]"),
+        (array, "~ a[\"x\"] = 3", "a[\"x\"]"),
+        (array, "~ a[\"x\"] += 3", "a[\"x\"]"),
+        (map, "{m[1.5]}", "m[1.5]"),
+        (map, "~ m[1.5] = 2", "m[1.5]"),
+        (map, "~ m[#[1]] = 2", "m[#[1]]"),
+    ] {
+        let source = format!("{setup}{line}\n-> END\n");
+        let found = errors(&source, ink(&source, TypePolicy::Strict));
+        assert_eq!(found, [("E063", at)], "{source}");
+        assert!(ink(&source, TypePolicy::Gradual).is_ok(), "{source}");
+    }
+}
+
+#[test]
+fn an_index_that_can_work_is_allowed() {
+    let source = "~ temp a = #[1, 2]\n~ temp i = 1\n~ temp m = #{\"a\": 1}\n\
+                  ~ m[3] = 2\n~ m[true] = 5\n{a[i]} {m[\"a\"]} {m[3]} {m[true]}\n-> END\n";
+    let output = ink(source, TypePolicy::Strict).expect("compiles");
+    assert_eq!(play(&output), "2 1 2 5\n");
+}
