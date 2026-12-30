@@ -302,6 +302,7 @@ fn new_pass<'a, 'b>(
     InferPass {
         ctx,
         locals: BTreeMap::new(),
+        written_types: BTreeMap::new(),
         return_ty: Ty::Unknown,
         has_value_return: false,
         calls: BTreeSet::new(),
@@ -447,6 +448,9 @@ pub(super) fn infer_def_body(def: &super::Def<'_>, ctx: &BodyCtx<'_>) -> BodyRes
         Some(annotation) => fill_unknown(pass.return_ty, &annotation),
         None => pass.return_ty,
     };
+    // Only now: a parameter's own type, above, doesn't come from a `let` that
+    // hides it.
+    fill_written(&mut pass.locals, &pass.written_types);
 
     BodyResult {
         params: param_types,
@@ -637,6 +641,15 @@ fn fill_unknown(inferred: Ty, annotation: &Ty) -> Ty {
     }
 }
 
+/// [`fill_unknown`] for the variables that have a written type.
+fn fill_written(types: &mut BTreeMap<String, Ty>, written: &BTreeMap<String, Option<Ty>>) {
+    for (name, annotation) in written {
+        if let (Some(ty), Some(annotation)) = (types.get_mut(name), annotation) {
+            *ty = fill_unknown(std::mem::replace(ty, Ty::Unknown), annotation);
+        }
+    }
+}
+
 /// What ink's own functions return (issue #3773).
 ///
 /// `SEED_RANDOM` returns nothing. The list that `LIST_FROM_INT` returns is
@@ -717,6 +730,11 @@ struct InferPass<'a, 'b> {
     effect_faults: bool,
     /// NS-A4 / F29(a): the refined faults bit (see `BodyResult`'s field).
     effect_faults_refined: bool,
+    /// The type that is written on each temp of this frame, or `None` if one
+    /// has none, or if two temps of the same name differ. Unlike `annotated`,
+    /// it has no parameters, whose types an unannotated copy must not get
+    /// (RULED #1912).
+    written_types: BTreeMap<String, Option<Ty>>,
     /// Resolvable annotation/ascription types by local name — params up
     /// front, temps added as their declarations are walked. Consulted only
     /// as a *fallback* at consumption sites where the body-derived type is
@@ -943,6 +961,7 @@ struct FrameSnapshot {
     has_value_return: bool,
     locals: BTreeMap<String, Ty>,
     annotated: BTreeMap<String, Ty>,
+    written_types: BTreeMap<String, Option<Ty>>,
     local_fn_origins: BTreeMap<String, LocalFnOrigins>,
     /// BLOCKING review finding on issue #2906's own PR: these two used to be
     /// deliberately excluded here as "cumulative/flat, like
@@ -1226,14 +1245,29 @@ impl InferPass<'_, '_> {
         matches!(info.kind, SymbolKind::Param | SymbolKind::Temp)
     }
 
+    /// Record a temp in `written_types`.
+    fn declare(&mut self, name: &str, written: Option<Ty>) {
+        self.written_types
+            .entry(name.to_owned())
+            .and_modify(|earlier| {
+                if *earlier != written {
+                    *earlier = None;
+                }
+            })
+            .or_insert(written);
+    }
+
     /// Record a `~ temp name: T = …` ascription in the annotated-fallback
     /// map (same role as a param annotation — see the field's doc).
     fn register_ascription(&mut self, t: &brink_ir::TempDecl) {
-        if let Some(te) = &t.annotation
-            && let Some(ty) = crate::annotations::resolve(te, &self.ctx.type_names())
-        {
-            self.annotated.insert(t.name.text.clone(), ty);
+        let ty = t
+            .annotation
+            .as_ref()
+            .and_then(|te| crate::annotations::resolve(te, &self.ctx.type_names()));
+        if let Some(ty) = &ty {
+            self.annotated.insert(t.name.text.clone(), ty.clone());
         }
+        self.declare(&t.name.text, ty);
     }
 
     /// Issue #1877 (the remainder of #1864 PR #1875 left): check a `~ temp
@@ -2878,6 +2912,7 @@ impl InferPass<'_, '_> {
         let InferPass {
             ctx: _,
             locals,
+            written_types,
             return_ty,
             has_value_return,
             calls: _,
@@ -2946,6 +2981,7 @@ impl InferPass<'_, '_> {
             has_value_return: *has_value_return,
             locals: locals.clone(),
             annotated: annotated.clone(),
+            written_types: written_types.clone(),
             local_fn_origins: local_fn_origins.clone(),
             temp_init_shapes: temp_init_shapes.clone(),
             reassigned_temps: reassigned_temps.clone(),
@@ -2963,6 +2999,7 @@ impl InferPass<'_, '_> {
             has_value_return,
             locals,
             annotated,
+            written_types,
             local_fn_origins,
             temp_init_shapes,
             reassigned_temps,
@@ -2971,6 +3008,7 @@ impl InferPass<'_, '_> {
         self.has_value_return = has_value_return;
         self.locals = locals;
         self.annotated = annotated;
+        self.written_types = written_types;
         self.local_fn_origins = local_fn_origins;
         self.temp_init_shapes = temp_init_shapes;
         self.reassigned_temps = reassigned_temps;
@@ -3249,6 +3287,7 @@ impl InferPass<'_, '_> {
                 // below as this lambda's own signature.
                 self.return_ty = Ty::Unknown;
                 self.has_value_return = false;
+                self.written_types.clear();
                 for s in stmts {
                     self.infer_block_stmt(s);
                 }
@@ -3333,6 +3372,7 @@ impl InferPass<'_, '_> {
                     });
                     declared.insert(name.clone(), ty);
                 }
+                fill_written(&mut declared, &self.written_types);
                 // Issue #2906 (BLOCKING review finding): resolve this
                 // lambda's own staged facts against its own reassignment
                 // history *before* `restore_frame` rolls `reassigned_temps`
@@ -4819,6 +4859,7 @@ impl InferPass<'_, '_> {
                 Ty::Option(inner) => (**inner).clone(),
                 _ => Ty::Unknown,
             };
+            self.declare(&name.text, None);
             self.bind_local(&name.text, &bound);
         }
     }
@@ -4908,6 +4949,7 @@ impl InferPass<'_, '_> {
                 // its only v1 consumer (arrays iterate values, maps iterate
                 // keys; anything else is not iterable and stays `Unknown`).
                 let elem_ty = crate::protocols::iterate_element_ty(&iter_ty).unwrap_or(Ty::Unknown);
+                self.declare(&f.var_name.text, None);
                 self.bind_local(&f.var_name.text, &elem_ty);
                 // Two-binding map iteration (`for k, v in m`, B2 issue
                 // #1461): the second binding's type is the map's value
@@ -4920,6 +4962,7 @@ impl InferPass<'_, '_> {
                 // `NotIndexable` fault is the actual gate).
                 if let Some(val_name) = &f.val_name {
                     let val_ty = crate::protocols::iterate_val_ty(&iter_ty).unwrap_or(Ty::Unknown);
+                    self.declare(&val_name.text, None);
                     self.bind_local(&val_name.text, &val_ty);
                 }
                 for s in &f.body {
@@ -5074,6 +5117,7 @@ mod tests {
             lambda_locals: Vec::new(),
             array_remove_calls: Vec::new(),
             created_fn_values: BTreeSet::new(),
+            written_types: BTreeMap::new(),
             local_fn_origins: BTreeMap::new(),
             pending_value_calls: Vec::new(),
             lambda_param_names: BTreeMap::new(),

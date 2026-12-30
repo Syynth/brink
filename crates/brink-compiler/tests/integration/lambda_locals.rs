@@ -137,3 +137,42 @@ fn mistakes_with_a_lambdas_own_variable() {
         assert_eq!(got, error(code, at), "{lambda}");
     }
 }
+
+/// A variable that copies a parameter doesn't get the parameter's type (ruled
+/// in #1912), but it does have the type that is written on it.
+#[test]
+fn a_copy_of_a_parameter_has_the_type_that_is_written_on_it() {
+    let function = |copy: &str| {
+        run_with(
+            &format!("fn q(x: int): int {{\n  {copy}\n  return y.dbl();\n}}"),
+            "return q(5);",
+        )
+    };
+    let lambda = |copy: &str| {
+        run(&format!(
+            "let f = |x: int|: int {{ {copy} y.dbl() }};\n  return f(5);"
+        ))
+    };
+
+    assert_eq!(function("let y: int = x;").as_deref(), Ok("10"));
+    assert_eq!(lambda("let y: int = x;").as_deref(), Ok("10"));
+    let unknown = Err(vec![
+        ("E065".to_owned(), "y".to_owned()),
+        ("E142".to_owned(), "y.dbl".to_owned()),
+    ]);
+    assert_eq!(function("let y = x;"), unknown);
+    assert_eq!(lambda("let y = x;"), unknown);
+}
+
+/// Types are kept by name, so two variables of the same name in one function
+/// have only one between them. With two written types, neither can be used.
+#[test]
+fn two_variables_of_one_name_with_different_written_types() {
+    let got = run_with(
+        "fn q(x: int, s: string): int {\n  \
+         if false {\n    let y: string = s;\n    return 0;\n  }\n  \
+         let y: int = x;\n  return y.dbl();\n}",
+        "return q(5, \"a\");",
+    );
+    assert_eq!(got, error("E142", "y.dbl"));
+}
