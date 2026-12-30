@@ -502,3 +502,18 @@ fn a_space_at_the_end_of_a_line_is_dropped() {
     let entries = entries(&compile_brink("a, "));
     assert!(entries.iter().any(|e| e == "a,"), "{entries:?}");
 }
+
+/// The same for a space with a `\` before it, which `.brink` doesn't have.
+#[test]
+fn an_escaped_space_at_the_end_of_a_line_is_dropped() {
+    for (line, shown) in [
+        ("a\\ \n<>b", &["ab", "w"][..]),
+        ("a\\ // c\n<>b", &["ab", "w"]),
+        ("- a\\ \n<>b", &["ab", "w"]),
+        ("{n:\n  a\\ \n  <>b\n}", &["ab", "w"]),
+        ("* a\\ \n  <>b", &["<a>", "a b", "w"]),
+        ("a\\ b", &["a b", "w"]),
+    ] {
+        assert_eq!(ink(line), shown, "{line:?}");
+    }
+}

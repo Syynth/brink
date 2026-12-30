@@ -501,7 +501,7 @@ fn branchless_cond_body(p: &mut Parser<'_, '_>) {
                 at_line_start = false;
             }
             BACKSLASH => {
-                if matches!(p.nth(1), NEWLINE | EOF) {
+                if matches!(p.nth_raw(1), NEWLINE | EOF) {
                     p.start_node(TEXT);
                     p.bump();
                     p.finish_node();
@@ -652,7 +652,7 @@ fn multiline_branch_body(p: &mut Parser<'_, '_>) {
                 at_line_start = false;
             }
             BACKSLASH => {
-                if matches!(p.nth(1), NEWLINE | EOF) {
+                if matches!(p.nth_raw(1), NEWLINE | EOF) {
                     // Backslash before newline/EOF — consume as text to avoid stall
                     p.start_node(TEXT);
                     p.bump();
@@ -801,7 +801,7 @@ fn branch_content(p: &mut Parser<'_, '_>) {
             // As for `{`: a space before the escape is text, which the
             // catch-all arm takes first.
             BACKSLASH if p.nth_raw(0) == BACKSLASH => {
-                if matches!(p.nth(1), NEWLINE | EOF) {
+                if matches!(p.nth_raw(1), NEWLINE | EOF) {
                     // Backslash before newline/EOF — consume as text to avoid stall
                     p.start_node(TEXT);
                     p.bump();

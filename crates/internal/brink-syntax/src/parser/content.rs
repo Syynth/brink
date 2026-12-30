@@ -71,7 +71,7 @@ pub(crate) fn mixed_content(p: &mut Parser<'_, '_>) {
 
             // Content escape: `\` followed by non-newline. A space before it
             // is text, which the catch-all arm takes first.
-            BACKSLASH if p.nth_raw(0) == BACKSLASH && !matches!(p.nth(1), NEWLINE | EOF) => {
+            BACKSLASH if p.nth_raw(0) == BACKSLASH && !matches!(p.nth_raw(1), NEWLINE | EOF) => {
                 p.start_node(ESCAPE);
                 p.bump(); // backslash
                 p.bump_text(); // escaped char
