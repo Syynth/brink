@@ -563,7 +563,7 @@ through the real native driver.
 | [`E153`](diagnostics/E153.md) | An `@[allow(…)]` argument is not a diagnostic code this compiler knows (`DiagnosticCode::from_str_code`... |
 | [`E154`](diagnostics/E154.md) | An `@[allow(…)]` names a real diagnostic code that is **not suppressible**: |
 | [`E155`](diagnostics/E155.md) | An `@[allow(…)]` whose argument list is missing, empty, or not a flat list of bare code identifiers... |
-| [`E156`](diagnostics/E156.md) | A lambda body assigns to a captured binding — a `let` binding or parameter declared outside the... |
+| [`E156`](diagnostics/E156.md) | A lambda body changes a captured binding, by assigning to it, with a function like `push` or through a `ref` parameter — a `let` binding or parameter declared outside the... |
 | [`E157`](diagnostics/E157.md) | An unnamed once-only choice, or an unnamed sequence (`{cycle: …}` / `{stopping: …}` / `{once: …}`... |
 | [`E158`](diagnostics/E158.md) | A lambda body reads a name that is a local of the enclosing frame but is not yet bound when lambda... |
 | [`E159`](diagnostics/E159.md) | An `@[element(…)]` annotation whose `args` clause is missing, whose value is not a quoted string, or... |

@@ -29,9 +29,9 @@
 //! keyword, and no ref capture: every bound entry is a
 //! [`lir::CallArg::Value`], so the `is_ref` bit the runtime validates on
 //! rehydration is `false` for every capture by construction. (Writing to a
-//! captured binding is already rejected at HIR lowering — `E156`,
-//! `hir::lower_native::lambda::check_capture_writes` — so a snapshot can
-//! never be silently written through here.)
+//! captured binding is `E156`: an assignment at HIR lowering, in
+//! `hir::lower_native::lambda::check_capture_writes`, and a mutator or a
+//! `ref` argument here, through `LowerCtx::captured_slots`.)
 //!
 //! ## Where the synthesized function lives
 //!
@@ -138,6 +138,11 @@ fn lift(
         reason = "a lambda's captures + params never approach u16::MAX"
     )]
     let mut block_slot = param_names.len() as u16;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a lambda's captures + params never approach u16::MAX"
+    )]
+    let captured_slots = captures.len() as u16;
 
     let params: Vec<lir::Param> = param_names
         .iter()
@@ -218,6 +223,7 @@ fn lift(
             next_block_slot: &mut block_slot,
             block_scopes: Vec::new(),
             as_binding_slots: LookupSet::new(),
+            captured_slots,
             block_scoped_temp_names: LookupSet::new(),
             lifted_lambda_names: LookupSet::new(),
             lambda: Some(lambda_names),
@@ -820,8 +826,12 @@ mod tests {
                     found[0].message
                 );
 
-                let clean = lower_with(lambda, kind, false);
-                assert!(clean.is_empty(), "{lambda} ({kind:?}): {clean:?}");
+                // Captured, a read is fine and a write is refused (#3760).
+                let captured = lower_with(lambda, kind, false);
+                let codes: Vec<_> = captured.iter().map(|d| d.code).collect();
+                let writes = lambda.contains("; 0 }");
+                let expected: &[_] = if writes { &[DiagnosticCode::E156] } else { &[] };
+                assert_eq!(codes, expected, "{lambda} ({kind:?}): {captured:?}");
             }
         }
     }

@@ -1059,7 +1059,7 @@ pub enum DiagnosticCode {
     /// binding is **immutable** by ruling (`docs/decision-log.md`
     /// 2026-07-26): it names the unwrapped payload the condition proved
     /// present, and rebinding it would make the narrowing guarantee a lie.
-    /// Raised via the shared `lir::lower::stmts::reject_as_binding_write`
+    /// Raised via the shared `lir::lower::stmts::reject_local_write`
     /// check (issue #2122) for: plain/compound assignment, an
     /// indexed-assignment root, and a bare in-place mutator, all via
     /// `lir::lower::stmts::lower_assign_target` itself; a single-level
@@ -1198,6 +1198,9 @@ pub enum DiagnosticCode {
     /// is always a lost write, and this kills the closure-mutation
     /// confusion structurally rather than letting authors discover it as a
     /// silent no-op at runtime.
+    ///
+    /// So is changing the snapshot in place (`push(a, x)`) or passing it to a
+    /// `ref` parameter (#3760); those are raised at LIR lowering.
     ///
     /// Writes to a *global* (a module-level `var` cell) are not captures
     /// and are not flagged: a global is a durable cell reached by name, not
@@ -1937,7 +1940,7 @@ pub enum DiagnosticCode {
     /// anywhere in the pipeline.
     ///
     /// Raised via the shared `lir::lower::stmts::reject_const_write` check —
-    /// the `CONST` analog of [`Self::E148`]'s `reject_as_binding_write` —
+    /// the `CONST` analog of [`Self::E148`]'s `reject_local_write` —
     /// called from every choke point that resolves a `Global` write root's
     /// `SymbolInfo`: `lower_assign_target` itself (plain/compound
     /// assignment, postfix's bare-target conversion, the
@@ -1946,7 +1949,7 @@ pub enum DiagnosticCode {
     /// `lower_assign_target` for their root); `lower_single_level_field_write`/
     /// `lower_field_mutator` (their two-segment field-root
     /// `SymbolKind::Constant` arm, which resolves the root independently of
-    /// `lower_assign_target` — the same reason `reject_as_binding_write`
+    /// `lower_assign_target` — the same reason `reject_local_write`
     /// needs a direct call there too, per #2122); and the `ref`-argument
     /// choke points `lower_ref_path_call_arg`/`lower_ref_projection_arg`
     /// (passing a `CONST` by `ref` hands the callee a raw pointer to the
@@ -2819,7 +2822,7 @@ impl DiagnosticCode {
                 "`@[allow(…)]` needs at least one bare diagnostic code, e.g. `@[allow(E151)]`"
             }
             Self::E156 => {
-                "a lambda cannot assign to a captured binding — captures are by value, so the write would be lost"
+                "a lambda cannot change a captured binding — captures are by value, so the change would be lost"
             }
             Self::E157 => {
                 "this once-only choice or sequence carries durable state but has no name to anchor its identity across edits"

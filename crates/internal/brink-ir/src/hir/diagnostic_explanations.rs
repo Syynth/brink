@@ -202,7 +202,7 @@ either way — so it warns rather than silently doing nothing.",
 
 A captured binding inside the lambda is therefore the lambda's own *snapshot* of the outer binding. Writing to it can never be observed by the enclosing scope — a snapshot write is always a lost write. Rather than let that surface as a silent runtime no-op, the ruling makes it a compile error, which kills the closure-mutation confusion structurally.
 
-The check is lexical: it fires when the assignment's target name is bound outside the lambda (an enclosing `fn`/`flow` parameter, an enclosing `let`, a `for` binding, an `as` binding, or an enclosing lambda's parameter). Assignments to the lambda's own parameters and to `let` bindings declared inside the lambda are ordinary local writes and are not flagged. Assignments to a **global** (a module-level `var` cell) are not captures at all — a global is a durable cell reached by name, not a snapshotted binding — and are likewise not flagged."#,
+The check covers every way to change a binding: an assignment (`k = 1`, `p.n = 1`), a function that changes its argument in place (`push(a, x)`, `a.push(x)`, `pop`, `insert`, `remove`), and an argument for a `ref` parameter. It fires when the binding is declared outside the lambda (an enclosing `fn`/`flow` parameter, an enclosing `let`, a `for` binding, an `as` binding, or an enclosing lambda's parameter). Changes to the lambda's own parameters and to `let` bindings declared inside the lambda are ordinary local writes and are not flagged. Changes to a **global** (a module-level `var` cell) are not captures at all — a global is a durable cell reached by name, not a snapshotted binding — and are likewise not flagged."#,
     ),
     (
         DiagnosticCode::E157,
@@ -521,7 +521,7 @@ This is broader than issue #2122's earlier finding for `as`-binding immutability
 - `lower_single_level_field_write`/`lower_field_mutator` — a single-level struct-field write/mutator (`c.field = v`, `push(c.items, v)`) resolves its root `SymbolInfo` independently of `lower_assign_target` (the caller has already split a two-segment path into head/field before either function runs), so each needs its own call to the shared check.
 - `lower_ref_path_call_arg`/`lower_ref_projection_arg` — passing a `CONST` by `ref` (bare or as a projection root) hands the callee a raw pointer to the storage cell without ever routing through assignment lowering at all.
 
-All five are raised through the same shared helper, `lir::lower::stmts::reject_const_write` — the `CONST` analog of `reject_as_binding_write` (E148's own helper) — called individually from each choke point above, exactly the same "no single call site sees every write shape" reasoning E148's helper already establishes.
+All five are raised through the same shared helper, `lir::lower::stmts::reject_const_write` — the `CONST` analog of `reject_local_write` (E148's own helper) — called individually from each choke point above, exactly the same "no single call site sees every write shape" reasoning E148's helper already establishes.
 
 ### Posture: a lowering refusal, not an analyzer diagnostic
 

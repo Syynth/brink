@@ -2440,17 +2440,7 @@ fn lower_ref_path_call_arg(
         // (`Opcode::SetTemp`'s `Value::TempPointer` arm) mutates it
         // directly. Refuse here too so every write path is actually
         // covered, not just the ones that go through assignment lowering.
-        if ctx.as_binding_slots.contains(&slot) {
-            ctx.diagnostics.push(crate::Diagnostic {
-                file: ctx.file,
-                range: path.range,
-                message: format!(
-                    "{}: `{name}` is an `as` binding — it is immutable and cannot be passed \
-                     by `ref`",
-                    crate::DiagnosticCode::E148.title(),
-                ),
-                code: crate::DiagnosticCode::E148,
-            });
+        if super::stmts::reject_local_ref(slot, &name, path.range, ctx) {
             return lir::CallArg::Value(lir::ExprKind::Null.at(ctx.current_stmt_provenance));
         }
         let name_id = ctx.names.intern(&name);
@@ -2593,18 +2583,8 @@ fn lower_ref_projection_arg(ra: &hir::RefArgExpr, ctx: &mut LowerCtx<'_>) -> lir
     // a bare `ref n` would be.
     let root_name = path_to_string(root);
     if let Some(slot) = ctx.temp_slot(&root_name)
-        && ctx.as_binding_slots.contains(&slot)
+        && super::stmts::reject_local_ref(slot, &root_name, root.range, ctx)
     {
-        ctx.diagnostics.push(crate::Diagnostic {
-            file: ctx.file,
-            range: root.range,
-            message: format!(
-                "{}: `{root_name}` is an `as` binding — it is immutable and cannot be passed \
-                 by `ref`",
-                crate::DiagnosticCode::E148.title(),
-            ),
-            code: crate::DiagnosticCode::E148,
-        });
         return lir::CallArg::Value(lir::ExprKind::Null.at(ctx.current_stmt_provenance));
     }
     let Some(info) = ctx.resolve_path(root.range) else {

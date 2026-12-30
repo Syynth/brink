@@ -1540,7 +1540,7 @@ flow main() ~{
 /// binding itself (`b.items = […]`, not any of those five), reached
 /// codegen with no E148 at all before this fix: confirmed to fail (compile
 /// succeeds with zero diagnostics instead of erroring) with
-/// `stmts::reject_as_binding_write`'s call site in
+/// `stmts::reject_local_write`'s call site in
 /// `lower_single_level_field_write` reverted (rule 20a).
 #[test]
 fn e148_write_to_as_binding_struct_field_via_field_write() {
@@ -1570,7 +1570,7 @@ flow main() ~{
 /// the *root-misroute* half of) has the identical hole — it resolves the
 /// as-binding's root the same way `lower_single_level_field_write` does,
 /// independently of `lower_assign_target`. Confirmed to fail with
-/// `stmts::reject_as_binding_write`'s call site in `lower_field_mutator`
+/// `stmts::reject_local_write`'s call site in `lower_field_mutator`
 /// reverted (rule 20a): the mutator compiled clean with zero diagnostics
 /// instead of erroring.
 #[test]
@@ -1599,11 +1599,11 @@ flow main() ~{
 /// Companion to the two `e148_write_to_as_binding_struct_field_via_*` cases
 /// above: the identical field-write/field-mutator shapes on an *ordinary*
 /// (non-as-binding) `let`-rooted `Temp` must still compile — proving
-/// `reject_as_binding_write`'s new call sites only fire for a genuine
+/// `reject_local_write`'s new call sites only fire for a genuine
 /// as-binding slot, not for every `Param`/`Temp` root. A top-level `var`
 /// root projects to `SymbolKind::Variable`, not `Param`/`Temp`, and takes
 /// a different `AssignTarget::Global` arm in both lowering functions that
-/// never reaches `reject_as_binding_write` at all — so this fixture must
+/// never reaches `reject_local_write` at all — so this fixture must
 /// root in a real `Temp` (a `let` local, precedent:
 /// `tests/tier1-native/for-k-v/story.brink`) to actually exercise the arm
 /// the as-binding guard lives in.
@@ -1634,7 +1634,7 @@ flow main() ~{
 // directly): `CONST SPEED = 5\n~ SPEED = 10\n-> END` compiled with zero
 // diagnostics and printed `10`.
 //
-// `reject_const_write` (the `CONST` analog of `reject_as_binding_write`,
+// `reject_const_write` (the `CONST` analog of `reject_local_write`,
 // E148's own helper) is called from five choke points — every one of them
 // exercised below except `expr::lower_ref_projection_arg`'s: an *explicit*
 // `ref x.field` projection whose root is a `CONST` is already refused

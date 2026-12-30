@@ -177,3 +177,77 @@ fn the_lowest_and_highest_whole_numbers_are_allowed() {
     let output = brink(native).expect("compiles");
     assert_eq!(play(&output), "-2147483648 2147483647\n");
 }
+
+/// A project whose function `t` has this body.
+fn lambda_story(body: &str) -> String {
+    format!(
+        "struct P {{\n  n: int,\n  items: Array<int>\n}}\n\
+         fn bump(ref r: int) {{\n  r = r + 1;\n}}\n\
+         var g = 1\nvar ga = [1]\n\
+         flow main() {{\n  {{t(ga)}}\n}}\n\
+         fn t(ref given: Array<int>): int {{\n  {body}\n}}\n"
+    )
+}
+
+/// #3760: a lambda has its own copy of what it uses from outside, so a change
+/// to it is lost. Assigning was an error already; these weren't.
+#[test]
+fn a_lambda_cannot_change_a_captured_variable() {
+    let array = "let a = [1];";
+    let map = "let m = Map { \"a\": 1 };";
+    let number = "let k = 3;";
+    let record = "let p = P { n: 1, items: [1] };";
+    for (setup, change, at) in [
+        (array, "push(a, x);", "a"),
+        (array, "a.push(x);", "a.push"),
+        (array, "pop(a);", "a"),
+        (map, "insert(m, \"b\", x);", "m"),
+        (map, "remove(m, \"a\");", "m"),
+        (number, "bump(k);", "k"),
+        (number, "k.bump();", "k.bump"),
+        (record, "push(p.items, x);", "p.items"),
+        (record, "p.n.bump();", "p.n.bump"),
+        ("", "push(given, x);", "given"),
+        (array, "let h = |y: int|: int { push(a, y); y }; h(x);", "a"),
+        // An assignment is one error too, not two.
+        (number, "k = k + 1;", "k = k + 1;"),
+        (record, "p.n = 2;", "p.n = 2;"),
+    ] {
+        let source = lambda_story(&format!(
+            "{setup}\n  let f = |x: int|: int {{ {change} x }};\n  return f(5);"
+        ));
+        assert_eq!(errors(&source, brink(&source)), [("E156", at)], "{source}");
+    }
+}
+
+#[test]
+fn a_lambda_can_change_globals_and_its_own_variables() {
+    for (body, expected) in [
+        (
+            "let f = |x: int|: int { push(ga, x); bump(g); ga.len() + g };\n  return f(5);",
+            "4\n",
+        ),
+        (
+            "let f = |b: Array<int>|: int { push(b, 2); b.len() };\n  return f([1]);",
+            "2\n",
+        ),
+        (
+            "let f = |x: int|: int { let k = x; bump(k); k };\n  return f(5);",
+            "6\n",
+        ),
+        (
+            "let a = [1];\n  let f = |x: int|: int { let b: Array<int> = a; push(b, x); len(b) };\n  \
+             return f(5) * 10 + a.len();",
+            "21\n",
+        ),
+        (
+            "let a = [1];\n  let f = |x: int|: int { a.len() + x };\n  push(a, 2);\n  \
+             return f(5) * 10 + a.len();",
+            "62\n",
+        ),
+    ] {
+        let source = lambda_story(body);
+        let output = brink(&source).expect(&source);
+        assert_eq!(play(&output), expected, "{source}");
+    }
+}
