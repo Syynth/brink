@@ -274,8 +274,9 @@ fn signature_strs(
 /// off the *enclosing* knot/stitch's own `signature`; a `~ temp x: type`
 /// ascription was silently skipped straight to inference). Either way,
 /// falls back to the enclosing callable's inferred body locals (`params ∪
-/// temps`, keyed by name) so hovering an unannotated parameter or `temp`
-/// still shows a type instead of nothing. Empty string when nothing
+/// temps`, keyed by name), or those of the lambda that declares it, so
+/// hovering an unannotated parameter or `temp` still shows a type instead of
+/// nothing. Empty string when nothing
 /// resolves (including `Unknown` — showing that would be noise, not
 /// information) or `info` isn't a `Param`/`Temp`.
 fn inferred_local_type_str(
@@ -296,7 +297,7 @@ fn inferred_local_type_str(
         .or_else(|| {
             enclosing_callable(analysis, info)
                 .and_then(|def| db.infer_body(def))
-                .and_then(|body| body.locals.get(&info.name).cloned())
+                .and_then(|body| body.declared_type(&info.name, info.range).cloned())
                 .filter(|ty| !ty.is_unknown())
         })
         .map_or_default(|ty| format!(": {}", ty.display()))
@@ -643,6 +644,26 @@ mod tests {
             &[],
         )
         .map(|info| info.content)
+    }
+
+    /// A lambda's own variable can have the name of one outside it.
+    #[test]
+    fn hover_in_a_lambda_shows_the_lambdas_own_variable() {
+        let src = "fn t(): int {\n  let b = \"abc\";\n  \
+                   let f = |x: int|: int { let b = [1]; let c = 2; len(b) + c };\n  \
+                   return f(5);\n}\n";
+        let own = hover_at_native(src, "b = [1]").expect("hover");
+        assert!(own.contains("`b: Array<int>`"), "{own}");
+        let other = hover_at_native(src, "c = 2").expect("hover");
+        assert!(other.contains("`c: int`"), "{other}");
+    }
+
+    /// Nothing is better than the type of another `x`.
+    #[test]
+    fn hover_on_an_unannotated_lambda_parameter_ignores_the_enclosing_function() {
+        let src = "fn t(): int {\n  let x = \"abc\";\n  let f = |x| x;\n  return 1;\n}\n";
+        let content = hover_at_native(src, "x| x").expect("hover");
+        assert!(!content.contains("string"), "{content}");
     }
 
     #[test]
