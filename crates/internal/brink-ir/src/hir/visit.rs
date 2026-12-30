@@ -50,7 +50,7 @@
 use super::types::{
     Block, BlockStmt, Choice, ChoiceSet, CondKind, Conditional, ConstDecl, Content, ContentPart,
     DivertTarget, ElseBranch, Expr, ForStmt, HirFile, IfStmt, Knot, LambdaBody, LambdaExpr,
-    LogicBlock, Sequence, Stitch, Stmt, StringPart, VarDecl, WhileStmt,
+    LogicBlock, Sequence, Stitch, Stmt, StringPart, TempDecl, VarDecl, WhileStmt,
 };
 
 /// Where a visited [`Content`] sits in the tree.
@@ -107,6 +107,9 @@ pub trait HirVisitor {
     fn enter_stmt(&mut self, _stmt: &Stmt) {}
     /// A statement and all its children have been walked.
     fn exit_stmt(&mut self, _stmt: &Stmt) {}
+    /// A `temp`/`let` is about to be walked, in the weave or in a block.
+    /// `enter_stmt` only sees the ones in the weave.
+    fn enter_temp_decl(&mut self, _temp: &TempDecl) {}
 
     /// A content line is about to be walked. `ctx` gives its immediate position
     /// (body vs a choice's inline slots). The full [`Content`] (including its
@@ -264,6 +267,7 @@ fn walk_stmt(stmt: &Stmt, ctx: ContentContext, v: &mut impl HirVisitor) {
         }
         Stmt::ThreadStart(t) => walk_target(&t.target, v),
         Stmt::TempDecl(t) => {
+            v.enter_temp_decl(t);
             if let Some(e) = &t.value {
                 walk_expr(e, v);
             }
@@ -311,6 +315,7 @@ fn walk_logic_block(lb: &LogicBlock, v: &mut impl HirVisitor) {
 fn walk_block_stmt(bs: &BlockStmt, v: &mut impl HirVisitor) {
     match bs {
         BlockStmt::TempDecl(t) => {
+            v.enter_temp_decl(t);
             if let Some(e) = &t.value {
                 walk_expr(e, v);
             }

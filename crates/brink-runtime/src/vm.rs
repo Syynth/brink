@@ -435,7 +435,7 @@ fn step_impl<R: crate::rng::StoryRng>(
         Opcode::Negate => {
             let val = flow.pop_value()?;
             let result = match val {
-                Value::Int(n) => Value::Int(-n),
+                Value::Int(n) => Value::Int(n.wrapping_neg()),
                 Value::Float(n) => Value::Float(-n),
                 Value::Bool(b) => Value::Int(-i32::from(b)),
                 // Tower values negate componentwise (NS-A8, T3: glam's own

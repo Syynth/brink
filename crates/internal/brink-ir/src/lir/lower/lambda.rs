@@ -29,9 +29,9 @@
 //! keyword, and no ref capture: every bound entry is a
 //! [`lir::CallArg::Value`], so the `is_ref` bit the runtime validates on
 //! rehydration is `false` for every capture by construction. (Writing to a
-//! captured binding is already rejected at HIR lowering — `E156`,
-//! `hir::lower_native::lambda::check_capture_writes` — so a snapshot can
-//! never be silently written through here.)
+//! captured binding is `E156`: an assignment at HIR lowering, in
+//! `hir::lower_native::lambda::check_capture_writes`, and a mutator or a
+//! `ref` argument here, through `LowerCtx::captured_slots`.)
 //!
 //! ## Where the synthesized function lives
 //!
@@ -107,6 +107,15 @@ pub(super) fn lower_lambda(l: &hir::LambdaExpr, ctx: &mut LowerCtx<'_>) -> lir::
     lift(l, captures, lambda_names, ctx)
 }
 
+/// A position in a lambda's captures and params, as a slot.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a lambda's captures + params never approach u16::MAX"
+)]
+fn slot(i: usize) -> u16 {
+    i as u16
+}
+
 /// Synthesize the lifted function for `l` and the fn value that binds
 /// `captures` to it.
 ///
@@ -127,28 +136,17 @@ fn lift(
 
     let mut temps = TempMap::new();
     for (i, name) in param_names.iter().enumerate() {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "a lambda's captures + params never approach u16::MAX"
-        )]
-        temps.insert(name.clone(), i as u16);
+        temps.insert(name.clone(), slot(i));
     }
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "a lambda's captures + params never approach u16::MAX"
-    )]
-    let mut block_slot = param_names.len() as u16;
+    let mut block_slot = slot(param_names.len());
+    let captured_slots = slot(captures.len());
 
     let params: Vec<lir::Param> = param_names
         .iter()
         .enumerate()
         .map(|(i, name)| lir::Param {
             name: ctx.names.intern(name),
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "a lambda's captures + params never approach u16::MAX"
-            )]
-            slot: i as u16,
+            slot: slot(i),
             // By-value always (RULED 2026-07-19): no ref captures in v1,
             // and the native grammar accepts no `ref`/`->` lambda param.
             is_ref: false,
@@ -218,6 +216,7 @@ fn lift(
             next_block_slot: &mut block_slot,
             block_scopes: Vec::new(),
             as_binding_slots: LookupSet::new(),
+            captured_slots,
             block_scoped_temp_names: LookupSet::new(),
             lifted_lambda_names: LookupSet::new(),
             lambda: Some(lambda_names),
@@ -820,8 +819,12 @@ mod tests {
                     found[0].message
                 );
 
-                let clean = lower_with(lambda, kind, false);
-                assert!(clean.is_empty(), "{lambda} ({kind:?}): {clean:?}");
+                // Captured, a read is fine and a write is refused (#3760).
+                let captured = lower_with(lambda, kind, false);
+                let codes: Vec<_> = captured.iter().map(|d| d.code).collect();
+                let writes = lambda.contains("; 0 }");
+                let expected: &[_] = if writes { &[DiagnosticCode::E156] } else { &[] };
+                assert_eq!(codes, expected, "{lambda} ({kind:?}): {captured:?}");
             }
         }
     }

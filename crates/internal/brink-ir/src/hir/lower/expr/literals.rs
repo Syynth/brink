@@ -1,7 +1,9 @@
 //! Literal expression lowering: integers, floats, booleans, strings.
 
+use brink_syntax::SyntaxKind;
 use brink_syntax::ast::{self, AstNode};
 
+use crate::hir::integer::integer_literal;
 use crate::{DiagnosticCode, Expr, FloatBits};
 
 use super::super::context::{LowerScope, LowerSink, Lowered};
@@ -13,11 +15,16 @@ use super::LowerExpr;
 impl LowerExpr for ast::IntegerLit {
     fn lower_expr(&self, _scope: &LowerScope, sink: &mut impl LowerSink) -> Lowered<Expr> {
         let range = self.syntax().text_range();
-        #[expect(clippy::cast_possible_truncation, reason = "ink integers are 32-bit")]
-        match self.value() {
-            Some(v) => Ok(Expr::Int(v as i32)),
-            None => Err(sink.diagnose(range, DiagnosticCode::E015)),
-        }
+        let Some(digits) = self.value_token() else {
+            return Err(sink.diagnose(range, DiagnosticCode::E015));
+        };
+        let parent = self.syntax().parent().and_then(ast::PrefixExpr::cast);
+        let under_minus = parent
+            .and_then(|prefix| prefix.op_token())
+            .is_some_and(|op| op.kind() == SyntaxKind::MINUS);
+        integer_literal(digits.text(), under_minus)
+            .map(Expr::Int)
+            .ok_or_else(|| sink.diagnose(range, DiagnosticCode::E200))
     }
 }
 

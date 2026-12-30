@@ -195,6 +195,9 @@ pub struct BodyTypes {
     /// Reads of a field the struct doesn't declare. Recorded unconditionally;
     /// reported only by strict mode (`structs::check_assignments`, `E185`).
     pub unknown_field_reads: Vec<UnknownFieldRead>,
+    /// Indexes that the array or map they are used on can never take.
+    /// Recorded unconditionally; reported only by strict mode.
+    pub index_mismatches: Vec<IndexMismatch>,
     /// Issue #1994 (RULED 2026-08-01, closing #1932): a lambda's own
     /// written param/return annotation disagreeing with its body-derived
     /// type — see [`LambdaAnnotationMismatch`]'s own doc for why this is a
@@ -232,6 +235,18 @@ pub struct UnknownFieldRead {
     pub range: TextRange,
     pub shape: String,
     pub field: String,
+}
+
+/// `a["x"]` on an array or `m[1.5]` on a map, read or written: an index that
+/// stops the story whatever the array or map holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexMismatch {
+    /// The whole expression, `a["x"]`.
+    pub range: TextRange,
+    /// What is indexed.
+    pub base: Ty,
+    /// The type of the index.
+    pub found: Ty,
 }
 
 /// One UFCS-desugared call site's (`recv.name(args)` → `name(recv, args)`)
@@ -450,12 +465,11 @@ pub struct FieldAssignMismatch {
 ///   call-through-a-value check when the resulting `Ty::Fn` value is
 ///   later invoked, but the *bound* prefix checked here is only ever
 ///   checkable at creation.
-/// - a **divert with arguments** (issue #2127) — `-> knot(a, b)` — also not
-///   a call expression, but a `ref` position it binds is checked exactly
-///   like a direct call's `ref` argument (invariant, via `ref_assignable`).
-///   By-value positions at this site are **not** checked yet (#2127 scoped
-///   that out as its own design call, same posture #2001 took for
-///   `infer_fn_literal`'s by-value params).
+/// - a **divert with arguments** (issues #2127, #2130) — `-> knot(a, b)`, a
+///   tunnel or a thread.
+///
+/// All three go through `InferPass::check_args`, for `ref` and by-value
+/// parameters alike.
 ///
 /// `strict::check_direct_call_args`'s rendered message reads "argument N
 /// of call to `name`" for all three producers — accepted as-is for a `#fn`
@@ -1222,6 +1236,7 @@ fn solve_one_batch(
                     typed_assign_mismatches: result.typed_assign_mismatches,
                     field_assign_mismatches: result.field_assign_mismatches,
                     unknown_field_reads: result.unknown_field_reads,
+                    index_mismatches: result.index_mismatches,
                     lambda_annotation_mismatches: result.lambda_annotation_mismatches,
                     ufcs_call_args: result.ufcs_call_args,
                     lambda_escapes: result.lambda_escapes,

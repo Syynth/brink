@@ -9,8 +9,8 @@
 //!   wins over inference — see `crate::signature::Sig`'s `param_annotations`/
 //!   `return_annotation` fields, populated via this function).
 //! - [`check`]: semantic diagnostics on the annotation *content* — unknown
-//!   type names (`E061`). Runs only under the brink dialect
-//!   (`finish_analysis` gates the call): under `strict-ink`,
+//!   type names (`E061`). Runs for every `.brink` file, and for `.ink` under
+//!   the brink dialect (`per_file_diagnostics` gates the call): under `strict-ink`,
 //!   `dialect_gate` already rejects the annotation whole as extension
 //!   syntax (`E051`), and content diagnostics on rejected syntax are noise
 //!   (maintainer ruling 2026-07-13). `fn(T…): R` types, formerly reserved
@@ -31,9 +31,10 @@
 use std::collections::BTreeSet;
 
 use brink_format::DefinitionId;
+use brink_ir::hir::visit::{HirVisitor, visit_with_decl_initializers};
 use brink_ir::{
-    BaseType, Diagnostic, DiagnosticCode, FileId, HirFile, HostManifest, Knot, Param, Stitch,
-    SymbolIndex, SymbolKind,
+    BaseType, ConstDecl, Diagnostic, DiagnosticCode, FileId, HirFile, HostManifest, Knot,
+    LambdaExpr, Param, Stitch, SymbolIndex, SymbolKind, TempDecl, VarDecl,
 };
 
 use crate::infer::{InferenceResult, Ty};
@@ -338,20 +339,20 @@ pub(crate) fn declared_struct_names(index: &SymbolIndex) -> BTreeSet<String> {
         .collect()
 }
 
-/// Semantic diagnostics on annotation content: unknown type names (`E061`).
-/// Brink-dialect-only (see module doc). `manifest`: the registered host
+/// Semantic diagnostics on annotation content: unknown type names (`E061`),
+/// wherever a type can be written. Not for `strict-ink` (see module doc). `manifest`: the registered host
 /// manifest, if any — T1d-2's `Handle<K>` vocabulary source (`None` degrades
 /// to an empty handle-kind set, same posture as every other manifest-driven
 /// check).
 ///
 /// Issue #2272: a bare `Named` annotation's struct-name check is
 /// **referrer-scoped**, mirroring `resolve::resolve_type_ref`'s own
-/// `ImportScope`/`Candidacy` semantics (this file's `check_one`'s own doc
+/// `ImportScope`/`Candidacy` semantics (this file's `NameCheck::type_expr`'s own doc
 /// has the detail) — `names.structs` itself stays the project-flat set
 /// [`TypeNames::new`] always built (unchanged consumer: [`resolve`]'s
 /// `Ty::Struct` resolution and `structs::declared_shapes`'s field-type
 /// resolution both still want "declared anywhere", not "visible from
-/// here" — see [`check_one`]'s doc for the full accounting of which
+/// here" — see [`NameCheck::type_expr`]'s doc for the full accounting of which
 /// consumer gets which view).
 ///
 /// `scope`: the referrer's own **declared-module** [`ImportScope`], caller-
@@ -392,60 +393,73 @@ pub fn check(
     manifest: Option<&HostManifest>,
     scope: &ImportScope,
 ) -> Vec<Diagnostic> {
-    let names = TypeNames::new(index, manifest);
-    let mut out = Vec::new();
-    for v in &hir.variables {
-        if let Some(te) = &v.annotation {
-            check_one(te, &names, index, scope, file, &mut out);
-        }
+    let mut check = NameCheck {
+        names: &TypeNames::new(index, manifest),
+        index,
+        scope,
+        file,
+        out: Vec::new(),
+    };
+    for field in hir.structs.iter().flat_map(|s| &s.fields) {
+        check.type_expr(&field.ty);
     }
-    for c in &hir.constants {
-        if let Some(te) = &c.annotation {
-            check_one(te, &names, index, scope, file, &mut out);
-        }
-    }
-    for knot in &hir.knots {
-        check_knot(knot, file, &names, index, scope, &mut out);
-    }
-    out
+    visit_with_decl_initializers(hir, &mut check);
+    check.out.sort_by_key(|d| d.range.start());
+    check.out
 }
 
-fn check_knot(
-    knot: &Knot,
+/// The walk behind [`check`]: every place a type can be written.
+struct NameCheck<'a> {
+    names: &'a TypeNames,
+    index: &'a SymbolIndex,
+    scope: &'a ImportScope,
     file: FileId,
-    names: &TypeNames,
-    index: &SymbolIndex,
-    scope: &ImportScope,
-    out: &mut Vec<Diagnostic>,
-) {
-    for p in &knot.params {
-        if let Some(te) = &p.annotation {
-            check_one(te, names, index, scope, file, out);
+    out: Vec<Diagnostic>,
+}
+
+impl NameCheck<'_> {
+    fn optional(&mut self, te: Option<&brink_ir::TypeExpr>) {
+        if let Some(te) = te {
+            self.type_expr(te);
         }
     }
-    if let Some(rt) = &knot.return_type {
-        check_one(rt, names, index, scope, file, out);
-    }
-    for stitch in &knot.stitches {
-        check_stitch(stitch, file, names, index, scope, out);
+
+    fn signature(&mut self, params: &[Param], returns: Option<&brink_ir::TypeExpr>) {
+        for p in params {
+            self.optional(p.annotation.as_ref());
+        }
+        self.optional(returns);
     }
 }
 
-fn check_stitch(
-    stitch: &Stitch,
-    file: FileId,
-    names: &TypeNames,
-    index: &SymbolIndex,
-    scope: &ImportScope,
-    out: &mut Vec<Diagnostic>,
-) {
-    for p in &stitch.params {
-        if let Some(te) = &p.annotation {
-            check_one(te, names, index, scope, file, out);
-        }
+impl HirVisitor for NameCheck<'_> {
+    fn enter_var_decl(&mut self, var: &VarDecl) {
+        self.optional(var.annotation.as_ref());
     }
-    if let Some(rt) = &stitch.return_type {
-        check_one(rt, names, index, scope, file, out);
+
+    fn enter_const_decl(&mut self, konst: &ConstDecl) {
+        self.optional(konst.annotation.as_ref());
+    }
+
+    fn enter_temp_decl(&mut self, temp: &TempDecl) {
+        self.optional(temp.annotation.as_ref());
+    }
+
+    fn enter_knot(&mut self, knot: &Knot) {
+        self.signature(&knot.params, knot.return_type.as_ref());
+    }
+
+    fn enter_stitch(&mut self, stitch: &Stitch) {
+        self.signature(&stitch.params, stitch.return_type.as_ref());
+    }
+
+    fn enter_lambda(&mut self, lambda: &LambdaExpr) {
+        self.signature(&lambda.params, lambda.return_type.as_ref());
+    }
+
+    // Lambdas are expressions.
+    fn visit_exprs(&self) -> bool {
+        true
     }
 }
 
@@ -454,7 +468,7 @@ fn check_stitch(
 /// *which* module a referrer would need to import from, rather than the
 /// referrer needing to guess. `None` when no declared `STRUCT` anywhere in
 /// the project carries this name at all (the ordinary "unrecognized name"
-/// case — [`check_one`] falls back to the generic message then) or when
+/// case — [`NameCheck::type_expr`] falls back to the generic message then) or when
 /// every same-named candidate lives in the undeclared/legacy stem-module
 /// (`module: None`) — which `resolve::classify` treats as unconditionally
 /// bare-visible, so a scope miss with such a candidate present cannot
@@ -474,146 +488,153 @@ fn declared_struct_modules_hint(index: &SymbolIndex, name: &str) -> Option<Strin
     }
 }
 
-/// Check one type expression (and recursively, its generic args / fn
-/// params+return) for unknown names / reserved fn-types.
-///
-/// The `Named` arm's struct-name check is referrer-scoped (issue #2272):
-/// `index`/`scope` route through [`crate::resolve::lookup_by_name`] — the
-/// exact `ImportScope`/`Candidacy` machinery `resolve::resolve_type_ref`
-/// already applies to the underlying `RefKind::Type` resolution — rather
-/// than consulting `names.structs` (project-flat, no referrer-scoping or
-/// std-exclusion) the way this arm used to. Before this fix, an unimported
-/// std-only struct name (e.g. `~ temp c: Cue` with `Cue` unimported) read
-/// as "recognized" here even though `resolve_type_ref` silently missed it
-/// by design — raising no diagnostic anywhere (issue #2272's own
-/// "compounding gap", left open by PR #2271). `names.lists`/`names.handles`
-/// (the `List<L>`/`Handle<K>` arms below) are deliberately **not** touched
-/// by this fix — `resolve_type_ref` only ever resolves `SymbolKind::Struct`
-/// candidates, so there is no referrer-scoping precedent for those two
-/// vocabularies to mirror; scoping them is out of this issue's fence.
-fn check_one(
-    te: &brink_ir::TypeExpr,
-    names: &TypeNames,
-    index: &SymbolIndex,
-    scope: &ImportScope,
-    file: FileId,
-    out: &mut Vec<Diagnostic>,
-) {
-    match te {
-        brink_ir::TypeExpr::Named { name, range } => {
-            // TM-4b (docs/typed-mode-spec.md §6): "declared struct names
-            // join the TM-2 annotation type grammar... E061 no longer fires
-            // for a declared name" — narrowed by #2272: "declared" now
-            // means declared AND reachable from this referrer, not merely
-            // declared somewhere in the project.
-            if !is_known_leaf(name)
-                && crate::resolve::lookup_by_name(index, scope, name, &[SymbolKind::Struct])
+impl NameCheck<'_> {
+    /// Check one type expression (and recursively, its generic args / fn
+    /// params+return) for unknown names / reserved fn-types.
+    ///
+    /// The `Named` arm's struct-name check is referrer-scoped (issue #2272):
+    /// `index`/`scope` route through [`crate::resolve::lookup_by_name`] — the
+    /// exact `ImportScope`/`Candidacy` machinery `resolve::resolve_type_ref`
+    /// already applies to the underlying `RefKind::Type` resolution — rather
+    /// than consulting `names.structs` (project-flat, no referrer-scoping or
+    /// std-exclusion) the way this arm used to. Before this fix, an unimported
+    /// std-only struct name (e.g. `~ temp c: Cue` with `Cue` unimported) read
+    /// as "recognized" here even though `resolve_type_ref` silently missed it
+    /// by design — raising no diagnostic anywhere (issue #2272's own
+    /// "compounding gap", left open by PR #2271). `names.lists`/`names.handles`
+    /// (the `List<L>`/`Handle<K>` arms below) are deliberately **not** touched
+    /// by this fix — `resolve_type_ref` only ever resolves `SymbolKind::Struct`
+    /// candidates, so there is no referrer-scoping precedent for those two
+    /// vocabularies to mirror; scoping them is out of this issue's fence.
+    fn type_expr(&mut self, te: &brink_ir::TypeExpr) {
+        match te {
+            brink_ir::TypeExpr::Named { name, range } => {
+                // TM-4b (docs/typed-mode-spec.md §6): "declared struct names
+                // join the TM-2 annotation type grammar... E061 no longer fires
+                // for a declared name" — narrowed by #2272: "declared" now
+                // means declared AND reachable from this referrer, not merely
+                // declared somewhere in the project.
+                if !is_known_leaf(name)
+                    && crate::resolve::lookup_by_name(
+                        self.index,
+                        self.scope,
+                        name,
+                        &[SymbolKind::Struct],
+                    )
                     .is_none()
-            {
-                let message = match declared_struct_modules_hint(index, name) {
-                    // Dialect-blind wording (review finding — mirrors
-                    // `modules::check`'s own E025 precedent, see that call
-                    // site's comment): this arm runs identically for both
-                    // `.ink` (`STRUCT`) and native `.brink` (`struct`)
-                    // source, so the message must not spell out either
-                    // keyword's casing. Nor does it say "import it" —
-                    // `lookup_by_name`'s `!multiple` fast path (see its own
-                    // doc) returns any sole ordinary candidate regardless of
-                    // scope, so the only candidates that can ever reach this
-                    // arm with a non-empty module hint are reserved-root
-                    // (std) ones — and a real `use std::…` import does not
-                    // exist yet (`std/conventions/screenplay.brink`'s own
-                    // header; `resolve::lookup_by_name_direct`'s std gate):
-                    // it needs #1582's `pub` marker and #2167's
-                    // closure-scoped confinement, neither built. Say what is
-                    // actually true today instead of advice no author can
-                    // follow.
-                    Some(modules) => format!(
-                        "`{name}` names a declared struct in `{modules}`, but it isn't \
+                {
+                    let message = match declared_struct_modules_hint(self.index, name) {
+                        // Dialect-blind wording (review finding — mirrors
+                        // `modules::check`'s own E025 precedent, see that call
+                        // site's comment): this arm runs identically for both
+                        // `.ink` (`STRUCT`) and native `.brink` (`struct`)
+                        // source, so the message must not spell out either
+                        // keyword's casing. Nor does it say "import it" —
+                        // `lookup_by_name`'s `!multiple` fast path (see its own
+                        // doc) returns any sole ordinary candidate regardless of
+                        // scope, so the only candidates that can ever reach this
+                        // arm with a non-empty module hint are reserved-root
+                        // (std) ones — and a real `use std::…` import does not
+                        // exist yet (`std/conventions/screenplay.brink`'s own
+                        // header; `resolve::lookup_by_name_direct`'s std gate):
+                        // it needs #1582's `pub` marker and #2167's
+                        // closure-scoped confinement, neither built. Say what is
+                        // actually true today instead of advice no author can
+                        // follow.
+                        Some(modules) => format!(
+                            "`{name}` names a declared struct in `{modules}`, but it isn't \
                          reachable from this file yet (see #1582, #2167) — check the spelling, \
                          or declare/use it from a module this file can see"
-                    ),
-                    None => format!(
-                        "`{name}` is not a recognized type — expected int, float, bool, \
+                        ),
+                        None if self.names.lists.contains(name) => {
+                            format!("`{name}` is a list — write `List<{name}>` for a value of it")
+                        }
+                        None => format!(
+                            "`{name}` is not a recognized type — expected int, float, bool, \
                          string, content, divert, void, a tower kind \
                          (vec2/vec3/vec4/quat/mat2/mat3/mat4), List<L>, Array<T>, Map<K, V>, \
                          Option<T>, Weighted<T>, Handle<K>, or a declared STRUCT name"
-                    ),
-                };
-                out.push(Diagnostic {
-                    file,
-                    range: *range,
-                    message,
-                    code: DiagnosticCode::E061,
-                });
-            }
-        }
-        brink_ir::TypeExpr::Generic { name, args, range } => match name.as_str() {
-            "List" => {
-                let bad = match args.as_slice() {
-                    [brink_ir::TypeExpr::Named { name: l, .. }] => !names.lists.contains(l),
-                    _ => true,
-                };
-                if bad {
-                    out.push(Diagnostic {
-                        file,
-                        range: *range,
-                        message: format!(
-                            "`List<{}>` doesn't name a declared LIST",
-                            args.first().map_or(String::new(), display_short)
                         ),
+                    };
+                    self.out.push(Diagnostic {
+                        file: self.file,
+                        range: *range,
+                        message,
                         code: DiagnosticCode::E061,
                     });
                 }
             }
-            // T1d-2 (docs/t1d-spec.md §3): `Handle<K>` is a legal type form
-            // whose kind vocabulary lives in the registered host manifest,
-            // not ink source — the `List<L>` pattern above, mirrored against
-            // `names.handles` instead of `names.lists`.
-            "Handle" => {
-                let bad = match args.as_slice() {
-                    [brink_ir::TypeExpr::Named { name: k, .. }] => !names.handles.contains(k),
-                    _ => true,
-                };
-                if bad {
-                    out.push(Diagnostic {
-                        file,
-                        range: *range,
-                        message: format!(
-                            "`Handle<{}>` doesn't name a declared handle kind in the host \
+            brink_ir::TypeExpr::Generic { name, args, range } => match name.as_str() {
+                "List" => {
+                    let bad = match args.as_slice() {
+                        [brink_ir::TypeExpr::Named { name: l, .. }] => {
+                            !self.names.lists.contains(l)
+                        }
+                        _ => true,
+                    };
+                    if bad {
+                        self.out.push(Diagnostic {
+                            file: self.file,
+                            range: *range,
+                            message: format!(
+                                "`List<{}>` doesn't name a declared LIST",
+                                args.first().map_or(String::new(), display_short)
+                            ),
+                            code: DiagnosticCode::E061,
+                        });
+                    }
+                }
+                // T1d-2 (docs/t1d-spec.md §3): `Handle<K>` is a legal type form
+                // whose kind vocabulary lives in the registered host manifest,
+                // not ink source — the `List<L>` pattern above, mirrored against
+                // `self.names.handles` instead of `self.names.lists`.
+                "Handle" => {
+                    let bad = match args.as_slice() {
+                        [brink_ir::TypeExpr::Named { name: k, .. }] => {
+                            !self.names.handles.contains(k)
+                        }
+                        _ => true,
+                    };
+                    if bad {
+                        self.out.push(Diagnostic {
+                            file: self.file,
+                            range: *range,
+                            message: format!(
+                                "`Handle<{}>` doesn't name a declared handle kind in the host \
                              manifest",
-                            args.first().map_or(String::new(), display_short)
-                        ),
+                                args.first().map_or(String::new(), display_short)
+                            ),
+                            code: DiagnosticCode::E061,
+                        });
+                    }
+                }
+                // Option<T>/Weighted<T> (issue #1552): newly annotatable,
+                // content-checked recursively exactly like Array<T>/Map<K, V> —
+                // there's no separate declared vocabulary to validate the
+                // element against, only its own well-formedness.
+                "Array" | "Map" | "Option" | "Weighted" => {
+                    for a in args {
+                        self.type_expr(a);
+                    }
+                }
+                _ => {
+                    self.out.push(Diagnostic {
+                        file: self.file,
+                        range: *range,
+                        message: format!("`{name}<...>` is not a recognized generic type"),
                         code: DiagnosticCode::E061,
                     });
                 }
-            }
-            // Option<T>/Weighted<T> (issue #1552): newly annotatable,
-            // content-checked recursively exactly like Array<T>/Map<K, V> —
-            // there's no separate declared vocabulary to validate the
-            // element against, only its own well-formedness.
-            "Array" | "Map" | "Option" | "Weighted" => {
-                for a in args {
-                    check_one(a, names, index, scope, file, out);
+            },
+            // T1c: `fn(T…): R` is a legal type form (docs/t1c-spec.md §4 —
+            // "boundary annotations gain the fn(T…): R form"); E062 is retired.
+            // Component names are still content-checked recursively (E061).
+            brink_ir::TypeExpr::Fn { params, ret, .. } => {
+                for p in params {
+                    self.type_expr(p);
                 }
+                self.type_expr(ret);
             }
-            _ => {
-                out.push(Diagnostic {
-                    file,
-                    range: *range,
-                    message: format!("`{name}<...>` is not a recognized generic type"),
-                    code: DiagnosticCode::E061,
-                });
-            }
-        },
-        // T1c: `fn(T…): R` is a legal type form (docs/t1c-spec.md §4 —
-        // "boundary annotations gain the fn(T…): R form"); E062 is retired.
-        // Component names are still content-checked recursively (E061).
-        brink_ir::TypeExpr::Fn { params, ret, .. } => {
-            for p in params {
-                check_one(p, names, index, scope, file, out);
-            }
-            check_one(ret, names, index, scope, file, out);
         }
     }
 }
@@ -1351,7 +1372,7 @@ mod tests {
 
     /// Should-NOT-fire: every builtin/tower leaf name from
     /// [`is_known_leaf`] never routes through the referrer-scoped lookup at
-    /// all — `check_one`'s `is_known_leaf(name)` short-circuit runs first,
+    /// all — `NameCheck::type_expr`'s `is_known_leaf(name)` short-circuit runs first,
     /// unchanged by this fix. Regression guard for the "leaves are checked
     /// before the struct lookup" ordering this fix must not disturb.
     #[test]

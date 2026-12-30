@@ -468,7 +468,7 @@ fn lower_divert_target(target: &hir::DivertTarget, ctx: &mut LowerCtx<'_>) -> li
 /// finding, filed from the #2122/#2191 review history.
 ///
 /// Both immutability checks that apply to a resolved root — `as`-binding
-/// immutability ([`reject_as_binding_write`], issue #2122) and `CONST`
+/// immutability ([`reject_local_write`], issue #2122) and `CONST`
 /// immutability ([`reject_const_write`], issue #2201) — are threaded
 /// through every one of these choke points individually for exactly this
 /// reason: no single call site sees every write shape, so the check has to
@@ -482,10 +482,10 @@ pub(super) fn lower_assign_target(
             let name = path_to_string(path);
             if let Some(slot) = ctx.temp_slot(&name) {
                 // B1b (issue #1475): an `as` binding is immutable — see
-                // `reject_as_binding_write`'s doc for the full choke-point
+                // `reject_local_write`'s doc for the full choke-point
                 // story (issue #2122: this is no longer the *only* site
                 // that calls it).
-                if reject_as_binding_write(slot, &name, path.range, ctx) {
+                if reject_local_write(slot, &name, path.range, ctx) {
                     return None;
                 }
                 let name_id = ctx.names.intern(&name);
@@ -508,7 +508,7 @@ pub(super) fn lower_assign_target(
                 if info.kind == SymbolKind::Temp
                     && let Some(slot) = ctx.temp_slot_raw(&name)
                 {
-                    if reject_as_binding_write(slot, &name, path.range, ctx) {
+                    if reject_local_write(slot, &name, path.range, ctx) {
                         return None;
                     }
                     let name_id = ctx.names.intern(&name);
@@ -547,33 +547,61 @@ pub(super) fn lower_assign_target(
 /// asks for instead: the actual E148-diagnosing logic lives in exactly one
 /// place, even though each caller still derives its own slot.
 ///
+/// A lambda's captured variable is refused in the same places (`E156`,
+/// #3760): the lambda holds a copy, so the change would be lost. Plain
+/// assignments to one are mostly caught earlier, by
+/// `hir::lower_native::lambda::check_capture_writes`.
+///
 /// Returns `true` (diagnosed, caller must stop and lower nothing) when
-/// `slot` is an immutable `as`-binding; `false` otherwise.
-pub(super) fn reject_as_binding_write(
+/// `slot` can't change; `false` otherwise.
+pub(super) fn reject_local_write(
     slot: u16,
     name: &str,
     range: TextRange,
     ctx: &mut LowerCtx<'_>,
 ) -> bool {
-    if ctx.as_binding_slots.contains(&slot) {
-        ctx.diagnostics.push(crate::Diagnostic {
-            file: ctx.file,
-            range,
-            message: format!(
-                "{}: `{name}` is an `as` binding — it is immutable and cannot be \
-                 assigned to or mutated in place",
-                crate::DiagnosticCode::E148.title(),
-            ),
-            code: crate::DiagnosticCode::E148,
-        });
-        return true;
-    }
-    false
+    reject_fixed_local(slot, name, range, "assigned to or mutated in place", ctx)
+}
+
+/// Refuse to pass a local that can't change by `ref`. Same rules as
+/// [`reject_local_write`].
+pub(super) fn reject_local_ref(
+    slot: u16,
+    name: &str,
+    range: TextRange,
+    ctx: &mut LowerCtx<'_>,
+) -> bool {
+    reject_fixed_local(slot, name, range, "passed by `ref`", ctx)
+}
+
+fn reject_fixed_local(
+    slot: u16,
+    name: &str,
+    range: TextRange,
+    action: &str,
+    ctx: &mut LowerCtx<'_>,
+) -> bool {
+    let (code, why) = if slot < ctx.captured_slots {
+        let why = format!("`{name}` is declared outside the lambda");
+        (crate::DiagnosticCode::E156, why)
+    } else if ctx.as_binding_slots.contains(&slot) {
+        let why = format!("`{name}` is an `as` binding — it is immutable and cannot be {action}");
+        (crate::DiagnosticCode::E148, why)
+    } else {
+        return false;
+    };
+    ctx.diagnostics.push(crate::Diagnostic {
+        file: ctx.file,
+        range,
+        message: format!("{}: {why}", code.title()),
+        code,
+    });
+    true
 }
 
 /// Issue #2201: the `CONST`-immutability check, shared across every choke
 /// point that resolves a write root's `SymbolInfo` — the `CONST` analog of
-/// [`reject_as_binding_write`] just above (same rationale for why this
+/// [`reject_local_write`] just above (same rationale for why this
 /// needs its own call at each of `lower_assign_target`,
 /// `blocks::lower_single_level_field_write`, `blocks::lower_field_mutator`,
 /// `expr::lower_ref_path_call_arg`, and `expr::lower_ref_projection_arg`

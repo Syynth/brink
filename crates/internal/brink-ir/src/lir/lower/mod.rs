@@ -2219,6 +2219,7 @@ fn make_ctx<'a>(
         next_block_slot,
         block_scopes: Vec::new(),
         as_binding_slots: LookupSet::new(),
+        captured_slots: 0,
         block_scoped_temp_names: LookupSet::new(),
         lifted_lambda_names: LookupSet::new(),
         lambda: None,

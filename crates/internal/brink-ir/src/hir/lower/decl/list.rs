@@ -1,12 +1,14 @@
 //! `ListDecl` symbol declaration and lowering.
 
 use brink_syntax::ast::{self, AstNode};
+use brink_syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
 
 use super::super::context::{LowerScope, LowerSink, Lowered};
 use super::super::directive::{DirectiveTarget, apply_scope_directives, directives_before};
 use super::super::doc_comment::{DocPolicy, parse_doc_comment};
 use super::super::helpers::{make_name, name_from_ident};
 use super::DeclareSymbols;
+use crate::hir::integer::integer;
 use crate::provenance::NodeClass;
 use crate::{DiagnosticCode, ListDecl, ListMember};
 
@@ -75,10 +77,9 @@ fn lower_list_member(
             sink.diagnose(range, DiagnosticCode::E009);
             None
         })?;
-        #[expect(clippy::cast_possible_truncation, reason = "list values fit in i32")]
         return Some(ListMember {
             name: make_name(name_text, range),
-            value: on.value().map(|v| v as i32),
+            value: member_value(on.value_token(), on.syntax(), sink),
             is_active: true,
         });
     }
@@ -87,13 +88,31 @@ fn lower_list_member(
             sink.diagnose(range, DiagnosticCode::E009);
             None
         })?;
-        #[expect(clippy::cast_possible_truncation, reason = "list values fit in i32")]
         return Some(ListMember {
             name: make_name(name_text, range),
-            value: off.value().map(|v| v as i32),
+            value: member_value(off.value_token(), off.syntax(), sink),
             is_active: false,
         });
     }
     sink.diagnose(range, DiagnosticCode::E009);
     None
+}
+
+/// The number after an item's `=`, if there is one.
+fn member_value(
+    digits: Option<SyntaxToken>,
+    member: &SyntaxNode,
+    sink: &mut impl LowerSink,
+) -> Option<i32> {
+    let digits = digits?;
+    let minus = member
+        .children_with_tokens()
+        .filter_map(rowan::NodeOrToken::into_token)
+        .find(|t| t.kind() == SyntaxKind::MINUS);
+    let value = integer(digits.text(), minus.is_some());
+    if value.is_none() {
+        let start = minus.map_or(digits.text_range(), |m| m.text_range());
+        sink.diagnose(start.cover(digits.text_range()), DiagnosticCode::E200);
+    }
+    value
 }

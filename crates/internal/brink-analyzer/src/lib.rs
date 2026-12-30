@@ -85,12 +85,12 @@ pub use harvest::{
 };
 pub use infer::{
     BodyTypes, CallGraph, CoalesceError, Def, DirectCallArgMismatch, EffectAtoms, EffectRow,
-    FieldAssignMismatch, FnRow, IndexNames, InferenceResult, InferredSig, LambdaAnnotationMismatch,
-    LambdaEscapeSlot, ResolutionsByFile, SccGraph, Ty, TypedAssignMismatch, UfcsCallArgs,
-    ValueCallFact, ValueCallKind, assignable, call_edges, coalesce, collect_external_sigs,
-    def_body, def_effect_atoms, effects_project, erase_fn_rows, infer_project, inferable_defs,
-    inferable_defs_from_index, ref_assignable, referenced_globals, root_content_def_id, scc_graph,
-    solve_scc, solve_scc_effects, unify, unify_all,
+    FieldAssignMismatch, FnRow, IndexMismatch, IndexNames, InferenceResult, InferredSig,
+    LambdaAnnotationMismatch, LambdaEscapeSlot, ResolutionsByFile, SccGraph, Ty,
+    TypedAssignMismatch, UfcsCallArgs, ValueCallFact, ValueCallKind, assignable, call_edges,
+    coalesce, collect_external_sigs, def_body, def_effect_atoms, effects_project, erase_fn_rows,
+    infer_project, inferable_defs, inferable_defs_from_index, ref_assignable, referenced_globals,
+    root_content_def_id, scc_graph, solve_scc, solve_scc_effects, unify, unify_all,
 };
 pub use manifest::{ModuleMap, ResolvedModule};
 pub use native_admission::validate_native_accept_list;
@@ -900,12 +900,14 @@ pub fn per_file_diagnostics(
     out.extend(compat_deny::knot_temp_from_stitch::check(
         file, hir, &locals, is_native,
     ));
-    // Annotation *content* checks (E061) run only under the brink
-    // dialect: under `strict-ink` the annotation is already rejected whole
-    // by `dialect_gate` (E051), and critiquing the inside of rejected
-    // syntax is noise (maintainer ruling 2026-07-13).
-    if dialect == Dialect::Brink {
+    // Annotation *content* checks (E061) run for `.brink`, and for `.ink`
+    // under the brink dialect: under `strict-ink` the annotation is already
+    // rejected whole by `dialect_gate` (E051), and critiquing the inside of
+    // rejected syntax is noise (maintainer ruling 2026-07-13).
+    if dialect == Dialect::Brink || is_native {
         out.extend(annotations::check(file, hir, index, host_manifest, scope));
+    }
+    if dialect == Dialect::Brink {
         // T1c `#fn` creation-site checks (E079/E080/E081) follow the same
         // brink-only rule: under `strict-ink` the literal is already
         // rejected whole (E051). Per-file by the same argument as

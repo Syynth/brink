@@ -66,6 +66,7 @@ use brink_syntax_native::{SyntaxNode, SyntaxToken};
 use super::provenance::native_provenance;
 use crate::hir::FileId;
 use crate::hir::construct::{ConstructForm, ConstructTarget};
+use crate::hir::integer::integer_literal;
 use crate::provenance::NodeClass;
 use crate::{
     Diagnostic, DiagnosticCode, Expr, FloatBits, InfixExpr, InfixOp, Name, Path, PrefixOp,
@@ -80,17 +81,19 @@ use crate::{StringExpr, StringPart};
 pub(super) fn lower_expr(file_id: FileId, node: &SyntaxNode, diags: &mut Vec<Diagnostic>) -> Expr {
     match node.kind() {
         N::INTEGER_LIT => {
-            let lit = ast::IntegerLit::cast(node.clone()).and_then(|n| n.value());
-            if let Some(v) = lit {
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    reason = "brink integers are 32-bit, mirrors ink's IntegerLit lowering"
-                )]
-                Expr::Int(v as i32)
-            } else {
-                diags.push(diag(file_id, node.text_range(), DiagnosticCode::E015));
-                Expr::Int(0)
-            }
+            let digits = ast::IntegerLit::cast(node.clone()).and_then(|n| n.value_token());
+            let under_minus = node
+                .parent()
+                .and_then(ast::PrefixExpr::cast)
+                .and_then(|prefix| prefix.op_token())
+                .is_some_and(|op| op.kind() == N::MINUS);
+            let code = match digits.map(|d| integer_literal(d.text(), under_minus)) {
+                Some(Some(value)) => return Expr::Int(value),
+                Some(None) => DiagnosticCode::E200,
+                None => DiagnosticCode::E015,
+            };
+            diags.push(diag(file_id, node.text_range(), code));
+            Expr::Int(0)
         }
         N::FLOAT_LIT => {
             let lit = ast::FloatLit::cast(node.clone()).and_then(|n| n.value());

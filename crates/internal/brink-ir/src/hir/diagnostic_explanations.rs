@@ -118,7 +118,21 @@ It cannot be suppressed.",
     ),
     (
         DiagnosticCode::E061,
-        r#"A bare struct-name annotation is checked against the same referrer-scoped `ImportScope`/import-visibility rules an ordinary reference is, so a struct declared in a module this file has not imported does not count as "recognized" even though the name exists elsewhere in the project."#,
+        r#"A type can be written on a variable, a constant, a `temp` or `let`, a parameter, a return value, a struct's field, and a lambda's parameters and result. The name has to be one of these:
+
+- `int`, `float`, `bool`, `string`, `content`, `divert`, or `void` for a function that returns nothing
+- `vec2`, `vec3`, `vec4`, `quat`, `mat2`, `mat3` or `mat4`
+- `List<L>`, where `L` is declared with `LIST` (`flags` in `.brink`). `L` on its own isn't a type.
+- `Array<T>`, `Map<K, V>`, `Option<T>` or `Weighted<T>`
+- `Handle<K>`, where `K` is a kind of handle that the host declares
+- `fn(T): R`
+- the name of a declared struct
+
+A struct also has to be reachable from the file that names it. If it's declared in a module that this file can't see, the message says which one.
+
+Without this error, a mistyped name would be ignored, and nothing would check the value's type.
+
+It is reported in every `.brink` file, and in `.ink` files under `dialect = "brink"`. Plain ink has no type annotations."#,
     ),
     (
         DiagnosticCode::E063,
@@ -202,7 +216,7 @@ either way — so it warns rather than silently doing nothing.",
 
 A captured binding inside the lambda is therefore the lambda's own *snapshot* of the outer binding. Writing to it can never be observed by the enclosing scope — a snapshot write is always a lost write. Rather than let that surface as a silent runtime no-op, the ruling makes it a compile error, which kills the closure-mutation confusion structurally.
 
-The check is lexical: it fires when the assignment's target name is bound outside the lambda (an enclosing `fn`/`flow` parameter, an enclosing `let`, a `for` binding, an `as` binding, or an enclosing lambda's parameter). Assignments to the lambda's own parameters and to `let` bindings declared inside the lambda are ordinary local writes and are not flagged. Assignments to a **global** (a module-level `var` cell) are not captures at all — a global is a durable cell reached by name, not a snapshotted binding — and are likewise not flagged."#,
+The check covers every way to change a binding: an assignment (`k = 1`, `p.n = 1`), a function that changes its argument in place (`push(a, x)`, `a.push(x)`, `pop`, `insert`, `remove`), and an argument for a `ref` parameter. It fires when the binding is declared outside the lambda (an enclosing `fn`/`flow` parameter, an enclosing `let`, a `for` binding, an `as` binding, or an enclosing lambda's parameter). Changes to the lambda's own parameters and to `let` bindings declared inside the lambda are ordinary local writes and are not flagged. Changes to a **global** (a module-level `var` cell) are not captures at all — a global is a durable cell reached by name, not a snapshotted binding — and are likewise not flagged."#,
     ),
     (
         DiagnosticCode::E157,
@@ -521,7 +535,7 @@ This is broader than issue #2122's earlier finding for `as`-binding immutability
 - `lower_single_level_field_write`/`lower_field_mutator` — a single-level struct-field write/mutator (`c.field = v`, `push(c.items, v)`) resolves its root `SymbolInfo` independently of `lower_assign_target` (the caller has already split a two-segment path into head/field before either function runs), so each needs its own call to the shared check.
 - `lower_ref_path_call_arg`/`lower_ref_projection_arg` — passing a `CONST` by `ref` (bare or as a projection root) hands the callee a raw pointer to the storage cell without ever routing through assignment lowering at all.
 
-All five are raised through the same shared helper, `lir::lower::stmts::reject_const_write` — the `CONST` analog of `reject_as_binding_write` (E148's own helper) — called individually from each choke point above, exactly the same "no single call site sees every write shape" reasoning E148's helper already establishes.
+All five are raised through the same shared helper, `lir::lower::stmts::reject_const_write` — the `CONST` analog of `reject_local_write` (E148's own helper) — called individually from each choke point above, exactly the same "no single call site sees every write shape" reasoning E148's helper already establishes.
 
 ### Posture: a lowering refusal, not an analyzer diagnostic
 
@@ -834,5 +848,15 @@ It doesn't appear for a file with nothing outside its knots. Such an
 
 It is a `Warning`, overridable through `[lints]`: the story still compiles
 and plays, as it does in ink."#,
+    ),
+    (
+        DiagnosticCode::E200,
+        "brink stores a whole number in 32 bits, as ink does, so it can be from
+-2147483648 to 2147483647. A number outside that range can't be stored. brink
+used to keep only the part that fits, so `5000000000` became `705032704`.
+
+This is about the numbers you write: in an expression, or as the value of a
+`LIST` item. A number that the story works out while it plays, such as
+`2147483647 + 1`, still wraps around to the other end of the range.",
     ),
 ];

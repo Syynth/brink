@@ -184,7 +184,8 @@ own `@[…]` annotation grammar (`crates/internal/brink-syntax-native/src/
 parser/annotation.rs`), so whether E061/E113 have the same dark-by-default
 shape is a real open question, but confirming it needs tracing `annotations
 ::check`'s HIR inputs against native lowering, which this pass did not do.
-Flagged as a candidate follow-up, not asserted.
+Flagged as a candidate follow-up, not asserted. (Update 2026-12-30: E061 did
+have it. `annotations::check` now runs for every `.brink` file.)
 
 ## 5. The options, restated from #2099 (not decided here)
 

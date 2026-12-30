@@ -643,7 +643,7 @@ fn lower_single_level_field_write(
             // doc), so the E187 refusal that guards every *other* write
             // path doesn't apply here without its own call; see
             // `stmts::reject_const_write`'s doc for why that shared helper
-            // is the right fix, mirroring `reject_as_binding_write` below.
+            // is the right fix, mirroring `reject_local_write` below.
             if super::stmts::reject_const_write(head_info, path.range, ctx) {
                 return;
             }
@@ -661,10 +661,10 @@ fn lower_single_level_field_write(
             // never went through `stmts::lower_assign_target` (see this
             // function's own header doc), so the E148 refusal that guards
             // every *other* write path silently didn't apply here; see
-            // `stmts::reject_as_binding_write`'s doc for why that shared
+            // `stmts::reject_local_write`'s doc for why that shared
             // helper — not a direct call to `lower_assign_target` — is the
             // right fix.
-            if super::stmts::reject_as_binding_write(slot, &head_name, path.range, ctx) {
+            if super::stmts::reject_local_write(slot, &head_name, path.range, ctx) {
                 return;
             }
             let name_id = ctx.names.intern(&head_name);
@@ -1683,11 +1683,6 @@ pub(super) fn try_lower_mutator_stmt(
 /// `expr::lower_ufcs_desugared_call` already handles correctly, and a
 /// receiver more than one field deep, which `brink-analyzer`'s own gate
 /// still refuses with `E143` before lowering ever sees it.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one straight-line RMW desugar (read/call/write-back); issue #3183's \
-              provenance stamping pushed it just over the line budget"
-)]
 pub(super) fn try_lower_frame_local_auto_ref_stmt(
     expr: &hir::Expr,
     ctx: &mut LowerCtx<'_>,
@@ -1730,17 +1725,7 @@ pub(super) fn try_lower_frame_local_auto_ref_stmt(
     // instead, which emits the misleading "must be its own statement"
     // `E143` — this call *is* its own statement; the real problem is the
     // `as` binding's immutability.
-    if ctx.as_binding_slots.contains(&root_slot) {
-        ctx.diagnostics.push(Diagnostic {
-            file: ctx.file,
-            range: path.range,
-            message: format!(
-                "{}: `{head_name}` is an `as` binding — it is immutable and cannot be passed \
-                 by `ref`",
-                DiagnosticCode::E148.title(),
-            ),
-            code: DiagnosticCode::E148,
-        });
+    if super::stmts::reject_local_ref(root_slot, &head_name, path.range, ctx) {
         return true;
     }
     let Some(target_info) = ctx.index.symbols.get(&target) else {
@@ -2332,8 +2317,8 @@ fn lower_field_mutator(
             // Issue #2122: `if get(bag) as b { push(b.items, 1) }` — same
             // hole and same fix as `lower_single_level_field_write`'s
             // identical arm; see that function's comment and
-            // `stmts::reject_as_binding_write`'s doc.
-            if super::stmts::reject_as_binding_write(slot, &head_name, path.range, ctx) {
+            // `stmts::reject_local_write`'s doc.
+            if super::stmts::reject_local_write(slot, &head_name, path.range, ctx) {
                 return;
             }
             let name_id = ctx.names.intern(&head_name);

@@ -371,7 +371,7 @@ Key semantics from the reference C# ink implementation relevant to compilation:
 
 ## Diagnostic Codes
 
-Every diagnostic the compiler can emit has a stable code (`E001`–`E199`, with
+Every diagnostic the compiler can emit has a stable code (`E001`–`E200`, with
 `E177` reserved and unused) and a
 per-code reference file under [`docs/diagnostics/`](diagnostics/) with a summary,
 explanation, minimal repro, and fix guidance. `DiagnosticCode::as_str` /
@@ -468,9 +468,9 @@ through the real native driver.
 | [`E058`](diagnostics/E058.md) | Collection mutator (`push`/`insert`/`remove`) called with the wrong number of arguments — a targeted... |
 | [`E059`](diagnostics/E059.md) | A choice set, labeled gather block, multi-line conditional, or sequence was found nested inside inline... |
 | [`E060`](diagnostics/E060.md) | Internal compiler error: LIR lowering found a local with no slot, or codegen was handed a program that breaks one of its invariants. |
-| [`E061`](diagnostics/E061.md) | A type annotation names something that isn't a recognized nominal type... |
+| [`E061`](diagnostics/E061.md) | A type annotation names a type that doesn't exist, or a struct that this file can't see. Checked wherever a type can be written, in every `.brink` file and in `.ink` under the brink dialect |
 | [`E062`](diagnostics/E062.md) | RETIRED — : |
-| [`E063`](diagnostics/E063.md) | A param/return/`VAR`/`CONST`/`~ temp` type annotation disagrees with the type TM-1's body inference would otherwise derive, or (issue #1877) a `VAR`/`CONST`/`~ temp` declaration initializer or a plain assignment disagrees with its target's already-known declared type, or (issue #1881) a UFCS-desugared call's receiver or written argument disagrees with the desugared free function's already-known declared param type, or (issue #1918) a UFCS `FieldCall` — a call through a struct's own fn-typed field — is called with the wrong arity or a mismatched argument type against the field's own declared `fn(T…): R` row (no receiver-prepending desugar, unlike the #1881 producer above — the field's value is called directly with the written arguments only), or (issue #2872, `strict::check_value_calls`) a call through a `temp`/param value has a known (non-`Unknown`, non-`Conflicted`) type that isn't callable, or is called with the wrong arity or a mismatched argument type — this last producer, like the others, fires only under the effective `types = strict` policy. |
+| [`E063`](diagnostics/E063.md) | A param/return/`VAR`/`CONST`/`~ temp` type annotation disagrees with the type TM-1's body inference would otherwise derive, or (issue #1877) a `VAR`/`CONST`/`~ temp` declaration initializer or a plain assignment disagrees with its target's already-known declared type, or (issue #1881) a UFCS-desugared call's receiver or written argument disagrees with the desugared free function's already-known declared param type, or (issue #1918) a UFCS `FieldCall` — a call through a struct's own fn-typed field — is called with the wrong arity or a mismatched argument type against the field's own declared `fn(T…): R` row (no receiver-prepending desugar, unlike the #1881 producer above — the field's value is called directly with the written arguments only), or (issue #2872, `strict::check_value_calls`) a call through a `temp`/param value has a known (non-`Unknown`, non-`Conflicted`) type that isn't callable, or is called with the wrong arity or a mismatched argument type — this last producer, like the others, fires only under the effective `types = strict` policy. An argument of the wrong type is reported in a direct call, and in a divert, tunnel, thread or `#fn(…)` too (#2130, #2024). So is an index that an array or map can never take: anything but an `int` for an array, or a key that isn't an `int`, `string` or `bool` for a map. |
 | [`E064`](diagnostics/E064.md) | `types = strict` was requested but the project's dialect isn't `brink` — strict typing is a brink-dialect... |
 | [`E065`](diagnostics/E065.md) | Under `types = strict`, a def's inferred signature or body slot (param, return, or temp) resolved to... |
 | [`E066`](diagnostics/E066.md) | Under `types = strict`, a def's inferred signature or body slot resolved to `Ty::Conflicted` — the body's... |
@@ -563,7 +563,7 @@ through the real native driver.
 | [`E153`](diagnostics/E153.md) | An `@[allow(…)]` argument is not a diagnostic code this compiler knows (`DiagnosticCode::from_str_code`... |
 | [`E154`](diagnostics/E154.md) | An `@[allow(…)]` names a real diagnostic code that is **not suppressible**: |
 | [`E155`](diagnostics/E155.md) | An `@[allow(…)]` whose argument list is missing, empty, or not a flat list of bare code identifiers... |
-| [`E156`](diagnostics/E156.md) | A lambda body assigns to a captured binding — a `let` binding or parameter declared outside the... |
+| [`E156`](diagnostics/E156.md) | A lambda body changes a captured binding, by assigning to it, with a function like `push` or through a `ref` parameter — a `let` binding or parameter declared outside the... |
 | [`E157`](diagnostics/E157.md) | An unnamed once-only choice, or an unnamed sequence (`{cycle: …}` / `{stopping: …}` / `{once: …}`... |
 | [`E158`](diagnostics/E158.md) | A lambda body reads a name that is a local of the enclosing frame but is not yet bound when lambda... |
 | [`E159`](diagnostics/E159.md) | An `@[element(…)]` annotation whose `args` clause is missing, whose value is not a quoted string, or... |
@@ -603,6 +603,7 @@ through the real native driver.
 | [`E197`](diagnostics/E197.md) | A `*`/`+` choice with an explicit but empty `[]` and no text before it (`* [] some text`), matching inklecate's "Blank choice" warning (#3480). Steps aside for E195 when the whole choice is empty and has no divert; otherwise fires whatever follows the brackets, and a divert, tag, label or condition does not exempt it. A space inside the brackets is content, so `* [ ] text` is clean. Ink surface only (raised from `hir::lower::choice`). Warning, `[lints]`-overridable. |
 | [`E198`](diagnostics/E198.md) | An `INCLUDE` inside a knot or a `{…}` block, of a file with text outside its knots. As in ink, the text never plays (#1564). Raised when files are linked (`lir::lower::includes`). Warning, `[lints]`-overridable. |
 | [`E199`](diagnostics/E199.md) | An `INCLUDE` under a choice, of a file with anything outside its knots. As in ink, the file's content belongs to the choice, and what follows the `INCLUDE` plays before the choices are offered (#1564). Raised with E198. Warning, `[lints]`-overridable. |
+| [`E200`](diagnostics/E200.md) | A whole number that doesn't fit in 32 bits, in an expression or as a `LIST` item's value, in `.ink` and `.brink`. The compiler used to cut it down to another number. Numbers that a story works out while it plays still wrap around. |
 
 ## Compat-deny diagnostics
 

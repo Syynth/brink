@@ -364,6 +364,7 @@ pub fn check(
     // `check_value_calls` above deliberately never covered (that pass is
     // calls *through a value* specifically).
     out.extend(check_direct_call_args(files, index, inference));
+    out.extend(check_indexes(files, index, inference));
     // Issue #1877 (the remainder of #1864 that PR #1875 left): a `~ temp`
     // initializer against its own ascription, and a plain assignment
     // against its target's already-known declared type — direct-call
@@ -1165,14 +1166,12 @@ fn check_value_calls(
 /// from a second producer that is not a call at all: a `#fn(target, args…)`
 /// literal's bound-argument list, which is the by-ref *creation* site for a
 /// partial application (see that struct's own doc). As of #2127, a third
-/// producer joins them: a divert-with-arguments (`-> knot(a, b)`) `ref`
-/// position. All three map onto the same `E063` message ("argument N of
+/// producer joins them: a divert with arguments (`-> knot(a, b)`). All three map onto the same `E063` message ("argument N of
 /// call to `name`") — accepted as close enough for the creation-site and
 /// divert-target cases too rather than adding a call-vs-creation-vs-divert
 /// discriminant; see [`crate::infer::DirectCallArgMismatch`] for that call.
 ///
-/// `infer::body::InferPass::arg_is_observed_local` already excludes an
-/// argument `InferPass::observe` itself would join `param_ty` into, so
+/// `infer::body::InferPass::check_args` already excludes an argument `InferPass::observe` itself would join `param_ty` into, so
 /// every fact reaching here is disjoint from `check_escapes`'s own
 /// Conflicted-escape (`E066`) reporting for the same call/creation site —
 /// no dedup needed on this side.
@@ -1199,6 +1198,33 @@ fn check_direct_call_args(
                         fact.found.display(),
                         fact.expected.display()
                     ),
+                    code: brink_ir::DiagnosticCode::E063,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Report every [`crate::infer::IndexMismatch`] as `E063`.
+fn check_indexes(
+    files: &[(FileId, &HirFile)],
+    index: &SymbolIndex,
+    inference: &InferenceResult,
+) -> Vec<brink_ir::Diagnostic> {
+    let mut out = Vec::new();
+    for &(file, hir) in files {
+        let bodies = body_def_ids(file, hir, index);
+        for body in bodies.iter().filter_map(|id| inference.bodies.get(id)) {
+            for fact in &body.index_mismatches {
+                let expected = match fact.base {
+                    Ty::Map(..) => "a map's key has to be an `int`, a `string` or a `bool`",
+                    _ => "an array's index has to be an `int`",
+                };
+                out.push(brink_ir::Diagnostic {
+                    file,
+                    range: fact.range,
+                    message: format!("{expected}, and this is a `{}`", fact.found.display()),
                     code: brink_ir::DiagnosticCode::E063,
                 });
             }
@@ -6094,10 +6120,7 @@ mod tests {
 
     /// The by-value sibling: binding an ordinary (non-`ref`) `int` argument
     /// into `k` alongside an exactly-typed `ref float` binding must stay
-    /// clean — the invariant check only rejects widening at the `ref`
-    /// position, and #2001 explicitly declines to add a *new* by-value
-    /// check at this creation site (that is its own scope call per the
-    /// issue body, not assumed yes).
+    /// clean: only the `ref` position refuses to widen.
     #[test]
     fn fn_literal_by_value_param_is_unaffected_by_ref_invariance() {
         let (hir, index, res) = build(
@@ -6202,10 +6225,8 @@ mod tests {
 
     /// The by-value sibling: an exactly-typed `ref float` argument alongside
     /// a `float`-declared by-value param `k` fed an `int` literal must stay
-    /// clean — #2127 deliberately leaves by-value divert-target argument
-    /// checking unimplemented (its own design call, same posture #2001 took
-    /// for `infer_fn_literal`), so this proves the `ref`-only check doesn't
-    /// spuriously fire on the by-value position either.
+    /// clean: the `ref` position's stricter rule must not reach the by-value
+    /// one.
     ///
     /// Review finding (BLOCKING) on this issue's own PR: the original
     /// fixture passed the int literal `2` into `k: int` — an exact match

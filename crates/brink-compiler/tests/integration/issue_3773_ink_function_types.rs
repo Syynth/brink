@@ -65,7 +65,8 @@ fn each_function_has_the_type_it_returns() {
         ("L()", "L"),
     ] {
         assert_eq!(played_type(expr), ty, "{expr}");
-        for (annotation, accepted) in [("", true), (ty, true), ("string", false)] {
+        let written = if ty == "L" { "List<L>" } else { ty };
+        for (annotation, accepted) in [("", true), (written, true), ("string", false)] {
             let colon = if annotation.is_empty() { "" } else { ": " };
             let body = format!("~ temp r{colon}{annotation} = {expr}\n{{r}}");
             let output = compile(&body, TypePolicy::Strict);

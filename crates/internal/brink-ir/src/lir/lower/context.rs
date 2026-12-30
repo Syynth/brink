@@ -642,13 +642,13 @@ pub struct LowerCtx<'a> {
     /// an indexed-assignment root, a bare in-place mutator like
     /// `pop`/`clear` — resolves its target through
     /// [`super::stmts::lower_assign_target`], which refuses a slot in this
-    /// set (`E148`) via the shared [`super::stmts::reject_as_binding_write`]
+    /// set (`E148`) via the shared [`super::stmts::reject_local_write`]
     /// check. A single-level struct-field write/mutator
     /// (`super::blocks::lower_single_level_field_write`,
     /// `super::blocks::lower_field_mutator`, issue #2122) resolves a
     /// `Param`/`Temp` root's slot independently of `lower_assign_target`
     /// (their root is the *head* of a two-segment path, not the whole
-    /// target), so those two call `reject_as_binding_write` directly
+    /// target), so those two call `reject_local_write` directly
     /// instead of routing through `lower_assign_target` itself — the same
     /// set, the same diagnostic, a different call site. `ref` arguments
     /// never route through either choke point — they hand the callee a raw
@@ -664,6 +664,10 @@ pub struct LowerCtx<'a> {
     /// reused, so membership is a permanent property of the slot, not of
     /// the scope being open.
     pub as_binding_slots: crate::determinism::LookupSet<u16>,
+    /// In a lambda, how many variables it captures: they have the first slots.
+    /// 0 anywhere else. A write to one is refused (`E156`) wherever a write to
+    /// an `as` binding is.
+    pub captured_slots: u16,
     /// Every name ever declared via [`LowerCtx::declare_block_local`] in
     /// this frame — i.e. every T1b block-scoped `temp`/`for`-loop-variable
     /// name, whether or not its `~ { … }` block is still open. Unlike

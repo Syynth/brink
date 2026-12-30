@@ -25,17 +25,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use brink_format::DefinitionId;
 use brink_ir::{
     AssignOp, Block, BlockStmt, Choice, ChoiceSet, CondKind, Conditional, Content, ContentPart,
-    DivertPath, DivertTarget, ElseBranch, Expr, IfStmt, InfixOp, LogicBlock, Name, Path as HirPath,
-    PrefixOp, Stmt, StringPart, SymbolIndex, SymbolKind,
+    DivertPath, DivertTarget, ElseBranch, Expr, IfStmt, IndexExpr, InfixOp, LogicBlock, Name,
+    Path as HirPath, PrefixOp, Stmt, StringPart, SymbolIndex, SymbolKind,
 };
 use rowan::TextRange;
 
 use super::effects::FnArgOrigins;
 use super::ty::{FnRow, TowerTy, Ty, assignable, coalesce, ref_assignable, unify, unify_all};
 use super::{
-    DirectCallArgMismatch, FieldAssignMismatch, InferredSig, LambdaAnnotationMismatch,
-    LambdaEscapeSlot, TypedAssignMismatch, UfcsCallArgs, UnknownFieldRead, ValueCallFact,
-    ValueCallKind, range_key,
+    DirectCallArgMismatch, FieldAssignMismatch, IndexMismatch, InferredSig,
+    LambdaAnnotationMismatch, LambdaEscapeSlot, TypedAssignMismatch, UfcsCallArgs,
+    UnknownFieldRead, ValueCallFact, ValueCallKind, range_key,
 };
 
 /// Read-only context shared by every body inferred in the same SCC round.
@@ -225,6 +225,8 @@ pub(super) struct BodyResult {
     pub field_assign_mismatches: Vec<FieldAssignMismatch>,
     /// See [`UnknownFieldRead`].
     pub unknown_field_reads: Vec<UnknownFieldRead>,
+    /// See [`super::IndexMismatch`].
+    pub index_mismatches: Vec<IndexMismatch>,
     /// Issue #1994: see [`super::LambdaAnnotationMismatch`]. Recorded
     /// unconditionally by every `infer_lambda` call this body walk reaches
     /// (including nested lambdas); reported only by strict mode, as
@@ -315,6 +317,7 @@ fn new_pass<'a, 'b>(
         typed_assign_mismatches: Vec::new(),
         field_assign_mismatches: Vec::new(),
         unknown_field_reads: Vec::new(),
+        index_mismatches: Vec::new(),
         temp_init_shapes: BTreeMap::new(),
         reassigned_temps: BTreeSet::new(),
         pending_inferred_field_assign_mismatches: Vec::new(),
@@ -460,6 +463,7 @@ pub(super) fn infer_def_body(def: &super::Def<'_>, ctx: &BodyCtx<'_>) -> BodyRes
         direct_call_arg_mismatches: pass.direct_call_arg_mismatches,
         typed_assign_mismatches: pass.typed_assign_mismatches,
         field_assign_mismatches: pass.field_assign_mismatches,
+        index_mismatches: pass.index_mismatches,
         unknown_field_reads: pass
             .unknown_field_reads
             .into_iter()
@@ -732,6 +736,8 @@ struct InferPass<'a, 'b> {
     /// follows (issue #2906). [`Self::settle_unknown_field_reads_from`]
     /// decides that and clears the name.
     unknown_field_reads: Vec<(UnknownFieldRead, Option<String>)>,
+    /// See [`BodyResult::index_mismatches`].
+    index_mismatches: Vec<IndexMismatch>,
     /// Issue #2906: an unannotated `~ temp name = expr` local's own
     /// initializer-inferred shape, by name — recorded only when `expr`'s
     /// own inferred type is a concrete `Ty::Struct(_)` (mirrors
@@ -1195,10 +1201,9 @@ impl InferPass<'_, '_> {
     /// resolving to a `Param`/`Temp` in this body (mirrors `observe`'s own
     /// `Expr::Path`/segment-count/`SymbolKind` guards verbatim, minus its
     /// `ty.is_unknown()` check, which is about the *type being joined*,
-    /// not this expression's own shape). Issue #1864's direct-call
-    /// argument-mismatch check consults this to skip exactly the
-    /// arguments `observe` — called unconditionally right after, in
-    /// [`Self::infer_call`]'s direct-call branch — is about to (possibly)
+    /// not this expression's own shape). [`Self::check_args`] consults this
+    /// to skip exactly the arguments `observe` — called unconditionally
+    /// right after — is about to (possibly)
     /// drive to `Ty::Conflicted` on its own, which independently escapes
     /// as `E066`; see [`super::DirectCallArgMismatch`]'s doc.
     fn arg_is_observed_local(&self, expr: &Expr) -> bool {
@@ -2170,6 +2175,36 @@ impl InferPass<'_, '_> {
     }
 
     // ── Expressions ──────────────────────────────────────────────────
+    /// The type of `base[index]`, after comparing the index with what `base`
+    /// takes.
+    fn infer_index(&mut self, idx: &IndexExpr) -> Ty {
+        // NS-A2 fault dimension (issue #1108, from #1097): indexing
+        // is a faulting construct — array OOB, map missing-key read,
+        // not-indexable/invalid-index (docs/value-model-spec.md §11c).
+        // F29: no discharge — OOB/missing-key are value-dependent.
+        self.effect_faults = true;
+        self.effect_faults_refined = true;
+        let base = self.infer_expr(&idx.base);
+        // Like `get`: a map's annotation is never evidence for the
+        // key's type, but the element that is read may use it.
+        if let Ty::Map(k, _) = &base {
+            self.observe(&idx.index, k);
+        }
+        let found = self.infer_expr(&idx.index);
+        let base = self.or_own_annotation(&idx.base, base);
+        if !can_index(&base, &found) {
+            self.index_mismatches.push(IndexMismatch {
+                range: idx.ptr.text_range(),
+                base: base.clone(),
+                found,
+            });
+        }
+        match base {
+            Ty::Array(elem) => *elem,
+            Ty::Map(_, v) => *v,
+            _ => Ty::Unknown,
+        }
+    }
 
     fn infer_expr(&mut self, expr: &Expr) -> Ty {
         match expr {
@@ -2212,26 +2247,7 @@ impl InferPass<'_, '_> {
                 }
                 Ty::Map(Box::new(unify_all(keys)), Box::new(unify_all(vals)))
             }
-            Expr::Index(idx) => {
-                // NS-A2 fault dimension (issue #1108, from #1097): indexing
-                // is a faulting construct — array OOB, map missing-key read,
-                // not-indexable/invalid-index (docs/value-model-spec.md §11c).
-                // F29: no discharge — OOB/missing-key are value-dependent.
-                self.effect_faults = true;
-                self.effect_faults_refined = true;
-                let base = self.infer_expr(&idx.base);
-                // Like `get`: a map's annotation is never evidence for the
-                // key's type, but the element that is read may use it.
-                if let Ty::Map(k, _) = &base {
-                    self.observe(&idx.index, k);
-                }
-                self.infer_expr(&idx.index);
-                match self.or_own_annotation(&idx.base, base) {
-                    Ty::Array(elem) => *elem,
-                    Ty::Map(_, v) => *v,
-                    _ => Ty::Unknown,
-                }
-            }
+            Expr::Index(idx) => self.infer_index(idx),
             // TM-4b (docs/typed-mode-spec.md §6). A construction literal's
             // nominal type is the shape name itself — resolved-vs-declared
             // validity is `brink-analyzer::structs`' construction-check job,
@@ -2756,77 +2772,8 @@ impl InferPass<'_, '_> {
             self.record_call_edge(def);
             self.record_ref_param_writes(def, args);
             self.record_call_arg_fn_origins(def, args);
-            // Issue #1995/#1920: which positions are declared `ref` lives
-            // on the symbol index's own `params` (`InferredSig` carries no
-            // `is_ref` bit — see `record_ref_param_writes`'s doc), so it has
-            // to be read from `self.ctx.index` here too, alongside
-            // `known_sigs`'s inferred param types.
-            let ref_positions = self.ctx.index.symbols.get(&def);
             return self.ctx.known_sigs.get(&def).map_or(Ty::Unknown, |sig| {
-                for (i, arg) in args.iter().enumerate() {
-                    if let Some(param_ty) = sig.params.get(i) {
-                        // Issue #1864: a direct call's argument types were
-                        // only ever *observed* below — never checked
-                        // against the callee's already-known declared
-                        // param type, unlike a call through a function
-                        // value (`check_value_call`'s `ArgMismatch`, T1c).
-                        // Excludes an argument that `observe` (right
-                        // below) is about to join `param_ty` into — a
-                        // genuine disagreement there drives that local to
-                        // `Ty::Conflicted` on its own, already reported as
-                        // `E066`; see `super::DirectCallArgMismatch`'s doc
-                        // for why reporting it again here would double up.
-                        //
-                        // Issue #1995/#1920: a `ref` parameter both reads
-                        // and writes through the caller's own cell, so its
-                        // argument is checked with `ref_assignable`
-                        // (invariant) rather than `assignable`'s covariant
-                        // widening — `assignable(Float, Int)` is `true`,
-                        // which let a `ref float` parameter accept an `int`
-                        // cell and write a `float` back through it.
-                        let is_ref_param = ref_positions
-                            .and_then(|info| info.params.get(i))
-                            .is_some_and(|p| p.is_ref);
-                        // Issue #1995 review finding (BLOCKING): the
-                        // observed-local skip used to gate the whole check,
-                        // which silently dropped a `ref` widening
-                        // (`ref float` ← an `int` cell) whenever the
-                        // argument was a bare Param/Temp — `unify(Int,
-                        // Float)` never goes `Conflicted`, so `observe`
-                        // (below) never reports it as `E066` either. The
-                        // skip is only sound for the non-ref, "would already
-                        // conflict" case; a ref mismatch that stays
-                        // `assignable` in the covariant direction (the
-                        // widening pair) still needs its own report even
-                        // when the argument is an observed local.
-                        let observed = self.arg_is_observed_local(arg);
-                        if !param_ty.is_unresolved()
-                            && let Some(arg_ty) = arg_tys.get(i)
-                            && !arg_ty.is_unresolved()
-                            && if is_ref_param {
-                                !ref_assignable(param_ty, arg_ty)
-                                    && (!observed || assignable(param_ty, arg_ty))
-                            } else {
-                                !observed && !assignable(param_ty, arg_ty)
-                            }
-                        {
-                            let callee = path
-                                .segments
-                                .iter()
-                                .map(|s| s.text.as_str())
-                                .collect::<Vec<_>>()
-                                .join(".");
-                            self.direct_call_arg_mismatches.push(DirectCallArgMismatch {
-                                range: path.range,
-                                callee,
-                                index: i,
-                                expected: param_ty.clone(),
-                                found: arg_ty.clone(),
-                            });
-                        }
-                        self.observe(arg, param_ty);
-                    }
-                }
+                self.check_args(path, def, sig, args, &arg_tys);
                 sig.return_ty.clone()
             });
         }
@@ -2944,6 +2891,7 @@ impl InferPass<'_, '_> {
             // Cumulative like the mismatches above; a lambda settles its own
             // reads before its frame closes.
             unknown_field_reads: _,
+            index_mismatches: _,
             // Issue #2906 (BLOCKING review finding): frame-scoped, restored
             // on lambda-frame close — see the fields' own docs.
             temp_init_shapes,
@@ -3638,62 +3586,9 @@ impl InferPass<'_, '_> {
         let Some(sig) = self.ctx.known_sigs.get(&def) else {
             return Ty::Unknown;
         };
-        // Issue #2001 (the tracked remainder of #1995/#1920 after PR #1999):
-        // `#fn`'s bound-argument loop **is** the by-ref binding site
-        // (docs/t1c-spec.md §2, §6.1a channel 5 — the creation-site half of
-        // the aliasing enumeration) — the one place a `Ty::Fn` value's
-        // remaining param row can never contain a `ref` param, because it
-        // must already be bound here. `fn_values::check`'s `E080` only
-        // verifies a `ref` position is bound to *some* durable cell, never
-        // that the cell's static type agrees with the declared `ref` param
-        // type, so this invariant check is a separate obligation. Mirrors
-        // `infer_call`'s direct-call check, but only the `ref`-arm half of
-        // it: this loop only checks `ref`-bound arguments, so the
-        // observed-local carve-out below is always the *partial* one
-        // (`!observed || assignable(..)`), never the *full* skip
-        // (`!observed && !assignable(..)`) `infer_call`'s non-ref arm uses.
-        // That is deliberate, not an oversight — the #1995 finding on
-        // `infer_call` is that the full skip is only sound for the non-ref
-        // case (an argument that would already conflict and get reported as
-        // `E066`); a `ref` mismatch that stays `assignable` in the
-        // covariant direction still needs its own report even when the
-        // argument is an observed local, so the ref arm always keeps this
-        // narrower, partial carve-out. By-value (non-`ref`) bound arguments
-        // are deliberately left unchecked here — #2001's own scope note:
-        // adding a by-value check at this creation site is new checking
-        // that needs its own design call, not an assumed yes.
-        let ref_positions = self.ctx.index.symbols.get(&def);
-        for (i, arg) in fl.args.iter().enumerate() {
-            if let Some(param_ty) = sig.params.get(i) {
-                let is_ref_param = ref_positions
-                    .and_then(|info| info.params.get(i))
-                    .is_some_and(|p| p.is_ref);
-                let observed = self.arg_is_observed_local(arg);
-                if is_ref_param
-                    && !param_ty.is_unresolved()
-                    && let Some(arg_ty) = arg_tys.get(i)
-                    && !arg_ty.is_unresolved()
-                    && !ref_assignable(param_ty, arg_ty)
-                    && (!observed || assignable(param_ty, arg_ty))
-                {
-                    let callee = fl
-                        .target
-                        .segments
-                        .iter()
-                        .map(|s| s.text.as_str())
-                        .collect::<Vec<_>>()
-                        .join(".");
-                    self.direct_call_arg_mismatches.push(DirectCallArgMismatch {
-                        range: fl.target.range,
-                        callee,
-                        index: i,
-                        expected: param_ty.clone(),
-                        found: arg_ty.clone(),
-                    });
-                }
-                self.observe(arg, param_ty);
-            }
-        }
+        // The bound arguments are checked here, where they are written: the
+        // value's own type only has the parameters that are left.
+        self.check_args(&fl.target, def, sig, &fl.args, &arg_tys);
         let remaining: Vec<Ty> = sig.params.iter().skip(fl.args.len()).cloned().collect();
         // §5/§6.1a (issue #1680): this literal **is** the creation site, and
         // `def` is the target it names syntactically — the one place a
@@ -4593,6 +4488,54 @@ impl InferPass<'_, '_> {
         }
     }
 
+    /// Compare each argument with the type of the parameter it fills, and let
+    /// it say what a local passed there is. For a call, a `#fn(…)` and a
+    /// divert, tunnel or thread alike: `callee` is the name that was written,
+    /// and `sig` what `def`, the function or knot it names, takes.
+    ///
+    /// A `ref` parameter both reads and writes the caller's own variable, so
+    /// its argument has to have the same type ([`ref_assignable`]). `int` can
+    /// stand for `float` anywhere else ([`assignable`]).
+    ///
+    /// A local that [`Self::observe`] turns into [`Ty::Conflicted`] here is
+    /// reported as `E066` already, so it gets no second error. That doesn't
+    /// cover an `int` local passed to a `ref float`: those two types unify.
+    fn check_args(
+        &mut self,
+        callee: &HirPath,
+        def: DefinitionId,
+        sig: &super::InferredSig,
+        args: &[Expr],
+        arg_tys: &[Ty],
+    ) {
+        // `InferredSig` doesn't say which parameters are `ref`.
+        let declared = self.ctx.index.symbols.get(&def);
+        for (index, ((arg, arg_ty), param_ty)) in
+            args.iter().zip(arg_tys).zip(&sig.params).enumerate()
+        {
+            let is_ref = declared
+                .and_then(|info| info.params.get(index))
+                .is_some_and(|p| p.is_ref);
+            let observed = self.arg_is_observed_local(arg);
+            let mismatch = if is_ref {
+                !ref_assignable(param_ty, arg_ty) && (!observed || assignable(param_ty, arg_ty))
+            } else {
+                !observed && !assignable(param_ty, arg_ty)
+            };
+            if mismatch && !param_ty.is_unresolved() && !arg_ty.is_unresolved() {
+                let segments: Vec<_> = callee.segments.iter().map(|s| s.text.as_str()).collect();
+                self.direct_call_arg_mismatches.push(DirectCallArgMismatch {
+                    range: callee.range,
+                    callee: segments.join("."),
+                    index,
+                    expected: param_ty.clone(),
+                    found: arg_ty.clone(),
+                });
+            }
+            self.observe(arg, param_ty);
+        }
+    }
+
     fn infer_target(&mut self, target: &DivertTarget) {
         let arg_tys: Vec<Ty> = target.args.iter().map(|a| self.infer_expr(a)).collect();
         let DivertPath::Path(p) = &target.path else {
@@ -4609,55 +4552,8 @@ impl InferPass<'_, '_> {
         // `infer_call` half would let a call site's `#fn(g)` look like the
         // *only* thing that position ever receives.
         self.record_call_arg_fn_origins(def, &target.args);
-        // Issue #2127: a `ref` position binds the target's ref param
-        // exactly like a call does — `record_ref_param_writes` above
-        // already tracks the *write* — but until this fix the argument's
-        // *type* was never compared against the declared param type in
-        // either direction; `arg_tys` was computed above and then
-        // explicitly discarded. Mirrors `infer_call`'s `ref` arm (issue
-        // #1995/#1920: a `ref` parameter both reads and writes through the
-        // caller's own cell, so its argument is checked with
-        // `ref_assignable` — invariant — rather than `assignable`'s
-        // covariant widening).
-        //
-        // By-value positions are deliberately left unchecked here, same
-        // posture PR #2014 took for `infer_fn_literal`'s by-value params:
-        // that is new checking with its own design call, not an assumed
-        // yes (#2127's scope note). `observe` below still runs
-        // unconditionally for every position, ref or not, exactly as
-        // before this fix.
-        let ref_positions = self.ctx.index.symbols.get(&def);
         if let Some(sig) = self.ctx.known_sigs.get(&def) {
-            for (i, arg) in target.args.iter().enumerate() {
-                if let Some(param_ty) = sig.params.get(i) {
-                    let is_ref_param = ref_positions
-                        .and_then(|info| info.params.get(i))
-                        .is_some_and(|p| p.is_ref);
-                    let observed = self.arg_is_observed_local(arg);
-                    if is_ref_param
-                        && !param_ty.is_unresolved()
-                        && let Some(arg_ty) = arg_tys.get(i)
-                        && !arg_ty.is_unresolved()
-                        && !ref_assignable(param_ty, arg_ty)
-                        && (!observed || assignable(param_ty, arg_ty))
-                    {
-                        let callee = p
-                            .segments
-                            .iter()
-                            .map(|s| s.text.as_str())
-                            .collect::<Vec<_>>()
-                            .join(".");
-                        self.direct_call_arg_mismatches.push(DirectCallArgMismatch {
-                            range: p.range,
-                            callee,
-                            index: i,
-                            expected: param_ty.clone(),
-                            found: arg_ty.clone(),
-                        });
-                    }
-                    self.observe(arg, param_ty);
-                }
-            }
+            self.check_args(p, def, sig, &target.args, &arg_tys);
         }
     }
 
@@ -5048,6 +4944,19 @@ impl InferPass<'_, '_> {
     }
 }
 
+/// Whether `index` can be used on `base`, as far as their types say. Any key
+/// type is fine for a map, whatever its other keys are: `m[3] = 2` works on a
+/// map with text keys.
+fn can_index(base: &Ty, index: &Ty) -> bool {
+    match base {
+        Ty::Array(_) => index.is_unresolved() || *index == Ty::Int,
+        Ty::Map(..) => {
+            index.is_unresolved() || matches!(index, Ty::Int | Ty::String | Ty::Bool | Ty::Content)
+        }
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use brink_format::DefinitionTag;
@@ -5141,6 +5050,7 @@ mod tests {
             typed_assign_mismatches: Vec::new(),
             field_assign_mismatches: Vec::new(),
             unknown_field_reads: Vec::new(),
+            index_mismatches: Vec::new(),
             temp_init_shapes: BTreeMap::new(),
             reassigned_temps: BTreeSet::new(),
             pending_inferred_field_assign_mismatches: Vec::new(),
