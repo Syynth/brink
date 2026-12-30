@@ -14,6 +14,7 @@ pub mod emit_native;
 mod explain;
 pub mod frame_shape;
 mod ink_provenance;
+mod integer;
 pub mod line_context;
 pub mod lower;
 pub mod lower_native;

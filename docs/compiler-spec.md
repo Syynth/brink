@@ -371,7 +371,7 @@ Key semantics from the reference C# ink implementation relevant to compilation:
 
 ## Diagnostic Codes
 
-Every diagnostic the compiler can emit has a stable code (`E001`–`E199`, with
+Every diagnostic the compiler can emit has a stable code (`E001`–`E200`, with
 `E177` reserved and unused) and a
 per-code reference file under [`docs/diagnostics/`](diagnostics/) with a summary,
 explanation, minimal repro, and fix guidance. `DiagnosticCode::as_str` /
@@ -603,6 +603,7 @@ through the real native driver.
 | [`E197`](diagnostics/E197.md) | A `*`/`+` choice with an explicit but empty `[]` and no text before it (`* [] some text`), matching inklecate's "Blank choice" warning (#3480). Steps aside for E195 when the whole choice is empty and has no divert; otherwise fires whatever follows the brackets, and a divert, tag, label or condition does not exempt it. A space inside the brackets is content, so `* [ ] text` is clean. Ink surface only (raised from `hir::lower::choice`). Warning, `[lints]`-overridable. |
 | [`E198`](diagnostics/E198.md) | An `INCLUDE` inside a knot or a `{…}` block, of a file with text outside its knots. As in ink, the text never plays (#1564). Raised when files are linked (`lir::lower::includes`). Warning, `[lints]`-overridable. |
 | [`E199`](diagnostics/E199.md) | An `INCLUDE` under a choice, of a file with anything outside its knots. As in ink, the file's content belongs to the choice, and what follows the `INCLUDE` plays before the choices are offered (#1564). Raised with E198. Warning, `[lints]`-overridable. |
+| [`E200`](diagnostics/E200.md) | A whole number that doesn't fit in 32 bits, in an expression or as a `LIST` item's value, in `.ink` and `.brink`. The compiler used to cut it down to another number. Numbers that a story works out while it plays still wrap around. |
 
 ## Compat-deny diagnostics
 

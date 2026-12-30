@@ -1796,6 +1796,8 @@ fn emit_match_arm(
 
 fn emit_expr(e: &Expr, context: &str) -> Result<String, EmitError> {
     match e {
+        // Written `2147483648`, after a `-` that is an operator of its own.
+        Expr::Int(i32::MIN) => Ok(i32::MIN.unsigned_abs().to_string()),
         Expr::Int(n) => Ok(n.to_string()),
         Expr::Float(f) => Ok(f.to_f64().to_string()),
         Expr::Bool(b) => Ok(b.to_string()),

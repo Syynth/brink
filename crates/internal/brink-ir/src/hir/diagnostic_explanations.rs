@@ -835,4 +835,14 @@ It doesn't appear for a file with nothing outside its knots. Such an
 It is a `Warning`, overridable through `[lints]`: the story still compiles
 and plays, as it does in ink."#,
     ),
+    (
+        DiagnosticCode::E200,
+        "brink stores a whole number in 32 bits, as ink does, so it can be from
+-2147483648 to 2147483647. A number outside that range can't be stored. brink
+used to keep only the part that fits, so `5000000000` became `705032704`.
+
+This is about the numbers you write: in an expression, or as the value of a
+`LIST` item. A number that the story works out while it plays, such as
+`2147483647 + 1`, still wraps around to the other end of the range.",
+    ),
 ];

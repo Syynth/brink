@@ -134,3 +134,46 @@ fn an_index_that_can_work_is_allowed() {
     let output = ink(source, TypePolicy::Strict).expect("compiles");
     assert_eq!(play(&output), "2 1 2 5\n");
 }
+
+/// A number that doesn't fit in 32 bits used to become another one:
+/// `5000000000` printed `705032704`.
+#[test]
+fn a_whole_number_that_does_not_fit_is_an_error() {
+    let huge = "99999999999999999999999";
+    for number in ["2147483648", "5000000000", huge] {
+        for source in [
+            format!("{{{number}}}\n-> END\n"),
+            format!("{{-{number}0}}\n-> END\n"),
+            format!("{{3 -{number}}}\n-> END\n"),
+            format!("VAR x = {number}\n{{x}}\n-> END\n"),
+            format!("~ temp x = 1 + {number}\n{{x}}\n-> END\n"),
+            format!("LIST l = a = {number}, b\n{{LIST_VALUE(b)}}\n-> END\n"),
+            format!("LIST l = (a = {number}), b\n{{LIST_VALUE(b)}}\n-> END\n"),
+        ] {
+            let digits = source.split(|c: char| !c.is_ascii_digit());
+            let at = digits.max_by_key(|d| d.len()).unwrap();
+            let found = errors(&source, ink(&source, TypePolicy::Gradual));
+            assert_eq!(found, [("E200", at)], "{source}");
+        }
+        let native = format!("flow main() {{\n  {{{number}}}\n}}\n");
+        assert_eq!(errors(&native, brink(&native)), [("E200", number)]);
+    }
+
+    let list = "LIST l = a = -5000000000, b\n{LIST_VALUE(b)}\n-> END\n";
+    let found = errors(list, ink(list, TypePolicy::Gradual));
+    assert_eq!(found, [("E200", "-5000000000")]);
+}
+
+#[test]
+fn the_lowest_and_highest_whole_numbers_are_allowed() {
+    let source = "LIST l = a = -2147483648, b = 2147483647\nVAR x = -2147483648\n\
+                  {x} {-2147483648} {2147483647} {LIST_VALUE(a)} {LIST_VALUE(b)} {2147483647 + 1}\n\
+                  -> END\n";
+    let numbers = "-2147483648 -2147483648 2147483647 -2147483648 2147483647 -2147483648\n";
+    let output = ink(source, TypePolicy::Gradual).expect("compiles");
+    assert_eq!(play(&output), numbers);
+
+    let native = "flow main() {\n  {-2147483648} {2147483647}\n}\n";
+    let output = brink(native).expect("compiles");
+    assert_eq!(play(&output), "-2147483648 2147483647\n");
+}

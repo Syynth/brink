@@ -2157,6 +2157,10 @@ pub enum DiagnosticCode {
     /// with nothing outside its knots. `Warning`, `[lints]`-overridable.
     /// Raised with `E198`.
     E199,
+    /// A whole number that doesn't fit in 32 bits, in an expression or as a
+    /// `LIST` item's value, on either surface. A `flags` item's value is
+    /// checked by the parser.
+    E200,
 }
 
 impl DiagnosticCode {
@@ -2368,6 +2372,7 @@ impl DiagnosticCode {
         Self::E197,
         Self::E198,
         Self::E199,
+        Self::E200,
     ];
 
     /// The stable string representation (e.g., `"E001"`).
@@ -2576,6 +2581,7 @@ impl DiagnosticCode {
             Self::E197 => "E197",
             Self::E198 => "E198",
             Self::E199 => "E199",
+            Self::E200 => "E200",
         }
     }
 
@@ -2915,6 +2921,7 @@ impl DiagnosticCode {
             Self::E197 => "choice has an empty `[]` and no text before it",
             Self::E198 => "text of a file included inside a knot or block never plays",
             Self::E199 => "`INCLUDE` under a choice",
+            Self::E200 => "a whole number can be from -2147483648 to 2147483647",
         }
     }
 
@@ -3337,6 +3344,7 @@ impl DiagnosticCode {
             "E197" => Some(Self::E197),
             "E198" => Some(Self::E198),
             "E199" => Some(Self::E199),
+            "E200" => Some(Self::E200),
             _ => None,
         }
     }
