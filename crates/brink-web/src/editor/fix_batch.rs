@@ -43,7 +43,7 @@
 
 use std::collections::BTreeMap;
 
-use brink_ide::fix::{Applicability, FixCx, FixMode, FixPolicy, Select, collect, fix_all};
+use brink_ide::fix::{Applicability, FixCx, FixPolicy, Select, collect, fix_all};
 use brink_ir::{DiagnosticCode, FileId, suppressions::apply_suppressions};
 use brink_project_config::FixPolicy as ConfigFixPolicy;
 use wasm_bindgen::prelude::*;
@@ -115,52 +115,10 @@ impl EditorSession {
     /// keyed by code, and a code absent from `[fix]` would fall through to
     /// its tier default and stay batchable.
     ///
-    /// The mapping is deliberately NOT one-to-one — see
-    /// [`FixMode::from_config`], the one shared bridge both this module and
-    /// `brink-cli`'s `fix.rs` call, for why `Ask` elides to *no override*
-    /// rather than [`FixMode::Ask`].
+    /// [`FixPolicy::from_table`] reads the table.
     fn fix_policy(&self, ceiling: Option<ConfigFixPolicy>) -> Option<FixPolicy> {
-        if ceiling == Some(ConfigFixPolicy::Off) {
-            return None;
-        }
-        let mut policy = FixPolicy::new();
-        // `configured_fix` is a `BTreeMap`, so this walk is deterministic.
-        for code in self.session.project_settings().fix.keys() {
-            let Some(parsed) = DiagnosticCode::from_str_code(code) else {
-                // A code this compiler doesn't know. `[fix]` accepts it (the
-                // config crate is dependency-free of the real code set) and
-                // no fixer can ever match it, so there is nothing to record.
-                // #3447 surfaces this as a `ConfigWarning` already, at the
-                // point `configured_fix` above was populated (`brink-web`'s
-                // `apply_parsed_config`, via `AnalysisOptions::apply_project_config`'s
-                // `validate_fix_code` gate in `brink-analyzer`) — nothing
-                // further to do here.
-                continue;
-            };
-            // `FixMode::from_config` is the one place `brink_project_config`'s
-            // `Off`/`Auto`/`Ask` maps onto `brink_ide`'s own `FixMode` (issue
-            // #3464: this bridge used to be hand-rolled here and
-            // independently in `brink-cli`'s `fix.rs`).
-            if let Some(mode) = FixMode::from_config(self.configured_fix_policy_for(code, ceiling))
-            {
-                policy.set(parsed, mode);
-            }
-        }
-        Some(policy)
-    }
-
-    /// `ProjectConfig::effective_fix_policy` over this session's applied
-    /// `[fix]` map. Kept as its own step so the ceiling intersection is
-    /// resolved by the config crate's function (§6.2's "one place"), never
-    /// re-derived here.
-    fn configured_fix_policy_for(
-        &self,
-        code: &str,
-        ceiling: Option<ConfigFixPolicy>,
-    ) -> ConfigFixPolicy {
-        let mut config = brink_project_config::ProjectConfig::default();
-        config.fix.clone_from(&self.session.project_settings().fix);
-        config.effective_fix_policy(code, ceiling)
+        (ceiling != Some(ConfigFixPolicy::Off))
+            .then(|| FixPolicy::from_table(&self.session.project_settings().fix, ceiling))
     }
 
     /// Every diagnostic code this project's `[lints]` table suppresses
@@ -174,23 +132,10 @@ impl EditorSession {
     /// fixes for problems with no visible row — "Fix all safe (3)" against a
     /// panel showing two.
     ///
-    /// Computed by asking the real seam about every known code rather than
-    /// by re-deriving which levels suppress: `effective_severity`'s
-    /// resolution order (the hard-error exemption, the compat-deny carve-out,
-    /// `deny-warnings`) stays its own business, and a future level that
-    /// suppresses is picked up here for free.
+    /// See [`brink_ide::fix::hidden_codes`].
     pub(super) fn suppressed_codes(&self) -> Vec<DiagnosticCode> {
         let options = self.session.analysis_options();
-        let types = options.type_policy();
-        // `DiagnosticCode::ALL` is a fixed slice, so this walk — and the
-        // resulting selection — is deterministic.
-        DiagnosticCode::ALL
-            .iter()
-            .copied()
-            .filter(|code| {
-                brink_analyzer::effective_severity(*code, types, &options.lints).is_none()
-            })
-            .collect()
+        brink_ide::fix::hidden_codes(options.type_policy(), &options.lints)
     }
 
     /// Turn a caller's `FixSelectJs` into a [`Select`] plus the policy to

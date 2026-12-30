@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use brink_analyzer::{AnalysisOptions, AnalysisResult, Dialect, LintLevel, LintPolicy, TypePolicy};
+use brink_ide::fix::{FixPolicy, Select, hidden_codes};
 use brink_syntax::ast::AstNode;
 use tokio::sync::{Notify, watch};
 use tower_lsp::jsonrpc::Result;
@@ -142,6 +143,11 @@ pub struct LanguageOptions {
     /// (that is a warning on `brink.toml`, and analysis carries on as if no
     /// manifest were registered: decision log 2026-10-09).
     host_manifest: Arc<Mutex<Option<brink_ir::HostManifest>>>,
+    /// The project's formatter settings (#3149), or `None` before the first
+    /// config load.
+    format: Arc<Mutex<Option<brink_fmt::FormatConfig>>>,
+    /// The project's `[fix]` policy (#3489).
+    fix: Arc<Mutex<FixPolicy>>,
 }
 
 impl LanguageOptions {
@@ -152,6 +158,18 @@ impl LanguageOptions {
             lints: Arc::new(Mutex::new(LintPolicy::default())),
             conventions: Arc::new(Mutex::new(None)),
             host_manifest: Arc::new(Mutex::new(None)),
+            format: Arc::new(Mutex::new(None)),
+            fix: Arc::new(Mutex::new(FixPolicy::new())),
+        }
+    }
+
+    /// Keep what a config load found that isn't an analysis option.
+    fn store_config(&self, outcome: &ConfigLoadOutcome) {
+        if let Ok(mut guard) = self.format.lock() {
+            *guard = Some(outcome.format.clone());
+        }
+        if let Ok(mut guard) = self.fix.lock() {
+            guard.clone_from(&outcome.fix);
         }
     }
 
@@ -579,18 +597,16 @@ impl Backend {
     }
 
     /// The project's resolved formatter settings (#3149), or `None` before
-    /// the initial config load has completed.
-    ///
-    /// Read from the same stored outcome the config diagnostics come from,
-    /// so a `textDocument/formatting` request never re-reads `brink.toml`
-    /// — and so an edit to `[project] indent` takes effect through the same
-    /// reload path as every other key rather than through a second one.
+    /// the initial config load has completed. A request never re-reads
+    /// `brink.toml`, and an edit to `[project] indent` takes effect through the
+    /// same reload as every other key.
     fn project_format_config(&self) -> Option<brink_fmt::FormatConfig> {
-        self.initial_config_outcome
-            .lock()
-            .ok()?
-            .as_ref()
-            .map(|o| o.format.clone())
+        self.language.format.lock().ok()?.clone()
+    }
+
+    /// The project's `[fix]` policy.
+    fn fix_policy(&self) -> FixPolicy {
+        self.language.fix.lock().map_or_default(|fix| fix.clone())
     }
 
     /// Publish (or clear) the `textDocument/publishDiagnostics` for a
@@ -696,6 +712,7 @@ impl Backend {
         let (resolved, outcome) = resolve_language_options(&overrides, &roots);
 
         self.language.store(resolved);
+        self.language.store_config(&outcome);
         // A `brink.toml` appearing, moving, or disappearing moves the native
         // source root with it (#1572), so re-register it here too — otherwise
         // every native module name would stay pinned to whatever root the
@@ -1318,6 +1335,9 @@ struct ConfigLoadOutcome {
     /// `indent`, which is the shared `DEFAULT_INDENT`, not a default of this
     /// crate's own (ruled 2026-08-27).
     format: brink_fmt::FormatConfig,
+    /// What this `brink.toml`'s `[fix]` table says about each code's fix
+    /// (#3489).
+    fix: FixPolicy,
     /// The file `[host] manifest` names, resolved (#3666) — watched whether
     /// or not it loaded, so a manifest that appears later, or is rewritten
     /// by the host that generates it, is picked up without a restart.
@@ -1508,6 +1528,7 @@ fn resolve_language_options(
                                 tracing::warn!("[{}] {warning}", path.display());
                             }
                             outcome.format = brink_fmt::FormatConfig::from_project_config(&config);
+                            outcome.fix = FixPolicy::from_table(&config.fix, None);
                             let lint_warnings = options.apply_project_config(
                                 &config,
                                 overrides.dialect.is_some(),
@@ -1740,6 +1761,7 @@ impl LanguageServer for Backend {
         );
         let (resolved, outcome) = resolve_language_options(&overrides, &roots);
         self.language.store(resolved);
+        self.language.store_config(&outcome);
         // #1572: declare the native source root before any file is loaded, so
         // the very first analysis pass already mints compile-identical native
         // module identity (`initialized()` runs the workspace scan).
@@ -2819,6 +2841,7 @@ impl LanguageServer for Backend {
         let want_fix_all = wants_kind(params.context.only.as_deref(), FIX_ALL_BRINK_KIND.as_str());
         let types = self.type_policy();
         let lints = self.lints();
+        let policy = self.fix_policy();
 
         let (source, is_native, mut lsp_actions) = {
             let projects = lock_db(&self.db);
@@ -2840,9 +2863,10 @@ impl LanguageServer for Backend {
             // they are pulled while the lock is held and their edits resolved
             // to a `WorkspaceEdit` here — a `Fix` carries its own edits, so
             // there is nothing left to `code_action_resolve`.
-            let mut actions = fix_code_actions(db, file_id, offset, types, &lints);
-            if want_fix_all && let Some(action) = fix_all_action(db) {
-                actions.push(action);
+            let mut actions = fix_code_actions(db, file_id, offset, types, &lints, &policy);
+            if want_fix_all {
+                let select = Select::all().excluding_codes(hidden_codes(types, &lints));
+                actions.extend(fix_all_action(db, &select, &policy));
             }
             (source, db.is_native(file_id), actions)
         };
@@ -3701,6 +3725,7 @@ fn fix_code_actions(
     offset: u32,
     types: TypePolicy,
     lints: &LintPolicy,
+    policy: &FixPolicy,
 ) -> Vec<tower_lsp::lsp_types::CodeActionOrCommand> {
     let cx = brink_ide::fix::FixCx::new(db);
     let at = rowan::TextSize::from(offset);
@@ -3730,6 +3755,9 @@ fn fix_code_actions(
         .filter(|d| d.range.contains_inclusive(at))
     {
         for fix in brink_ide::fix::fixes_for(&cx, d) {
+            if !policy.offers(fix.code, fix.applicability) {
+                continue;
+            }
             let identity = fix_identity(&fix);
             if seen.contains(&identity) {
                 continue;
@@ -3788,47 +3816,25 @@ fn fix_code_actions(
 /// copy of the compilation and reduced to one whole-file [`TextEdit`] per
 /// changed file. `None` when nothing was applied.
 ///
-/// Separated from [`fix_all_action`] — which fixes `select`/`policy` at the
-/// production values `docs/autofix-spec.md` §7 rules for `source.fixAll.brink`
-/// — so this can be exercised directly with a policy that actually admits
-/// something: every fixer registered today declares `Suggested`, not `Safe`
-/// (§9's first-wave `Safe` candidates haven't landed), so the production
-/// values alone can never demonstrate a batch over the wire yet.
-///
 /// Runs on a scratch [`IdeSession`](brink_ide::session::IdeSession), never
 /// the live project: `code_action` requests fire continually to populate a
 /// client's lightbulb menu, not only right before an edit is accepted, and a
 /// batching pass that mutated the live db here would silently pre-fix files
 /// whose open buffers had not actually changed — visible as a diagnostic
 /// that vanishes before the editor's own text does, and permanently wrong if
-/// the offered edit is never applied. The scratch session mirrors the live
-/// project's [`AnalysisOptions`] and every loaded file's current source —
-/// **but not its native/ink roots or compile entry**: `IdeSession` exposes
-/// no root or entry setter, so native module identity here mints from each
-/// file's full absolute path rather than the live project's mounted root,
-/// and with no entry configured, fix selection falls back to every loaded
-/// file (including the mounted stdlib) instead of the live compile closure.
-/// The fixes computed here can therefore diverge from what the live
-/// diagnostics show; closing that gap is tracked as issue #3458, which
-/// milestone 8 must land before the first `Safe` fixer makes this path live
-/// (`docs/autofix-spec.md` §7).
+/// the offered edit is never applied. The scratch session is a
+/// [copy](brink_ide::session::IdeSession::copy_of) of the live project, so it
+/// finds the same diagnostics (#3458).
 fn fix_all_workspace_edit(
     db: &brink_db::ProjectDb,
     select: &brink_ide::fix::Select,
     policy: &brink_ide::fix::FixPolicy,
 ) -> Option<WorkspaceEdit> {
-    let mut scratch = brink_ide::session::IdeSession::new();
-    scratch.apply_analysis_options(db.analysis_options());
-
-    let mut originals: BTreeMap<String, String> = BTreeMap::new();
-    for file in db.file_ids() {
-        let (Some(path), Some(source)) = (db.file_path(file), db.source(file)) else {
-            continue;
-        };
-        scratch.update_source(path, source.to_owned());
-        originals.insert(path.to_owned(), source.to_owned());
-    }
-    scratch.refresh_analysis();
+    let mut scratch = brink_ide::session::IdeSession::copy_of(db);
+    let originals: BTreeMap<String, String> = db
+        .file_ids()
+        .filter_map(|file| Some((db.file_path(file)?.to_owned(), db.source(file)?.to_owned())))
+        .collect();
 
     let report = brink_ide::fix::fix_all(
         &mut scratch,
@@ -3882,37 +3888,20 @@ fn fix_all_workspace_edit(
     })
 }
 
-/// The `source.fixAll.brink` code action (`docs/autofix-spec.md` §7):
-/// [`fix_all_workspace_edit`] with `Select{tiers: [Safe]}` plus the
-/// tier-default [`FixPolicy`] — no `[fix]` promotion reaches this yet, since
-/// reconciling `brink.toml`'s table with this policy type is tracked as
-/// issue #3489, not built here (`docs/autofix-spec.md` §6.1 covers only
-/// `[fix]`-code validation, landed by #3447). `None` when nothing was
-/// applied — either because no `Safe`-tier fixer is registered yet (true of
-/// every fixer today) or because the compilation is already clean.
-fn fix_all_action(db: &brink_db::ProjectDb) -> Option<tower_lsp::lsp_types::CodeActionOrCommand> {
-    let select =
-        brink_ide::fix::Select::all().with_tiers(vec![brink_ide::fix::Applicability::Safe]);
-
-    // No registered fixer can produce anything at this selection's tiers
-    // today (every fixer declares `Suggested`, not `Safe` — §9's first-wave
-    // `Safe` candidates haven't landed) — bail before paying for a
-    // whole-project scratch-session analysis whose result is guaranteed
-    // `None`. Sound because `fixes_from` asserts per-instance applicability
-    // never exceeds the fixer's declared max (`Fixer::max_applicability`).
-    if !brink_ide::fix::FIXERS
-        .iter()
-        .any(|f| select.admits_tier(f.max_applicability()))
-    {
-        return None;
-    }
-
-    let policy = brink_ide::fix::FixPolicy::default();
-    let edit = fix_all_workspace_edit(db, &select, &policy)?;
+/// The `source.fixAll.brink` code action (`docs/autofix-spec.md` §7): every fix
+/// of `select` that `policy` applies without asking, which is the safe ones
+/// and those that the project's `[fix]` table sets to `"auto"`. `None` when
+/// there are none.
+fn fix_all_action(
+    db: &brink_db::ProjectDb,
+    select: &Select,
+    policy: &FixPolicy,
+) -> Option<tower_lsp::lsp_types::CodeActionOrCommand> {
+    let edit = fix_all_workspace_edit(db, select, policy)?;
 
     Some(tower_lsp::lsp_types::CodeActionOrCommand::CodeAction(
         CodeAction {
-            title: "Fix all safe problems".to_owned(),
+            title: "Fix all auto-fixable problems".to_owned(),
             kind: Some(FIX_ALL_BRINK_KIND),
             edit: Some(edit),
             ..Default::default()

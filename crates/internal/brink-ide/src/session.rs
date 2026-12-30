@@ -170,6 +170,31 @@ impl IdeSession {
         }
     }
 
+    /// A session of its own with `db`'s files, options, entry and module roots,
+    /// so that it finds the same diagnostics.
+    #[must_use]
+    pub fn copy_of(db: &ProjectDb) -> Self {
+        let mut copy = Self::new();
+        for file in db.file_ids() {
+            if let (Some(path), Some(source)) = (db.file_path(file), db.source(file)) {
+                copy.db.set_file(path, source.to_owned());
+            }
+        }
+        copy.db.set_native_root(db.native_root().map(str::to_owned));
+        copy.db.set_ink_root(db.ink_root().map(str::to_owned));
+        if let Some(entry) = db.entry().and_then(|entry| db.file_path(entry)) {
+            copy.db.set_entry(entry);
+        }
+        let options = db.analysis_options();
+        copy.host_manifest.clone_from(&options.host_manifest);
+        copy.external_check = options.external_check;
+        copy.semantic_type_check = options.semantic_type_check;
+        copy.emit_debug_info = options.emit_debug_info;
+        copy.apply_analysis_options(options);
+        copy.refresh_analysis();
+        copy
+    }
+
     /// Record that `id` was mounted from the stdlib rather than authored.
     ///
     /// The mounting itself stays with the host: the stdlib's text lives in

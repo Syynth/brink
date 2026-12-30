@@ -179,14 +179,12 @@ parses but never matches anything, and is reported as a warning.
 - `deny` — always `Error`, regardless of `deny-warnings`.
 - `warn` — the code's ordinary behavior: `Warning`, promoted to `Error` by
   `deny-warnings` like any other unconfigured warning.
-- `allow` — **unlike Rust's `allow`, this does not remove the diagnostic.**
-  It only buys immunity from `deny-warnings`; the diagnostic still resolves
-  to `Warning` and is still reported. To actually suppress a diagnostic at a
-  specific site, use a `//brink-disable` comment, or — in a `.brink` file —
-  an `@[allow(…)]` annotation on the declaration. Both are per-site
-  mechanisms, not project-wide policy knobs.
+- `allow` — the diagnostic is not reported at all, and `brink fix` and the
+  editors' "fix all" leave it alone. To hide it in one place only, use a
+  `//brink-disable` comment, or — in a `.brink` file — an `@[allow(…)]`
+  annotation on the declaration.
 - `info` / `hint` (issue #1162) — down-level the diagnostic to the `Info` or
-  `Hint` severity tier respectively, below `Warning`. Like `allow`, both are
+  `Hint` severity tier respectively, below `Warning`. Both are
   immune to `deny-warnings` (escalating a deliberate downgrade back up would
   defeat the point of it). These map to the LSP client's `Information`/`Hint`
   `DiagnosticSeverity` — the tier IDE conventions use for advisory findings

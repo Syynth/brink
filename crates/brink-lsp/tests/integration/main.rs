@@ -1,5 +1,6 @@
 #![expect(clippy::unwrap_used, clippy::expect_used)]
 
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
@@ -4245,18 +4246,10 @@ fn quickfix_is_suppressed_for_a_directive_suppressed_diagnostic() {
 /// `source.fixAll.brink` (`docs/autofix-spec.md` §7) is gated behind an
 /// explicit `context.only` ask — `fix_all` walks the whole compilation,
 /// which a routine lightbulb-menu request (`only` absent) should not pay
-/// for — and, with today's registry carrying no `Safe`-tier fixer yet (§9's
-/// first-wave candidates are a later milestone), correctly comes back empty
-/// rather than erroring or fabricating a batch. The actual batching
-/// mechanics `fix_all_action` calls (`fix_all_workspace_edit`) are proven to
-/// converge multiple colliding fixes into one edit by
-/// `fix_all_workspace_edit_batches_two_colliding_fixes_into_one_edit` in
-/// `src/backend.rs`'s own test module, with a policy that promotes a
-/// registered `Suggested`-tier fixer — the only way to demonstrate that
-/// today, since no `Safe`-tier fixer exists for this test to promote nothing
-/// over.
+/// for. A project where no fix is safe has none to offer. The batching itself
+/// is tested in `src/backend.rs`.
 #[test]
-fn fix_all_brink_is_gated_behind_explicit_only_and_empty_with_no_safe_fixer() {
+fn fix_all_brink_is_gated_behind_explicit_only_and_empty_with_no_safe_fix() {
     let root = unique_tmp_dir("fix-all-brink-gating");
     std::fs::create_dir_all(&root).unwrap();
     let (mut child, mut stdin, mut stdout) = start_server_at(&root, Some("brink"));
@@ -4294,8 +4287,7 @@ fn fix_all_brink_is_gated_behind_explicit_only_and_empty_with_no_safe_fixer() {
     );
     let (no_only_resp, _) = recv_response(&mut stdout, 2);
 
-    // Explicit ask: still empty today, since nothing registered is
-    // `Safe`-tier — never a crash, never a fabricated edit.
+    // Explicit ask: still empty, since neither fix is safe.
     send(
         &mut stdin,
         &json!({
@@ -4339,8 +4331,139 @@ fn fix_all_brink_is_gated_behind_explicit_only_and_empty_with_no_safe_fixer() {
         .collect();
     assert!(
         only_fix_all.is_empty(),
-        "no Safe-tier fixer is registered yet, so an explicit \
-         source.fixAll.brink ask must come back empty, not erroring or \
-         fabricating an edit: {only_fix_all:?}"
+        "both fixes are suggestions, so there is nothing to apply: {only_fix_all:?}"
     );
+}
+
+/// Ask a server at a project of `files` for the code actions at the start of
+/// the first one's `line`. `only` is the kind to ask for.
+fn code_actions_in(files: &[(&str, &str)], line: u32, only: Option<&str>) -> Vec<Value> {
+    let at = json!({"line": line, "character": 0});
+    let mut context = json!({"diagnostics": []});
+    if let Some(only) = only {
+        context["only"] = json!([only]);
+    }
+    let params = json!({"range": {"start": at, "end": at}, "context": context});
+    let result = request_in(files, "textDocument/codeAction", params);
+    result.as_array().cloned().unwrap_or_default()
+}
+
+/// Ask a server at a project of `files` to do `method` on the first one, and
+/// return the result. The others are only on disk.
+fn request_in(files: &[(&str, &str)], method: &str, mut params: Value) -> Value {
+    let root = unique_tmp_dir("project-fix-policy");
+    for (path, text) in files {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let (name, text) = files[0];
+    let (mut child, mut stdin, mut stdout) = start_server_at(&root, None);
+    let uri = format!("file://{}", root.join(name).display());
+    send(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {"textDocument": {
+                "uri": uri, "languageId": "brink", "version": 1, "text": text,
+            }},
+        }),
+    );
+    let _ = wait_for_next_analysis_pass(&mut stdout, &uri, 2000);
+    params["textDocument"] = json!({"uri": uri});
+    send(
+        &mut stdin,
+        &json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": params}),
+    );
+    let (mut response, _) = recv_response(&mut stdout, 2);
+    drop(stdin);
+    drop(stdout);
+    let _ = child.wait();
+    std::fs::remove_dir_all(&root).unwrap();
+    response["result"].take()
+}
+
+/// What `source.fixAll.brink` makes of each file it changes, by file name.
+fn fix_all_in(files: &[(&str, &str)]) -> BTreeMap<String, String> {
+    let actions = code_actions_in(files, 0, Some("source.fixAll.brink"));
+    let fix_all = actions
+        .iter()
+        .find(|action| action["kind"] == "source.fixAll.brink");
+    let changes = fix_all.and_then(|action| action["edit"]["changes"].as_object());
+    changes
+        .into_iter()
+        .flatten()
+        .map(|(uri, edits)| {
+            let name = uri.rsplit('/').next().unwrap_or("").to_owned();
+            (name, edits[0]["newText"].as_str().unwrap_or("").to_owned())
+        })
+        .collect()
+}
+
+/// An empty logic line (`E014`) has a safe fix.
+const EMPTY_LOGIC_LINE: &str = "Hi.\n~\n-> END\n";
+
+/// `brink.toml`'s `[lints]` and `[fix]` apply to `source.fixAll.brink`, as they
+/// do in the studio and `brink fix` (#3494, #3489).
+#[test]
+fn fix_all_follows_the_projects_lints_and_fix_policy() {
+    let fixed = |config: &str, story: &str| {
+        let files = [("main.ink", story), ("brink.toml", config)];
+        fix_all_in(&files).remove("main.ink")
+    };
+    let empty = |config| fixed(config, EMPTY_LOGIC_LINE);
+    assert_eq!(empty("").as_deref(), Some("Hi.\n-> END\n"));
+    assert_eq!(empty("[lints]\nE014 = \"allow\"\n"), None);
+    assert_eq!(empty("[fix]\nE014 = \"off\"\n"), None);
+
+    // `E080`'s fix is a suggestion: only a project that says so applies it.
+    let (story, _, _) = two_fixable_diagnostics_source();
+    let brink = "[project]\ndialect = \"brink\"\n";
+    let asks = fixed(brink, &story).unwrap_or_default();
+    assert!(!asks.contains("#fn(heal, hp)"), "{asks}");
+    let auto = fixed(&format!("{brink}[fix]\nE080 = \"auto\"\n"), &story);
+    let auto = auto.unwrap_or_default();
+    assert!(auto.contains("#fn(heal, hp)"), "{auto}");
+}
+
+/// `[fix]`'s `"off"` means that a fix is never offered, so not as a quick fix
+/// either (#3489).
+#[test]
+fn a_fix_that_the_project_turns_off_is_no_quick_fix() {
+    let quick_fixes = |config: &str| {
+        let files = [("main.ink", EMPTY_LOGIC_LINE), ("brink.toml", config)];
+        let actions = code_actions_in(&files, 1, None);
+        let quick = actions.iter().filter(|action| action["kind"] == "quickfix");
+        quick.count()
+    };
+    assert_eq!(quick_fixes(""), 1);
+    assert_eq!(quick_fixes("[fix]\nE014 = \"off\"\n"), 0);
+}
+
+/// `source.fixAll.brink` works on a copy of the project, which has to have the
+/// same modules (#3458). Without the project's root, `story::lib` doesn't exist
+/// there, and the import of `k` looks like a mistake to fix.
+#[test]
+fn fix_all_leaves_a_brink_project_without_problems_alone() {
+    let main = "use story::lib::k;\n\nflow main() {\n  -> k\n}\n";
+    let files = [
+        ("main.brink", main),
+        ("lib.brink", "pub flow k() {\n  Hi.\n}\n"),
+        ("brink.toml", "[fix]\nE025 = \"auto\"\n"),
+    ];
+    assert_eq!(fix_all_in(&files), BTreeMap::new());
+}
+
+/// `brink.toml`'s `[project] indent` applies when the editor formats a file. It
+/// was forgotten as soon as the server had started.
+#[test]
+fn formatting_uses_the_projects_indent() {
+    let formatted = |config: &str| {
+        let story = "* a\n** b\n-> END\n";
+        let files = [("main.ink", story), ("brink.toml", config)];
+        let params = json!({"options": {"tabSize": 4, "insertSpaces": true}});
+        request_in(&files, "textDocument/formatting", params).to_string()
+    };
+    assert_ne!(formatted("[project]\nindent = 7\n"), formatted(""));
 }
