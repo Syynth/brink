@@ -25,8 +25,8 @@
 // `minimal failing input:` dump) and extracts that story, so a CI log can be
 // promoted without retyping it.
 //
-// `--include` takes a file the story `INCLUDE`s, once for each. It's copied
-// next to `story.ink`, so the story has to name it without a folder.
+// `--include` takes a file the story `INCLUDE`s, once for each. A file under the
+// story's folder keeps its place there; any other is copied next to `story.ink`.
 //
 // Every child process here carries a `timeout` (scripts/check-scripts.mjs
 // check 4's discipline for Node scripts): a wedged cargo or node never
@@ -43,7 +43,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = resolve(fileURLToPath(import.meta.url), "..");
@@ -119,7 +119,7 @@ export function parseArgs(argv) {
   if (opts.source !== "proptest" && opts.source !== "probe") {
     throw new PromoteError(`--source must be proptest or probe, not ${opts.source}`);
   }
-  const fileNames = ["story.ink", ...opts.includes.map((f) => basename(f))];
+  const fileNames = ["story.ink", ...opts.includes.map((f) => includeName(opts.story, f))];
   if (new Set(fileNames).size !== fileNames.length) {
     throw new PromoteError("every --include needs a file name of its own, other than story.ink");
   }
@@ -127,6 +127,19 @@ export function parseArgs(argv) {
     if (v !== null && !ISSUE_RE.test(v)) throw new PromoteError(`${flag} must look like #1234, not ${v}`);
   }
   return opts;
+}
+
+/** Where an `--include` file goes in the case's folder, which has the story. */
+export function includeName(story, file) {
+  const path = story ? relative(dirname(resolve(story)), resolve(file)) : "..";
+  return path.split(sep)[0] === ".." ? basename(file) : path.split(sep).join("/");
+}
+
+function writeFiles(dir, files) {
+  for (const [name, text] of files) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), text);
+  }
 }
 
 /**
@@ -249,7 +262,7 @@ export function promote(opts, deps = {}) {
   if (!story.trim()) throw new PromoteError("the story is empty");
   const files = [
     ["story.ink", story],
-    ...(opts.includes ?? []).map((f) => [basename(f), readFileSync(f, "utf8")]),
+    ...(opts.includes ?? []).map((f) => [includeName(opts.story, f), readFileSync(f, "utf8")]),
   ];
   const existed = existsSync(caseDir);
   if (existed && !opts.force) throw new PromoteError(`case exists: ${caseDir} (pass --force to overwrite)`);
@@ -258,7 +271,7 @@ export function promote(opts, deps = {}) {
   const scratch = mkdtempSync(join(tmpdir(), "brink-promote-"));
   try {
     const storyPath = join(scratch, "story.ink");
-    for (const [name, text] of files) writeFileSync(join(scratch, name), text);
+    writeFiles(scratch, files);
     try {
       runners.compileWithBrink(storyPath, join(scratch, "story.inkb"));
     } catch (e) {
@@ -277,7 +290,7 @@ export function promote(opts, deps = {}) {
     // 3. write the case.
     if (existed) rmSync(caseDir, { recursive: true, force: true });
     mkdirSync(join(caseDir, "oracle"), { recursive: true });
-    for (const [name, text] of files) writeFileSync(join(caseDir, name), text);
+    writeFiles(caseDir, files);
     for (const f of readdirSync(oracleScratch)) {
       if (f.endsWith(".oracle.json")) writeFileSync(join(caseDir, "oracle", f), readFileSync(join(oracleScratch, f)));
     }
