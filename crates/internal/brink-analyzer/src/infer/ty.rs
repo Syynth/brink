@@ -596,9 +596,39 @@ pub fn erase_fn_rows(ty: &Ty) -> Ty {
 /// `types = strict`. Effect rows are inferred provenance, never part of the
 /// written type language (see [`Ty::display`]), so they must not decide
 /// assignability: both sides are erased before the comparison.
+///
+/// **A part of the target that isn't known takes anything**, at any depth, as
+/// in [`ref_assignable`]. `var a = []` is an `Array<Unknown>`, and `a = [1]`
+/// says more about it, not something else.
 #[must_use]
 pub fn assignable(target: &Ty, source: &Ty) -> bool {
-    erase_fn_rows(&unify(target, source)) == erase_fn_rows(target)
+    adds_only_what_is_unknown(
+        &erase_fn_rows(target),
+        &erase_fn_rows(&unify(target, source)),
+    )
+}
+
+/// Whether `joined`, a join of `target` with something, is `target` except
+/// where that is `Unknown`.
+fn adds_only_what_is_unknown(target: &Ty, joined: &Ty) -> bool {
+    match (target, joined) {
+        (Ty::Unknown, _) => true,
+        (Ty::Array(t), Ty::Array(j))
+        | (Ty::Option(t), Ty::Option(j))
+        | (Ty::Weighted(t), Ty::Weighted(j)) => adds_only_what_is_unknown(t, j),
+        (Ty::Map(tk, tv), Ty::Map(jk, jv)) => {
+            adds_only_what_is_unknown(tk, jk) && adds_only_what_is_unknown(tv, jv)
+        }
+        (Ty::Fn(tp, tr, _), Ty::Fn(jp, jr, _)) => {
+            tp.len() == jp.len()
+                && tp
+                    .iter()
+                    .zip(jp)
+                    .all(|(t, j)| adds_only_what_is_unknown(t, j))
+                && adds_only_what_is_unknown(tr, jr)
+        }
+        _ => target == joined,
+    }
 }
 
 /// Is a value of type `source` legal as the argument bound to a `ref`
@@ -726,6 +756,31 @@ pub fn coalesce(lhs: &Ty, rhs: &Ty) -> Result<Ty, CoalesceError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unknown_part_of_the_target_takes_anything() {
+        let array = |ty: Ty| Ty::Array(Box::new(ty));
+        let function = |param: Ty, ret: Ty| Ty::Fn(vec![param], Box::new(ret), FnRow::unknown());
+
+        assert!(assignable(&array(Ty::Unknown), &array(Ty::Int)));
+        assert!(assignable(
+            &array(array(Ty::Unknown)),
+            &array(array(Ty::Int))
+        ));
+        assert!(assignable(
+            &function(Ty::Unknown, Ty::Int),
+            &function(Ty::String, Ty::Int)
+        ));
+        // What is known still counts.
+        assert!(!assignable(&array(Ty::Unknown), &Ty::Int));
+        assert!(!assignable(&array(Ty::Int), &array(Ty::String)));
+        assert!(!assignable(
+            &function(Ty::Unknown, Ty::Int),
+            &function(Ty::String, Ty::String)
+        ));
+        assert!(assignable(&array(Ty::Float), &array(Ty::Int)));
+        assert!(!assignable(&array(Ty::Int), &array(Ty::Float)));
+    }
 
     #[test]
     fn unknown_is_identity() {

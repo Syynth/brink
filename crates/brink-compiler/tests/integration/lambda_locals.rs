@@ -14,7 +14,7 @@ fn run(body: &str) -> Result<String, Vec<(String, String)>> {
     run_with("", body)
 }
 
-fn run_with(declarations: &str, body: &str) -> Result<String, Vec<(String, String)>> {
+pub(super) fn run_with(declarations: &str, body: &str) -> Result<String, Vec<(String, String)>> {
     let source = format!(
         "struct P {{\n  n: int,\n  items: Array<int>\n}}\n\
          fn dbl(x: int): int {{\n  return x * 2;\n}}\n\
@@ -65,7 +65,7 @@ fn play(output: &CompileOutput) -> String {
     lines.collect::<String>().trim().to_owned()
 }
 
-fn error(code: &str, at: &str) -> Result<String, Vec<(String, String)>> {
+pub(super) fn error(code: &str, at: &str) -> Result<String, Vec<(String, String)>> {
     Err(vec![(code.to_owned(), at.to_owned())])
 }
 
