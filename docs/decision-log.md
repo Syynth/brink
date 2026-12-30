@@ -6570,3 +6570,11 @@
 - **SCOPE:** moderate
 - **WHAT:** (#3837) Every `INCLUDE` path in a story starts at the folder of its main file, whichever file the `INCLUDE` is in, as in ink. brink used the folder of the file with the `INCLUDE`. It no longer looks there: the error says what to write instead. A file's main file is the project's entry if that includes it, however deep. Otherwise it is the file at the top of its `INCLUDE`s, the first by path if there are several, and a file that nothing includes is its own. `ProjectDb::main_path` answers this for everything that reads or writes an `INCLUDE`. Moving a main file to another folder rewrites the paths in the files it includes.
 - **WHY:** Maintainer ruling. ink is the authority for `.ink`, and looking in both places would let a project work in brink and not in ink. **This revises the part of "Public diagnostic contract" (2026-06-14) that says `INCLUDE`s resolve relative to the including file's directory.** The paths that `read_file` is asked for still start with the host's own entry path.
+
+## Mistakes that brink can see are compile errors
+- **WHEN:** 2026-12-30
+- **PROJECT:** brink
+- **SYSTEM:** brink-analyzer (inference), brink-ir (lowering), both surfaces
+- **SCOPE:** moderate
+- **WHAT:** Four mistakes that used to compile without a message are errors. **(1)** (#2130, #2024) Under strict types, an argument of the wrong type in a divert, tunnel, thread or `#fn(…)` is `E063`, as in a call. **(2)** A whole number that doesn't fit in 32 bits is `E200`, in `.ink`, `.brink` and `LIST` values. It used to be cut down to another number. Arithmetic that goes over the limit while the story plays still wraps around. **(3)** Under strict types, an index that can never work is `E063`: `a["x"]` on an array, `m[1.5]` on a map. A key of another type than the map's other keys is allowed, because it works. **(4)** (#3760) In a lambda, changing a captured variable through `push(a, x)` or the like, or through a `ref` parameter, is `E156`, as assigning to it already was.
+- **WHY:** Maintainer rulings. Each one printed the wrong thing, lost a change or stopped the story, and brink had what it needed to say so. (4) carries out the reasoning of "Lambdas ruled: Rust pipes under the `RustScript` north star" (2026-07-19), which only named assignment.
