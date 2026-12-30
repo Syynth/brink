@@ -6578,3 +6578,11 @@
 - **SCOPE:** moderate
 - **WHAT:** Four mistakes that used to compile without a message are errors. **(1)** (#2130, #2024) Under strict types, an argument of the wrong type in a divert, tunnel, thread or `#fn(…)` is `E063`, as in a call. **(2)** A whole number that doesn't fit in 32 bits is `E200`, in `.ink`, `.brink` and `LIST` values. It used to be cut down to another number. Arithmetic that goes over the limit while the story plays still wraps around. **(3)** Under strict types, an index that can never work is `E063`: `a["x"]` on an array, `m[1.5]` on a map. A key of another type than the map's other keys is allowed, because it works. **(4)** (#3760) In a lambda, changing a captured variable through `push(a, x)` or the like, or through a `ref` parameter, is `E156`, as assigning to it already was.
 - **WHY:** Maintainer rulings. Each one printed the wrong thing, lost a change or stopped the story, and brink had what it needed to say so. (4) carries out the reasoning of "Lambdas ruled: Rust pipes under the `RustScript` north star" (2026-07-19), which only named assignment.
+
+## A lambda's parameters take their types from its variable
+- **WHEN:** 2026-12-30
+- **PROJECT:** brink
+- **SYSTEM:** brink-analyzer (inference); native surface
+- **SCOPE:** narrow
+- **WHAT:** (#3846, part of #2019) In `var`, `const` and `let`, a lambda parameter without a type takes it from the variable's written type: in `let d: fn(Array<int>): int = |x| len(x)`, `x` is an `Array<int>`. A type written on the parameter itself comes first. A body that disagrees is `E174`, as with a type on the parameter. Nothing is taken over when the number of parameters differs, and the lambda's return type isn't either. Assignments, call arguments such as `fold(items, 0, |acc, x| …)` and struct fields stay as they are, and #2019 stays open for them.
+- **WHY:** Maintainer ruling. The `let` form was refused although the type was right there, and the same line in a top-level `var` compiled only because brink didn't look inside. Now both work the same.

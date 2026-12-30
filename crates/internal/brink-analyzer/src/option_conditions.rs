@@ -116,7 +116,9 @@ pub(crate) fn check(
             resolution_by_range: &resolution_by_range,
             field_types: field_types.for_file(file),
             locals: None,
-            body: None,
+            body: inference
+                .bodies
+                .get(&crate::infer::declared_lambdas_def_id(file)),
         };
         for var in &hir.variables {
             walk_expr_for_lambdas(&var.value, file, &file_scope_ctx, &mut out);

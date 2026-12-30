@@ -228,8 +228,8 @@ locally scoped, and more likely annotated specifically to pin down what its
 body should mean, than a top-level `fn`/`flow` whose annotation is
 primarily a boundary contract for callers. **Scope is narrow and literal**:
 this is the lambda's own `|p: T|`/`: R` syntax only — an enclosing
-binding's declared type (`let f: fn(int): int = |k| …`) is not "the
-lambda's own annotation" and does not reach this mechanism. It also does
+binding's declared type (`let f: fn(int): int = |k| …`) was left out of it,
+until the ruling on #3846 below. It also does
 not apply to a param the lambda's own body *re-binds* (`|t: int| { let t =
 "a"; t = "b"; t }`): `narrowed_params` is bare-name-keyed off `self.locals`,
 so once the body's own `TempDecl` shadows the param, there is nothing left
@@ -242,6 +242,16 @@ seed just above, for the identical reason.
 An unannotated param/return is entirely unaffected by this ruling — #1910's
 own fix stands exactly as it was: the body-derived type still wins over
 nothing, because there is no written annotation to govern with.
+
+**RULED (issue #3846, part of #2019, 2026-12-30): in a declaration, a lambda
+parameter without a type takes it from the variable's written type.** In
+`let f: fn(int): int = |k| …`, `var` and `const` alike, `k` is an `int`, and
+everything above then applies as if `: int` were written on `k`, `E174`
+included. A type written on the parameter comes first. If the number of
+parameters differs, nothing is taken over, and `E063` reports the
+declaration. The return type isn't taken over: the lambda's own type is
+compared with the variable's, as before. Assignments, call arguments and
+struct fields don't do this. #2019 stays open for them.
 
 **RULED (issue #2773): this is the CHECK-side counterpart to the
 inference-side frame boundary ruled above — inside a lambda's own body,

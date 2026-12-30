@@ -5,7 +5,7 @@ use brink_syntax::SyntaxNode;
 use brink_syntax::ast::AstNode;
 use rowan::{TextRange, TextSize};
 
-use crate::inferred_types::enclosing_callable;
+use crate::inferred_types::local_type;
 
 /// The kind of inlay hint.
 pub enum InlayHintKind {
@@ -142,24 +142,17 @@ fn collect_inferred_type_hint(
     let Some(identifier) = temp_decl.identifier() else {
         return;
     };
-    let Some(name) = temp_decl.name() else {
-        return;
-    };
     let ident_range = identifier.syntax().text_range();
 
     // Resolve to this temp's own declaration-site `SymbolInfo` so its
-    // `Scope` gives us the enclosing knot/stitch to key `infer_body` by.
+    // `Scope` gives us the body that declares it.
     let Some(info) = analysis.index.symbols.values().find(|info| {
         info.file == file_id && info.kind == brink_ir::SymbolKind::Temp && info.range == ident_range
     }) else {
         return;
     };
 
-    let Some(ty) = enclosing_callable(analysis, info)
-        .and_then(|def| db.infer_body(def))
-        .and_then(|body| body.declared_type(&name, ident_range).cloned())
-        .filter(|ty| !ty.is_unknown())
-    else {
+    let Some(ty) = local_type(analysis, db, info) else {
         return;
     };
 
@@ -176,7 +169,7 @@ fn collect_inferred_type_hint(
 /// (`ast::LetStmt`) instead of ink's `ast::TempDecl`. Both lower to the same
 /// `Stmt::TempDecl`/`SymbolKind::Temp` HIR shape
 /// (`brink_ir::hir::lower_native::control_flow::lower_temp_decl`), so the
-/// analysis-side join (`enclosing_callable` → `infer_body`) is identical;
+/// analysis-side join (`local_type`) is identical;
 /// only the syntax accessors differ.
 fn collect_inferred_type_hint_native(
     let_stmt: &brink_syntax_native::ast::LetStmt,
@@ -191,22 +184,17 @@ fn collect_inferred_type_hint_native(
     let Some(name_token) = let_stmt.name_token() else {
         return;
     };
-    let name = name_token.text().to_string();
     let ident_range = name_token.text_range();
 
     // Resolve to this temp's own declaration-site `SymbolInfo` so its
-    // `Scope` gives us the enclosing knot/stitch to key `infer_body` by.
+    // `Scope` gives us the body that declares it.
     let Some(info) = analysis.index.symbols.values().find(|info| {
         info.file == file_id && info.kind == brink_ir::SymbolKind::Temp && info.range == ident_range
     }) else {
         return;
     };
 
-    let Some(ty) = enclosing_callable(analysis, info)
-        .and_then(|def| db.infer_body(def))
-        .and_then(|body| body.declared_type(&name, ident_range).cloned())
-        .filter(|ty| !ty.is_unknown())
-    else {
+    let Some(ty) = local_type(analysis, db, info) else {
         return;
     };
 
@@ -935,9 +923,19 @@ flow main() {
 
     #[test]
     fn native_inferred_type_hints_in_a_lambda_are_of_its_own_variables() {
-        let src = "fn t(): int {\n  let b = \"abc\";\n  \
-                   let f = |x: int|: int { let b = [1]; let c = 2; len(b) + c };\n  \
-                   return f(5);\n}\n";
+        let lambda = "|x: int|: int { let b = [1]; let c = 2; len(b) + c }";
+        // In a function, and in a top-level `var`.
+        for src in [
+            format!(
+                "fn t(): int {{\n  let b = \"abc\";\n  let f = {lambda};\n  return f(5);\n}}\n"
+            ),
+            format!("var f = {lambda}\n"),
+        ] {
+            check_hints_in_a_lambda(&src);
+        }
+    }
+
+    fn check_hints_in_a_lambda(src: &str) {
         let mut session = IdeSession::new();
         let file_id = session.update_and_analyze("test.brink", src.to_string());
         let analysis = session.analysis().expect("analysis");

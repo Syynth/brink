@@ -425,16 +425,21 @@ pub fn check_assignments(
             (file, scope)
         })
         .collect();
-    let root_files: BTreeMap<DefinitionId, FileId> = files
+    let nameless: BTreeMap<DefinitionId, FileId> = files
         .iter()
-        .map(|&(file, _)| (crate::infer::root_content_def_id(file), file))
+        .flat_map(|&(file, _)| {
+            [
+                (crate::infer::root_content_def_id(file), file),
+                (crate::infer::declared_lambdas_def_id(file), file),
+            ]
+        })
         .collect();
     let mut out = Vec::new();
     for (def, body) in &inference.bodies {
-        // Root content is the one body with no symbol.
+        // Root content and top-level lambdas have no symbol.
         let file = match index.symbols.get(def) {
             Some(info) => info.file,
-            None => match root_files.get(def) {
+            None => match nameless.get(def) {
                 Some(&file) => file,
                 None => continue,
             },

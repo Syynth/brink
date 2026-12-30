@@ -505,6 +505,12 @@ fn check_escapes(
                 &mut out,
             );
         }
+        // Only what is inside these lambdas. The declarations themselves are
+        // globals, which don't have to have a known type.
+        let lambdas = crate::infer::declared_lambdas_def_id(file);
+        if let Some(body_types) = inference.bodies.get(&lambdas) {
+            check_lambda_slots(file, None, body_types, &mut out);
+        }
         for knot in &hir.knots {
             let kind = knot.symbol_kind();
             if let Some(id) = annotations::def_id_for(index, file, kind, &knot.name.text) {
@@ -920,9 +926,20 @@ fn check_slots(
         );
     }
 
+    check_lambda_slots(file, def_label, body_types, out);
+}
+
+/// The lambda part of [`check_slots`].
+fn check_lambda_slots(
+    file: FileId,
+    def_label: Option<&str>,
+    body_types: &crate::infer::BodyTypes,
+    out: &mut Vec<brink_ir::Diagnostic>,
+) {
+    let knock_on = !body_types.unknown_field_reads.is_empty();
     // Issue #1770: give every lambda literal anywhere in this body the same
     // Unknown-escape (`E065`) / Conflicted-escape (`E066`) treatment the
-    // params/temps loops above just gave `def_label` itself. Each
+    // params/temps loops give `def_label` itself. Each
     // `body_types.lambda_escapes` entry is already a fully-built
     // `emit_escape` input (final type, declaration range,
     // annotation-exemption bit, ready-made slot label) — recorded
@@ -1278,6 +1295,9 @@ fn body_def_ids(file: FileId, hir: &HirFile, index: &SymbolIndex) -> Vec<Definit
         let synthetic_id = crate::infer::root_content_def_id(file);
         def_ids.push(synthetic_id);
     }
+    if crate::infer::has_declared_lambdas(hir) {
+        def_ids.push(crate::infer::declared_lambdas_def_id(file));
+    }
     for knot in &hir.knots {
         let kind = knot.symbol_kind();
         if let Some(id) = annotations::def_id_for(index, file, kind, &knot.name.text) {
@@ -1347,6 +1367,12 @@ fn check_lambda_annotation_mismatches(
             };
             for fact in &body.lambda_annotation_mismatches {
                 let message = match &fact.param_name {
+                    Some(name) if fact.from_declaration => format!(
+                        "lambda parameter `{name}` is `{}` in the type its variable is declared \
+                         with, but its body infers `{}`",
+                        fact.expected.display(),
+                        fact.found.display()
+                    ),
                     Some(name) => format!(
                         "lambda parameter `{name}` is annotated `{}` but its body infers `{}`",
                         fact.expected.display(),
