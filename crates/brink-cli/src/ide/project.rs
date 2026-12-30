@@ -522,13 +522,19 @@ impl Project {
     /// Re-analyze the project with the edited sources and return the diagnostics
     /// the edit *introduced* — any error or warning present now but not in the
     /// baseline (matched by code + message). A rename that creates a collision or
-    /// shadow surfaces as a warning, so warnings count.
+    /// shadow surfaces as a warning, so warnings count. `moved` has the old and
+    /// new path of a moved file, which can be the entry itself.
     pub(super) fn introduced_diagnostics(
         &self,
         entry: &Path,
         edited: &BTreeMap<String, String>,
-        removed: Option<&str>,
+        moved: Option<(&str, &str)>,
     ) -> Result<Vec<DiagEntry>, String> {
+        let removed = moved.map(|(old, _)| old);
+        let after = |path: String| match moved {
+            Some((old, new)) if old == path => new.to_owned(),
+            _ => path,
+        };
         let (root, warnings) = brink_driver::native_source_root_with_warnings(entry);
         for warning in &warnings {
             let _ = writeln!(io::stderr(), "warning: {warning}");
@@ -550,9 +556,9 @@ impl Project {
                 removed,
             };
             driver.discover_native(&tree).map_err(|e| format!("{e}"))?;
-            entry_key
+            after(entry_key)
         } else {
-            let entry_s = entry.to_string_lossy().into_owned();
+            let entry_s = after(entry.to_string_lossy().into_owned());
             driver
                 .discover(&entry_s, |p| {
                     // A moved file no longer exists at its old path: surface any

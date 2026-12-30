@@ -92,7 +92,9 @@ impl EditorSession {
             .includes
             .iter()
             .map(|inc| {
-                let resolved = brink_db::resolve_include_path(path, &inc.file_path);
+                let resolved = db
+                    .resolve_include(file_id, &inc.file_path)
+                    .unwrap_or_default();
                 let loaded = db.file_id(&resolved).is_some();
                 IncludeInfoJs {
                     path: inc.file_path.clone(),

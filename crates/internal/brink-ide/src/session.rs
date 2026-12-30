@@ -170,6 +170,31 @@ impl IdeSession {
         }
     }
 
+    /// A session of its own with `db`'s files, options, entry and module roots,
+    /// so that it finds the same diagnostics.
+    #[must_use]
+    pub fn copy_of(db: &ProjectDb) -> Self {
+        let mut copy = Self::new();
+        for file in db.file_ids() {
+            if let (Some(path), Some(source)) = (db.file_path(file), db.source(file)) {
+                copy.db.set_file(path, source.to_owned());
+            }
+        }
+        copy.db.set_native_root(db.native_root().map(str::to_owned));
+        copy.db.set_ink_root(db.ink_root().map(str::to_owned));
+        if let Some(entry) = db.entry().and_then(|entry| db.file_path(entry)) {
+            copy.db.set_entry(entry);
+        }
+        let options = db.analysis_options();
+        copy.host_manifest.clone_from(&options.host_manifest);
+        copy.external_check = options.external_check;
+        copy.semantic_type_check = options.semantic_type_check;
+        copy.emit_debug_info = options.emit_debug_info;
+        copy.apply_analysis_options(options);
+        copy.refresh_analysis();
+        copy
+    }
+
     /// Record that `id` was mounted from the stdlib rather than authored.
     ///
     /// The mounting itself stays with the host: the stdlib's text lives in
@@ -738,6 +763,9 @@ impl IdeSession {
                 .unwrap_or_default();
             db.update_file(path, source);
         }
+        if let Some(entry) = self.db.entry().and_then(|entry| self.db.file_path(entry)) {
+            db.set_entry(entry);
+        }
         // The gate db's own options input (#1553), so any query a caller
         // reads back off the returned db is judged under the same policy as
         // the session's — not `AnalysisOptions::default()`.
@@ -763,7 +791,8 @@ impl IdeSession {
     /// the current paths and only substitutes sources), this replaces the whole
     /// project, so files may appear at *different* paths than they do now. Used
     /// by directory rename/move (#314), where the gate must model files that
-    /// have relocated to new keys.
+    /// have relocated to new keys. `entry` is the entry file's path there: which
+    /// folder `INCLUDE` paths start at depends on it.
     ///
     /// Returns the fresh analysis paired with the throwaway `ProjectDb` it ran
     /// against — the db owns the new `FileId`s, so callers must resolve any
@@ -772,10 +801,14 @@ impl IdeSession {
     pub fn analyze_projection(
         &self,
         projection: &std::collections::BTreeMap<String, String>,
+        entry: Option<&str>,
     ) -> (AnalysisResult, ProjectDb) {
         let mut db = ProjectDb::new();
         for (path, source) in projection {
             db.update_file(path, source.clone());
+        }
+        if let Some(entry) = entry {
+            db.set_entry(entry);
         }
         // Same as `analyze_overlay` (#1553): the gate db is judged under the
         // session's options, not the defaults.
@@ -1396,7 +1429,7 @@ EXTERNAL add_state(who)
 
         let mut projection = std::collections::BTreeMap::new();
         projection.insert("t.ink".to_string(), BRINK_EXT_SRC.to_string());
-        let (projection_result, _db) = session.analyze_projection(&projection);
+        let (projection_result, _db) = session.analyze_projection(&projection, None);
         assert!(
             !projection_result
                 .diagnostics
@@ -1608,7 +1641,7 @@ EXTERNAL add_state(who)
             "t.ink".to_string(),
             "=== noop(x) ===\nHello.\n-> DONE\n".to_string(),
         );
-        let (projection_result, _db) = session.analyze_projection(&projection);
+        let (projection_result, _db) = session.analyze_projection(&projection, None);
         assert!(
             projection_result
                 .diagnostics

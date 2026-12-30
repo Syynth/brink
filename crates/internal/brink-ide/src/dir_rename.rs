@@ -6,38 +6,20 @@
 //! *intermediate* project state (some files moved, some not), so an
 //! intra-folder include can be rewritten twice or against a path that only
 //! momentarily exists. [`rename_dir`] instead computes every edit against **one
-//! pre-move snapshot**, so the three rewrite classes stay mutually consistent:
-//!
-//! - **moved-file outbound** — each moved file's own relative includes,
-//!   re-expressed from its *new* directory. If the include targets another
-//!   moved file, it is relativized to that file's *new* path (the intra-folder
-//!   sibling case the looped rename got wrong);
-//! - **inbound** — every file *outside* the folder whose `INCLUDE` resolves into
-//!   it is re-pointed at the moved target's new path;
-//! - **intra-folder siblings** — folded into the moved-file outbound pass, since
-//!   a sibling include is just an outbound include whose target also moved.
+//! pre-move snapshot** (see [`crate::include_moves`]).
 //!
 //! The op is pure — it returns the edits; the caller writes the new files,
-//! removes the old ones, and applies the inbound edits. It runs the same
+//! removes the old ones, and applies the edits in the others. It runs the same
 //! op-agnostic safe-by-default breakage gate as #316: the post-move project is
 //! re-analyzed as a whole (files at their *new* keys) and any introduced
 //! diagnostic (e.g. a divert that would dangle) surfaces in the report.
-//!
-//! Relative-path math reuses `brink-db`'s [`resolve_include_path`] /
-//! [`compute_relative_path`] (proven inverses, shared with #318) — this module
-//! does not reimplement path normalization.
 
 use std::collections::BTreeMap;
 
-use brink_db::{compute_relative_path, resolve_include_path};
-use brink_ir::InkProvenanceResolver;
-use brink_syntax::SyntaxNode;
-use brink_syntax::ast::{AstNode as _, IncludeStmt};
-use rowan::TextRange;
-
+use crate::include_moves::move_edits;
 use crate::rename::FileEdit;
 use crate::session::IdeSession;
-use crate::structural_result::{IntroducedDiagnostic, introduced_diagnostics};
+use crate::structural_result::IntroducedDiagnostic;
 
 /// Errors from a directory rename/move.
 #[derive(Debug, thiserror::Error)]
@@ -57,9 +39,8 @@ pub struct MovedFile {
     pub old_path: String,
     /// The file's project-relative path after the move.
     pub new_path: String,
-    /// The moved file's full source with its relative includes rewritten for
-    /// the new directory (byte-identical to the old source when it had no
-    /// relative includes that changed).
+    /// The moved file's full source with the `INCLUDE` paths that the move
+    /// changes rewritten (byte-identical to the old source if none do).
     pub new_source: String,
 }
 
@@ -67,7 +48,7 @@ pub struct MovedFile {
 /// of [`StructuralResult`](crate::structural_result::StructuralResult).
 ///
 /// `moved_files` are the relocated files (each carrying its new path + rewritten
-/// source); `cross_file_edits` are the inbound `INCLUDE` rewrites in files that
+/// source); `cross_file_edits` are the `INCLUDE` rewrites in files that
 /// stay put. `safe` / `introduced` are the shared safe-by-default breakage gate:
 /// `introduced.is_empty()` ⇒ `safe` ⇒ apply directly, otherwise the caller shows
 /// the breakage report and applies only on an explicit force.
@@ -152,89 +133,23 @@ pub fn rename_dir(
         }
     }
 
-    // Resolve a target file path to where it will live AFTER the move: moved
-    // targets follow their new path, everything else stays put.
-    let new_target_of = |target: &str| -> String {
-        moved
-            .get(target)
-            .cloned()
-            .unwrap_or_else(|| target.to_owned())
-    };
-
-    // 2. Moved-file outbound (+ intra-folder sibling) rewrites: each moved
-    //    file's own relative includes, resolved once against its OLD location,
-    //    then re-expressed from its NEW location (honouring moved targets).
-    let mut moved_files: Vec<MovedFile> = Vec::new();
-    for (old_path, new_path) in &moved {
-        let Some(old_id) = session.file_id(old_path) else {
-            continue;
-        };
-        let Some(old_source) = session.source(old_id) else {
-            continue;
-        };
-        let mut own_edits: Vec<(usize, usize, String)> = Vec::new();
-        if let (Some(hir), Some(root)) = (session.hir(old_id), session.syntax_root(old_id)) {
-            for inc in &hir.includes {
-                let target = resolve_include_path(old_path, &inc.file_path);
-                let new_target = new_target_of(&target);
-                let new_rel = compute_relative_path(new_path, &new_target);
-                if new_rel == inc.file_path {
-                    continue; // unchanged
-                }
-                if let Some(range) = include_path_range(old_id, inc.ptr, &root) {
-                    own_edits.push((
-                        usize::from(range.start()),
-                        usize::from(range.end()),
-                        new_rel,
-                    ));
-                }
-            }
-        }
-        moved_files.push(MovedFile {
-            old_path: old_path.clone(),
-            new_path: new_path.clone(),
-            new_source: apply_text_edits(old_source, own_edits),
-        });
-    }
-
-    // 3. Inbound rewrites: files OUTSIDE the folder whose INCLUDE resolves to a
-    //    moved file → re-point at the moved target's new path.
-    let mut cross_file_edits: Vec<FileEdit> = Vec::new();
-    for fid in session.db().file_ids() {
-        let Some(fpath) = session.file_path(fid) else {
-            continue;
-        };
-        if moved.contains_key(fpath) {
-            continue; // moved files handle their own includes in pass 2
-        }
-        let (Some(hir), Some(root)) = (session.hir(fid), session.syntax_root(fid)) else {
-            continue;
-        };
-        for inc in &hir.includes {
-            let target = resolve_include_path(fpath, &inc.file_path);
-            let Some(new_target) = moved.get(&target) else {
-                continue; // include does not point into the moved folder
-            };
-            if let Some(range) = include_path_range(fid, inc.ptr, &root) {
-                cross_file_edits.push(FileEdit {
-                    file: fid,
-                    range,
-                    new_text: compute_relative_path(fpath, new_target),
-                });
-            }
-        }
-    }
-
-    // 4. Safe-by-default gate (#316): build the whole post-move project (files at
-    //    their NEW keys, sources rewritten) and diff diagnostics against the
-    //    baseline. A move that would dangle a divert surfaces here.
-    let introduced = gate_dir_move(session, &moved, &moved_files, &cross_file_edits);
-
+    let mut edits = move_edits(session, &moved);
+    let moved_files = moved
+        .into_iter()
+        .filter_map(|(old_path, new_path)| {
+            let new_source = edits.moved_sources.remove(&old_path)?;
+            Some(MovedFile {
+                old_path,
+                new_path,
+                new_source,
+            })
+        })
+        .collect();
     Ok(DirMoveResult {
         moved_files,
-        cross_file_edits,
-        safe: introduced.is_empty(),
-        introduced,
+        cross_file_edits: edits.cross_file_edits,
+        safe: edits.introduced.is_empty(),
+        introduced: edits.introduced,
     })
 }
 
@@ -260,91 +175,6 @@ fn no_op_result(session: &IdeSession, moved: &BTreeMap<String, String>) -> DirMo
         safe: true,
         introduced: Vec::new(),
     }
-}
-
-/// Build the complete post-move project projection (path → source) and re-analyze
-/// it, returning the diagnostics the move would introduce. Moved files appear at
-/// their new keys with rewritten sources; outside files carry their inbound
-/// rewrites; untouched files pass through verbatim.
-fn gate_dir_move(
-    session: &IdeSession,
-    moved: &BTreeMap<String, String>,
-    moved_files: &[MovedFile],
-    cross_file_edits: &[FileEdit],
-) -> Vec<IntroducedDiagnostic> {
-    let Some(baseline) = session.analysis() else {
-        return Vec::new();
-    };
-
-    // Group inbound edits by file so each outside file is spliced once.
-    let mut inbound_by_file: BTreeMap<u32, Vec<&FileEdit>> = BTreeMap::new();
-    for e in cross_file_edits {
-        inbound_by_file.entry(e.file.0).or_default().push(e);
-    }
-
-    let mut projection: BTreeMap<String, String> = BTreeMap::new();
-    for fid in session.db().file_ids() {
-        let (Some(path), Some(src)) = (session.file_path(fid), session.source(fid)) else {
-            continue;
-        };
-        if moved.contains_key(path) {
-            // Relocated files are added from `moved_files` below, at new keys.
-            continue;
-        }
-        let mut s = src.to_owned();
-        if let Some(mut edits) = inbound_by_file.remove(&fid.0) {
-            edits.sort_by_key(|e| std::cmp::Reverse(e.range.start()));
-            for e in edits {
-                let (start, end) = (usize::from(e.range.start()), usize::from(e.range.end()));
-                if start <= end
-                    && end <= s.len()
-                    && s.is_char_boundary(start)
-                    && s.is_char_boundary(end)
-                {
-                    s.replace_range(start..end, &e.new_text);
-                }
-            }
-        }
-        projection.insert(path.to_owned(), s);
-    }
-    for mf in moved_files {
-        projection.insert(mf.new_path.clone(), mf.new_source.clone());
-    }
-
-    let (new_analysis, new_db) = session.analyze_projection(&projection);
-    let options = session.analysis_options();
-    introduced_diagnostics(
-        baseline,
-        &new_analysis,
-        &new_db,
-        options.type_policy(),
-        &options.lints,
-    )
-}
-
-/// The exact byte range of an `INCLUDE`'s file-path token, resolved against the
-/// file's parse root.
-fn include_path_range(
-    file: brink_ir::FileId,
-    provenance: brink_ir::Provenance,
-    root: &SyntaxNode,
-) -> Option<TextRange> {
-    let resolver = InkProvenanceResolver::new(file, root);
-    let stmt: IncludeStmt = resolver.resolve_ast(provenance)?;
-    Some(stmt.file_path()?.syntax().text_range())
-}
-
-/// Apply `(start, end, text)` byte-range replacements to `src`, descending by
-/// start so earlier offsets stay valid.
-fn apply_text_edits(src: &str, mut edits: Vec<(usize, usize, String)>) -> String {
-    edits.sort_by_key(|e| std::cmp::Reverse(e.0));
-    let mut out = src.to_owned();
-    for (start, end, text) in edits {
-        if start <= end && end <= out.len() {
-            out.replace_range(start..end, &text);
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -512,7 +342,7 @@ mod tests {
             "=== other ===\n-> END\n".to_owned(),
         );
         let baseline = s.analysis().unwrap();
-        let (new_analysis, new_db) = s.analyze_projection(&projection);
+        let (new_analysis, new_db) = s.analyze_projection(&projection, None);
         let options = s.analysis_options();
         let introduced = crate::structural_result::introduced_diagnostics(
             baseline,
@@ -546,15 +376,14 @@ mod tests {
 
     #[test]
     fn rename_dir_all_edits_against_one_snapshot_are_consistent() {
-        // Full scenario: outside referrer + moved file with outbound include +
-        // intra-folder sibling, all resolved once. Proves the three classes
-        // agree.
+        // The paths all start at main's folder (#3837), so they change for the
+        // files that move, whichever file they are in.
         let s = session(&[
             ("main.ink", "INCLUDE chapters/intro.ink\n-> END\n"),
             ("lib.ink", "=== helper ===\n-> END\n"),
             (
                 "chapters/intro.ink",
-                "INCLUDE ../lib.ink\nINCLUDE scene.ink\n-> END\n",
+                "INCLUDE lib.ink\nINCLUDE chapters/scene.ink\n-> END\n",
             ),
             ("chapters/scene.ink", "=== scene ===\n-> END\n"),
         ]);
@@ -564,22 +393,36 @@ mod tests {
         assert_eq!(r.cross_file_edits.len(), 1);
         assert_eq!(r.cross_file_edits[0].new_text, "book/chapters/intro.ink");
 
-        // Outbound: intro's ../lib.ink is now two levels deep.
-        let intro = moved_src(&r, "book/chapters/intro.ink");
-        assert!(
-            intro.contains("INCLUDE ../../lib.ink"),
-            "outbound not recomputed: {intro}"
-        );
-        // Sibling: scene.ink moves with intro, so the bare include is unchanged.
-        assert!(
-            intro.contains("INCLUDE scene.ink"),
-            "sibling include should stay bare: {intro}"
+        assert_eq!(
+            moved_src(&r, "book/chapters/intro.ink"),
+            "INCLUDE lib.ink\nINCLUDE book/chapters/scene.ink\n-> END\n"
         );
         assert!(
             r.safe,
             "consistent move should be safe: {:?}",
             r.introduced_msgs()
         );
+    }
+
+    #[test]
+    fn rename_dir_with_the_main_file_in_it_rewrites_the_others() {
+        let s = session(&[
+            (
+                "story/main.ink",
+                "INCLUDE a.ink\nINCLUDE ../lib/one.ink\n-> END\n",
+            ),
+            ("story/a.ink", "=== a ===\n-> END\n"),
+            ("lib/one.ink", "INCLUDE ../lib/two.ink\n"),
+            ("lib/two.ink", "=== two ===\n-> END\n"),
+        ]);
+        let r = rename_dir(&s, "story", "books/first").unwrap();
+        assert_eq!(
+            moved_src(&r, "books/first/main.ink"),
+            "INCLUDE a.ink\nINCLUDE ../../lib/one.ink\n-> END\n"
+        );
+        let edits: Vec<_> = r.cross_file_edits.iter().map(|e| &*e.new_text).collect();
+        assert_eq!(edits, ["../../lib/two.ink"]);
+        assert!(r.safe, "{:?}", r.introduced_msgs());
     }
 
     impl super::DirMoveResult {

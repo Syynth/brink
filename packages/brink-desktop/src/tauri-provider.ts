@@ -162,8 +162,8 @@ export class TauriFileProvider implements FileProvider {
    * The second half is not redundant (#2425): `rename_file` moves BYTES, but
    * `ProjectSession.renameFile`'s op folds the moved file's own outbound
    * `INCLUDE` rewrites into the source it hands over here (`new_source`,
-   * `crates/brink-web/src/editor/refactor.rs`), so for any move that changes
-   * the file's directory the moved bytes are already stale the moment they
+   * `crates/brink-web/src/editor/refactor.rs`), so when a main file goes to
+   * another folder the moved bytes are already stale the moment they
    * land. Staging alone would not do: under the D2 contract structural ops
    * are disk-immediate, and until some later edit dirtied the file a
    * `brink compile`/CLI reader going straight to disk would compile the

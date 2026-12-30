@@ -37,7 +37,7 @@ pub use batch::{
     Candidate, DEFAULT_MAX_ROUNDS, FixSite, Report, Round, apply_round, collect, fix_all, plan,
 };
 pub use policy::{FixMode, FixPolicy};
-pub use select::Select;
+pub use select::{Select, hidden_codes};
 
 /// How far a surface may go with a fix without asking the author — the tier
 /// (`docs/autofix-spec.md` §3). Each tier names the test that backs it; see

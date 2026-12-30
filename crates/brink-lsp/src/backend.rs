@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use brink_analyzer::{AnalysisOptions, AnalysisResult, Dialect, LintLevel, LintPolicy, TypePolicy};
+use brink_ide::fix::{FixPolicy, Select, hidden_codes};
 use brink_syntax::ast::AstNode;
 use tokio::sync::{Notify, watch};
 use tower_lsp::jsonrpc::Result;
@@ -142,6 +143,11 @@ pub struct LanguageOptions {
     /// (that is a warning on `brink.toml`, and analysis carries on as if no
     /// manifest were registered: decision log 2026-10-09).
     host_manifest: Arc<Mutex<Option<brink_ir::HostManifest>>>,
+    /// The project's formatter settings (#3149), or `None` before the first
+    /// config load.
+    format: Arc<Mutex<Option<brink_fmt::FormatConfig>>>,
+    /// The project's `[fix]` policy (#3489).
+    fix: Arc<Mutex<FixPolicy>>,
 }
 
 impl LanguageOptions {
@@ -152,6 +158,18 @@ impl LanguageOptions {
             lints: Arc::new(Mutex::new(LintPolicy::default())),
             conventions: Arc::new(Mutex::new(None)),
             host_manifest: Arc::new(Mutex::new(None)),
+            format: Arc::new(Mutex::new(None)),
+            fix: Arc::new(Mutex::new(FixPolicy::new())),
+        }
+    }
+
+    /// Keep what a config load found that isn't an analysis option.
+    fn store_config(&self, outcome: &ConfigLoadOutcome) {
+        if let Ok(mut guard) = self.format.lock() {
+            *guard = Some(outcome.format.clone());
+        }
+        if let Ok(mut guard) = self.fix.lock() {
+            guard.clone_from(&outcome.fix);
         }
     }
 
@@ -579,18 +597,16 @@ impl Backend {
     }
 
     /// The project's resolved formatter settings (#3149), or `None` before
-    /// the initial config load has completed.
-    ///
-    /// Read from the same stored outcome the config diagnostics come from,
-    /// so a `textDocument/formatting` request never re-reads `brink.toml`
-    /// — and so an edit to `[project] indent` takes effect through the same
-    /// reload path as every other key rather than through a second one.
+    /// the initial config load has completed. A request never re-reads
+    /// `brink.toml`, and an edit to `[project] indent` takes effect through the
+    /// same reload as every other key.
     fn project_format_config(&self) -> Option<brink_fmt::FormatConfig> {
-        self.initial_config_outcome
-            .lock()
-            .ok()?
-            .as_ref()
-            .map(|o| o.format.clone())
+        self.language.format.lock().ok()?.clone()
+    }
+
+    /// The project's `[fix]` policy.
+    fn fix_policy(&self) -> FixPolicy {
+        self.language.fix.lock().map_or_default(|fix| fix.clone())
     }
 
     /// Publish (or clear) the `textDocument/publishDiagnostics` for a
@@ -696,6 +712,7 @@ impl Backend {
         let (resolved, outcome) = resolve_language_options(&overrides, &roots);
 
         self.language.store(resolved);
+        self.language.store_config(&outcome);
         // A `brink.toml` appearing, moving, or disappearing moves the native
         // source root with it (#1572), so re-register it here too — otherwise
         // every native module name would stay pinned to whatever root the
@@ -899,7 +916,10 @@ impl Backend {
         self.analysis_trigger.notify_one();
     }
 
-    /// Chase INCLUDE directives from a file that's already in the db.
+    /// Load every file that `paths`, which are in the db, include, however deep.
+    ///
+    /// The db works out which files those are, as its answer depends on the
+    /// files it has: an `INCLUDE` path starts at the story's main file's folder.
     ///
     /// Deliberately never checks `brink_source_tree::is_ignored_dir` (see
     /// that function's "Admission policy" doc): an `INCLUDE` target is an
@@ -907,56 +927,40 @@ impl Backend {
     /// not something this code discovered by scanning a directory, so an
     /// `INCLUDE node_modules/shared/lib.ink` is loaded like any other
     /// include (issue #1424).
-    fn chase_includes(&self, path: &str) {
-        let includes = {
-            let db = lock_db(&self.db);
-            let Some(fid) = db.file_id(path) else {
-                return;
-            };
-            let Some(hir) = db.hir(fid) else { return };
-            hir.includes
-                .iter()
-                .map(|inc| inc.file_path.clone())
-                .collect::<Vec<_>>()
-        };
-
-        let base_dir = std::path::Path::new(path).parent();
-        for inc_path in &includes {
-            if let Some(resolved) =
-                base_dir.map(|d| d.join(inc_path).to_string_lossy().into_owned())
-            {
-                self.load_file_from_disk(&resolved);
+    fn chase_includes(&self, paths: Vec<String>) {
+        let mut seen: std::collections::HashSet<String> = paths.iter().cloned().collect();
+        let mut queue = paths;
+        while let Some(path) = queue.pop() {
+            let targets = lock_db(&self.db).include_targets(&path);
+            for target in targets {
+                if seen.insert(target.clone()) {
+                    self.load_file_from_disk(&target);
+                    queue.push(target);
+                }
             }
         }
     }
 
     /// Load a file from disk into the database if not already present.
-    /// Recursively chases INCLUDE directives.
     ///
     /// This is the shared admission sink for every explicit-path load —
-    /// [`Self::chase_includes`] (an `INCLUDE` target) and [`Self::walk_and_load`]
-    /// (a path `collect_source_files` produced while walking the workspace
-    /// root) both call it, and it recurses into itself while chasing
-    /// further includes. It never applies `brink_source_tree::is_ignored_dir`
-    /// itself, because each caller has already decided: `collect_source_files`
-    /// prunes ignored directories upstream during the walk, while
-    /// `chase_includes` and `did_open` deliberately admit unconditionally,
-    /// per `brink_source_tree::is_ignored_dir`'s "Admission policy" doc
+    /// [`Self::chase_includes`] (an `INCLUDE` target) and
+    /// [`Self::load_workspace_files`] (a path `collect_source_files` produced
+    /// while walking the workspace root) both call it. It never applies
+    /// `brink_source_tree::is_ignored_dir` itself, because each caller has
+    /// already decided: `collect_source_files` prunes ignored directories
+    /// upstream during the walk, while `chase_includes` and `did_open`
+    /// deliberately admit unconditionally, per
+    /// `brink_source_tree::is_ignored_dir`'s "Admission policy" doc
     /// (issue #1424).
     fn load_file_from_disk(&self, path: &str) {
-        // Check if already loaded
-        {
-            let db = lock_db(&self.db);
-            if db.file_id(path).is_some() {
-                return;
-            }
+        if lock_db(&self.db).file_id(path).is_some() {
+            return;
         }
-
         let Ok(contents) = std::fs::read_to_string(path) else {
             tracing::warn!(path, "failed to read file from disk");
             return;
         };
-
         let mut db = lock_db(&self.db);
         // Double-check under lock
         if db.file_id(path).is_some() {
@@ -964,34 +968,8 @@ impl Backend {
         }
         db.set_file(path, contents);
         // Content added — advance the generation under this same lock (see
-        // `mutate_db`); this path can't use the helper because it keeps reading
-        // the db (include chasing) after the mutation.
+        // `mutate_db`).
         db.advance_generation();
-
-        // Collect includes to chase (release the lock first)
-        let includes = db
-            .file_id(path)
-            .and_then(|fid| db.hir(fid))
-            .map_or_default(|hir| {
-                hir.includes
-                    .iter()
-                    .map(|inc| inc.file_path.clone())
-                    .collect::<Vec<_>>()
-            });
-        let base_dir = std::path::Path::new(path).parent();
-        let resolved: Vec<String> = includes
-            .iter()
-            .filter_map(|inc_path| {
-                base_dir
-                    .map(|d| d.join(inc_path))
-                    .map(|p| p.to_string_lossy().into_owned())
-            })
-            .collect();
-        drop(db);
-
-        for resolved_path in resolved {
-            self.load_file_from_disk(&resolved_path);
-        }
     }
 
     /// Scan workspace directories for source files (`.ink` and `.brink`) and
@@ -1002,26 +980,23 @@ impl Backend {
             Err(poisoned) => poisoned.into_inner().clone(),
         };
 
+        // All of them before any `INCLUDE` is followed: until its story's main
+        // file is there, a file's paths would start at the wrong folder.
+        let mut paths = Vec::new();
         for root in &roots {
-            self.walk_and_load(root);
+            for path in collect_source_files(root) {
+                let path = path.to_string_lossy().into_owned();
+                self.load_file_from_disk(&path);
+                paths.push(path);
+            }
         }
+        self.chase_includes(paths);
 
         // Rebuild include graph now that all files are loaded — set_file
         // can only create edges to files already in the db, so files loaded
         // before their include targets will have missing edges.
         let mut db = lock_db(&self.db);
         db.rebuild_include_graphs();
-    }
-
-    /// Recursively walk a directory, loading every source file it holds. The
-    /// walk itself is delegated to [`collect_source_files`] — a free function
-    /// with no `Client` dependency — so pruning can be unit-tested directly
-    /// without standing up a full `Backend` (issue #1402).
-    fn walk_and_load(&self, dir: &std::path::Path) {
-        for path in collect_source_files(dir) {
-            let path_str = path.to_string_lossy().into_owned();
-            self.load_file_from_disk(&path_str);
-        }
     }
 }
 
@@ -1081,6 +1056,7 @@ fn is_source_path(path: &std::path::Path) -> bool {
 /// split it.
 fn include_completion_items(
     path: &str,
+    main: &str,
     source: &str,
     start: usize,
     byte_offset: usize,
@@ -1096,6 +1072,7 @@ fn include_completion_items(
     );
     include_path_completions(
         path,
+        main,
         source,
         start,
         byte_offset,
@@ -1358,6 +1335,9 @@ struct ConfigLoadOutcome {
     /// `indent`, which is the shared `DEFAULT_INDENT`, not a default of this
     /// crate's own (ruled 2026-08-27).
     format: brink_fmt::FormatConfig,
+    /// What this `brink.toml`'s `[fix]` table says about each code's fix
+    /// (#3489).
+    fix: FixPolicy,
     /// The file `[host] manifest` names, resolved (#3666) — watched whether
     /// or not it loaded, so a manifest that appears later, or is rewritten
     /// by the host that generates it, is picked up without a restart.
@@ -1548,6 +1528,7 @@ fn resolve_language_options(
                                 tracing::warn!("[{}] {warning}", path.display());
                             }
                             outcome.format = brink_fmt::FormatConfig::from_project_config(&config);
+                            outcome.fix = FixPolicy::from_table(&config.fix, None);
                             let lint_warnings = options.apply_project_config(
                                 &config,
                                 overrides.dialect.is_some(),
@@ -1780,6 +1761,7 @@ impl LanguageServer for Backend {
         );
         let (resolved, outcome) = resolve_language_options(&overrides, &roots);
         self.language.store(resolved);
+        self.language.store_config(&outcome);
         // #1572: declare the native source root before any file is loaded, so
         // the very first analysis pass already mints compile-identical native
         // module identity (`initialized()` runs the workspace scan).
@@ -2092,7 +2074,7 @@ impl LanguageServer for Backend {
         self.mutate_db(|db| db.set_file(&path, params.text_document.text));
 
         // Chase INCLUDE directives — load referenced files from disk
-        self.chase_includes(&path);
+        self.chase_includes(vec![path.clone()]);
 
         self.publish_perfile_diagnostics(&path, Some(params.text_document.version))
             .await;
@@ -2472,9 +2454,14 @@ impl LanguageServer for Backend {
         // The native surface has no `INCLUDE`.
         if let CompletionContext::IncludePath { start } = ctx {
             if !is_native_path(&path) {
-                let files = lock_db(&self.db).author_files_for_path(&path);
+                let (files, main) = {
+                    let db = lock_db(&self.db);
+                    let main = db.main_path(&path).unwrap_or(&path).to_owned();
+                    (db.author_files_for_path(&path), main)
+                };
+                let source = &snap.source;
                 let items =
-                    include_completion_items(&path, &snap.source, start, byte_offset, &files);
+                    include_completion_items(&path, &main, source, start, byte_offset, &files);
                 return Ok(Some(CompletionResponse::Array(items)));
             }
             ctx = CompletionContext::General;
@@ -2854,6 +2841,7 @@ impl LanguageServer for Backend {
         let want_fix_all = wants_kind(params.context.only.as_deref(), FIX_ALL_BRINK_KIND.as_str());
         let types = self.type_policy();
         let lints = self.lints();
+        let policy = self.fix_policy();
 
         let (source, is_native, mut lsp_actions) = {
             let projects = lock_db(&self.db);
@@ -2875,9 +2863,10 @@ impl LanguageServer for Backend {
             // they are pulled while the lock is held and their edits resolved
             // to a `WorkspaceEdit` here — a `Fix` carries its own edits, so
             // there is nothing left to `code_action_resolve`.
-            let mut actions = fix_code_actions(db, file_id, offset, types, &lints);
-            if want_fix_all && let Some(action) = fix_all_action(db) {
-                actions.push(action);
+            let mut actions = fix_code_actions(db, file_id, offset, types, &lints, &policy);
+            if want_fix_all {
+                let select = Select::all().excluding_codes(hidden_codes(types, &lints));
+                actions.extend(fix_all_action(db, &select, &policy));
             }
             (source, db.is_native(file_id), actions)
         };
@@ -3736,6 +3725,7 @@ fn fix_code_actions(
     offset: u32,
     types: TypePolicy,
     lints: &LintPolicy,
+    policy: &FixPolicy,
 ) -> Vec<tower_lsp::lsp_types::CodeActionOrCommand> {
     let cx = brink_ide::fix::FixCx::new(db);
     let at = rowan::TextSize::from(offset);
@@ -3765,6 +3755,9 @@ fn fix_code_actions(
         .filter(|d| d.range.contains_inclusive(at))
     {
         for fix in brink_ide::fix::fixes_for(&cx, d) {
+            if !policy.offers(fix.code, fix.applicability) {
+                continue;
+            }
             let identity = fix_identity(&fix);
             if seen.contains(&identity) {
                 continue;
@@ -3823,47 +3816,25 @@ fn fix_code_actions(
 /// copy of the compilation and reduced to one whole-file [`TextEdit`] per
 /// changed file. `None` when nothing was applied.
 ///
-/// Separated from [`fix_all_action`] — which fixes `select`/`policy` at the
-/// production values `docs/autofix-spec.md` §7 rules for `source.fixAll.brink`
-/// — so this can be exercised directly with a policy that actually admits
-/// something: every fixer registered today declares `Suggested`, not `Safe`
-/// (§9's first-wave `Safe` candidates haven't landed), so the production
-/// values alone can never demonstrate a batch over the wire yet.
-///
 /// Runs on a scratch [`IdeSession`](brink_ide::session::IdeSession), never
 /// the live project: `code_action` requests fire continually to populate a
 /// client's lightbulb menu, not only right before an edit is accepted, and a
 /// batching pass that mutated the live db here would silently pre-fix files
 /// whose open buffers had not actually changed — visible as a diagnostic
 /// that vanishes before the editor's own text does, and permanently wrong if
-/// the offered edit is never applied. The scratch session mirrors the live
-/// project's [`AnalysisOptions`] and every loaded file's current source —
-/// **but not its native/ink roots or compile entry**: `IdeSession` exposes
-/// no root or entry setter, so native module identity here mints from each
-/// file's full absolute path rather than the live project's mounted root,
-/// and with no entry configured, fix selection falls back to every loaded
-/// file (including the mounted stdlib) instead of the live compile closure.
-/// The fixes computed here can therefore diverge from what the live
-/// diagnostics show; closing that gap is tracked as issue #3458, which
-/// milestone 8 must land before the first `Safe` fixer makes this path live
-/// (`docs/autofix-spec.md` §7).
+/// the offered edit is never applied. The scratch session is a
+/// [copy](brink_ide::session::IdeSession::copy_of) of the live project, so it
+/// finds the same diagnostics (#3458).
 fn fix_all_workspace_edit(
     db: &brink_db::ProjectDb,
     select: &brink_ide::fix::Select,
     policy: &brink_ide::fix::FixPolicy,
 ) -> Option<WorkspaceEdit> {
-    let mut scratch = brink_ide::session::IdeSession::new();
-    scratch.apply_analysis_options(db.analysis_options());
-
-    let mut originals: BTreeMap<String, String> = BTreeMap::new();
-    for file in db.file_ids() {
-        let (Some(path), Some(source)) = (db.file_path(file), db.source(file)) else {
-            continue;
-        };
-        scratch.update_source(path, source.to_owned());
-        originals.insert(path.to_owned(), source.to_owned());
-    }
-    scratch.refresh_analysis();
+    let mut scratch = brink_ide::session::IdeSession::copy_of(db);
+    let originals: BTreeMap<String, String> = db
+        .file_ids()
+        .filter_map(|file| Some((db.file_path(file)?.to_owned(), db.source(file)?.to_owned())))
+        .collect();
 
     let report = brink_ide::fix::fix_all(
         &mut scratch,
@@ -3917,37 +3888,20 @@ fn fix_all_workspace_edit(
     })
 }
 
-/// The `source.fixAll.brink` code action (`docs/autofix-spec.md` §7):
-/// [`fix_all_workspace_edit`] with `Select{tiers: [Safe]}` plus the
-/// tier-default [`FixPolicy`] — no `[fix]` promotion reaches this yet, since
-/// reconciling `brink.toml`'s table with this policy type is tracked as
-/// issue #3489, not built here (`docs/autofix-spec.md` §6.1 covers only
-/// `[fix]`-code validation, landed by #3447). `None` when nothing was
-/// applied — either because no `Safe`-tier fixer is registered yet (true of
-/// every fixer today) or because the compilation is already clean.
-fn fix_all_action(db: &brink_db::ProjectDb) -> Option<tower_lsp::lsp_types::CodeActionOrCommand> {
-    let select =
-        brink_ide::fix::Select::all().with_tiers(vec![brink_ide::fix::Applicability::Safe]);
-
-    // No registered fixer can produce anything at this selection's tiers
-    // today (every fixer declares `Suggested`, not `Safe` — §9's first-wave
-    // `Safe` candidates haven't landed) — bail before paying for a
-    // whole-project scratch-session analysis whose result is guaranteed
-    // `None`. Sound because `fixes_from` asserts per-instance applicability
-    // never exceeds the fixer's declared max (`Fixer::max_applicability`).
-    if !brink_ide::fix::FIXERS
-        .iter()
-        .any(|f| select.admits_tier(f.max_applicability()))
-    {
-        return None;
-    }
-
-    let policy = brink_ide::fix::FixPolicy::default();
-    let edit = fix_all_workspace_edit(db, &select, &policy)?;
+/// The `source.fixAll.brink` code action (`docs/autofix-spec.md` §7): every fix
+/// of `select` that `policy` applies without asking, which is the safe ones
+/// and those that the project's `[fix]` table sets to `"auto"`. `None` when
+/// there are none.
+fn fix_all_action(
+    db: &brink_db::ProjectDb,
+    select: &Select,
+    policy: &FixPolicy,
+) -> Option<tower_lsp::lsp_types::CodeActionOrCommand> {
+    let edit = fix_all_workspace_edit(db, select, policy)?;
 
     Some(tower_lsp::lsp_types::CodeActionOrCommand::CodeAction(
         CodeAction {
-            title: "Fix all safe problems".to_owned(),
+            title: "Fix all auto-fixable problems".to_owned(),
             kind: Some(FIX_ALL_BRINK_KIND),
             edit: Some(edit),
             ..Default::default()
@@ -4041,7 +3995,7 @@ mod tests {
 
     /// #1402 regression, mirroring #1381's `real_fs_list_skips_ignored_dirs`
     /// shape (`crates/internal/brink-driver/src/source_tree.rs`):
-    /// `collect_source_files` — the walk `Backend::walk_and_load` delegates to
+    /// `collect_source_files` — the walk `Backend::load_workspace_files` delegates to
     /// — must never descend into `target/`, `.git/`, or `node_modules/`.
     /// The fixture plants an unparseable file directly under `target/`
     /// (garbage ink syntax, not merely a stray file) to prove the walk is

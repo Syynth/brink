@@ -303,15 +303,16 @@ pub fn compile_story_inline(
         }))
 }
 
-/// Resolve an `INCLUDE` path relative to the including file's directory.
+/// Resolve an `INCLUDE` path, which starts at the story's entry file's folder,
+/// whichever file the `INCLUDE` is in (#3837).
 ///
 /// String-based (uses `/`) to match `brink-db`'s WASM-safe resolver and
 /// avoid platform separator issues. The joined path is normalized so `.`/`..`
 /// segments collapse to a clean key (matching `brink-db::resolve_include_path`
 /// system-wide; see docs/decision-log.md).
-fn resolve_include_path(from_file: &str, include_path: &str) -> String {
-    let joined = match from_file.rfind('/') {
-        Some(i) => format!("{}/{include_path}", &from_file[..i]),
+fn resolve_include_path(entry: &str, include_path: &str) -> String {
+    let joined = match entry.rfind('/') {
+        Some(i) => format!("{}/{include_path}", &entry[..i]),
         None => include_path.to_string(),
     };
     let absolute = joined.starts_with('/');
@@ -476,7 +477,7 @@ impl AssetLoader for InkLoader {
             let bytes = load_context.read_asset_bytes(path.clone()).await?;
             let source = String::from_utf8(bytes)?;
             for inc in brink_syntax::extract_includes(&source) {
-                let resolved = resolve_include_path(&path, &inc);
+                let resolved = resolve_include_path(&entry_path, &inc);
                 if !sources.contains_key(&resolved) {
                     queue.push(resolved);
                 }
@@ -1876,7 +1877,7 @@ mod config_discovery_tests {
     /// `INCLUDE` graph correctly through the real `AssetServer` /
     /// `MemoryAssetReader`, including a parent-traversing (`../`) include
     /// that exercises [`super::resolve_include_path`]'s `..`-segment
-    /// normalization, alongside a same-directory include. Before #1360 this
+    /// normalization, alongside a nested one. Before #1360 this
     /// path went through `brink_compiler::compile_with_options`'s read
     /// closure; it now goes through `brink_source_tree::InMemory` ->
     /// `brink_environment::Driver::discover`, so a producer-side change to
@@ -1887,13 +1888,17 @@ mod config_discovery_tests {
         let (mut app, dir) = make_memory_asset_app();
         dir.insert_asset_text(
             Path::new("stories/ch1/intro.ink"),
-            "INCLUDE ../shared/util.ink\nINCLUDE local.ink\n-> END\n",
+            "INCLUDE ../shared/util.ink\nINCLUDE sub/local.ink\n-> END\n",
         );
         // Parent traversal: "../shared/util.ink" from "stories/ch1/" must
         // resolve to "stories/shared/util.ink", not "stories/ch1/../shared/util.ink".
         dir.insert_asset_text(Path::new("stories/shared/util.ink"), "VAR shared_var = 1\n");
-        // Same-directory include, resolved relative to the entry's own dir.
-        dir.insert_asset_text(Path::new("stories/ch1/local.ink"), "VAR local_var = 2\n");
+        dir.insert_asset_text(
+            Path::new("stories/ch1/sub/local.ink"),
+            "INCLUDE sub/more.ink\nVAR local_var = 2\n",
+        );
+        // An included file's own paths start at the entry's folder (#3837).
+        dir.insert_asset_text(Path::new("stories/ch1/sub/more.ink"), "VAR more_var = 3\n");
 
         let handle = app
             .world()

@@ -13,10 +13,10 @@ function dirOf(path: string): string {
 }
 
 /**
- * The path an `INCLUDE` in `entryPath` must name to reach `targetPath` —
- * ink resolves INCLUDEs relative to the INCLUDING file
- * (`brink_db::resolve_include_path`), so this walks up from the entry's
- * directory with `../` segments as needed. Both arguments are
+ * The path an `INCLUDE` must name to reach `targetPath` in a story whose
+ * entry is `entryPath` — ink resolves every INCLUDE from the entry's
+ * directory (`brink_db::resolve_include_path`), so this walks up from there
+ * with `../` segments as needed. Both arguments are
  * project-relative `/`-separated keys (the provider convention).
  */
 export function relativeIncludePath(entryPath: string, targetPath: string): string {

@@ -113,7 +113,7 @@ use brink_syntax_native::Parse as NativeParse;
 
 use crate::db::resolve_include_path;
 use crate::determinism::{LookupMap, LookupSet};
-use crate::include_graph::IncludeGraph;
+use crate::include_graph::{IncludeGraph, main_files};
 
 mod analysis;
 mod heap_size;
@@ -161,6 +161,7 @@ pub(crate) struct BrinkDatabase {
 impl salsa::Database for BrinkDatabase {}
 
 impl Default for BrinkDatabase {
+    #[expect(clippy::too_many_lines, reason = "one line per query")]
     fn default() -> Self {
         let storage = salsa::Storage::builder();
         #[cfg(test)]
@@ -204,6 +205,8 @@ impl Default for BrinkDatabase {
                 .ingredient::<suppressions_query>()
                 .ingredient::<include_graph_query>()
                 // Layer 2.
+                .ingredient::<include_paths_query>()
+                .ingredient::<main_files_query>()
                 .ingredient::<module_map_query>()
                 .ingredient::<symbol_index_query>()
                 .ingredient::<harvest_index_query>()
@@ -725,23 +728,88 @@ pub(crate) fn suppressions_query(db: &dyn salsa::Database, file: SourceFile) -> 
     out
 }
 
+/// The paths that one file's `INCLUDE`s name, as written. An `INCLUDE` without
+/// one is left out: the parser has reported it.
+///
+/// Reads [`raw_lowered_query`] for the reason [`include_graph_query`] does.
+#[salsa::tracked(returns(ref), lru = 4096)]
+fn include_paths_query(db: &dyn salsa::Database, file: SourceFile) -> Vec<String> {
+    // Issue #2329: a non-source document (`brink.toml`, `.md`, `.json`,
+    // `.ink.json`) never lowers through the ink frontend here. It can still be
+    // the target of an `INCLUDE`.
+    if !is_source_file(file.path(db)) {
+        return Vec::new();
+    }
+    let includes = &raw_lowered_query(db, file).hir.includes;
+    let paths = includes.iter().map(|site| site.file_path.clone());
+    paths.filter(|path| !path.is_empty()).collect()
+}
+
+fn ids_by_path<'db>(
+    db: &'db dyn salsa::Database,
+    files: &'db [SourceFile],
+) -> LookupMap<&'db str, FileId> {
+    files
+        .iter()
+        .map(|f| (f.path(db).as_str(), f.file_id(db)))
+        .collect()
+}
+
+/// Every file's main file (see [`main_files`]), which its `INCLUDE` paths
+/// start from.
+#[salsa::tracked(returns(ref))]
+pub(crate) fn main_files_query(
+    db: &dyn salsa::Database,
+    project: ProjectInput,
+) -> BTreeMap<FileId, FileId> {
+    let files = project.files(db);
+    let path_to_id = ids_by_path(db, files);
+    let by_id: LookupMap<FileId, SourceFile> = files.iter().map(|f| (f.file_id(db), *f)).collect();
+    let mut by_path: Vec<SourceFile> = files.clone();
+    by_path.sort_by_key(|file| file.path(db));
+    let by_path: Vec<FileId> = by_path.iter().map(|file| file.file_id(db)).collect();
+
+    main_files(&by_path, project.entry(db), |main| {
+        let mut included = BTreeSet::new();
+        let mut next = vec![main];
+        while let Some(id) = next.pop() {
+            for path in include_paths_query(db, by_id[&id]) {
+                let target = resolve_include_path(by_id[&main].path(db), path);
+                if let Some(&target) = path_to_id.get(target.as_str())
+                    && included.insert(target)
+                {
+                    next.push(target);
+                }
+            }
+        }
+        included
+    })
+}
+
+/// The path of the file whose folder `file`'s `INCLUDE` paths start at.
+pub(crate) fn main_path(db: &dyn salsa::Database, project: ProjectInput, file: SourceFile) -> &str {
+    let main = main_files_query(db, project).get(&file.file_id(db));
+    let main = main.and_then(|main| {
+        let mut files = project.files(db).iter();
+        files.find(|other| other.file_id(db) == *main)
+    });
+    main.unwrap_or(&file).path(db)
+}
+
 /// The file each `INCLUDE` in `including` names, resolved as
 /// [`include_graph_query`] does.
 fn include_targets<'f>(
     db: &dyn salsa::Database,
-    files: &[SourceFile],
+    project: ProjectInput,
     including: impl Iterator<Item = &'f SourceFile>,
 ) -> brink_ir::lir::IncludeTargets {
-    let path_to_id: LookupMap<&str, FileId> = files
-        .iter()
-        .map(|f| (f.path(db).as_str(), f.file_id(db)))
-        .collect();
+    let path_to_id = ids_by_path(db, project.files(db));
     let mut targets = brink_ir::lir::IncludeTargets::new();
     for file in including {
-        for site in &raw_lowered_query(db, *file).hir.includes {
-            let resolved = resolve_include_path(file.path(db), &site.file_path);
+        for path in include_paths_query(db, *file) {
+            let resolved = resolve_include_path(main_path(db, project, *file), path);
             if let Some(&target) = path_to_id.get(resolved.as_str()) {
-                targets.insert((file.file_id(db), site.file_path.clone()), target);
+                targets.insert((file.file_id(db), path.clone()), target);
             }
         }
     }
@@ -752,38 +820,28 @@ fn include_targets<'f>(
 /// derived from every file's HIR against the full path set, so the old
 /// "rebuild after batch load" step no longer exists.
 ///
-/// Reads [`raw_lowered_query`], not the project-aware [`lowered_query`]
-/// (issue #2289): `hir.includes` is an ink-only structural directive list,
+/// Reads [`raw_lowered_query`] (through [`include_paths_query`]), not the
+/// project-aware [`lowered_query`] (issue #2289): `hir.includes` is an ink-only structural directive list,
 /// unaffected by claiming injection — and reading the project-aware query
 /// here would close a cycle, since [`external_claim_handlers_query`]
 /// reads [`module_map_query`], which reads this query.
 #[salsa::tracked(returns(ref))]
 pub(crate) fn include_graph_query(db: &dyn salsa::Database, project: ProjectInput) -> IncludeGraph {
     let files = project.files(db);
-    let path_to_id: LookupMap<&str, FileId> = files
-        .iter()
-        .map(|f| (f.path(db).as_str(), f.file_id(db)))
-        .collect();
+    let path_to_id = ids_by_path(db, files);
 
     let mut graph = IncludeGraph::new();
-    for file in files {
-        // Issue #2329: a non-source document (`brink.toml`, `.md`, `.json`,
-        // `.ink.json`) never lowers through the ink frontend here — `path_to_id`
-        // above still lists it as a resolution *target* (an ink file could, in
-        // principle, name it in an `INCLUDE`, which is a different diagnostic's
-        // problem), but it never contributes edges of its own.
-        if !is_source_file(file.path(db)) {
-            continue;
-        }
-        let hir = &raw_lowered_query(db, *file).hir;
-        let include_ids: Vec<FileId> = hir
-            .includes
-            .iter()
-            .filter_map(|inc| {
-                let resolved = resolve_include_path(file.path(db), &inc.file_path);
-                path_to_id.get(resolved.as_str()).copied()
-            })
-            .collect();
+    for file in files.iter().filter(|file| is_source_file(file.path(db))) {
+        let paths = include_paths_query(db, *file);
+        let include_ids = if paths.is_empty() {
+            Vec::new()
+        } else {
+            let main = main_path(db, project, *file);
+            let targets = paths.iter().map(|path| resolve_include_path(main, path));
+            targets
+                .filter_map(|target| path_to_id.get(target.as_str()).copied())
+                .collect()
+        };
         graph.update(file.file_id(db), include_ids);
     }
     graph
@@ -2879,7 +2937,7 @@ pub(crate) fn lir_lowering_query(db: &dyn salsa::Database, project: ProjectInput
     let ufcs = &ufcs_resolution_query(db, project).table;
     let coalesce = coalesce_types_query(db, project);
     let tables = brink_ir::lir::AnalyzerTables { ufcs, coalesce };
-    let include_targets = include_targets(db, files, topo.iter().filter_map(|id| by_id.get(id)));
+    let include_targets = include_targets(db, project, topo.iter().filter_map(|id| by_id.get(id)));
     let (root_chunks, root_temp_slots) = brink_ir::lir::lower_root_content_for_prelude(
         &prelude,
         &resolved.index,

@@ -720,6 +720,42 @@ fn move_file_write_relocates_and_rewrites_includes() {
     fs::remove_dir_all(&dir).ok();
 }
 
+/// Issue #3837: every `INCLUDE` path starts at the main file's folder, so
+/// moving that file changes the paths in the ones it includes.
+#[test]
+fn move_file_of_the_entry_rewrites_the_whole_story() {
+    let dir = project(
+        "mv-entry",
+        &[
+            ("main.ink", "INCLUDE scenes/a.ink\n-> a\n"),
+            ("scenes/a.ink", "INCLUDE scenes/b.ink\n=== a ===\n-> b\n"),
+            ("scenes/b.ink", "=== b ===\n-> END\n"),
+        ],
+    );
+    let args = ["ide", "move-file", "main.ink", "scenes/main.ink", "--write"];
+    let out = brink()
+        .current_dir(&dir)
+        .args(args)
+        .args(["-e", "main.ink"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let read = |path: &str| fs::read_to_string(dir.join(path)).unwrap();
+    assert_eq!(read("scenes/main.ink"), "INCLUDE a.ink\n-> a\n");
+    assert_eq!(read("scenes/a.ink"), "INCLUDE b.ink\n=== a ===\n-> b\n");
+    let check = brink()
+        .current_dir(&dir)
+        .args(["ide", "check", "-e", "scenes/main.ink"])
+        .status()
+        .unwrap();
+    assert!(check.success(), "clean after move");
+    fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn move_file_json_preview_has_the_mutation_shape() {
     let dir = project(

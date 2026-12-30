@@ -16,11 +16,23 @@
 //! `Select::at_offset` is the cursor-menu selection the
 //! [`fixes_at`](super::fixes_at) pull already implements.
 
+use brink_analyzer::{LintPolicy, TypePolicy};
 use brink_db::ProjectDb;
 use brink_ir::{Diagnostic, DiagnosticCode, FileId};
 use rowan::{TextRange, TextSize};
 
 use super::Applicability;
+
+/// The codes that no diagnostic is shown for, because the project's `[lints]`
+/// allow them. Every fix surface leaves these out (§5), through
+/// [`Select::excluding_codes`].
+#[must_use]
+pub fn hidden_codes(types: TypePolicy, lints: &LintPolicy) -> Vec<DiagnosticCode> {
+    let codes = DiagnosticCode::ALL.iter().copied();
+    codes
+        .filter(|code| brink_analyzer::effective_severity(*code, types, lints).is_none())
+        .collect()
+}
 
 /// A diagnostic selection for a batch.
 #[derive(Debug, Clone, Default)]

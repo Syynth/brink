@@ -27,9 +27,9 @@
 
 use std::collections::BTreeMap;
 
-use brink_ide::fix::{Applicability, FixCx, FixMode, FixPolicy, Select, collect, fixes_for};
+use brink_ide::fix::{Applicability, FixCx, FixPolicy, Select, collect, fixes_for, hidden_codes};
 use brink_ide::session::IdeSession;
-use brink_ir::{DiagnosticCode, FileId};
+use brink_ir::FileId;
 
 use crate::query::{Location, TextEdit};
 
@@ -115,28 +115,22 @@ pub struct FixAllReport {
 
 /// The project's `[fix]` table as the fixers' policy — `brink-web`'s
 /// `fix_policy` without the app ceiling (§6.2's setting is not in the native
-/// studio yet; the ceiling stays resolvable in one place,
-/// `ProjectConfig::effective_fix_policy`, for when it is).
+/// studio yet).
 fn policy(session: &IdeSession) -> FixPolicy {
-    let mut config = brink_project_config::ProjectConfig::default();
-    config.fix.clone_from(&session.project_settings().fix);
-    let mut policy = FixPolicy::new();
-    for code in session.project_settings().fix.keys() {
-        // A code this compiler does not know: `[fix]` accepts it and no fixer
-        // can match it; the config layer already warned.
-        let Some(parsed) = DiagnosticCode::from_str_code(code) else {
-            continue;
-        };
-        if let Some(mode) = FixMode::from_config(config.effective_fix_policy(code, None)) {
-            policy.set(parsed, mode);
-        }
-    }
-    policy
+    FixPolicy::from_table(&session.project_settings().fix, None)
+}
+
+/// The safe fixes of the diagnostics that the Problems panel shows.
+fn safe_fixes(session: &IdeSession) -> Select {
+    let hidden = hidden_codes(session.type_policy(), session.lint_policy());
+    Select::all()
+        .excluding_codes(hidden)
+        .with_tiers(vec![Applicability::Safe])
 }
 
 /// The batch selection: safe fixes only, over the compilation or one file.
 fn batch_select(session: &IdeSession, scope: &FixScope) -> Option<Select> {
-    let select = Select::all().with_tiers(vec![Applicability::Safe]);
+    let select = safe_fixes(session);
     Some(match scope {
         FixScope::Project => select,
         FixScope::File(path) => select.in_file(session.file_id(path)?),
@@ -263,12 +257,7 @@ pub(crate) fn offers(session: &IdeSession) -> FixOffers {
             }
         }
     }
-    let batchable = collect(
-        &cx,
-        &Select::all().with_tiers(vec![Applicability::Safe]),
-        &policy,
-    )
-    .len();
+    let batchable = collect(&cx, &safe_fixes(session), &policy).len();
     FixOffers {
         offers: out,
         batchable,

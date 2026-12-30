@@ -587,6 +587,42 @@ impl ProjectDb {
     /// call sites need no change.
     pub fn rebuild_include_graph(&mut self) {}
 
+    /// The main file of the story `id` is part of: the entry file if it
+    /// includes `id`, else a file that no other includes (#3837). A file that
+    /// nothing includes is its own.
+    pub fn main_file(&self, id: FileId) -> FileId {
+        let mains = crate::queries::main_files_query(&self.salsa, self.project);
+        mains.get(&id).copied().unwrap_or(id)
+    }
+
+    /// The path of `id`'s [main file](Self::main_file), or `None` for an
+    /// unknown file. `INCLUDE` paths in `id` start at this one's folder.
+    pub fn main_path(&self, id: FileId) -> Option<&str> {
+        self.file_path(self.main_file(id))
+    }
+
+    /// The path of the file that `INCLUDE path` in `from` names, whether or
+    /// not the database has it.
+    pub fn resolve_include(&self, from: FileId, path: &str) -> Option<String> {
+        Some(resolve_include_path(self.main_path(from)?, path))
+    }
+
+    /// Every file's [main path](Self::main_path) once files have moved but
+    /// still include the same ones. `moved` gives a path's new one.
+    pub fn main_paths_after(&self, moved: impl Fn(&str) -> String) -> BTreeMap<FileId, String> {
+        let paths: BTreeMap<FileId, String> = self
+            .file_ids()
+            .filter_map(|id| Some((id, moved(self.file_path(id)?))))
+            .collect();
+        let mut by_path: Vec<FileId> = paths.keys().copied().collect();
+        by_path.sort_by_key(|id| &paths[id]);
+        let graph = self.include_graph();
+        crate::include_graph::main_files(&by_path, self.entry(), |id| graph.reachable_from(id))
+            .into_iter()
+            .map(|(id, main)| (id, paths[&main].clone()))
+            .collect()
+    }
+
     /// Detect cycles in the include graph.
     ///
     /// Returns the first cycle found as an ordered path of file IDs.
@@ -1137,7 +1173,9 @@ impl Default for ProjectDb {
     }
 }
 
-/// Resolve an INCLUDE path relative to the including file's directory.
+/// Resolve an `INCLUDE` path, which starts at the folder of the story's main
+/// file, whichever file the `INCLUDE` is in (#3837). [`ProjectDb::main_path`]
+/// gives a file's main file.
 ///
 /// Uses string-based path manipulation (`rfind('/')`) rather than
 /// `std::path::Path` to avoid platform-specific separator issues and
@@ -1145,9 +1183,9 @@ impl Default for ProjectDb {
 /// segments collapse to a clean project-relative key (e.g.
 /// `a/b/../d.ink` → `a/d.ink`) — consistent across the compiler, runtime,
 /// and IDE so upward-relative includes resolve to real files.
-pub fn resolve_include_path(from_file: &str, include_path: &str) -> String {
-    let joined = match from_file.rfind('/') {
-        Some(i) => format!("{}/{include_path}", &from_file[..i]),
+pub fn resolve_include_path(main_file: &str, include_path: &str) -> String {
+    let joined = match main_file.rfind('/') {
+        Some(i) => format!("{}/{include_path}", &main_file[..i]),
         None => include_path.to_string(),
     };
     normalize_path(&joined)
@@ -1178,12 +1216,11 @@ fn normalize_path(path: &str) -> String {
     }
 }
 
-/// Compute the relative INCLUDE target to reach `to_file` from `from_file`'s
-/// directory — the inverse of [`resolve_include_path`]:
+/// Compute the path to reach `to_file` from `from_file`'s directory, which is
+/// what an `INCLUDE` of `to_file` says in a story whose main file is
+/// `from_file`. The inverse of [`resolve_include_path`]:
 /// `normalize(resolve_include_path(from_file, compute_relative_path(from_file, to_file))) == to_file`
-/// for both forward and `..`-traversing layouts. Used when a file is
-/// renamed/moved to rewrite every `INCLUDE` that points at it (and the moved
-/// file's own includes).
+/// for both forward and `..`-traversing layouts.
 pub fn compute_relative_path(from_file: &str, to_file: &str) -> String {
     let mut from_dirs: Vec<&str> = from_file.split('/').collect();
     from_dirs.pop(); // drop the including file's own name

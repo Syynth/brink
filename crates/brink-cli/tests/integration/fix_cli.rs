@@ -226,6 +226,26 @@ fn project_fix_table_off_yields_zero_fixes_even_with_code_naming_it() {
     fs::remove_dir_all(&dir).ok();
 }
 
+/// A code that `[lints]` allow has no diagnostic to fix (#3494), not even when
+/// `--code` names it.
+#[test]
+fn an_allowed_code_is_not_fixed() {
+    let dir = std::env::temp_dir().join(format!("brink-fix-allowed-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let story = "Hi.\n~\n-> END\n";
+    fs::write(dir.join("main.ink"), story).unwrap();
+    for (level, expected) in [("allow", story), ("warn", "Hi.\n-> END\n")] {
+        let config = format!("[lints]\nE014 = \"{level}\"\n");
+        fs::write(dir.join("brink.toml"), config).unwrap();
+        let args = ["fix", "main.ink", "--code", "E014"];
+        let status = brink().args(args).current_dir(&dir).status().unwrap();
+        assert!(status.success());
+        let fixed = fs::read_to_string(dir.join("main.ink")).unwrap();
+        assert_eq!(fixed, expected, "{level}");
+    }
+    fs::remove_dir_all(&dir).ok();
+}
+
 // ── bare --suggested must not override an explicit "off" entry ────────
 //
 // Regression for the review finding on PR #3453: `--suggested`'s bare form

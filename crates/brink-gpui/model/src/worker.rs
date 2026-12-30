@@ -906,6 +906,9 @@ fn apply_config_text_with(
                 Some(&config_dir),
                 &read_file,
             ));
+            // The session reads `[lints]` but leaves it to the host to apply,
+            // which may have settings of its own to put on top.
+            session.set_lint_policy(session.file_lint_policy().clone());
             // The host manifest `[host] manifest` names (#3666) is loaded
             // inside `apply_project_config_with_reader` above, through this
             // same reader — so an unsaved edit to it, or the host rewriting
@@ -2376,7 +2379,7 @@ mod tests {
 
     #[test]
     fn an_include_path_completes_the_files_not_yet_included() {
-        // #3731: relative to the including file, not itself, not one it
+        // #3731: from the main file's folder, not itself, not one it
         // includes already, not std/, narrowed to what was typed, and each
         // replacing the whole path.
         let tree = Tree::new(
@@ -2438,6 +2441,29 @@ mod tests {
             .any(|d| d.start == offer.start && d.end == offer.end && d.code == offer.code);
         assert!(shown, "an offer must name a visible row: {offer:?}");
         assert_eq!(offers.batchable, 1, "Fix all safe (1)");
+    }
+
+    /// `[lints]` sets how a problem is reported. A code that it allows has no
+    /// row, and so no fix that "fix all" counts or applies (#3494).
+    #[test]
+    fn the_projects_lints_apply_to_the_problems_and_their_fixes() {
+        let tree = Tree::new("lints", &[("main.ink", "Hi.\n~\n-> END\n")]);
+        for (level, severities, fixes) in [
+            ("allow", vec![], 0),
+            ("warn", vec![Severity::Warning], 1),
+            ("deny", vec![Severity::Error], 1),
+        ] {
+            let config = format!("[lints]\nE014 = \"{level}\"\n");
+            std::fs::write(tree.0.join("brink.toml"), config).expect("written");
+            let (mut session, _, config) = open_tree_with_config(&tree);
+            let analyzed = analyze(&mut session, &config, 1);
+            let rows = analyzed.diagnostics.get("main.ink");
+            let shown: Vec<_> = rows.into_iter().flatten().map(|d| d.severity).collect();
+            assert_eq!(shown, severities, "{level}");
+            assert_eq!(crate::fixes::offers(&session).batchable, fixes, "{level}");
+            let report = crate::fixes::fix_all(&mut session, &FixScope::Project);
+            assert_eq!(report.map(|r| r.applied), Some(fixes), "{level}");
+        }
     }
 
     #[test]

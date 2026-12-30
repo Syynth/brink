@@ -22,7 +22,7 @@ use std::process::ExitCode;
 
 use brink_ide::LineIndex;
 use brink_ide::fix::policy::{FixMode, FixPolicy};
-use brink_ide::fix::{Applicability, FIXERS, FixCx, Select, fix_all, fixes_for};
+use brink_ide::fix::{Applicability, FIXERS, FixCx, Select, fix_all, fixes_for, hidden_codes};
 use brink_ir::suppressions::apply_suppressions;
 use brink_ir::{DiagnosticCode, FileId};
 use rowan::TextSize;
@@ -88,9 +88,9 @@ fn run_inner(opts: &FixOpts) -> Result<ExitCode, String> {
     let project = Project::load(&opts.path, &LintOverrides::default())?;
     let config = discover_fix_project_config(&opts.path)?.unwrap_or_default();
     let policy = build_policy(&config, opts.suggested.as_deref())?;
-    let select = build_select(&opts.code)?;
-
     let mut session = project.ide_session();
+    let hidden = hidden_codes(session.type_policy(), session.lint_policy());
+    let select = build_select(&opts.code)?.excluding_codes(hidden);
 
     // Snapshot every file's pre-fix source, so the diff/write path only
     // touches what `fix_all` actually changed — the same "only the edited
@@ -180,26 +180,11 @@ fn run_inner(opts: &FixOpts) -> Result<ExitCode, String> {
 /// offer or batch a fixer for this code in this project" — and this crate's
 /// own `docs/book/src/toolchain/cli/fix.md` example comment on
 /// `E014 = "off"`, both state `off` unconditionally).
-///
-/// Only [`FIXERS`]' own registered codes are considered: a code with no
-/// fixer can never produce a `Fix` for [`fixes_for`] to filter, so recording
-/// an override for it would be dead weight.
 fn build_policy(
     config: &brink_project_config::ProjectConfig,
     suggested: Option<&str>,
 ) -> Result<FixPolicy, String> {
-    let mut policy = FixPolicy::new();
-    for fixer in FIXERS {
-        let code = fixer.code();
-        // `FixMode::from_config` is the one place `brink_project_config`'s
-        // `Off`/`Auto`/`Ask` maps onto this crate's own `FixMode` — see its
-        // doc comment for why `Ask` elides to "no override" rather than
-        // `FixMode::Ask` (issue #3464: this bridge used to be hand-rolled
-        // here and independently in `brink-web`'s `fix_batch.rs`).
-        if let Some(mode) = FixMode::from_config(config.effective_fix_policy(code.as_str(), None)) {
-            policy.set(code, mode);
-        }
-    }
+    let mut policy = FixPolicy::from_table(&config.fix, None);
     match suggested {
         None => {}
         Some("*") => {

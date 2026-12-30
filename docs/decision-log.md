@@ -6562,3 +6562,11 @@
 - **SCOPE:** narrow
 - **WHAT:** (#3839) The compiler drops the spaces and tabs at the end of a line's text, in `.ink` and `.brink`, as ink's compiler does. So `one ` and then `<>two` prints `onetwo`, and a function whose text ends in a space gives its text without it. Write the space after the `<>` to keep it. A space before a tag, a divert or a `<>` on the same line stays, and so does one at the end of a choice's text, which ink keeps too.
 - **WHY:** Maintainer ruling, for `.brink`; ink is the authority for `.ink`. A space at the end of a line can't be seen, and many editors remove it.
+
+## `INCLUDE` paths start at the main file's folder
+- **WHEN:** 2026-12-30
+- **PROJECT:** brink
+- **SYSTEM:** brink-db (`main_files_query`), brink-driver, brink-ide, brink-lsp, bevy-brink; ink surface
+- **SCOPE:** moderate
+- **WHAT:** (#3837) Every `INCLUDE` path in a story starts at the folder of its main file, whichever file the `INCLUDE` is in, as in ink. brink used the folder of the file with the `INCLUDE`. It no longer looks there: the error says what to write instead. A file's main file is the project's entry if that includes it, however deep. Otherwise it is the file at the top of its `INCLUDE`s, the first by path if there are several, and a file that nothing includes is its own. `ProjectDb::main_path` answers this for everything that reads or writes an `INCLUDE`. Moving a main file to another folder rewrites the paths in the files it includes.
+- **WHY:** Maintainer ruling. ink is the authority for `.ink`, and looking in both places would let a project work in brink and not in ink. **This revises the part of "Public diagnostic contract" (2026-06-14) that says `INCLUDE`s resolve relative to the including file's directory.** The paths that `read_file` is asked for still start with the host's own entry path.

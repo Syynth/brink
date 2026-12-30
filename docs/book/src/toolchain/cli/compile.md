@@ -2,6 +2,8 @@
 
 Compile `.ink` source files to bytecode. The input file is the story's entry point; `INCLUDE` directives are resolved automatically.
 
+As in ink, an `INCLUDE` path starts at the folder of the entry point, whichever file the `INCLUDE` is in. If `story.ink` includes `scenes/one.ink`, that file includes its neighbour with `INCLUDE scenes/two.ink`.
+
 ```sh
 brink compile <INPUT> [--output <OUTPUT>] [--dialect <strict-ink|brink>] [--types <gradual|strict>] [-D <CODE>]... [--warn <CODE>]... [--allow <CODE>]... [--debug-info]
 ```

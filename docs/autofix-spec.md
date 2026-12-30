@@ -284,13 +284,8 @@ re-deriving which `[lints]` levels suppress. The severity policy is
 per-caller, not global — the CLI resolves its own `AnalysisOptions` — which
 is why the set is an input to `Select` and not something `collect` invents.
 
-**Open gap:** the rule above is not yet universal in practice.
-`brink-lsp`'s `source.fixAll.brink` action (`fix_all_action`,
-`crates/brink-lsp/src/backend.rs`) builds `Select::all().with_tiers([Safe])`
-with no `excluding_codes` call, so it does not withdraw a `[lints]`
-`"allow"` code the way the studio's batch road does — tracked as issue
-#3494. (`brink fix`'s CLI road has the analogous gap tracked separately, as
-#3463.)
+`brink fix`, the LSP's `source.fixAll.brink` and the native studio fill it
+the same way (#3494): the set comes from `brink_ide::fix::hidden_codes`.
 
 ## 6. Policy — what is batchable, and when the editor acts
 
@@ -427,21 +422,13 @@ anything.
   and each survivor's action is skipped when `convert::diagnostic_to_lsp`
   (the same conversion the Problems-panel road uses) returns `None` for a
   `[lints] allow`-leveled code (#3173).
-  `source.fixAll.brink` is `fix_all(Select{tiers: [Safe]}, FixPolicy::
-  default())` — `[fix]`-table promotion does not reach it yet, since
-  reconciling `brink.toml`'s table with `brink_ide::fix::policy::FixPolicy`
-  is tracked as issue #3489, not built here (§6.1 covers only `[fix]`-code
-  validation, landed by #3447) — run on a private scratch
-  `IdeSession` that mirrors the live project's `AnalysisOptions` and every
-  loaded file's current source — **but not its native/ink roots or compile
-  entry**: `IdeSession` exposes no root or entry setter, so native module
-  identity in the scratch mints from each file's full absolute path rather
-  than the live project's mounted root, and with no entry configured, fix
-  selection falls back to every loaded file (including the mounted stdlib)
-  instead of the live compile closure. The fixes computed here can
-  therefore diverge from what the live diagnostics show; closing that gap
-  is tracked as issue #3458, which milestone 8 must land before the first
-  `Safe` fixer makes this path live. **Never the live db** either way: a
+  `source.fixAll.brink` applies every fix that the project's policy batches:
+  the Safe ones, and those that its `[fix]` table sets to `"auto"` (#3489).
+  Codes that `[lints]` allow are left out (#3494), and a fix that `[fix]`
+  sets to `"off"` is no quick fix either. It runs on
+  `IdeSession::copy_of(db)`, which has the live project's files, options,
+  entry and module roots, so it finds the same diagnostics (#3458).
+  **Never the live db** itself: a
   `codeAction` request fires continually to populate a client's lightbulb
   menu, not only right before an edit is accepted, so a batching pass that
   mutated the live project here would silently pre-fix files whose open
@@ -455,15 +442,10 @@ anything.
   batch (`return None`) rather than shipping a `WorkspaceEdit` with the
   rest silently applied. The action itself is computed only when a
   `codeAction` request's `context.only` explicitly names
-  `source.fixAll.brink` (or a shared prefix, `"source"`/`"source.fixAll"`),
-  and even then only after a cheap check — no scratch session is built at
-  all — that some registered fixer's `max_applicability` admits the
-  selected tiers; the whole-compilation pass itself is too expensive to pay
-  on every unfiltered lightbulb-menu request, and VS Code's own
-  fix-on-save always sends that filter. No registered fixer declares
-  `Safe` yet (§9's first-wave candidates are a later milestone), so
-  `source.fixAll.brink` is a correct no-op today — it starts batching the
-  moment the first one lands, once #3458 also closes.
+  `source.fixAll.brink` (or a shared prefix, `"source"`/`"source.fixAll"`):
+  the whole-compilation pass is too expensive to pay on every unfiltered
+  lightbulb-menu request, and VS Code's own fix-on-save always sends that
+  filter.
 - **wasm DTO** (`@brink-lang/web`): `FixJs { code, title,
   applicability, edits: FileEditJs[], caret? }`. *As built (#3377):*
   `fixes_at` / `fixes_at_doc` return it (offsets are UTF-16 file-absolute,

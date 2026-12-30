@@ -663,6 +663,29 @@ impl NativeProjects {
             .collect()
     }
 
+    /// The files that `path`'s `INCLUDE`s name, whether or not they are loaded.
+    pub(crate) fn include_targets(&self, path: &str) -> Vec<String> {
+        let targets = || {
+            let db = self.project_for_path(path)?;
+            let id = db.file_id(path)?;
+            let sites = db.hir(id)?.includes.iter();
+            let paths = sites.map(|site| site.file_path.as_str());
+            let paths = paths.filter(|path| !path.is_empty());
+            Some(
+                paths
+                    .filter_map(|path| db.resolve_include(id, path))
+                    .collect(),
+            )
+        };
+        targets().unwrap_or_default()
+    }
+
+    /// The file whose folder `path`'s `INCLUDE` paths start at.
+    pub(crate) fn main_path(&self, path: &str) -> Option<&str> {
+        let db = self.project_for_path(path)?;
+        db.main_path(db.file_id(path)?)
+    }
+
     /// The project db that owns an already-minted `FileId` (disjoint id
     /// ranges — see [`ID_STRIDE`]).
     fn project_for_file(&self, id: FileId) -> Option<&brink_db::ProjectDb> {

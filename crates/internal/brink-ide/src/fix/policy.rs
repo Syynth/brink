@@ -12,12 +12,9 @@
 //!
 //! Where the overrides come *from* is #3419's job (`brink.toml`'s `[fix]`
 //! table and `effective_fix_policy`); this type is the input the batching road
-//! takes, so both roads agree on what "batchable" means. The one exception is
-//! the `brink_project_config::FixPolicy -> FixMode` bridge itself
-//! ([`FixMode::from_config`]): both `brink-cli`'s `fix.rs` and
-//! `brink-web`'s `fix_batch.rs` used to hand-roll that three-way mapping
-//! independently (issue #3464), so it now lives here, as the one place it is
-//! decided, rather than being re-derived at each call site.
+//! takes, so both roads agree on what "batchable" means.
+//! [`FixPolicy::from_table`] is the one place that reads such a table, for the
+//! CLI, the language server and both studios.
 //!
 //! [`Applicability::Placeholder`] is never batchable however the policy is
 //! written (§3, "Batchable: never") — a promotion to [`FixMode::Auto`] cannot
@@ -115,6 +112,26 @@ impl FixPolicy {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The policy that a project's `[fix]` table sets, held down to
+    /// `ceiling`, the app's own limit (§6.2). A code that the compiler doesn't
+    /// have is left out: no fixer can match it.
+    #[must_use]
+    pub fn from_table(
+        table: &BTreeMap<String, brink_project_config::FixPolicy>,
+        ceiling: Option<brink_project_config::FixPolicy>,
+    ) -> Self {
+        let mut config = brink_project_config::ProjectConfig::default();
+        config.fix.clone_from(table);
+        let mut policy = Self::new();
+        for name in table.keys() {
+            let mode = FixMode::from_config(config.effective_fix_policy(name, ceiling));
+            if let (Some(code), Some(mode)) = (DiagnosticCode::from_str_code(name), mode) {
+                policy.set(code, mode);
+            }
+        }
+        policy
     }
 
     /// Override one code's mode.
