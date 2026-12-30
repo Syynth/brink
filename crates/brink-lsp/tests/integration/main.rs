@@ -2819,6 +2819,59 @@ fn market_vendor_cue_completes_across_files_without_opening_the_declaring_file()
 /// leaving out the ones it already includes and narrowed to what was typed,
 /// each an edit over the whole path typed so far rather than the word at the
 /// caret, which a path's `/` would split.
+/// Issue #3837: an included file's own `INCLUDE`s start at the main file's
+/// folder. The scan skips `target/`, so its files only get here by `INCLUDE`.
+#[test]
+fn a_nested_include_is_found_from_the_main_files_folder() {
+    const MAX_MESSAGES: u64 = 2000;
+    const MAIN: &str = "INCLUDE target/a.ink\n-> b\n";
+
+    let root = unique_tmp_dir("nested-include");
+    std::fs::create_dir_all(root.join("target")).unwrap();
+    std::fs::write(root.join("main.ink"), MAIN).unwrap();
+    std::fs::write(root.join("target/a.ink"), "INCLUDE target/b.ink\n").unwrap();
+    std::fs::write(root.join("target/b.ink"), "=== b ===\n-> END\n").unwrap();
+
+    let (mut child, mut stdin, mut stdout) = start_server_at(&root, None);
+    let main_uri = format!("file://{}", root.join("main.ink").display());
+    send(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {"textDocument": {
+                "uri": main_uri, "languageId": "ink", "version": 1, "text": MAIN,
+            }},
+        }),
+    );
+    let _ = wait_for_next_analysis_pass(&mut stdout, &main_uri, MAX_MESSAGES);
+    let definition = retry_request(
+        &mut stdin,
+        &mut stdout,
+        500,
+        |id| {
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "textDocument/definition",
+                "params": {
+                    "textDocument": {"uri": &main_uri},
+                    "position": {"line": 1, "character": 3},
+                },
+            })
+        },
+        |resp| resp["result"]["uri"].is_string(),
+    );
+
+    drop(stdin);
+    drop(stdout);
+    let _ = child.wait();
+    std::fs::remove_dir_all(&root).unwrap();
+
+    let target = definition["result"]["uri"].as_str().unwrap_or("");
+    assert!(target.ends_with("target/b.ink"), "{definition}");
+}
+
 #[test]
 fn an_include_path_completes_the_files_not_yet_included() {
     const MAX_MESSAGES: u64 = 2000;

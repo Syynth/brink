@@ -1321,10 +1321,11 @@ fn completions(
                 .file_ids()
                 .filter(|&file| !session.is_mounted_std(file))
                 .filter_map(|file| session.file_path(file));
+            let main = session.db().main_path(id).unwrap_or(path);
             let range =
                 u32::try_from(start).unwrap_or(u32::MAX)..u32::try_from(offset).unwrap_or(u32::MAX);
             return Some(
-                include_path_completions(path, source, start, offset, files)
+                include_path_completions(path, main, source, start, offset, files)
                     .into_iter()
                     .map(|file| Completion {
                         label: file.clone(),
@@ -1365,6 +1366,7 @@ fn completions(
     // is typed, then by how near its file is, then by name.
     let typed = brink_ide::typed_word(source, offset);
     let reachable = session.db().reachable_from(id);
+    let main = session.db().main_path(id).unwrap_or(path);
     let near = |file| {
         if file == id {
             0
@@ -1375,12 +1377,12 @@ fn completions(
         }
     };
     // A symbol declared in a file this one does not reach: that file, and
-    // its path from here. A parameter or temp is never imported.
+    // its path in an `INCLUDE`. A parameter or temp is never imported.
     let from = |info: &brink_ir::SymbolInfo| {
         (near(info.file) == 2 && !matches!(info.kind, SymbolKind::Param | SymbolKind::Temp))
             .then(|| session.file_path(info.file))
             .flatten()
-            .map(|target| (info.file, brink_db::compute_relative_path(path, target)))
+            .map(|target| (info.file, brink_db::compute_relative_path(main, target)))
     };
     let mut ranked: Vec<Ranked> = Vec::new();
 
@@ -2261,7 +2263,7 @@ mod tests {
         );
         session.update_source(
             "acts/one.ink",
-            "INCLUDE two.ink\n=== one ===\nOne.\n-> two\n".to_owned(),
+            "INCLUDE acts/two.ink\n=== one ===\nOne.\n-> two\n".to_owned(),
         );
         session.update_source("acts/two.ink", "=== two ===\nTwo.\n-> END\n".to_owned());
         session.refresh_analysis();
@@ -2279,8 +2281,8 @@ mod tests {
         targets.sort_unstable();
         assert_eq!(
             targets,
-            [("acts/one.ink", "2.ink"), ("story.ink", "acts/2.ink")],
-            "both includers re-pointed, each relative to itself"
+            [("acts/one.ink", "acts/2.ink"), ("story.ink", "acts/2.ink")],
+            "both includers re-pointed, from the main file's folder"
         );
 
         let MoveOutcome::Plan(plan) = move_folder(&session, "acts", "parts") else {
@@ -2295,8 +2297,8 @@ mod tests {
             .expect("one moved");
         assert_eq!(one.to, "parts/one.ink");
         assert!(
-            one.text.starts_with("INCLUDE two.ink"),
-            "a sibling include is still a sibling: {}",
+            one.text.starts_with("INCLUDE parts/two.ink"),
+            "its own include is re-pointed too: {}",
             one.text
         );
         let rewritten: Vec<&str> = plan.edits.iter().map(|e| e.new_text.as_str()).collect();

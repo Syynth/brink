@@ -885,8 +885,8 @@ export class EditorSession {
   /**
    * Mock of the real `compilation_closure` (#3017,
    * `crates/brink-web/src/editor/outline.rs`): the entry's transitive
-   * INCLUDE closure over {@link files}, resolved relative to the including
-   * file (mirroring `brink_db::resolve_include_path`). Empty before any
+   * INCLUDE closure over {@link files}, every path resolved from the entry's
+   * folder (mirroring `brink_db::resolve_include_path`). Empty before any
    * compile — the real one has no entry set then. Membership only;
    * consumers must not read order out of this (the real one is
    * topological).
@@ -904,7 +904,7 @@ export class EditorSession {
       for (const m of source.matchAll(/^\s*INCLUDE\s+(\S+)\s*$/gm)) {
         const target = m[1];
         if (target === undefined) continue;
-        const resolved = EditorSession.resolveIncludeTarget(path, target);
+        const resolved = EditorSession.resolveIncludeTarget(entry, target);
         if (this.files.has(resolved) && !seen.has(resolved)) {
           seen.add(resolved);
           queue.push(resolved);
@@ -914,12 +914,12 @@ export class EditorSession {
     return JSON.stringify([...seen]);
   }
 
-  /** Resolve an INCLUDE target relative to the including file's directory,
+  /** Resolve an INCLUDE target from the directory of the story's main file,
    *  normalizing `./` and `../` — the mock twin of
    *  `brink_db::resolve_include_path`. */
-  private static resolveIncludeTarget(fromPath: string, target: string): string {
-    const idx = fromPath.lastIndexOf("/");
-    const baseSegs = idx < 0 ? [] : fromPath.slice(0, idx).split("/");
+  private static resolveIncludeTarget(mainPath: string, target: string): string {
+    const idx = mainPath.lastIndexOf("/");
+    const baseSegs = idx < 0 ? [] : mainPath.slice(0, idx).split("/");
     for (const seg of target.split("/")) {
       if (seg === "" || seg === ".") continue;
       if (seg === "..") baseSegs.pop();

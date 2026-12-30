@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::io;
 
-use brink_db::{ProjectDb, resolve_include_path};
+use brink_db::{ProjectDb, compute_relative_path, resolve_include_path};
 use tracing::{debug, info};
 
 /// Errors from file discovery.
@@ -42,21 +42,28 @@ pub enum DiscoverError {
 /// Discover all files reachable via INCLUDEs from the entry point.
 ///
 /// Performs BFS: reads each file, parses it via `db.set_file()`, then follows
-/// its INCLUDEs. After all files are loaded, rebuilds the include graph and
-/// checks for cycles.
+/// its INCLUDEs, whose paths all start at the entry's folder (#3837). After all
+/// files are loaded, rebuilds the include graph and checks for cycles. `entry`
+/// becomes the database's entry, so that the graph has the same paths.
 pub fn discover<F>(db: &mut ProjectDb, entry: &str, read_file: &mut F) -> Result<(), DiscoverError>
 where
     F: FnMut(&str) -> Result<String, io::Error>,
 {
-    let mut queue: Vec<String> = vec![entry.to_string()];
+    // Each file with the `INCLUDE` that named it: the file it is in, its path.
+    let mut queue: Vec<(String, Option<(String, String)>)> = vec![(entry.to_string(), None)];
     let mut seen: HashSet<String> = HashSet::new();
 
-    while let Some(path) = queue.pop() {
+    while let Some((path, named_by)) = queue.pop() {
         if !seen.insert(path.clone()) {
             continue;
         }
 
-        let source = read_file(&path)?;
+        let source = match (read_file(&path), named_by) {
+            (Err(error), Some((file, include))) => {
+                return Err(unread_include(entry, &file, &include, &error, read_file).into());
+            }
+            (source, _) => source?,
+        };
         let file_id = db.set_file(&path, source);
 
         // Discover INCLUDEs
@@ -71,15 +78,16 @@ where
                     debug!(from = path, "skipping empty INCLUDE path (E037)");
                     continue;
                 }
-                let resolved = resolve_include_path(&path, &include.file_path);
+                let resolved = resolve_include_path(entry, &include.file_path);
                 if !seen.contains(&resolved) {
                     debug!(from = path, include = resolved, "discovered INCLUDE");
-                    queue.push(resolved);
+                    queue.push((resolved, Some((path.clone(), include.file_path.clone()))));
                 }
             }
         }
     }
 
+    db.set_entry(entry);
     // Rebuild include graph now that all files are loaded
     db.rebuild_include_graph();
 
@@ -91,6 +99,30 @@ where
 
     info!(files = seen.len(), "discovery complete");
     Ok(())
+}
+
+/// The error for `INCLUDE include` in `file`, whose file can't be read. brink
+/// used to look in `file`'s folder, so if there is one there, it says what to
+/// write instead.
+fn unread_include<F>(
+    entry: &str,
+    file: &str,
+    include: &str,
+    error: &io::Error,
+    read_file: &mut F,
+) -> io::Error
+where
+    F: FnMut(&str) -> Result<String, io::Error>,
+{
+    let nearby = resolve_include_path(file, include);
+    let reason = if nearby != resolve_include_path(entry, include) && read_file(&nearby).is_ok() {
+        let path = compute_relative_path(entry, &nearby);
+        format!("INCLUDE paths start at the folder of {entry}, so write `INCLUDE {path}`")
+    } else {
+        error.to_string()
+    };
+    let message = format!("can't read `INCLUDE {include}` in {file}: {reason}");
+    io::Error::new(error.kind(), message)
 }
 
 #[cfg(test)]
@@ -128,6 +160,40 @@ mod tests {
     #[test]
     fn resolve_deep_nesting() {
         assert_eq!(resolve_include_path("a/b/c.ink", "d/e.ink"), "a/b/d/e.ink");
+    }
+
+    /// Issue #3837: the error names the `INCLUDE`, and the path to write if the
+    /// file is where brink used to look, next to the file with the `INCLUDE`.
+    #[test]
+    fn a_missing_include_says_where_it_is() {
+        let error = |files: &[(&str, &str)]| {
+            let read = |path: &str| {
+                let file = files.iter().find(|(name, _)| *name == path);
+                file.map(|(_, source)| (*source).to_owned())
+                    .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no file"))
+            };
+            let result = crate::Driver::new().discover("story/main.ink", read);
+            result.err().map(|error| error.to_string())
+        };
+        let main = ("story/main.ink", "INCLUDE sub/a.ink\n-> END\n");
+        let a = ("story/sub/a.ink", "INCLUDE b.ink\n");
+        assert_eq!(
+            error(&[main]).as_deref(),
+            Some("I/O error: can't read `INCLUDE sub/a.ink` in story/main.ink: no file")
+        );
+        assert_eq!(
+            error(&[main, a]).as_deref(),
+            Some("I/O error: can't read `INCLUDE b.ink` in story/sub/a.ink: no file")
+        );
+        assert_eq!(
+            error(&[main, a, ("story/sub/b.ink", "")]).as_deref(),
+            Some(
+                "I/O error: can't read `INCLUDE b.ink` in story/sub/a.ink: INCLUDE paths \
+                 start at the folder of story/main.ink, so write `INCLUDE sub/b.ink`"
+            )
+        );
+        assert_eq!(error(&[main, a, ("story/b.ink", "")]), None);
+        assert_eq!(error(&[]).as_deref(), Some("I/O error: no file"));
     }
 
     /// #1504(b), reachable form: an editor session that admits an

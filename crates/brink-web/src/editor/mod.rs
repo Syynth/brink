@@ -2194,7 +2194,7 @@ mod tests {
         s.update_file("lib.ink", "=== helper ===\n-> END\n");
         s.update_file(
             "chapters/intro.ink",
-            "INCLUDE ../lib.ink\nINCLUDE scene.ink\n-> END\n",
+            "INCLUDE lib.ink\nINCLUDE chapters/scene.ink\n-> END\n",
         );
         s.update_file("chapters/scene.ink", "=== scene ===\n-> END\n");
 
@@ -2211,15 +2211,11 @@ mod tests {
             .find(|m| m["new_path"] == "book/chapters/intro.ink")
             .unwrap();
         assert_eq!(intro["old_path"], "chapters/intro.ink");
-        // Outbound: ../lib.ink now two levels deep; sibling stays bare.
-        let intro_src = intro["new_source"].as_str().unwrap();
-        assert!(
-            intro_src.contains("INCLUDE ../../lib.ink"),
-            "outbound not recomputed: {intro_src}"
-        );
-        assert!(
-            intro_src.contains("INCLUDE scene.ink"),
-            "sibling include should stay bare: {intro_src}"
+        // The paths start at main.ink's folder (#3837), so only the moved
+        // file's changes.
+        assert_eq!(
+            intro["new_source"],
+            "INCLUDE lib.ink\nINCLUDE book/chapters/scene.ink\n-> END\n"
         );
 
         // Inbound: main re-points into the new folder, delivered as full source.

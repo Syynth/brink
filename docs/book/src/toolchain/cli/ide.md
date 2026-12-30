@@ -313,9 +313,9 @@ The new name is the `--to` flag. Preview JSON: `{ "edits": [{ "location", "old",
 
 ### `move-file` — relocate a file, rewriting `INCLUDE`s
 
-Paths are **project-relative** (as they appear in `INCLUDE`s). Rewrites both
-inbound `INCLUDE`s (other files that pointed at the old path) and the moved
-file's own outbound relative `INCLUDE`s. On `--write`, missing destination
+Paths are **project-relative**. Rewrites the `INCLUDE`s that name the file.
+Moving the entry file to another folder rewrites every `INCLUDE` path in the
+story, since they all start at its folder. On `--write`, missing destination
 directories are created.
 
 ```sh

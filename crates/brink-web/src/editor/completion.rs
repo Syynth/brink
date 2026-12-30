@@ -24,8 +24,11 @@ impl EditorSession {
             .filter_map(|file| db.file_path(file));
         let typed = abs_offset.saturating_sub(u32::try_from(start).unwrap_or(u32::MAX));
         let replace_from = Some(offset.saturating_sub(typed));
+        let main = db.file_id(path).and_then(|file| db.main_path(file));
+        let main = main.unwrap_or(path);
+        let end = abs_offset as usize;
         let items: Vec<CompletionItemJs> =
-            brink_ide::include_path_completions(path, source, start, abs_offset as usize, files)
+            brink_ide::include_path_completions(path, main, source, start, end, files)
                 .into_iter()
                 .map(|file| CompletionItemJs {
                     name: file,

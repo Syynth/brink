@@ -24,6 +24,7 @@ mod issue_2134_harvest_completion;
 mod issue_2289_cross_file_claiming;
 mod issue_2329_non_source_documents;
 mod issue_3088_module_arbitration_diagnostics;
+mod issue_3837_include_paths;
 mod issue_3838_shared_root_temps;
 mod issue_460_shared_chunk_ctx;
 mod issue_786_external_handle_check;

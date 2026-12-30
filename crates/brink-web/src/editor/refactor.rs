@@ -54,8 +54,8 @@ impl EditorSession {
         }
     }
 
-    /// Rename or move a file, rewriting every `INCLUDE` that resolves to it
-    /// (inbound) plus the moved file's own relative includes (outbound).
+    /// Rename or move a file, rewriting every `INCLUDE` that names it and,
+    /// when it's a main file, every `INCLUDE` path that starts at its folder.
     /// Returns JSON `StructuralResult` or error: `new_source` is the moved file's
     /// content to write at `new`, `cross_file_edits` carry the referencing
     /// files' rewrites. The op computes edits only — the caller applies them
@@ -77,9 +77,8 @@ impl EditorSession {
 
     /// Atomically rename or move a directory (#314): relocate every file under
     /// `old_prefix` to `new_prefix`, rewriting all affected `INCLUDE`s against a
-    /// single pre-move snapshot (moved files' outbound includes, inbound includes
-    /// from files outside the folder, and intra-folder sibling includes — all
-    /// mutually consistent). Returns JSON `DirMoveResult`: `moved_files` are the
+    /// single pre-move snapshot (in the moved files and in the files outside the
+    /// folder). Returns JSON `DirMoveResult`: `moved_files` are the
     /// relocated files (`old_path`, `new_path`, rewritten `new_source`),
     /// `cross_file_edits` carry the outside referrers' rewrites. `safe` +
     /// `introduced_diagnostics` are the shared safe-by-default breakage gate. The

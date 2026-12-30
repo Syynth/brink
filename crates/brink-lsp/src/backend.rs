@@ -899,7 +899,10 @@ impl Backend {
         self.analysis_trigger.notify_one();
     }
 
-    /// Chase INCLUDE directives from a file that's already in the db.
+    /// Load every file that `paths`, which are in the db, include, however deep.
+    ///
+    /// The db works out which files those are, as its answer depends on the
+    /// files it has: an `INCLUDE` path starts at the story's main file's folder.
     ///
     /// Deliberately never checks `brink_source_tree::is_ignored_dir` (see
     /// that function's "Admission policy" doc): an `INCLUDE` target is an
@@ -907,56 +910,40 @@ impl Backend {
     /// not something this code discovered by scanning a directory, so an
     /// `INCLUDE node_modules/shared/lib.ink` is loaded like any other
     /// include (issue #1424).
-    fn chase_includes(&self, path: &str) {
-        let includes = {
-            let db = lock_db(&self.db);
-            let Some(fid) = db.file_id(path) else {
-                return;
-            };
-            let Some(hir) = db.hir(fid) else { return };
-            hir.includes
-                .iter()
-                .map(|inc| inc.file_path.clone())
-                .collect::<Vec<_>>()
-        };
-
-        let base_dir = std::path::Path::new(path).parent();
-        for inc_path in &includes {
-            if let Some(resolved) =
-                base_dir.map(|d| d.join(inc_path).to_string_lossy().into_owned())
-            {
-                self.load_file_from_disk(&resolved);
+    fn chase_includes(&self, paths: Vec<String>) {
+        let mut seen: std::collections::HashSet<String> = paths.iter().cloned().collect();
+        let mut queue = paths;
+        while let Some(path) = queue.pop() {
+            let targets = lock_db(&self.db).include_targets(&path);
+            for target in targets {
+                if seen.insert(target.clone()) {
+                    self.load_file_from_disk(&target);
+                    queue.push(target);
+                }
             }
         }
     }
 
     /// Load a file from disk into the database if not already present.
-    /// Recursively chases INCLUDE directives.
     ///
     /// This is the shared admission sink for every explicit-path load —
-    /// [`Self::chase_includes`] (an `INCLUDE` target) and [`Self::walk_and_load`]
-    /// (a path `collect_source_files` produced while walking the workspace
-    /// root) both call it, and it recurses into itself while chasing
-    /// further includes. It never applies `brink_source_tree::is_ignored_dir`
-    /// itself, because each caller has already decided: `collect_source_files`
-    /// prunes ignored directories upstream during the walk, while
-    /// `chase_includes` and `did_open` deliberately admit unconditionally,
-    /// per `brink_source_tree::is_ignored_dir`'s "Admission policy" doc
+    /// [`Self::chase_includes`] (an `INCLUDE` target) and
+    /// [`Self::load_workspace_files`] (a path `collect_source_files` produced
+    /// while walking the workspace root) both call it. It never applies
+    /// `brink_source_tree::is_ignored_dir` itself, because each caller has
+    /// already decided: `collect_source_files` prunes ignored directories
+    /// upstream during the walk, while `chase_includes` and `did_open`
+    /// deliberately admit unconditionally, per
+    /// `brink_source_tree::is_ignored_dir`'s "Admission policy" doc
     /// (issue #1424).
     fn load_file_from_disk(&self, path: &str) {
-        // Check if already loaded
-        {
-            let db = lock_db(&self.db);
-            if db.file_id(path).is_some() {
-                return;
-            }
+        if lock_db(&self.db).file_id(path).is_some() {
+            return;
         }
-
         let Ok(contents) = std::fs::read_to_string(path) else {
             tracing::warn!(path, "failed to read file from disk");
             return;
         };
-
         let mut db = lock_db(&self.db);
         // Double-check under lock
         if db.file_id(path).is_some() {
@@ -964,34 +951,8 @@ impl Backend {
         }
         db.set_file(path, contents);
         // Content added — advance the generation under this same lock (see
-        // `mutate_db`); this path can't use the helper because it keeps reading
-        // the db (include chasing) after the mutation.
+        // `mutate_db`).
         db.advance_generation();
-
-        // Collect includes to chase (release the lock first)
-        let includes = db
-            .file_id(path)
-            .and_then(|fid| db.hir(fid))
-            .map_or_default(|hir| {
-                hir.includes
-                    .iter()
-                    .map(|inc| inc.file_path.clone())
-                    .collect::<Vec<_>>()
-            });
-        let base_dir = std::path::Path::new(path).parent();
-        let resolved: Vec<String> = includes
-            .iter()
-            .filter_map(|inc_path| {
-                base_dir
-                    .map(|d| d.join(inc_path))
-                    .map(|p| p.to_string_lossy().into_owned())
-            })
-            .collect();
-        drop(db);
-
-        for resolved_path in resolved {
-            self.load_file_from_disk(&resolved_path);
-        }
     }
 
     /// Scan workspace directories for source files (`.ink` and `.brink`) and
@@ -1002,26 +963,23 @@ impl Backend {
             Err(poisoned) => poisoned.into_inner().clone(),
         };
 
+        // All of them before any `INCLUDE` is followed: until its story's main
+        // file is there, a file's paths would start at the wrong folder.
+        let mut paths = Vec::new();
         for root in &roots {
-            self.walk_and_load(root);
+            for path in collect_source_files(root) {
+                let path = path.to_string_lossy().into_owned();
+                self.load_file_from_disk(&path);
+                paths.push(path);
+            }
         }
+        self.chase_includes(paths);
 
         // Rebuild include graph now that all files are loaded — set_file
         // can only create edges to files already in the db, so files loaded
         // before their include targets will have missing edges.
         let mut db = lock_db(&self.db);
         db.rebuild_include_graphs();
-    }
-
-    /// Recursively walk a directory, loading every source file it holds. The
-    /// walk itself is delegated to [`collect_source_files`] — a free function
-    /// with no `Client` dependency — so pruning can be unit-tested directly
-    /// without standing up a full `Backend` (issue #1402).
-    fn walk_and_load(&self, dir: &std::path::Path) {
-        for path in collect_source_files(dir) {
-            let path_str = path.to_string_lossy().into_owned();
-            self.load_file_from_disk(&path_str);
-        }
     }
 }
 
@@ -1081,6 +1039,7 @@ fn is_source_path(path: &std::path::Path) -> bool {
 /// split it.
 fn include_completion_items(
     path: &str,
+    main: &str,
     source: &str,
     start: usize,
     byte_offset: usize,
@@ -1096,6 +1055,7 @@ fn include_completion_items(
     );
     include_path_completions(
         path,
+        main,
         source,
         start,
         byte_offset,
@@ -2092,7 +2052,7 @@ impl LanguageServer for Backend {
         self.mutate_db(|db| db.set_file(&path, params.text_document.text));
 
         // Chase INCLUDE directives — load referenced files from disk
-        self.chase_includes(&path);
+        self.chase_includes(vec![path.clone()]);
 
         self.publish_perfile_diagnostics(&path, Some(params.text_document.version))
             .await;
@@ -2472,9 +2432,14 @@ impl LanguageServer for Backend {
         // The native surface has no `INCLUDE`.
         if let CompletionContext::IncludePath { start } = ctx {
             if !is_native_path(&path) {
-                let files = lock_db(&self.db).author_files_for_path(&path);
+                let (files, main) = {
+                    let db = lock_db(&self.db);
+                    let main = db.main_path(&path).unwrap_or(&path).to_owned();
+                    (db.author_files_for_path(&path), main)
+                };
+                let source = &snap.source;
                 let items =
-                    include_completion_items(&path, &snap.source, start, byte_offset, &files);
+                    include_completion_items(&path, &main, source, start, byte_offset, &files);
                 return Ok(Some(CompletionResponse::Array(items)));
             }
             ctx = CompletionContext::General;
@@ -4041,7 +4006,7 @@ mod tests {
 
     /// #1402 regression, mirroring #1381's `real_fs_list_skips_ignored_dirs`
     /// shape (`crates/internal/brink-driver/src/source_tree.rs`):
-    /// `collect_source_files` — the walk `Backend::walk_and_load` delegates to
+    /// `collect_source_files` — the walk `Backend::load_workspace_files` delegates to
     /// — must never descend into `target/`, `.git/`, or `node_modules/`.
     /// The fixture plants an unparseable file directly under `target/`
     /// (garbage ink syntax, not merely a stray file) to prove the walk is

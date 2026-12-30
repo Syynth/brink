@@ -304,16 +304,17 @@ impl Driver {
 ### Include path resolution
 
 ```rust
-/// Resolve an INCLUDE path relative to the including file's directory.
+/// Resolve an INCLUDE path from the directory of the story's main file,
+/// whichever file the INCLUDE is in (#3837).
 ///
 /// Uses string-based resolution (splits on '/') rather than std::path::Path,
 /// since ink paths are always '/'-separated regardless of platform.
-pub fn resolve_include_path(from_file: &str, include_path: &str) -> String;
+pub fn resolve_include_path(main_file: &str, include_path: &str) -> String;
 ```
 
 Implementation:
 ```rust
-pub fn resolve_include_path(from_file: &str, include_path: &str) -> String {
+pub fn resolve_include_path(main_file: &str, include_path: &str) -> String {
     match from_file.rfind('/') {
         Some(i) => format!("{}/{include_path}", &from_file[..i]),
         None => include_path.to_string(),

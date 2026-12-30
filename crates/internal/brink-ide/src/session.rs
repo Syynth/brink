@@ -738,6 +738,9 @@ impl IdeSession {
                 .unwrap_or_default();
             db.update_file(path, source);
         }
+        if let Some(entry) = self.db.entry().and_then(|entry| self.db.file_path(entry)) {
+            db.set_entry(entry);
+        }
         // The gate db's own options input (#1553), so any query a caller
         // reads back off the returned db is judged under the same policy as
         // the session's — not `AnalysisOptions::default()`.
@@ -763,7 +766,8 @@ impl IdeSession {
     /// the current paths and only substitutes sources), this replaces the whole
     /// project, so files may appear at *different* paths than they do now. Used
     /// by directory rename/move (#314), where the gate must model files that
-    /// have relocated to new keys.
+    /// have relocated to new keys. `entry` is the entry file's path there: which
+    /// folder `INCLUDE` paths start at depends on it.
     ///
     /// Returns the fresh analysis paired with the throwaway `ProjectDb` it ran
     /// against — the db owns the new `FileId`s, so callers must resolve any
@@ -772,10 +776,14 @@ impl IdeSession {
     pub fn analyze_projection(
         &self,
         projection: &std::collections::BTreeMap<String, String>,
+        entry: Option<&str>,
     ) -> (AnalysisResult, ProjectDb) {
         let mut db = ProjectDb::new();
         for (path, source) in projection {
             db.update_file(path, source.clone());
+        }
+        if let Some(entry) = entry {
+            db.set_entry(entry);
         }
         // Same as `analyze_overlay` (#1553): the gate db is judged under the
         // session's options, not the defaults.
@@ -1396,7 +1404,7 @@ EXTERNAL add_state(who)
 
         let mut projection = std::collections::BTreeMap::new();
         projection.insert("t.ink".to_string(), BRINK_EXT_SRC.to_string());
-        let (projection_result, _db) = session.analyze_projection(&projection);
+        let (projection_result, _db) = session.analyze_projection(&projection, None);
         assert!(
             !projection_result
                 .diagnostics
@@ -1608,7 +1616,7 @@ EXTERNAL add_state(who)
             "t.ink".to_string(),
             "=== noop(x) ===\nHello.\n-> DONE\n".to_string(),
         );
-        let (projection_result, _db) = session.analyze_projection(&projection);
+        let (projection_result, _db) = session.analyze_projection(&projection, None);
         assert!(
             projection_result
                 .diagnostics

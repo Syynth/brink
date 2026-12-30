@@ -367,7 +367,8 @@ pub fn match_rank(typed: &str, label: &str) -> Option<u8> {
 }
 
 /// The files an `INCLUDE` line in `including` (a project key, `/`-separated)
-/// can name, as paths relative to its folder, sorted. Every `.ink` file in
+/// can name, as paths relative to the folder of `main`, the story's main file
+/// (#3837), sorted. Every `.ink` file in
 /// `files` except the including file itself, the files it already includes,
 /// and the mounted `std/` (decision log 2026-12-04, "INCLUDE path completion
 /// lives in brink-ide and offers files not yet included").
@@ -380,6 +381,7 @@ pub fn match_rank(typed: &str, label: &str) -> Option<u8> {
 #[must_use]
 pub fn include_path_completions<'a>(
     including: &str,
+    main: &str,
     source: &str,
     start: usize,
     byte_offset: usize,
@@ -399,7 +401,7 @@ pub fn include_path_completions<'a>(
         .filter(|&(line, _)| line != caret_line)
         .filter_map(|(_, text)| text.trim_start().strip_prefix("INCLUDE"))
         .filter(|rest| rest.starts_with(char::is_whitespace))
-        .map(|rest| brink_db::resolve_include_path(including, rest.trim()))
+        .map(|rest| brink_db::resolve_include_path(main, rest.trim()))
         .collect();
     let mut paths: Vec<String> = files
         .into_iter()
@@ -410,7 +412,7 @@ pub fn include_path_completions<'a>(
         })
         .filter(|file| *file != including && !file.starts_with("std/"))
         .filter(|file| !included.contains(*file))
-        .map(|file| brink_db::compute_relative_path(including, file))
+        .map(|file| brink_db::compute_relative_path(main, file))
         .filter(|path| path.to_lowercase().contains(&typed))
         .collect();
     paths.sort_by_key(|path| (!path.to_lowercase().starts_with(&typed), path.clone()));
@@ -514,9 +516,23 @@ mod tests {
         let source = "INCLUDE ../shared/util.ink\nINCLUDE \n";
         let caret = source.len() - 1;
         assert_eq!(
-            include_path_completions("chapters/one.ink", source, caret, caret, files),
+            include_path_completions(
+                "chapters/one.ink",
+                "chapters/one.ink",
+                source,
+                caret,
+                caret,
+                files
+            ),
             ["../story.ink", "two.ink"],
             "not itself, not one it includes, not std/, only .ink"
+        );
+        let source = "INCLUDE shared/util.ink\nINCLUDE \n";
+        let caret = source.len() - 1;
+        assert_eq!(
+            include_path_completions("chapters/one.ink", "story.ink", source, caret, caret, files),
+            ["chapters/two.ink", "story.ink"],
+            "in a story whose main file is in another folder"
         );
     }
 
@@ -526,13 +542,13 @@ mod tests {
         let source = "INCLUDE ART\n";
         let (start, caret) = (8, 11);
         assert_eq!(
-            include_path_completions("one.ink", source, start, caret, files),
+            include_path_completions("one.ink", "one.ink", source, start, caret, files),
             ["art.ink", "parts/three.ink", "parts/two.ink"],
             "containing it, ignoring case, the ones starting with it first"
         );
         let source = "INCLUDE parts/tw\n";
         assert_eq!(
-            include_path_completions("one.ink", source, 8, 16, files),
+            include_path_completions("one.ink", "one.ink", source, 8, 16, files),
             ["parts/two.ink"]
         );
     }
@@ -541,7 +557,7 @@ mod tests {
     fn include_completion_still_offers_the_file_on_the_caret_line() {
         let source = "INCLUDE two.ink\n";
         assert_eq!(
-            include_path_completions("one.ink", source, 8, 10, ["one.ink", "two.ink"]),
+            include_path_completions("one.ink", "one.ink", source, 8, 10, ["one.ink", "two.ink"]),
             ["two.ink"]
         );
     }

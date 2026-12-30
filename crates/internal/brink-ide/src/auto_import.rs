@@ -81,7 +81,8 @@ pub fn ensure_include(
         .hir(current_id)
         .ok_or_else(|| AutoImportError::CurrentNotFound(current.to_owned()))?;
 
-    let rel = relative_include(current, target);
+    let main = session.db().main_path(current_id).unwrap_or(current);
+    let rel = relative_include(main, target);
     let edit = insertion_edit(hir, source, &rel);
 
     Ok(AutoImport {
@@ -97,10 +98,10 @@ pub fn include_insertion_edit(hir: &brink_ir::HirFile, source: &str, rel_path: &
     insertion_edit(hir, source, rel_path)
 }
 
-/// Compute the relative `INCLUDE` target from `current` to `target`,
-/// normalizing a leading `./` (a same-directory include is written bare).
-fn relative_include(current: &str, target: &str) -> String {
-    let rel = compute_relative_path(current, target);
+/// Compute what an `INCLUDE` of `target` says in a story whose main file is
+/// `main` (#3837), normalizing a leading `./` (a same-directory include is written bare).
+fn relative_include(main: &str, target: &str) -> String {
+    let rel = compute_relative_path(main, target);
     rel.strip_prefix("./").unwrap_or(&rel).to_owned()
 }
 
@@ -362,6 +363,19 @@ mod tests {
         let edit = result.edit.expect("edit");
         let after = applied("INCLUDE a.ink\n== hub ==\n", &edit);
         assert_eq!(after, "INCLUDE a.ink\nINCLUDE b.ink\n== hub ==\n");
+    }
+
+    /// Issue #3837: the path starts at the main file's folder.
+    #[test]
+    fn an_include_added_to_a_nested_file_goes_by_the_main_file() {
+        let session = session_with(&[
+            ("main.ink", "INCLUDE sub/a.ink\n"),
+            ("sub/a.ink", "== a ==\n"),
+            ("sub/b.ink", "== b ==\n"),
+        ]);
+        let result = ensure_include(&session, "sub/a.ink", "sub/b.ink").expect("ensure");
+        let after = applied("== a ==\n", &result.edit.expect("edit"));
+        assert_eq!(after, "INCLUDE sub/b.ink\n== a ==\n");
     }
 
     #[test]

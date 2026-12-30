@@ -200,7 +200,7 @@ fn the_projection_gate_uses_the_native_rule_set_too() {
     let session = native_session();
     let projection =
         std::collections::BTreeMap::from([("moved/main.brink".to_owned(), MAIN.to_owned())]);
-    let (result, db) = session.analyze_projection(&projection);
+    let (result, db) = session.analyze_projection(&projection, None);
 
     assert!(
         has(&ink_arm_from_db(&session, &db), DiagnosticCode::E051),

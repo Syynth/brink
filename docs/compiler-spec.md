@@ -133,7 +133,7 @@ The weave folder (`fold_weave`) converts a flat stream of `WeaveItem`s (choices,
 - **Input:** entry file path + `read_file` callback
 - **Output:** fully populated `ProjectDb` with all reachable files parsed and lowered
 
-`brink-driver::Driver::discover()` performs BFS INCLUDE resolution starting from the entry file — each discovered file is parsed and lowered (pass 1) via `ProjectDb::set_file()`, and its INCLUDE declarations are followed transitively. Include path resolution is string-based (splits on `/`), not `std::path`-based, since ink uses `/` as path separator universally.
+`brink-driver::Driver::discover()` performs BFS INCLUDE resolution starting from the entry file — each discovered file is parsed and lowered (pass 1) via `ProjectDb::set_file()`, and its INCLUDE declarations are followed transitively. As in ink, every path starts at the folder of the entry file, whichever file the INCLUDE is in (#3837); `ProjectDb::main_path` gives the file it starts at where no entry is set. Include path resolution is string-based (splits on `/`), not `std::path`-based, since ink uses `/` as path separator universally.
 
 `ProjectDb` is the stateful, incremental cache used by both the compiler (one-shot) and LSP (long-lived). It caches:
 - Parsed CST (rowan green tree) per file

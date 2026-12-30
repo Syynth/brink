@@ -37,6 +37,7 @@ pub mod hover;
 pub mod import_block;
 pub mod import_fix;
 pub mod include_block;
+mod include_moves;
 mod inferred_types;
 pub mod inlay_hints;
 pub mod line_convert;

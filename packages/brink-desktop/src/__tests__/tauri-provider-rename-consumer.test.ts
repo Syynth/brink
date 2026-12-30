@@ -145,13 +145,13 @@ describe("ProjectSession over TauriFileProvider: atomic rename persists the rewr
     // stale INCLUDE paths, even though the session looks correct.
     captureWatcherCallback();
 
-    // `a/scene.ink` includes `../lib/util.ink`, which resolves from `a/` to
-    // `lib/util.ink`. Moving it to `b/deep/` changes what that relative path
-    // resolves to, so the moved file's own source MUST be rewritten.
+    // Every INCLUDE path starts at the main file's folder (#3837). Moving
+    // `a/main.ink` to `b/deep/` changes what its own path means, so its
+    // source MUST be rewritten, and so must the path in the file it includes.
     const files = new Map<string, string>([
-      ["main.ink", "INCLUDE a/scene.ink\n\n-> scene\n"],
-      ["a/scene.ink", "INCLUDE ../lib/util.ink\n\n== scene\nHello.\n-> END\n"],
-      ["lib/util.ink", "== util\n-> END\n"],
+      ["a/main.ink", "INCLUDE ../lib/util.ink\n\n-> util\n"],
+      ["lib/util.ink", "INCLUDE ../lib/more.ink\n\n== util\n-> more\n"],
+      ["lib/more.ink", "== more\nHello.\n-> END\n"],
     ]);
     invoke.mockImplementation((cmd: string, args?: Record<string, unknown>) => {
       switch (cmd) {
@@ -183,22 +183,24 @@ describe("ProjectSession over TauriFileProvider: atomic rename persists the rewr
     });
 
     const provider = new TauriFileProvider("/proj");
-    const project = new ProjectSession({ provider, entryFile: "main.ink" });
+    const project = new ProjectSession({ provider, entryFile: "a/main.ink" });
     await project.initialize();
 
-    const renameResult = await project.renameFile("a/scene.ink", "b/deep/scene.ink");
+    const renameResult = await project.renameFile("a/main.ink", "b/deep/main.ink");
     // #2918: the result carries the breakage-gate verdict too; this move
-    // rewrites main.ink's INCLUDE and stays safe.
-    expect(renameResult.referrers).toEqual(["main.ink"]);
+    // rewrites util.ink's INCLUDE and stays safe.
+    expect(renameResult.referrers).toEqual(["lib/util.ink"]);
     expect(renameResult.safe).toBe(true);
 
     // THE assertion this issue exists for: what is on DISK at the new path,
     // with no edit having dirtied the file since the rename.
-    const onDisk = files.get("b/deep/scene.ink");
+    const onDisk = files.get("b/deep/main.ink");
     expect(onDisk).toContain("INCLUDE ../../lib/util.ink");
     expect(onDisk).not.toContain("INCLUDE ../lib/util.ink");
     // ...and it agrees with the session, so the two can't drift.
-    expect(onDisk).toBe(project.getSession().getFileSource("b/deep/scene.ink"));
-    expect(files.has("a/scene.ink")).toBe(false);
+    expect(onDisk).toBe(project.getSession().getFileSource("b/deep/main.ink"));
+    expect(files.has("a/main.ink")).toBe(false);
+    // The included file's edit waits for the next save, like any other.
+    expect(project.getSession().getFileSource("lib/util.ink")).toContain("INCLUDE ../../lib/more.ink");
   });
 });

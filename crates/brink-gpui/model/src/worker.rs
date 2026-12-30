@@ -2376,7 +2376,7 @@ mod tests {
 
     #[test]
     fn an_include_path_completes_the_files_not_yet_included() {
-        // #3731: relative to the including file, not itself, not one it
+        // #3731: from the main file's folder, not itself, not one it
         // includes already, not std/, narrowed to what was typed, and each
         // replacing the whole path.
         let tree = Tree::new(

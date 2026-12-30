@@ -675,7 +675,7 @@ fn emit_move_mutation(
     mode: &MutOpts,
 ) -> Result<ExitCode, String> {
     let m = mode.flags.mode();
-    let introduced = project.introduced_diagnostics(entry, &mutation.edited, Some(old))?;
+    let introduced = project.introduced_diagnostics(entry, &mutation.edited, Some((old, new)))?;
 
     if !matches!(m, Mode::Preview) && !introduced.is_empty() && !mode.flags.unsafe_mode {
         let mut err = io::stderr().lock();

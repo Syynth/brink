@@ -90,12 +90,11 @@ fn include_target(
     offset: rowan::TextSize,
 ) -> Option<LocationResult> {
     let hir = db.hir(file_id)?;
-    let from = db.file_path(file_id)?;
     let site = hir
         .includes
         .iter()
         .find(|inc| inc.ptr.text_range().contains_inclusive(offset))?;
-    let target = db.file_id(&brink_db::resolve_include_path(from, &site.file_path))?;
+    let target = db.file_id(&db.resolve_include(file_id, &site.file_path)?)?;
     Some(LocationResult {
         file: target,
         range: TextRange::empty(rowan::TextSize::from(0)),
@@ -539,6 +538,18 @@ fn main() {
   let n = g.greet(3);
 }
 ";
+
+    /// Issue #3837: the path starts at the main file's folder.
+    #[test]
+    fn goto_definition_on_an_include_in_a_nested_file() {
+        let mut session = IdeSession::new();
+        session.update_and_analyze("main.ink", "INCLUDE sub/a.ink\n".to_owned());
+        let a = session.update_and_analyze("sub/a.ink", "INCLUDE sub/b.ink\n".to_owned());
+        let b = session.update_and_analyze("sub/b.ink", "VAR b = 1\n".to_owned());
+        let analysis = session.analysis().expect("analysis");
+        let found = goto_definition(session.db(), analysis, a, TextSize::from(10));
+        assert_eq!(found.map(|found| found.file), Some(b));
+    }
 
     /// go-to-def for the first occurrence of `needle` in a native `.brink`
     /// fixture (B3a UFCS resolution is native-only).

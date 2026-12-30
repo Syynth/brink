@@ -1,6 +1,56 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use brink_ir::FileId;
 
 use crate::determinism::{LookupMap, LookupSet};
+
+/// Works out each file's main file: the one whose folder the file's `INCLUDE`
+/// paths start at, as in ink (#3837). That is `entry` for every file it
+/// includes. Of the rest it is a file that no other includes, the first one in
+/// `files` if several fit; and where files include each other in a circle, the
+/// first of those.
+///
+/// `included_by_main` gives everything a file includes, however deep, if it is
+/// the main file.
+pub(crate) fn main_files(
+    files: &[FileId],
+    entry: Option<FileId>,
+    mut included_by_main: impl FnMut(FileId) -> BTreeSet<FileId>,
+) -> BTreeMap<FileId, FileId> {
+    fn claim(mains: &mut BTreeMap<FileId, FileId>, main: FileId, included: &BTreeSet<FileId>) {
+        mains.entry(main).or_insert(main);
+        for &file in included {
+            mains.entry(file).or_insert(main);
+        }
+    }
+
+    let mut mains = BTreeMap::new();
+    if let Some(entry) = entry.filter(|entry| files.contains(entry)) {
+        claim(&mut mains, entry, &included_by_main(entry));
+    }
+    let mut left: Vec<(FileId, BTreeSet<FileId>)> = files
+        .iter()
+        .filter(|file| !mains.contains_key(file))
+        .map(|&file| (file, included_by_main(file)))
+        .collect();
+    while !left.is_empty() {
+        let mut inner = BTreeSet::new();
+        for (file, included) in &left {
+            inner.extend(included.iter().copied().filter(|other| other != file));
+        }
+        let circles_only = left.iter().all(|(file, _)| inner.contains(file));
+        for (file, included) in &left {
+            if circles_only || !inner.contains(file) {
+                claim(&mut mains, *file, included);
+            }
+            if circles_only {
+                break;
+            }
+        }
+        left.retain(|(file, _)| !mains.contains_key(file));
+    }
+    mains
+}
 
 /// Tracks `INCLUDE` relationships between files.
 ///
@@ -24,8 +74,8 @@ impl IncludeGraph {
     /// All files reachable from `entry` via forward `INCLUDE` edges
     /// (transitive), `entry` included. Returned as a [`BTreeSet`] so iteration
     /// is deterministic regardless of internal graph storage.
-    pub fn reachable_from(&self, entry: FileId) -> std::collections::BTreeSet<FileId> {
-        let mut reachable = std::collections::BTreeSet::new();
+    pub fn reachable_from(&self, entry: FileId) -> BTreeSet<FileId> {
+        let mut reachable = BTreeSet::new();
         let mut stack = vec![entry];
         while let Some(node) = stack.pop() {
             if !reachable.insert(node) {
@@ -45,7 +95,7 @@ impl IncludeGraph {
     /// Every file joined to `file` by `INCLUDE`s in either direction, `file`
     /// included, in `FileId` order.
     pub fn joined_with(&self, file: FileId) -> Vec<FileId> {
-        let mut joined = std::collections::BTreeSet::new();
+        let mut joined = BTreeSet::new();
         let mut stack = vec![file];
         while let Some(node) = stack.pop() {
             if joined.insert(node) {
