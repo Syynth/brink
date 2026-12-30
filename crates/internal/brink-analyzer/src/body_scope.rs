@@ -87,7 +87,12 @@ impl<'a> BodyScope<'a> {
     }
 
     pub(crate) fn enter_lambda(&mut self, lambda: &LambdaExpr) {
-        let pruned = crate::structs::pruned_locals_for_lambda(lambda, self.index, self.locals());
+        let pruned = crate::structs::pruned_locals_for_lambda(
+            lambda,
+            self.index,
+            self.locals(),
+            self.body(),
+        );
         self.lambdas.push(pruned);
     }
 

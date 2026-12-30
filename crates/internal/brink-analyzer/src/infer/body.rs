@@ -34,7 +34,7 @@ use super::effects::FnArgOrigins;
 use super::ty::{FnRow, TowerTy, Ty, assignable, coalesce, ref_assignable, unify, unify_all};
 use super::{
     DirectCallArgMismatch, FieldAssignMismatch, IndexMismatch, InferredSig,
-    LambdaAnnotationMismatch, LambdaEscapeSlot, TypedAssignMismatch, UfcsCallArgs,
+    LambdaAnnotationMismatch, LambdaEscapeSlot, LambdaLocals, TypedAssignMismatch, UfcsCallArgs,
     UnknownFieldRead, ValueCallFact, ValueCallKind, range_key,
 };
 
@@ -243,6 +243,8 @@ pub(super) struct BodyResult {
     /// `lambda_annotation_mismatches` already has; reported only by strict
     /// mode.
     pub lambda_escapes: Vec<LambdaEscapeSlot>,
+    /// See [`super::BodyTypes::lambda_locals`].
+    pub lambda_locals: Vec<LambdaLocals>,
     /// Issue #1532 (the #1501 review's `remove`/`remove_at` migration-tail
     /// finding): every `remove(a, i)` call site in this body whose first
     /// argument is statically known to be `Ty::Array` — the pre-#1484 array
@@ -324,6 +326,7 @@ fn new_pass<'a, 'b>(
         lambda_annotation_mismatches: Vec::new(),
         ufcs_call_args: Vec::new(),
         lambda_escapes: Vec::new(),
+        lambda_locals: Vec::new(),
         array_remove_calls: Vec::new(),
         created_fn_values: BTreeSet::new(),
         local_fn_origins: BTreeMap::new(),
@@ -472,6 +475,7 @@ pub(super) fn infer_def_body(def: &super::Def<'_>, ctx: &BodyCtx<'_>) -> BodyRes
         lambda_annotation_mismatches: pass.lambda_annotation_mismatches,
         ufcs_call_args: pass.ufcs_call_args,
         lambda_escapes: pass.lambda_escapes,
+        lambda_locals: pass.lambda_locals,
         array_remove_calls: pass.array_remove_calls,
         created_fn_values: pass.created_fn_values,
         param_holes: pass.param_holes,
@@ -817,6 +821,8 @@ struct InferPass<'a, 'b> {
     /// cumulative-not-frame-scoped way `lambda_annotation_mismatches` is,
     /// pushed by [`Self::infer_lambda`] itself.
     lambda_escapes: Vec<LambdaEscapeSlot>,
+    /// See [`BodyResult::lambda_locals`].
+    lambda_locals: Vec<LambdaLocals>,
     /// See [`BodyResult::array_remove_calls`] — accumulated the same way
     /// `value_calls` is, during the one body walk.
     array_remove_calls: Vec<TextRange>,
@@ -2916,6 +2922,8 @@ impl InferPass<'_, '_> {
             // the enclosing body's own result, never snapshotted/restored
             // around a lambda's own frame window.
             lambda_escapes: _,
+            // Cumulative for the same reason.
+            lambda_locals: _,
             array_remove_calls: _,
             created_fn_values: _,
             local_fn_origins,
@@ -3211,6 +3219,7 @@ impl InferPass<'_, '_> {
         // lambda-bound local (`let f = |x| x + 1;`) escape strict inference
         // as `Unknown` even when the body unambiguously pins the type
         // (issue #1910).
+        let mut declared: BTreeMap<String, Ty> = BTreeMap::new();
         let (body_ty, narrowed_params): (Ty, Vec<Ty>) = match &l.body {
             brink_ir::LambdaBody::Block { stmts, tail } => {
                 // Wholesale snapshot/restore (not a "remove newly-inserted
@@ -3318,10 +3327,11 @@ impl InferPass<'_, '_> {
                         .is_some_and(|te| crate::annotations::resolve(te, &type_names).is_some());
                     self.lambda_escapes.push(LambdaEscapeSlot {
                         range: *range,
-                        ty,
+                        ty: ty.clone(),
                         annotated,
                         slot_label: format!("lambda temp `{name}`"),
                     });
+                    declared.insert(name.clone(), ty);
                 }
                 // Issue #2906 (BLOCKING review finding): resolve this
                 // lambda's own staged facts against its own reassignment
@@ -3356,6 +3366,10 @@ impl InferPass<'_, '_> {
                 (ty, narrowed)
             }
         };
+        self.lambda_locals.push(LambdaLocals {
+            range: l.ptr.text_range(),
+            types: declared,
+        });
         // Undo the `self.locals` and `self.annotated` shadows (mirrors the
         // `lambda_param_names` decrement below): restore whatever an
         // enclosing same-named local/annotation held, or leave the name
@@ -5057,6 +5071,7 @@ mod tests {
             lambda_annotation_mismatches: Vec::new(),
             ufcs_call_args: Vec::new(),
             lambda_escapes: Vec::new(),
+            lambda_locals: Vec::new(),
             array_remove_calls: Vec::new(),
             created_fn_values: BTreeSet::new(),
             local_fn_origins: BTreeMap::new(),

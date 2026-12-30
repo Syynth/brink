@@ -66,6 +66,7 @@ mod issue_3823_mixed_types;
 mod issue_3824_branch_conditions;
 mod issue_3825_list_values;
 mod issue_3827_flags_values;
+mod lambda_locals;
 mod ns_a4_ordering;
 mod seq_verbs;
 mod silent_mistakes;

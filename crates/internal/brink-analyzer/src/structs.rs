@@ -65,7 +65,9 @@ use rowan::TextRange;
 
 use crate::annotations;
 use crate::body_scope::BodyScope;
-use crate::infer::{FieldAssignMismatch, InferenceResult, InferredSig, Ty, is_string_concat};
+use crate::infer::{
+    BodyTypes, FieldAssignMismatch, InferenceResult, InferredSig, Ty, is_string_concat,
+};
 use crate::resolve::ImportScope;
 
 /// One declared struct shape: fields in declaration order, name -> declared
@@ -620,6 +622,8 @@ pub(crate) struct MistypeCtx<'a> {
     pub(crate) resolution_by_range: &'a BTreeMap<(u32, u32), DefinitionId>,
     pub(crate) field_types: FieldTypes<'a>,
     pub(crate) locals: Option<&'a BTreeMap<String, Ty>>,
+    /// The body that is walked, for the types of what its lambdas declare.
+    pub(crate) body: Option<&'a BodyTypes>,
 }
 
 /// Issue #2773's shared lambda-frame helper: the name set a lambda literal
@@ -629,7 +633,8 @@ pub(crate) struct MistypeCtx<'a> {
 /// [`crate::infer::lambda_own_bindings`]) — pruned out of `outer_locals`
 /// (a bare-name-keyed `BodyTypes::locals`-shaped map), with the lambda's own
 /// explicitly `: T`-annotated param types seeded back in under their own
-/// names.
+/// names, and with the types that inference found for what its block declares
+/// (`body`'s [`BodyTypes::lambda_locals`]).
 ///
 /// This is the fix for the hazard class issue #2773 tracks: `resolved_symbol_ty`
 /// (below) resolves a `Param`/`Temp` `Path` by **bare name** out of
@@ -668,6 +673,7 @@ pub(crate) fn pruned_locals_for_lambda(
     l: &brink_ir::LambdaExpr,
     index: &SymbolIndex,
     outer_locals: Option<&BTreeMap<String, Ty>>,
+    body: Option<&BodyTypes>,
 ) -> BTreeMap<String, Ty> {
     let stmts: &[BlockStmt] = match &l.body {
         brink_ir::LambdaBody::Block { stmts, .. } => stmts,
@@ -702,6 +708,12 @@ pub(crate) fn pruned_locals_for_lambda(
         {
             pruned.insert(p.name.text.clone(), ty);
         }
+    }
+
+    let range = l.ptr.text_range();
+    let inferred = body.and_then(|b| b.lambda_locals.iter().find(|own| own.range == range));
+    if let Some(inferred) = inferred {
+        pruned.extend(inferred.types.clone());
     }
 
     pruned
@@ -760,6 +772,7 @@ impl HirVisitor for ConstructionVisitor<'_> {
                 resolution_by_range: self.resolution_by_range,
                 field_types: self.field_types,
                 locals: self.scope.locals(),
+                body: self.scope.body(),
             };
             check_literal(sl, self.file, self.shapes, &ctx, self.diagnostics);
         }
