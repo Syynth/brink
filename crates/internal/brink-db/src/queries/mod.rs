@@ -217,6 +217,8 @@ impl Default for BrinkDatabase {
                 // `ImportScope` derivation `resolve_query` and
                 // `per_file_diagnostics_query` both now call.
                 .ingredient::<file_import_scope_query>()
+                .ingredient::<root_temps_query>()
+                .ingredient::<shared_root_temps_query>()
                 .ingredient::<resolve_query>()
                 .ingredient::<resolutions_by_file_query>()
                 .ingredient::<signature_query>()
@@ -1302,7 +1304,48 @@ pub(crate) fn resolve_query(
     // consult the literal same `ImportScope` object per file.
     let scope = file_import_scope_query(db, project, file);
 
-    brink_analyzer::resolve(file.file_id(db), &lowered.manifest, index, scope)
+    let root_temps = shared_root_temps_query(db, project, file);
+    brink_analyzer::resolve_with_root_temps(
+        file.file_id(db),
+        &lowered.manifest,
+        index,
+        scope,
+        root_temps,
+    )
+}
+
+/// The `~ temp` names that other files declare in the root content they share
+/// a frame with `file`'s in. Those are the files the story's entry includes,
+/// or, for a file outside the story, the ones joined to it by `INCLUDE`s.
+/// Only the names, so an edit that changes none leaves the resolutions alone.
+///
+/// `lru = 4096`: per-file runaway-guard ceiling (issue #647).
+#[salsa::tracked(returns(ref), lru = 4096)]
+pub(crate) fn shared_root_temps_query(
+    db: &dyn salsa::Database,
+    project: ProjectInput,
+    file: SourceFile,
+) -> BTreeSet<String> {
+    let id = file.file_id(db);
+    if file_language(file.path(db)) == Language::Native {
+        return BTreeSet::new();
+    }
+    let mut flow = compilation_closure_files(db, project);
+    if !flow.contains(&id) {
+        flow = include_graph_query(db, project).joined_with(id);
+    }
+    project
+        .files(db)
+        .iter()
+        .filter(|other| other.file_id(db) != id && flow.contains(&other.file_id(db)))
+        .flat_map(|other| root_temps_query(db, *other).iter().cloned())
+        .collect()
+}
+
+/// The `~ temp` names in one file's root content.
+#[salsa::tracked(returns(ref), lru = 4096)]
+pub(crate) fn root_temps_query(db: &dyn salsa::Database, file: SourceFile) -> BTreeSet<String> {
+    brink_ir::lir::root_temp_names(&raw_lowered_query(db, file).hir.root_content)
 }
 
 /// One file's resolutions as the per-def inference queries look them up. Each

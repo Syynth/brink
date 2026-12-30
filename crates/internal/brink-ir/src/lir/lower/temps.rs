@@ -42,6 +42,12 @@ pub fn alloc_temps(
     map
 }
 
+/// The names a file's root content declares with `~ temp`. A story's files play
+/// their root content in one frame, so these are visible in the others' (#3838).
+pub fn root_temp_names(root_content: &hir::Block) -> std::collections::BTreeSet<String> {
+    alloc_temps(&[], &[], &[root_content]).into_names()
+}
+
 fn collect_temps_from_block(block: &hir::Block, map: &mut TempMap, next_slot: &mut u16) {
     for stmt in &block.stmts {
         collect_temps_from_stmt(stmt, map, next_slot);

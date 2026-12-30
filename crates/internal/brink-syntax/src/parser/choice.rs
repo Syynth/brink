@@ -36,7 +36,7 @@ pub(crate) fn choice(p: &mut Parser<'_, '_>) {
         p.skip_ws();
 
         // Optional newline after label (if next line has content)
-        if p.current() == NEWLINE && !matches!(p.nth(1), NEWLINE | EOF) {
+        if p.current() == NEWLINE && !matches!(p.nth_raw(1), NEWLINE | EOF) {
             p.bump(); // NEWLINE
         }
     }
@@ -252,7 +252,7 @@ fn choice_content_element(p: &mut Parser<'_, '_>) {
             p.bump();
             p.finish_node();
         }
-        BACKSLASH if p.nth_raw(0) == BACKSLASH && !matches!(p.nth(1), NEWLINE | EOF) => {
+        BACKSLASH if p.nth_raw(0) == BACKSLASH && !matches!(p.nth_raw(1), NEWLINE | EOF) => {
             p.start_node(ESCAPE);
             p.bump(); // backslash
             p.bump_text(); // escaped char

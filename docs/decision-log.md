@@ -6554,3 +6554,11 @@
 - **SCOPE:** narrow
 - **WHAT:** (#3827) `flags Mood = awful = 2, bad, (fine = -7)` is allowed. An item without a value counts on from the one before, as in ink's `LIST`. The value goes inside the brackets of an item that starts in the set; `(fine) = 2`, which ink also takes, is an error that says so. **This revises "Flags ruled: the LIST-op audit lands; the numeric coupling is frozen" (2026-07-18)** for the declaration only: there are still no native verbs that turn flags into numbers or back, and `index_of` still means an item's position, not its value.
 - **WHY:** Maintainer ruling. Items have an underlying number anyway, and without a way to write it a list like `ten = 10, twenty = 20` can't move from `.ink`. The costs (order that isn't the order in the source, gaps, two items with one number) only arise where an author writes a value.
+
+## Spaces at the end of a line are not part of it
+- **WHEN:** 2026-12-30
+- **PROJECT:** brink
+- **SYSTEM:** brink-ir (HIR lowering), both surfaces
+- **SCOPE:** narrow
+- **WHAT:** (#3839) The compiler drops the spaces and tabs at the end of a line's text, in `.ink` and `.brink`, as ink's compiler does. So `one ` and then `<>two` prints `onetwo`, and a function whose text ends in a space gives its text without it. Write the space after the `<>` to keep it. A space before a tag, a divert or a `<>` on the same line stays, and so does one at the end of a choice's text, which ink keeps too.
+- **WHY:** Maintainer ruling, for `.brink`; ink is the authority for `.ink`. A space at the end of a line can't be seen, and many editors remove it.

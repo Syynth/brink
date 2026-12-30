@@ -248,7 +248,8 @@ pub fn resolve_refs(
 
     let scope = ImportScope::default();
     for &(file_id, manifest) in files {
-        let (file_map, file_diags) = resolve_file(index, &scope, file_id, manifest);
+        let (file_map, file_diags) =
+            resolve_file(index, &scope, file_id, manifest, &BTreeSet::new());
         map.extend(file_map);
         diagnostics.extend(file_diags);
     }
@@ -264,22 +265,38 @@ pub fn resolve_refs(
 ///
 /// Local (param/temp) lookups read `manifest.locals` — this file's own
 /// side table — rather than the project-wide index (issue #517): a knot's
-/// body lives in exactly one file, so a local can never legitimately be
-/// declared in one file and referenced from another. Scoping the lookup to
-/// this file's own locals both restores correct behavior for cross-file
-/// duplicate-scoped-locals (slice-A finding 4 — no more merged-index
-/// aliasing) and lets the project-wide `resolution_index` drop locals
-/// entirely, so a body edit that adds/removes a `~ temp` in file Y no
-/// longer invalidates file X's `resolve` memo.
+/// body lives in exactly one file, so two files' locals of the same scope and
+/// name stay apart, and a body edit in file Y leaves file X's `resolve` memo
+/// alone.
+///
+/// Root content is the exception (#3838). A story's files share its frame, so
+/// a `~ temp` there is visible in the others' root content. `root_temps` has
+/// the names that the other files declare.
 pub fn resolve_file(
     index: &SymbolIndex,
     scope: &ImportScope,
     file_id: FileId,
     manifest: &SymbolManifest,
+    root_temps: &BTreeSet<String>,
 ) -> (ResolutionMap, Vec<Diagnostic>) {
     let mut map = ResolutionMap::new();
     let mut diagnostics = Vec::new();
-    let locals = &manifest.locals;
+    // The id of a root temp has no file in it, so another file's needs only
+    // its name. An empty range puts it before this file's own declarations.
+    let shared = root_temps.iter().map(|name| LocalSymbol {
+        name: name.clone(),
+        range: rowan::TextRange::default(),
+        scope: brink_ir::Scope::default(),
+        kind: SymbolKind::Temp,
+        param_detail: None,
+        annotation: None,
+    });
+    let locals = &manifest
+        .locals
+        .iter()
+        .cloned()
+        .chain(shared)
+        .collect::<Vec<_>>();
 
     for uref in &manifest.unresolved {
         match uref.kind {
@@ -1422,8 +1439,8 @@ fn resolve_type_ref(
 // ─── Lookup helpers ─────────────────────────────────────────────────
 
 /// Look up a local variable (param or temp) by bare name within the given
-/// scope, among *this file's own* locals (issue #517 — locals never resolve
-/// across files, since a knot's body lives in exactly one file).
+/// scope, among `locals`: this file's own (issue #517) and the root temps it
+/// shares with the story's other files (#3838, see [`resolve_file`]).
 ///
 /// A local matches if its name equals the bare name AND its scope is compatible:
 /// same knot, and either same stitch or a knot-level param (stitch=None) which
@@ -2669,8 +2686,13 @@ mod tests {
         let parsed = brink_syntax::parse(src);
         let (_hir, manifest, _diag) = brink_ir::hir::lower(FileId(0), &parsed.tree());
         let (index, _diag) = merge_manifests(&[(FileId(0), &manifest)]);
-        let (resolutions, _diag) =
-            resolve_file(&index, &ImportScope::default(), FileId(0), &manifest);
+        let (resolutions, _diag) = resolve_file(
+            &index,
+            &ImportScope::default(),
+            FileId(0),
+            &manifest,
+            &BTreeSet::new(),
+        );
         (index, resolutions)
     }
 
@@ -2784,8 +2806,13 @@ mod tests {
         let parsed = brink_syntax::parse(src);
         let (_hir, manifest, _diag) = brink_ir::hir::lower(FileId(0), &parsed.tree());
         let (index, _diag) = merge_manifests(&[(FileId(0), &manifest)]);
-        let (resolutions, diags) =
-            resolve_file(&index, &ImportScope::default(), FileId(0), &manifest);
+        let (resolutions, diags) = resolve_file(
+            &index,
+            &ImportScope::default(),
+            FileId(0),
+            &manifest,
+            &BTreeSet::new(),
+        );
         assert!(
             resolutions.is_empty(),
             "no resolution for an undeclared shape: {resolutions:?}"

@@ -484,10 +484,13 @@ fn check_escapes(
 ) -> Vec<brink_ir::Diagnostic> {
     let names = annotations::TypeNames::new(index, manifest);
     let mut out = Vec::new();
+    let root_locals = root_locals(files, inference, &names);
     for &(file, hir) in files {
         // Content before the first knot has temps but no params or return.
         let root = crate::infer::root_content_def_id(file);
-        if let Some(body_types) = inference.bodies.get(&root) {
+        if let Some(body_types) = inference.bodies.get(&root)
+            && let Some(locals) = root_locals.get(&file)
+        {
             let start = TextRange::default();
             check_slots(
                 file,
@@ -496,6 +499,7 @@ fn check_escapes(
                 &[],
                 &hir.root_content,
                 &names,
+                locals,
                 body_types,
                 &mut out,
             );
@@ -825,9 +829,55 @@ fn check_def(
         params,
         body,
         names,
+        &body_types.locals,
         body_types,
         out,
     );
+}
+
+/// Each file's root locals with their types. A `~ temp` that another file
+/// declares is in that file's, with the uses of both joined, so a conflict is
+/// found, once, where the temp is declared (#3838).
+fn root_locals(
+    files: &[(FileId, &HirFile)],
+    inference: &InferenceResult,
+    names: &annotations::TypeNames,
+) -> BTreeMap<FileId, BTreeMap<String, Ty>> {
+    let mut declared_in: BTreeMap<String, Vec<FileId>> = BTreeMap::new();
+    for &(file, hir) in files {
+        for name in brink_ir::lir::root_temp_names(&hir.root_content) {
+            declared_in.entry(name).or_default().push(file);
+        }
+    }
+    let mut out = BTreeMap::new();
+    let mut used_elsewhere = Vec::new();
+    for &(file, hir) in files {
+        let root = crate::infer::root_content_def_id(file);
+        let Some(body_types) = inference.bodies.get(&root) else {
+            continue;
+        };
+        let own = collect_temps(&hir.root_content, names);
+        let mut locals = body_types.locals.clone();
+        locals.retain(|name, ty| {
+            let Some(files) = declared_in.get(name).filter(|_| !own.contains_key(name)) else {
+                return true;
+            };
+            // With several, which of them this file goes with isn't known
+            // here, so their types can't be compared. A conflict within this
+            // file still counts.
+            if files.len() == 1 || ty.is_conflicted() {
+                used_elsewhere.push((files[0], name.clone(), ty.clone()));
+            }
+            false
+        });
+        out.insert(file, locals);
+    }
+    for (file, name, ty) in used_elsewhere {
+        if let Some(declared) = out.get_mut(&file).and_then(|locals| locals.get_mut(&name)) {
+            *declared = crate::infer::unify(declared, &ty);
+        }
+    }
+    out
 }
 
 /// The temp and lambda half of [`check_def`]. `def_label` is `None` for a
@@ -840,6 +890,7 @@ fn check_slots(
     params: &[brink_ir::Param],
     body: &Block,
     names: &annotations::TypeNames,
+    locals: &BTreeMap<String, Ty>,
     body_types: &crate::infer::BodyTypes,
     out: &mut Vec<brink_ir::Diagnostic>,
 ) {
@@ -850,7 +901,7 @@ fn check_slots(
     let param_names: std::collections::BTreeSet<&str> =
         params.iter().map(|p| p.name.text.as_str()).collect();
     let temp_decls = collect_temps(body, names);
-    for (name, ty) in &body_types.locals {
+    for (name, ty) in locals {
         if param_names.contains(name.as_str()) {
             continue; // already checked above, positionally + annotation-aware
         }
@@ -2027,6 +2078,12 @@ fn collect_temps_block_stmt(
             }
         }
         BlockStmt::For(f) => {
+            for name in std::iter::once(&f.var_name).chain(&f.val_name) {
+                out.entry(name.text.clone()).or_insert(TempDecl {
+                    range: name.range,
+                    annotation_ty: None,
+                });
+            }
             for s in &f.body {
                 collect_temps_block_stmt(s, names, out);
             }

@@ -18,6 +18,24 @@ pub fn lower_content_node_children(
     lower_content_elements(node.children_with_tokens(), scope, sink)
 }
 
+/// Take off the spaces and tabs at the end of a line whose last statement is
+/// `last`. ink does this when it compiles the line, so they are gone even
+/// where the line break is too: `one ` and then `<>two` is `onetwo` (#3839).
+/// Tags come after the text, so the space before one stays.
+pub fn trim_line_end(last: &mut Stmt) {
+    let Stmt::Content(content) = last else { return };
+    if !content.tags.is_empty() {
+        return;
+    }
+    while let Some(ContentPart::Text(text)) = content.parts.last_mut() {
+        text.truncate(text.trim_end_matches([' ', '\t']).len());
+        if !text.is_empty() {
+            break;
+        }
+        content.parts.pop();
+    }
+}
+
 /// Lower a line's content as the statements it makes. Usually that is one
 /// `Content`, holding `ptr`. A multi-line `{…}` is a block of its own, so a
 /// line with one is split around it (issue #3781):

@@ -57,6 +57,13 @@ impl BodyBackend for WeaveBackend {
         self.items.push(WeaveItem::Stmt(stmt));
     }
 
+    fn last_stmt_mut(&mut self) -> Option<&mut Stmt> {
+        match self.items.last_mut() {
+            Some(WeaveItem::Stmt(stmt)) => Some(stmt),
+            _ => None,
+        }
+    }
+
     fn finish(self) -> Block {
         let mut items = self.items;
         mark_includes_under_choices(&mut items);

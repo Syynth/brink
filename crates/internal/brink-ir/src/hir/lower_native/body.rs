@@ -36,7 +36,7 @@ use brink_syntax_native::ast::{self, AstNode as _};
 
 use crate::Provenance;
 use crate::hir::FileId;
-use crate::hir::lower::{content_ends_with_glue, keep_space_before_tags};
+use crate::hir::lower::{content_ends_with_glue, keep_space_before_tags, trim_line_end};
 use crate::provenance::NodeClass;
 use crate::{
     Assignment, Block, BlockStmt, Content, ContentPart, Diagnostic, DiagnosticCode, Divert,
@@ -1108,13 +1108,17 @@ fn flush_content(
     if parts.is_empty() && tags.is_empty() {
         return;
     }
-    let ends_glue = content_ends_with_glue(parts);
-    out.push(Stmt::Content(Content {
+    let ends_line = allow_eol && !content_ends_with_glue(parts);
+    let mut content = Stmt::Content(Content {
         ptr,
         parts: std::mem::take(parts),
         tags: std::mem::take(tags),
-    }));
-    if allow_eol && !ends_glue {
+    });
+    if ends_line {
+        trim_line_end(&mut content);
+    }
+    out.push(content);
+    if ends_line {
         out.push(Stmt::EndOfLine);
     }
 }
