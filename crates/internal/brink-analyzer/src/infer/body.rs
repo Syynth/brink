@@ -387,7 +387,7 @@ pub(super) fn infer_def_body(def: &super::Def<'_>, ctx: &BodyCtx<'_>) -> BodyRes
         // F29: no discharge — the deref fault is value-dependent.
         pass.effect_faults_refined = true;
     }
-    pass.infer_block(def.body);
+    pass.infer_block(&def.body);
     pass.finish_walk();
     // Issue #2782: overlay each param's own written annotation onto
     // `pass.locals` itself wherever the body walk left it absent — the

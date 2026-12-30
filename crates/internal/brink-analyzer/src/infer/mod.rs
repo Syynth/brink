@@ -58,13 +58,14 @@ mod ty;
 pub(crate) use body::{is_string_concat, lambda_own_bindings};
 pub(crate) use intrinsics::{intrinsic_effects, intrinsic_returns_option};
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use brink_format::{DefinitionId, DefinitionTag};
 use brink_ir::{
-    AssignOp, BaseType, Block, DocBlock, FileId, HirFile, HostManifest, Name, Param, ResolutionMap,
-    SymbolIndex, SymbolKind, TypeExpr, TypeRef,
+    AssignOp, BaseType, Block, DocBlock, Expr, FileId, HirFile, HostManifest, Name, Param,
+    ResolutionMap, Stmt, SymbolIndex, SymbolKind, TempDecl, TypeExpr, TypeRef,
 };
 use rowan::TextRange;
 
@@ -234,8 +235,9 @@ pub struct BodyTypes {
 /// The names that a lambda's own body declares (`let`, `for`, `if … as`), with
 /// their types.
 ///
-/// Its parameters aren't here: the ones with an annotation have the type that
-/// is written, and the others stay unknown to the checks after inference.
+/// A parameter is only here if its type is written on the lambda's variable. The
+/// checks after inference read one that is written on the parameter from the
+/// lambda itself, and the others stay unknown to them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LambdaLocals {
     /// The whole lambda.
@@ -615,12 +617,13 @@ impl From<crate::InferredType> for Ty {
 /// projection) and passes them into [`solve_scc`] directly, instead of
 /// [`solve_scc`] rebuilding them via [`collect_defs`] over a whole-project
 /// (or even whole-file) HIR slice.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Def<'a> {
     pub id: DefinitionId,
     pub file: FileId,
     pub params: &'a [Param],
-    pub body: &'a Block,
+    /// Owned only for [`declared_lambdas`], which no tree holds as one block.
+    pub body: Cow<'a, Block>,
     /// The function-header return annotation (`): type ===`), when the def
     /// is a knot that carries one (T1c — the boundary-annotation firewall
     /// applied to the return slot: an `Unknown` inferred return overlays to
@@ -931,6 +934,59 @@ pub fn root_content_def_id(file: FileId) -> DefinitionId {
     DefinitionId::new(DefinitionTag::LocalVar, u64::from(file.0))
 }
 
+/// The id that the lambdas in a file's `VAR` and `CONST` declarations are
+/// inferred under (issue #3846). Like [`root_content_def_id`], it is in no
+/// symbol table. A file id has 32 bits, so the one above them keeps the two
+/// apart.
+#[must_use]
+pub fn declared_lambdas_def_id(file: FileId) -> DefinitionId {
+    DefinitionId::new(DefinitionTag::LocalVar, (1 << 32) | u64::from(file.0))
+}
+
+/// Whether [`declared_lambdas`] has anything for this file.
+#[must_use]
+pub fn has_declared_lambdas(hir: &HirFile) -> bool {
+    let vars = hir.variables.iter().map(|v| &v.value);
+    let consts = hir.constants.iter().map(|c| &c.value);
+    vars.chain(consts)
+        .any(|value| matches!(value, Expr::Lambda(_)))
+}
+
+/// The `VAR` and `CONST` declarations of a file whose value is a lambda, as
+/// one body to infer (issue #3846). `None` for a file without any.
+///
+/// Each one becomes a `let` of the same name and written type, so it is
+/// checked as a `let` in a function is. Those `let`s aren't variables of the
+/// story: what refers to the declaration still resolves to the declaration,
+/// and [`crate::strict`] doesn't report them as such.
+///
+/// A lambda deeper inside a value, as in an array, is left out. That is no
+/// constant, so it is already refused (`E077`).
+fn declared_lambdas(hir: &HirFile) -> Option<Block> {
+    let vars = hir
+        .variables
+        .iter()
+        .map(|v| (v.ptr, &v.name, &v.value, &v.annotation));
+    let consts = hir
+        .constants
+        .iter()
+        .map(|c| (c.ptr, &c.name, &c.value, &c.annotation));
+    let stmts: Vec<Stmt> = vars
+        .chain(consts)
+        .filter(|(_, _, value, _)| matches!(value, Expr::Lambda(_)))
+        .map(|(ptr, name, value, annotation)| {
+            Stmt::TempDecl(TempDecl {
+                ptr,
+                name: name.clone(),
+                value: Some(value.clone()),
+                annotation: annotation.clone(),
+                synthetic: false,
+            })
+        })
+        .collect();
+    (!stmts.is_empty()).then(|| Block::from_stmts(stmts))
+}
+
 /// Every inferable (knot/stitch) def in the project, resolved back to its
 /// own `DefinitionId` via `(file, kind, qualified name)` — HIR `Knot`/
 /// `Stitch` nodes carry only a bare `Name`, not their own id.
@@ -967,7 +1023,18 @@ pub(crate) fn collect_defs<'a>(
                 id: synthetic_id,
                 file: file_id,
                 params: &[],
-                body: &hir.root_content,
+                body: Cow::Borrowed(&hir.root_content),
+                return_annotation: None,
+                native: hir.native,
+            });
+        }
+
+        if let Some(body) = declared_lambdas(hir) {
+            defs.push(Def {
+                id: declared_lambdas_def_id(file_id),
+                file: file_id,
+                params: &[],
+                body: Cow::Owned(body),
                 return_annotation: None,
                 native: hir.native,
             });
@@ -980,7 +1047,7 @@ pub(crate) fn collect_defs<'a>(
                     id,
                     file: file_id,
                     params: &knot.params,
-                    body: &knot.body,
+                    body: Cow::Borrowed(&knot.body),
                     return_annotation: knot.return_type.as_ref(),
                     native: hir.native,
                 });
@@ -992,7 +1059,7 @@ pub(crate) fn collect_defs<'a>(
                         id,
                         file: file_id,
                         params: &stitch.params,
-                        body: &stitch.body,
+                        body: Cow::Borrowed(&stitch.body),
                         // #1509 widened `Stitch` with the same `return_type`
                         // grammar position `Knot` carries.
                         return_annotation: stitch.return_type.as_ref(),
@@ -1018,20 +1085,25 @@ fn find_def<'a>(
     index: &SymbolIndex,
 ) -> Option<Def<'a>> {
     let Some(info) = index.symbols.get(&def) else {
-        // Root content's synthetic id is the one def with no symbol.
-        return files
-            .iter()
-            .find(|(file, hir)| {
-                root_content_def_id(*file) == def && !hir.root_content.stmts.is_empty()
-            })
-            .map(|&(file, hir)| Def {
-                id: def,
-                file,
-                params: &[],
-                body: &hir.root_content,
-                return_annotation: None,
-                native: hir.native,
-            });
+        // Only these two kinds of body have no symbol.
+        let (file, hir, body) = files.iter().find_map(|&(file, hir)| {
+            let body = if def == root_content_def_id(file) && !hir.root_content.stmts.is_empty() {
+                Cow::Borrowed(&hir.root_content)
+            } else if def == declared_lambdas_def_id(file) {
+                Cow::Owned(declared_lambdas(hir)?)
+            } else {
+                return None;
+            };
+            Some((file, hir, body))
+        })?;
+        return Some(Def {
+            id: def,
+            file,
+            params: &[],
+            body,
+            return_annotation: None,
+            native: hir.native,
+        });
     };
     let &(file, hir) = files.iter().find(|(file, _)| *file == info.file)?;
     for knot in &hir.knots {
@@ -1040,7 +1112,7 @@ fn find_def<'a>(
                 id: def,
                 file,
                 params: &knot.params,
-                body: &knot.body,
+                body: Cow::Borrowed(&knot.body),
                 return_annotation: knot.return_type.as_ref(),
                 native: hir.native,
             });
@@ -1060,7 +1132,7 @@ fn find_def<'a>(
                 id: def,
                 file,
                 params: &stitch.params,
-                body: &stitch.body,
+                body: Cow::Borrowed(&stitch.body),
                 return_annotation: stitch.return_type.as_ref(),
                 native: hir.native,
             });
@@ -1423,7 +1495,7 @@ pub fn def_body(
         (
             d.params.to_vec(),
             d.return_annotation.cloned(),
-            d.body.clone(),
+            d.body.into_owned(),
         )
     })
 }
@@ -1784,16 +1856,16 @@ mod tests {
     /// to agree with it on every shape of def, and on an id that is no def.
     #[test]
     fn find_def_agrees_with_collect_defs() {
-        let key = |d: &Def<'_>| {
+        fn key<'a>(d: &Def<'a>) -> impl PartialEq + std::fmt::Debug + use<'a> {
             (
                 d.id,
                 d.file,
                 d.params.to_vec(),
-                d.body.clone(),
+                d.body.clone().into_owned(),
                 d.return_annotation.cloned(),
                 d.native,
             )
-        };
+        }
         let (hir, index, _) = build(
             "Root text.\n= floating\nFloating.\n-> DONE\n\
              == a ==\nA.\n= one\nOne.\n-> DONE\n= two(x)\nTwo {x}.\n-> DONE\n\
@@ -1815,6 +1887,21 @@ mod tests {
             );
         }
         assert!(find_def(root_content_def_id(FileId(9)), &files, &index).is_none());
+        assert!(find_def(declared_lambdas_def_id(FileId(0)), &files, &index).is_none());
+
+        let (hir, index, _) = build_native(
+            "var a = |x: int|: int x\nvar b = 1\nconst c = |x| x\nfn f(): int {\n  return 1;\n}\n",
+        );
+        let files = [(FileId(0), &hir)];
+        let defs = collect_defs(&files, &index);
+        assert_eq!(defs.len(), 2, "the two lambdas together, and the function");
+        for d in &defs {
+            let found = find_def(d.id, &files, &index).expect("a collected def is found");
+            assert_eq!(key(&found), key(d));
+        }
+        let lambdas = declared_lambdas_def_id(FileId(0));
+        let lambdas = defs.iter().find(|d| d.id == lambdas).expect("collected");
+        assert_eq!(lambdas.body.stmts.len(), 2);
     }
 
     fn build(src: &str) -> (HirFile, SymbolIndex, ResolutionMap) {
@@ -3480,7 +3567,7 @@ mod tests {
                     id: *id,
                     file: FileId(0),
                     params,
-                    body,
+                    body: Cow::Borrowed(body),
                     return_annotation: return_annotation.as_ref(),
                     native: false,
                 })

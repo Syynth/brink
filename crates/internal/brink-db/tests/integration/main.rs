@@ -26,6 +26,7 @@ mod issue_2329_non_source_documents;
 mod issue_3088_module_arbitration_diagnostics;
 mod issue_3837_include_paths;
 mod issue_3838_shared_root_temps;
+mod issue_3846_top_level_lambdas;
 mod issue_460_shared_chunk_ctx;
 mod issue_786_external_handle_check;
 mod issue_805_external_scalar_inline_return_check;

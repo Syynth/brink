@@ -92,6 +92,7 @@
 //! reads `Some(_)` for them instead of the honest-`None` every query
 //! reported before this pass.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -324,7 +325,7 @@ impl Default for BrinkDatabase {
                 // project file's HIR.
                 .ingredient::<inference_index_query>()
                 .ingredient::<inferable_defs_query>()
-                .ingredient::<root_bodies_query>()
+                .ingredient::<nameless_bodies_query>()
                 .ingredient::<index_names_query>()
                 .ingredient::<struct_shapes_query>()
                 .ingredient::<def_body_query>()
@@ -1604,37 +1605,44 @@ pub(crate) fn inferable_defs_query(
     brink_analyzer::inferable_defs_from_index(index)
 }
 
-/// Each file's content before its first knot, by the id its body is inferred
-/// under (issue #3767).
+/// The bodies that have no name, by the id that each is inferred under: a
+/// file's content before its first knot (issue #3767), and the lambdas in its
+/// `VAR` and `CONST` declarations (issue #3846).
 ///
-/// Kept out of [`inferable_defs_query`]: nothing can call this content, and
-/// the symbol index has no entry for it, so it gets no effect row either.
+/// Kept out of [`inferable_defs_query`]: nothing can call either by name, and
+/// the symbol index has no entry for them, so they get no effect row.
 ///
 /// Reads every file's HIR, so any edit re-runs it. The result changes only
-/// when a file gains or loses such content.
+/// when a file gains or loses such a body.
 #[salsa::tracked(returns(ref))]
-pub(crate) fn root_bodies_query(
+pub(crate) fn nameless_bodies_query(
     db: &dyn salsa::Database,
     project: ProjectInput,
 ) -> BTreeMap<DefinitionId, FileId> {
     project
         .files(db)
         .iter()
-        .filter(|file| {
-            let hir = &lowered_query(db, project, **file).hir;
-            !hir.root_content.stmts.is_empty()
+        .flat_map(|input| {
+            let hir = &lowered_query(db, project, *input).hir;
+            let file = input.file_id(db);
+            let content = (!hir.root_content.stmts.is_empty())
+                .then(|| brink_analyzer::root_content_def_id(file));
+            let lambdas = brink_analyzer::has_declared_lambdas(hir)
+                .then(|| brink_analyzer::declared_lambdas_def_id(file));
+            content
+                .into_iter()
+                .chain(lambdas)
+                .map(move |def| (def, file))
         })
-        .map(|file| file.file_id(db))
-        .map(|file| (brink_analyzer::root_content_def_id(file), file))
         .collect()
 }
 
 /// The file an inferred body is in: a knot's or stitch's from the index, or
-/// the file whose root content it is.
+/// the one that [`nameless_bodies_query`] has.
 fn body_file(db: &dyn salsa::Database, project: ProjectInput, def: DefinitionId) -> Option<FileId> {
     match inference_index_query(db, project).symbols.get(&def) {
         Some(info) => Some(info.file),
-        None => root_bodies_query(db, project).get(&def).copied(),
+        None => nameless_bodies_query(db, project).get(&def).copied(),
     }
 }
 
@@ -1841,7 +1849,7 @@ pub(crate) fn call_edges_query<'db>(
 pub(crate) fn call_graph_query(db: &dyn salsa::Database, project: ProjectInput) -> CallGraph {
     let defs = inferable_defs_query(db, project);
     let mut graph = CallGraph::new();
-    for &def in defs.iter().chain(root_bodies_query(db, project).keys()) {
+    for &def in defs.iter().chain(nameless_bodies_query(db, project).keys()) {
         graph.add_node(def);
         let edges = call_edges_query(db, project, DefKey::new(db, def));
         for &callee in edges.iter() {
@@ -1979,7 +1987,7 @@ pub(crate) fn solve_scc_query<'db>(
             id,
             file: b.file,
             params: &b.params,
-            body: &b.body,
+            body: Cow::Borrowed(&b.body),
             return_annotation: b.return_annotation.as_ref(),
             native: b.native,
         })

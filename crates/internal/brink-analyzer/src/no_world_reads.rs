@@ -223,7 +223,7 @@ pub fn check(
                 by_range,
                 sites: Vec::new(),
             };
-            visit::walk_block(d.body, &mut collector);
+            visit::walk_block(&d.body, &mut collector);
 
             for (call_range, target) in collector.sites {
                 match index.symbols.get(&target).map(|s| s.kind) {

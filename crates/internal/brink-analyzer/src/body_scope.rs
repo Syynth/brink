@@ -14,7 +14,7 @@ use brink_format::DefinitionId;
 use brink_ir::{FileId, Knot, LambdaExpr, Stitch, SymbolIndex, SymbolKind};
 
 use crate::annotations;
-use crate::infer::{BodyTypes, Ty, root_content_def_id};
+use crate::infer::{BodyTypes, Ty, declared_lambdas_def_id, root_content_def_id};
 
 /// The hooks are called from the visitor's own hooks of the same names.
 pub(crate) struct BodyScope<'a> {
@@ -78,10 +78,10 @@ impl<'a> BodyScope<'a> {
         self.stitch = None;
     }
 
-    /// A `VAR` or `CONST` initializer is in no body. These are walked after
-    /// every body, so nothing needs restoring.
+    /// A `VAR` or `CONST` initializer. These are walked after every body, so
+    /// nothing needs restoring.
     pub(crate) fn enter_decl(&mut self) {
-        self.outer = None;
+        self.outer = self.bodies.get(&declared_lambdas_def_id(self.file));
         self.stitch = None;
         self.knot_name = None;
     }
