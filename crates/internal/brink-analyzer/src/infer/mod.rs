@@ -225,6 +225,39 @@ pub struct BodyTypes {
     /// strict mode (`strict::check_def`, the same `E065`/`E066` codes a
     /// top-level def's own params/temps already use).
     pub lambda_escapes: Vec<LambdaEscapeSlot>,
+    /// What each lambda in this body declares, nested ones included. `locals`
+    /// has none of these names, because one of them can also be the name of
+    /// something in the enclosing body.
+    pub lambda_locals: Vec<LambdaLocals>,
+}
+
+/// The names that a lambda's own body declares (`let`, `for`, `if … as`), with
+/// their types.
+///
+/// Its parameters aren't here: the ones with an annotation have the type that
+/// is written, and the others stay unknown to the checks after inference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LambdaLocals {
+    /// The whole lambda.
+    pub range: TextRange,
+    pub types: BTreeMap<String, Ty>,
+}
+
+impl BodyTypes {
+    /// The type of the temp or parameter `name` that is declared at
+    /// `declaration`, in this body or in a lambda in it.
+    #[must_use]
+    pub fn declared_type(&self, name: &str, declaration: TextRange) -> Option<&Ty> {
+        let lambda = self
+            .lambda_locals
+            .iter()
+            .filter(|lambda| lambda.range.contains_range(declaration))
+            .min_by_key(|lambda| lambda.range.len());
+        match lambda {
+            Some(lambda) => lambda.types.get(name),
+            None => self.locals.get(name),
+        }
+    }
 }
 
 /// A field read (`p.bogus`, `items[0].bogus`) whose struct is known and has no
@@ -1240,6 +1273,7 @@ fn solve_one_batch(
                     lambda_annotation_mismatches: result.lambda_annotation_mismatches,
                     ufcs_call_args: result.ufcs_call_args,
                     lambda_escapes: result.lambda_escapes,
+                    lambda_locals: result.lambda_locals,
                 },
             )
         })

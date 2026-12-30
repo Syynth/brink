@@ -227,6 +227,7 @@ impl HirVisitor for ContainsVisitor<'_> {
             resolution_by_range: self.resolution_by_range,
             field_types: self.field_types,
             locals: self.scope.locals(),
+            body: self.scope.body(),
         };
         check_call(expr, self.file, &ctx, self.diagnostics);
     }

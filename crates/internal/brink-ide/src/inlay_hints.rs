@@ -157,7 +157,7 @@ fn collect_inferred_type_hint(
 
     let Some(ty) = enclosing_callable(analysis, info)
         .and_then(|def| db.infer_body(def))
-        .and_then(|body| body.locals.get(&name).cloned())
+        .and_then(|body| body.declared_type(&name, ident_range).cloned())
         .filter(|ty| !ty.is_unknown())
     else {
         return;
@@ -204,7 +204,7 @@ fn collect_inferred_type_hint_native(
 
     let Some(ty) = enclosing_callable(analysis, info)
         .and_then(|def| db.infer_body(def))
-        .and_then(|body| body.locals.get(&name).cloned())
+        .and_then(|body| body.declared_type(&name, ident_range).cloned())
         .filter(|ty| !ty.is_unknown())
     else {
         return;
@@ -931,6 +931,38 @@ flow main() {
         let bonus_end = TextSize::try_from(src.find("bonus").expect("present") + "bonus".len())
             .expect("offset");
         assert_eq!(inferred[0].offset, bonus_end);
+    }
+
+    #[test]
+    fn native_inferred_type_hints_in_a_lambda_are_of_its_own_variables() {
+        let src = "fn t(): int {\n  let b = \"abc\";\n  \
+                   let f = |x: int|: int { let b = [1]; let c = 2; len(b) + c };\n  \
+                   return f(5);\n}\n";
+        let mut session = IdeSession::new();
+        let file_id = session.update_and_analyze("test.brink", src.to_string());
+        let analysis = session.analysis().expect("analysis");
+
+        let hints = inlay_hints_native(
+            &brink_syntax_native::parse(src).syntax(),
+            analysis,
+            session.db(),
+            file_id,
+            TextRange::new(TextSize::new(0), TextSize::of(src)),
+            None,
+        );
+        let inferred: Vec<_> = hints
+            .iter()
+            .filter(|h| matches!(h.kind, InlayHintKind::InferredType))
+            .map(|h| (&src[..usize::from(h.offset)], h.label.as_str()))
+            .collect();
+        for (name, label) in [("{ let b", ": Array<int>"), ("let c", ": int")] {
+            assert!(
+                inferred
+                    .iter()
+                    .any(|(before, l)| before.ends_with(name) && *l == label),
+                "`{name}`: {inferred:?}"
+            );
+        }
     }
 
     #[test]

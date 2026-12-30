@@ -116,6 +116,7 @@ pub(crate) fn check(
             resolution_by_range: &resolution_by_range,
             field_types: field_types.for_file(file),
             locals: None,
+            body: None,
         };
         for var in &hir.variables {
             walk_expr_for_lambdas(&var.value, file, &file_scope_ctx, &mut out);
@@ -140,11 +141,11 @@ pub(crate) fn check(
         // re-deriving the id inline) — `collect_defs` synthesizes that same
         // id for inference, so a body-level check must look it up under
         // the identical scheme.
-        let root_locals = if hir.root_content.stmts.is_empty() {
+        let root_body = if hir.root_content.stmts.is_empty() {
             None
         } else {
             let synthetic_id = crate::infer::root_content_def_id(file);
-            inference.bodies.get(&synthetic_id).map(|b| &b.locals)
+            inference.bodies.get(&synthetic_id)
         };
         let root_ctx = MistypeCtx {
             index,
@@ -152,36 +153,37 @@ pub(crate) fn check(
             signatures: &inference.signatures,
             resolution_by_range: &resolution_by_range,
             field_types: field_types.for_file(file),
-            locals: root_locals,
+            locals: root_body.map(|b| &b.locals),
+            body: root_body,
         };
         check_block(&hir.root_content, file, &root_ctx, &mut out);
         for knot in &hir.knots {
             let kind = knot.symbol_kind();
-            let knot_locals = annotations::def_id_for(index, file, kind, &knot.name.text)
-                .and_then(|id| inference.bodies.get(&id))
-                .map(|b| &b.locals);
+            let knot_body = annotations::def_id_for(index, file, kind, &knot.name.text)
+                .and_then(|id| inference.bodies.get(&id));
             let ctx = MistypeCtx {
                 index,
                 globals: &globals,
                 signatures: &inference.signatures,
                 resolution_by_range: &resolution_by_range,
                 field_types: field_types.for_file(file),
-                locals: knot_locals,
+                locals: knot_body.map(|b| &b.locals),
+                body: knot_body,
             };
             check_block(&knot.body, file, &ctx, &mut out);
             for stitch in &knot.stitches {
                 let qualified = format!("{}.{}", knot.name.text, stitch.name.text);
-                let stitch_locals =
-                    annotations::def_id_for(index, file, SymbolKind::Stitch, &qualified)
-                        .and_then(|id| inference.bodies.get(&id))
-                        .map(|b| &b.locals);
+                let body = annotations::def_id_for(index, file, SymbolKind::Stitch, &qualified)
+                    .and_then(|id| inference.bodies.get(&id))
+                    .or(knot_body);
                 let ctx = MistypeCtx {
                     index,
                     globals: &globals,
                     signatures: &inference.signatures,
                     resolution_by_range: &resolution_by_range,
                     field_types: field_types.for_file(file),
-                    locals: stitch_locals.or(knot_locals),
+                    locals: body.map(|b| &b.locals),
+                    body,
                 };
                 check_block(&stitch.body, file, &ctx, &mut out);
             }
@@ -487,7 +489,8 @@ fn walk_expr_for_lambdas(
                 // distinguish "this is a condition position" — see the
                 // module doc), so it calls the shared function directly
                 // instead.
-                let pruned_locals = structs::pruned_locals_for_lambda(l, ctx.index, ctx.locals);
+                let pruned_locals =
+                    structs::pruned_locals_for_lambda(l, ctx.index, ctx.locals, ctx.body);
                 let pruned_ctx = MistypeCtx {
                     index: ctx.index,
                     globals: ctx.globals,
@@ -495,6 +498,7 @@ fn walk_expr_for_lambdas(
                     resolution_by_range: ctx.resolution_by_range,
                     field_types: ctx.field_types,
                     locals: Some(&pruned_locals),
+                    body: ctx.body,
                 };
                 for bs in stmts {
                     check_block_stmt(bs, file, &pruned_ctx, out);
@@ -1147,6 +1151,7 @@ mod tests {
                 referrer_module: None,
             },
             locals: None,
+            body: None,
         };
         let range = TextRange::new(0.into(), 1.into());
         let conditional = Conditional {
@@ -1174,6 +1179,7 @@ mod tests {
                 referrer_module: None,
             },
             locals: None,
+            body: None,
         };
         let range = TextRange::new(0.into(), 1.into());
         let branch = brink_ir::CondBranch {
