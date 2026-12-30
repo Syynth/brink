@@ -477,3 +477,28 @@ fn a_brink_divert_right_after_text_has_a_space() {
     let entries = entries(&compile_brink("a,-> k"));
     assert!(entries.iter().any(|e| e == "a,"), "{entries:?}");
 }
+
+/// Issue #3839: spaces at the end of a line aren't part of it. They show where
+/// the line break goes too, at a `<>` or at the end of a function.
+#[test]
+fn a_space_at_the_end_of_a_line_is_dropped() {
+    for (line, shown) in [
+        ("a \n<>b", &["ab", "w"][..]),
+        ("a\t \n<>b", &["ab", "w"]),
+        ("{n} \n<>b", &["1b", "w"]),
+        ("a \n\n<>b", &["ab", "w"]),
+        ("a <>\nb", &["a b", "w"]),
+        ("a # t \n<>b", &["a b #t", "w"]),
+        ("a \n-> q ->", &["a", "b", "w"]),
+    ] {
+        assert_eq!(ink(line), shown, "{line:?}");
+        assert_eq!(brink(line), shown, "{line:?}");
+    }
+    // Not on a choice line, where ink keeps it.
+    let kept = ["<a>", "a b", "w"];
+    assert_eq!(ink("* a \n  <>b"), kept);
+    assert_eq!(brink("{?\n    * a {\n      <>b\n    }\n  }"), kept);
+
+    let entries = entries(&compile_brink("a, "));
+    assert!(entries.iter().any(|e| e == "a,"), "{entries:?}");
+}

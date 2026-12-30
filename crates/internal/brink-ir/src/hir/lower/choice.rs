@@ -14,6 +14,7 @@ use super::backbone::{BodyChild, classify_body_child};
 use super::content::{
     ContentAccumulator, DirectBackend, keep_space_before_tags, line_needs_eol,
     lower_content_node_children, lower_line_content, lower_tags, spring_before_divert,
+    trim_line_end,
 };
 use super::context::{LowerScope, LowerSink, Lowered};
 use super::divert::lower_line_diverts;
@@ -335,6 +336,9 @@ pub fn lower_gather_to_block(
     }
     stmts.extend(diverts);
     if needs_eol {
+        if let Some(last) = stmts.last_mut() {
+            trim_line_end(last);
+        }
         stmts.push(Stmt::EndOfLine);
     }
 

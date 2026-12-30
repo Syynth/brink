@@ -30,7 +30,9 @@ pub use block::LowerBlock;
 pub use choice::LowerChoice;
 pub use conditional::{LowerConditional, LowerSequence};
 pub use content::{BodyBackend, LowerBody};
-pub(in crate::hir) use content::{keep_space_before_tags, spring, spring_before_divert};
+pub(in crate::hir) use content::{
+    keep_space_before_tags, spring, spring_before_divert, trim_line_end,
+};
 pub use decl::DeclareSymbols;
 pub use divert::LowerDivert;
 pub use expr::LowerExpr;

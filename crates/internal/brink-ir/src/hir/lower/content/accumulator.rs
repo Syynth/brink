@@ -155,7 +155,11 @@ impl<B: BodyBackend> ContentAccumulator<B> {
         }
     }
 
+    /// End the line, without the spaces its text ends in.
     pub fn push_eol(&mut self) {
+        if let Some(last) = self.backend.last_stmt_mut() {
+            super::helpers::trim_line_end(last);
+        }
         self.backend.push_stmt(Stmt::EndOfLine);
         self.last_pushed_was_content = false;
     }

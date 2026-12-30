@@ -18,7 +18,7 @@ pub use accumulator::ContentAccumulator;
 pub use content_line::ContentLineOutput;
 pub use helpers::{
     keep_space_before_tags, line_needs_eol, lower_content_node_children, lower_line_content,
-    lower_tags, spring, spring_before_divert,
+    lower_tags, spring, spring_before_divert, trim_line_end,
 };
 pub use logic_line::LogicLineOutput;
 
@@ -38,6 +38,7 @@ pub trait LowerBody {
 /// statements go — directly into a `Vec<Stmt>`, or into weave items.
 pub trait BodyBackend {
     fn push_stmt(&mut self, stmt: crate::Stmt);
+    fn last_stmt_mut(&mut self) -> Option<&mut crate::Stmt>;
     fn finish(self) -> crate::Block;
 }
 
@@ -56,6 +57,10 @@ impl DirectBackend {
 impl BodyBackend for DirectBackend {
     fn push_stmt(&mut self, stmt: crate::Stmt) {
         self.stmts.push(stmt);
+    }
+
+    fn last_stmt_mut(&mut self) -> Option<&mut crate::Stmt> {
+        self.stmts.last_mut()
     }
 
     fn finish(self) -> crate::Block {
