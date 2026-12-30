@@ -5,7 +5,7 @@ use brink_db::ProjectDb;
 use brink_ir::FileId;
 use rowan::{TextRange, TextSize};
 
-use crate::inferred_types::enclosing_callable;
+use crate::inferred_types::local_type;
 use crate::navigation::find_def_at_offset;
 use std::cell::RefCell;
 
@@ -294,12 +294,7 @@ fn inferred_local_type_str(
         .local_signature(info.file, info.id)
         .and_then(|sig| sig.value_ty.clone());
     declared
-        .or_else(|| {
-            enclosing_callable(analysis, info)
-                .and_then(|def| db.infer_body(def))
-                .and_then(|body| body.declared_type(&info.name, info.range).cloned())
-                .filter(|ty| !ty.is_unknown())
-        })
+        .or_else(|| local_type(analysis, db, info))
         .map_or_default(|ty| format!(": {}", ty.display()))
 }
 
@@ -656,6 +651,22 @@ mod tests {
         assert!(own.contains("`b: Array<int>`"), "{own}");
         let other = hover_at_native(src, "c = 2").expect("hover");
         assert!(other.contains("`c: int`"), "{other}");
+    }
+
+    #[test]
+    fn hover_in_a_top_level_lambda_shows_types() {
+        let src = "var f = |x: int|: int { let b = [1]; len(b) + x }\n\
+                   var g: fn(string): int = |s| len(s)\n";
+        for (at, shows) in [("b = [1]", "`b: Array<int>`"), ("s| len", "`s: string`")] {
+            let content = hover_at_native(src, at).expect("hover");
+            assert!(content.contains(shows), "{at}: {content}");
+        }
+    }
+
+    #[test]
+    fn hover_before_the_first_knot_shows_types() {
+        let content = hover_at("~ temp v = 1\n{v}\n-> END\n", "v = 1");
+        assert!(content.contains("`v: int`"), "{content}");
     }
 
     /// Nothing is better than the type of another `x`.

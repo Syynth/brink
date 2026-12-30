@@ -6,9 +6,35 @@
 //! FG-narrowed per-def seam (docs/typed-mode-spec.md §9 TM-5) — instead of
 //! the whole-project `type_inference()` (never call that per keystroke).
 
-use brink_analyzer::AnalysisResult;
+use brink_analyzer::{AnalysisResult, Ty, declared_lambdas_def_id, root_content_def_id};
+use brink_db::ProjectDb;
 use brink_format::DefinitionId;
 use brink_ir::{SymbolInfo, SymbolKind};
+
+/// The inferred type of a param or temp, from the body that declares it.
+/// `None` if that is `Unknown`, because showing it would be noise.
+///
+/// Outside every knot, that body is a lambda of a top-level `var` or `const`
+/// (issue #3846), or else the file's content before its first knot.
+pub(crate) fn local_type(
+    analysis: &AnalysisResult,
+    db: &ProjectDb,
+    info: &SymbolInfo,
+) -> Option<Ty> {
+    let body = if info.scope.as_ref()?.knot.is_some() {
+        db.infer_body(enclosing_callable(analysis, info)?)?
+    } else {
+        db.infer_body(declared_lambdas_def_id(info.file))
+            .filter(|body| {
+                let mut lambdas = body.lambda_locals.iter();
+                lambdas.any(|lambda| lambda.range.contains_range(info.range))
+            })
+            .or_else(|| db.infer_body(root_content_def_id(info.file)))?
+    };
+    body.declared_type(&info.name, info.range)
+        .filter(|ty| !ty.is_unknown())
+        .cloned()
+}
 
 /// The enclosing knot/stitch `DefinitionId` for a param/temp [`SymbolInfo`],
 /// derived from its `Scope` (knot/stitch names) — the same qualified name
@@ -19,10 +45,7 @@ use brink_ir::{SymbolInfo, SymbolKind};
 /// Deterministic even if a duplicate-declaration diagnostic left two ids
 /// under the same qualified name: picks the lowest `DefinitionId`, never
 /// `HashMap` iteration order (CLAUDE.md's determinism rule).
-pub(crate) fn enclosing_callable(
-    analysis: &AnalysisResult,
-    info: &SymbolInfo,
-) -> Option<DefinitionId> {
+fn enclosing_callable(analysis: &AnalysisResult, info: &SymbolInfo) -> Option<DefinitionId> {
     let scope = info.scope.as_ref()?;
     let knot = scope.knot.as_deref()?;
     let qualified = match &scope.stitch {
