@@ -269,7 +269,7 @@ referrer-scoping or std-exclusion of its own — an unresolvable-but-silent
 compounding the gap `resolve_type_ref` (issue #2249) left open by design
 (a `TypeExpr::Named` leaf isn't always a struct reference, so
 `resolve_type_ref` itself stays silent on a miss). Issue #2272 closed it:
-`check_one`'s bare-`Named` arm now routes through the identical
+`NameCheck::type_expr`'s bare-`Named` arm now routes through the identical
 `ImportScope`/`Candidacy`-aware `lookup_by_name` `resolve_type_ref` already
 uses (`SymbolKind::Struct` only) instead of consulting `names.structs`
 (still project-flat — unchanged consumer: `resolve`'s own `Ty::Struct`

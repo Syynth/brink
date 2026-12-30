@@ -900,12 +900,14 @@ pub fn per_file_diagnostics(
     out.extend(compat_deny::knot_temp_from_stitch::check(
         file, hir, &locals, is_native,
     ));
-    // Annotation *content* checks (E061) run only under the brink
-    // dialect: under `strict-ink` the annotation is already rejected whole
-    // by `dialect_gate` (E051), and critiquing the inside of rejected
-    // syntax is noise (maintainer ruling 2026-07-13).
-    if dialect == Dialect::Brink {
+    // Annotation *content* checks (E061) run for `.brink`, and for `.ink`
+    // under the brink dialect: under `strict-ink` the annotation is already
+    // rejected whole by `dialect_gate` (E051), and critiquing the inside of
+    // rejected syntax is noise (maintainer ruling 2026-07-13).
+    if dialect == Dialect::Brink || is_native {
         out.extend(annotations::check(file, hir, index, host_manifest, scope));
+    }
+    if dialect == Dialect::Brink {
         // T1c `#fn` creation-site checks (E079/E080/E081) follow the same
         // brink-only rule: under `strict-ink` the literal is already
         // rejected whole (E051). Per-file by the same argument as

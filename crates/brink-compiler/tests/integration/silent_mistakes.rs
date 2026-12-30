@@ -251,3 +251,53 @@ fn a_lambda_can_change_globals_and_its_own_variables() {
         assert_eq!(play(&output), expected, "{source}");
     }
 }
+
+/// A type name that doesn't exist was only reported on variables, parameters
+/// and return types in `.ink`, and nowhere in `.brink`.
+#[test]
+fn an_unknown_type_name_is_an_error_everywhere() {
+    for source in [
+        "VAR x: Bogus = 1\n{x}\n-> END\n",
+        "~ temp x: Bogus = 1\n{x}\n-> END\n",
+        "~ temp x: Array<Bogus> = #[1]\n{x[0]}\n-> END\n",
+        "~ {\n  temp x: Bogus = 1\n}\n-> END\n",
+        "* [go]\n  ~ temp x: Bogus = 1\n  {x}\n  -> END\n",
+        "STRUCT P = #{n: Bogus}\n-> END\n",
+        "{f(1)}\n-> END\n=== function f(x: int) ===\n~ temp y: Bogus = x\n~ return y\n",
+    ] {
+        let found = errors(source, ink(source, TypePolicy::Gradual));
+        assert_eq!(found, [("E061", "Bogus")], "{source}");
+    }
+    for source in [
+        "var x: Bogus = 1\nflow main() {\n  {x}\n}\n",
+        "const X: Bogus = 1\nflow main() {\n  {X}\n}\n",
+        "struct P {\n  n: Bogus\n}\nflow main() {\n  Hi.\n}\n",
+        "fn f(x: Bogus): int {\n  return 1;\n}\nflow main() {\n  Hi.\n}\n",
+        "fn f(x: int): Bogus {\n  return x;\n}\nflow main() {\n  Hi.\n}\n",
+        "fn f(x: int): int {\n  let y: Bogus = x;\n  return x;\n}\nflow main() {\n  Hi.\n}\n",
+        "flow main() {\n  -> t(1)\n}\nflow t(x: Bogus) {\n  Hi.\n}\n",
+        "fn f(): int {\n  let g = |x: Bogus|: int { 1 };\n  return 1;\n}\nflow main() {\n  Hi.\n}\n",
+        "fn f(): int {\n  let g = |x: int|: Bogus { x };\n  return 1;\n}\nflow main() {\n  Hi.\n}\n",
+    ] {
+        let found = errors(source, brink(source));
+        let unknown: Vec<_> = found.iter().filter(|(code, _)| *code == "E061").collect();
+        assert_eq!(unknown, [&("E061", "Bogus")], "{source}: {found:?}");
+    }
+}
+
+/// A list's own name isn't a type: the message says what to write.
+#[test]
+fn a_list_name_as_a_type_gets_a_hint() {
+    let source = "LIST L = a, b\n~ temp x: L = a\n{x}\n-> END\n";
+    let Err(CompileError::Diagnostics(diags)) = ink(source, TypePolicy::Gradual) else {
+        unreachable!("compiles: {source}")
+    };
+    let message = &diags
+        .iter()
+        .find(|d| d.code.as_str() == "E061")
+        .unwrap()
+        .message;
+    assert!(message.contains("`List<L>`"), "{message}");
+    let fixed = source.replace(": L", ": List<L>");
+    assert!(ink(&fixed, TypePolicy::Strict).is_ok());
+}

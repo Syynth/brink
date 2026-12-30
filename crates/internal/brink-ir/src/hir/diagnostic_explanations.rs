@@ -118,7 +118,21 @@ It cannot be suppressed.",
     ),
     (
         DiagnosticCode::E061,
-        r#"A bare struct-name annotation is checked against the same referrer-scoped `ImportScope`/import-visibility rules an ordinary reference is, so a struct declared in a module this file has not imported does not count as "recognized" even though the name exists elsewhere in the project."#,
+        r#"A type can be written on a variable, a constant, a `temp` or `let`, a parameter, a return value, a struct's field, and a lambda's parameters and result. The name has to be one of these:
+
+- `int`, `float`, `bool`, `string`, `content`, `divert`, or `void` for a function that returns nothing
+- `vec2`, `vec3`, `vec4`, `quat`, `mat2`, `mat3` or `mat4`
+- `List<L>`, where `L` is declared with `LIST` (`flags` in `.brink`). `L` on its own isn't a type.
+- `Array<T>`, `Map<K, V>`, `Option<T>` or `Weighted<T>`
+- `Handle<K>`, where `K` is a kind of handle that the host declares
+- `fn(T): R`
+- the name of a declared struct
+
+A struct also has to be reachable from the file that names it. If it's declared in a module that this file can't see, the message says which one.
+
+Without this error, a mistyped name would be ignored, and nothing would check the value's type.
+
+It is reported in every `.brink` file, and in `.ink` files under `dialect = "brink"`. Plain ink has no type annotations."#,
     ),
     (
         DiagnosticCode::E063,
