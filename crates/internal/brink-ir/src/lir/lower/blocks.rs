@@ -1683,11 +1683,6 @@ pub(super) fn try_lower_mutator_stmt(
 /// `expr::lower_ufcs_desugared_call` already handles correctly, and a
 /// receiver more than one field deep, which `brink-analyzer`'s own gate
 /// still refuses with `E143` before lowering ever sees it.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one straight-line RMW desugar (read/call/write-back); issue #3183's \
-              provenance stamping pushed it just over the line budget"
-)]
 pub(super) fn try_lower_frame_local_auto_ref_stmt(
     expr: &hir::Expr,
     ctx: &mut LowerCtx<'_>,

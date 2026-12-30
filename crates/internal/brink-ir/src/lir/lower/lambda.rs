@@ -107,6 +107,15 @@ pub(super) fn lower_lambda(l: &hir::LambdaExpr, ctx: &mut LowerCtx<'_>) -> lir::
     lift(l, captures, lambda_names, ctx)
 }
 
+/// A position in a lambda's captures and params, as a slot.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a lambda's captures + params never approach u16::MAX"
+)]
+fn slot(i: usize) -> u16 {
+    i as u16
+}
+
 /// Synthesize the lifted function for `l` and the fn value that binds
 /// `captures` to it.
 ///
@@ -127,33 +136,17 @@ fn lift(
 
     let mut temps = TempMap::new();
     for (i, name) in param_names.iter().enumerate() {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "a lambda's captures + params never approach u16::MAX"
-        )]
-        temps.insert(name.clone(), i as u16);
+        temps.insert(name.clone(), slot(i));
     }
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "a lambda's captures + params never approach u16::MAX"
-    )]
-    let mut block_slot = param_names.len() as u16;
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "a lambda's captures + params never approach u16::MAX"
-    )]
-    let captured_slots = captures.len() as u16;
+    let mut block_slot = slot(param_names.len());
+    let captured_slots = slot(captures.len());
 
     let params: Vec<lir::Param> = param_names
         .iter()
         .enumerate()
         .map(|(i, name)| lir::Param {
             name: ctx.names.intern(name),
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "a lambda's captures + params never approach u16::MAX"
-            )]
-            slot: i as u16,
+            slot: slot(i),
             // By-value always (RULED 2026-07-19): no ref captures in v1,
             // and the native grammar accepts no `ref`/`->` lambda param.
             is_ref: false,

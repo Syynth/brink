@@ -25,8 +25,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use brink_format::DefinitionId;
 use brink_ir::{
     AssignOp, Block, BlockStmt, Choice, ChoiceSet, CondKind, Conditional, Content, ContentPart,
-    DivertPath, DivertTarget, ElseBranch, Expr, IfStmt, InfixOp, LogicBlock, Name, Path as HirPath,
-    PrefixOp, Stmt, StringPart, SymbolIndex, SymbolKind,
+    DivertPath, DivertTarget, ElseBranch, Expr, IfStmt, IndexExpr, InfixOp, LogicBlock, Name,
+    Path as HirPath, PrefixOp, Stmt, StringPart, SymbolIndex, SymbolKind,
 };
 use rowan::TextRange;
 
@@ -2175,6 +2175,36 @@ impl InferPass<'_, '_> {
     }
 
     // ── Expressions ──────────────────────────────────────────────────
+    /// The type of `base[index]`, after comparing the index with what `base`
+    /// takes.
+    fn infer_index(&mut self, idx: &IndexExpr) -> Ty {
+        // NS-A2 fault dimension (issue #1108, from #1097): indexing
+        // is a faulting construct — array OOB, map missing-key read,
+        // not-indexable/invalid-index (docs/value-model-spec.md §11c).
+        // F29: no discharge — OOB/missing-key are value-dependent.
+        self.effect_faults = true;
+        self.effect_faults_refined = true;
+        let base = self.infer_expr(&idx.base);
+        // Like `get`: a map's annotation is never evidence for the
+        // key's type, but the element that is read may use it.
+        if let Ty::Map(k, _) = &base {
+            self.observe(&idx.index, k);
+        }
+        let found = self.infer_expr(&idx.index);
+        let base = self.or_own_annotation(&idx.base, base);
+        if !can_index(&base, &found) {
+            self.index_mismatches.push(IndexMismatch {
+                range: idx.ptr.text_range(),
+                base: base.clone(),
+                found,
+            });
+        }
+        match base {
+            Ty::Array(elem) => *elem,
+            Ty::Map(_, v) => *v,
+            _ => Ty::Unknown,
+        }
+    }
 
     fn infer_expr(&mut self, expr: &Expr) -> Ty {
         match expr {
@@ -2217,34 +2247,7 @@ impl InferPass<'_, '_> {
                 }
                 Ty::Map(Box::new(unify_all(keys)), Box::new(unify_all(vals)))
             }
-            Expr::Index(idx) => {
-                // NS-A2 fault dimension (issue #1108, from #1097): indexing
-                // is a faulting construct — array OOB, map missing-key read,
-                // not-indexable/invalid-index (docs/value-model-spec.md §11c).
-                // F29: no discharge — OOB/missing-key are value-dependent.
-                self.effect_faults = true;
-                self.effect_faults_refined = true;
-                let base = self.infer_expr(&idx.base);
-                // Like `get`: a map's annotation is never evidence for the
-                // key's type, but the element that is read may use it.
-                if let Ty::Map(k, _) = &base {
-                    self.observe(&idx.index, k);
-                }
-                let found = self.infer_expr(&idx.index);
-                let base = self.or_own_annotation(&idx.base, base);
-                if !can_index(&base, &found) {
-                    self.index_mismatches.push(IndexMismatch {
-                        range: idx.ptr.text_range(),
-                        base: base.clone(),
-                        found,
-                    });
-                }
-                match base {
-                    Ty::Array(elem) => *elem,
-                    Ty::Map(_, v) => *v,
-                    _ => Ty::Unknown,
-                }
-            }
+            Expr::Index(idx) => self.infer_index(idx),
             // TM-4b (docs/typed-mode-spec.md §6). A construction literal's
             // nominal type is the shape name itself — resolved-vs-declared
             // validity is `brink-analyzer::structs`' construction-check job,
