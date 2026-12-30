@@ -450,12 +450,11 @@ pub struct FieldAssignMismatch {
 ///   call-through-a-value check when the resulting `Ty::Fn` value is
 ///   later invoked, but the *bound* prefix checked here is only ever
 ///   checkable at creation.
-/// - a **divert with arguments** (issue #2127) — `-> knot(a, b)` — also not
-///   a call expression, but a `ref` position it binds is checked exactly
-///   like a direct call's `ref` argument (invariant, via `ref_assignable`).
-///   By-value positions at this site are **not** checked yet (#2127 scoped
-///   that out as its own design call, same posture #2001 took for
-///   `infer_fn_literal`'s by-value params).
+/// - a **divert with arguments** (issues #2127, #2130) — `-> knot(a, b)`, a
+///   tunnel or a thread.
+///
+/// All three go through `InferPass::check_args`, for `ref` and by-value
+/// parameters alike.
 ///
 /// `strict::check_direct_call_args`'s rendered message reads "argument N
 /// of call to `name`" for all three producers — accepted as-is for a `#fn`

@@ -1,0 +1,106 @@
+//! Mistakes that used to compile without a message, and then printed the wrong
+//! thing, lost a change or stopped the story.
+
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use brink_compiler::{AnalysisOptions, CompileError, CompileOutput, Dialect, TypePolicy};
+
+fn ink(source: &str, types: TypePolicy) -> Result<CompileOutput, CompileError> {
+    let options = AnalysisOptions {
+        dialect: Dialect::Brink,
+        types: Some(types),
+        ..AnalysisOptions::default()
+    };
+    brink_compiler::compile_with_options("main.ink", |_| Ok(source.to_owned()), options)
+}
+
+fn brink(source: &str) -> Result<CompileOutput, CompileError> {
+    let options = AnalysisOptions {
+        types: Some(TypePolicy::Strict),
+        ..AnalysisOptions::default()
+    };
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("brink-silent-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.brink");
+    std::fs::write(&main, source).unwrap();
+    let result = brink_compiler::compile_path_with_options(&main, options);
+    std::fs::remove_dir_all(&dir).ok();
+    result
+}
+
+/// Each error's code and the source it points at.
+fn errors(source: &str, result: Result<CompileOutput, CompileError>) -> Vec<(&str, &str)> {
+    match result {
+        Ok(_) => Vec::new(),
+        Err(CompileError::Diagnostics(diags)) => diags
+            .iter()
+            .filter(|d| d.severity == brink_ir::Severity::Error)
+            .map(|d| (d.code.as_str(), &source[std::ops::Range::from(d.range)]))
+            .collect(),
+        Err(other) => {
+            assert_eq!(other.to_string(), "", "{source}");
+            Vec::new()
+        }
+    }
+}
+
+fn play(output: &CompileOutput) -> String {
+    let (program, tables) = brink_runtime::link(&output.data).expect("links");
+    let mut story =
+        brink_runtime::Story::<brink_runtime::DotNetRng>::new(std::sync::Arc::new(program), tables);
+    let steps = story.continue_maximally().expect("plays");
+    let lines = steps.iter().filter_map(|step| match step {
+        brink_runtime::Step::Line(line) => Some(line.text.as_str()),
+        _ => None,
+    });
+    lines.collect()
+}
+
+/// #2130, #2024: an argument is compared with its parameter's type wherever it
+/// is written, not only in a call.
+#[test]
+fn an_argument_of_the_wrong_type_is_an_error_in_a_divert_too() {
+    let knot = "=== t(x: int) ===\n{x + 1}\n";
+    for (divert, end) in [
+        ("-> t(ARG)", "-> END"),
+        ("{true: -> t(ARG)}\n-> END", "-> END"),
+        ("* [go] -> t(ARG)", "-> END"),
+        ("-> t(ARG) ->\n-> END", "->->"),
+        ("<- t(ARG)\n-> END", "-> DONE"),
+        ("~ temp g = #fn(add, ARG)\n{g(2)}\n-> END", "-> END"),
+    ] {
+        let add = "=== function add(x: int, y: int): int ===\n~ return x + y\n";
+        let source = |arg: &str| format!("{}\n{knot}{end}\n{add}", divert.replace("ARG", arg));
+        let name = if divert.contains("add") { "add" } else { "t" };
+
+        let wrong = source("\"a\"");
+        let found = errors(&wrong, ink(&wrong, TypePolicy::Strict));
+        assert_eq!(found, [("E063", name)], "{wrong}");
+        assert!(ink(&wrong, TypePolicy::Gradual).is_ok(), "{wrong}");
+
+        let right = source("4");
+        assert_eq!(errors(&right, ink(&right, TypePolicy::Strict)), []);
+    }
+
+    let native = "flow main() {\n  -> t(\"a\")\n}\nflow t(x: int) {\n  {x + 1}\n}\n";
+    assert_eq!(errors(native, brink(native)), [("E063", "t")]);
+}
+
+/// A local's type and the parameter's disagreeing is one mistake, and `int`
+/// may stand for `float`.
+#[test]
+fn a_divert_argument_follows_the_rules_of_a_call() {
+    let knot = "=== t(x: float) ===\n{x + 1.5}\n-> END\n";
+    let local = format!("~ temp s = \"a\"\n-> t(s)\n{knot}");
+    let found = errors(&local, ink(&local, TypePolicy::Strict));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "E066");
+
+    let widened = format!("-> t(1)\n{knot}");
+    let output = ink(&widened, TypePolicy::Strict).expect("compiles");
+    assert_eq!(play(&output), "2.5\n");
+}

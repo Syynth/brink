@@ -125,10 +125,8 @@ at all but binds the target's `ref` params exactly like one.
 `infer_fn_literal` and `infer_target` both now run the same
 `ref_assignable` invariant check the direct-call/UFCS sites do, at
 their respective argument loops. By-value (non-`ref`) arguments at
-either of these two sites are **still deliberately left unchecked**:
-#2001 and #2127 each named that as new checking needing its own scope
-call, not an assumed yes, and declined to add it — a separate follow-up
-if ever wanted.
+these two sites are checked like a direct call's too (#2024, #2130, RULED
+2026-12-30): all three go through `InferPass::check_args`.
 
 ## 6. Diagnostics — PROPOSED
 
