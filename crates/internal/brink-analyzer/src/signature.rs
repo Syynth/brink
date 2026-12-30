@@ -232,7 +232,7 @@ pub(crate) fn literal_ty(expr: &Expr, index: &SymbolIndex) -> Option<Ty> {
 /// A VAR/CONST's declaration-derived type at full [`Ty`] fidelity — the
 /// value behind [`Sig::value_ty`] (issue #1540). Resolution order is the
 /// TM-2 firewall's: an explicit annotation wins outright, then the
-/// initializer literal, then a fn-value initializer.
+/// initializer literal, then a lambda or another fn-value initializer.
 ///
 /// `native` is the declaring file's frontend flag ([`HirFile::native`]) —
 /// the one gate the native bare-name spelling needs (issue #1895); see
@@ -249,7 +249,33 @@ fn declared_value_ty(
     if let Some(ty) = annotation.and_then(|ann| resolve_annotation(ann, names)) {
         return Some(ty);
     }
-    literal_ty(value, index).or_else(|| declared_fn_type(value, index, files, manifest, native))
+    literal_ty(value, index)
+        .or_else(|| written_lambda_type(value, names))
+        .or_else(|| declared_fn_type(value, index, files, manifest, native))
+}
+
+/// The type that is written on a lambda initializer (issue #3846):
+/// `fn(int): int` for `var d = |x: int|: int x + 1`. A part without a type is
+/// `Unknown`, because a signature never depends on inference.
+fn written_lambda_type(value: &Expr, names: &crate::annotations::TypeNames) -> Option<Ty> {
+    let Expr::Lambda(lambda) = value else {
+        return None;
+    };
+    let written = |annotation: &Option<brink_ir::TypeExpr>| {
+        annotation
+            .as_ref()
+            .and_then(|te| resolve_annotation(te, names))
+            .unwrap_or(Ty::Unknown)
+    };
+    Some(Ty::Fn(
+        lambda
+            .params
+            .iter()
+            .map(|p| written(&p.annotation))
+            .collect(),
+        Box::new(written(&lambda.return_type)),
+        crate::infer::FnRow::unknown(),
+    ))
 }
 
 /// A VAR/CONST's declaration-derived fn-value initializer type (T1c

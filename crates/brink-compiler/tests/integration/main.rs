@@ -73,5 +73,6 @@ mod silent_mistakes;
 mod t1b_dialect_gate;
 mod tm3_strict_policy;
 mod tm4c_structs_codegen;
+mod top_level_lambdas;
 mod unknown_parts;
 mod visibility;
