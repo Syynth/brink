@@ -1660,7 +1660,14 @@ pub(crate) fn subset_analysis_query<'db>(
             None => hir.module.as_ref().map(|m| m.name.clone()),
         };
         let scope = brink_analyzer::ImportScope::new(declared_module, &hir.imports);
-        let (file_map, file_diags) = brink_analyzer::resolve(file_id, manifest, &index, &scope);
+        let story = super::include_graph_query(db, project).joined_with(file_id);
+        let root_temps = files
+            .iter()
+            .filter(|&&(other, ..)| !is_native && other != file_id && story.contains(&other))
+            .flat_map(|(_, hir, _)| brink_ir::lir::root_temp_names(&hir.root_content))
+            .collect();
+        let (file_map, file_diags) =
+            brink_analyzer::resolve_with_root_temps(file_id, manifest, &index, &scope, &root_temps);
         resolutions.extend(Arc::unwrap_or_clone(file_map));
         diagnostics.extend(file_diags);
         scopes.insert(file_id, scope);

@@ -29,6 +29,7 @@ pub use context::{
 };
 pub use includes::IncludeTargets;
 pub use structs::{StructFieldEntry, StructShapeData, StructShapeEntry, build_struct_shape_data};
+pub use temps::root_temp_names;
 
 /// Reserved-name recognition (issue #2863): the canonical answer to "is
 /// this name a classic uppercase ink intrinsic / a T1b stdlib name",

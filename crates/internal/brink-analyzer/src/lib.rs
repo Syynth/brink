@@ -45,7 +45,7 @@ mod type_resolution;
 mod ufcs;
 mod validate;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 pub use admission::validate_admission;
@@ -718,7 +718,20 @@ pub fn resolve(
     index: &SymbolIndex,
     scope: &ImportScope,
 ) -> (Arc<ResolutionMap>, Vec<Diagnostic>) {
-    let (map, diagnostics) = resolve::resolve_file(index, scope, file, manifest);
+    resolve_with_root_temps(file, manifest, index, scope, &BTreeSet::new())
+}
+
+/// [`resolve`] for a file that shares its root content's frame with others:
+/// `root_temps` are the names those declare there with `~ temp` (#3838).
+#[must_use]
+pub fn resolve_with_root_temps(
+    file: FileId,
+    manifest: &SymbolManifest,
+    index: &SymbolIndex,
+    scope: &ImportScope,
+    root_temps: &BTreeSet<String>,
+) -> (Arc<ResolutionMap>, Vec<Diagnostic>) {
+    let (map, diagnostics) = resolve::resolve_file(index, scope, file, manifest, root_temps);
     (Arc::new(map), diagnostics)
 }
 

@@ -1130,6 +1130,10 @@ impl TempMap {
         self.slots.get(name).copied()
     }
 
+    pub fn into_names(self) -> std::collections::BTreeSet<String> {
+        self.slots.into_keys().collect()
+    }
+
     pub fn total_slots(&self) -> u16 {
         #[expect(
             clippy::cast_possible_truncation,

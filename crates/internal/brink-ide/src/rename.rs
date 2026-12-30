@@ -660,6 +660,32 @@ mod tests {
         );
     }
 
+    /// Issue #3838: a story's files share the temps of their root content.
+    #[test]
+    fn a_root_temp_is_the_same_one_in_an_included_file() {
+        let main = "~ temp x = 1\nINCLUDE scene.ink\n{x}\n-> END\n";
+        let mut s = crate::session::IdeSession::new();
+        let main_id = s.update_and_analyze("main.ink", main.to_owned());
+        let scene_id = s.update_and_analyze("scene.ink", "I see {x}.\n".to_owned());
+        let analysis = s.analysis().expect("analysis");
+        let used = TextSize::from(7);
+
+        let found = crate::navigation::goto_definition(s.db(), analysis, scene_id, used);
+        assert_eq!(
+            found.map(|d| (d.file, d.range.start())),
+            Some((main_id, 7.into()))
+        );
+        let references = crate::navigation::find_references(s.db(), analysis, scene_id, used, true);
+        let mut files: Vec<_> = references.iter().map(|r| r.file).collect();
+        files.sort_by_key(|file| file.0);
+        assert_eq!(files, [main_id, main_id, scene_id]);
+
+        let res = rename_safe(&s, scene_id, used, "seen").expect("rename");
+        assert!(res.introduced.is_empty(), "{:?}", res.introduced);
+        assert_eq!(res.new_source.as_deref(), Some("I see {seen}.\n"));
+        assert_eq!(res.cross_file_edits.len(), 2);
+    }
+
     #[test]
     fn rename_into_collision_reports_breakage() {
         // Two knots; renaming `a` to `b` collides with the existing `b`.

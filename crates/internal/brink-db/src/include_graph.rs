@@ -41,6 +41,22 @@ impl IncludeGraph {
     }
 }
 
+impl IncludeGraph {
+    /// Every file joined to `file` by `INCLUDE`s in either direction, `file`
+    /// included, in `FileId` order.
+    pub fn joined_with(&self, file: FileId) -> Vec<FileId> {
+        let mut joined = std::collections::BTreeSet::new();
+        let mut stack = vec![file];
+        while let Some(node) = stack.pop() {
+            if joined.insert(node) {
+                stack.extend(self.includes(node));
+                stack.extend(self.reverse.get(&node).into_iter().flatten());
+            }
+        }
+        joined.into_iter().collect()
+    }
+}
+
 #[expect(dead_code, reason = "graph queries used by LSP")]
 impl IncludeGraph {
     pub fn new() -> Self {
