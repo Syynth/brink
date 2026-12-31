@@ -330,9 +330,8 @@ fn walk_expr_for_lambdas(expr: &Expr, push: &mut impl FnMut(&Name, &str)) {
 }
 
 /// Recursive walk over weave-level statements, visiting every declaration
-/// site a temp or loop variable can hide in (the `strict.rs`
-/// `collect_temps_*` walk, extended to choice bodies and continuations) —
-/// plus, additively, every position an `Expr` can sit in, so a lambda
+/// site a temp or loop variable can hide in, choice bodies and continuations
+/// included — plus, additively, every position an `Expr` can sit in, so a lambda
 /// literal reachable from any of them gets its params checked too (issue
 /// #1773).
 fn walk_stmts(stmts: &[Stmt], push: &mut impl FnMut(&Name, &str)) {

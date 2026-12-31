@@ -154,18 +154,9 @@ impl HirVisitor for ConversionVisitor<'_> {
             signatures: self.signatures,
             resolution_by_range: self.resolution_by_range,
             field_types: self.field_types,
-            locals: self.scope.locals(),
             body: self.scope.body(),
         };
         check_call(expr, self.file, &ctx, self.diagnostics);
-    }
-
-    fn enter_lambda(&mut self, l: &brink_ir::LambdaExpr) {
-        self.scope.enter_lambda(l);
-    }
-
-    fn exit_lambda(&mut self, _l: &brink_ir::LambdaExpr) {
-        self.scope.exit_lambda();
     }
 }
 
@@ -360,13 +351,8 @@ mod tests {
     // ─── issue #2773: a lambda-own binding must not inherit an outer
     // same-named local's type ────────────────────────────────────────
 
-    /// Reproduces the hazard issue #2773 tracks, live in this file's own
-    /// `ConversionVisitor` before its `enter_lambda`/`exit_lambda` frame
-    /// existed: `build`'s own temp `x` is `array`-typed (`[1, 2, 3]`); the
-    /// lambda's own `x: int` param shadows it. Pre-fix, `int(x)` resolved
-    /// `x` to the outer `array` — out of `int`'s domain — a false-positive
-    /// `E078`. `int` is squarely inside `int`'s own domain, so the fixed
-    /// behavior is clean.
+    /// `build`'s own `x` is an array, which `int` doesn't take. The lambda's
+    /// own `x: int` is fine.
     #[test]
     fn lambda_param_shadowing_outer_array_local_is_not_misclassified_as_out_of_domain() {
         let diags = check_all_native(
@@ -375,9 +361,8 @@ mod tests {
         assert!(diags.is_empty(), "{diags:?}");
     }
 
-    /// The pruning must not silence a genuinely out-of-domain conversion
-    /// inside the lambda's own body — the lambda's own `x: Map<int, int>`
-    /// param really is out of `int`'s domain.
+    /// But the lambda's own `x: Map<int, int>` really is out of `int`'s
+    /// domain.
     #[test]
     fn lambda_param_own_annotation_still_flags_a_genuine_out_of_domain_conversion() {
         let diags = check_all_native(
@@ -387,17 +372,7 @@ mod tests {
         assert_eq!(diags[0].code, DiagnosticCode::E078);
     }
 
-    /// Review finding on issue #2773: every fixture above exercises only
-    /// `LambdaBody::Block` — `pruned_locals_for_lambda`'s own
-    /// `LambdaBody::Expr(_) => &[]` arm (a bare-expression body binds no
-    /// extra names beyond its own params) was reachable in this file's
-    /// `enter_lambda`, but nothing pinned that the pruned frame is actually
-    /// pushed for that shape too. Same fixture as
-    /// `lambda_param_shadowing_outer_array_local_is_not_misclassified_as_out_of_domain`,
-    /// with the lambda's block body (`{ int(x) }`) collapsed to a bare
-    /// expression body (`int(x)`) — if a future edit made the `Expr(_)` arm
-    /// skip the frame push, this would regress to a false-positive `E078`
-    /// while every block-bodied fixture above stayed green.
+    /// The same for a lambda whose body is an expression, not a block.
     #[test]
     fn lambda_expr_body_param_shadowing_outer_array_local_is_not_misclassified() {
         let diags =

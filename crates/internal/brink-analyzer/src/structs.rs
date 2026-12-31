@@ -58,8 +58,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use brink_format::DefinitionId;
 use brink_ir::hir::visit::{self, HirVisitor};
 use brink_ir::{
-    AssignOp, BlockStmt, Diagnostic, DiagnosticCode, Expr, FileId, HirFile, HostManifest, Knot,
-    Name, Path as HirPath, ResolutionMap, Stitch, StructLiteral, SymbolIndex, SymbolKind,
+    AssignOp, Diagnostic, DiagnosticCode, Expr, FileId, HirFile, HostManifest, Knot, Name,
+    Path as HirPath, ResolutionMap, Stitch, StructLiteral, SymbolIndex, SymbolKind,
 };
 use rowan::TextRange;
 
@@ -612,8 +612,8 @@ fn resolution_index(
 /// global types, every inferable def's finalized signature (for a
 /// call-valued initializer's return type), this file's range→`DefinitionId`
 /// resolutions, and — when the struct literal sits inside a knot/stitch
-/// body — that def's own finalized `BodyTypes::locals` (`None` at file
-/// scope, where only globals are in play).
+/// body — what inference found for that def's own variables and those of the
+/// lambdas in it. At file scope, `body` is the declarations' lambdas.
 ///
 /// `pub(crate)` (issue #983) so `conversions::check`'s own non-literal
 /// `int()`/`float()` argument classification can reuse this exact
@@ -626,102 +626,7 @@ pub(crate) struct MistypeCtx<'a> {
     pub(crate) signatures: &'a BTreeMap<DefinitionId, InferredSig>,
     pub(crate) resolution_by_range: &'a BTreeMap<(u32, u32), DefinitionId>,
     pub(crate) field_types: FieldTypes<'a>,
-    pub(crate) locals: Option<&'a BTreeMap<String, Ty>>,
-    /// The body that is walked, for the types of what its lambdas declare.
     pub(crate) body: Option<&'a BodyTypes>,
-}
-
-/// Issue #2773's shared lambda-frame helper: the name set a lambda literal
-/// itself binds — its own param row, plus (for a block body) every name the
-/// block's own statements introduce (`TempDecl`, a `for` loop's var/val, an
-/// `if`/`while` `as` binding, recursed through nested `if`/`while`/`for` via
-/// [`crate::infer::lambda_own_bindings`]) — pruned out of `outer_locals`
-/// (a bare-name-keyed `BodyTypes::locals`-shaped map), with the lambda's own
-/// explicitly `: T`-annotated param types seeded back in under their own
-/// names, and with the types that inference found for what its block declares
-/// (`body`'s [`BodyTypes::lambda_locals`]).
-///
-/// This is the fix for the hazard class issue #2773 tracks: `resolved_symbol_ty`
-/// (below) resolves a `Param`/`Temp` `Path` by **bare name** out of
-/// `ctx.locals`, with no shadowing frame of its own — so a lambda-own
-/// binding that shares a name with a *different-typed* outer local gets
-/// silently attributed the outer binding's type for any expression inside
-/// the lambda's own body. Before this helper existed, every consumer of
-/// [`MistypeCtx::locals`]/`BodyTypes::locals` that reads it from
-/// [`brink_ir::hir::visit::HirVisitor::enter_expr`] — `conversions.rs`,
-/// `coalesce.rs`, this file's own [`ConstructionVisitor`], `ufcs.rs`,
-/// `range_refinement.rs`, `contains_domain.rs` — inherited this hazard
-/// automatically the moment `hir::visit::walk_expr`'s pre-existing
-/// `Expr::Lambda` descent (issue #1685) reached an expression inside a
-/// lambda body, because nothing signaled that a new scope had opened. Every
-/// one of those `HirVisitor` impls now pushes a pruned frame (built by this
-/// function) in [`brink_ir::hir::visit::HirVisitor::enter_lambda`] and pops
-/// it in `exit_lambda`.
-///
-/// `option_conditions.rs`'s condition-position walk (issue #2764/#2768)
-/// composes with this same function instead of keeping its own private copy
-/// — it cannot use the `enter_lambda`/`exit_lambda` hooks directly (its walk
-/// is hand-rolled, not `HirVisitor`-driven, because it needs to distinguish
-/// "this is a condition position" from an arbitrary expression — see that
-/// module's own doc), but the pruning logic itself is identical, so it is
-/// not re-implemented a second time.
-///
-/// Falls back to an empty pruned base when `outer_locals` is `None` (a
-/// file-scope lambda, e.g. a `var f = |x: Option<int>| { … }` initializer)
-/// rather than staying `None` itself: an annotated param must still be
-/// classifiable there. `outer_locals` and the returned map both use "absent
-/// name" identically for `MistypeCtx::locals`'s own `Option`-wrapped
-/// `ctx.locals?` reads, so this is not a behavior change for the
-/// pre-existing pruning path.
-#[must_use]
-pub(crate) fn pruned_locals_for_lambda(
-    l: &brink_ir::LambdaExpr,
-    index: &SymbolIndex,
-    outer_locals: Option<&BTreeMap<String, Ty>>,
-    body: Option<&BodyTypes>,
-) -> BTreeMap<String, Ty> {
-    let stmts: &[BlockStmt] = match &l.body {
-        brink_ir::LambdaBody::Block { stmts, .. } => stmts,
-        brink_ir::LambdaBody::Expr(_) => &[],
-    };
-    let mut body_names: BTreeMap<String, (TextRange, Option<brink_ir::TypeExpr>)> = BTreeMap::new();
-    crate::infer::lambda_own_bindings(stmts, &mut body_names);
-    let body_bound_names: BTreeSet<String> = body_names.keys().cloned().collect();
-
-    let mut own_names = body_names;
-    for p in &l.params {
-        own_names
-            .entry(p.name.text.clone())
-            .or_insert((p.name.range, None));
-    }
-
-    let mut pruned: BTreeMap<String, Ty> = outer_locals.map_or_else(BTreeMap::new, |locals| {
-        locals
-            .iter()
-            .filter(|(name, _)| !own_names.contains_key(*name))
-            .map(|(name, ty)| (name.clone(), ty.clone()))
-            .collect()
-    });
-
-    let type_names = annotations::TypeNames::new(index, None);
-    for p in &l.params {
-        if body_bound_names.contains(&p.name.text) {
-            continue;
-        }
-        if let Some(te) = &p.annotation
-            && let Some(ty) = annotations::resolve(te, &type_names)
-        {
-            pruned.insert(p.name.text.clone(), ty);
-        }
-    }
-
-    let range = l.ptr.text_range();
-    let inferred = body.and_then(|b| b.lambda_locals.iter().find(|own| own.range == range));
-    if let Some(inferred) = inferred {
-        pruned.extend(inferred.types.clone());
-    }
-
-    pruned
 }
 
 struct ConstructionVisitor<'a> {
@@ -776,19 +681,10 @@ impl HirVisitor for ConstructionVisitor<'_> {
                 signatures: self.signatures,
                 resolution_by_range: self.resolution_by_range,
                 field_types: self.field_types,
-                locals: self.scope.locals(),
                 body: self.scope.body(),
             };
             check_literal(sl, self.file, self.shapes, &ctx, self.diagnostics);
         }
-    }
-
-    fn enter_lambda(&mut self, l: &brink_ir::LambdaExpr) {
-        self.scope.enter_lambda(l);
-    }
-
-    fn exit_lambda(&mut self, _l: &brink_ir::LambdaExpr) {
-        self.scope.exit_lambda();
     }
 }
 
@@ -1043,8 +939,7 @@ pub(crate) fn classify_expr_ty(expr: &Expr, ctx: &MistypeCtx<'_>) -> Option<Ty> 
 }
 
 /// Resolve a `Path` expression to a concrete [`Ty`], fields included: a
-/// param/temp reads the enclosing def's finalized `BodyTypes::locals`
-/// (`ctx.locals`, `None` at file scope — see [`MistypeCtx`]'s doc); a
+/// param/temp reads [`BodyTypes::local_type`] (see [`MistypeCtx`]'s doc); a
 /// global `VAR`/`CONST` reads `infer::collect_globals`'s declaration-derived
 /// type; a `LIST`/list-item name is nominally `List<L>`. Mirrors
 /// `infer::body::InferPass::ty_of_def`'s own dispatch exactly (the same
@@ -1059,7 +954,7 @@ fn resolved_path_ty(path: &HirPath, ctx: &MistypeCtx<'_>) -> Option<Ty> {
         ctx.field_types.walk(head, fields).ok()
     };
     let ty = match info.kind {
-        SymbolKind::Param | SymbolKind::Temp => read_fields(ctx.locals?.get(&info.name)?.clone())?,
+        SymbolKind::Param | SymbolKind::Temp => read_fields(ctx.body?.local_type(def)?.clone())?,
         SymbolKind::Variable | SymbolKind::Constant => read_fields(ctx.globals.get(&def)?.clone())?,
         SymbolKind::List => Ty::List(info.name.clone()),
         SymbolKind::ListItem => {
@@ -1853,21 +1748,9 @@ mod tests {
     // ─── issue #2773: a lambda-own binding must not inherit an outer
     // same-named local's type ────────────────────────────────────────
 
-    /// Reproduces the hazard issue #2773 tracks, live in this file's own
-    /// `ConstructionVisitor` before its `enter_lambda`/`exit_lambda` frame
-    /// existed: `resolved_symbol_ty` reads `ctx.locals` (bare-name-keyed
-    /// `BodyTypes::locals`) with no shadowing frame of its own, and
-    /// `ConstructionVisitor` is `HirVisitor`-driven — `hir::visit::walk_expr`
-    /// has descended into a lambda's own block body since issue #1685, so
-    /// every `enter_expr` this visitor received for an expression inside the
-    /// lambda body was already reading the *enclosing* `build`'s locals,
-    /// unpruned. `build`'s own temp `x` is `array`-typed
-    /// (`[1, 2, 3]`); the lambda's own `x: int` param shadows it. Pre-fix,
-    /// `Point { x: x }`'s field initializer resolved `x` to the outer
-    /// `array` — never assignable to `Point.x: float` — a false-positive
-    /// `E071`. `int` *is* legally assignable to `float` (the directional
-    /// coercion `int_initializer_for_a_float_field_is_the_legal_coercion`
-    /// pins above), so the fixed behavior is clean.
+    /// `build`'s own `x` is an array, which can't be `Point.x`. The lambda's
+    /// own `x: int` can: that is the legal coercion that
+    /// `int_initializer_for_a_float_field_is_the_legal_coercion` pins.
     #[test]
     fn lambda_param_shadowing_outer_local_of_a_different_type_is_not_misclassified() {
         let diags = check_all_native(
@@ -1877,10 +1760,8 @@ mod tests {
         assert!(diags.is_empty(), "{diags:?}");
     }
 
-    /// The pruning must not silence a *genuine* mistype inside the lambda's
-    /// own body — only the outer binding's type is discarded, not
-    /// classification itself. The lambda's own `x: string` param really is
-    /// the wrong type for `Point.x: float`.
+    /// But the lambda's own `x: string` really is the wrong type for
+    /// `Point.x: float`.
     #[test]
     fn lambda_param_own_annotation_still_flags_a_genuine_mistype() {
         let diags = check_all_native(

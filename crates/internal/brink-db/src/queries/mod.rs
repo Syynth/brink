@@ -1419,7 +1419,8 @@ pub(crate) fn root_temps_query(db: &dyn salsa::Database, file: SourceFile) -> BT
     brink_ir::lir::root_temp_names(&raw_lowered_query(db, file).hir.root_content)
 }
 
-/// One file's resolutions as the per-def inference queries look them up. Each
+/// One file's resolutions, and the local variables it declares, as the per-def
+/// inference queries look them up. Each
 /// of those used to build this itself, from the whole file's resolutions.
 ///
 /// `lru = 4096`: per-file runaway-guard ceiling (issue #647).
@@ -1430,7 +1431,8 @@ pub(crate) fn resolutions_by_file_query(
     file: SourceFile,
 ) -> ResolutionsByFile {
     let (resolutions, _diags) = resolve_query(db, project, file);
-    ResolutionsByFile::new(resolutions)
+    let locals = &lowered_query(db, project, file).manifest.locals;
+    ResolutionsByFile::new(resolutions, &[(file.file_id(db), locals)])
 }
 
 /// Interned key for [`signature_query`] and [`local_signature_query`].

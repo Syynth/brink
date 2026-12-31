@@ -1,7 +1,7 @@
 //! Which body a [`HirVisitor`] walk is in, and what inference knows about it.
 //!
-//! Inference keys its results by definition, and a temp's type by name within
-//! one. A check that wants the type of a temp has to know the body it is in.
+//! Inference keys its results by definition, and a temp's type by its id
+//! within one. A check that wants the type of a temp has to know the body it is in.
 //! The checks that need this share one tracker, so that none of them can miss
 //! a kind of body. Each used to keep its own copy, and every copy missed the
 //! content before a file's first knot (issue #3767).
@@ -11,10 +11,10 @@
 use std::collections::BTreeMap;
 
 use brink_format::DefinitionId;
-use brink_ir::{FileId, Knot, LambdaExpr, Stitch, SymbolIndex, SymbolKind};
+use brink_ir::{FileId, Knot, Stitch, SymbolIndex, SymbolKind};
 
 use crate::annotations;
-use crate::infer::{BodyTypes, Ty, declared_lambdas_def_id, root_content_def_id};
+use crate::infer::{BodyTypes, declared_lambdas_def_id, root_content_def_id};
 
 /// The hooks are called from the visitor's own hooks of the same names.
 pub(crate) struct BodyScope<'a> {
@@ -27,9 +27,6 @@ pub(crate) struct BodyScope<'a> {
     outer: Option<&'a BodyTypes>,
     /// Takes priority over the knot it is in.
     stitch: Option<&'a BodyTypes>,
-    /// One frame per open lambda, innermost last. Takes priority over both, so
-    /// that a lambda's own names hide same-named temps outside it (issue #2773).
-    lambdas: Vec<BTreeMap<String, Ty>>,
 }
 
 impl<'a> BodyScope<'a> {
@@ -45,7 +42,6 @@ impl<'a> BodyScope<'a> {
             knot_name: None,
             outer: bodies.get(&root_content_def_id(file)),
             stitch: None,
-            lambdas: Vec::new(),
         }
     }
 
@@ -86,29 +82,8 @@ impl<'a> BodyScope<'a> {
         self.knot_name = None;
     }
 
-    pub(crate) fn enter_lambda(&mut self, lambda: &LambdaExpr) {
-        let pruned = crate::structs::pruned_locals_for_lambda(
-            lambda,
-            self.index,
-            self.locals(),
-            self.body(),
-        );
-        self.lambdas.push(pruned);
-    }
-
-    pub(crate) fn exit_lambda(&mut self) {
-        self.lambdas.pop();
-    }
-
     /// The innermost knot, stitch or root content's own inference result.
     pub(crate) fn body(&self) -> Option<&'a BodyTypes> {
         self.stitch.or(self.outer)
-    }
-
-    /// The types of the temps and params visible here, by name.
-    pub(crate) fn locals(&self) -> Option<&BTreeMap<String, Ty>> {
-        self.lambdas
-            .last()
-            .or_else(|| self.body().map(|b| &b.locals))
     }
 }

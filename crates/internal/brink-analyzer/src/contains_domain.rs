@@ -226,18 +226,9 @@ impl HirVisitor for ContainsVisitor<'_> {
             signatures: self.signatures,
             resolution_by_range: self.resolution_by_range,
             field_types: self.field_types,
-            locals: self.scope.locals(),
             body: self.scope.body(),
         };
         check_call(expr, self.file, &ctx, self.diagnostics);
-    }
-
-    fn enter_lambda(&mut self, l: &brink_ir::LambdaExpr) {
-        self.scope.enter_lambda(l);
-    }
-
-    fn exit_lambda(&mut self, _l: &brink_ir::LambdaExpr) {
-        self.scope.exit_lambda();
     }
 }
 
@@ -676,10 +667,8 @@ mod tests {
     /// no way to tell that entry apart from a legitimate one, so it never
     /// overlays `k`'s real `float` annotation on top. The lambda-param path
     /// is immune (see `lambda_param_own_annotation_still_flags_a_genuine_out_of_domain_needle`
-    /// alongside this test) because `structs::pruned_locals_for_lambda`
-    /// re-seeds a lambda's own annotated param straight from its
-    /// `TypeExpr`, never reading back through this same mutated
-    /// `pass.locals` map.
+    /// alongside this test), because `BodyTypes::lambda_locals` has a
+    /// parameter's written type, whatever the walk did to `pass.locals`.
     ///
     /// Net effect, pinned here: `k: float` passed directly as
     /// `contains(#{1: "a"}, k)`'s needle records `k`'s finalized local type
@@ -719,7 +708,7 @@ mod tests {
         let (hir, index, resolutions, inference) = build_with_inference(src);
         let body = inference.bodies.values().next().expect("one inferable def");
         assert_eq!(
-            body.locals.get("k"),
+            body.locals.values().next(),
             Some(&Ty::Int),
             "documents the gap: the container's own key type, not `k`'s \
              real `float` annotation, is what the finalized local reflects: \
@@ -842,17 +831,8 @@ mod tests {
     // ─── issue #2773: a lambda-own binding must not inherit an outer
     // same-named local's type ─────────────────────────────────────────
 
-    /// Review finding on issue #2773: E152 was one of the two consumers the
-    /// issue never named, so nothing in the corpus covered it — this file's
-    /// `enter_lambda`/`exit_lambda` frame shipped with no fixture at all.
-    ///
-    /// `build`'s own temp `k` is `array`-typed (`[1, 2, 3]`), which
-    /// `non_key_domain_kind_for_ty` maps to `"array"` — outside a
-    /// `Map<int, _>`'s key domain. The lambda's own `k: int` param shadows
-    /// it, and `int` is squarely *inside* that key domain. Pre-fix,
-    /// `classify_expr_ty` read the outer `array` by bare name and raised a
-    /// false-positive `E152`; post-fix the pruned frame seeds `k` from its
-    /// own annotation and the fixture is clean.
+    /// `build`'s own `k` is an array, which can't be a key. The lambda's own
+    /// `k: int` can, so there is nothing to report.
     #[test]
     fn lambda_param_shadowing_outer_array_local_is_not_misclassified_as_out_of_domain() {
         let diags = check_all_native(
@@ -861,11 +841,8 @@ mod tests {
         assert!(diags.is_empty(), "{diags:?}");
     }
 
-    /// The positive control: pruning must not *silence* a genuine
-    /// out-of-domain needle inside the lambda's own body. The lambda's own
-    /// `k: Map<int, int>` param really is outside a `Map<int, _>`'s key
-    /// domain, so `E152` must still fire — sourced from the lambda's own
-    /// annotation, not from the outer `k`.
+    /// The positive control: the lambda's own `k` is a map, which can't be a
+    /// key either, so `E152` must still fire, and name that type.
     #[test]
     fn lambda_param_own_annotation_still_flags_a_genuine_out_of_domain_needle() {
         let diags = check_all_native(

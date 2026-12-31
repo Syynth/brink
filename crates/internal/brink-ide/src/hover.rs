@@ -273,10 +273,8 @@ fn signature_strs(
 /// (before #530 only a `Param`'s annotation reached hover, read positionally
 /// off the *enclosing* knot/stitch's own `signature`; a `~ temp x: type`
 /// ascription was silently skipped straight to inference). Either way,
-/// falls back to the enclosing callable's inferred body locals (`params ∪
-/// temps`, keyed by name), or those of the lambda that declares it, so
-/// hovering an unannotated parameter or `temp` still shows a type instead of
-/// nothing. Empty string when nothing
+/// falls back to the type that inference gave this variable, so hovering an
+/// unannotated parameter or `temp` still shows a type instead of nothing. Empty string when nothing
 /// resolves (including `Unknown` — showing that would be noise, not
 /// information) or `info` isn't a `Param`/`Temp`.
 fn inferred_local_type_str(
@@ -651,6 +649,23 @@ mod tests {
         assert!(own.contains("`b: Array<int>`"), "{own}");
         let other = hover_at_native(src, "c = 2").expect("hover");
         assert!(other.contains("`c: int`"), "{other}");
+    }
+
+    /// Issue #3848: so can one that a block or a loop declares.
+    #[test]
+    fn hover_shows_the_type_of_the_variable_under_the_cursor() {
+        let src = "fn t(x: int): int {\n  let y = 1;\n  if x > 2 { let y = \"s\"; }\n  \
+                   for y in [[x]] { len(y); }\n  return y;\n}\n";
+        for (at, shows) in [
+            ("y = 1", "`y: int`"),
+            ("y = \"s\"", "`y: string`"),
+            ("y in", "`y: Array<int>`"),
+            ("y);", "`y: Array<int>`"),
+            ("y;", "`y: int`"),
+        ] {
+            let content = hover_at_native(src, at).expect("hover");
+            assert!(content.contains(shows), "{at}: {content}");
+        }
     }
 
     #[test]

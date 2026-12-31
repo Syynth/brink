@@ -103,55 +103,23 @@ or (the #1763-shaped mirror problem) atoms that are supposed to be
 absorbed into the enclosing row get lost because they were wrongly
 snapshotted away.
 
-There is a third hazard the two-bucket split does not, by itself, make
-safe: a field can be **cumulative** (never snapshotted) yet still refer
-to *frame-scoped* state **by name** rather than by `DefinitionId`. When
-that happens, the cumulative field's post-walk resolution can read a
-name that meant something different inside the lambda than it means
-once the lambda's own frame is gone, because what survives the restore
-is the enclosing def's local of that same name. `pending_value_calls` is
-exactly this: cumulative (never snapshotted), but it stores
-`ValueCallOrigin::Local(name)` entries resolved only after the whole
-walk finishes (`InferPass::resolve_pending_value_calls`) against
-`local_fn_origins` — which *is* frame-scoped, keyed by that same flat
-name, and by then restored to the enclosing def's own summary. Lambda
-params are indexed as `SymbolKind::Temp` in the same project-wide name
-keyspace (`walk_lambda`,
-`crates/internal/brink-ir/src/symbols/project.rs`), so a lambda param
-can collide by name with an unrelated enclosing Temp, and a value call
-made through the lambda's own param can resolve — silently and
-incorrectly — against whatever the enclosing def's same-named Temp
-traced to instead, an under-report of the direction §3 forbids.
+Every table that is about variables is keyed by `DefinitionId`, and each
+variable has its own (issues #3851 and #3848), also if a lambda, a block or a
+loop declares it with the name of another one. So a cumulative field can
+refer to a variable without mixing it up with one of the same name.
+(Until #3848 the tables were keyed by name, and most of what used to be said
+here was about keeping such pairs apart.)
 
-**Fixed (issue #1779).** A snapshot/restore of `local_fn_origins` around
-the lambda's `stmts` does not, by itself, close this — a lambda param
-that is only ever *read* (never itself written inside the lambda) never
-touches `local_fn_origins` at all, so the map an early, in-lambda
-resolution would consult is byte-identical to the one the deferred,
-post-restore resolution consults today; timing was never the load-bearing
-variable. The actual defect is that a lambda's own param is classified
-`ValueCallOrigin::Local` in the first place — the same mistake
-`local_call_origin`'s `SymbolKind::Param` arm already refuses to make for
-one of *this* definition's own declared params, for the identical reason
-("carries an implicit caller-provided initial value [the local write
-summary] never sees"). The fix is a third, classification-time guard,
-`InferPass::lambda_param_names` — a by-name reference count of every
-param belonging to a lambda currently being walked (any nesting depth),
-live for the lambda's `stmts` **and** its tail/expr value alike (an
-expression-bodied lambda has no `stmts` to bracket at all).
-`local_call_origin` classifies a `SymbolKind::Temp` def as `Unknown`
-instead of `Local` whenever its name is shadowed this way — regardless of
-what `local_fn_origins[name]` currently holds, since that entry (if any)
-can only ever be an unrelated enclosing local's own summary or a join
-corrupted by this lambda's own same-named write, and neither bounds what
-the lambda's param can actually hold. This is strictly more conservative
-than the pre-fix behavior (`Local` → `Unknown` only, never the reverse),
-so it cannot introduce a new under-report of its own — see the pinning
-tests in `crates/internal/brink-analyzer/src/infer/body.rs`:
-`lambda_param_shadow_forces_local_call_origin_to_unknown`,
-`lambda_param_collision_with_a_traced_enclosing_local_stays_pessimal`, and
-the positive control
-`lambda_capturing_a_non_colliding_enclosing_local_still_narrows`.
+**A lambda's own parameters (issue #1779).** A call through a local is
+narrowed to the functions that were seen being written to it. For a
+parameter that is not enough: its caller decides what it holds, which no
+write in this body shows. `local_call_origin` refuses to narrow a call
+through one of the definition's own parameters for that reason. A lambda's
+parameters are indexed as `SymbolKind::Temp`, so `infer_lambda` records each
+of them as written with something unknown instead, before it walks the body.
+Pinned in `crates/internal/brink-analyzer/src/infer/body.rs` by
+`lambda_param_collision_with_a_traced_enclosing_local_stays_pessimal` and the
+positive control `lambda_capturing_a_non_colliding_enclosing_local_still_narrows`.
 
 - **Frame-scoped — snapshot before the walk, restore after it.** These
   describe *this one lambda body's own, unmodeled frame*; nothing about
@@ -161,51 +129,38 @@ the positive control
     lambda's own (unmodeled) return type, never the enclosing def's.
   - `locals` — a lambda's `TempDecl`s and param bindings are scoped to
     the lambda's own block, not hoisted into the enclosing def's locals.
-  - `annotated` — the lambda's own ascription fallbacks; same scoping
-    argument as `locals`.
-  - `local_fn_origins` — write-narrowing summaries keyed by local name;
-    a lambda-local write must not narrow a same-named enclosing local
-    (or vice versa).
+  - `declared` — which temps those are, with their written types. What the
+    lambda declares goes to `lambda_escapes` and `lambda_locals` instead,
+    just before the restore.
+  - `local_fn_origins` — which functions were seen being written to a local.
 
-  As of this writing that is exactly the five fields PR #1750 identified
-  and `infer_lambda` snapshots/restores (`body.rs`, `infer_lambda`) — if
-  a future change adds a sixth field to `InferPass` that holds state
-  restored to a prior *value* on exit from the lambda (a snapshot taken
-  before the walk and written back after it, the way `locals` or
-  `local_fn_origins` are), it joins this bucket and this list must grow
-  with it. A field that instead needs a push/pop shadow that must not
-  outlive the lambda — nothing meaningful precedes it, and it is removed
-  rather than restored to some prior value — belongs in the
-  **Name-shadowed** bucket below instead; `lambda_param_names` is exactly
-  that shape, which is why issue #1779 added a third bucket rather than
-  extending this one. Issue #1790's `lambda_local_shadow_frame_boundary_guard`
+  These are the fields that `infer_lambda` snapshots and restores. A field
+  that is added to `InferPass` and holds state that must be as before when
+  the lambda ends joins this bucket, and this list must grow with it. Issue
+  #1790's `lambda_local_shadow_frame_boundary_guard`
   (`crates/internal/brink-analyzer/src/infer/body.rs`) is this bucket's own
   regression guard — it must be extended, not just re-asserted, whenever this
   list grows.
 
   **Compile-time guard (issue #1816).** #1790's regression test is a
-  runtime assertion: it fails if any of the five fields above is dropped
-  from the snapshot/restore, but it cannot fail on a *sixth* field being
+  runtime assertion: it fails if any of the fields above is dropped
+  from the snapshot/restore, but it cannot fail on another field being
   added to `InferPass` and never classified into a bucket at all — the
   test simply keeps passing, unaware the field exists. The mechanical fix
   is `InferPass::frame_snapshot` / `InferPass::restore_frame`
-  (`body.rs`), which replace the five-line manual clone/restore with a
+  (`body.rs`), which replace a manual clone/restore with a
   `FrameSnapshot` type and a pair of **exhaustive struct destructurings**
   (no `..` rest pattern) — one over `InferPass` in `frame_snapshot`, one
   over `FrameSnapshot` itself in `restore_frame`. Adding a field to
   `InferPass` makes `frame_snapshot`'s destructuring non-exhaustive — a
   compile error — until the new field is explicitly folded in (frame-scoped)
-  or explicitly ignored with a `field: _` binding (cumulative or
-  name-shadowed, with a comment explaining why); `restore_frame`'s own
+  or explicitly ignored with a `field: _` binding (cumulative); `restore_frame`'s own
   exhaustive destructuring of `FrameSnapshot` gives the same guarantee on
   the write-back side, so a field added to `FrameSnapshot` but never
   assigned back is equally a compile error. A field-count `const`
   assertion was considered and rejected — there is no stable field-count
   reflection for structs in Rust, only byte-size (`size_of`), which
-  cannot pin a field *count*. `infer_lambda`'s `LambdaBody::Block` arm now
-  calls `frame_snapshot`/`restore_frame` instead of the inline five-field
-  clone/restore; #1790's own test is unchanged and still passes — it is
-  the *sixth-field* case the exhaustive destructure additionally closes.
+  cannot pin a field *count*.
 
   **Scope of the restore, precisely.** `infer_lambda` snapshots before,
   and restores after, the **whole** of a block body — both its `stmts`
@@ -221,7 +176,7 @@ the positive control
   is a deliberate asymmetry, not an oversight it would be safe to "fix"
   by adding a matching snapshot/restore: an `Expr` body has no
   `TempDecl`/`Assignment`/`Return` of its own — those are `BlockStmt`
-  variants — so it cannot write `locals`/`annotated`/`return_ty`/
+  variants — so it cannot declare a temp or write `return_ty`/
   `has_value_return` directly. It *can* still reach the frame-scoped
   `local_fn_origins` indirectly, through a call that passes an enclosing
   `Temp` local into a `ref` parameter (`record_ref_param_writes`), and
@@ -240,7 +195,7 @@ the positive control
   `crates/internal/brink-ir/src/hir/types.rs`) in a loop that sat after
   the restore. A block-bodied lambda's tail was consequently inferred
   against the **enclosing** def's restored `locals`, and since `locals`
-  is keyed by *bare name* the failure was two-directional on a shadowed
+  was keyed by *bare name* then, the failure was two-directional on a shadowed
   name, plus one further direction on a merely *captured* (not shadowed)
   name:
 
@@ -294,49 +249,29 @@ the positive control
   lambda body is absorbed into it exactly like any other atom, per the
   absorption rule stated above.)
 
-- **Name-shadowed — push before the walk, pop after it, by reference
-  count.** `lambda_param_names` (issue #1779) is neither of the above: it
-  is not restored to a prior *value* (nothing meaningful precedes it —
-  entering a lambda only ever adds shadows, never removes one that was
-  already there) and it is not left to accumulate forever either — a
-  shadow must not outlive the lambda that introduced it, or an unrelated,
-  later, non-lambda reference to the same bare name would be wrongly
-  de-narrowed too. So each of a lambda's own param names is
-  incremented on entry and decremented (removed at zero) after that
-  lambda's whole body — `stmts` and the tail/expr value both — has been
-  walked. Consulted only by `local_call_origin`, purely as a classification
-  guard; it names no targets and joins nothing.
+- **Cumulative facts about variables.** `annotated`, `temp_init_shapes`,
+  `reassigned_temps` and `lambda_locals` are about one variable each, by its
+  id, so what a lambda adds to them says nothing about the enclosing def's
+  variables, and nothing needs restoring.
 
 **Why the fix is a wholesale snapshot/restore, not a diff-based undo.**
-The tempting shortcut — record which keys `locals`/`annotated`/
-`local_fn_origins` gained during the lambda walk and remove just those
-afterward — is unsound, because `bind_local` **unifies into a
-pre-existing entry of the same name** rather than only ever inserting a
-fresh key (`Self::bind_local`, `body.rs`), and `local_fn_origins` has
-the same shape of hazard through `bump_local_write`'s
-`entry(name).or_default()`: a lambda-local write folds into a
-*pre-existing* same-named enclosing Temp's summary rather than minting
-a new key. If the lambda shadows an enclosing local this way, the "new
-key" diff is empty — nothing was *added* — yet the existing entry's
-*value* was still mutated in place by the unify/fold. A diff-based undo
-would see no key to remove and leave that corrupted value behind (it
-misses this case exactly as it misses an added key). Only a snapshot of
-the whole map's prior value, restored wholesale, undoes a same-key
-mutation as well as an added key.
+The tempting shortcut — record which keys `locals`/`local_fn_origins`
+gained during the lambda walk and remove just those afterward — is unsound,
+because a lambda also reads the variables around it, and `bind_local`
+**unifies into an existing entry** rather than only ever inserting a fresh
+key (`Self::bind_local`, `body.rs`). Then the "new key" diff is empty, yet
+the existing entry's *value* was still changed in place. Only a snapshot of
+the whole map's prior value, restored wholesale, undoes that as well as an
+added key.
 
 **Cross-references.** The worked example lives in code:
 `InferPass::infer_lambda`'s doc comment
-(`crates/internal/brink-analyzer/src/infer/body.rs`) states the five
+(`crates/internal/brink-analyzer/src/infer/body.rs`) states the
 frame-scoped fields and points back to this section; keep both in sync
 if the field list changes. `FrameSnapshot`, `InferPass::frame_snapshot`,
 and `InferPass::restore_frame` (same file) are the compile-time guard
 described above; their own doc comments carry the same
-"keep in sync" pointer. The adjacent hazard from the other side —
-`strict::collect_temps` deliberately *not* descending into
-`Expr::Lambda`, because a lambda-local temp can never survive into the
-enclosing def's `BodyTypes.locals` for this same frame-scoping reason —
-is documented at its own call site in
-`crates/internal/brink-analyzer/src/strict.rs` (issue #1763, PR #1766).
+"keep in sync" pointer.
 
 ## 5. Rows ride the unifier (the heap answer) — RULED
 

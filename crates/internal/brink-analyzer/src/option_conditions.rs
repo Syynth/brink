@@ -43,14 +43,9 @@
 //! its block statements to [`check_block_stmt`] (issue #2764, mirroring
 //! `protocols.rs`'s identical lambda-descent fix for E113, issue #1773).
 //! Reaching it is not the same as *classifying* it, though: the same
-//! **statically classifiable** gate above still applies, now sourced from
-//! the enclosing def's locals with the lambda's own bindings pruned out
-//! ([`structs::pruned_locals_for_lambda`]) — a name the lambda itself binds (its own
-//! param, or a name its block introduces) cannot be classified from that
-//! lookup and stays silently unchecked, exactly like any other
-//! unclassifiable shape; only a *captured* outer local/global/intrinsic
-//! call inside the lambda body gets the identical check a top-level
-//! condition gets.
+//! **statically classifiable** gate above still applies. A variable of the
+//! lambda's own has a type if inference found one, except that a parameter
+//! has one only if it is written ([`crate::infer::BodyTypes::lambda_locals`]).
 //!
 //! **Every container `HirFile` exposes that can hold a condition, walked
 //! exhaustively (issue #2772, the third gap found in this same walk after
@@ -115,7 +110,6 @@ pub(crate) fn check(
             signatures: &inference.signatures,
             resolution_by_range: &resolution_by_range,
             field_types: field_types.for_file(file),
-            locals: None,
             body: inference
                 .bodies
                 .get(&crate::infer::declared_lambdas_def_id(file)),
@@ -155,7 +149,6 @@ pub(crate) fn check(
             signatures: &inference.signatures,
             resolution_by_range: &resolution_by_range,
             field_types: field_types.for_file(file),
-            locals: root_body.map(|b| &b.locals),
             body: root_body,
         };
         check_block(&hir.root_content, file, &root_ctx, &mut out);
@@ -169,7 +162,6 @@ pub(crate) fn check(
                 signatures: &inference.signatures,
                 resolution_by_range: &resolution_by_range,
                 field_types: field_types.for_file(file),
-                locals: knot_body.map(|b| &b.locals),
                 body: knot_body,
             };
             check_block(&knot.body, file, &ctx, &mut out);
@@ -184,7 +176,6 @@ pub(crate) fn check(
                     signatures: &inference.signatures,
                     resolution_by_range: &resolution_by_range,
                     field_types: field_types.for_file(file),
-                    locals: body.map(|b| &b.locals),
                     body,
                 };
                 check_block(&stitch.body, file, &ctx, &mut out);
@@ -468,45 +459,11 @@ fn walk_expr_for_lambdas(
     match expr {
         Expr::Lambda(l) => match &l.body {
             LambdaBody::Block { stmts, tail } => {
-                // Issue #2764 review finding, generalized by issue #2773: a
-                // lambda-own binding (a param, or a name the block itself
-                // introduces via `TempDecl`/`for`/an `if`/`while` `as`
-                // binding) that shadows a same-named outer local must not be
-                // typed as the *outer* binding while this block's own
-                // statements are checked — `structs::resolved_symbol_ty`
-                // resolves a Param/Temp by bare name out of `ctx.locals`,
-                // with no shadowing frame of its own, so an unpruned `ctx`
-                // here would misclassify the inner name as whatever the
-                // enclosing def's finalized `BodyTypes::locals` says the
-                // outer name is. Pruning those names out of the ctx handed
-                // to this block's own checks makes them fall back to
-                // "Unknown never disagrees" instead, same as any other
-                // unclassifiable shape. Composes with `structs`'s shared
-                // lambda-frame helper (issue #2773) rather than keeping a
-                // private copy of this same pruning logic — every other
-                // `MistypeCtx`/`BodyTypes::locals` consumer in this hazard
-                // class now pushes the identical pruned frame from
-                // `HirVisitor::enter_lambda`; this module's own walk is
-                // hand-rolled (not `HirVisitor`-driven, since it must
-                // distinguish "this is a condition position" — see the
-                // module doc), so it calls the shared function directly
-                // instead.
-                let pruned_locals =
-                    structs::pruned_locals_for_lambda(l, ctx.index, ctx.locals, ctx.body);
-                let pruned_ctx = MistypeCtx {
-                    index: ctx.index,
-                    globals: ctx.globals,
-                    signatures: ctx.signatures,
-                    resolution_by_range: ctx.resolution_by_range,
-                    field_types: ctx.field_types,
-                    locals: Some(&pruned_locals),
-                    body: ctx.body,
-                };
                 for bs in stmts {
-                    check_block_stmt(bs, file, &pruned_ctx, out);
+                    check_block_stmt(bs, file, ctx, out);
                 }
                 if let Some(t) = tail {
-                    walk_expr_for_lambdas(t, file, &pruned_ctx, out);
+                    walk_expr_for_lambdas(t, file, ctx, out);
                 }
             }
             LambdaBody::Expr(e) => walk_expr_for_lambdas(e, file, ctx, out),
@@ -1028,16 +985,10 @@ mod tests {
         assert!(diags.is_empty(), "{diags:?}");
     }
 
-    /// Issue #2764 review finding (BLOCKING false positive): a lambda PARAM
-    /// that shadows an outer same-named `Option[T]` local must stay clean —
-    /// `resolved_symbol_ty` resolves a Param/Temp by *bare name* out of the
-    /// enclosing def's finalized `BodyTypes::locals`, and `infer_lambda`
-    /// shadows-then-restores every lambda-own name, so an unpruned ctx would
-    /// misclassify the inner `r` (an untyped int-ish param) as the outer
-    /// `r`'s `Option[T]`. Reproduced pre-fix: this yielded a hard E116 at
-    /// PR #2768 head (`07740e1b`) over the explicitly-legal truthiness
-    /// idiom (`int_truthiness_idiom_stays_clean`'s own shape, just on a
-    /// shadowing param instead of a plain int temp).
+    /// Issue #2764 review finding: a lambda's parameter with the name of an
+    /// outer `Option[T]` must stay clean. It has no known type of its own, and
+    /// the condition may well be the truthiness idiom that
+    /// `int_truthiness_idiom_stays_clean` pins.
     #[test]
     fn lambda_param_shadowing_outer_option_stays_clean() {
         let diags = check_all_native(
@@ -1047,11 +998,8 @@ mod tests {
     }
 
     /// Same family as
-    /// [`lambda_param_shadowing_outer_option_stays_clean`], but the
-    /// shadowing binding is a `TempDecl` the lambda's own block introduces
-    /// (not a param) — pinned separately because `pruned_locals_for_lambda`
-    /// sources param names and [`crate::infer::lambda_own_bindings`]'s
-    /// block-introduced names from two different places.
+    /// [`lambda_param_shadowing_outer_option_stays_clean`], but the variable
+    /// is a `let` in the lambda's block, not a parameter.
     #[test]
     fn lambda_own_temp_shadowing_outer_option_stays_clean() {
         let diags = check_all_native(
@@ -1152,7 +1100,6 @@ mod tests {
                 index: parts.index.as_ref(),
                 referrer_module: None,
             },
-            locals: None,
             body: None,
         };
         let range = TextRange::new(0.into(), 1.into());
@@ -1180,7 +1127,6 @@ mod tests {
                 index: parts.index.as_ref(),
                 referrer_module: None,
             },
-            locals: None,
             body: None,
         };
         let range = TextRange::new(0.into(), 1.into());
@@ -1213,9 +1159,7 @@ mod tests {
     // never did, for both an ordinary `fn` param
     // (`infer::body::infer_def_body`'s `pass.locals` never got the
     // annotation overlay `param_types` already applied to `InferredSig`)
-    // and a lambda's own param (`pruned_locals_for_lambda` pruned it out of
-    // the enclosing scope but never seeded it back in from the lambda's own
-    // annotation). Confirmed as the live bug pre-fix: both
+    // and a lambda's own param. Confirmed as the live bug pre-fix: both
     // `annotated_fn_param_option_condition_is_e116`'s and
     // `annotated_lambda_param_option_condition_is_e116`'s fixtures produced
     // zero diagnostics at this issue's filing.
@@ -1243,15 +1187,9 @@ mod tests {
 
     /// The `fn`-param half of the #2773-hazard family, mirroring
     /// [`lambda_param_own_annotation_re_bound_by_body_stays_clean`]: an
-    /// ordinary `fn` param's own written annotation must NOT be seeded onto
-    /// a *different* binding the body re-introduces via a fresh same-spelled
-    /// `let`. `infer::body::infer_def_body`'s `pass.locals` overlay used to
-    /// key on the stored type being `Unknown` — which can't distinguish "no
-    /// entry was ever written for this name" from "the re-bound temp's own
-    /// entry is legitimately `Unknown`" — so it clobbered the re-bound `x`
-    /// (a plain `int` copy of `y`) with the outer param's `Option<int>`
-    /// annotation, firing a false E116. Fixed to key on `contains_key`
-    /// instead, matching docs/typed-mode-spec.md §2's RULED #1912 firewall.
+    /// ordinary `fn` param's own written annotation must NOT reach a `let` of
+    /// the same name in the body, which is a variable of its own: here a plain
+    /// `int` copy of `y`.
     #[test]
     fn fn_param_own_annotation_re_bound_by_body_stays_clean() {
         let diags = check_all_native(
@@ -1260,10 +1198,7 @@ mod tests {
         assert!(diags.is_empty(), "{diags:?}");
     }
 
-    /// The lambda-param half of issue #2782 — not lambda-specific in cause,
-    /// but a separate fix site (`pruned_locals_for_lambda`) since a lambda
-    /// has no `BodyTypes` entry of its own for the enclosing-def fix above
-    /// to reach.
+    /// The lambda-param half of issue #2782.
     #[test]
     fn annotated_lambda_param_option_condition_is_e116() {
         let diags = check_all_native(
@@ -1283,19 +1218,8 @@ mod tests {
         assert!(diags.is_empty(), "{diags:?}");
     }
 
-    /// Issue #2773's own hazard, re-checked against this fix specifically:
-    /// `pruned_locals_for_lambda` now writes annotation-derived types into
-    /// the same bare-name-keyed map #2773 warned is shadowing-unsafe. This
-    /// pins that a lambda param's *own* annotation — Option here — is what
-    /// governs its body, never an outer same-named local's own (different,
-    /// non-Option) type: the outer `r` is a plain `int` temp, the inner `r`
-    /// is an annotated `Option<int>` lambda param that shadows it, and the
-    /// condition must classify against the inner annotation and fire E116
-    /// — the pre-fix pruning already stopped the outer `int` from leaking
-    /// in (see `lambda_param_shadowing_outer_option_stays_clean`, the
-    /// mirror-image direction), so this pins that the *new* annotation seed
-    /// added by this fix doesn't accidentally skip the shadowing param
-    /// entirely and leave it unclassified instead.
+    /// A lambda param's *own* annotation, an Option here, is what governs its
+    /// body, never the type of an outer variable with its name.
     #[test]
     fn lambda_param_own_annotation_shadowing_outer_non_option_local_is_e116() {
         let diags = check_all_native(
@@ -1305,16 +1229,8 @@ mod tests {
         assert_eq!(diags[0].code, DiagnosticCode::E116);
     }
 
-    /// Same #2773-hazard family, the exclusion half: a lambda param's own
-    /// annotation must NOT be seeded for a name the lambda's own block body
-    /// re-binds via a fresh same-spelled `let` — mirrors
-    /// `infer::body::InferPass::infer_lambda`'s identical
-    /// `body_bound_names.contains` guard on its own `self.annotated` seed.
-    /// Without this exclusion, the annotated Option param's type would leak
-    /// into the *re-bound* `r` (a plain `int` local the block introduces
-    /// itself), producing a false E116 on a condition that is actually
-    /// unclassified (any annotation this check doesn't independently prove
-    /// governs the fresh binding).
+    /// And that annotation must not reach a `let` of the same name in the
+    /// lambda's body, here a plain `int`.
     #[test]
     fn lambda_param_own_annotation_re_bound_by_body_stays_clean() {
         let diags = check_all_native(
@@ -1323,14 +1239,9 @@ mod tests {
         assert!(diags.is_empty(), "{diags:?}");
     }
 
-    /// `pruned_locals_for_lambda` was changed from `Option<BTreeMap<..>>`
-    /// to a plain map specifically so a *file-scope* lambda — one whose
-    /// enclosing `ctx.locals` is itself `None`, e.g. this top-level `var`'s
-    /// default — stays classifiable from its own annotation. All the other
-    /// tests in this #2782 family nest the lambda inside a `fn` body,
-    /// exercising only the pruning path (`ctx.locals: Some(..)`); this pins
-    /// the `ctx.locals: None` path the pruning fix's `map_or_else` branch
-    /// covers, mirroring [`var_lambda_body_condition_on_option_is_e116`].
+    /// All the other tests in this #2782 family have the lambda in a `fn`.
+    /// This one is the default of a top-level `var`, as in
+    /// [`var_lambda_body_condition_on_option_is_e116`].
     #[test]
     fn var_lambda_own_annotation_option_condition_is_e116() {
         let diags = check_all_native(
@@ -1340,8 +1251,8 @@ mod tests {
         assert_eq!(diags[0].code, DiagnosticCode::E116);
     }
 
-    /// The genuine capture case, pinned so the pruning fix above doesn't
-    /// overreach: a lambda that reads an outer `Option[T]` local *without*
+    /// The genuine capture case, pinned so the tests above don't go
+    /// too far: a lambda that reads an outer `Option[T]` local *without*
     /// shadowing it (no param/temp/loop/`as`-binding of the same name in the
     /// lambda's own body) must still fire E116 exactly once.
     #[test]

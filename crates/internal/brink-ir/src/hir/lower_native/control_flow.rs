@@ -216,8 +216,7 @@ pub(super) fn lower_block_item(
 ///
 /// The annotation (NG-B, issue #1488) lowers to the same `hir::TypeExpr`
 /// the ink dialect's `~ temp x: int = …` ascription produces, so
-/// `brink-analyzer::strict`'s temp firewall (`collect_temps` →
-/// `annotations::resolve`) exempts an annotated native `let` from `E065`
+/// `brink-analyzer::strict`'s temp firewall (`TempSlot::annotated`) exempts an annotated native `let` from `E065`
 /// with no analyzer change at all.
 ///
 /// Returns the bare [`TempDecl`] rather than wrapping it, mirroring

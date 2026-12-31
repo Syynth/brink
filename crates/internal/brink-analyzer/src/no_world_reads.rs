@@ -179,7 +179,7 @@ pub fn check(
         .into_iter()
         .map(|d| (d.id, d))
         .collect();
-    let resolutions_by_file = ResolutionsByFile::new(resolutions);
+    let resolutions_by_file = ResolutionsByFile::new(resolutions, &[]);
 
     let mut out = Vec::new();
     // Dedup across handlers sharing a helper: two handlers reaching the

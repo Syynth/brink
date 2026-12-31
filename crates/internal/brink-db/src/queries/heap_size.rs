@@ -43,11 +43,9 @@ use std::collections::BTreeMap;
 use std::mem::{size_of, size_of_val};
 use std::sync::Arc;
 
-#[cfg(test)]
-use brink_analyzer::LambdaLocals;
 use brink_analyzer::{
     BodyTypes, DirectCallArgMismatch, FieldAssignMismatch, InferredSig, LambdaAnnotationMismatch,
-    LambdaEscapeSlot, Sig, Ty, TypedAssignMismatch, UfcsCallArgs, ValueCallFact,
+    LambdaEscapeSlot, Sig, TempSlot, Ty, TypedAssignMismatch, UfcsCallArgs, ValueCallFact,
 };
 use brink_format::DefinitionId;
 use brink_ir::{
@@ -428,10 +426,10 @@ fn ufcs_call_args_heap(f: &UfcsCallArgs) -> usize {
 /// `BTreeMap` exposes no `capacity`; approximate one `(key, value)` slot per
 /// entry — an undercount of the tree's own node overhead, same direction as
 /// every other approximation in this module.
-fn types_by_name_heap(types: &BTreeMap<String, Ty>) -> usize {
+fn local_types_heap(types: &BTreeMap<DefinitionId, Ty>) -> usize {
     types
-        .iter()
-        .map(|(name, ty)| size_of::<(String, Ty)>() + string_heap(name) + ty_heap(ty))
+        .values()
+        .map(|ty| size_of::<(DefinitionId, Ty)>() + ty_heap(ty))
         .sum()
 }
 
@@ -441,10 +439,16 @@ fn body_types_heap(b: &BodyTypes) -> usize {
         .iter()
         .map(|(name, ty)| string_heap(name) + ty_heap(ty))
         .sum();
-    let locals_heap = types_by_name_heap(&b.locals);
+    let locals_heap = local_types_heap(&b.locals);
+    let temps_heap: usize = b
+        .temps
+        .values()
+        .map(|temp| size_of::<(DefinitionId, TempSlot)>() + string_heap(&temp.name))
+        .sum();
     vec_heap(&b.params)
         + params_heap
         + locals_heap
+        + temps_heap
         + ty_heap(&b.return_ty)
         + vec_heap(&b.value_calls)
         + b.value_calls
@@ -495,11 +499,7 @@ fn body_types_heap(b: &BodyTypes) -> usize {
             .iter()
             .map(lambda_escape_slot_heap)
             .sum::<usize>()
-        + vec_heap(&b.lambda_locals)
-        + b.lambda_locals
-            .iter()
-            .map(|lambda| types_by_name_heap(&lambda.types))
-            .sum::<usize>()
+        + local_types_heap(&b.lambda_locals)
 }
 
 pub(crate) fn solve_scc_heap_size(value: &Arc<SolvedScc>) -> usize {
@@ -812,6 +812,7 @@ mod tests {
             BodyTypes {
                 params: vec![("x".to_string(), Ty::Int)],
                 locals: BTreeMap::new(),
+                temps: BTreeMap::new(),
                 return_ty: Ty::Bool,
                 has_value_return: true,
                 value_calls: Vec::new(),
@@ -824,7 +825,7 @@ mod tests {
                 ufcs_call_args: Vec::new(),
                 array_remove_calls: Vec::new(),
                 lambda_escapes: Vec::new(),
-                lambda_locals: Vec::new(),
+                lambda_locals: BTreeMap::new(),
             },
         );
 
@@ -835,19 +836,6 @@ mod tests {
     #[test]
     fn infer_body_heap_size_is_zero_for_none() {
         assert_eq!(infer_body_heap_size(&None), 0);
-    }
-
-    #[test]
-    fn infer_body_heap_size_grows_with_locals() {
-        let empty = infer_body_heap_size(&Some(Arc::new(BodyTypes::default())));
-
-        let mut populated = BodyTypes::default();
-        populated
-            .locals
-            .insert("very_long_local_variable_name".to_string(), Ty::Int);
-
-        let populated_size = infer_body_heap_size(&Some(Arc::new(populated)));
-        assert!(populated_size > empty);
     }
 
     /// Issue #1864: `direct_call_arg_mismatches` is a consumer
@@ -954,20 +942,33 @@ mod tests {
     }
 
     #[test]
-    fn infer_body_heap_size_grows_with_lambda_locals() {
-        let with = |types: BTreeMap<String, Ty>| {
-            infer_body_heap_size(&Some(Arc::new(BodyTypes {
-                lambda_locals: vec![LambdaLocals {
-                    range: rowan::TextRange::new(0.into(), 1.into()),
-                    types,
-                }],
-                ..BodyTypes::default()
-            })))
-        };
-        let empty = infer_body_heap_size(&Some(Arc::new(BodyTypes::default())));
-        let no_names = with(BTreeMap::new());
-        assert!(no_names > empty);
-        assert!(with(BTreeMap::from([("b".to_owned(), Ty::Int)])) > no_names);
+    fn infer_body_heap_size_grows_with_locals() {
+        let id = DefinitionId::new(brink_format::DefinitionTag::LocalVar, 1);
+        let types = || BTreeMap::from([(id, Ty::Int)]);
+        let size = |body| infer_body_heap_size(&Some(Arc::new(body)));
+        let empty = size(BodyTypes::default());
+        let with_locals = size(BodyTypes {
+            locals: types(),
+            ..BodyTypes::default()
+        });
+        let with_lambda_locals = size(BodyTypes {
+            lambda_locals: types(),
+            ..BodyTypes::default()
+        });
+        let with_temps = size(BodyTypes {
+            temps: BTreeMap::from([(
+                id,
+                TempSlot {
+                    name: "b".to_owned(),
+                    declaration: None,
+                    annotated: false,
+                },
+            )]),
+            ..BodyTypes::default()
+        });
+        assert!(with_locals > empty);
+        assert!(with_lambda_locals > empty);
+        assert!(with_temps > empty);
     }
 
     /// Uses the real parse -> lower pipeline (same `lower_file` helper

@@ -175,9 +175,7 @@ fn corpus_dir() -> PathBuf {
 /// constraint on it), and made a lambda literal bound straight to a local
 /// (`let f = |x| x + 1;`) escape as `Unknown` instead of taking its own
 /// `fn(T…): R` type (`docs/typed-mode-spec.md` §3). Fixed by reading the
-/// walk's own `self.locals`/`self.return_ty` back (shadowed by param name
-/// for the walk's duration, the same hazard `lambda_param_names` already
-/// guards elsewhere) instead of discarding them, plus a matching `fold`
+/// walk's own `self.locals`/`self.return_ty` back instead of discarding them, plus a matching `fold`
 /// fallback (prefer the seed's type over a callback whose own return is
 /// merely `Unknown` — never over one that is `Conflicted`, which is real
 /// information).
