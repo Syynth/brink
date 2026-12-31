@@ -6593,7 +6593,7 @@
 - **SYSTEM:** brink-analyzer (`resolve_type_policy`), brink-db; native surface
 - **SCOPE:** moderate
 - **WHAT:** (#3847) A `.brink` file is checked with strict types even if its project sets neither `dialect` nor `types`. `dialect` is a setting for `.ink` and has no say in it. This confirms "Typing posture ruled" (2026-07-19), which the code doesn't follow yet: the default comes from `dialect`, which is `strict-ink` when nothing is set. `types = gradual` for a `.brink` file stays an error (`E137`).
-- **NOT DECIDED HERE:** whether the effect checks (#2099), the reserved names and `E061` (#2155) are always on for `.brink` too.
+- **NOT DECIDED HERE:** whether the effect checks (#2099) and the reserved names (#2155) are always on for `.brink` too. (`E061`, also in #2155, already is.)
 - **WHY:** Maintainer ruling. **What it breaks, measured the same day:** 7 of the 29 stories in `tests/tier1-native` stop compiling under `types = strict` (31 errors: 26 `E065`, 4 `E063`, 1 `E067`), so they change with the fix.
 
 ## Shared compiler passes can't know which language they are looking at
