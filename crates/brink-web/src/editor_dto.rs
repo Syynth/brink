@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
 use crate::compile::DiagnosticJs;
-use crate::editor::byte_to_utf16;
 use crate::editor::utf16_index::Utf16Index;
 
 // ── Serialization types ─────────────────────────────────────────────
@@ -703,13 +702,11 @@ pub(crate) fn inlay_hint_kind_str(kind: &brink_ide::inlay_hints::InlayHintKind) 
     }
 }
 
-/// Convert a compiler diagnostic to JSON, translating its byte range to UTF-16
-/// offsets against `source` (the diagnostic's own file) and attaching `file`
-/// (that file's path).
-/// Convert a resolved diagnostic to its JS shape. `source` is the diagnostic's
-/// OWN file source (offsets are file-relative), used only to translate byte
-/// offsets into UTF-16 for the editor. The file path comes from the resolved
-/// diagnostic itself, so an included file's error lands on the right tab.
+/// Convert a resolved diagnostic to its JS shape. `index` is built over the
+/// diagnostic's OWN file source (offsets are file-relative) and translates
+/// byte offsets into UTF-16 for the editor; the caller builds it once per file
+/// (#3871). The file path comes from the resolved diagnostic itself, so an
+/// included file's error lands on the right tab.
 ///
 /// `types`/`lints` are the [`brink_analyzer::TypePolicy`]/[`brink_analyzer::LintPolicy`]
 /// the diagnostics were actually produced under — `severity` renders the
@@ -718,7 +715,7 @@ pub(crate) fn inlay_hint_kind_str(kind: &brink_ide::inlay_hints::InlayHintKind) 
 /// [`brink_ir::DiagnosticCode::severity`] default).
 pub(crate) fn diagnostic_to_js(
     d: &brink_compiler::ResolvedDiagnostic,
-    source: &str,
+    index: &Utf16Index<'_>,
     types: brink_analyzer::TypePolicy,
     lints: &brink_analyzer::LintPolicy,
 ) -> Option<DiagnosticJs> {
@@ -730,8 +727,8 @@ pub(crate) fn diagnostic_to_js(
     let severity = brink_analyzer::effective_severity(d.code, types, lints)?;
     Some(DiagnosticJs {
         message: d.message.clone(),
-        start: byte_to_utf16(source, d.range.start().into()),
-        end: byte_to_utf16(source, d.range.end().into()),
+        start: index.byte_to_utf16(d.range.start().into()),
+        end: index.byte_to_utf16(d.range.end().into()),
         severity: format!("{severity:?}"),
         code: d.code.as_str().to_owned(),
         file: d.path.clone(),
@@ -741,6 +738,7 @@ pub(crate) fn diagnostic_to_js(
 #[cfg(test)]
 mod diagnostic_to_js_tests {
     use super::diagnostic_to_js;
+    use crate::editor::utf16_index::Utf16Index;
 
     fn diag(code: brink_ir::DiagnosticCode) -> brink_compiler::ResolvedDiagnostic {
         brink_compiler::ResolvedDiagnostic {
@@ -764,7 +762,7 @@ mod diagnostic_to_js_tests {
         let d = diag(brink_ir::DiagnosticCode::E014);
         let no_override = diagnostic_to_js(
             &d,
-            "x",
+            &Utf16Index::new("x"),
             brink_analyzer::TypePolicy::Gradual,
             &brink_analyzer::LintPolicy::default(),
         )
@@ -775,8 +773,13 @@ mod diagnostic_to_js_tests {
         lints
             .overrides
             .insert("E014".to_owned(), brink_analyzer::LintLevel::Deny);
-        let overridden = diagnostic_to_js(&d, "x", brink_analyzer::TypePolicy::Gradual, &lints)
-            .expect("not suppressed by these lints");
+        let overridden = diagnostic_to_js(
+            &d,
+            &Utf16Index::new("x"),
+            brink_analyzer::TypePolicy::Gradual,
+            &lints,
+        )
+        .expect("not suppressed by these lints");
         assert_eq!(overridden.severity, "Error");
     }
 
@@ -791,7 +794,7 @@ mod diagnostic_to_js_tests {
         let d = diag(brink_ir::DiagnosticCode::E194);
         let no_override = diagnostic_to_js(
             &d,
-            "x",
+            &Utf16Index::new("x"),
             brink_analyzer::TypePolicy::Gradual,
             &brink_analyzer::LintPolicy::default(),
         )
@@ -803,7 +806,13 @@ mod diagnostic_to_js_tests {
             .overrides
             .insert("E194".to_owned(), brink_analyzer::LintLevel::Allow);
         assert!(
-            diagnostic_to_js(&d, "x", brink_analyzer::TypePolicy::Gradual, &lints).is_none(),
+            diagnostic_to_js(
+                &d,
+                &Utf16Index::new("x"),
+                brink_analyzer::TypePolicy::Gradual,
+                &lints
+            )
+            .is_none(),
             "an Error-default compat-deny code set to allow must vanish from the Problems panel, \
              not merely change severity"
         );
@@ -822,16 +831,26 @@ mod diagnostic_to_js_tests {
         info_lints
             .overrides
             .insert("E014".to_owned(), brink_analyzer::LintLevel::Info);
-        let info = diagnostic_to_js(&d, "x", brink_analyzer::TypePolicy::Gradual, &info_lints)
-            .expect("not suppressed by these lints");
+        let info = diagnostic_to_js(
+            &d,
+            &Utf16Index::new("x"),
+            brink_analyzer::TypePolicy::Gradual,
+            &info_lints,
+        )
+        .expect("not suppressed by these lints");
         assert_eq!(info.severity, "Info");
 
         let mut hint_lints = brink_analyzer::LintPolicy::default();
         hint_lints
             .overrides
             .insert("E014".to_owned(), brink_analyzer::LintLevel::Hint);
-        let hint = diagnostic_to_js(&d, "x", brink_analyzer::TypePolicy::Gradual, &hint_lints)
-            .expect("not suppressed by these lints");
+        let hint = diagnostic_to_js(
+            &d,
+            &Utf16Index::new("x"),
+            brink_analyzer::TypePolicy::Gradual,
+            &hint_lints,
+        )
+        .expect("not suppressed by these lints");
         assert_eq!(hint.severity, "Hint");
     }
 }
