@@ -6652,3 +6652,11 @@
 - **SCOPE:** moderate
 - **WHAT:** After `let y = v;`, `y` has the type that `v` is annotated with. This replaces the part of the #1912 ruling that left such a copy without a type. `v` is still checked against its own annotation (`E063`), and a wrong use of `y` is an error. Other uses of an annotated parameter, such as `a + b`, are unchanged.
 - **WHY:** Maintainer ruling. `.brink` files are always strictly typed, so `let y = v` was refused until the author wrote the type a second time, although it was plain from `v`. Some wrong uses of `y` were also not reported.
+
+## Strict types check what an operator works on
+- **WHEN:** 2026-12-31
+- **PROJECT:** brink
+- **SYSTEM:** brink-analyzer (`infer/operators.rs`, strict types); both surfaces
+- **SCOPE:** moderate
+- **WHAT:** **(1)** (#1931) Under strict types, an operator that can't work on its two types is `E063`, at the operator. The rules are the runtime's own. RULED: a bool may be used as a number, so `true + 1` is an `int` and `true + 1.5` a `float`, but an `int` variable still can't hold a bool. RULED: comparing a number or a bool with text (`n == "2"`) is always an error, though it runs and compares the number's text. **(2)** `+=`, `-=`, `++` and `--` are checked by what they leave in the variable or field, so `n += "a"` on an `int` is an error. This replaces the exception that #1900 made for `p.n += "a"`. **(3)** An operator goes by the type written on a variable, not by what else the body does with it, so `x: int` can be used in `x + 0.5`. A parameter without a written type whose uses disagree is still `E066`. **(4)** (#3882) A vector's and a matrix's components have types. An unknown one is `E185`, and changing one is `E063`. A value of unknown type is left alone.
+- **WHY:** The two rulings are the maintainer's, the rest is the approved plan. Most of these compiled and then stopped the story, `n += "a"` silently changed a variable's type, and `true + 1` was refused though it runs.

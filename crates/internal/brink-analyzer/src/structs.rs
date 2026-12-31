@@ -58,7 +58,8 @@ use rowan::TextRange;
 use crate::annotations;
 use crate::body_scope::BodyScope;
 use crate::infer::{
-    BodyTypes, FieldAssignMismatch, InferenceResult, InferredSig, Ty, is_string_concat,
+    BodyTypes, FieldAssignMismatch, InferenceResult, InferredSig, OperatorMismatch,
+    OperatorProblem, Ty, operators,
 };
 use crate::resolve::ImportScope;
 
@@ -244,13 +245,6 @@ pub(crate) struct MissingField<'n> {
     pub(crate) field: &'n Name,
 }
 
-/// Whether the compiler knows which fields a value of type `ty` has: a
-/// struct's are declared, and most other types have none. A vector's or a
-/// matrix's components (`v.x`) are known only to the runtime.
-fn fields_are_known(ty: &Ty) -> bool {
-    !ty.is_unresolved() && !matches!(ty, Ty::Tower(_))
-}
-
 /// The type reached by reading `fields` in turn from a value of type `ty`.
 ///
 /// `Ty::Unknown` whenever a step can't be followed: the value's type isn't
@@ -262,19 +256,19 @@ pub(crate) fn walk_fields<'s, 'n>(
     shape_of: impl Fn(&str) -> Option<&'s ShapeInfo>,
 ) -> Result<Ty, MissingField<'n>> {
     for field in fields {
-        if !fields_are_known(&ty) {
-            return Ok(Ty::Unknown);
-        }
-        let Ty::Struct(shape_name) = &ty else {
+        let found = match &ty {
+            _ if ty.is_unresolved() => return Ok(Ty::Unknown),
+            Ty::Struct(name) => match shape_of(name) {
+                Some(shape) => shape.field_ty(&field.text).cloned(),
+                None => return Ok(Ty::Unknown),
+            },
+            Ty::Tower(kind) => kind.component(&field.text),
+            _ => None,
+        };
+        let Some(field_ty) = found else {
             return Err(MissingField { on: ty, field });
         };
-        let Some(shape) = shape_of(shape_name) else {
-            return Ok(Ty::Unknown);
-        };
-        let Some(field_ty) = shape.field_ty(&field.text) else {
-            return Err(MissingField { on: ty, field });
-        };
-        ty = field_ty.clone();
+        ty = field_ty;
     }
     Ok(ty)
 }
@@ -461,11 +455,10 @@ pub fn check_assignments(
 
 /// `E185`, for a write and a read alike.
 fn unknown_field(file: FileId, range: TextRange, on: &Ty, field: &str) -> Diagnostic {
-    let detail = if let Ty::Struct(shape) = on {
-        format!("`{shape}` has no field `{field}`")
-    } else {
-        let on = on.display();
-        format!("`{on}` isn't a struct, so it has no field `{field}`")
+    let name = on.display();
+    let detail = match on {
+        Ty::Struct(_) | Ty::Tower(_) => format!("`{name}` has no field `{field}`"),
+        _ => format!("`{name}` isn't a struct, so it has no field `{field}`"),
     };
     Diagnostic {
         file,
@@ -497,17 +490,6 @@ fn unknown_field(file: FileId, range: TextRange, on: &Ty, field: &str) -> Diagno
 /// `segments.len() == 2` fence means no [`FieldAssignMismatch`] fact is ever
 /// recorded for one; LIR's `try_lower_field_assignment` already rejects it
 /// outright with `E074`.
-///
-/// BLOCKING review finding (issue #1900): the `+=` string-numeric
-/// display-concat carve-out (issue #1911, `body::is_string_concat`)
-/// applies to a dotted target exactly like it applies to a bare one — `~
-/// v.s += 5` on a `string`-declared field desugars to the identical runtime
-/// `String`/`Int`|`Float` `Add` arm as `~ v.s = v.s + 5` — but body
-/// inference can't decide that carve-out itself: it only ever resolves the
-/// *root's* type (`Ty::Struct("S")`, never `string`) when it records the
-/// fact, well before the field's own declared type is known. So the
-/// carve-out has to be re-applied here, once `current` has been walked all
-/// the way down to the field's actual declared type.
 fn check_field_assign_mismatch(
     fact: &FieldAssignMismatch,
     file: FileId,
@@ -518,18 +500,19 @@ fn check_field_assign_mismatch(
 ) {
     let mut current = fact.root_ty.clone();
     for segment in &fact.path {
-        if !fields_are_known(&current) {
-            return;
-        }
-        let shape = if let Ty::Struct(shape_name) = &current {
-            let Some(shape) = shapes.resolve(shape_name, scope, index) else {
+        let field_ty = match &current {
+            _ if current.is_unresolved() => return,
+            Ty::Struct(name) => match shapes.resolve(name, scope, index) {
+                Some(shape) => shape.field_ty(&segment.text),
+                None => return,
+            },
+            Ty::Tower(kind) if kind.component(&segment.text).is_some() => {
+                out.push(read_only_component(file, segment, &fact.root, kind.name()));
                 return;
-            };
-            Some(shape)
-        } else {
-            None
+            }
+            _ => None,
         };
-        let Some(field_ty) = shape.and_then(|shape| shape.field_ty(&segment.text)) else {
+        let Some(field_ty) = field_ty else {
             // Issue #1944: the receiver's type is known, but it has no field
             // with this name — the E070 mirror for a plain assignment
             // target. Stop the walk here (there is no further
@@ -553,13 +536,40 @@ fn check_field_assign_mismatch(
     if fact.found.is_unresolved() {
         return;
     }
-    if current.is_unresolved() || crate::infer::assignable(&current, &fact.found) {
+    if current.is_unresolved() {
         return;
     }
-    // Issue #1911's carve-out, re-applied here (BLOCKING review finding,
-    // issue #1900) now that `current` is the field's own resolved declared
-    // type, not the root's — see this function's own doc.
-    if fact.op == AssignOp::Add && is_string_concat(&current, &fact.found) {
+    // `p.n += value` puts the result of `p.n + value` in the field. Usually
+    // inference has checked that, but it doesn't know every struct.
+    let mut found = fact.found.clone();
+    if let Some(op) = operators::of_assignment(fact.op)
+        && operators::is_known(&current)
+        && operators::is_known(&found)
+    {
+        let Some(result) = operators::infix(op, &current, &found) else {
+            let symbol = if fact.op == AssignOp::Add { "+=" } else { "-=" };
+            let mismatch = OperatorMismatch {
+                range: fact
+                    .path
+                    .last()
+                    .map_or_else(TextRange::default, |n| n.range),
+                op: symbol,
+                problem: OperatorProblem::Operands {
+                    left: current,
+                    right: Some(found),
+                },
+            };
+            out.push(Diagnostic {
+                file,
+                range: mismatch.range,
+                message: mismatch.message(),
+                code: DiagnosticCode::E063,
+            });
+            return;
+        };
+        found = result;
+    }
+    if crate::infer::assignable(&current, &found) {
         return;
     }
     // `path` is never empty by construction (the recording site only ever
@@ -579,11 +589,24 @@ fn check_field_assign_mismatch(
         message: format!(
             "`{}` has type `{}` but its declared type is `{}`",
             dotted.join("."),
-            fact.found.display(),
+            found.display(),
             current.display()
         ),
         code: DiagnosticCode::E063,
     });
+}
+
+/// `v.x = 2.0`: a vector or a matrix has no parts that can change.
+fn read_only_component(file: FileId, component: &Name, root: &str, kind: &str) -> Diagnostic {
+    Diagnostic {
+        file,
+        range: component.range,
+        message: format!(
+            "`{root}.{}` can't be changed on its own: give `{root}` a new `{kind}`",
+            component.text
+        ),
+        code: DiagnosticCode::E063,
+    }
 }
 
 /// `TextRange` has no `Ord` impl, so a `Path`/`Call` reference's range keys

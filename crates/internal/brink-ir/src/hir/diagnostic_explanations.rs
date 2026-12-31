@@ -144,7 +144,7 @@ It is reported in every `.brink` file, and in `.ink` files under `dialect = "bri
 
 Both producers are wired inside `strict::check`, which `strict_diagnostics` (`crates/internal/brink-analyzer/src/lib.rs`) invokes only `if opts.type_policy() == TypePolicy::Strict`; under `Gradual` the whole block — inference included — is skipped, so neither producer runs at all, confirmed empirically:
 
-| Effective policy | Annotation mismatch (`hp: string` vs. int-inferred body) |
+| Effective policy | Annotation mismatch (`hp: string`, passed on as an `int`) |
 |---|---|
 | `Brink`, `types` unset (→ `Strict`, `resolve_type_policy`) | `E063`, `Severity::Error` |
 | `Brink`, `types = gradual` | compiles clean — no diagnostic |
@@ -519,7 +519,7 @@ Reachable **today** for `EXTERNAL`, the same way issue #2240 found `E181` reacha
         DiagnosticCode::E185,
         r#"Under strict typing the type of `p` is known, so whether `p.bogus` exists is known too. Without this check the story compiles and then stops at that line when it is played, with `struct has no field "bogus"`.
 
-Apart from the components of a vector or a matrix (`v.x`), only a struct has fields. So with strict types, a field of anything else, such as an `int`, an array or a function, is the same error (#3881). It used to stop the story with `cannot access a field on a int value`.
+Apart from a struct, only a vector (`v.x`) and a matrix (`m.x_axis`) have fields, and a name that isn't one of theirs is the same error (#3882). So is a field of anything else, such as an `int`, an array or a function (#3881). It used to stop the story with `cannot access a field on a int value`.
 
 The type is the value's own: a `VAR` or `CONST`'s declaration, an annotated parameter or `~ temp`, or what an unannotated `~ temp` was initialized with. If the compiler can't tell what a value is, it can't check the name, and says nothing.
 

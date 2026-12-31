@@ -1450,10 +1450,12 @@ mod tests {
 
     #[test]
     fn mismatches_flags_annotation_disagreeing_with_body_inference() {
-        // `hp` is annotated `string` but the body only ever compares it
-        // against an int literal — body inference derives `int`.
-        let (hir, index, res) =
-            build_with_resolutions("=== heal(hp: string) ===\n{hp > 1:\n  ok\n}\n-> DONE\n");
+        // `hp` is annotated `string` but the body only ever passes it to a
+        // function that takes an int — body inference derives `int`.
+        let (hir, index, res) = build_with_resolutions(
+            "=== heal(hp: string) ===\n~ need(hp)\n-> DONE\n\
+             === function need(n: int) ===\n~ return n\n",
+        );
         let inference =
             crate::infer_project(&[(FileId(0), &hir)], &index, &res, None, &BTreeMap::new());
         let diags = mismatches(&[(FileId(0), &hir)], &index, &inference, None);
@@ -1501,11 +1503,12 @@ mod tests {
         // #627 ruling: `Conflicted` reads exactly like `Unknown` to this
         // gradual/advisory consumer — reporting a *conflicted* slot
         // specifically is strict mode's TM-3 (#619) job, not E063's. `hp`
-        // is compared against both an int and a string literal (a genuine
+        // is passed to functions that take an int and a string (a genuine
         // conflict), annotated `int`; this must stay silent, unchanged from
         // the pre-#627 behavior where the same body inferred `Unknown`.
         let (hir, index, res) = build_with_resolutions(
-            "=== heal(hp: int) ===\n{hp > 1:\n  ok\n}\n{hp == \"x\":\n  no\n}\n-> DONE\n",
+            "=== heal(hp: int) ===\n~ need(hp)\n~ say(hp)\n-> DONE\n\
+             === function need(n: int) ===\n~ return n\n=== function say(s: string) ===\n~ return s\n",
         );
         let inference =
             crate::infer_project(&[(FileId(0), &hir)], &index, &res, None, &BTreeMap::new());

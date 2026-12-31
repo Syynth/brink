@@ -53,9 +53,9 @@ mod body;
 mod effects;
 mod graph;
 mod intrinsics;
+pub(crate) mod operators;
 mod ty;
 
-pub(crate) use body::is_string_concat;
 pub(crate) use intrinsics::{intrinsic_effects, intrinsic_returns_option};
 
 use std::borrow::Cow;
@@ -204,6 +204,9 @@ pub struct BodyTypes {
     /// Indexes that the array or map they are used on can never take.
     /// Recorded unconditionally; reported only by strict mode.
     pub index_mismatches: Vec<IndexMismatch>,
+    /// Operators that can't work on the types they are given. Recorded
+    /// unconditionally; reported only by strict mode.
+    pub operator_mismatches: Vec<OperatorMismatch>,
     /// Issue #1994 (RULED 2026-08-01, closing #1932): a lambda's own
     /// written param/return annotation disagreeing with its body-derived
     /// type — see [`LambdaAnnotationMismatch`]'s own doc for why this is a
@@ -281,6 +284,46 @@ pub struct IndexMismatch {
     pub base: Ty,
     /// The type of the index.
     pub found: Ty,
+}
+
+/// `[1] - [2]`, `-"a"` or `n += "a"`: an operator that stops the story on
+/// these types, or leaves another type in a variable than it had.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperatorMismatch {
+    pub range: TextRange,
+    pub op: &'static str,
+    pub problem: OperatorProblem,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OperatorProblem {
+    /// `right` is `None` for an operator with one side.
+    Operands { left: Ty, right: Option<Ty> },
+    /// `target op= …` would change the type of `target`.
+    Result { target: String, from: Ty, to: Ty },
+}
+
+impl OperatorMismatch {
+    #[must_use]
+    pub fn message(&self) -> String {
+        let op = self.op;
+        match &self.problem {
+            OperatorProblem::Operands { left, right: None } => {
+                format!("`{op}` can't be used on `{}`", left.display())
+            }
+            OperatorProblem::Operands {
+                left,
+                right: Some(right),
+            } => {
+                let (left, right) = (left.display(), right.display());
+                format!("`{op}` can't be used on `{left}` and `{right}`")
+            }
+            OperatorProblem::Result { target, from, to } => {
+                let (from, to) = (from.display(), to.display());
+                format!("`{op}` would turn `{target}` from `{from}` into `{to}`")
+            }
+        }
+    }
 }
 
 /// One UFCS-desugared call site's (`recv.name(args)` → `name(recv, args)`)
@@ -465,13 +508,9 @@ pub struct FieldAssignMismatch {
     /// `[x]`, `p.inner.x` → `[inner, x]`) — each segment's own `Name`
     /// carries the range a per-field diagnostic should point at.
     pub path: Vec<Name>,
-    /// The assignment's operator (`=`, `+=`, …). Carried alongside `found`
-    /// (issue #1900 review finding) so `structs::check_field_assign_mismatch`
-    /// — the only place the field's *declared* type is ever resolved — can
-    /// apply the same `+=` string-numeric display-concat carve-out
-    /// `Stmt::Assignment`'s own arm applies for a bare target: this body-
-    /// inference pass only knows the ROOT's type when the fact is recorded,
-    /// not the field's, so the carve-out can't be decided here.
+    /// The assignment's operator (`=`, `+=`, …), for
+    /// `structs::check_field_assign_mismatch`: only it knows the field's
+    /// declared type, and so what `+=` would leave in the field.
     pub op: AssignOp,
     /// The RHS's statically inferred type.
     pub found: Ty,
@@ -1355,6 +1394,7 @@ fn solve_one_batch(
                     field_assign_mismatches: result.field_assign_mismatches,
                     unknown_field_reads: result.unknown_field_reads,
                     index_mismatches: result.index_mismatches,
+                    operator_mismatches: result.operator_mismatches,
                     lambda_annotation_mismatches: result.lambda_annotation_mismatches,
                     ufcs_call_args: result.ufcs_call_args,
                     lambda_escapes: result.lambda_escapes,
@@ -3138,7 +3178,10 @@ mod tests {
     /// derivations comparison, and the #627 Conflicted lattice, untouched).
     #[test]
     fn overlay_never_replaces_a_concrete_body_derivation() {
-        let (hir, index, res) = build("=== heal(hp: string) ===\n{hp > 1:\n  ok\n}\n-> DONE\n");
+        let (hir, index, res) = build(
+            "=== heal(hp: string) ===\n~ need(hp)\n-> DONE\n\
+             === function need(n: int) ===\n~ return n\n",
+        );
         let result = infer_project(&[(FileId(0), &hir)], &index, &res, None, &BTreeMap::new());
         let sig = sig_of(&result, &index, "heal");
         assert_eq!(sig.params, vec![Ty::Int], "body derivation wins");
@@ -3190,19 +3233,21 @@ mod tests {
         assert_eq!(sig.return_ty, Ty::Option(Box::new(Ty::Int)));
     }
 
-    /// `infer_infix`'s comparison/arithmetic arms must NOT get the new
-    /// read-site annotation fallback — this is the same fixture as
-    /// `overlay_never_replaces_a_concrete_body_derivation` above, repeated
-    /// here to pin it as the #1168 fix's own regression guard: `hp` is
-    /// annotated `string` but the body's only use compares it against an
-    /// int literal, so body evidence (`int`) must still win outright, not
-    /// `unify(string, int) = Conflicted`.
+    /// An operator works on the written type of a variable (issue #1931), so
+    /// comparing `hp` with an int isn't evidence against `string`. The
+    /// comparison itself is the mistake.
     #[test]
-    fn comparison_evidence_still_overrides_the_annotation_after_the_1168_fix() {
+    fn an_operator_goes_by_the_written_type() {
         let (hir, index, res) = build("=== heal(hp: string) ===\n{hp > 1:\n  ok\n}\n-> DONE\n");
         let result = infer_project(&[(FileId(0), &hir)], &index, &res, None, &BTreeMap::new());
         let sig = sig_of(&result, &index, "heal");
-        assert_eq!(sig.params, vec![Ty::Int]);
+        assert_eq!(sig.params, vec![Ty::String]);
+        let mistakes: usize = result
+            .bodies
+            .values()
+            .map(|body| body.operator_mismatches.len())
+            .sum();
+        assert_eq!(mistakes, 1);
     }
 
     /// Issue #3878: a temp without an annotation that copies an annotated
@@ -3353,7 +3398,10 @@ mod tests {
     /// `string` — the annotation does not launder it back to `int`.
     #[test]
     fn a_concrete_body_derivation_still_beats_the_returned_params_annotation() {
-        let (hir, index, res) = build("=== function passthru(hp: int) ===\n~ return hp + \"x\"\n");
+        let (hir, index, res) = build(
+            "=== function passthru(hp: int) ===\n~ say(hp)\n~ return hp\n\
+             === function say(s: string) ===\n~ return s\n",
+        );
         let result = infer_project(&[(FileId(0), &hir)], &index, &res, None, &BTreeMap::new());
         let sig = sig_of(&result, &index, "passthru");
         assert_eq!(sig.params, vec![Ty::String]);

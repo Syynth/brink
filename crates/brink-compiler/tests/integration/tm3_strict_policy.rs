@@ -236,7 +236,7 @@ fn strict_annotation_inference_mismatch_blocks_compilation_with_e063() {
     // (E065), and no return-type check applies (not a function knot) — the
     // only way this fixture can fail to compile is if E063 itself partitions
     // as an error. `x`'s annotation says `int`, but the body's own use
-    // (`x + "!"`, string concatenation) forces a concrete `string` body type
+    // (as an argument that has to be text) forces a concrete `string` body type
     // — a genuine annotation-vs-inference disagreement, not an
     // Unknown/Conflicted body type (`mismatches()` skips unresolved body
     // types via `Ty::is_unresolved`, so the fixture must produce a
@@ -249,7 +249,8 @@ fn strict_annotation_inference_mismatch_blocks_compilation_with_e063() {
     // `Ok` (with a warning), making `.expect_err` below panic. That is the
     // review's blocking finding.
     let err = compile_mem(
-        "=== f(x: int) ===\n~ temp y = x + \"!\"\n-> DONE\n",
+        "=== f(x: int) ===\n~ temp y = say(x)\n-> DONE\n\
+         === function say(s: string): string ===\n~ return s\n",
         Dialect::Brink,
         TypePolicy::Strict,
     )
@@ -271,7 +272,8 @@ fn gradual_annotation_inference_mismatch_still_compiles() {
     // advisory-only and never blocks compilation (the #618/PR#640 ruling
     // this issue explicitly does not touch).
     let result = compile_mem(
-        "=== f(x: int) ===\n~ temp y = x + \"!\"\n-> DONE\n",
+        "=== f(x: int) ===\n~ temp y = say(x)\n-> DONE\n\
+         === function say(s: string): string ===\n~ return s\n",
         Dialect::Brink,
         TypePolicy::default(),
     );
@@ -893,19 +895,14 @@ fn strict_temp_later_read_conflict_reports_only_e066_not_e063() {
     // a *later* read that independently conflicts the same local further
     // down the body. Here `t`'s initializer (an unregistered external call)
     // infers `Unknown`, so `~ t = "hi"` is not itself a same-write conflict
-    // and used to record an `E063` fact; the subsequent `t - 1` then
-    // joins `int` against the temp's now-`string` type, driving it
+    // and used to record an `E063` fact; the subsequent
+    // `need(t)` then joins `int` against the temp's now-`string` type, driving it
     // `Conflicted` and independently reporting `E066` — double-reporting
     // the same disagreement. `infer_def_body`'s post-walk filter drops any
     // fact whose target's *final* whole-body type is `Conflicted`.
-    //
-    // Deliberately `t - 1`, not `t + 1` (issue #1911): `string + int` (and
-    // `string + bool`, #3823) is display concatenation, which would leave
-    // `t` typed `string` (not `Conflicted`), proving nothing about this
-    // double-reporting guard.
     let err = compile_mem(
         "EXTERNAL foo()\n=== function f() ===\n~ temp t: int = foo()\n~ t = \"hi\"\n\
-         ~ return t - 1\n",
+         ~ return need(t)\n=== function need(n: int): int ===\n~ return n\n",
         Dialect::Brink,
         TypePolicy::Strict,
     )
@@ -1116,9 +1113,7 @@ fn strict_float_plus_string_concat_compiles_clean() {
     // `strict_string_plus_int_concat_compiles_clean`/
     // `strict_int_plus_string_concat_compiles_clean` above for the `int`
     // pairing, but `float + string` (as opposed to `string + float`) was
-    // never exercised — `is_string_concat` covers it (`(Ty::Int |
-    // Ty::Float, Ty::String)`), so this is a coverage gap only, not a
-    // production fix.
+    // never exercised.
     let result = compile_mem(
         "=== function concat_float(): string ===\n\
          ~ temp total: float = 0.0\n\
@@ -1198,16 +1193,8 @@ fn strict_var_plus_eq_string_int_concat_compiles_clean() {
     assert!(result.is_ok(), "{result:?}");
 }
 
-// ── BLOCKING review finding (issue #1900): the `+=` string-numeric
-// carve-out above must reach a *dotted* struct-field target too, not just a
-// bare local/global. `Stmt::Assignment`'s own `is_string_concat_add`
-// guard computes `target_ty` from `infer_expr(&a.target)`, which for a
-// multi-segment `Path` only ever returns the ROOT's type (`Ty::Struct`,
-// never the field's `string`/`int`) — so the guard can never trip for
-// exactly the targets this PR's `check_declared_field_assign_target` newly
-// checks. The carve-out has to be re-applied in
-// `structs::check_field_assign_mismatch`, the only place the field's
-// resolved declared type is ever known.
+// The same for `+=` on a struct's field, whose type is only known in
+// `structs::check_field_assign_mismatch` (issue #1900).
 
 #[test]
 fn strict_dotted_field_plus_eq_string_int_concat_compiles_clean() {
@@ -1222,18 +1209,18 @@ fn strict_dotted_field_plus_eq_string_int_concat_compiles_clean() {
 }
 
 #[test]
-fn strict_dotted_field_plus_eq_int_field_string_concat_compiles_clean() {
-    // Mirror case named in the same finding: an `int`-declared field with a
-    // `string` RHS under `+=` is the same carve-out in the other type
-    // direction.
-    let result = compile_mem(
+fn strict_dotted_field_plus_eq_int_field_string_concat_is_e063() {
+    // The other way around, the text would end up in the `int` field.
+    let err = compile_mem(
         "STRUCT S = #{n: int}\n\
          VAR v: S = S#{n: 1}\n\
          === main ===\n~ v.n += \"x\"\n-> DONE\n",
         Dialect::Brink,
         TypePolicy::Strict,
-    );
-    assert!(result.is_ok(), "{result:?}");
+    )
+    .expect_err("`v.n` would hold text");
+    let codes: Vec<_> = diagnostics_of(err).iter().map(|d| d.code).collect();
+    assert_eq!(codes, [DiagnosticCode::E063]);
 }
 
 // ── Review finding (issue #1900): a chained target (`o.i.a = v`, 3+
@@ -1285,18 +1272,15 @@ fn strict_string_plus_bool_concat_compiles_clean() {
 
 /// The carve-out is for `+` only, like the runtime's.
 #[test]
-fn strict_string_minus_bool_blocks_compilation_with_e066() {
+fn strict_string_minus_bool_is_one_e063() {
     let err = compile_mem(
         "=== function f() ===\n~ temp flag = true\n~ temp x = \"t:\" - flag\n~ return x\n",
         Dialect::Brink,
         TypePolicy::Strict,
     )
     .expect_err("`string - bool` has no runtime support and must fail strict compilation");
-    let diags = diagnostics_of(err);
-    assert!(
-        diags.iter().any(|d| d.code == DiagnosticCode::E066),
-        "{diags:?}"
-    );
+    let codes: Vec<_> = diagnostics_of(err).iter().map(|d| d.code).collect();
+    assert_eq!(codes, [DiagnosticCode::E063]);
 }
 
 /// `-true` and `FLOOR(true)` are the ints they come out as.

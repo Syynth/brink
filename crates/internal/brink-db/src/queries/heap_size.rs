@@ -45,7 +45,8 @@ use std::sync::Arc;
 
 use brink_analyzer::{
     BodyTypes, DirectCallArgMismatch, FieldAssignMismatch, InferredSig, LambdaAnnotationMismatch,
-    LambdaEscapeSlot, Sig, TempSlot, Ty, TypedAssignMismatch, UfcsCallArgs, ValueCallFact,
+    LambdaEscapeSlot, OperatorMismatch, OperatorProblem, Sig, TempSlot, Ty, TypedAssignMismatch,
+    UfcsCallArgs, ValueCallFact,
 };
 use brink_format::DefinitionId;
 use brink_ir::{
@@ -382,6 +383,17 @@ fn direct_call_arg_mismatch_heap(m: &DirectCallArgMismatch) -> usize {
 /// Issue #1877: a `TypedAssignMismatch`'s own heap contribution — mirrors
 /// [`direct_call_arg_mismatch_heap`]'s shape (its `target` field plays the
 /// same role `callee` does there).
+fn operator_mismatch_heap(m: &OperatorMismatch) -> usize {
+    match &m.problem {
+        OperatorProblem::Operands { left, right } => {
+            ty_heap(left) + right.as_ref().map_or(0, ty_heap)
+        }
+        OperatorProblem::Result { target, from, to } => {
+            string_heap(target) + ty_heap(from) + ty_heap(to)
+        }
+    }
+}
+
 fn typed_assign_mismatch_heap(m: &TypedAssignMismatch) -> usize {
     string_heap(&m.target) + ty_heap(&m.expected) + ty_heap(&m.found)
 }
@@ -483,6 +495,11 @@ fn body_types_heap(b: &BodyTypes) -> usize {
         + b.index_mismatches
             .iter()
             .map(|m| ty_heap(&m.base) + ty_heap(&m.found))
+            .sum::<usize>()
+        + vec_heap(&b.operator_mismatches)
+        + b.operator_mismatches
+            .iter()
+            .map(operator_mismatch_heap)
             .sum::<usize>()
         + vec_heap(&b.lambda_annotation_mismatches)
         + b.lambda_annotation_mismatches
@@ -819,6 +836,7 @@ mod tests {
                 field_assign_mismatches: Vec::new(),
                 unknown_field_reads: Vec::new(),
                 index_mismatches: Vec::new(),
+                operator_mismatches: Vec::new(),
                 lambda_annotation_mismatches: Vec::new(),
                 ufcs_call_args: Vec::new(),
                 array_remove_calls: Vec::new(),

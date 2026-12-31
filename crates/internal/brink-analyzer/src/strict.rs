@@ -135,6 +135,7 @@ pub(crate) fn check(
     // calls *through a value* specifically).
     out.extend(check_direct_call_args(files, index, inference));
     out.extend(check_indexes(files, index, inference));
+    out.extend(check_operators(files, index, inference));
     // Issue #1877 (the remainder of #1864 that PR #1875 left): a `~ temp`
     // initializer against its own ascription, and a plain assignment
     // against its target's already-known declared type — direct-call
@@ -262,13 +263,11 @@ fn check_escapes(
         // mistake has its own error: a field that doesn't exist (`E185`), or a
         // local where it isn't visible (`E082`, `E158`).
         let knock_on = |id: DefinitionId, knot: Option<&str>, stitch: Option<&str>| {
-            inference
-                .bodies
-                .get(&id)
-                .is_some_and(|body| !body.unknown_field_reads.is_empty())
-                || hidden_locals.get(&file).is_some_and(|scopes| {
-                    scopes.contains(&(knot.map(str::to_owned), stitch.map(str::to_owned)))
-                })
+            inference.bodies.get(&id).is_some_and(|body| {
+                !body.unknown_field_reads.is_empty() || !body.operator_mismatches.is_empty()
+            }) || hidden_locals.get(&file).is_some_and(|scopes| {
+                scopes.contains(&(knot.map(str::to_owned), stitch.map(str::to_owned)))
+            })
         };
         // Content before the first knot has temps but no params or return.
         let root = crate::infer::root_content_def_id(file);
@@ -1005,6 +1004,31 @@ fn check_direct_call_args(
                     code: brink_ir::DiagnosticCode::E063,
                 });
             }
+        }
+    }
+    out
+}
+
+/// Report every [`crate::infer::OperatorMismatch`] as `E063`.
+fn check_operators(
+    files: &[(FileId, &HirFile)],
+    index: &SymbolIndex,
+    inference: &InferenceResult,
+) -> Vec<brink_ir::Diagnostic> {
+    let mut out = Vec::new();
+    for &(file, hir) in files {
+        let bodies = body_def_ids(file, hir, index);
+        for body in bodies.iter().filter_map(|id| inference.bodies.get(id)) {
+            out.extend(
+                body.operator_mismatches
+                    .iter()
+                    .map(|fact| brink_ir::Diagnostic {
+                        file,
+                        range: fact.range,
+                        message: fact.message(),
+                        code: brink_ir::DiagnosticCode::E063,
+                    }),
+            );
         }
     }
     out
@@ -1908,7 +1932,9 @@ mod tests {
         // overlays an `Unknown` only, so a param the body *does* constrain
         // keeps exporting its own independent derivation and
         // `annotations::mismatches` still has two things to compare.
-        let diags = native_strict_diags("fn f(a: int) {\n  return a + \"x\";\n}\n");
+        let diags = native_strict_diags(
+            "fn f(a: int) {\n  return g(a);\n}\nfn g(s: string): string {\n  return s;\n}\n",
+        );
         assert!(
             diags.iter().any(|d| d.code == DiagnosticCode::E063),
             "a body use disagreeing with the annotation still reports E063: {diags:?}"
@@ -1949,8 +1975,9 @@ mod tests {
                 "let y = v; takes_text(y); return 1;",
                 vec![DiagnosticCode::E066],
             ),
+            ("let y = v; let z = v + \"s\"; return 1;", vec![]),
             (
-                "let y = v; let z = v + \"s\"; return 1;",
+                "let y = v; takes_text(v); return 1;",
                 vec![DiagnosticCode::E063],
             ),
         ] {
@@ -2346,18 +2373,13 @@ mod tests {
         // `fold`'s arm only falls back to the seed when the callback's own
         // return is `Unknown`, never when it is `Conflicted` (real
         // information: the body really did observe two disagreeing types).
-        // `-`, not `+`: issue #1911 (landed on `main` after this fixture was
-        // first written) rules `string + int`/`string + float` legal display
-        // concatenation, typing to `string` rather than `Conflicted` — `-`
-        // has no such carve-out (`is_string_concat` is scoped to
-        // `Add` only), so it still exercises a genuine same-type mismatch.
         let diags = native_strict_diags(
-            "fn fold_conflicted() {\n  let items = [1, 2, 3];\n  return fold(items, 0, |a, b| {\n    let t = a + 1;\n    let t2 = a - \"oops\";\n    t2\n  });\n}\n",
+            "fn fold_conflicted() {\n  let items = [1, 2, 3];\n  return fold(items, 0, |a, b| {\n    let t = a + 1;\n    a = \"oops\";\n    a\n  });\n}\n",
         );
         assert!(
             diags.iter().any(|d| d.code == DiagnosticCode::E066),
             "`a` is joined against `int` (`a + 1`) and then `string` \
-             (`a - \"oops\"`) inside the callback's own body — a genuine \
+             (`a = \"oops\"`) inside the callback's own body — a genuine \
              conflict that must surface as E066, not be silently replaced \
              by the seed's `int`: {diags:?}"
         );
@@ -2665,12 +2687,14 @@ mod tests {
     #[test]
     fn native_lambda_param_annotation_disagreement_is_e174() {
         // The param-arm twin of the return test above: `k`'s only body
-        // evidence (`k == true`, an expression-bodied tail so `g` itself
+        // evidence (`yes(k)`, an expression-bodied tail so `g` itself
         // resolves to a concrete `Ty::Fn` rather than separately escaping)
         // pins it to `bool`, disagreeing with its own written `k: int`.
         // `int` vs `bool` is irreconcilable in either direction, so this
         // must still fire even with the widening-only guard in place.
-        let diags = native_strict_diags("fn f() {\n  let g = |k: int| k == true;\n}\n");
+        let diags = native_strict_diags(
+            "fn f() {\n  let g = |k: int| yes(k);\n}\nfn yes(b: bool): bool {\n  return b;\n}\n",
+        );
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].code, DiagnosticCode::E174);
         assert!(
@@ -3662,7 +3686,8 @@ mod tests {
         // internal contradiction — Conflicted-escape still fires (E063 stays
         // silent for the same reason: `is_unresolved()` covers Conflicted).
         let (hir, index, res) = build(
-            "=== conflict_case(hp: int) ===\n{hp > 5:\n  ok\n}\n{hp == \"no\":\n  no\n}\n-> DONE\n",
+            "=== conflict_case(hp: int) ===\n~ need(hp)\n~ say(hp)\n-> DONE\n\
+             === function need(n: int): int ===\n~ return n\n=== function say(s: string): string ===\n~ return s\n",
         );
         let inference =
             crate::infer_project(&[(FileId(0), &hir)], &index, &res, None, &BTreeMap::new());
@@ -4193,7 +4218,7 @@ mod tests {
     #[test]
     fn conflicted_callee_in_call_position_is_a_conflicted_escape_error() {
         let (hir, index, res) =
-            build("=== main ===\n~ temp f = 1\n{f == \"x\":\n  no\n}\n~ temp r = f(5)\n-> DONE\n");
+            build("=== main ===\n~ temp f = 1\n~ f = \"x\"\n~ temp r = f(5)\n-> DONE\n");
         let inference =
             crate::infer_project(&[(FileId(0), &hir)], &index, &res, None, &BTreeMap::new());
         let diags = check(&[(FileId(0), &hir)], &index, &inference, &res, None);
@@ -4637,9 +4662,8 @@ mod tests {
 
     #[test]
     fn conflicted_callee_in_bind_is_a_conflicted_escape_error() {
-        let (hir, index, res) = build(
-            "=== main ===\n~ temp f = 1\n{f == \"x\":\n  no\n}\n~ temp b = bind(f, 1)\n-> DONE\n",
-        );
+        let (hir, index, res) =
+            build("=== main ===\n~ temp f = 1\n~ f = \"x\"\n~ temp b = bind(f, 1)\n-> DONE\n");
         let inference =
             crate::infer_project(&[(FileId(0), &hir)], &index, &res, None, &BTreeMap::new());
         let diags = check(&[(FileId(0), &hir)], &index, &inference, &res, None);

@@ -800,10 +800,10 @@ mod tests {
         let groups = grouped(&overridable);
         assert!(groups.len() >= 4);
         assert_eq!(groups[0].0, "Logic", "E014 is the first overridable code");
-        let e063 = info(brink_ir::hir::DiagnosticCode::E063);
-        assert!(matches(&e063, "e063"));
-        assert!(matches(&e063, "types"));
-        assert!(matches(&e063, ""));
-        assert!(!matches(&e063, "zzzz"));
+        let e106 = info(brink_ir::hir::DiagnosticCode::E106);
+        assert!(matches(&e106, "e106"));
+        assert!(matches(&e106, "types"));
+        assert!(matches(&e106, ""));
+        assert!(!matches(&e106, "zzzz"));
     }
 }
