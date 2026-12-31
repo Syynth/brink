@@ -6644,3 +6644,11 @@
 - **SCOPE:** moderate
 - **WHAT:** **(1)** (#3853) A variable of a block, a loop or a lambda hides one outside only from its declaration to the end of its block. Elsewhere in the function the name means the outer one, also when that is a global: after `var hp = 7`, `let hp = hp + 1;` reads the global. An outer `let` or parameter already worked like this. An ink `~ temp` outside any block still covers its knot. **(2)** (#3877) If nothing outside has the name, that is `E082`, or `E158` for a lambda that uses its own name. Analysis reports both now, so the editor shows them while typing, and what follows from the mistake (`E065`) isn't reported. **(3)** (#3881) Under strict types, a field of a value that isn't a struct is `E185`. A value of unknown type is left alone.
 - **WHY:** Maintainer approval of the plan. (1) refused programs that are fine. (2) told the author to write a type when the mistake was elsewhere. (3) compiled and then stopped the story.
+
+## Strict types check what an operator works on
+- **WHEN:** 2026-12-31
+- **PROJECT:** brink
+- **SYSTEM:** brink-analyzer (`infer/operators.rs`, strict types); both surfaces
+- **SCOPE:** moderate
+- **WHAT:** **(1)** (#1931) Under strict types, an operator that can't work on its two types is `E063`, at the operator. The rules are the runtime's own. RULED: a bool may be used as a number, so `true + 1` is an `int` and `true + 1.5` a `float`, but an `int` variable still can't hold a bool. RULED: comparing a number or a bool with text (`n == "2"`) is always an error, though it runs and compares the number's text. **(2)** `+=`, `-=`, `++` and `--` are checked by what they leave in the variable or field, so `n += "a"` on an `int` is an error. This replaces the exception that #1900 made for `p.n += "a"`. **(3)** An operator goes by the type written on a variable, not by what else the body does with it, so `x: int` can be used in `x + 0.5`. A parameter without a written type whose uses disagree is still `E066`. **(4)** (#3882) A vector's and a matrix's components have types. An unknown one is `E185`, and changing one is `E063`. A value of unknown type is left alone.
+- **WHY:** The two rulings are the maintainer's, the rest is the approved plan. Most of these compiled and then stopped the story, `n += "a"` silently changed a variable's type, and `true + 1` was refused though it runs.
