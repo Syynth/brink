@@ -3,7 +3,9 @@ use brink_db::ProjectDb;
 use brink_ir::{FileId, HirFile};
 use rowan::{TextRange, TextSize};
 
-use crate::navigation::{analysis_identity_of, db_identity_of, find_def_at_offset};
+use crate::navigation::{
+    Declared, analysis_identity_of, db_identity_of, find_def_at_offset, is_local, local_declared_at,
+};
 use crate::session::IdeSession;
 use crate::structural_result::{StructuralResult, gate};
 
@@ -61,7 +63,7 @@ pub fn prepare_rename(
         return crate::ufcs_hover::ufcs_method_range_at_offset(hir, offset);
     }
 
-    let info = find_def_at_offset(analysis, file_id, offset)?;
+    let info = find_def_at_offset(db, analysis, file_id, offset)?;
 
     // Builtins cannot be renamed (they never resolve to a symbol here).
     // Externals CAN (ruled 2026-08-24) — behind the always-unsafe Force
@@ -117,6 +119,7 @@ pub fn prepare_rename(
             (info.file == file_id && (info.range.contains(offset) || info.range.start() == offset))
                 .then_some(info.range)
         })
+        .or_else(|| local_declared_at(db, file_id, offset).map(|(_, range)| range))
 }
 
 /// Compute a rename of the symbol at `offset` to `new_name`.
@@ -166,20 +169,29 @@ pub fn rename(
             (info.file, info.range, analysis_id, target, info.kind)
         }
         None => {
-            let info = find_def_at_offset(analysis, file_id, offset)?;
-            let db_id = db_identity_of(db, info.file, info.range)?;
+            let info = find_def_at_offset(db, analysis, file_id, offset)?;
+            // A local has the same id in both.
+            let db_id = if is_local(info.kind) {
+                info.id
+            } else {
+                db_identity_of(db, info.file, info.range)?
+            };
             (info.file, info.range, info.id, db_id, info.kind)
         }
     };
 
     let mut edits = Vec::new();
 
-    // 1. Rename the definition site
-    edits.push(FileEdit {
-        file: decl_file,
-        range: decl_range,
+    // 1. Rename the definition site, or every one of them.
+    let declared = Declared::new(db, analysis.index.symbols.get(&analysis_def_id)?, file_id);
+    if declared.places.is_empty() {
+        return None;
+    }
+    edits.extend(declared.places.iter().map(|place| FileEdit {
+        file: place.file,
+        range: place.range,
         new_text: new_name.to_owned(),
-    });
+    }));
 
     // 2. Rename all plain reference sites (analysis's own identity space).
     //
@@ -219,7 +231,7 @@ pub fn rename(
     // correctly (the call does target this handler), but there is no real
     // identifier occurrence here to rewrite.
     for resolved in &analysis.resolutions {
-        if resolved.target == analysis_def_id {
+        if resolved.target == analysis_def_id && declared.visible_in(resolved.file) {
             let hir = db.hir(resolved.file);
             if hir.is_some_and(|h| crate::ufcs_hover::is_synthesized_element_ref(h, resolved.range))
             {

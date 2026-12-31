@@ -1373,10 +1373,28 @@ pub(crate) fn resolve_query(
     )
 }
 
+/// The files whose root content shares a frame with `file`'s, itself included.
+/// Those are the files the story's entry includes, or, for a file outside the
+/// story, the ones joined to it by `INCLUDE`s.
+pub(crate) fn root_frame_files(
+    db: &dyn salsa::Database,
+    project: ProjectInput,
+    file: SourceFile,
+) -> Vec<FileId> {
+    let id = file.file_id(db);
+    if file_language(file.path(db)) == Language::Native {
+        return vec![id];
+    }
+    let story = compilation_closure_files(db, project);
+    if story.contains(&id) {
+        story
+    } else {
+        include_graph_query(db, project).joined_with(id)
+    }
+}
+
 /// The `~ temp` names that other files declare in the root content they share
-/// a frame with `file`'s in. Those are the files the story's entry includes,
-/// or, for a file outside the story, the ones joined to it by `INCLUDE`s.
-/// Only the names, so an edit that changes none leaves the resolutions alone.
+/// a frame with `file`'s in ([`root_frame_files`]). Only the names, so an edit that changes none leaves the resolutions alone.
 ///
 /// `lru = 4096`: per-file runaway-guard ceiling (issue #647).
 #[salsa::tracked(returns(ref), lru = 4096)]
@@ -1386,13 +1404,7 @@ pub(crate) fn shared_root_temps_query(
     file: SourceFile,
 ) -> BTreeSet<String> {
     let id = file.file_id(db);
-    if file_language(file.path(db)) == Language::Native {
-        return BTreeSet::new();
-    }
-    let mut flow = compilation_closure_files(db, project);
-    if !flow.contains(&id) {
-        flow = include_graph_query(db, project).joined_with(id);
-    }
+    let flow = root_frame_files(db, project, file);
     project
         .files(db)
         .iter()

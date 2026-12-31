@@ -239,3 +239,60 @@ fn a_space_after_the_name_stays() {
         "P",
     );
 }
+
+#[test]
+fn an_ink_temp_that_is_declared_twice() {
+    check(
+        "main.ink",
+        "-> k\n=== k ===\n~ temp «y = 1\n{«y}\n~ temp «y = 2\n{«y}\n-> END\n",
+        "y",
+    );
+    check(
+        "main.ink",
+        "-> k(1)\n=== k(«y) ===\n{«y}\n~ temp «y = 2\n{«y}\n-> END\n",
+        "y",
+    );
+}
+
+/// The root content of a story's files shares its temps. That of another
+/// file doesn't, and neither does a knot.
+#[test]
+fn an_ink_root_temp_in_several_files() {
+    let files = [
+        ("a.ink", "INCLUDE b.ink\n~ temp «x = 1\n{«x}\n"),
+        (
+            "b.ink",
+            "{«x}\n~ temp «x = 2\n{«x}\n=== k ===\n~ temp x = 3\n{x}\n-> DONE\n",
+        ),
+        ("other.ink", "~ temp x = 4\n{x}\n"),
+    ];
+    let mut session = IdeSession::new();
+    let mut places = Vec::new();
+    for (path, source) in files {
+        let (source, marks) = marked(source);
+        let file = session.update_and_analyze(path, source);
+        places.extend(marks.into_iter().map(|mark| (file, mark)));
+    }
+    let analysis = session.analysis().expect("analysis");
+    let db = session.db();
+
+    for &(file, mark) in &places {
+        let mut found: Vec<_> =
+            brink_ide::navigation::find_references(db, analysis, file, at(mark), true)
+                .iter()
+                .map(|r| (r.file, usize::from(r.range.start())))
+                .collect();
+        found.sort_unstable();
+        assert_eq!(found, places, "references from {file:?} {mark}");
+
+        let renamed = brink_ide::rename::rename(db, analysis, file, at(mark), "renamed")
+            .expect("a variable can be renamed");
+        let mut edits: Vec<_> = renamed
+            .edits
+            .iter()
+            .map(|e| (e.file, usize::from(e.range.start())))
+            .collect();
+        edits.sort_unstable();
+        assert_eq!(edits, places, "edits from {file:?} {mark}");
+    }
+}
