@@ -152,11 +152,8 @@ pub(crate) fn check(
     // array receiver is caught here instead of only at the `MapRemove`
     // runtime fault.
     out.extend(check_array_remove_calls(files, index, inference));
-    // Issue #1540 (second symptom): the UFCS spelling of that same check.
-    // `infer::body::infer_call` types a multi-segment callee `Unknown`
-    // before `infer_intrinsic` runs, so `arr.remove(0)` records no fact for
-    // `check_array_remove_calls` to read — the B3a verdict table is where
-    // the `(receiver type, verb)` pair survives. See `ufcs::check_strict`.
+    // What a method call passes to a function of the story, or to one that a
+    // field holds. See `ufcs::check_strict`.
     out.extend(crate::ufcs::check_strict(
         files,
         index,
@@ -233,6 +230,8 @@ pub(crate) fn check(
         inference,
         resolutions,
     ));
+    let reported = check_builtins(files, index, inference, &out);
+    out.extend(reported);
     out
 }
 
@@ -264,7 +263,9 @@ fn check_escapes(
         // local where it isn't visible (`E082`, `E158`).
         let knock_on = |id: DefinitionId, knot: Option<&str>, stitch: Option<&str>| {
             inference.bodies.get(&id).is_some_and(|body| {
-                !body.unknown_field_reads.is_empty() || !body.operator_mismatches.is_empty()
+                !body.unknown_field_reads.is_empty()
+                    || !body.operator_mismatches.is_empty()
+                    || !body.builtin_mismatches.is_empty()
             }) || hidden_locals.get(&file).is_some_and(|scopes| {
                 scopes.contains(&(knot.map(str::to_owned), stitch.map(str::to_owned)))
             })
@@ -1029,6 +1030,47 @@ fn check_operators(
                         code: brink_ir::DiagnosticCode::E063,
                     }),
             );
+        }
+    }
+    out
+}
+
+/// Report every [`crate::infer::BuiltinMismatch`]: as `E078` for `int(x)` and
+/// `float(x)`, and as `E063` for the others. Leaves out what `reported` has an
+/// `E078` or an `E152` for already.
+fn check_builtins(
+    files: &[(FileId, &HirFile)],
+    index: &SymbolIndex,
+    inference: &InferenceResult,
+    reported: &[brink_ir::Diagnostic],
+) -> Vec<brink_ir::Diagnostic> {
+    use brink_ir::DiagnosticCode::{E063, E078, E152};
+
+    let reported: BTreeSet<_> = reported
+        .iter()
+        .filter(|diagnostic| matches!(diagnostic.code, E078 | E152))
+        .map(|diagnostic| (diagnostic.file, range_key(diagnostic.range)))
+        .collect();
+    let mut out = Vec::new();
+    for &(file, hir) in files {
+        let bodies = body_def_ids(file, hir, index);
+        for body in bodies.iter().filter_map(|id| inference.bodies.get(id)) {
+            for fact in &body.builtin_mismatches {
+                if reported.contains(&(file, range_key(fact.range))) {
+                    continue;
+                }
+                let (code, message) = if matches!(fact.name.as_str(), "int" | "float") {
+                    (E078, format!("{}: {}", E078.title(), fact.message()))
+                } else {
+                    (E063, fact.message())
+                };
+                out.push(brink_ir::Diagnostic {
+                    file,
+                    range: fact.range,
+                    message,
+                    code,
+                });
+            }
         }
     }
     out

@@ -379,6 +379,19 @@ VAR coins = 12
 `+=` follows the same rules, and may not change the variable's type:
 `~ coins += " gold"` is an error, because `coins` would hold text.
 
+**A built-in function has to be able to use what you give it.** `len(3)` would
+stop the story, so it is `E063`. So is putting a value of another type in an
+array or a map, or looking for one there:
+
+```ink,error(E063)
+VAR prices = #[3, 5]
+~ push(prices, "seven")
+-> END
+```
+
+A function that you pass to `map`, `filter` and the like has to take what is in
+the array, and return what they need: a `bool` for `filter`.
+
 **Interpolation is universal, not a coercion.** `{x}` accepts every type
 under both policies — display was never part of the type lattice to begin
 with.

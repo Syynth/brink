@@ -1737,7 +1737,7 @@ fn lookup_by_name_direct(
 /// definition **or more than one**.
 ///
 /// This exists for callers that have no full [`ImportScope`] to hand — issue
-/// #1909's UFCS-result typing runs inside `infer::body`, whose [`BodyCtx`]
+/// #1909's typing of method calls runs inside `infer::body`, whose [`BodyCtx`]
 /// (`brink-db`'s narrowed per-def HIR projection never holds a whole
 /// `HirFile`) carries no file imports at all. `referrer_module` is the one
 /// piece of that missing scope this function *can* still be handed — the

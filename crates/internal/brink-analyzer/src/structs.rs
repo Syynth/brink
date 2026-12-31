@@ -1172,11 +1172,8 @@ mod tests {
     /// statement observes it (mirrors
     /// `unused_param_variable_valued_initializer_stays_silent_when_unknown`
     /// just below, minus the annotation), so pre-#2786 this param stayed
-    /// `Unknown` in `pass.locals`. Unlike `coalesce.rs`'s `or` chains and
-    /// `contains_domain.rs`'s `contains` needle (both #2793 findings where a
-    /// sibling `infer_intrinsic`/`infer_infix` arm's own `observe` call
-    /// forces the param's locals entry to something else *before* the
-    /// annotation overlay runs), a struct literal's field values are never
+    /// `Unknown` in `pass.locals`. Unlike the operands of `or` in
+    /// `coalesce.rs`, a struct literal's field values are never
     /// `observe`d against their declared field type during the main walk
     /// (`infer::body::InferPass::infer_expr`'s own `Expr::StructLiteral` arm
     /// doc: "Field-type propagation through a struct's declared shape is
