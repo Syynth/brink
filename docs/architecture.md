@@ -166,7 +166,7 @@ The rule that `brink-runtime` depends only on `brink-format` does hold.
 3. **Editors and the compiler:** should `brink-ide` stop depending on
    `brink-compiler` and codegen, or is the documented rule out of date?
 4. **Frontends:** separate crates is the target; the plan is in
-   [`frontend-split-plan.md`](frontend-split-plan.md), waiting for approval.
+   [`frontend-split-plan.md`](frontend-split-plan.md), approved on 2026-12-31.
    (#3861)
 5. **Mixed projects:** may one project contain both `.ink` and `.brink` files?
    If so, which rules do checks over the whole project use? (#3859)

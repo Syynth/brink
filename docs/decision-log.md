@@ -6604,3 +6604,11 @@
 - **WHAT:** After HIR, a shared pass may take options but may not ask whether a file is ink or native, or what its `dialect` is. The compiler enforces this: the information isn't passed to them. An exception needs a maintainer ruling. The frontends, the per-language check of what is allowed, and the code that assembles a project's files still know the language.
 - **NOT DECIDED HERE:** the steps to get there, and how the rule applies to `brink-ide` (#3860).
 - **WHY:** Maintainer ruling. The goal is layers that are easy to maintain, where a shared thing changes once. Today each check carries its own condition, and the ones that forgot `.brink` skip it without a word (#2099).
+
+## The two frontends move out of `brink-ir`; effect and reserved-name checks are always on for `.brink`
+- **WHEN:** 2026-12-31
+- **PROJECT:** brink
+- **SYSTEM:** brink-ir, brink-analyzer, brink-db; #3859, #3861, #2099, #2155
+- **SCOPE:** architectural
+- **WHAT:** (1) The plan in `docs/frontend-split-plan.md` is approved, with its four new published crates: `brink-frontend-ink`, `brink-frontend-native`, `brink-source-info` and `brink-lints`. (2) A `.brink` file always gets the effect checks (`E102`, `E103`, `E105`, `E108`, `E109`, `E119`) and the reserved-name check (`E113`), whatever `dialect` says, as with strict types. This is step 2 of the plan.
+- **WHY:** Maintainer ruling. Crate boundaries are what lets the compiler enforce that shared passes can't know the language. The checks were off for `.brink` only because they looked at `dialect`, which is a setting for `.ink`.

@@ -1,6 +1,6 @@
 # Plan: move the two frontends out of the shared compiler
 
-**Status: for approval. No code has changed.** It carries out the ruling "Shared
+**Status: approved on 2026-12-31.** It carries out the ruling "Shared
 compiler passes can't know which language they are looking at" (decision log,
 2026-12-31). Issues: #3859 and #3861.
 
