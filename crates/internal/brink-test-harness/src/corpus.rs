@@ -541,26 +541,9 @@ pub fn run_native_transcript_via_environment(brink_path: &Path) -> Result<String
 /// project-layer wiring, out of scope here). This proves HIR→episode for
 /// one file, not the full `brink compile scene.brink` CLI path.
 ///
-/// **Analyzer configuration (issue #1472):** a real native compile —
-/// `brink-db`'s `per_file_diagnostics_query`, or the `native_diagnostics`
-/// helper in `brink-ir/tests/b5_native_construction.rs` — runs with
-/// `dialect` at its default (`StrictInk`; a native project carries no
-/// dialect opinion unless it explicitly opts in) and `is_native = true`
-/// (the flag that actually selects the native-only analyzer arm: it skips
-/// the ink-only T1b dialect gate entirely, regardless of `dialect`, and
-/// widens the construction-literal checks — E084/E106/E138 — to run outside
-/// the brink-only block). `brink_analyzer::analyze_with_modules` expresses
-/// exactly this combination since issue #1358 threaded `is_native` through
-/// `finish_analysis` into the per-file and whole-project arms — and made the
-/// B0.9 strict-only gate (`E137`) reachable from the pure path at all — so
-/// this function just calls it with `is_native = true`. It previously
-/// composed those passes by hand (`symbol_index` → per-file `resolve` →
-/// `per_file_diagnostics` → `native_strict_only_error` →
-/// `whole_project_diagnostics`), because the pure path had no way to say
-/// "native"; before *that* it used `analyze_with_options` and ran every
-/// native e2e fixture through the *ink* brink-dialect diagnostics arm
-/// (hardcoded `Dialect::Brink` + `is_native = false`) — a combination no
-/// real compilation path ever produces.
+/// **Analyzer configuration (issue #1472):** the checks a `.brink` file gets
+/// in a real compile, from `brink_analyzer::checks_for` with
+/// `RuleSet::Native`.
 ///
 /// The module-blind `ModuleMap::new()` it passes is right for this harness
 /// specifically: it compiles one in-memory source string that has no path,
@@ -646,36 +629,23 @@ pub fn compile_and_explore_from_brink_native_at(
         return Err(format!("native HIR lowering diagnostics: {lower_diags:?}"));
     }
 
-    let files_for_analysis: Vec<(
-        brink_ir::FileId,
-        &brink_ir::HirFile,
-        &brink_ir::SymbolManifest,
-    )> = vec![(file_id, &hir, &manifest)];
-
     // `AnalysisOptions::default()`: `dialect` stays `StrictInk`, `types`
     // stays unset — a native project's real defaults (see the doc comment
     // above).
     let analysis_opts = brink_analyzer::AnalysisOptions::default();
 
-    // `is_native = true` — the flag real native compiles pass, and which
-    // (issue #1358) threads through every arm: the ink-only T1b dialect
-    // gate is skipped, the construction-literal checks widen, the B0.9
-    // strict-only gate (`E137`) runs, and the ink-only `E064` config error
-    // is skipped. An empty `ModuleMap` keeps identity module-blind,
-    // matching this single-file, path-less harness.
+    // The rules real `.brink` compiles get. An empty `ModuleMap` keeps identity
+    // module-blind, matching this single-file, path-less harness.
     //
     // Composed from the analyzer's piece functions (option A total,
     // 2026-08-24 — the `analyze_with_modules` monolith is deleted): this
     // harness is the documented deliberately-hand-composed, no-salsa
     // first-light path (#1106), so spelling the index → resolve → finish
     // composition out here IS its design, not a workaround.
+    let checks = brink_analyzer::checks_for(brink_analyzer::RuleSet::Native, &analysis_opts);
     let empty_map = brink_analyzer::ModuleMap::new();
-    let (index, mut diagnostics) = brink_analyzer::symbol_index_with_modules(
-        &[(file_id, &manifest)],
-        &empty_map,
-        analysis_opts.dialect,
-        true,
-    );
+    let (index, mut diagnostics) =
+        brink_analyzer::symbol_index_with_modules(&[(file_id, &manifest, checks)], &empty_map);
     let scope =
         brink_analyzer::ImportScope::new(hir.module.as_ref().map(|m| m.name.clone()), &hir.imports);
     let (file_map, file_diags) = brink_analyzer::resolve(file_id, &manifest, &index, &scope);
@@ -688,12 +658,11 @@ pub fn compile_and_explore_from_brink_native_at(
         diagnostics,
         ..
     } = brink_analyzer::finish_analysis(
-        &files_for_analysis,
+        &[(file_id, &hir, &manifest, checks)],
         index,
         std::sync::Arc::unwrap_or_clone(file_map),
         diagnostics,
         &analysis_opts,
-        true,
         None,
         &scopes,
     );

@@ -87,13 +87,10 @@ fn analyze_native(
     manifest: &SymbolManifest,
 ) -> (Arc<SymbolIndex>, ResolutionMap, Vec<Diagnostic>) {
     let opts = AnalysisOptions::default();
+    let checks = brink_analyzer::checks_for(brink_analyzer::RuleSet::Native, &opts);
     let empty_map = ModuleMap::new();
-    let (index, mut diagnostics) = brink_analyzer::symbol_index_with_modules(
-        &[(file_id, manifest)],
-        &empty_map,
-        opts.dialect,
-        true,
-    );
+    let (index, mut diagnostics) =
+        brink_analyzer::symbol_index_with_modules(&[(file_id, manifest, checks)], &empty_map);
     let scope =
         brink_analyzer::ImportScope::new(hir.module.as_ref().map(|m| m.name.clone()), &hir.imports);
     let (file_map, file_diags) = brink_analyzer::resolve(file_id, manifest, &index, &scope);
@@ -101,12 +98,11 @@ fn analyze_native(
     let mut scopes = std::collections::BTreeMap::new();
     scopes.insert(file_id, scope);
     let result = brink_analyzer::finish_analysis(
-        &[(file_id, hir, manifest)],
+        &[(file_id, hir, manifest, checks)],
         index,
         std::sync::Arc::unwrap_or_clone(file_map),
         diagnostics,
         &opts,
-        true,
         None,
         &scopes,
     );

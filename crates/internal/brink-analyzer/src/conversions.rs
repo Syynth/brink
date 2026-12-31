@@ -58,8 +58,8 @@ fn domain_checked_name(name: &str) -> bool {
 }
 
 /// Strict-mode-only conversion-domain checks over every `int(x)`/`float(x)`
-/// call in the project. Callers only reach this once `strict::config_error`
-/// has confirmed `types = strict` + `dialect = brink` (mirrors
+/// call in the project. Callers only run this for a
+/// project with strictly typed files (mirrors
 /// `structs::check`'s own entry condition).
 ///
 /// `index`/`inference` (issue #983): the same whole-project `SymbolIndex`/

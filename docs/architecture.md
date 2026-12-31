@@ -1,0 +1,172 @@
+# Architecture of the brink toolchain
+
+**Status: draft, to be walked through with the maintainer.** The diagrams and
+tables describe the code as it is on 2026-12-31. Nothing here is a ruling;
+"Open questions" lists what still needs one.
+
+"Surface" means which of the two languages a file is written in: ink (`.ink`)
+or native (`.brink`).
+
+## 1. From source to a playing story
+
+Each surface has its own parser and its own lowering. Both produce the same
+HIR, and from there on there is one compiler.
+
+```mermaid
+flowchart LR
+  ink[".ink"] --> syn["brink-syntax<br/>parse"]
+  nat[".brink"] --> synn["brink-syntax-native<br/>parse"]
+  syn --> li["brink-ir hir::lower"]
+  synn --> ln["brink-ir hir::lower_native"]
+  li --> hir(["HIR"])
+  ln --> hir
+  hir --> an["brink-analyzer<br/>names, types, effects"]
+  an --> lir["brink-ir lir::lower"]
+  hir --> lir
+  lir --> cg["brink-codegen-inkb"]
+  cg --> sd(["StoryData<br/>.inkb"])
+  sd --> opt["brink-opt<br/>optional"]
+  opt --> rt["brink-runtime"]
+  sd --> rt
+```
+
+`brink-db` runs all the steps up to `StoryData` as cached queries, so an edit
+only repeats the work it affects. The compiler and the editors use the same
+queries. What a frontend must produce is written down in
+[`hir-admission-contract.md`](hir-admission-contract.md).
+
+## 2. What depends on what
+
+An arrow means "depends on". Dependencies that already follow from another
+arrow are left out. Crates for tests and conversion are in the table only.
+
+```mermaid
+flowchart TD
+  subgraph apps["Programs and integrations"]
+    cli["brink-cli"]
+    lsp["brink-lsp"]
+    web["brink-web<br/>wasm"]
+    gpui["brink-gpui<br/>native studio"]
+    bevy["bevy-brink"]
+  end
+  subgraph tools["Editor and language tools"]
+    ide["brink-ide"]
+    fmt["brink-fmt<br/>ink only"]
+    intl["brink-intl"]
+    prose["brink-prose"]
+  end
+  subgraph drive["Running a compile"]
+    env["brink-environment"]
+    comp["brink-compiler"]
+    drv["brink-driver"]
+    db["brink-db"]
+  end
+  subgraph stages["Compiler steps"]
+    an["brink-analyzer"]
+    cg["brink-codegen-inkb"]
+    ir["brink-ir"]
+    syn["brink-syntax"]
+    synn["brink-syntax-native"]
+  end
+  subgraph base["Shared base"]
+    cfg["brink-project-config"]
+    st["brink-source-tree"]
+    fm["brink-format"]
+  end
+  subgraph run["Playing"]
+    rt["brink-runtime"]
+    opt["brink-opt"]
+  end
+  cli --> ide & intl & rt
+  lsp --> ide
+  web --> ide & intl & rt
+  gpui --> ide & intl & rt & prose
+  bevy --> rt
+  bevy -. optional .-> env
+  ide --> env & fmt
+  env --> comp --> drv --> db
+  db --> an & cg
+  an --> ir & cfg
+  cg --> ir
+  fmt --> ir & cfg
+  ir --> syn & synn & fm
+  cfg --> st
+  rt --> fm
+  opt --> fm
+  intl --> fm
+```
+
+On top of `brink-web` and the wasm build of `brink-prose` sit the TypeScript
+packages:
+
+```mermaid
+flowchart TD
+  desk["brink-desktop<br/>Tauri app"] --> studio["@brink-lang/studio"]
+  studio --> ui["studio-ui, studio-shell,<br/>studio-store, ink-operations"]
+  studio --> prose["brink-prose<br/>wasm"]
+  ui --> ed["@brink-lang/editor"]
+  ed --> w["@brink-lang/web"]
+  w --> bw["brink-web<br/>wasm"]
+```
+
+## 3. Who is responsible for what
+
+| Part | Responsible for | Knows the surface? |
+|---|---|---|
+| `brink-syntax` | Parsing `.ink`, without losing any text | is ink |
+| `brink-syntax-native` | Parsing `.brink`, without losing any text | is native |
+| `brink-ir` | HIR, symbols, LIR; also both frontends' lowering, the `.brink` printer and some editor code | both, plus `HirFile.native` |
+| `brink-analyzer` | Names, types, effects and most diagnostics, over HIR | through `is_native`, `HirFile.native` and `dialect` |
+| `brink-codegen-inkb` | LIR to bytecode | only to label debug info |
+| `brink-format` | `StoryData` and the `.inkb` format: all that compiler and runtime share | no |
+| `brink-runtime` | Playing a compiled story | no |
+| `brink-opt` | Making a compiled story cheaper to run | no |
+| `brink-db` | Cached queries over a project's files; picks the frontend for each file | decides it |
+| `brink-driver` | Finding files, collecting diagnostics | how files are found, with its own `is_native` |
+| `brink-compiler` | One compile from start to finish | how files are found |
+| `brink-environment` | Everything a compile reads, as one value; the standard library | through file names |
+| `brink-project-config` | Reading and editing `brink.toml` | holds `dialect` |
+| `brink-source-tree` | Listing and reading source files on any host | no |
+| `brink-ide` | Editor questions: hover, completion, rename, fixes, moving things | each function for itself |
+| `brink-fmt` | Formatting | ink only |
+| `brink-intl`, `xliff2` | Translation files | no |
+| `brink-prose` | Spelling and grammar | no |
+| `brink-cli`, `brink-lsp`, `brink-web`, `brink-gpui` | Offering the above to people and programs | must check before some calls |
+| `bevy-brink`, `bevy-brink-derive` | Playing stories in Bevy | loads source files only as `.ink`; compiled stories from either |
+| `brink-respell` | Rewriting `.ink` as `.brink` | ink in, native out |
+| `brink-gen`, `brink-test-harness` | Generated stories, corpus and oracle tests | both |
+
+## 4. Where the shape breaks down
+
+- **There is no single answer to which surface a file is, or which rules
+  apply.** `dialect` is an `.ink` setting, but some checks on `.brink` files
+  depend on it. #3859; symptoms: #3847, #2099, #2155, #3857.
+- **`brink-ide` treats ink as the default.** Functions that parse text as ink
+  accept `.brink` text too. #3860; symptoms: #3852, #3856.
+- **`brink-fmt` only knows ink**, and `brink fmt` runs it on `.brink` files
+  anyway. #3855 (stop the damage), #3858 and #1730 (a native formatter).
+- **`bevy-brink` can load `.ink` source files but not `.brink`.** Its source
+  loader registers only the `ink` extension.
+- **`brink-ir` contains more than the IR.** #3861.
+- **A documented rule doesn't hold.** The book's *Crate Layout* and
+  *Architecture* pages say `brink-lsp` doesn't depend on the compiler. It does:
+  `brink-ide` → `brink-environment` → `brink-compiler`, and `brink-db` →
+  `brink-codegen-inkb`.
+- **The book describes the ink half.** *Crate Layout* doesn't list
+  `brink-syntax-native`, and *Compilation Pipeline* starts from `.ink` files.
+
+The rule that `brink-runtime` depends only on `brink-format` does hold.
+
+## 5. Open questions
+
+1. **Surface:** ruled on 2026-12-31: shared passes after HIR can't know it (see
+   the decision log). Open: the steps to get there. (#3859)
+2. **Formatter:** is `brink-fmt` one crate with a formatter per surface and
+   shared settings, or two crates? (#1730)
+3. **Editors and the compiler:** should `brink-ide` stop depending on
+   `brink-compiler` and codegen, or is the documented rule out of date?
+4. **Frontends:** separate crates is the target; the plan is in
+   [`frontend-split-plan.md`](frontend-split-plan.md), approved on 2026-12-31.
+   (#3861)
+5. **Mixed projects:** may one project contain both `.ink` and `.brink` files?
+   If so, which rules do checks over the whole project use? (#3859)

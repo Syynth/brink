@@ -1194,8 +1194,7 @@ fn compile_native(
 
 /// `types = strict` explicit (native's own default resolves to `Gradual`
 /// today — B0.10's dialect-keyed strict-only wiring has not landed, see
-/// `brink-analyzer::strict::native_strict_only_error`'s doc); `is_native`
-/// skips `E064`'s ink-only dialect check regardless of `dialect`'s value.
+/// `brink-analyzer::checks_for`). `E064` is only for `.ink`.
 fn native_strict_options() -> AnalysisOptions {
     AnalysisOptions {
         types: Some(TypePolicy::Strict),
@@ -2054,7 +2053,7 @@ fn ufcs_call_with_matching_arg_types_is_unaffected_by_e063() {
 // `e149_inert_under_gradual_types` above can use ink syntax, where gradual
 // is a valid policy), this check is UFCS-only by construction and UFCS is
 // native-only; native compiles are strict-only
-// (`strict::native_strict_only_error`'s "Typing posture ruled" doc,
+// (`strict::required_error`'s "Typing posture ruled" doc,
 // 2026-07-19), so there is no native `types = gradual` compile to write a
 // fixture against. `strict::check`'s own caller-side gate (unchanged by
 // this fix) is what keeps every strict-only code, `E063` included, from

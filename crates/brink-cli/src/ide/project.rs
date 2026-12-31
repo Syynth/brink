@@ -62,28 +62,12 @@ fn severity_str(severity: brink_ir::Severity) -> &'static str {
     }
 }
 
-/// Mount the stdlib source set into `driver`'s db, right after discovery —
-/// the `brink ide`/`brink-lsp` counterpart of `brink_environment::Project::
-/// load`'s own `mount_stdlib` call (issue #2198). Every `brink ide` code path
-/// that builds its own `Driver` from scratch (`Project::load`, the
-/// re-analysis driver in `introduced_diagnostics`, and the git-baseline
-/// driver in `load_git_baseline`) calls this, so a mounted std symbol is
-/// visible to `brink ide`'s own analysis universe exactly as it is to a real
-/// compile through `Environment::load` — before this, none of the three ever
-/// mounted anything, so `brink ide`/`brink-lsp` disagreed with the compiler
-/// the moment a project could actually see into `std/`. Pulls the identical
-/// `(key, text)` pairs `Environment::load` mounts from
-/// `brink_environment::stdlib_sources` (the shared source of truth, #2198) —
-/// not a second, parallel copy of the stdlib. A project file already present
-/// at the same key wins over the mounted copy, mirroring `mount_stdlib`'s own
-/// precedence.
+/// Give `driver` the stdlib, as `brink compile` does. Every `brink ide` path
+/// that builds its own `Driver` calls this (issue #2198).
 fn mount_stdlib(driver: &mut Driver) {
-    for (key, text) in brink_environment::stdlib_sources() {
-        if driver.db().file_id(key).is_some() {
-            continue;
-        }
-        driver.db_mut().set_file(key, (*text).to_string());
-    }
+    driver
+        .db_mut()
+        .set_library(brink_environment::stdlib_library(None));
 }
 
 /// Discover + apply `brink.toml` (#1005) to a fresh `AnalysisOptions`,
@@ -763,12 +747,12 @@ impl Project {
     pub(crate) fn ide_session(&self) -> IdeSession {
         let db = self.driver.db();
         let mut session = IdeSession::new();
-        let ids: Vec<FileId> = db.file_ids().collect();
-        for id in ids {
+        for id in db.file_ids().filter(|&id| !db.is_library_file(id)) {
             if let (Some(path), Some(src)) = (db.file_path(id), db.source(id)) {
                 session.update_source(path, src.to_string());
             }
         }
+        session.set_library(brink_environment::stdlib_library(None));
         // Exhaustive destructure (mirrors `IdeSession::apply_analysis_
         // options`'s own "not `..`" pattern) so a *new* `AnalysisOptions`
         // field breaks compilation here too, not only at the seam —

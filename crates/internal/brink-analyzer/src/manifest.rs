@@ -5,7 +5,9 @@ use brink_ir::{
     Diagnostic, DiagnosticCode, FileId, LocalSymbol, SymbolIndex, SymbolInfo, SymbolKind,
     SymbolManifest, Visibility, VisibilityMark,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::Checks;
 
 /// Apply declaration-flips-default (modules-spec §4) to an explicit
 /// `#@private`/`#@public` override, returning the effective [`Visibility`]
@@ -62,7 +64,12 @@ pub type ModuleMap = BTreeMap<FileId, ResolvedModule>;
 /// behavior. Use [`merge_manifests_with_modules`] to qualify identity by
 /// declared module.
 pub fn merge_manifests(files: &[(FileId, &SymbolManifest)]) -> (SymbolIndex, Vec<Diagnostic>) {
-    merge_manifests_with_modules(files, &ModuleMap::new(), crate::Dialect::default(), false)
+    let checks = crate::checks_for(
+        crate::RuleSet::StrictInk,
+        &crate::AnalysisOptions::default(),
+    );
+    let files: Vec<_> = files.iter().map(|&(id, m)| (id, m, checks)).collect();
+    merge_manifests_with_modules(&files, &ModuleMap::new())
 }
 
 /// Merge per-file symbol manifests, qualifying `DefinitionId`s by each
@@ -74,33 +81,25 @@ pub fn merge_manifests(files: &[(FileId, &SymbolManifest)]) -> (SymbolIndex, Vec
 /// to [`merge_manifests`]. This is the byte-identity guarantee the whole
 /// pre-modules corpus relies on.
 ///
-/// `dialect` gates M-2d cross-module coexistence (issue #790, decision-log
-/// "Cross-module name collisions" 2026-07-14, endgame clause): under
-/// `Dialect::Brink`, a same-name/same-kind pair whose two owning files
-/// declared *different* modules is no longer a duplicate — both are inserted
-/// and coexist, and import-scoped resolution ([`crate::ImportScope`]) binds
-/// each reference to the module its file imported. This relaxes the M-2c/#793
-/// `E096` stopgap. A duplicate within one declared module, or involving any
-/// undeclared/legacy file, still warns (`E022`/`E023`/`E026`) and drops the
-/// later definition. `merge_manifests`'s empty `ModuleMap` can never produce
-/// a declared-module pair, so its `Dialect::default()` is inert.
-///
-/// `is_native` (issue #1562 review finding) is the same widening
-/// [`is_cross_declared_module_collision`]'s own doc describes: `true` lets
-/// M-2d coexistence apply regardless of `dialect`, for callers with a real
-/// `Language` classification of the project (`brink-db`'s `symbol_index_query`,
-/// via `project_is_native`). `merge_manifests`'s `false` is byte-identical to
-/// before this parameter existed.
+/// Two files that declare different modules may use the same name, when
+/// [`Checks::names_per_module`] is on for both (issue #790, decision log
+/// "Cross-module name collisions" 2026-07-14). Both definitions go into the
+/// index, and [`crate::ImportScope`] picks the one a file imported. A
+/// duplicate in one module, or one that involves a file with no declared
+/// module, still warns (`E022`/`E023`/`E026`) and drops the later definition.
 pub fn merge_manifests_with_modules(
-    files: &[(FileId, &SymbolManifest)],
+    files: &[(FileId, &SymbolManifest, Checks)],
     modules: &ModuleMap,
-    dialect: crate::Dialect,
-    is_native: bool,
 ) -> (SymbolIndex, Vec<Diagnostic>) {
     let mut index = SymbolIndex::default();
     let mut diagnostics = Vec::new();
+    let names_per_module: BTreeSet<FileId> = files
+        .iter()
+        .filter(|(_, _, checks)| checks.names_per_module)
+        .map(|&(id, ..)| id)
+        .collect();
 
-    for &(file_id, manifest) in files {
+    for &(file_id, manifest, _) in files {
         // Only a *declared* module qualifies identity; undeclared
         // stem-modules (and files absent from `modules`) hash bare.
         let resolved = modules.get(&file_id).filter(|m| m.declared);
@@ -120,8 +119,7 @@ pub fn merge_manifests_with_modules(
             file_id,
             module,
             manifest,
-            dialect,
-            is_native,
+            &names_per_module,
         );
     }
 
@@ -150,8 +148,7 @@ fn insert_file_symbols(
     file_id: FileId,
     module: ModuleCtx<'_>,
     manifest: &SymbolManifest,
-    dialect: crate::Dialect,
-    is_native: bool,
+    names_per_module: &BTreeSet<FileId>,
 ) {
     use DiagnosticCode::{E022, E023, E026};
     use SymbolKind::{Constant, External, Knot, Label, List, ListItem, Stitch, Struct, Variable};
@@ -177,8 +174,7 @@ fn insert_file_symbols(
                 sym,
                 kind,
                 dup_code,
-                dialect,
-                is_native,
+                names_per_module,
             );
         }
     }
@@ -297,30 +293,13 @@ fn push_prefix_bridged_aliases(
 /// skip). A duplicate *within* one declared module, or involving any
 /// undeclared/legacy file, returns `false` — the ordinary inklecate-compat
 /// redefinition warning (`E022`/`E023`/`E026`) still applies and the later
-/// definition is still dropped. The `Dialect::Brink` gate preserves
-/// `strict-ink` byte-for-byte: `#@module` is brink-only syntax, so a
-/// strict-ink story never has a declared module, and this always returns
-/// `false` there — the whole compat corpus keeps its existing behavior.
+/// definition is still dropped.
 ///
-/// `is_native` (issue #1562 review finding) widens the gate exactly as
-/// [`crate::strict_diagnostics`]'s own `is_native` widens `E064`'s dialect
-/// check: `dialect` is an ink-only axis — a native `.brink` project has no
-/// dialect to be wrong about (every `.brink` module is always *declared*,
-/// see `brink_db::modules::native_module_path`), so M-2d coexistence must
-/// not depend on a client having declared `dialect: "brink"` in
-/// `initializationOptions`. `true` lets cross-declared-module homonyms
-/// coexist regardless of `dialect`'s value; `false` (every pure-API caller
-/// with no `Language` classification of its own) is byte-identical to
-/// before this parameter existed.
+/// Whether the two files may do this at all is [`Checks::names_per_module`].
 fn is_cross_declared_module_collision(
-    dialect: crate::Dialect,
-    is_native: bool,
     existing_module: Option<&str>,
     new_module: Option<&str>,
 ) -> bool {
-    if dialect != crate::Dialect::Brink && !is_native {
-        return false;
-    }
     matches!(
         (existing_module, new_module),
         (Some(a), Some(b)) if a != b
@@ -329,7 +308,7 @@ fn is_cross_declared_module_collision(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "internal helper threading file/module context + the per-kind duplicate code + dialect through one insertion; splitting further would just re-bundle these into an ad-hoc struct for no clarity gain"
+    reason = "internal helper threading file/module context + the per-kind duplicate code + the checks through one insertion; splitting further would just re-bundle these into an ad-hoc struct for no clarity gain"
 )]
 fn insert_symbol(
     index: &mut SymbolIndex,
@@ -339,8 +318,7 @@ fn insert_symbol(
     sym: &brink_ir::DeclaredSymbol,
     kind: SymbolKind,
     dup_code: DiagnosticCode,
-    dialect: crate::Dialect,
-    is_native: bool,
+    names_per_module: &BTreeSet<FileId>,
 ) {
     // Duplicate handling. A same-name/same-kind definition already in the
     // index is normally an inklecate-compat redefinition: we warn and drop
@@ -356,12 +334,9 @@ fn insert_symbol(
             .filter_map(|id| index.symbols.get(id))
             .filter(|info| info.kind == kind)
             .find(|existing| {
-                !is_cross_declared_module_collision(
-                    dialect,
-                    is_native,
-                    existing.module.as_deref(),
-                    module.name,
-                )
+                !(names_per_module.contains(&existing.file)
+                    && names_per_module.contains(&file)
+                    && is_cross_declared_module_collision(existing.module.as_deref(), module.name))
             });
         if let Some(_existing) = true_duplicate {
             diagnostics.push(Diagnostic {
@@ -696,8 +671,7 @@ mod tests {
             },
         );
 
-        let (index, diags) =
-            merge_manifests_with_modules(&files, &modules, crate::Dialect::Brink, false);
+        let (index, diags) = merge_with_rules(&files, &modules, crate::RuleSet::ExtendedInk);
 
         assert!(
             diags.is_empty(),
@@ -748,8 +722,7 @@ mod tests {
             );
         }
 
-        let (_index, diags) =
-            merge_manifests_with_modules(&files, &modules, crate::Dialect::Brink, false);
+        let (_index, diags) = merge_with_rules(&files, &modules, crate::RuleSet::ExtendedInk);
 
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].code, DiagnosticCode::E022);
@@ -777,19 +750,13 @@ mod tests {
         );
         // FileId(1) absent from `modules` -> undeclared, hashes bare.
 
-        let (_index, diags) =
-            merge_manifests_with_modules(&files, &modules, crate::Dialect::Brink, false);
+        let (_index, diags) = merge_with_rules(&files, &modules, crate::RuleSet::ExtendedInk);
 
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].code, DiagnosticCode::E022);
     }
 
-    /// Under `Dialect::StrictInk` (the default) with `is_native = false`, a
-    /// cross-declared-module duplicate never escalates — `merge_manifests`'s
-    /// inert default keeps the compat corpus untouched. See
-    /// `cross_declared_module_duplicate_coexists_under_strict_ink_when_native`
-    /// below for the native counterpart (issue #1562 review finding), where
-    /// the same dialect instead coexists.
+    /// Strict ink has no modules, so a second definition stays a duplicate.
     #[test]
     fn cross_declared_module_duplicate_stays_e022_under_strict_ink() {
         let mut m1 = SymbolManifest::default();
@@ -816,20 +783,14 @@ mod tests {
             },
         );
 
-        let (_index, diags) =
-            merge_manifests_with_modules(&files, &modules, crate::Dialect::StrictInk, false);
+        let (_index, diags) = merge_with_rules(&files, &modules, crate::RuleSet::StrictInk);
 
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].code, DiagnosticCode::E022);
     }
 
-    /// Native counterpart of `cross_declared_module_duplicate_stays_e022_under_strict_ink`
-    /// above (issue #1562 review finding): under the exact same
-    /// `Dialect::StrictInk` (the default a client that never declares
-    /// `initializationOptions.dialect` gets), `is_native = true` still lets
-    /// the two declared-module `start`s coexist — a native `.brink` project
-    /// has no dialect to be wrong about, so M-2d coexistence must not depend
-    /// on a client having declared `dialect: "brink"`.
+    /// `.brink` files under the same default settings: every one of them is its
+    /// own module, whatever `dialect` says (issue #1562).
     #[test]
     fn cross_declared_module_duplicate_coexists_under_strict_ink_when_native() {
         let mut m1 = SymbolManifest::default();
@@ -856,14 +817,23 @@ mod tests {
             },
         );
 
-        let (index, diags) =
-            merge_manifests_with_modules(&files, &modules, crate::Dialect::StrictInk, true);
+        let (index, diags) = merge_with_rules(&files, &modules, crate::RuleSet::Native);
 
         assert!(
             diags.is_empty(),
             "native cross-declared-module homonyms coexist regardless of dialect, got {diags:?}"
         );
         assert_eq!(index.by_name.get("start").map(Vec::len), Some(2));
+    }
+
+    fn merge_with_rules(
+        files: &[(FileId, &SymbolManifest)],
+        modules: &ModuleMap,
+        rules: crate::RuleSet,
+    ) -> (brink_ir::SymbolIndex, Vec<brink_ir::Diagnostic>) {
+        let checks = crate::checks_for(rules, &crate::AnalysisOptions::default());
+        let files: Vec<_> = files.iter().map(|&(id, m)| (id, m, checks)).collect();
+        merge_manifests_with_modules(&files, modules)
     }
 
     // ── M-1 identity gate (docs/modules-spec.md §5) ──────────────────
@@ -901,16 +871,11 @@ mod tests {
                 was: None,
             },
         );
-        let (with_undeclared, _) =
-            merge_manifests_with_modules(&files, &modules, crate::Dialect::default(), false);
+        let (with_undeclared, _) = merge_with_rules(&files, &modules, crate::RuleSet::StrictInk);
 
         // (3) A file absent from the map must also stay bare.
-        let (with_empty, _) = merge_manifests_with_modules(
-            &files,
-            &ModuleMap::new(),
-            crate::Dialect::default(),
-            false,
-        );
+        let (with_empty, _) =
+            merge_with_rules(&files, &ModuleMap::new(), crate::RuleSet::StrictInk);
 
         let mut base_ids: Vec<_> = baseline.symbols.keys().map(|id| id.to_raw()).collect();
         base_ids.sort_unstable();
@@ -969,8 +934,7 @@ mod tests {
                 was: None,
             },
         );
-        let (qualified, _) =
-            merge_manifests_with_modules(&files, &modules, crate::Dialect::default(), false);
+        let (qualified, _) = merge_with_rules(&files, &modules, crate::RuleSet::StrictInk);
 
         let bare_start = bare.by_name.get("start").and_then(|v| v.first()).copied();
         let q_start = qualified

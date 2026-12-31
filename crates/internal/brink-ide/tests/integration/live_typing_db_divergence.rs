@@ -98,7 +98,7 @@ fn codes(diags: &[Diagnostic]) -> Vec<DiagnosticCode> {
 
 /// `E137` (B0.9 native strict-only, issue #1342) used to have no pure-path
 /// call site: `brink_analyzer::finish_analysis` never called
-/// `native_strict_only_error`, only `per_file_diagnostics_query` did, so an
+/// `required_error`, only `per_file_diagnostics_query` did, so an
 /// author typing in a native file under an explicit `types = gradual` never
 /// saw it until they compiled. #1358 wired `is_native` through, and
 /// `finish_analysis` now reaches the same check live typing's db does.

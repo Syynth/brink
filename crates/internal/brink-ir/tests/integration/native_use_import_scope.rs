@@ -146,7 +146,12 @@ fn resolved_haggle_modules() -> BTreeMap<FileId, Option<String>> {
         dialect: Dialect::Brink,
         ..AnalysisOptions::default()
     };
-    let result = analysis_fixture::analyze_with_map(&inputs, &module_map(), &opts, true);
+    let result = analysis_fixture::analyze_with_map(
+        &inputs,
+        &module_map(),
+        &opts,
+        brink_analyzer::RuleSet::Native,
+    );
 
     // Both `haggle` definitions must survive into the index — M-2d
     // coexistence. If one had been dropped as a duplicate there would be
@@ -211,7 +216,12 @@ fn a_qualified_use_licenses_the_reference_it_names() {
         dialect: Dialect::Brink,
         ..AnalysisOptions::default()
     };
-    let result = analysis_fixture::analyze_with_map(&inputs, &module_map(), &opts, true);
+    let result = analysis_fixture::analyze_with_map(
+        &inputs,
+        &module_map(),
+        &opts,
+        brink_analyzer::RuleSet::Native,
+    );
 
     let offenders: Vec<_> = result
         .diagnostics
@@ -311,7 +321,12 @@ fn analyze_qualified_project(main_src: &str) -> brink_analyzer::AnalysisResult {
         dialect: Dialect::Brink,
         ..AnalysisOptions::default()
     };
-    analysis_fixture::analyze_with_map(&inputs, &qualified_module_map(), &opts, true)
+    analysis_fixture::analyze_with_map(
+        &inputs,
+        &qualified_module_map(),
+        &opts,
+        brink_analyzer::RuleSet::Native,
+    )
 }
 
 /// Bug (a): `use story::market::barter;` must license the module-qualified

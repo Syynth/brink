@@ -10,13 +10,12 @@
 //! it. `brink compile` on such a project exits `0`; only the editor
 //! disagreed.
 //!
-//! The root cause (traced live, not guessed): `IdeSession`'s off-db
-//! analysis gates M-2d cross-declared-module coexistence on
-//! `ProjectDb::is_all_native` — every *native* file's module is always
-//! "declared" (path-derived), so two same-name declarations in different
-//! native modules coexist rather than colliding, exactly like `std::` vs
-//! `story::`. But `is_all_native` used to answer `false` the moment the db
-//! held even one non-`.brink` file, including a `brink.toml` — and
+//! The root cause (traced live, not guessed): every *native* file's module
+//! is always "declared" (path-derived), so two same-name declarations in
+//! different native modules coexist rather than colliding, exactly like
+//! `std::` vs `story::`. But that used to be switched on for the whole
+//! project at once, and off again the moment the db held even one
+//! non-`.brink` file, including a `brink.toml` — and
 //! `IdeSession`'s real callers (`brink-web`'s `EditorSession`, and
 //! `packages/ink-editor/src/project-session.ts`'s `listFiles`/`updateFile`
 //! loop behind it) load `brink.toml` into the very same session as an
@@ -87,20 +86,6 @@ fn session_with_config_document() -> IdeSession {
     session.update_source("conventions.brink", CONVENTIONS.to_owned());
     session.update_and_analyze("story.brink", STORY.to_owned());
     session
-}
-
-/// The root-cause assertion: a `brink.toml` document sharing the session
-/// must not disqualify an otherwise all-native project from
-/// `ProjectDb::is_all_native` — the M-2d cross-declared-module coexistence
-/// gate `IdeSession`'s off-db analysis reads.
-#[test]
-fn brink_toml_document_does_not_disqualify_is_all_native() {
-    let session = session_with_config_document();
-    assert!(
-        session.db().is_all_native(),
-        "a `brink.toml` document loaded alongside real `.brink` source files must not \
-         flip `is_all_native` to false — it is not a recognized source file at all"
-    );
 }
 
 /// The user-visible assertion: no duplicate/undeclared diagnostics fire for

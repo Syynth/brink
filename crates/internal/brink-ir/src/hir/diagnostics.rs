@@ -1707,8 +1707,8 @@ pub enum DiagnosticCode {
     /// bugs until proven otherwise").
     ///
     /// Reachable **today**, not merely in principle (review finding on
-    /// #2240): any project whose own declaring file is not all-native
-    /// (`project_is_all_native`) and whose own `STRUCT`/`struct` shares a
+    /// #2240): any project whose own declaring file is an `.ink` file and
+    /// whose own `STRUCT` shares a
     /// name with one the std-mounted screenplay preset declares (`Cue`,
     /// `Parenthetical`) collides with it — neither side needs a `#@module`
     /// for this to happen. `symbol_index_query` builds the shared index

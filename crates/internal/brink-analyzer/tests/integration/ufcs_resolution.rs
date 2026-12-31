@@ -18,7 +18,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_analyzer::{AnalysisOptions, AnalysisResult, ModuleMap, ResolvedModule, UfcsVerdict};
+use brink_analyzer::{
+    AnalysisOptions, AnalysisResult, ModuleMap, ResolvedModule, RuleSet, UfcsVerdict, checks_for,
+};
 use brink_ir::hir::lower_native;
 use brink_ir::{Diagnostic, DiagnosticCode, FileId, HirFile, Name, SymbolManifest, hir::visit};
 
@@ -31,16 +33,12 @@ fn analyze_with_map(
     files: &[(FileId, &HirFile, &SymbolManifest)],
     modules: &ModuleMap,
     opts: &AnalysisOptions,
-    is_native: bool,
+    rules: RuleSet,
 ) -> AnalysisResult {
-    let manifest_inputs: Vec<(FileId, &SymbolManifest)> =
-        files.iter().map(|&(id, _hir, m)| (id, m)).collect();
-    let (index, mut diagnostics) = brink_analyzer::symbol_index_with_modules(
-        &manifest_inputs,
-        modules,
-        opts.dialect,
-        is_native,
-    );
+    let checks = checks_for(rules, opts);
+    let manifest_inputs: Vec<_> = files.iter().map(|&(id, _hir, m)| (id, m, checks)).collect();
+    let (index, mut diagnostics) =
+        brink_analyzer::symbol_index_with_modules(&manifest_inputs, modules);
     let mut resolutions = brink_ir::ResolutionMap::new();
     let mut scopes = std::collections::BTreeMap::new();
     for &(file_id, hir, manifest) in files {
@@ -54,16 +52,30 @@ fn analyze_with_map(
         diagnostics.extend(file_diags);
         scopes.insert(file_id, scope);
     }
-    brink_analyzer::finish_analysis(
-        files,
-        index,
-        resolutions,
-        diagnostics,
-        opts,
-        is_native,
-        None,
-        &scopes,
-    )
+    let files: Vec<_> = files
+        .iter()
+        .map(|&(id, hir, m)| (id, hir, m, checks))
+        .collect();
+    brink_analyzer::finish_analysis(&files, index, resolutions, diagnostics, opts, None, &scopes)
+}
+
+type CheckedFile<'a> = (
+    FileId,
+    &'a HirFile,
+    &'a SymbolManifest,
+    brink_analyzer::Checks,
+);
+
+fn with_checks<'a>(
+    files: &[(FileId, &'a HirFile, &'a SymbolManifest)],
+    rules: RuleSet,
+    opts: &AnalysisOptions,
+) -> Vec<CheckedFile<'a>> {
+    let checks = checks_for(rules, opts);
+    files
+        .iter()
+        .map(|&(id, hir, m)| (id, hir, m, checks))
+        .collect()
 }
 
 fn lower(src: &str) -> (HirFile, SymbolManifest) {
@@ -84,13 +96,12 @@ fn lower(src: &str) -> (HirFile, SymbolManifest) {
 fn diagnostics(hir: &HirFile, manifest: &SymbolManifest) -> Vec<Diagnostic> {
     let files = vec![(FileId(0), hir, manifest)];
     let analysis = brink_analyzer::analyze(&files);
+    let checked_files = with_checks(&files, RuleSet::StrictInk, &AnalysisOptions::default());
     let (diags, _meta) = brink_analyzer::whole_project_diagnostics(
-        &files,
+        &checked_files,
         &analysis.index,
         &analysis.resolutions,
         &AnalysisOptions::default(),
-        // `is_native`: an ink fixture (issue #1358).
-        false,
         None,
     );
     diags
@@ -329,13 +340,12 @@ fn main() {
         (FileId(1), &hir_b, &manifest_b),
     ];
     let analysis = brink_analyzer::analyze(&files);
+    let checked_files = with_checks(&files, RuleSet::StrictInk, &AnalysisOptions::default());
     let (diags, _meta) = brink_analyzer::whole_project_diagnostics(
-        &files,
+        &checked_files,
         &analysis.index,
         &analysis.resolutions,
         &AnalysisOptions::default(),
-        // `is_native`: an ink fixture (issue #1358).
-        false,
         None,
     );
     assert!(
@@ -1216,7 +1226,7 @@ fn noop() {}
         &modules,
         &AnalysisOptions::default(),
         // Native `.brink` fixtures throughout this file (issue #1358).
-        true,
+        RuleSet::Native,
     );
     assert!(
         !analysis
@@ -1463,8 +1473,7 @@ fn main() {}
 /// Strict-mode whole-project diagnostics for one `.brink` file — the same
 /// seam [`diagnostics`] wraps, but with `types = strict` forced
 /// (`dialect = Brink`, so `resolve_type_policy` doesn't need an explicit
-/// override; `is_native = true` so `strict::config_error`'s ink-only gate
-/// is skipped). [`diagnostics`]'s own `AnalysisOptions::default()` resolves
+/// override). [`diagnostics`]'s own `AnalysisOptions::default()` resolves
 /// to `dialect = StrictInk` → `types = Gradual` (`resolve_type_policy`'s
 /// own doc), so it never reaches `strict::check` — this is the helper every
 /// test below needs instead.
@@ -1476,13 +1485,12 @@ fn strict_diagnostics(hir: &HirFile, manifest: &SymbolManifest) -> Vec<Diagnosti
         types: Some(brink_analyzer::TypePolicy::Strict),
         ..Default::default()
     };
+    let checked_files = with_checks(&files, RuleSet::Native, &opts);
     let (diags, _meta) = brink_analyzer::whole_project_diagnostics(
-        &files,
+        &checked_files,
         &analysis.index,
         &analysis.resolutions,
         &opts,
-        // `is_native`: this is a real `.brink` fixture.
-        true,
         None,
     );
     diags

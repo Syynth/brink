@@ -50,7 +50,7 @@ use crate::determinism::LookupSet;
 // `dialect_gate::Dialect` path keeps working unchanged.
 pub use brink_project_config::Dialect;
 
-/// Walk every file's HIR and emit a dialect-gate diagnostic for each brink
+/// Walk every file's HIR and emit an `E051` diagnostic for each brink
 /// extension construct found: a `~ { … }` block, a `#[…]`/`#{…}` sigil
 /// literal, postfix indexing, or an unresolved call to a T1b stdlib slice 1
 /// name (§5) — anywhere in the tree, not just at statement top level (an
@@ -62,26 +62,21 @@ pub use brink_project_config::Dialect;
 /// this gate) — needed only for the stdlib-call check, which can't tell
 /// "the builtin" from "an author's own function of the same name" from
 /// syntax alone.
-pub fn check(
-    files: &[(FileId, &HirFile)],
-    resolutions: &ResolutionMap,
-    dialect: Dialect,
-) -> Vec<Diagnostic> {
+pub fn check(files: &[(FileId, &HirFile)], resolutions: &ResolutionMap) -> Vec<Diagnostic> {
     let resolved: LookupSet<(FileId, rowan::TextRange)> =
         resolutions.iter().map(|r| (r.file, r.range)).collect();
     let mut out = Vec::new();
     for &(file, hir) in files {
         let mut v = GateVisitor {
             file,
-            dialect,
             resolved: &resolved,
             diagnostics: &mut out,
         };
-        visit::visit(hir, &mut v);
+        visit::visit_with_decl_initializers(hir, &mut v);
 
         // TM-2 (docs/typed-mode-spec.md §3): `VAR name: type = expr` and
-        // `CONST name: type = expr`. File-level declarations aren't part of
-        // the block-tree walk `visit::visit` covers (see its module doc) —
+        // `CONST name: type = expr`. The walk above covers the values of
+        // these declarations but not their annotations, so those are
         // iterated directly here, same pattern `signature.rs`/
         // `infer::collect_globals` use.
         for var in &hir.variables {
@@ -136,19 +131,13 @@ pub fn check(
 
 struct GateVisitor<'a> {
     file: FileId,
-    dialect: Dialect,
     resolved: &'a LookupSet<(FileId, rowan::TextRange)>,
     diagnostics: &'a mut Vec<Diagnostic>,
 }
 
 impl GateVisitor<'_> {
-    /// Flag `construct` under `StrictInk` (E051); a no-op under `Brink` —
-    /// every construct this gate recognizes lowers to LIR since T1b-2
-    /// (#570), so there's nothing left to reject as "not yet implemented".
+    /// Report `construct` as a brink extension (`E051`).
     fn flag(&mut self, range: rowan::TextRange, construct: &str) {
-        if self.dialect != Dialect::StrictInk {
-            return;
-        }
         self.diagnostics.push(Diagnostic {
             file: self.file,
             range,
@@ -353,34 +342,20 @@ mod tests {
     #[test]
     fn strict_ink_flags_block() {
         let hir = lower_src("~ {\ntemp x = 0\n}\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].code, DiagnosticCode::E051);
         assert!(diags[0].message.contains("brink extension"));
     }
 
     #[test]
-    fn brink_dialect_does_not_flag_block_since_it_lowers_in_t1b_2() {
-        let hir = lower_src("~ {\ntemp x = 0\n}\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::Brink);
-        assert!(diags.is_empty(), "{diags:?}");
-    }
-
-    #[test]
     fn strict_ink_flags_module_directive() {
         // M-1 (docs/modules-spec.md §3): `#@module` is brink-only.
         let hir = lower_src("#@module(quest)\nHi\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].code, DiagnosticCode::E051);
         assert!(diags[0].message.contains("#@module"));
-    }
-
-    #[test]
-    fn brink_dialect_allows_module_directive() {
-        let hir = lower_src("#@module(quest)\nHi\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::Brink);
-        assert!(diags.is_empty(), "{diags:?}");
     }
 
     // ── T2-2 `#@effects(…)` assertion surface (docs/effects-spec.md §10,
@@ -389,7 +364,7 @@ mod tests {
     #[test]
     fn strict_ink_flags_effects_directive_on_knot() {
         let hir = lower_src("== guard ==\n@[effects(pure)]\nHalt!\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].code, DiagnosticCode::E051);
         assert!(diags[0].message.contains("effects"));
@@ -398,16 +373,9 @@ mod tests {
     #[test]
     fn strict_ink_flags_effects_directive_on_stitch() {
         let hir = lower_src("== guard ==\nHalt!\n= mood\n@[effects(reads(gold))]\ngrumpy\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].code, DiagnosticCode::E051);
-    }
-
-    #[test]
-    fn brink_dialect_allows_effects_directive() {
-        let hir = lower_src("== guard ==\n#@effects(reads: gold, calls: audio)\nHalt!\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::Brink);
-        assert!(diags.is_empty(), "{diags:?}");
     }
 
     #[test]
@@ -415,7 +383,7 @@ mod tests {
         // Sigil literals can appear outside a block too — nested in a plain
         // `~` line's expression.
         let hir = lower_src("~ x = #[1, 2, 3]\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].code, DiagnosticCode::E051);
     }
@@ -423,7 +391,7 @@ mod tests {
     #[test]
     fn strict_ink_flags_map_literal() {
         let hir = lower_src("~ x = #{}\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].code, DiagnosticCode::E051);
     }
@@ -431,7 +399,7 @@ mod tests {
     #[test]
     fn strict_ink_flags_indexing() {
         let hir = lower_src("~ x = a[0]\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].code, DiagnosticCode::E051);
     }
@@ -439,7 +407,7 @@ mod tests {
     #[test]
     fn strict_ink_flags_indexed_assignment() {
         let hir = lower_src("~ a[0] = 5\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].code, DiagnosticCode::E051);
     }
@@ -447,7 +415,7 @@ mod tests {
     #[test]
     fn plain_ink_produces_no_dialect_diagnostics() {
         let hir = lower_src("~ x = 5\nHello world\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert!(diags.is_empty(), "no extension syntax used: {diags:?}");
     }
 
@@ -457,7 +425,7 @@ mod tests {
         // get their own targeted diagnostic — "every extension construct...
         // at its span" (docs/t1b-surface-spec.md §1).
         let hir = lower_src("~ {\ntemp x = a[0]\n}\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 2, "{diags:?}");
         assert!(diags.iter().all(|d| d.code == DiagnosticCode::E051));
     }
@@ -469,21 +437,14 @@ mod tests {
         // No `len` knot defined anywhere — this can only be the builtin,
         // which strict-ink never sees.
         let hir = lower_src("~ x = len(a)\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].code, DiagnosticCode::E051);
         assert!(diags[0].message.contains("len"));
     }
 
     #[test]
-    fn brink_dialect_does_not_flag_unresolved_stdlib_call() {
-        let hir = lower_src("~ x = len(a)\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::Brink);
-        assert!(diags.is_empty(), "{diags:?}");
-    }
-
-    #[test]
-    fn resolved_stdlib_name_call_is_never_flagged_in_either_dialect() {
+    fn resolved_stdlib_name_call_is_never_flagged() {
         // Simulates the shadowing case: an author-defined `len` knot
         // resolved this call site, so it's an ordinary function call, not
         // the builtin — never brink-extension syntax regardless of dialect.
@@ -500,7 +461,7 @@ mod tests {
             range: call_range,
             target: brink_format::DefinitionId::new(brink_format::DefinitionTag::Address, 1),
         }];
-        let diags = check(&[(FileId(0), &hir)], &resolutions, Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &resolutions);
         assert!(diags.is_empty(), "{diags:?}");
     }
 
@@ -515,7 +476,7 @@ mod tests {
             "~ x = some(1)\n",
         ] {
             let hir = lower_src(src);
-            let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+            let diags = check(&[(FileId(0), &hir)], &no_resolutions());
             assert!(
                 diags.iter().any(|d| d.code == DiagnosticCode::E051),
                 "expected E051 for {src:?}, got {diags:?}"
@@ -542,7 +503,7 @@ mod tests {
 ",
         ] {
             let hir = lower_src(src);
-            let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+            let diags = check(&[(FileId(0), &hir)], &no_resolutions());
             assert!(
                 diags.iter().any(|d| d.code == DiagnosticCode::E051),
                 "expected E051 for {src:?}, got {diags:?}"
@@ -551,33 +512,12 @@ mod tests {
     }
 
     #[test]
-    fn brink_dialect_does_not_flag_the_rand_surface() {
-        let hir = lower_src(
-            "~ x = chance(0.5)
-~ y = pick(a)
-~ shuffle(a)
-~ seed(42)
-~ z = float()
-",
-        );
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::Brink);
-        assert!(diags.is_empty(), "{diags:?}");
-    }
-
-    #[test]
     fn strict_ink_flags_a_bare_unresolved_none() {
         let hir = lower_src("~ x = none\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].code, DiagnosticCode::E051);
         assert!(diags[0].message.contains("none"), "{diags:?}");
-    }
-
-    #[test]
-    fn brink_dialect_does_not_flag_the_option_surface() {
-        let hir = lower_src("~ x = find(s, \"a\")\n~ y = none\n~ z = some(1)\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::Brink);
-        assert!(diags.is_empty(), "{diags:?}");
     }
 
     #[test]
@@ -596,7 +536,7 @@ mod tests {
             range: p.range,
             target: brink_format::DefinitionId::new(brink_format::DefinitionTag::Address, 1),
         }];
-        let diags = check(&[(FileId(0), &hir)], &resolutions, Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &resolutions);
         assert!(diags.is_empty(), "{diags:?}");
     }
 
@@ -605,7 +545,7 @@ mod tests {
     #[test]
     fn strict_ink_flags_param_annotation() {
         let hir = lower_src("=== heal(hp: int) ===\n~ return hp\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].code, DiagnosticCode::E051);
     }
@@ -613,7 +553,7 @@ mod tests {
     #[test]
     fn strict_ink_flags_return_type_annotation() {
         let hir = lower_src("=== function heal(hp): int ===\n~ return hp\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].code, DiagnosticCode::E051);
     }
@@ -623,7 +563,7 @@ mod tests {
         // #1509: a *nested* stitch's `: type` return clause is brink-only
         // exactly like a knot's — must be flagged under strict-ink too.
         let hir = lower_src("=== camp ===\n= fire(logs): int\n~ return logs\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].code, DiagnosticCode::E051);
     }
@@ -631,7 +571,7 @@ mod tests {
     #[test]
     fn strict_ink_flags_both_param_and_return_annotations_separately() {
         let hir = lower_src("=== function heal(hp: int): int ===\n~ return hp\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 2, "{diags:?}");
         assert!(diags.iter().all(|d| d.code == DiagnosticCode::E051));
     }
@@ -639,7 +579,7 @@ mod tests {
     #[test]
     fn strict_ink_flags_var_annotation() {
         let hir = lower_src("VAR gold: int = 100\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].code, DiagnosticCode::E051);
     }
@@ -648,22 +588,15 @@ mod tests {
     fn strict_ink_flags_const_annotation() {
         // #641: CONST mirrors VAR's annotation gating end to end.
         let hir = lower_src("CONST speed: float = 0.5\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].code, DiagnosticCode::E051);
     }
 
     #[test]
-    fn brink_dialect_does_not_flag_const_annotation() {
-        let hir = lower_src("CONST speed: float = 0.5\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::Brink);
-        assert!(diags.is_empty(), "{diags:?}");
-    }
-
-    #[test]
     fn strict_ink_flags_temp_ascription() {
         let hir = lower_src("~ temp name: string = \"a\"\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].code, DiagnosticCode::E051);
     }
@@ -671,17 +604,10 @@ mod tests {
     #[test]
     fn strict_ink_flags_temp_ascription_inside_a_block() {
         let hir = lower_src("~ {\ntemp x: int = 1\n}\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         // The block itself AND the nested ascription are each flagged.
         assert_eq!(diags.len(), 2, "{diags:?}");
         assert!(diags.iter().all(|d| d.code == DiagnosticCode::E051));
-    }
-
-    #[test]
-    fn brink_dialect_does_not_flag_type_annotations() {
-        let hir = lower_src("=== function heal(hp: int): int ===\n~ return hp\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::Brink);
-        assert!(diags.is_empty(), "{diags:?}");
     }
 
     #[test]
@@ -689,7 +615,7 @@ mod tests {
         let hir = lower_src(
             "=== heal(hp) ===\nVAR gold = 100\nCONST speed = 0.5\n~ temp t = 1\n~ return hp\n",
         );
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert!(diags.is_empty(), "{diags:?}");
     }
 
@@ -698,7 +624,7 @@ mod tests {
     #[test]
     fn strict_ink_flags_fn_literal() {
         let hir = lower_src("~ f = #fn(heal, hp)\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].code, DiagnosticCode::E051);
         assert!(diags[0].message.contains("#fn"), "{diags:?}");
@@ -709,19 +635,9 @@ mod tests {
         // "every extension construct... at its exact span" — a #fn nested
         // inside an ordinary call argument still gets its own diagnostic.
         let hir = lower_src("~ x = apply(#fn(heal, hp), 5)\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].code, DiagnosticCode::E051);
-    }
-
-    #[test]
-    fn brink_dialect_does_not_flag_fn_literal_at_the_gate() {
-        // Under `Brink` the gate stays silent — T1c-1's "not yet
-        // implemented" rejection is LIR lowering's non-suppressible E052
-        // (`lir::lower::expr::reject_fn_literal`), not a gate concern.
-        let hir = lower_src("~ f = #fn(heal, hp)\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::Brink);
-        assert!(diags.is_empty(), "{diags:?}");
     }
 
     // ── T1e path projections (docs/t1e-spec.md §2, issue #831) ────────
@@ -731,59 +647,50 @@ mod tests {
         // NS-A5 (docs/stdlib-spec.md §7, F7): `a..b` / `a..=b` are brink
         // extension syntax — E051 under strict-ink, at the literal's span.
         let hir = lower_src("~ x = 1..=6\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].code, DiagnosticCode::E051);
         assert!(diags[0].message.contains("range"), "{diags:?}");
     }
 
     #[test]
-    fn brink_dialect_does_not_flag_range_literal() {
-        let hir = lower_src("~ x = 0..10\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::Brink);
-        assert!(diags.is_empty(), "{diags:?}");
-    }
-
-    #[test]
     fn strict_ink_flags_ref_expr() {
         let hir = lower_src("~ x = alter(ref gold, 5)\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].code, DiagnosticCode::E051);
         assert!(diags[0].message.contains("ref"), "{diags:?}");
     }
 
-    #[test]
-    fn brink_dialect_does_not_flag_ref_expr_at_the_gate() {
-        // Under `Brink` the gate stays silent — legality (ref-argument
-        // position, durable root) is `ref_projection`'s own E097/E080, not
-        // a gate concern, same split T1c's `#fn` already established.
-        let hir = lower_src("~ x = alter(ref gold, 5)\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::Brink);
-        assert!(diags.is_empty(), "{diags:?}");
-    }
-
     // ── TM-4b structs (docs/typed-mode-spec.md §6) ────────────────────
+
+    #[test]
+    fn strict_ink_flags_extension_literals_in_declaration_initializers() {
+        for (src, construct) in [
+            ("VAR a = #[1]\n", "array"),
+            ("CONST a = #[1]\n", "array"),
+            ("VAR a = 1 + LEN(#{1: 2})\n", "map"),
+        ] {
+            let hir = lower_src(src);
+            let diags = check(&[(FileId(0), &hir)], &no_resolutions());
+            assert_eq!(diags.len(), 1, "{src}: {diags:?}");
+            assert_eq!(diags[0].code, DiagnosticCode::E051);
+            assert!(diags[0].message.contains(construct), "{diags:?}");
+        }
+    }
 
     #[test]
     fn strict_ink_flags_struct_decl() {
         let hir = lower_src("STRUCT Point = #{x: float, y: float}\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].code, DiagnosticCode::E051);
     }
 
     #[test]
-    fn brink_dialect_does_not_flag_struct_decl() {
-        let hir = lower_src("STRUCT Point = #{x: float, y: float}\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::Brink);
-        assert!(diags.is_empty(), "{diags:?}");
-    }
-
-    #[test]
     fn strict_ink_flags_struct_literal() {
         let hir = lower_src("STRUCT Point = #{x: float, y: float}\n~ p = Point#{x: 1.0, y: 2.0}\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         // The decl AND the construction literal are each flagged.
         assert_eq!(diags.len(), 2, "{diags:?}");
         assert!(diags.iter().all(|d| d.code == DiagnosticCode::E051));
@@ -793,18 +700,10 @@ mod tests {
     fn strict_ink_flags_field_access() {
         let hir =
             lower_src("STRUCT Point = #{x: float, y: float}\n~ x = Point#{x: 1.0, y: 2.0}.x\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         // The decl, the literal, AND the field access are each flagged.
         assert_eq!(diags.len(), 3, "{diags:?}");
         assert!(diags.iter().all(|d| d.code == DiagnosticCode::E051));
-    }
-
-    #[test]
-    fn brink_dialect_does_not_flag_struct_literal_or_field_access() {
-        let hir =
-            lower_src("STRUCT Point = #{x: float, y: float}\n~ x = Point#{x: 1.0, y: 2.0}.x\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::Brink);
-        assert!(diags.is_empty(), "{diags:?}");
     }
 
     // ─── M-2 module surface (docs/modules-spec.md §2/§4) ─────────────
@@ -812,7 +711,7 @@ mod tests {
     #[test]
     fn strict_ink_flags_import() {
         let hir = lower_src("IMPORT quest_3\nHi\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].code, DiagnosticCode::E051);
         assert!(diags[0].message.contains("IMPORT"));
@@ -821,16 +720,9 @@ mod tests {
     #[test]
     fn strict_ink_flags_visibility_directive() {
         let hir = lower_src("#@private\nVAR secret = 0\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::StrictInk);
+        let diags = check(&[(FileId(0), &hir)], &no_resolutions());
         assert_eq!(diags.len(), 1, "{diags:?}");
         assert_eq!(diags[0].code, DiagnosticCode::E051);
         assert!(diags[0].message.contains("#@private"));
-    }
-
-    #[test]
-    fn brink_dialect_does_not_flag_module_surface() {
-        let hir = lower_src("IMPORT quest_3\n#@private\nVAR secret = 0\nHi\n");
-        let diags = check(&[(FileId(0), &hir)], &no_resolutions(), Dialect::Brink);
-        assert!(diags.is_empty(), "{diags:?}");
     }
 }

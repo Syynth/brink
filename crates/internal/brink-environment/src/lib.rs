@@ -44,7 +44,8 @@
 //! *source*, not a [`ResolvedDep`] (that slot stays reserved for #1093's
 //! compiled per-module artifacts): it joins the manifest exactly like any
 //! project file, under the same string-key convention, so it needs no
-//! parallel identity or resolution mechanism.
+//! parallel identity or resolution mechanism. A project with no `.brink` file
+//! doesn't get it (#3865).
 
 mod host_manifest;
 
@@ -360,7 +361,12 @@ impl Project {
             manifest.insert(key, hash);
         }
 
-        mount_stdlib(&mut manifest, &mut inline);
+        if manifest
+            .keys()
+            .any(|key| brink_driver::is_native(Path::new(key)))
+        {
+            mount_stdlib(&mut manifest, &mut inline);
+        }
 
         let options = resolve_options(tree, entry, overrides)?;
 
@@ -408,22 +414,28 @@ const STDLIB_SOURCES: &[(&str, &str)] = &[(
     )),
 )];
 
-/// The stdlib source set — `(root-relative key, source text)` pairs — for a
-/// caller that builds its own analysis universe *outside* [`Project::load`]
-/// (#2198): `brink-lsp` and `brink-cli`'s `ide` subcommand handlers construct
-/// their own `Driver`/`ProjectDb` directly rather than going through
-/// [`Environment`], so they cannot reach [`mount_stdlib`]'s private
-/// manifest/content-store merge. Rather than a second, parallel mount
-/// mechanism (the "second road" failure this issue exists to close), those
-/// callers pull the identical `(key, text)` pairs from here and fold them
-/// into whatever file-registration primitive their own loader already uses
-/// (`ProjectDb::set_file`), preserving the same "a project's own file at the
-/// same key wins" precedence [`mount_stdlib`] applies. This is the single
-/// source of truth both producers read — adding a stdlib module here is
-/// still the only place a new one is registered.
+/// The stdlib source set, as `(root-relative key, source text)` pairs.
 #[must_use]
 pub fn stdlib_sources() -> &'static [(&'static str, &'static str)] {
     STDLIB_SOURCES
+}
+
+/// The stdlib for a project whose files live under `root`, or whose paths are
+/// root-relative when it is `None`. Every host that keeps its own project
+/// database (the editor, the language server, `brink ide`) hands this to
+/// `ProjectDb::set_library`, which decides when the files are in the project.
+#[must_use]
+pub fn stdlib_library(root: Option<&Path>) -> Vec<(String, String)> {
+    STDLIB_SOURCES
+        .iter()
+        .map(|&(key, text)| {
+            let path = root.map_or_else(
+                || key.to_string(),
+                |root| root.join(key).to_string_lossy().into_owned(),
+            );
+            (path, text.to_string())
+        })
+        .collect()
 }
 
 /// Merge [`STDLIB_SOURCES`] into a manifest/content pair being assembled by
@@ -433,6 +445,9 @@ pub fn stdlib_sources() -> &'static [(&'static str, &'static str)] {
 /// copy rather than being silently clobbered (`std/` is a reserved-by-
 /// convention path, so a real collision is not expected, but "project data
 /// always wins" costs nothing and avoids a surprising override).
+///
+/// Only for a project with a `.brink` file (#3865). An `.ink` file can't use
+/// anything in the library, but its names could still collide.
 fn mount_stdlib(
     manifest: &mut BTreeMap<String, ContentHash>,
     inline: &mut BTreeMap<ContentHash, String>,
@@ -1546,56 +1561,42 @@ mod tests {
         let env = Project::load(&t, "main.ink", &OptionOverrides::default()).expect("loads");
         let keys: Vec<_> = env.source_keys().collect();
         // The orphan is not INCLUDE-reachable, so it is not in the universe.
-        // The stdlib mount (#2080) is unconditional — it joins an ink
-        // project's environment too, sorting after "main.ink".
-        assert_eq!(
-            keys,
-            vec!["lib.ink", "main.ink", "std/conventions/screenplay.brink"]
-        );
+        assert_eq!(keys, vec!["lib.ink", "main.ink"]);
     }
 
     // ── stdlib mount (#2080) ──────────────────────────────────────────
 
     #[test]
-    fn stdlib_screenplay_preset_is_mounted_into_every_environment() {
+    fn stdlib_screenplay_preset_is_mounted_into_a_native_environment() {
         let t = tree(&[("main.brink", "flow main() {}")]);
         let env = Project::load(&t, "main.brink", &OptionOverrides::default()).expect("loads");
 
         let mounted = env
             .source_text("std/conventions/screenplay.brink")
-            .expect("the built-in screenplay preset must be mounted into every Environment");
+            .expect("the built-in screenplay preset must be mounted");
         assert!(
             mounted.contains("heading"),
             "mounted stdlib text looks wrong (embed path misconfigured?): {mounted}"
         );
     }
 
-    /// Reverting `mount_stdlib` (or not calling it from `Project::load`)
-    /// makes this fail: `source_text` for the stdlib key returns `None`.
+    /// Its names used to collide with the project's own (#3865), here a struct
+    /// and an external function that the library has too.
     #[test]
-    fn stdlib_mount_is_present_for_a_native_and_an_ink_entry_alike() {
-        let native = Project::load(
-            &tree(&[("main.brink", "flow main() {}")]),
-            "main.brink",
-            &OptionOverrides::default(),
-        )
-        .expect("loads");
-        let ink = Project::load(
-            &tree(&[("main.ink", "Hello.\n-> END\n")]),
-            "main.ink",
-            &OptionOverrides::default(),
-        )
-        .expect("loads");
-
-        assert!(
-            native
-                .source_text("std/conventions/screenplay.brink")
-                .is_some()
-        );
-        assert!(
-            ink.source_text("std/conventions/screenplay.brink")
-                .is_some()
-        );
+    fn an_ink_project_does_not_get_the_stdlib() {
+        let t = tree(&[(
+            "story.ink",
+            "EXTERNAL scene_entered(title, slug)\nSTRUCT Cue = #{\n  who: string,\n}\nHello.\n-> END\n",
+        )]);
+        let overrides = OptionOverrides {
+            dialect: Some(Dialect::Brink),
+            ..OptionOverrides::default()
+        };
+        let env = Project::load(&t, "story.ink", &overrides).expect("loads");
+        assert_eq!(env.source_keys().collect::<Vec<_>>(), ["story.ink"]);
+        let out = compile(&env).expect("compiles");
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+        assert_eq!(out.data.externals.len(), 1);
     }
 
     #[test]
@@ -1661,50 +1662,6 @@ mod tests {
     }
 
     #[test]
-    fn stdlib_mount_is_manifest_only_for_an_ink_entry() {
-        // Distinguishes native-entry reachability (asserted just above)
-        // from ink-entry reachability, which review found is NOT the
-        // same: `brink-db`'s `compilation_closure_files` walks an ink
-        // entry's `INCLUDE` graph (`topological_order`), and the mounted
-        // `.brink` key has no `INCLUDE` edge into it, so it is excluded
-        // from an ink compile's closure entirely — present in the
-        // `Environment`'s manifest, never lowered into LIR, contributing
-        // nothing to the compiled story. The PR's original changeset and
-        // reachability prose claimed the mount is "compiled as an
-        // ordinary native module alongside the project's own files" /
-        // "participates in native module resolution exactly like any
-        // project file" for every compile — true for a native entry
-        // (previous test), false for an ink one (this test), which is
-        // `@brink-lang/web`'s ordinary case.
-        let t = tree(&[("main.ink", "Hello.\n-> END\n")]);
-        let env = Project::load(&t, "main.ink", &OptionOverrides::default()).expect("loads");
-        let out = compile(&env).expect(
-            "a plain ink project must compile cleanly with the stdlib mounted alongside it",
-        );
-        assert!(
-            out.warnings.is_empty(),
-            "the mounted stdlib module must not itself introduce diagnostics \
-             for an ink entry either: {:?}",
-            out.warnings
-        );
-        let has_scene_entered_extern = out.data.externals.iter().any(|ext| {
-            out.data
-                .name_table
-                .get(ext.name.0 as usize)
-                .is_some_and(|name| name == "scene_entered")
-        });
-        assert!(
-            !has_scene_entered_extern,
-            "an ink entry's compilation closure must NOT include the \
-             mounted, manifest-only stdlib module (no INCLUDE edge reaches \
-             it) — its presence here would mean the mount reaches ink \
-             compiles too, contradicting the manifest-only scope fence: \
-             {:?}",
-            out.data.externals
-        );
-    }
-
-    #[test]
     fn mounted_stdlib_introduces_no_diagnostics_under_types_strict() {
         // Review finding on #2080: the mounted module now sits inside
         // every native project's compilation closure, but the only
@@ -1737,122 +1694,41 @@ mod tests {
         );
     }
 
-    // ── issue #2240 review finding: E181 reachability ─────────────────
+    // ── a name dropped from the index is reported (#2240, #2262) ──────
 
-    /// The `E181` reachability claim this PR originally shipped ("not
-    /// reachable from any project compilable today") is false. A plain
-    /// `Brink`-dialect ink project (dialect must be `Brink` for `STRUCT` to
-    /// parse at all — under the default `StrictInk` it is `E051`, see
-    /// `issue_460_shared_chunk_ctx.rs`'s own `brink_opts` doc) that declares
-    /// its own `struct Cue` collides with the std-mounted `screenplay`
-    /// preset's own `Cue` (#2080): `symbol_index_query` builds the shared
-    /// index from every `set_file`-registered file regardless of the
-    /// compilation closure (`compile`'s own loop registers the mounted
-    /// stdlib key alongside the project's, per
-    /// `stdlib_mount_is_manifest_only_for_an_ink_entry`'s own doc just
-    /// above), so std's `Cue` sits in the index even though it never
-    /// itself joins an ink entry's LIR closure. Neither struct declares a
-    /// `#@module`, and this project is not all-native
-    /// (`project_is_all_native`), so M-2d cross-declared-module coexistence
-    /// never even applies (`manifest::is_cross_declared_module_collision`) —
-    /// `insert_symbol` treats the pair as a true intra-module duplicate
-    /// (`E023`).
-    ///
-    /// The entry is deliberately named `story.ink`, not `main.ink`:
-    /// `FileId` mint order follows `set_file` call order, which follows
-    /// `Environment::source_keys`'s sorted (`BTreeMap`) manifest order —
-    /// `"story.ink"` sorts *after* `"std/conventions/screenplay.brink"`
-    /// lexicographically (`'d' < 'o'` at the third byte), so std's `Cue`
-    /// is inserted into the index first and it is the PROJECT's own later
-    /// `Cue` that `insert_symbol` drops — the direction the review finding
-    /// traced. (`main.ink` sorts *before* `"std/…"` and drops std's `Cue`
-    /// instead, which raises no diagnostic at all since nothing else
-    /// references it — verified while building this test.)
-    ///
-    /// Once the project's own `Cue` is dropped, `build_shape_table`'s
-    /// self-lookup for it misses on both its exact-file arm (no entry left
-    /// in `story.ink`) and the unscoped fallback (std's surviving `Cue` is
-    /// excluded by the fallback's own std-visibility carve-out, issue
-    /// #2197) — exactly the condition `E181`'s doc describes, and it fires
-    /// here through the REAL analyzer drop, not a hand-built `SymbolIndex`.
-    ///
-    /// Per rule 20a: reverting the `E181` push in
-    /// `structs::build_shape_table` (restoring the bare `continue`) makes
-    /// this test fail — `compile` would then succeed instead of erroring,
-    /// since the struct would go back to being silently dropped with no
-    /// diagnostic at all.
-    #[test]
-    fn e181_is_reachable_from_an_ordinary_ink_project_colliding_with_a_std_preset_name() {
-        let t = tree(&[(
-            "story.ink",
-            "STRUCT Cue = #{\n  speaker: string,\n}\nHello.\n-> END\n",
-        )]);
+    /// Compile an ink project that has the stdlib's files too. `Project::load`
+    /// no longer builds one, but a database can hold it: an `.ink` entry in a
+    /// project with `.brink` files. The stdlib's names are in the shared index
+    /// there, so one of the project's own with the same name is dropped from it
+    /// (`story.ink` sorts after `std/`), and that must never be silent.
+    fn compile_ink_beside_the_stdlib(source: &str) -> Vec<brink_ir::DiagnosticCode> {
         let overrides = OptionOverrides {
             dialect: Some(Dialect::Brink),
             ..OptionOverrides::default()
         };
-        let env = Project::load(&t, "story.ink", &overrides).expect("loads");
-
-        let err = compile(&env).expect_err(
-            "a project struct colliding with a std-declared homonym must raise \
-             E181 and fail compilation, not silently drop the struct",
-        );
-        let CompileError::Diagnostics(diags) = err else {
-            unreachable!("expected a Diagnostics compile error, got: {err:?}");
-        };
-        assert!(
-            diags
-                .iter()
-                .any(|d| d.code == brink_ir::DiagnosticCode::E181),
-            "expected E181 among the blocking diagnostics: {diags:?}"
-        );
+        let mut env =
+            Project::load(&tree(&[("story.ink", source)]), "story.ink", &overrides).expect("loads");
+        let ContentStore::Inline(inline) = &mut env.content;
+        mount_stdlib(&mut env.manifest, inline);
+        match compile(&env).expect_err("the dropped name must be reported") {
+            CompileError::Diagnostics(diags) => diags.iter().map(|d| d.code).collect(),
+            err => unreachable!("expected a Diagnostics compile error, got: {err:?}"),
+        }
     }
 
-    // ── issue #2262: the same silent-drop class recurs for `EXTERNAL` ──
-
-    /// `E181`'s reachability fix (above) covers `STRUCT` only —
-    /// `lir::lower::decls::collect_externals`' own self-declaration lookup
-    /// (`lookup_global(index, file_id, &ext.name.text,
-    /// SymbolKind::External)`) has the textually identical no-`else`
-    /// pattern and is reached the exact same way: an ordinary ink project
-    /// (no `dialect` override needed — `EXTERNAL` is core ink, unlike
-    /// `STRUCT`) that declares its own `EXTERNAL scene_entered(...)`
-    /// collides with the std-mounted screenplay preset's own `extern
-    /// scene_entered` (`std/conventions/screenplay.brink`). Neither
-    /// declares a `#@module` and this project is not all-native, so M-2d
-    /// cross-declared-module coexistence never applies — `insert_symbol`
-    /// treats the pair as a true intra-module duplicate (`E023`) and drops
-    /// the later one. `"story.ink"` sorts after `"std/conventions/
-    /// screenplay.brink"` (same ordering argument as the `E181` test), so
-    /// it is the *project's* `scene_entered` that is dropped.
-    ///
-    /// Before issue #2262's fix: this compiles CLEAN (`compile(&env)` is
-    /// `Ok`) with the project's own `EXTERNAL scene_entered` silently
-    /// absent from `out.data.externals` — no diagnostic at all, unlike
-    /// `E181`'s struct case. That is the bug this test proves and pins the
-    /// fix against.
     #[test]
-    fn external_self_declaration_silently_drops_when_colliding_with_a_std_preset_name() {
-        let t = tree(&[(
-            "story.ink",
-            "EXTERNAL scene_entered(title, slug)\nHello.\n-> END\n",
-        )]);
-        let env = Project::load(&t, "story.ink", &OptionOverrides::default()).expect("loads");
+    fn a_struct_dropped_for_a_std_name_is_reported() {
+        let codes = compile_ink_beside_the_stdlib(
+            "STRUCT Cue = #{\n  speaker: string,\n}\nHello.\n-> END\n",
+        );
+        assert!(codes.contains(&brink_ir::DiagnosticCode::E181), "{codes:?}");
+    }
 
-        let err = compile(&env).expect_err(
-            "a project EXTERNAL colliding with a std-declared homonym must raise \
-             a diagnostic and fail compilation, not silently drop the external",
-        );
-        let CompileError::Diagnostics(diags) = err else {
-            unreachable!("expected a Diagnostics compile error, got: {err:?}");
-        };
-        assert!(
-            diags
-                .iter()
-                .any(|d| d.code == brink_ir::DiagnosticCode::E184),
-            "expected E184 (the EXTERNAL/CONST/VAR twin of E181) among the \
-             blocking diagnostics: {diags:?}"
-        );
+    #[test]
+    fn an_external_dropped_for_a_std_name_is_reported() {
+        let codes =
+            compile_ink_beside_the_stdlib("EXTERNAL scene_entered(title, slug)\nHello.\n-> END\n");
+        assert!(codes.contains(&brink_ir::DiagnosticCode::E184), "{codes:?}");
     }
 
     // ── the pure compile over the input ──────────────────────────────

@@ -72,7 +72,7 @@
 //!
 //! Strict-mode-only: under `types = gradual` (including native's
 //! un-overridden default — B0.10's dialect-keyed strict-only wiring has not
-//! landed, `strict.rs`'s own `native_strict_only_error` doc) this module is
+//! landed, `strict.rs`'s own `required_error` doc) this module is
 //! never invoked, and the runtime `TypeError` fault
 //! (`brink_runtime::value_ops::coalesce_unwrap_some`, backing
 //! `Opcode::CoalesceSome` — issue #1471 replaced the binary `Coalesce`
@@ -223,8 +223,8 @@ pub fn project_has_coalesce(hir: &HirFile) -> bool {
 /// Record every `or`-coalescing chain's operand/result types and report the
 /// `E066` mismatches that fall out of the same fold.
 ///
-/// Callers only reach this once `strict::config_error` has confirmed
-/// `types = strict` + `dialect = brink` (mirrors `conversions::check`'s own
+/// Callers only run this for a
+/// project with strictly typed files (mirrors `conversions::check`'s own
 /// entry condition — same wiring point, `strict::check`) — *for the
 /// diagnostics*. The table half is served separately through
 /// [`crate::coalesce_types`], mirroring `ufcs_resolution`'s split for the

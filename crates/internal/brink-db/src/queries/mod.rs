@@ -97,8 +97,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use brink_analyzer::{
-    AnalysisOptions, CallGraph, HarvestIndex, HarvestNames, ImportScope, InferenceResult,
-    ResolutionsByFile, SccGraph, Sig, TypePolicy,
+    AnalysisOptions, CallGraph, Checks, HarvestIndex, HarvestNames, ImportScope, InferenceResult,
+    ResolutionsByFile, RuleSet, SccGraph, Sig, TypePolicy,
 };
 use brink_format::{
     CallAtom, CapabilityParam, DefinitionId, DirectEffects, EffectRowEntry, NameId, StoryData,
@@ -948,10 +948,6 @@ pub(crate) fn compilation_closure_files(
 /// `has_errors_in_closure_query`) don't need this gate: a non-source
 /// document is never reachable through an `INCLUDE`/native-module edge, so
 /// it can never enter that closure in the first place.
-///
-/// [`project_is_all_native`] deliberately does **not** read this predicate —
-/// see that function's own doc and [`has_recognized_source_extension`] for
-/// why the nativity vote needs a strict allowlist instead.
 pub(crate) fn is_source_file(path: &str) -> bool {
     match std::path::Path::new(path).extension() {
         None => true,
@@ -960,23 +956,15 @@ pub(crate) fn is_source_file(path: &str) -> bool {
 }
 
 /// Whether `path` names a file with a recognized ink (`.ink`) or native
-/// (`.brink`) source extension, compared case-insensitively — used by
-/// [`project_is_all_native`]'s nativity vote, and now (issue #2368) also the
-/// **shared, public seam** `brink-lsp`'s own file-watcher/workspace-scan
-/// classification (`is_source_path` in `crates/brink-lsp/src/backend.rs`)
-/// routes through, rather than carrying its own ad-hoc, case-sensitive `ext
-/// == "ink" || ext == "brink"` copy — the same "shared seam, not N copies"
-/// fix #2329/PR #2357 applied inside this crate's own query surfaces.
+/// (`.brink`) source extension, compared case-insensitively. This is the
+/// **shared, public seam** (issue #2368) that `brink-lsp`'s own
+/// file-watcher/workspace-scan classification (`is_source_path` in
+/// `crates/brink-lsp/src/backend.rs`) routes through, rather than carrying its
+/// own ad-hoc, case-sensitive `ext == "ink" || ext == "brink"` copy.
 ///
 /// Deliberately narrower than [`is_source_file`]: that predicate's "no
 /// extension still counts as source" carve-out exists only to keep
-/// `compile_with_options`'s extension-less in-memory pseudo-path parsing
-/// (a lowering/symbol-index concern), and does not belong in the nativity
-/// vote — an extension-less or otherwise-unrecognized tracked file must be
-/// invisible to "is every source file here native", neither disqualifying
-/// nativity nor counting toward it, exactly as it was before #2329
-/// introduced [`is_source_file`]. The two predicates answer different
-/// questions for the same unrecognized-extension input.
+/// `compile_with_options`'s extension-less in-memory pseudo-path parsing.
 pub fn has_recognized_source_extension(path: &str) -> bool {
     std::path::Path::new(path)
         .extension()
@@ -997,61 +985,21 @@ pub fn is_native_source_path(path: &str) -> bool {
     file_language(path) == Language::Native
 }
 
-/// Whether every *recognized source file* (ink or native) currently tracked
-/// in `project` is a native `.brink` module — `false` for an empty project,
-/// one holding even a single ink source file, or one whose only tracked
-/// files are non-source documents (there is then no native file to be "all"
-/// of).
+/// Which checks `file` gets. Every query that has an optional check asks here.
 ///
-/// A tracked file with neither a `.brink` nor an `.ink` extension —
-/// [`has_recognized_source_extension`] is `false` — is invisible to this
-/// check in both directions: it neither disqualifies nativity nor counts
-/// toward it. Before this fix (issue #2318), a project's own `brink.toml`
-/// sharing a session with its native source files — exactly how
-/// `IdeSession`'s editor callers load it, so the Binder can show/edit it —
-/// silently classified as [`Language::Ink`] via [`file_language`]'s
-/// "everything else is ink" fallback and flipped this to `false`, disabling
-/// M-2d cross-declared-module coexistence for a project that was, in every
-/// sense a compile cares about, fully native. The visible symptom was a
-/// self-contradictory pair of diagnostics for any name a project's own
-/// module shared with the mounted stdlib: reported as both a duplicate
-/// definition (the collision fell through to the undeclared/legacy "true
-/// duplicate" arm) and as undeclared outside `use std::…` (the project's own
-/// declaration had just been dropped as that "duplicate").
-///
-/// Reads [`has_recognized_source_extension`], not [`is_source_file`]: the
-/// latter's "no extension still counts as source" contract exists for a
-/// different question (see its own doc) and would wrongly disqualify
-/// nativity for an all-native project holding a stray extension-less or
-/// otherwise-unrecognized tracked file — reachable the same way `brink.toml`
-/// was (`IdeSession`'s editor callers load every discovered path into the
-/// session with no source-vs-config distinction).
-///
-/// [`project_is_native`]'s "entry file decides the frontend" rule is right
-/// for a codegen-shaped question ("which frontend am I compiling"), which
-/// always has an explicit entry (the CLI's compile target). `symbol_index_query`
-/// asks a different question — "does this project have any ink file whose
-/// `dialect` could actually be wrong" — for `ProjectDb`'s single
-/// whole-workspace `ProjectInput`, which a long-lived LSP session never
-/// anchors to an entry at all (`Backend` never calls `ProjectDb::set_entry`;
-/// issue #1562 review finding). A project every one of whose *source* files
-/// is native has no such file, by the same "native has no dialect to be
-/// wrong about" reasoning [`project_is_native`]'s own doc gives —
-/// regardless of whether anything ever called `set_entry`.
-pub(crate) fn project_is_all_native(db: &dyn salsa::Database, project: ProjectInput) -> bool {
-    let files = project.files(db);
-    let mut saw_source = false;
-    for f in files {
-        let path = f.path(db);
-        if !has_recognized_source_extension(path) {
-            continue;
-        }
-        saw_source = true;
-        if file_language(path) != Language::Native {
-            return false;
-        }
-    }
-    saw_source
+/// A file's own path and the project's settings decide it, never the other
+/// files, so opening or adding a file can't change what another one reports.
+pub(crate) fn file_checks(
+    db: &dyn salsa::Database,
+    project: ProjectInput,
+    file: SourceFile,
+) -> Checks {
+    let opts = project.analysis_options(db);
+    let rules = match file_language(file.path(db)) {
+        Language::Ink => RuleSet::for_ink(opts.dialect),
+        Language::Native => RuleSet::Native,
+    };
+    brink_analyzer::checks_for(rules, opts)
 }
 
 // ─── Layer 2: project-wide names ─────────────────────────────────────
@@ -1161,37 +1109,21 @@ pub(crate) fn symbol_index_query(
     // `is_source_file` (issue #2329): a non-source document's manifest never
     // joins the project symbol index — see that predicate's own doc for the
     // full list of gated query surfaces.
-    let manifest_refs: Vec<(FileId, &SymbolManifest)> = files
+    let manifest_refs: Vec<(FileId, &SymbolManifest, Checks)> = files
         .iter()
         .filter(|f| is_source_file(f.path(db)))
-        .map(|f| (f.file_id(db), &lowered_query(db, project, *f).manifest))
+        .map(|f| {
+            (
+                f.file_id(db),
+                &lowered_query(db, project, *f).manifest,
+                file_checks(db, project, *f),
+            )
+        })
         .collect();
 
     let (module_map, module_diags) = module_map_query(db, project);
-
-    // M-2c/M-2d (issues #784/#790): the cross-declared-module duplicate
-    // handling (E096 stopgap → coexistence) is dialect-gated (brink only)
-    // inside `symbol_index_with_modules` itself, so the project's configured
-    // dialect must reach it here.
-    let dialect = project.analysis_options(db).dialect;
-    // `is_native` (issue #1562 review finding): a native project has no
-    // dialect to be wrong about — the same reasoning
-    // `whole_project_diagnostics_query` uses to skip the ink-only `E064`
-    // config error — so M-2d cross-declared-module coexistence must not
-    // depend on a client having declared `dialect: "brink"`. Every
-    // `.brink` file's module is its path and always *declared*, so without
-    // this a native workspace under the (default) `StrictInk` dialect would
-    // drop one of two same-name definitions from the index instead of
-    // letting them coexist.
-    //
-    // `project_is_all_native` — the whole-file-set classification, correct
-    // for a `ProjectInput` a long-lived editor/LSP session never anchors to
-    // a compile `entry`. (The entry-derived `project_is_native` predicate
-    // this comment used to contrast with retired when the option-A landing
-    // moved its last caller, the strict pass, to this same predicate.)
-    let is_native = project_is_all_native(db, project);
     let (index, mut diagnostics) =
-        brink_analyzer::symbol_index_with_modules(&manifest_refs, module_map, dialect, is_native);
+        brink_analyzer::symbol_index_with_modules(&manifest_refs, module_map);
     diagnostics.extend(module_diags.clone());
     (index, diagnostics)
 }

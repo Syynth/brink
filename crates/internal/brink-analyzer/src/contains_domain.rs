@@ -132,8 +132,8 @@ use crate::infer::{InferenceResult, InferredSig, Ty};
 use crate::structs::{self, MistypeCtx};
 
 /// Strict-mode-only `contains(m, needle)` key-domain checks over every call
-/// in the project. Callers only reach this once `strict::config_error` has
-/// confirmed `types = strict` + `dialect = brink` (mirrors
+/// in the project. Callers only run this for a
+/// project with strictly typed files (mirrors
 /// `conversions::check`'s/`range_refinement::check`'s own entry condition —
 /// same wiring point, `strict::check`).
 ///

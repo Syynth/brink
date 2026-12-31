@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use brink_gpui_model::binder_order::{self, BinderOrder};
@@ -1112,10 +1112,20 @@ impl Project {
 
     /// The mounted stdlib, `(key, text)` — the Binder's Library section.
     /// Not the author's files: they are never in `files`, never dirty,
-    /// never saved, and open read-only.
+    /// never saved, and open read-only. Empty while no file of theirs is a
+    /// `.brink` one, like the session's own (`ProjectDb::set_library`).
     #[must_use]
     pub fn library(&self) -> &'static [(&'static str, &'static str)] {
-        brink_gpui_model::library_sources()
+        let is_native = |path: &String| {
+            Path::new(path)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("brink"))
+        };
+        if self.files.iter().any(is_native) {
+            brink_gpui_model::library_sources()
+        } else {
+            &[]
+        }
     }
 
     /// Whether `path` is a mounted library file rather than the author's.
