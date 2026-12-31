@@ -121,8 +121,8 @@ the same type is the precedent. Inference, signatures, the comparator check,
 
 ### 4. Error wording is passed in
 
-`temp_dominance` and `knot_temp_from_stitch` choose between "knot" and "flow",
-and "temp" and "let". They get the words from the caller.
+*Done.* `temp_dominance` and `knot_temp_from_stitch` chose between "knot" and "flow",
+and "temp" and "let". They get the words from the caller, in `Checks`.
 
 *Behaviour:* unchanged.
 

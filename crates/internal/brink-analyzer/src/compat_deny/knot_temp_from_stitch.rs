@@ -48,6 +48,7 @@
 use brink_ir::hir::visit;
 use brink_ir::{Diagnostic, DiagnosticCode, FileId, HirFile, Knot};
 
+use crate::Words;
 use crate::determinism::{LookupMap, LookupSet};
 use crate::temp_dominance::{DeclSite, LocalRefs, ReadCollector, collect_decls};
 
@@ -56,14 +57,14 @@ pub(crate) fn check(
     file: FileId,
     hir: &HirFile,
     locals: &LocalRefs,
-    is_native: bool,
+    words: Words,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for knot in &hir.knots {
         if knot.stitches.is_empty() {
             continue;
         }
-        check_knot(file, knot, locals, is_native, &mut out);
+        check_knot(file, knot, locals, words, &mut out);
     }
     out
 }
@@ -72,11 +73,11 @@ fn check_knot(
     file: FileId,
     knot: &Knot,
     locals: &LocalRefs,
-    is_native: bool,
+    words: Words,
     out: &mut Vec<Diagnostic>,
 ) {
-    let knot_noun = if is_native { "flow" } else { "knot" };
-    let decl_keyword = if is_native { "let" } else { "temp" };
+    let knot_noun = words.knot;
+    let decl_keyword = words.temp;
     let knot_owner = format!("{knot_noun} `{}`", knot.name.text);
 
     // The knot's own root-level declarations — never a stitch's. Reuses

@@ -40,6 +40,31 @@ pub struct Checks {
     pub names_per_module: bool,
     /// The strict typing checks.
     pub strict_types: StrictTypes,
+    /// What the messages call things.
+    pub words: Words,
+}
+
+/// What an author writes for the things that messages name. It is only for
+/// wording: nothing may decide what to check from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Words {
+    /// A knot: `flow` in `.brink`.
+    pub knot: &'static str,
+    /// The keyword that declares a temp: `let` in `.brink`.
+    pub temp: &'static str,
+}
+
+impl Words {
+    /// `.ink`.
+    pub const INK: Self = Self {
+        knot: "knot",
+        temp: "temp",
+    };
+    /// `.brink`.
+    pub const NATIVE: Self = Self {
+        knot: "flow",
+        temp: "let",
+    };
 }
 
 /// Whether the strict typing checks run on a file.
@@ -92,6 +117,7 @@ pub fn checks_for(rules: RuleSet, opts: &AnalysisOptions) -> Checks {
             reserved_names: false,
             effects: false,
             names_per_module: false,
+            words: Words::INK,
             strict_types: if strict {
                 StrictTypes::Unavailable
             } else {
@@ -107,6 +133,7 @@ pub fn checks_for(rules: RuleSet, opts: &AnalysisOptions) -> Checks {
             reserved_names: true,
             effects: true,
             names_per_module: true,
+            words: Words::INK,
             strict_types: if strict {
                 StrictTypes::On
             } else {
@@ -125,6 +152,7 @@ pub fn checks_for(rules: RuleSet, opts: &AnalysisOptions) -> Checks {
             reserved_names: true,
             effects: true,
             names_per_module: true,
+            words: Words::NATIVE,
             strict_types: StrictTypes::On,
         },
     }

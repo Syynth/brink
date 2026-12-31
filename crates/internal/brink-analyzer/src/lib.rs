@@ -61,7 +61,7 @@ pub use await_purity::{
 pub use brink_ir::FileId;
 pub use brink_ir::ResolutionMap;
 pub use brink_project_config::ProjectConfig;
-pub use checks::{Checks, RuleSet, StrictTypes, checks_for};
+pub use checks::{Checks, RuleSet, StrictTypes, Words, checks_for};
 pub use coalesce::{
     CoalesceChain, CoalesceShape, CoalesceStep, CoalesceTable, project_has_coalesce,
     to_lir_lookup as coalesce_lir_lookup,
@@ -857,7 +857,7 @@ pub fn per_file_diagnostics(
     // construction: a temp lives in one knot's call frame, and a knot's
     // body lives in exactly one file.
     let locals = temp_dominance::LocalRefs::new(file, file_resolutions);
-    out.extend(temp_dominance::check(file, hir, &locals, hir.native));
+    out.extend(temp_dominance::check(file, hir, &locals, checks.words));
     out.extend(divert_value::check(
         file,
         hir,
@@ -870,7 +870,10 @@ pub fn per_file_diagnostics(
     // `E193`'s former shape 4; same dialect/surface independence and
     // per-file locality argument as above.
     out.extend(compat_deny::knot_temp_from_stitch::check(
-        file, hir, &locals, hir.native,
+        file,
+        hir,
+        &locals,
+        checks.words,
     ));
     // Under strict ink an annotation is already rejected whole (E051), and
     // critiquing the inside of rejected syntax is noise (maintainer ruling

@@ -155,10 +155,9 @@ pub struct HirFile {
     /// surface (`hir::lower_native`), `false` for the ink one
     /// (`hir::lower::structure`).
     ///
-    /// Still read to choose between "knot" and "flow" in messages, and by a
-    /// few editor features. It goes away in step 5 of
-    /// `docs/frontend-split-plan.md`, so don't add a use of it: a question that
-    /// the languages answer differently belongs in the HIR, as
+    /// It goes away in step 5 of `docs/frontend-split-plan.md`, so don't add a
+    /// use of it: a question that the languages answer differently belongs in
+    /// the HIR, as
     /// [`Path::bare_function`] does.
     pub native: bool,
     /// Every natural-notation claiming handler *declared* in this file
