@@ -1,3 +1,4 @@
+use brink_analyzer::RuleSet;
 use brink_ir::SymbolKind;
 
 /// What kind of completion context the cursor is in.
@@ -11,6 +12,9 @@ pub enum CompletionContext {
     InlineExpr,
     /// On a `~` logic line.
     Logic,
+    /// In the code of a `.brink` file: the body of a `fn`, or a `~{ }`.
+    /// Shows everything, and the built-in functions.
+    Code,
     /// Inside `( )` — function arguments.
     FunctionArgs,
     /// Inside the target position of `#fn(` — the T1c creation site's first
@@ -51,8 +55,8 @@ pub enum CompletionContext {
     /// from there to the caret: a path holds `.` and `/`, which a
     /// word-based replacement would split, leaving `../a` + `b.ink` behind.
     ///
-    /// An ink construct only: the native surface has no `INCLUDE`, so a
-    /// `.brink` file's consumer treats this as [`CompletionContext::General`].
+    /// An ink construct only: the native surface has no `INCLUDE`, so
+    /// [`completion_position`] never gives this for a `.brink` file.
     IncludePath { start: usize },
     /// Default — show everything.
     General,
@@ -217,38 +221,65 @@ pub struct CursorScope {
 }
 
 /// Determine which knot/stitch the cursor is inside.
-pub fn cursor_scope(source: &str, byte_offset: usize) -> CursorScope {
-    use brink_syntax::ast::AstNode as _;
-
-    let parse = brink_syntax::parse(source);
-    let tree = parse.tree();
+///
+/// This reads the lowered file, so it has the names that a local's
+/// [`brink_ir::Scope`] has, in both languages.
+#[must_use]
+pub fn cursor_scope(hir: &brink_ir::HirFile, byte_offset: usize) -> CursorScope {
     let cursor = rowan::TextSize::from(u32::try_from(byte_offset).unwrap_or(u32::MAX));
+    let at_cursor = |range: rowan::TextRange| range.contains_inclusive(cursor);
 
-    let mut result = CursorScope {
-        knot: None,
-        stitch: None,
-    };
+    let knot = hir.knots.iter().find(|k| at_cursor(k.ptr.range));
+    let stitch = knot.and_then(|k| k.stitches.iter().find(|s| at_cursor(s.ptr.range)));
+    CursorScope {
+        knot: knot.map(|k| k.name.text.clone()),
+        stitch: stitch.map(|s| s.name.text.clone()),
+    }
+}
 
-    for knot in tree.knots() {
-        let range = knot.syntax().text_range();
-        if cursor < range.start() || cursor > range.end() {
-            continue;
-        }
-        result.knot = knot.header().and_then(|h| h.name());
-
-        if let Some(body) = knot.body() {
-            for stitch in body.stitches() {
-                let sr = stitch.syntax().text_range();
-                if cursor >= sr.start() && cursor <= sr.end() {
-                    result.stitch = stitch.header().and_then(|h| h.name());
-                    break;
-                }
+/// The completion context and the scope at `byte_offset` of `file`.
+///
+/// [`detect_completion_context`] only reads the line up to the caret. This
+/// also knows the file's language: ink has no `@NAME` cues, and `.brink` has
+/// no `INCLUDE`, but has code that needs no `~` in front.
+#[must_use]
+pub fn completion_position(
+    db: &brink_db::ProjectDb,
+    file: brink_ir::FileId,
+    byte_offset: usize,
+) -> Option<(CompletionContext, CursorScope)> {
+    let native = db.is_native(file);
+    let context = match detect_completion_context(db.source(file)?, byte_offset) {
+        CompletionContext::CueName if !native => CompletionContext::General,
+        CompletionContext::General | CompletionContext::IncludePath { .. } if native => {
+            if in_native_code(db.parse_native(file)?, byte_offset) {
+                CompletionContext::Code
+            } else {
+                CompletionContext::General
             }
         }
-        break;
-    }
+        context => context,
+    };
+    Some((context, cursor_scope(db.hir(file)?, byte_offset)))
+}
 
-    result
+/// Whether the caret is between the braces of a `fn` or a `~{ }`.
+fn in_native_code(parse: &brink_syntax_native::Parse, byte_offset: usize) -> bool {
+    let root = parse.syntax();
+    let caret = rowan::TextSize::from(u32::try_from(byte_offset).unwrap_or(u32::MAX));
+    if caret > root.text_range().end() {
+        return false;
+    }
+    root.token_at_offset(caret)
+        .left_biased()
+        .into_iter()
+        .flat_map(|token| token.parent_ancestors())
+        .any(|node| {
+            let range = node.text_range();
+            node.kind() == brink_syntax_native::SyntaxKind::STMT_BLOCK
+                && range.start() < caret
+                && caret < range.end()
+        })
 }
 
 /// The symbols to offer, in no particular order.
@@ -305,7 +336,7 @@ fn is_visible_in_context(
         CompletionContext::DottedPath { .. }
         | CompletionContext::CueName
         | CompletionContext::IncludePath { .. } => false,
-        CompletionContext::InlineExpr => matches!(
+        CompletionContext::InlineExpr | CompletionContext::Logic => matches!(
             info.kind,
             SymbolKind::Variable
                 | SymbolKind::Constant
@@ -314,14 +345,6 @@ fn is_visible_in_context(
                 | SymbolKind::List
                 | SymbolKind::ListItem
                 | SymbolKind::Knot
-                | SymbolKind::External
-        ),
-        CompletionContext::Logic => matches!(
-            info.kind,
-            SymbolKind::Variable
-                | SymbolKind::Constant
-                | SymbolKind::Param
-                | SymbolKind::Temp
                 | SymbolKind::External
         ),
         CompletionContext::FunctionArgs => matches!(
@@ -339,7 +362,7 @@ fn is_visible_in_context(
         CompletionContext::FnTarget => {
             info.kind == SymbolKind::Knot && info.detail.as_deref() == Some("function")
         }
-        CompletionContext::General => true,
+        CompletionContext::General | CompletionContext::Code => true,
     }
 }
 
@@ -444,29 +467,29 @@ pub fn include_path_completions<'a>(
 /// call is legal (docs/t1b-surface-spec.md §5 — expression position only:
 /// `~` lines, block statements, call arguments, condition expressions).
 /// Mirrors the contexts [`is_visible_in_context`] already offers real
-/// function symbols (`SymbolKind::Knot`/`External`) in: [`CompletionContext::Logic`]
-/// and [`CompletionContext::InlineExpr`].
+/// function symbols (`SymbolKind::Knot`/`External`) in: [`CompletionContext::Logic`],
+/// [`CompletionContext::InlineExpr`], and [`CompletionContext::Code`].
 #[must_use]
 pub fn stdlib_completion_context(ctx: &CompletionContext) -> bool {
     matches!(
         ctx,
-        CompletionContext::Logic | CompletionContext::InlineExpr
+        CompletionContext::Logic | CompletionContext::InlineExpr | CompletionContext::Code
     )
 }
 
-/// Stdlib slice 1 completion candidates for `ctx` under `dialect`
+/// Stdlib slice 1 completion candidates for `ctx` in a file with `rules`
 /// (docs/t1b-surface-spec.md §5). Empty outside a call-expression position,
-/// and empty under [`brink_analyzer::Dialect::StrictInk`] — "Names live in
-/// the brink dialect only; strict-ink projects never see them" (§5). Callers
+/// and empty in strict ink — "Names live in the brink dialect only;
+/// strict-ink projects never see them" (§5). Callers
 /// still need their own shadowing filter: an author-defined symbol of the
 /// same name is offered too (from the ordinary symbol-index completion
 /// list), matching §5's shadow-with-warning rule.
 #[must_use]
 pub fn stdlib_completions(
     ctx: &CompletionContext,
-    dialect: brink_analyzer::Dialect,
+    rules: RuleSet,
 ) -> &'static [crate::stdlib::StdlibFn] {
-    if dialect != brink_analyzer::Dialect::Brink || !stdlib_completion_context(ctx) {
+    if rules == RuleSet::StrictInk || !stdlib_completion_context(ctx) {
         return &[];
     }
     crate::stdlib::STDLIB_FUNCTIONS
@@ -955,11 +978,17 @@ mod tests {
         ));
     }
 
+    fn scope_at(src: &str, offset: usize) -> CursorScope {
+        let mut db = brink_db::ProjectDb::new();
+        let file = db.set_file("main.ink", src.to_owned());
+        cursor_scope(db.hir(file).expect("a lowered file"), offset)
+    }
+
     #[test]
     fn cursor_scope_in_knot() {
         let src = "=== my_knot ===\nSome text\n";
         let offset = src.find("Some").unwrap_or(src.len());
-        let scope = cursor_scope(src, offset);
+        let scope = scope_at(src, offset);
         assert_eq!(scope.knot.as_deref(), Some("my_knot"));
         assert!(scope.stitch.is_none());
     }
@@ -968,7 +997,7 @@ mod tests {
     fn cursor_scope_in_stitch() {
         let src = "=== my_knot ===\n= my_stitch\nSome text\n";
         let offset = src.find("Some").unwrap_or(src.len());
-        let scope = cursor_scope(src, offset);
+        let scope = scope_at(src, offset);
         assert_eq!(scope.knot.as_deref(), Some("my_knot"));
         assert_eq!(scope.stitch.as_deref(), Some("my_stitch"));
     }
@@ -976,7 +1005,7 @@ mod tests {
     #[test]
     fn cursor_scope_top_level() {
         let src = "Some text before any knot\n";
-        let scope = cursor_scope(src, 5);
+        let scope = scope_at(src, 5);
         assert!(scope.knot.is_none());
         assert!(scope.stitch.is_none());
     }
@@ -985,23 +1014,20 @@ mod tests {
 
     #[test]
     fn stdlib_completions_offered_in_brink_dialect_logic_context() {
-        let items = stdlib_completions(&CompletionContext::Logic, brink_analyzer::Dialect::Brink);
+        let items = stdlib_completions(&CompletionContext::Logic, RuleSet::ExtendedInk);
         assert_eq!(items.len(), 8, "all eight stdlib names: {items:?}");
     }
 
     #[test]
     fn stdlib_completions_offered_in_brink_dialect_inline_expr_context() {
-        let items = stdlib_completions(
-            &CompletionContext::InlineExpr,
-            brink_analyzer::Dialect::Brink,
-        );
+        let items = stdlib_completions(&CompletionContext::InlineExpr, RuleSet::ExtendedInk);
         assert_eq!(items.len(), 8);
     }
 
     #[test]
     fn stdlib_completions_never_offered_in_strict_ink() {
         for ctx in [CompletionContext::Logic, CompletionContext::InlineExpr] {
-            let items = stdlib_completions(&ctx, brink_analyzer::Dialect::StrictInk);
+            let items = stdlib_completions(&ctx, RuleSet::StrictInk);
             assert!(items.is_empty(), "strict-ink must never see stdlib names");
         }
     }
@@ -1013,7 +1039,7 @@ mod tests {
             CompletionContext::General,
             CompletionContext::FunctionArgs,
         ] {
-            let items = stdlib_completions(&ctx, brink_analyzer::Dialect::Brink);
+            let items = stdlib_completions(&ctx, RuleSet::ExtendedInk);
             assert!(
                 items.is_empty(),
                 "stdlib calls aren't offered outside Logic/InlineExpr: {ctx:?} -> {items:?}",

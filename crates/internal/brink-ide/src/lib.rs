@@ -64,7 +64,7 @@ pub mod ufcs_hover;
 pub mod value_call_fix;
 
 pub use completion::{
-    CompletionContext, CursorScope, cursor_scope, detect_completion_context,
+    CompletionContext, CursorScope, completion_position, cursor_scope, detect_completion_context,
     include_path_completions, match_rank, ref_arg_root_prefix, stdlib_completion_context,
     stdlib_completions, typed_word, visible_symbols,
 };

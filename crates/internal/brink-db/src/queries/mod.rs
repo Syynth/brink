@@ -995,11 +995,15 @@ pub(crate) fn file_checks(
     file: SourceFile,
 ) -> Checks {
     let opts = project.analysis_options(db);
-    let rules = match file_language(file.path(db)) {
+    brink_analyzer::checks_for(file_rules(file.path(db), opts), opts)
+}
+
+/// Which set of rules the file at `path` follows.
+pub(crate) fn file_rules(path: &str, opts: &AnalysisOptions) -> RuleSet {
+    match file_language(path) {
         Language::Ink => RuleSet::for_ink(opts.dialect),
         Language::Native => RuleSet::Native,
-    };
-    brink_analyzer::checks_for(rules, opts)
+    }
 }
 
 // ─── Layer 2: project-wide names ─────────────────────────────────────

@@ -2753,6 +2753,35 @@ fn completion_at(
     recv_response(stdout, id).0
 }
 
+/// Issues #3852 and #3857: a function in a `.brink` file has its locals, and
+/// brink's own functions without any setting.
+#[test]
+fn completion_in_a_brink_function_offers_locals_and_built_ins() {
+    const MAIN: &str = "fn q(x: int): int {\n  let count = 1;\n  return cou;\n}\n";
+
+    let root = unique_tmp_dir("native-locals");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.brink"), MAIN).unwrap();
+    let (mut child, mut stdin, mut stdout) = start_server_at(&root, None);
+    let uri = format!("file://{}", root.join("main.brink").display());
+    did_open_native(&mut stdin, &uri, MAIN);
+    let _ = wait_for_next_analysis_pass(&mut stdout, &uri, 2000);
+
+    let response = completion_at(&mut stdin, &mut stdout, 100, &uri, 2, 12);
+
+    drop(stdin);
+    drop(stdout);
+    let _ = child.wait();
+    std::fs::remove_dir_all(&root).unwrap();
+
+    let labels: Vec<&str> = response["result"]
+        .as_array()
+        .map_or_default(|items| items.iter().filter_map(|it| it["label"].as_str()).collect());
+    for name in ["x", "count", "len"] {
+        assert!(labels.contains(&name), "{name}: {labels:?}");
+    }
+}
+
 /// Issue #2134's headline deliverable, proven the way a user actually meets
 /// it: `@VENDOR` is declared only in `market/vendor.brink`, which this test
 /// never opens — it merely sits on disk, reaching the db through the same

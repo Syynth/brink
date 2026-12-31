@@ -21,7 +21,7 @@ use brink_ide::line_context::line_contexts;
 use brink_ide::line_convert::convert_element;
 use brink_ide::navigation::find_references;
 use brink_ide::rename::{FileEdit, rename};
-use brink_ide::signature::signature_help;
+use brink_ide::signature::signature_help_with_builtins;
 use brink_ide::story_graph::{StoryEdgeKind, StoryGraph, StoryNodeKind, story_graph};
 use brink_ide::structural_move::{
     demote_knot_to_stitch, move_stitch, promote_stitch_to_knot, reorder_knot, reorder_knots,
@@ -532,7 +532,10 @@ pub(super) fn run_signature(at: &str, opts: &CommonOpts) -> Result<ExitCode, Str
         .ok_or_else(|| format!("file not in project: {file}"))?;
     let source = db.source(file_id).unwrap_or_default();
     let offset = LineIndex::new(source).offset(line.saturating_sub(1), col.saturating_sub(1));
-    let sig = signature_help(&project.analysis, source, u32::from(offset) as usize)
+    let offset = u32::from(offset) as usize;
+    let sig = db
+        .rules(file_id)
+        .and_then(|rules| signature_help_with_builtins(&project.analysis, source, offset, rules))
         .ok_or("no call signature at that position")?;
 
     let mut out = io::stdout().lock();

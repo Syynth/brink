@@ -698,7 +698,10 @@ pub fn signature_help(
 pub fn detect_completion_context(source: &str, byte_offset: usize) -> CompletionContext;
 
 /// Determine the knot/stitch scope containing the cursor.
-pub fn cursor_scope(source: &str, byte_offset: usize) -> CursorScope;
+pub fn cursor_scope(hir: &HirFile, byte_offset: usize) -> CursorScope;
+
+/// The context and the scope at a place in a file, by the file's language.
+pub fn completion_position(db: &ProjectDb, file: FileId, byte_offset: usize) -> Option<(CompletionContext, CursorScope)>;
 
 /// Check whether a symbol should be shown in the given completion context.
 pub fn is_visible_in_context(
