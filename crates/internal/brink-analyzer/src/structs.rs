@@ -51,15 +51,16 @@ use brink_format::DefinitionId;
 use brink_ir::hir::visit::{self, HirVisitor};
 use brink_ir::{
     AssignOp, Diagnostic, DiagnosticCode, Expr, FileId, HirFile, HostManifest, Knot, Name,
-    Path as HirPath, ResolutionMap, Stitch, StructLiteral, SymbolIndex, SymbolKind,
+    Path as HirPath, PrefixOp, ResolutionMap, Stitch, StructLiteral, SymbolIndex, SymbolKind,
 };
 use rowan::TextRange;
 
 use crate::annotations;
 use crate::body_scope::BodyScope;
+use crate::external_check::infer_literal_type;
 use crate::infer::{
-    BodyTypes, FieldAssignMismatch, InferenceResult, InferredSig, OperatorMismatch,
-    OperatorProblem, Ty, operators,
+    BodyTypes, FieldAssignMismatch, FnRow, InferenceResult, InferredSig, OperatorMismatch,
+    OperatorProblem, Ty, builtins, operators, unify_all,
 };
 use crate::resolve::ImportScope;
 
@@ -877,68 +878,83 @@ fn check_literal(
     }
 }
 
-/// Classify a struct-field initializer's type when it's statically obvious
-/// from its own shape — literals, and (recursively) array/map/struct
-/// literals. Anything else (a variable/call/index/…) returns `None` here;
-/// [`classify_expr_ty`] is the entry point [`check_literal`] actually calls,
-/// falling back to the inference-substrate classification for those forms
-/// (issue #670) before finally treating an unclassifiable expression as
-/// silently clean — the same "Unknown never disagrees" posture
-/// `annotations::mismatches` takes.
-fn literal_ty(expr: &Expr) -> Option<Ty> {
-    match expr {
-        Expr::Int(_) => Some(Ty::Int),
-        Expr::Float(_) => Some(Ty::Float),
-        Expr::Bool(_) => Some(Ty::Bool),
-        Expr::String(s) => match s.parts.as_slice() {
-            [] | [brink_ir::StringPart::Literal(_)] => Some(Ty::String),
-            _ => None, // interpolated — not purely a literal
-        },
-        Expr::ArrayLiteral(a) => {
-            let elems: Vec<Ty> = a.elements.iter().map(literal_ty).collect::<Option<_>>()?;
-            Some(Ty::Array(Box::new(crate::infer::unify_all(elems))))
-        }
-        Expr::MapLiteral(m) => {
-            let mut keys = Vec::with_capacity(m.entries.len());
-            let mut vals = Vec::with_capacity(m.entries.len());
-            for (k, v) in &m.entries {
-                keys.push(literal_ty(k)?);
-                vals.push(literal_ty(v)?);
-            }
-            Some(Ty::Map(
-                Box::new(crate::infer::unify_all(keys)),
-                Box::new(crate::infer::unify_all(vals)),
-            ))
-        }
-        Expr::StructLiteral(sl) => Some(Ty::Struct(sl.shape.text.clone())),
-        _ => None,
-    }
-}
-
-/// Classify a struct-field initializer's type — [`literal_ty`]'s
-/// literal-shaped classification first, falling back to the non-literal
-/// forms issue #670 adds: a `Path` (variable), a `Call` (function), or an
-/// `Index` or `FieldAccess` expression, each resolved through `ctx`'s inference substrate.
-/// `None` — "not classifiable" — whenever the resolved type is itself
-/// `Unknown`/`Conflicted`, or the expression shape isn't handled at all
-/// (e.g. an infix expression): the same "Unknown never
-/// disagrees" posture [`literal_ty`] and `annotations::mismatches` both take.
+/// The type of an expression, worked out after inference has finished. Several
+/// strict checks ask for it: what a field of a new struct starts with
+/// ([`check_literal`]), whether a condition is an `Option`
+/// (`option_conditions`), what `int(x)` converts (`conversions`).
+///
+/// `None` if the type isn't known, so that nothing is reported about it:
+/// "Unknown never disagrees", as in `annotations::mismatches`. What only
+/// inference can know, [`BodyTypes::expr_types`] has.
 ///
 /// `pub(crate)` (issue #983) — see [`MistypeCtx`]'s doc for why.
 pub(crate) fn classify_expr_ty(expr: &Expr, ctx: &MistypeCtx<'_>) -> Option<Ty> {
-    if let Some(ty) = literal_ty(expr) {
-        return Some(ty);
-    }
+    let known_or_unknown = |expr: &Expr| classify_expr_ty(expr, ctx).unwrap_or(Ty::Unknown);
     match expr {
-        Expr::Path(p) => resolved_path_ty(p, ctx),
-        Expr::Call(path, _args) => {
-            // Only a direct call to a known inferable knot/stitch is
-            // classified here — a call through a function *value* is T1c's
-            // own domain (`strict::check_value_calls`'s `ValueCallFact`s),
-            // not this diagnostic's.
-            let def = ctx.resolution_by_range.get(&range_key(path.range))?;
-            let sig = ctx.signatures.get(def)?;
-            (!sig.return_ty.is_unresolved()).then(|| sig.return_ty.clone())
+        Expr::Int(_) => Some(Ty::Int),
+        Expr::Float(_) => Some(Ty::Float),
+        Expr::Bool(_) | Expr::Prefix(PrefixOp::Not, _) => Some(Ty::Bool),
+        Expr::Infix(ie) if ie.op.gives_bool() => Some(Ty::Bool),
+        Expr::String(_) => Some(Ty::String),
+        Expr::DivertTarget(_) => Some(Ty::Divert),
+        Expr::ListLiteral(_) => infer_literal_type(expr, ctx.index).map(Ty::from),
+        Expr::StructLiteral(sl) => Some(Ty::Struct(sl.shape.text.clone())),
+        // Whether a range written here can be empty is `range_refinement`'s
+        // question.
+        Expr::Range(_) => Some(Ty::Range { non_empty: true }),
+        Expr::Path(p) => {
+            // `none`, unless the story has something with that name.
+            if let [seg] = p.segments.as_slice()
+                && seg.text == "none"
+                && !ctx.resolution_by_range.contains_key(&range_key(p.range))
+            {
+                return Some(Ty::Option(Box::new(Ty::Unknown)));
+            }
+            resolved_path_ty(p, ctx)
+        }
+        Expr::Call(path, args) => {
+            let callee = range_key(path.range);
+            // For a method call this is the variable, which has no signature.
+            let sig = ctx.resolution_by_range.get(&callee);
+            if let Some(sig) = sig.and_then(|def| ctx.signatures.get(def)) {
+                return (!sig.return_ty.is_unresolved()).then(|| sig.return_ty.clone());
+            }
+            if let Some(ty) = ctx.body.and_then(|body| body.expr_types.get(&callee)) {
+                return Some(ty.clone());
+            }
+            // Outside a body, only a built-in function can be called.
+            let [name] = path.segments.as_slice() else {
+                return None;
+            };
+            let args: Vec<Ty> = args.iter().map(known_or_unknown).collect();
+            let ty = builtins::gives(&name.text, &args);
+            (sig.is_none() && !ty.is_unresolved()).then_some(ty)
+        }
+        Expr::FnLiteral(fl) => {
+            let types = &ctx.body?.expr_types;
+            types.get(&range_key(fl.ptr.text_range())).cloned()
+        }
+        Expr::Lambda(l) => {
+            let types = &ctx.body?.expr_types;
+            types.get(&range_key(l.ptr.text_range())).cloned()
+        }
+        Expr::ArrayLiteral(a) => {
+            let elems = a.elements.iter().map(known_or_unknown);
+            Some(Ty::Array(Box::new(unify_all(elems))))
+        }
+        Expr::MapLiteral(m) => {
+            let keys = m.entries.iter().map(|(key, _)| known_or_unknown(key));
+            let values = m.entries.iter().map(|(_, value)| known_or_unknown(value));
+            Some(Ty::Map(
+                Box::new(unify_all(keys)),
+                Box::new(unify_all(values)),
+            ))
+        }
+        Expr::Prefix(PrefixOp::Negate, inner) => operators::negate(&classify_expr_ty(inner, ctx)?),
+        Expr::Infix(ie) => {
+            let l = classify_expr_ty(&ie.lhs, ctx).filter(operators::is_known)?;
+            let r = classify_expr_ty(&ie.rhs, ctx).filter(operators::is_known)?;
+            operators::infix(ie.op, &l, &r)
         }
         Expr::FieldAccess(fa) => {
             let base_ty = classify_expr_ty(&fa.base, ctx)?;
@@ -982,6 +998,12 @@ fn resolved_path_ty(path: &HirPath, ctx: &MistypeCtx<'_>) -> Option<Ty> {
         SymbolKind::ListItem => {
             let (list, _item) = info.name.split_once('.')?;
             Ty::List(list.to_string())
+        }
+        // The function itself, in `.brink`. In ink this is a visit count.
+        SymbolKind::Knot | SymbolKind::Stitch if path.is_function_value(info) => {
+            let sig = ctx.signatures.get(&def)?;
+            let ret = Box::new(sig.return_ty.clone());
+            Ty::Fn(sig.params.clone(), ret, FnRow::unknown())
         }
         SymbolKind::Knot
         | SymbolKind::Stitch

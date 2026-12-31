@@ -264,6 +264,7 @@ fn check_escapes(
         let knock_on = |id: DefinitionId, knot: Option<&str>, stitch: Option<&str>| {
             inference.bodies.get(&id).is_some_and(|body| {
                 !body.unknown_field_reads.is_empty()
+                    || !body.index_mismatches.is_empty()
                     || !body.operator_mismatches.is_empty()
                     || !body.builtin_mismatches.is_empty()
             }) || hidden_locals.get(&file).is_some_and(|scopes| {
