@@ -6586,3 +6586,12 @@
 - **SCOPE:** narrow
 - **WHAT:** (#3846, part of #2019) In `var`, `const` and `let`, a lambda parameter without a type takes it from the variable's written type: in `let d: fn(Array<int>): int = |x| len(x)`, `x` is an `Array<int>`. A type written on the parameter itself comes first. A body that disagrees is `E174`, as with a type on the parameter. Nothing is taken over when the number of parameters differs, and the lambda's return type isn't either. Assignments, call arguments such as `fold(items, 0, |acc, x| …)` and struct fields stay as they are, and #2019 stays open for them.
 - **WHY:** Maintainer ruling. The `let` form was refused although the type was right there, and the same line in a top-level `var` compiled only because brink didn't look inside. Now both work the same.
+
+## `.brink` files always get strict types, whatever `brink.toml` leaves out
+- **WHEN:** 2026-12-31
+- **PROJECT:** brink
+- **SYSTEM:** brink-analyzer (`resolve_type_policy`), brink-db; native surface
+- **SCOPE:** moderate
+- **WHAT:** (#3847) A `.brink` file is checked with strict types even if its project sets neither `dialect` nor `types`. `dialect` is a setting for `.ink` and has no say in it. This confirms "Typing posture ruled" (2026-07-19), which the code doesn't follow yet: the default comes from `dialect`, which is `strict-ink` when nothing is set. `types = gradual` for a `.brink` file stays an error (`E137`).
+- **NOT DECIDED HERE:** whether the effect checks (#2099), the reserved names and `E061` (#2155) are always on for `.brink` too.
+- **WHY:** Maintainer ruling. **What it breaks, measured the same day:** 7 of the 29 stories in `tests/tier1-native` stop compiling under `types = strict` (31 errors: 26 `E065`, 4 `E063`, 1 `E067`), so they change with the fix.
