@@ -837,9 +837,7 @@ pub fn per_file_diagnostics(
     }
     // NS-A1 E107 (bare-`none`-needs-context, docs/stdlib-spec.md §1.4) —
     // dialect-INDEPENDENT, unlike the brink-only block below: the rule is
-    // part of the Option package itself, and under `strict-ink` (where
-    // `VAR`/`CONST` initializers aren't in the gate's block-tree walk) it
-    // is also what keeps `VAR x = none` an error at all. Same per-file
+    // part of the Option package itself. Same per-file
     // argument as `dialect_gate`: the resolution records consulted always
     // carry this file's own id.
     out.extend(option_rules::check(&files, file_resolutions));

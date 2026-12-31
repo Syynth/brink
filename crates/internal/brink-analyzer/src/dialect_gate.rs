@@ -72,11 +72,11 @@ pub fn check(files: &[(FileId, &HirFile)], resolutions: &ResolutionMap) -> Vec<D
             resolved: &resolved,
             diagnostics: &mut out,
         };
-        visit::visit(hir, &mut v);
+        visit::visit_with_decl_initializers(hir, &mut v);
 
         // TM-2 (docs/typed-mode-spec.md §3): `VAR name: type = expr` and
-        // `CONST name: type = expr`. File-level declarations aren't part of
-        // the block-tree walk `visit::visit` covers (see its module doc) —
+        // `CONST name: type = expr`. The walk above covers the values of
+        // these declarations but not their annotations, so those are
         // iterated directly here, same pattern `signature.rs`/
         // `infer::collect_globals` use.
         for var in &hir.variables {
@@ -663,6 +663,21 @@ mod tests {
     }
 
     // ── TM-4b structs (docs/typed-mode-spec.md §6) ────────────────────
+
+    #[test]
+    fn strict_ink_flags_extension_literals_in_declaration_initializers() {
+        for (src, construct) in [
+            ("VAR a = #[1]\n", "array"),
+            ("CONST a = #[1]\n", "array"),
+            ("VAR a = 1 + LEN(#{1: 2})\n", "map"),
+        ] {
+            let hir = lower_src(src);
+            let diags = check(&[(FileId(0), &hir)], &no_resolutions());
+            assert_eq!(diags.len(), 1, "{src}: {diags:?}");
+            assert_eq!(diags[0].code, DiagnosticCode::E051);
+            assert!(diags[0].message.contains(construct), "{diags:?}");
+        }
+    }
 
     #[test]
     fn strict_ink_flags_struct_decl() {

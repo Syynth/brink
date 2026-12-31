@@ -301,7 +301,7 @@ extensions (m.ink) | E051 | E051 | E051 E064 | - | - | - |
 extensions (m.brink) | - | E137 | - | - | E137 | - |
 annotations (m.ink) | E051x2 | E051x2 | E051x2 E064 | E061 E065 | E061 | E061 E065 |
 annotations (m.brink) | E061 | E061 E137 | E061 E065 | E061 E065 | E061 E137 | E061 E065 |
-literals: field twice (m.ink) | E051x2 | E051x2 | E051x2 E064 | E084 | E084 | E084 |
+literals: field twice (m.ink) | E051x3 | E051x3 | E051x3 E064 | E084 | E084 | E084 |
 literals: field twice (m.brink) | E084 | E084 E137 | E084 | E084 | E084 E137 | E084 |
 literals: key type (m.ink) | E051 | E051 | E051 E064 | E106 | E106 | E106 |
 literals: key type (m.brink) | E106 | E106 E137 | E106 | E106 | E106 E137 | E106 |
