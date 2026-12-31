@@ -23,19 +23,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use brink_format::DefinitionId;
+use brink_ir::hir::expr_span;
 use brink_ir::{
-    AssignOp, Block, BlockStmt, Choice, ChoiceSet, CondKind, Conditional, Content, ContentPart,
-    DivertPath, DivertTarget, ElseBranch, Expr, IfStmt, IndexExpr, InfixOp, LogicBlock, Name,
-    Path as HirPath, PrefixOp, Stmt, StringPart, SymbolIndex, SymbolKind,
+    AssignOp, Assignment, Block, BlockStmt, Choice, ChoiceSet, CondKind, Conditional, Content,
+    ContentPart, DivertPath, DivertTarget, ElseBranch, Expr, IfStmt, IndexExpr, InfixExpr, InfixOp,
+    LogicBlock, Name, Path as HirPath, PostfixOp, PrefixOp, Stmt, StringPart, SymbolIndex,
+    SymbolKind,
 };
 use rowan::TextRange;
 
 use super::effects::FnArgOrigins;
+use super::operators;
 use super::ty::{FnRow, TowerTy, Ty, assignable, coalesce, ref_assignable, unify, unify_all};
 use super::{
     DirectCallArgMismatch, FieldAssignMismatch, IndexMismatch, InferredSig,
-    LambdaAnnotationMismatch, LambdaEscapeSlot, TempSlot, TypedAssignMismatch, UfcsCallArgs,
-    UnknownFieldRead, ValueCallFact, ValueCallKind, range_key,
+    LambdaAnnotationMismatch, LambdaEscapeSlot, OperatorMismatch, OperatorProblem, TempSlot,
+    TypedAssignMismatch, UfcsCallArgs, UnknownFieldRead, ValueCallFact, ValueCallKind, range_key,
 };
 
 /// Read-only context shared by every body inferred in the same SCC round.
@@ -236,6 +239,8 @@ pub(super) struct BodyResult {
     pub unknown_field_reads: Vec<UnknownFieldRead>,
     /// See [`super::IndexMismatch`].
     pub index_mismatches: Vec<IndexMismatch>,
+    /// See [`super::OperatorMismatch`].
+    pub operator_mismatches: Vec<OperatorMismatch>,
     /// Issue #1994: see [`super::LambdaAnnotationMismatch`]. Recorded
     /// unconditionally by every `infer_lambda` call this body walk reaches
     /// (including nested lambdas); reported only by strict mode, as
@@ -330,6 +335,7 @@ fn new_pass<'a, 'b>(
         field_assign_mismatches: Vec::new(),
         unknown_field_reads: Vec::new(),
         index_mismatches: Vec::new(),
+        operator_mismatches: Vec::new(),
         temp_init_shapes: BTreeMap::new(),
         reassigned_temps: BTreeSet::new(),
         pending_inferred_field_assign_mismatches: Vec::new(),
@@ -467,6 +473,7 @@ pub(super) fn infer_def_body(def: &super::Def<'_>, ctx: &BodyCtx<'_>) -> BodyRes
             .collect(),
         field_assign_mismatches: pass.field_assign_mismatches,
         index_mismatches: pass.index_mismatches,
+        operator_mismatches: pass.operator_mismatches,
         unknown_field_reads: pass
             .unknown_field_reads
             .into_iter()
@@ -519,32 +526,6 @@ fn fold_literal_int_bound(expr: &Expr) -> Option<i64> {
         }
         _ => None,
     }
-}
-
-/// The type of `-x`: `-true` is the int -1.
-fn negated(ty: Ty) -> Ty {
-    if ty == Ty::Bool { Ty::Int } else { ty }
-}
-
-/// Whether `(l, r)` is the `string`/scalar display-concatenation shape
-/// `+` accepts under strict types (issue #1911, spec §4): a `string` paired
-/// with an `int`, `float` or `bool` (#3823), in either operand order. Mirrors
-/// `value_ops::binary_op`'s `String` `Add` arms exactly — the runtime is the
-/// compatibility floor, so this stays a straight port of which pairs it
-/// accepts, not a broader "string + T" rule.
-///
-/// `pub(crate)` (issue #1900 review finding) so `structs::check_field_
-/// assign_mismatch` can apply the identical carve-out to a *dotted* target
-/// (`~ v.s += 5`) — that check resolves the field's declared type only
-/// after the shape walk, well after this module's own `Stmt::Assignment`
-/// arm has already computed (and discarded) a root-only `target_ty` that
-/// cannot see the field type, so the guard has to be re-applied at the
-/// field-resolved point instead of reused from here directly.
-pub(crate) fn is_string_concat(l: &Ty, r: &Ty) -> bool {
-    matches!(
-        (l, r),
-        (Ty::String, Ty::Int | Ty::Float | Ty::Bool) | (Ty::Int | Ty::Float | Ty::Bool, Ty::String)
-    )
 }
 
 /// The type a body shows for a param or return, with what it leaves unknown
@@ -602,30 +583,6 @@ fn ink_function_type(name: &str, args: &[Ty]) -> Ty {
         }
         _ => Ty::Unknown,
     }
-}
-
-/// The result of a vector or matrix operator whose two sides have different
-/// types (issue #3771). `None` means there is no such operator. These are
-/// the rows `value_ops::tower_binary_op` implements, and the ones it refuses
-/// (`scalar * mat`, `quat * scalar`, sizes that don't match) are left out
-/// here too. When both sides have the same type, [`unify`] is enough.
-fn mixed_tower_result(op: InfixOp, l: &Ty, r: &Ty) -> Option<Ty> {
-    use TowerTy::{Mat2, Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
-    let kind = match (op, l, r) {
-        (InfixOp::Mul, Ty::Tower(l), Ty::Tower(r)) => match (l, r) {
-            (Mat2, Vec2) | (Mat3 | Quat, Vec3) | (Mat4, Vec4) => r,
-            _ => return None,
-        },
-        (InfixOp::Mul, Ty::Tower(t @ (Vec2 | Vec3 | Vec4 | Mat2 | Mat3 | Mat4)), n)
-        | (InfixOp::Mul, n, Ty::Tower(t @ (Vec2 | Vec3 | Vec4)))
-        | (InfixOp::Div, Ty::Tower(t @ (Vec2 | Vec3 | Vec4)), n)
-            if matches!(n, Ty::Int | Ty::Float) =>
-        {
-            t
-        }
-        _ => return None,
-    };
-    Some(Ty::Tower(*kind))
 }
 
 /// A temp that the current frame declares: `~ temp`, `let`, `for`, `if … as`.
@@ -697,6 +654,8 @@ struct InferPass<'a, 'b> {
     unknown_field_reads: Vec<(UnknownFieldRead, Option<DefinitionId>)>,
     /// See [`BodyResult::index_mismatches`].
     index_mismatches: Vec<IndexMismatch>,
+    /// See [`BodyResult::operator_mismatches`].
+    operator_mismatches: Vec<OperatorMismatch>,
     /// Issue #2906: an unannotated `~ temp name = expr` local's own
     /// initializer-inferred shape — recorded only when `expr`'s
     /// own inferred type is a concrete `Ty::Struct(_)` (mirrors
@@ -1087,6 +1046,34 @@ impl InferPass<'_, '_> {
             return;
         }
         self.bind_local(def, ty);
+    }
+
+    /// What the body has shown so far about the variable that `expr` names.
+    fn shown_type(&self, expr: &Expr) -> Ty {
+        let Expr::Path(p) = expr else {
+            return Ty::Unknown;
+        };
+        self.resolve(p.range)
+            .map_or(Ty::Unknown, |def| self.local_ty(def))
+    }
+
+    /// An operator works on `ty`, the type written on the variable `expr`, so
+    /// that is what the body shows for it, unless it showed something already.
+    fn confirm_written_type(&mut self, expr: &Expr, ty: &Ty) {
+        if self.own_annotation(expr).is_some() && self.shown_type(expr).is_unknown() {
+            self.observe(expr, ty);
+        }
+    }
+
+    /// Whether `expr` is a parameter whose type is known only from its uses.
+    fn is_inferred_param(&self, expr: &Expr) -> bool {
+        let Expr::Path(p) = expr else { return false };
+        self.resolve(p.range).is_some_and(|def| {
+            let symbol = self.ctx.index.symbols.get(&def);
+            p.segments.len() == 1
+                && !self.annotated.contains_key(&def)
+                && symbol.is_some_and(|info| info.kind == SymbolKind::Param)
+        })
     }
 
     /// Whether `expr` is exactly the expression shape [`Self::observe`]
@@ -2134,13 +2121,20 @@ impl InferPass<'_, '_> {
             Expr::Path(p) => self.infer_path(p),
             Expr::DivertTarget(_) => Ty::Divert,
             Expr::ListLiteral(items) => self.infer_list_literal(items),
-            Expr::Prefix(PrefixOp::Negate, inner) => negated(self.infer_expr(inner)),
-            Expr::Postfix(inner, _) => self.infer_expr(inner),
+            Expr::Prefix(PrefixOp::Negate, inner) => self.infer_negation(inner),
+            Expr::Postfix(inner, op) => {
+                let ty = self.infer_expr(inner);
+                let op = match op {
+                    PostfixOp::Increment => InfixOp::Add,
+                    PostfixOp::Decrement => InfixOp::Sub,
+                };
+                self.changed_type(inner, op, &ty, &Ty::Int).unwrap_or(ty)
+            }
             Expr::Prefix(PrefixOp::Not, inner) => {
                 self.infer_expr(inner); // condition position — no forcing.
                 Ty::Bool
             }
-            Expr::Infix(ie) => self.infer_infix(&ie.lhs, ie.op, &ie.rhs),
+            Expr::Infix(ie) => self.infer_infix(ie),
             Expr::Call(path, args) => self.infer_call(path, args),
             Expr::ArrayLiteral(a) => {
                 let elems: Vec<Ty> = a.elements.iter().map(|e| self.infer_expr(e)).collect();
@@ -2351,7 +2345,73 @@ impl InferPass<'_, '_> {
         Ty::Unknown
     }
 
-    fn infer_infix(&mut self, lhs: &Expr, op: InfixOp, rhs: &Expr) -> Ty {
+    /// The type of `-x`.
+    fn infer_negation(&mut self, inner: &Expr) -> Ty {
+        let ty = self.infer_expr(inner);
+        let ty = self.settled_type(inner, ty);
+        if !operators::is_known(&ty) {
+            return ty;
+        }
+        operators::negate(&ty).unwrap_or_else(|| {
+            self.cannot_work(expr_span(inner), "-", ty, None);
+            Ty::Unknown
+        })
+    }
+
+    /// Record an operator that can't work on the types it is given.
+    fn cannot_work(
+        &mut self,
+        range: Option<TextRange>,
+        op: &'static str,
+        left: Ty,
+        right: Option<Ty>,
+    ) {
+        if let Some(range) = range {
+            let problem = OperatorProblem::Operands { left, right };
+            self.operator_mismatches
+                .push(OperatorMismatch { range, op, problem });
+        }
+    }
+
+    /// The type that `target op= value` or `target++` puts in `target`.
+    /// `None` if it isn't known, or if it can't be right, which is recorded.
+    fn changed_type(
+        &mut self,
+        target: &Expr,
+        op: InfixOp,
+        target_ty: &Ty,
+        value_ty: &Ty,
+    ) -> Option<Ty> {
+        let from = self.settled_type(target, target_ty.clone());
+        if !operators::is_known(&from) || !operators::is_known(value_ty) {
+            return None;
+        }
+        let symbol = if op == InfixOp::Add { "+=" } else { "-=" };
+        let Some(to) = operators::infix(op, &from, value_ty) else {
+            self.cannot_work(expr_span(target), symbol, from, Some(value_ty.clone()));
+            return None;
+        };
+        if to.is_conflicted() {
+            // Items of another list, which `check_declared_assign_target`
+            // compares with the variable's own.
+            return None;
+        }
+        if !unify(&from, &to).is_conflicted() {
+            return Some(to);
+        }
+        if let Some(range) = expr_span(target) {
+            let target = brink_ir::display_expr(target);
+            self.operator_mismatches.push(OperatorMismatch {
+                range,
+                op: symbol,
+                problem: OperatorProblem::Result { target, from, to },
+            });
+        }
+        None
+    }
+
+    fn infer_infix(&mut self, infix: &InfixExpr) -> Ty {
+        let (lhs, op, rhs) = (&*infix.lhs, infix.op, &*infix.rhs);
         let l = self.infer_expr(lhs);
         let r = self.infer_expr(rhs);
         // NS-A2 fault dimension (issue #1108): integer `/` and `mod` raise
@@ -2367,30 +2427,69 @@ impl InferPass<'_, '_> {
                 self.effect_faults_refined = true;
             }
         }
-        // Says nothing new about either side, so neither is `observe`d.
-        if let Some(result) = mixed_tower_result(op, &l, &r) {
-            return result;
+        let mut result = None;
+        let settled_l = self.settled_type(lhs, l.clone());
+        let settled_r = self.settled_type(rhs, r.clone());
+        let known = op != InfixOp::Coalesce
+            && operators::is_known(&settled_l)
+            && operators::is_known(&settled_r);
+        let (l, r) = if known {
+            (settled_l, settled_r)
+        } else {
+            (l, r)
+        };
+        if known {
+            result = operators::infix(op, &l, &r);
+            // A parameter whose uses disagree is an `E066` about all of them,
+            // not an error in whichever comes last.
+            let uses_disagree = unify(&l, &r).is_conflicted()
+                && (self.is_inferred_param(lhs) || self.is_inferred_param(rhs));
+            if result.is_none() && !uses_disagree {
+                let range = infix.ptr.text_range();
+                self.cannot_work(Some(range), op.as_str(), l, Some(r));
+                return if op.gives_bool() {
+                    Ty::Bool
+                } else {
+                    Ty::Unknown
+                };
+            }
+            for (side, ty) in [(lhs, &l), (rhs, &r)] {
+                self.confirm_written_type(side, ty);
+            }
+            // Two types that differ and still work say nothing new about
+            // either side, except that a parameter which looked like an `int`
+            // may be a `float`.
+            let two_lists = matches!((&l, &r), (Ty::List(l), Ty::List(r)) if l != r);
+            let same = operators::same_kind(&l, &r) && (!two_lists || uses_disagree);
+            if let Some(result) = &result
+                && !same
+            {
+                let numeric = |ty: &Ty| matches!(ty, Ty::Int | Ty::Float);
+                if numeric(&l) && numeric(&r) {
+                    for side in [lhs, rhs] {
+                        if self.is_inferred_param(side) {
+                            self.observe(side, &Ty::Float);
+                        }
+                    }
+                }
+                return result.clone();
+            }
         }
-        match op {
-            // String-scalar display concatenation (issue #1911, spec §4):
-            // `+` between a `string` and an `int`/`float`/`bool`, either operand
-            // order, is ink's core display-concat idiom ("t:" + total`,
-            // `keys + ":" + total`) — the runtime already defines it
-            // (`value_ops::binary_op`'s `String` `Add` arms stringify the
-            // other side and produce `string`;
-            // it never faults). Treating `+` as a same-type operator here
-            // marked the other operand `Conflicted` on code that
-            // compiles, runs, and is in the golden corpus today
-            // (`tests/tier1-native/for-k-v`) — the compatibility floor is
-            // "don't reject what the runtime accepts". Scoped narrowly to
-            // match that floor exactly: `Add` only (the runtime defines no
-            // such `Sub`/`Mul`/`Div`/`Mod`), and those three types only (a
-            // `string` with anything else falls through to the general
-            // same-type unify below and reports `E066`). Neither operand's
-            // own type is unified with the other's — concatenation
-            // observes nothing new about either side, unlike the general
-            // arithmetic arm's cross-side `observe` calls.
-            InfixOp::Add if is_string_concat(&l, &r) => Ty::String,
+        // A variable with a written type has been dealt with above.
+        let observe_both = |pass: &mut Self, joined: &Ty| {
+            for side in [lhs, rhs] {
+                if !known || pass.own_annotation(side).is_none() {
+                    pass.observe(side, joined);
+                }
+            }
+        };
+        let joined = match op {
+            InfixOp::Add | InfixOp::Sub | InfixOp::Mul | InfixOp::Div | InfixOp::Mod
+                if matches!((&l, &r), (Ty::Unknown, Ty::Bool) | (Ty::Bool, Ty::Unknown)) =>
+            {
+                // A bool counts as a number, so the other side can be any.
+                Ty::Unknown
+            }
             InfixOp::Add
             | InfixOp::Sub
             | InfixOp::Mul
@@ -2398,8 +2497,7 @@ impl InferPass<'_, '_> {
             | InfixOp::Mod
             | InfixOp::Intersect => {
                 let joined = unify(&l, &r);
-                self.observe(lhs, &joined);
-                self.observe(rhs, &joined);
+                observe_both(self, &joined);
                 joined
             }
             InfixOp::Eq
@@ -2409,8 +2507,7 @@ impl InferPass<'_, '_> {
             | InfixOp::LtEq
             | InfixOp::GtEq => {
                 let joined = unify(&l, &r);
-                self.observe(lhs, &joined);
-                self.observe(rhs, &joined);
+                observe_both(self, &joined);
                 Ty::Bool
             }
             // Both operands are condition position — visited above for
@@ -2457,7 +2554,8 @@ impl InferPass<'_, '_> {
                 self.observe(lhs, &expected_lhs);
                 coalesce(&l, &r).unwrap_or(Ty::Conflicted)
             }
-        }
+        };
+        result.unwrap_or(joined)
     }
 
     /// Issue #1909: the **result type** of a UFCS-shaped call
@@ -2693,8 +2791,7 @@ impl InferPass<'_, '_> {
             // second operand (`some(x)` → `Option[typeof x]`; `get(m, k)`'s
             // *return type* — its `observe(key_arg, k)` call still matches
             // on the unshadowed `arg_tys`, so `m`'s annotation alone can
-            // never seed `k`'s inference). See `own_annotation`'s doc for
-            // why `infer_infix` deliberately gets neither slice.
+            // never seed `k`'s inference).
             let read_tys: Vec<Ty> = args
                 .iter()
                 .zip(arg_tys.iter())
@@ -2712,13 +2809,11 @@ impl InferPass<'_, '_> {
     /// iterable). Like [`Self::annotated_callee_ty`], but for the *value*,
     /// not the *callee*.
     ///
-    /// `infer_infix`'s comparison/arithmetic arms deliberately never call
-    /// this: TM-2's "a body use that disagrees with the annotation still
-    /// infers its own concrete type" guarantee (`E063` needs two
-    /// independent derivations, `overlay_never_replaces_a_concrete_
-    /// body_derivation`) depends on those operands seeing `Unknown`, not
-    /// the annotation, on their very first read — this fallback is only
-    /// safe at read sites that don't themselves produce counter-evidence.
+    /// Only for reads that don't also say what the variable's type has to be:
+    /// TM-2's "a body use that disagrees with the annotation still infers its
+    /// own concrete type" (`E063`) compares two types that were found
+    /// separately. An operator doesn't need that. It checks the written type
+    /// itself: see [`Self::settled_type`].
     fn own_annotation(&self, expr: &Expr) -> Option<Ty> {
         let Expr::Path(p) = expr else {
             return None;
@@ -2740,6 +2835,15 @@ impl InferPass<'_, '_> {
             Some(annotation) => fill_unknown(ty, &annotation),
             None => ty,
         }
+    }
+
+    /// The type that an operator works on: what the author wrote on the
+    /// variable, or `ty`, which its uses gave. A use that disagrees with the
+    /// written type is an error of its own.
+    fn settled_type(&self, expr: &Expr, ty: Ty) -> Ty {
+        self.own_annotation(expr)
+            .filter(operators::is_known)
+            .unwrap_or(ty)
     }
 
     /// Capture the current value of every frame-scoped field (issue #1816)
@@ -2773,6 +2877,7 @@ impl InferPass<'_, '_> {
             field_assign_mismatches: _,
             unknown_field_reads: _,
             index_mismatches: _,
+            operator_mismatches: _,
             // Drained once per whole-body walk by
             // `resolve_pending_field_assign_mismatches` — see its own doc.
             pending_inferred_field_assign_mismatches: _,
@@ -4164,6 +4269,32 @@ impl InferPass<'_, '_> {
         }
     }
 
+    /// The types on both sides of `target = value`, `+=` or `-=`.
+    fn infer_assignment(&mut self, a: &Assignment) {
+        let target_ty = self.infer_place(&a.target);
+        let mut ty = self.infer_expr(&a.value);
+        let value_ty = ty.clone();
+        if let Some(op) = operators::of_assignment(a.op) {
+            let mistakes = self.operator_mismatches.len();
+            let written = self.settled_type(&a.value, ty.clone());
+            let changed = self.changed_type(&a.target, op, &target_ty, &written);
+            if self.operator_mismatches.len() > mistakes {
+                return;
+            }
+            ty = changed.unwrap_or(ty);
+        }
+        // Compares with the target's written type, so it goes before `observe`,
+        // which may make the target `Conflicted` (issue #1877).
+        self.check_declared_assign_target(&a.target, &ty);
+        // Gets the value's own type: that of the field is only known once
+        // `structs::check_field_assign_mismatch` has looked it up.
+        self.check_declared_field_assign_target(&a.target, a.op, &value_ty);
+        self.observe(&a.target, &ty);
+        if a.op == AssignOp::Set || ty != target_ty {
+            self.record_bare_reassignment(&a.target);
+        }
+    }
+
     fn infer_stmt(&mut self, stmt: &Stmt) {
         match stmt {
             Stmt::Content(c) => self.infer_content(c),
@@ -4180,41 +4311,7 @@ impl InferPass<'_, '_> {
                 self.bind_temp(t, id, &ty);
             }
             Stmt::Assignment(a) => {
-                let target_ty = self.infer_place(&a.target);
-                let ty = self.infer_expr(&a.value);
-                // Issue #1911 review finding: `+=` reaches the exact same
-                // string-numeric display-concat shape as infix `+`
-                // (`infer_infix`'s `is_string_concat` arm, spec §4)
-                // — `keys += total` desugars to the same runtime
-                // `String`/`Int`|`Float` `Add` arm as `keys = keys + total`,
-                // so it must skip the same-type declared-check/observe pair
-                // below exactly like that arm skips unify: `check_declared_
-                // assign_target` would otherwise report `keys`'s declared
-                // `string` vs the numeric RHS as E063, and `observe`'s join
-                // would otherwise drive `keys` to `Ty::Conflicted` (E066) —
-                // both false positives on legal, running ink.
-                let is_string_concat_add =
-                    a.op == AssignOp::Add && is_string_concat(&target_ty, &ty);
-                if !is_string_concat_add {
-                    // Issue #1877: the RHS type checked against the target's
-                    // already-known declared type — must run *before*
-                    // `observe` below, which is what may drive the target
-                    // Conflicted (see `check_declared_assign_target`'s doc
-                    // for the ordering).
-                    self.check_declared_assign_target(&a.target, &ty);
-                    // Issue #1900: the dotted sibling of the check above —
-                    // see `check_declared_field_assign_target`'s own doc.
-                    // `a.op` rides along (issue #1900 review finding) because
-                    // `target_ty` above is only the ROOT's type for a dotted
-                    // path — the `+=` string-numeric carve-out can only be
-                    // decided once the field's own declared type is known,
-                    // which happens later in `structs::check_field_assign_
-                    // mismatch`.
-                    self.check_declared_field_assign_target(&a.target, a.op, &ty);
-                    self.observe(&a.target, &ty);
-                    // Issue #2906: see `record_bare_reassignment`'s own doc.
-                    self.record_bare_reassignment(&a.target);
-                }
+                self.infer_assignment(a);
                 self.record_write(&a.target);
                 // T2 §8 (issue #872): see `record_fn_write`.
                 let origin = self.fn_literal_write_origin(&a.value);
@@ -4418,22 +4515,7 @@ impl InferPass<'_, '_> {
                 self.bind_temp(t, id, &ty);
             }
             BlockStmt::Assignment(a) => {
-                let target_ty = self.infer_place(&a.target);
-                let ty = self.infer_expr(&a.value);
-                // Issue #1911: see `Stmt::Assignment`'s twin above — the
-                // string-numeric `+=` display-concat carve-out.
-                let is_string_concat_add =
-                    a.op == AssignOp::Add && is_string_concat(&target_ty, &ty);
-                if !is_string_concat_add {
-                    // Issue #1877: see `Stmt::Assignment`'s twin above.
-                    self.check_declared_assign_target(&a.target, &ty);
-                    // Issue #1900: see `Stmt::Assignment`'s twin above,
-                    // `a.op` included for the same reason.
-                    self.check_declared_field_assign_target(&a.target, a.op, &ty);
-                    self.observe(&a.target, &ty);
-                    // Issue #2906: see `Stmt::Assignment`'s twin above.
-                    self.record_bare_reassignment(&a.target);
-                }
+                self.infer_assignment(a);
                 self.record_write(&a.target);
                 // T2 §8 (issue #872): see `Stmt::Assignment`'s twin above.
                 let origin = self.fn_literal_write_origin(&a.value);
@@ -4634,6 +4716,7 @@ mod tests {
             field_assign_mismatches: Vec::new(),
             unknown_field_reads: Vec::new(),
             index_mismatches: Vec::new(),
+            operator_mismatches: Vec::new(),
             temp_init_shapes: BTreeMap::new(),
             reassigned_temps: BTreeSet::new(),
             pending_inferred_field_assign_mismatches: Vec::new(),

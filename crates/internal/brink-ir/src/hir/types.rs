@@ -2979,6 +2979,30 @@ impl PostfixOp {
 }
 
 impl InfixOp {
+    /// Whether the result is a bool, whatever the operands are.
+    #[must_use]
+    pub fn gives_bool(self) -> bool {
+        match self {
+            Self::Eq
+            | Self::NotEq
+            | Self::Lt
+            | Self::Gt
+            | Self::LtEq
+            | Self::GtEq
+            | Self::And
+            | Self::Or
+            | Self::Has
+            | Self::HasNot => true,
+            Self::Add
+            | Self::Sub
+            | Self::Mul
+            | Self::Div
+            | Self::Mod
+            | Self::Intersect
+            | Self::Coalesce => false,
+        }
+    }
+
     /// Operator symbol as a string.
     #[must_use]
     pub fn as_str(self) -> &'static str {

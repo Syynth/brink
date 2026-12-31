@@ -319,9 +319,8 @@ fn total_exceedance_on_division_is_e109() {
 fn total_exceedance_on_a_faulting_stdlib_verb_is_e109() {
     // `min` carries `NotOrderable`/`StdlibWrongType` fault paths — §4b's
     // "orderings carry faults unconditionally" (mode-independent rows).
-    let diags = analyze(
-        "=== function lowest(a: Array<int>) ===\n@[effects(total)]\n~ return min(a) or 0\n",
-    );
+    let diags =
+        analyze("=== function lowest(a: Array<int>) ===\n@[effects(total)]\n~ return min(a)\n");
     assert_eq!(codes(&diags), vec![DiagnosticCode::E109], "{diags:?}");
 }
 

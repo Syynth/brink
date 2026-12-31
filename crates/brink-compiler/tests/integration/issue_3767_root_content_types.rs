@@ -103,7 +103,7 @@ fn a_mistake_at_the_top_is_the_same_error_as_in_a_knot() {
         ("~ remove(a, 0)", &["E149"]),
         ("~ temp z = ext(1)\n{z}", &["E065"]),
         ("~ temp z = 1\n~ z = \"a\"\n{z}", &["E066"]),
-        ("~ temp q = #[1]\n{q + 1}", &["E066"]),
+        ("~ temp q = #[1]\n{q + 1}", &["E063"]),
         ("~ temp z = v()\n{z}", &["E065", "E067"]),
         ("~ g = v()", &["E067"]),
         // Nested positions.

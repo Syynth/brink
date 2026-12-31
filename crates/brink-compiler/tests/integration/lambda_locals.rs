@@ -208,7 +208,7 @@ fn a_parameter_takes_its_type_from_the_variable() {
 fn a_lambda_that_disagrees_with_its_variables_type() {
     // The parameter is a string, whatever the lambda does with it.
     let got = run("let f: fn(string): int = |x| x * 2;\n  return f(\"a\");");
-    assert_eq!(got, error("E174", "x"));
+    assert_eq!(got, error("E063", "x * 2"));
     // A type on the parameter wins, so the lambda as a whole doesn't fit.
     let got = run("let f: fn(string): int = |x: int| x * 2;\n  return 1;");
     assert_eq!(got, error("E063", "f"));
