@@ -445,3 +445,63 @@ divert={target == -> new_name:same|different}
         "without #@was the divert-target value stays the stale id: {output:?}"
     );
 }
+
+/// Plays `before`, saves, and plays `after` from that save.
+fn reload(before: &str, after: &str) -> String {
+    let mut story = link_story(&compile(before));
+    run_to_terminal(&mut story);
+    let save = story.save_state();
+
+    let mut story = link_story(&compile(after));
+    let report = story.load_state(&save);
+    assert!(report.is_clean(), "{report:?}");
+    run_to_terminal(&mut story)
+}
+
+#[test]
+fn a_renamed_list_keeps_its_value_and_its_items() {
+    let output = reload(
+        "LIST loot = sword, shield, potion\n\
+         VAR held = (sword)\n\
+         ~ loot = (shield, potion)\n\
+         -> END\n",
+        "VAR first = 0\n\
+         #@was(loot)\n\
+         LIST gear = sword, shield, potion\n\
+         VAR held = ()\n\
+         {gear} / {held} / {LIST_ALL(held)}\n\
+         -> END\n",
+    );
+    assert_eq!(output, "shield, potion / sword / sword, shield, potion\n");
+}
+
+/// The save knows only the old module with the old names in it.
+#[test]
+fn a_save_from_before_two_renames_still_loads() {
+    let output = reload(
+        "#@module(quest_3)\n\
+         VAR first = 0\n\
+         VAR hp = 7\n\
+         VAR target = -> camp.fire\n\
+         -> camp.fire\n\
+         === camp ===\n\
+         -> DONE\n\
+         = fire\n\
+         -> DONE\n",
+        "#@module(quest_4)\n\
+         #@was(quest_3)\n\
+         VAR first = 0\n\
+         #@was(hp)\n\
+         VAR health = 1\n\
+         VAR target = -> base\n\
+         {health} {READ_COUNT(-> base.hearth)} {target == -> base.hearth}\n\
+         -> END\n\
+         === base ===\n\
+         #@was(camp)\n\
+         -> DONE\n\
+         = hearth\n\
+         #@was(fire)\n\
+         -> DONE\n",
+    );
+    assert_eq!(output, "7 1 true\n");
+}
