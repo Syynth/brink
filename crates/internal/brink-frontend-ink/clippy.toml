@@ -1,0 +1,16 @@
+# Issue #801 determinism enforcement, scoped to this crate (own file so the
+# workspace-root `clippy.toml`'s `allow-*-in-tests` settings still need
+# restating here — clippy uses the nearest clippy.toml, it does not merge).
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-dbg-in-tests = true
+allow-print-in-tests = true
+
+# Bare std hashed collections leak per-process iteration order into whatever
+# iterates them (the #795 regression). `brink-ir`, where this code used to be,
+# bans them for the same reason.
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "HashMap iteration order is nondeterministic across processes (issue #801, #795 regression); use BTreeMap." },
+    { path = "std::collections::HashSet", reason = "HashSet iteration order is nondeterministic across processes (issue #801, #795 regression); use BTreeSet." },
+    { path = "std::hash::DefaultHasher", reason = "not stable across Rust releases; mint persisted hashes with brink_format::IdHasher (or content_hash for text), #3740" },
+]

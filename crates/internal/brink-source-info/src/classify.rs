@@ -7,7 +7,7 @@
 //! # Ruled semantics (2026-08-02, do not re-derive)
 //!
 //! Unlike the compiler's own claiming walk
-//! ([`brink_ir::hir::lower_native::element::try_claim`], which stops at the
+//! ([`brink_frontend_native::element::try_claim`], which stops at the
 //! first handler whose pattern matches — it is rewriting the line into one
 //! call, so it only ever needs the winner), this walk tries **every**
 //! entry in `projection.entries` against the line, in the projection's own
@@ -53,7 +53,7 @@
 //!   `classify_line_compiled` themselves.** Whether a line is a scene
 //!   heading, a cue, plain content, etc. ([`brink_ir::ElementKind`]) is a
 //!   structural fact about the line's own syntax shape, computed once
-//!   already by [`brink_ir::hir::lower_native::element::candidate`] at
+//!   already by [`brink_frontend_native::element::candidate`] at
 //!   compile time — a full-CST classification (parenthetical is
 //!   chain-gated: it only exists directly after a live cue, so a *single
 //!   line of bare text* cannot answer it correctly in isolation). **#2113
@@ -215,7 +215,7 @@ pub(crate) fn classify_line_compiled(
 // ─── Node-aware classification (issue #2351) ─────────────────────────
 //
 // `classify_line`/`classify_line_compiled` above match a pattern against
-// the WHOLE line text handed to them. `brink_ir::hir::lower_native::element`'s
+// the WHOLE line text handed to them. `brink_frontend_native::element`'s
 // own `candidate`/`try_claim` — the compiler's real claiming path — never
 // does that: it selects a SUB-NODE first (a `CUE`'s `CUE_NAME` alone, a
 // `PARENTHETICAL`'s inner `TEXT` alone, a `SCENE_HEADING`'s `SCENE_TITLE`
@@ -229,7 +229,7 @@ pub(crate) fn classify_line_compiled(
 // copies of the same selection rules in sync by hand.
 
 /// Classify the CST node `node` — one of the five shapes
-/// [`brink_ir::hir::lower_native::element::candidate`] recognizes (`CUE`,
+/// [`brink_frontend_native::element::candidate`] recognizes (`CUE`,
 /// `COMPACT_CUE`, `PARENTHETICAL`, `SCENE_HEADING`, or a wholly-literal
 /// `CONTENT_LINE`) — against an already-[`compile_entries`]-compiled
 /// pattern set, matching the exact sub-node text `candidate`/`try_claim`
@@ -253,7 +253,7 @@ pub(crate) fn classify_node_compiled(
     node: &SyntaxNode,
 ) -> Option<LineClassification> {
     let node_start = node.text_range().start();
-    let (_kind, text_node) = brink_ir::hir::lower_native::candidate(node)?;
+    let (_kind, text_node) = brink_frontend_native::candidate(node)?;
     // `text_node` is always a descendant of `node` (one of its children, or
     // a child's child for `SCENE_HEADING`), so its start never precedes
     // `node`'s own — this subtraction never underflows.
@@ -261,7 +261,7 @@ pub(crate) fn classify_node_compiled(
     let text = text_node.text().to_string();
     let classification = classify_line_compiled(compiled, local_base, &text);
     // Issue #2351 review finding: mirror `try_claim`'s own attach-mode
-    // decline (`hir::lower_native::element`'s `if is_attach &&
+    // decline (`brink_frontend_native::element`'s `if is_attach &&
     // !extra_tags.is_empty() { return None; }`) — an attach handler has
     // nowhere to carry a tag-bearing claim's tags at all
     // (`build_attach_stmts` never emits a `Stmt::Content`), so the real
@@ -274,7 +274,7 @@ pub(crate) fn classify_node_compiled(
     // so the two gates can never drift apart.
     if let Some(winner) = &classification.matched
         && winner.attach.is_some()
-        && brink_ir::hir::lower_native::has_trailing_tags(node)
+        && brink_frontend_native::has_trailing_tags(node)
     {
         return Some(LineClassification::default());
     }
@@ -283,7 +283,7 @@ pub(crate) fn classify_node_compiled(
 
 /// The innermost node in `node`'s own ancestor chain (`node` itself,
 /// first) that is one of the five CST shapes
-/// [`brink_ir::hir::lower_native::element::candidate`] recognizes as a claim
+/// [`brink_frontend_native::element::candidate`] recognizes as a claim
 /// candidate — issue #2351. Lets a caller that only holds a token/offset
 /// derived starting point (e.g. `root.token_at_offset(offset)` then
 /// `.parent()`) find the right node to hand to
@@ -298,7 +298,7 @@ pub(crate) fn classify_node_compiled(
 #[must_use]
 pub fn nearest_element_candidate(node: &SyntaxNode) -> Option<SyntaxNode> {
     std::iter::successors(Some(node.clone()), SyntaxNode::parent)
-        .find(|n| brink_ir::hir::lower_native::candidate(n).is_some())
+        .find(|n| brink_frontend_native::candidate(n).is_some())
 }
 
 /// One named capture a matched pattern bound, as a span into the **real
@@ -387,7 +387,7 @@ impl LineClassification {
 /// `base` is the absolute source offset `text`'s own start sits at, so
 /// every [`ClassifiedCapture::range`] this returns points at real source —
 /// the same `base`-plus-local-offset composition
-/// [`brink_ir::hir::lower_native::element::try_claim`] uses for
+/// [`brink_frontend_native::element::try_claim`] uses for
 /// [`brink_ir::ElementCapture::range`]. A caller classifying an in-memory
 /// line with no real source position yet (e.g. scratch text) may pass
 /// [`TextSize::from`]`(0)` and treat the resulting ranges as
@@ -406,7 +406,7 @@ impl LineClassification {
 /// # Trim contract
 ///
 /// `text` is trimmed before any pattern is tried, exactly the convention
-/// [`brink_ir::hir::lower_native::element::try_claim`] and the TS editor's own
+/// [`brink_frontend_native::element::try_claim`] and the TS editor's own
 /// classifier (`packages/ink-editor/src/dialect.ts`) both use: `base` is
 /// advanced by the leading-whitespace byte count so every returned range
 /// still lands on real source, and a whitespace-only `text` short-circuits
@@ -793,8 +793,7 @@ flow main() {
 
         let parse = brink_syntax_native::parse(src);
         let tree = parse.tree();
-        let (hir, _manifest, diags) =
-            brink_ir::hir::lower_native::lower(brink_ir::FileId(0), &tree);
+        let (hir, _manifest, diags) = brink_frontend_native::lower(brink_ir::FileId(0), &tree);
         assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
         (hir, tree.syntax().clone())
     }
@@ -983,7 +982,7 @@ flow main() {
     /// two review-finding regression tests below — parses `src`, locates
     /// the token at `probe_needle`'s own start, and walks up to the
     /// nearest [`nearest_element_candidate`]. Mirrors `lower_src`'s own
-    /// `AstNode` import, but skips `hir::lower_native::lower` entirely:
+    /// `AstNode` import, but skips `brink_frontend_native::lower` entirely:
     /// these two tests exercise `classify_node_compiled` directly against
     /// a synthetic [`ClaimHandlerDecl`] set, not the compiler's own
     /// claiming record, so there is nothing for a full lowering pass to
@@ -1019,7 +1018,7 @@ flow main() {
     }
 
     /// Issue #2351's review finding: `classify_node_compiled` must mirror
-    /// `try_claim`'s own attach-mode decline (`hir::lower_native::element`'s
+    /// `try_claim`'s own attach-mode decline (`brink_frontend_native::element`'s
     /// `if is_attach && !extra_tags.is_empty() { return None; }`) — an
     /// attach handler has nowhere to carry a tag-bearing claim's tags at
     /// all, so the real compiler declines the WHOLE line rather than

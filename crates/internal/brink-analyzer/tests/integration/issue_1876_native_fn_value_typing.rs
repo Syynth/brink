@@ -38,7 +38,7 @@ fn infer_native(src: &str) -> (InferenceResult, SymbolIndex) {
         "fixture must parse cleanly: {:?}",
         parse.errors()
     );
-    let (hir, manifest, diags) = brink_ir::hir::lower_native::lower(FileId(0), &parse.tree());
+    let (hir, manifest, diags) = brink_frontend_native::lower(FileId(0), &parse.tree());
     assert!(
         diags.is_empty(),
         "unexpected lowering diagnostics: {diags:?}"
@@ -49,7 +49,7 @@ fn infer_native(src: &str) -> (InferenceResult, SymbolIndex) {
 /// The ink counterpart of [`infer_native`], for the surface-split assertion.
 fn infer_ink(src: &str) -> (InferenceResult, SymbolIndex) {
     let parsed = brink_syntax::parse(src);
-    let (hir, manifest, _diags) = brink_ir::lower(FileId(0), &parsed.tree());
+    let (hir, manifest, _diags) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
     infer(&hir, &manifest)
 }
 
@@ -170,7 +170,7 @@ fn the_same_bare_name_stays_a_visit_count_in_ink() {
 #[test]
 fn a_native_bare_name_reference_is_harvested_as_a_creation_site() {
     let parse = brink_syntax_native::parse(NATIVE_SRC);
-    let (hir, manifest, _diags) = brink_ir::hir::lower_native::lower(FileId(0), &parse.tree());
+    let (hir, manifest, _diags) = brink_frontend_native::lower(FileId(0), &parse.tree());
     let (index, _diags) = brink_analyzer::symbol_index(&[(FileId(0), &manifest)]);
     let (resolutions, _diags) = brink_analyzer::resolve(
         FileId(0),

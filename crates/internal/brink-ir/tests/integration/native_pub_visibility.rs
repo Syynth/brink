@@ -35,7 +35,7 @@ fn lower_brink(file: FileId, src: &str) -> (HirFile, SymbolManifest) {
         "native fixture must parse cleanly: {:?}",
         parsed.errors()
     );
-    let (hir, manifest, diags) = brink_ir::hir::lower_native::lower(file, &parsed.tree());
+    let (hir, manifest, diags) = brink_frontend_native::lower(file, &parsed.tree());
     assert!(diags.is_empty(), "native fixture lowering: {diags:?}");
     (hir, manifest)
 }

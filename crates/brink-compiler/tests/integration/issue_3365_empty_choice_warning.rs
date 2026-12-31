@@ -3,7 +3,7 @@
 //! completely empty" warning.
 //!
 //! `issue_3365_empty_choice_diagnostic.rs` (in `brink-ir`) pins the
-//! shape-by-shape firing rule directly against `hir::lower`. This file
+//! shape-by-shape firing rule directly against `brink_frontend_ink`. This file
 //! proves the same diagnostic actually reaches an author through the real
 //! `brink_compiler::compile` entry point — the issue's own repro compiles
 //! clean (warning, not an error) and is `[lints]`-overridable like its

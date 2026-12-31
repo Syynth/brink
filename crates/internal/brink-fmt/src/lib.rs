@@ -13,8 +13,6 @@
 //!
 //! [`format`] is a thin orchestrator that runs the three stages in order.
 
-use brink_ir::hir;
-
 mod classify;
 mod depth;
 mod render;
@@ -80,7 +78,7 @@ pub fn format(source: &str, config: &FormatConfig) -> String {
     // Lower to HIR to get structural nesting information.
     let file_id = brink_ir::FileId(0);
     let tree = parse.tree();
-    let (hir_file, _, _) = hir::lower(file_id, &tree);
+    let (hir_file, _, _) = brink_frontend_ink::lower(file_id, &tree);
 
     // Build a depth map from HIR: line number → indentation depth.
     let line_starts = depth::build_line_starts(source);

@@ -76,7 +76,7 @@ Production lines, excluding inline `#[cfg(test)]` blocks.
 | `brink-ir/src/hir/diagnostics.rs` | 1,749 | 1,749 | **inherent** — new; see exemplar below |
 | `brink-ir/src/hir/types.rs` | 1,433 | 1,433 | **split (done, this PR)** — was 3,170 prod, the largest production file in the repo before this PR; now below the ≥1,500 threshold, see exemplar below |
 | `brink-analyzer/src/strict.rs` | 4,111 | 1,539 | **test-extraction** — 63% inline tests |
-| `brink-ir/src/hir/emit_native.rs` | 1,517 | 1,513 | **inherent** — one emitter |
+| `brink-frontend-native/src/emit_native.rs` | 1,517 | 1,513 | **inherent** — one emitter |
 | `brink-test-harness/src/bin/compile_bench.rs` | 1,506 | 1,506 | **inherent** — a bench binary |
 
 Everything else at ≥1,500 total lines has under 1,500 production lines and is

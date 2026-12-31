@@ -14,7 +14,7 @@
 //! The comment channel is line-scoped and parsed straight off the source text
 //! ([`parse_suppressions`]); the `@[allow(…)]` channel is *declaration*-scoped
 //! and rides the real `@[…]` annotation grammar, so its scopes are produced by
-//! lowering (`hir::lower_native::annotation`) and travel on
+//! lowering (`brink_frontend_native::annotation`) and travel on
 //! [`crate::HirFile::allow_scopes`]. Both meet here, in
 //! [`apply_suppressions`], so every consumer applies them identically.
 //!

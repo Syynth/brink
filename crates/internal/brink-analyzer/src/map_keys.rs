@@ -243,7 +243,7 @@ fn non_key_domain_kind(expr: &Expr) -> Option<(&'static str, Option<TextRange>)>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brink_ir::hir::lower;
+    use brink_frontend_ink::lower;
 
     fn build(src: &str) -> HirFile {
         let parsed = brink_syntax::parse(src);
@@ -257,12 +257,12 @@ mod tests {
     }
 
     /// Native-lowered HIR — lambdas exist only on the native surface, so the
-    /// #1764 fixtures below must go through `lower_native` (the same reason
+    /// #1764 fixtures below must go through `brink-frontend-native` (the same reason
     /// `coalesce`'s own `build_native` helper exists).
     fn build_native(src: &str) -> HirFile {
         let parsed = brink_syntax_native::parse(src);
         assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
-        let (hir, _manifest, _diag) = brink_ir::hir::lower_native::lower(FileId(0), &parsed.tree());
+        let (hir, _manifest, _diag) = brink_frontend_native::lower(FileId(0), &parsed.tree());
         hir
     }
 

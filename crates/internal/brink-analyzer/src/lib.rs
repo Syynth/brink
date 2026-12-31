@@ -1220,7 +1220,7 @@ EXTERNAL add_state(who)
     fn lower(src: &str) -> (brink_ir::hir::HirFile, brink_ir::SymbolManifest) {
         let parsed = brink_syntax::parse(src);
         let tree = parsed.tree();
-        let (hir, manifest, diags) = brink_ir::hir::lower(FileId(0), &tree);
+        let (hir, manifest, diags) = brink_frontend_ink::lower(FileId(0), &tree);
         assert!(diags.is_empty(), "lowering diagnostics: {diags:?}");
         (hir, manifest)
     }
@@ -1366,7 +1366,7 @@ EXTERNAL add_state(who)
 
     fn lower_one(src: &str) -> (brink_ir::hir::HirFile, brink_ir::SymbolManifest) {
         let parsed = brink_syntax::parse(src);
-        let (hir, manifest, diags) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, diags) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
         assert!(diags.is_empty(), "lowering diagnostics: {diags:?}");
         (hir, manifest)
     }

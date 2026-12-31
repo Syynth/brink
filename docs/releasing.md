@@ -27,7 +27,8 @@ dependency closure must be on the registry. We publish the closure.
 
 **Published (~20 crates):** the front doors `brink-runtime`, `bevy-brink`,
 `brink-compiler`, `brink-cli`, `brink-lsp`, plus every internal crate in their
-closures (`brink-format`, `brink-syntax`, `brink-ir`, `brink-analyzer`,
+closures (`brink-format`, `brink-syntax`, `brink-ir`, `brink-frontend-ink`,
+`brink-frontend-native`, `brink-source-info`, `brink-analyzer`,
 `brink-db`, `brink-driver`, `brink-fmt`, `brink-ide`, `brink-intl`,
 `brink-codegen-inkb`, `bevy-brink-derive`, `xliff2`).
 
@@ -44,11 +45,11 @@ release-plz bumps the workspace version and those dep versions in lockstep.
 
 ### Publish surface: build.rs worktree stamp (#2759)
 
-Three of the five packages the `scripts/check-target-freshness.mjs`
+Five of the seven packages the `scripts/check-target-freshness.mjs`
 worktree-collision check tracks — `brink-runtime`, `brink-ir`,
-`brink-syntax-native` — are published crates.io crates (see "What gets
+`brink-frontend-ink`, `brink-frontend-native`, `brink-syntax-native` — are published crates.io crates (see "What gets
 published" above); the other two, `brink-respell` and `brink-test-harness`,
-already carry `publish = false`. All five carry a small `build.rs` (#2759)
+already carry `publish = false`. All seven carry a small `build.rs` (#2759)
 that writes this repo's pump-worktree convention (`CARGO_MANIFEST_DIR` into
 an `OUT_DIR` stamp file) so the freshness check can prove which live
 worktree last built a shared-cache artifact.

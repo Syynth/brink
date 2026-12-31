@@ -347,7 +347,7 @@ fn declared_fn_type(
     // resolution in a way that is user-visible: a same-named global in an
     // unrelated, non-importing file suppressing this typing even though
     // lowering would still resolve the bare name to the local knot. For
-    // the cross-file case it cannot: `lower_native::decl::{lower_var_decl,
+    // the cross-file case it cannot: `brink_frontend_native::decl::{lower_var_decl,
     // lower_const_decl, lower_flags_decl}` hard-code `visibility: None`
     // for every native `VAR`/`CONST`/`LIST` (no annotation grammar
     // overrides it, unlike ink's `#@public`/`#@private` tags), and a

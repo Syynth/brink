@@ -550,7 +550,7 @@ pub(super) fn lower_assign_target(
 /// A lambda's captured variable is refused in the same places (`E156`,
 /// #3760): the lambda holds a copy, so the change would be lost. Plain
 /// assignments to one are mostly caught earlier, by
-/// `hir::lower_native::lambda::check_capture_writes`.
+/// `brink_frontend_native::lambda::check_capture_writes`.
 ///
 /// Returns `true` (diagnosed, caller must stop and lower nothing) when
 /// `slot` can't change; `false` otherwise.

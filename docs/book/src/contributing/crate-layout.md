@@ -17,8 +17,12 @@ brink is organized as a Cargo workspace with strict dependency rules. The centra
 
 | Crate | Path | Purpose |
 |-------|------|---------|
-| `brink-syntax` | `crates/internal/brink-syntax/` | Lexer, parser, lossless CST, typed AST |
-| `brink-ir` | `crates/internal/brink-ir/` | HIR + LIR intermediate representations, lowering |
+| `brink-syntax` | `crates/internal/brink-syntax/` | `.ink` lexer, parser, lossless CST, typed AST |
+| `brink-syntax-native` | `crates/internal/brink-syntax-native/` | The same for `.brink` |
+| `brink-ir` | `crates/internal/brink-ir/` | HIR + LIR intermediate representations, lowering from HIR to LIR |
+| `brink-frontend-ink` | `crates/internal/brink-frontend-ink/` | Lowers `.ink` to HIR |
+| `brink-frontend-native` | `crates/internal/brink-frontend-native/` | Lowers `.brink` to HIR, and prints HIR as `.brink` |
+| `brink-source-info` | `crates/internal/brink-source-info/` | What an editor shows for each line and token |
 | `brink-analyzer` | `crates/internal/brink-analyzer/` | Cross-file semantic analysis, symbol resolution |
 | `brink-driver` | `crates/internal/brink-driver/` | Pipeline orchestration: file discovery + cross-file analysis |
 | `brink-codegen-inkb` | `crates/internal/brink-codegen-inkb/` | Bytecode codegen: LIR to `StoryData` |
@@ -53,6 +57,7 @@ should target the native (`.brink`) surface — see the NS-T track.
 2. **`brink-lsp`** depends on `brink-analyzer`, NOT on `brink-compiler` — the LSP needs parse through validation, not codegen
 3. **`brink-format`** has no brink-internal dependencies — it is the stable interface layer
 4. **`brink-format`** is the firewall — source-level concepts never leak into the runtime
+5. **`brink-ir`, `brink-analyzer` and `brink-codegen-inkb`** depend on no parser and no frontend — after HIR, the compiler is the same for `.ink` and `.brink` (checked by `scripts/check-layers.mjs`)
 
 These rules enable hot-reload (runtime loads new bytecode without the compiler), compile-time isolation (changing compiler internals doesn't rebuild the runtime), and small runtime binaries for embedding.
 

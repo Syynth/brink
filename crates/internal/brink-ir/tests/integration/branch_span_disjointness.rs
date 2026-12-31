@@ -19,7 +19,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_ir::hir::lower::{EffectSink, LowerScope, lower_simple_body};
+use brink_frontend_ink::{EffectSink, LowerScope, lower_simple_body};
 use brink_ir::{Block, ContentPart, Diagnostic, FileId, Provenance, Stmt};
 use brink_syntax::ast::AstNode;
 
@@ -196,7 +196,7 @@ fn lower_native_knot_body(src: &str) -> (Block, Vec<Diagnostic>) {
         parsed.errors()
     );
     let tree = parsed.tree();
-    let (hir, _manifest, diags) = brink_ir::hir::lower_native::lower(FileId(0), &tree);
+    let (hir, _manifest, diags) = brink_frontend_native::lower(FileId(0), &tree);
     (hir.knots[0].body.clone(), diags)
 }
 

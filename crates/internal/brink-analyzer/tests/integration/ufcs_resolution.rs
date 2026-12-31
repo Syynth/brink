@@ -20,7 +20,6 @@
 
 use brink_analyzer::{AnalysisResult, ModuleMap, ResolvedModule, UfcsVerdict};
 use brink_analyzer::{Checks, HostChecks, test_support};
-use brink_ir::hir::lower_native;
 use brink_ir::{Diagnostic, DiagnosticCode, FileId, HirFile, Name, SymbolManifest, hir::visit};
 
 /// Local piece-function composition for the one test here that needs a
@@ -88,7 +87,7 @@ fn lower(src: &str) -> (HirFile, SymbolManifest) {
         "fixture must parse cleanly: {:?}",
         parse.errors()
     );
-    let (hir, manifest, diags) = lower_native::lower(FileId(0), &parse.tree());
+    let (hir, manifest, diags) = brink_frontend_native::lower(FileId(0), &parse.tree());
     assert!(diags.is_empty(), "lowering diagnostics: {diags:?}");
     (hir, manifest)
 }
@@ -1116,7 +1115,7 @@ fn ink_never_produces_a_multi_segment_callee_path() {
         "== start ==\n~ temp v = f(1)\n~ temp w = knot_a.stitch_b\n-> END\n\n== knot_a ==\n= stitch_b\n-> END\n",
     );
     assert!(parse.errors().is_empty(), "{:?}", parse.errors());
-    let (hir, _manifest, _diags) = brink_ir::hir::lower(FileId(0), &parse.tree());
+    let (hir, _manifest, _diags) = brink_frontend_ink::lower(FileId(0), &parse.tree());
 
     let mut scan = MultiSegmentCalleeScan::default();
     visit::visit(&hir, &mut scan);
@@ -1138,7 +1137,7 @@ fn ink_never_produces_a_multi_segment_callee_path() {
 fn a_dotted_fn_literal_target_is_not_claimed_as_a_ufcs_callee() {
     let parse = brink_syntax::parse("VAR g = 0\n\n== start ==\n~ temp f = #fn(g.greet)\n-> END\n");
     assert!(parse.errors().is_empty(), "{:?}", parse.errors());
-    let (hir, manifest, _diags) = brink_ir::hir::lower(FileId(0), &parse.tree());
+    let (hir, manifest, _diags) = brink_frontend_ink::lower(FileId(0), &parse.tree());
     let files = vec![(FileId(0), &hir, &manifest)];
     let analysis = brink_analyzer::analyze(&files);
     assert!(

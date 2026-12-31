@@ -1014,7 +1014,7 @@ mod tests {
     /// field (`HirFile::allow_scopes`, issue #1161): `hir_file_heap` must
     /// count it — same precedent as `was_directives` (a `Vec<TextRange>`
     /// added by an earlier annotation PR) that this field sits right next
-    /// to. Uses the real native lower (`hir::lower_native::lower`) rather
+    /// to. Uses the real native lower (`brink_frontend_native::lower`) rather
     /// than a hand-built `HirFile`, since `allow_scopes` is only ever
     /// populated by that frontend.
     #[test]
@@ -1036,9 +1036,9 @@ mod tests {
         );
 
         let (empty_hir, _, empty_diags) =
-            brink_ir::hir::lower_native::lower(brink_ir::FileId(0), &empty_parse.tree());
+            brink_frontend_native::lower(brink_ir::FileId(0), &empty_parse.tree());
         let (scoped_hir, _, scoped_diags) =
-            brink_ir::hir::lower_native::lower(brink_ir::FileId(0), &scoped_parse.tree());
+            brink_frontend_native::lower(brink_ir::FileId(0), &scoped_parse.tree());
         assert!(empty_diags.is_empty(), "{empty_diags:?}");
         assert!(scoped_diags.is_empty(), "{scoped_diags:?}");
         assert!(

@@ -135,7 +135,7 @@ impl EditorSession {
 
         let projection = self.session.db().conventions_projection();
         // Issue #2351: when this exact line CST-parses to one of the five
-        // claim-candidate shapes `hir::lower_native::element::candidate`
+        // claim-candidate shapes `brink_frontend_native::element::candidate`
         // recognizes (`CUE`, `COMPACT_CUE`, `PARENTHETICAL`,
         // `SCENE_HEADING`, a wholly-literal `CONTENT_LINE`), classify that
         // node instead of the raw line text — the same sub-node text the
@@ -222,7 +222,7 @@ impl EditorSession {
     ) -> Option<brink_ir::ElementKind> {
         let brink_source_info::LineExplanation::Matched { winner, .. } = explanation else {
             // Only a claimed line ever gets an `ElementMatch` at all —
-            // `hir::lower_native::element::try_claim` never pushes one for
+            // `brink_frontend_native::element::try_claim` never pushes one for
             // a line no handler claims — so a miss has no kind to report.
             return None;
         };

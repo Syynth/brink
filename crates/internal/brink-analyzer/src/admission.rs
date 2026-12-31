@@ -43,7 +43,7 @@
 //!   stitches qualify as `knot.stitch` and labels as `knot[.stitch].label`.
 //!   In the actual lowering, a *promoted* top-level stitch (`= stitch` with
 //!   no enclosing `==knot==`) is declared under `SymbolKind::Stitch` with
-//!   its **bare** name (see `hir::lower::structure::stitch::lower_top_level_stitch`),
+//!   its **bare** name (see `brink_frontend_ink::structure::stitch::lower_top_level_stitch`),
 //!   and a label declared before the first knot (`hir.root_content`) is
 //!   bare too (`brink_ir::symbols::project::qualify_label` with no
 //!   enclosing knot). Both are legitimate, corpus-real shapes, not bugs —
@@ -362,7 +362,7 @@ impl Collector {
         }
         // `""`: a divert-target argument is always author-written, never a
         // block-capture synthesized `Expr::Fragment` (issue #1839's only
-        // producer is `hir::lower_native::element`'s claim/dispatch
+        // producer is `brink_frontend_native::element`'s claim/dispatch
         // rewrite, which never places one here), so `walk_expr`'s `prefix`
         // is dead in this position — no `Stmt::LabeledBlock` can reach it.
         for e in &target.args {
@@ -514,7 +514,7 @@ impl Collector {
     // purpose: `BlockStmt` is a closed set with no `LabeledBlock` variant
     // (`docs/t1b-surface-spec.md` §2's seam rule), and it is lowered by a
     // wholly separate code-ground path that never calls
-    // `hir::lower_native::element`'s claim/dispatch rewrite — so an
+    // `brink_frontend_native::element`'s claim/dispatch rewrite — so an
     // `Expr::Fragment` (issue #1839) can never actually reach `prefix` here.
 
     fn walk_block_stmt(&mut self, bs: &BlockStmt) {
@@ -1027,7 +1027,7 @@ fn check_provenance_kind_consistency(
 // #672-A posture: each malformed-triple fixture is constructed directly
 // (not via a hand-rolled-from-scratch HirFile/SymbolManifest — that would
 // be enormous and brittle) by lowering real, valid `.ink` source through
-// the actual pipeline (`brink_ir::hir::lower`, the same entry point
+// the actual pipeline (`brink_frontend_ink::lower`, the same entry point
 // `lower_file` composes) and then corrupting exactly the one field the
 // check under test cares about. This is "direct" (calls `validate_admission`
 // directly, no salsa) and "pipeline" (the base HIR/manifest is real lowering
@@ -1046,7 +1046,7 @@ mod tests {
     fn lower_src(src: &str) -> (HirFile, SymbolManifest, TextSize) {
         let parsed = brink_syntax::parse(src);
         let tree = parsed.tree();
-        let (hir, manifest, _diags) = brink_ir::hir::lower(FileId(0), &tree);
+        let (hir, manifest, _diags) = brink_frontend_ink::lower(FileId(0), &tree);
         (hir, manifest, TextSize::of(src))
     }
 
@@ -1162,7 +1162,7 @@ mod tests {
     /// Sibling of `e124_knot_param_range_malformed` for `Stitch.params`.
     /// Stitch params have a real ink-dialect surface (`= stitch(x)`, see
     /// `parser/tests/knot/cst.rs::stitch_params_in_stitch_header` and
-    /// `hir::lower::structure::stitch::lower_stitch` ->
+    /// `brink_frontend_ink::structure::stitch::lower_stitch` ->
     /// `lower_knot_params(header.params(), sink)`), so — like the `Knot`
     /// sibling above — the malformed range is stamped onto real lowered
     /// HIR rather than a synthetic node.

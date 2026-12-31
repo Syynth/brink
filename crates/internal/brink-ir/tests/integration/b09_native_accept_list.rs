@@ -10,7 +10,7 @@
 //! # Reachability, honestly
 //!
 //! Every fixture below is real `.brink` source lowered through the actual
-//! `lower_native::lower` entry point (the same one `brink-db`'s
+//! `brink_frontend_native::lower` entry point (the same one `brink-db`'s
 //! `lower_native_file` calls at the compile seam) — not a hand-built
 //! `HirFile`. The "off-list" tests use the #672-A posture
 //! (`brink-analyzer/src/admission.rs`'s own test module doc): lower real,
@@ -23,7 +23,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_ir::hir::lower_native;
 use brink_ir::provenance::NodeClass;
 use brink_ir::{
     Block, Content, Diagnostic, DiagnosticCode, Divert, DivertPath, DivertTarget, FileId, HirFile,
@@ -37,7 +36,7 @@ fn lower_native_fixture(src: &str) -> HirFile {
         "fixture must parse cleanly: {:?}",
         parse.errors()
     );
-    let (hir, _manifest, diags) = lower_native::lower(FileId(0), &parse.tree());
+    let (hir, _manifest, diags) = brink_frontend_native::lower(FileId(0), &parse.tree());
     assert!(
         diags.is_empty(),
         "unexpected lowering diagnostics: {diags:?}"

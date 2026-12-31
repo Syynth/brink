@@ -12,8 +12,7 @@
 // to make HIR. It can't see a `bool` that secretly means "native", or a crate
 // re-exporting a parser's types; both stay a matter for review.
 //
-// `brink-ir` isn't listed yet, because it still holds both frontends. Step 7 of
-// docs/frontend-split-plan.md moves them out and adds it.
+// docs/frontend-split-plan.md is how the code got this way.
 
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -27,12 +26,16 @@ export const REPO_ROOT = resolve(here, "..");
 export const LANGUAGE_CRATES = [
   "brink-syntax",
   "brink-syntax-native",
+  "brink-frontend-ink",
+  "brink-frontend-native",
+  "brink-source-info",
   "brink-project-config",
   "brink-db",
 ];
 
 /** The shared steps, as repo-relative crate directories. */
 export const SHARED_CRATES = [
+  "crates/internal/brink-ir",
   "crates/internal/brink-analyzer",
   "crates/internal/brink-codegen-inkb",
 ];

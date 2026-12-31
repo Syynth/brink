@@ -1065,7 +1065,7 @@ fn brink_toml_dialect_neither_file_nor_option_defaults() {
 
 /// A bare `~` logic line — no expression, no statement — lowers to `E014`
 /// ("logic line has no effect"), `Warning` by default
-/// (`brink-ir/src/hir/lower/tests.rs`'s `logic_line_emits_diagnostic_on_malformed`
+/// (`brink-frontend-ink/src/tests.rs`'s `logic_line_emits_diagnostic_on_malformed`
 /// exercises the same construct at the lowering-unit level).
 const E014_PROBE_SOURCE: &str = "\
 == start ==

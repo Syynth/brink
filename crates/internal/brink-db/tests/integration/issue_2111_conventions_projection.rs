@@ -167,7 +167,7 @@ fn a_bang_dispatch_handler_in_the_configured_module_is_projected() {
 }
 
 /// Issue #2352 review, "known limitation" finding: `!name` dispatch is
-/// file-local at the LANGUAGE level (`hir::lower_native::element`'s own
+/// file-local at the LANGUAGE level (`brink_frontend_native::element`'s own
 /// module doc, "Deliberately not here"; `docs/prose-dialect-spec.md` §9;
 /// `docs/diagnostics/E169.md`) — a `!name` handler declared in an ORDINARY
 /// story file (not the configured conventions module) is a perfectly legal,

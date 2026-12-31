@@ -5,8 +5,8 @@
 //! false` in its `Cargo.toml`, so it never trips the crates.io publishable
 //! guard). It has exactly one job: take an existing ink corpus fixture
 //! (`.ink` source), lower it to HIR through the **existing, trusted ink
-//! frontend** (`brink_syntax` + `brink_ir::hir::lower`), and hand that HIR
-//! to [`brink_ir::hir::emit_native::emit_file`] — the shared native-surface
+//! frontend** (`brink_syntax` + `brink_frontend_ink::lower`), and hand that HIR
+//! to [`brink_frontend_native::emit_native::emit_file`] — the shared native-surface
 //! pretty-printer — to produce `.brink` text.
 //!
 //! This crate does not implement its own translation logic: the emitter it
@@ -22,13 +22,12 @@
 //! (pre-first-knot) content has no native equivalent, so a non-empty
 //! `HirFile.root_content` is wrapped in a synthesized top-level
 //! `flow main() { … }`, mirroring the native story-entry convention
-//! (`lower_native::entry_root_content`'s doc) and exactly what this
+//! (`brink_frontend_native::entry_root_content`'s doc) and exactly what this
 //! program's hand-curated `tests/tier1-brink-respell/` fixtures already do
 //! by hand.
 
+pub use brink_frontend_native::emit_native::{EmitError, emit_file};
 use brink_ir::FileId;
-pub use brink_ir::hir::emit_native::{EmitError, emit_file};
-use brink_ir::hir::lower;
 
 /// Why [`respell_ink_source`] could not produce `.brink` text for a given
 /// ink source string.
@@ -51,7 +50,7 @@ pub enum RespellError {
 /// Mechanically respell one ink source file into `.brink` native source.
 ///
 /// Composes the **existing, trusted ink frontend**
-/// (`brink_syntax::parse` and `brink_ir::hir::lower::lower`) with the
+/// (`brink_syntax::parse` and `brink_frontend_ink::lower`) with the
 /// shared native-surface emitter. Bypasses `brink-db`/salsa and the
 /// `INCLUDE` graph entirely (a single-file operation, mirroring
 /// `brink_test_harness::corpus::compile_and_explore_from_brink_native`'s
@@ -76,7 +75,7 @@ pub fn respell_ink_source(src: &str) -> Result<String, RespellError> {
     }
     let tree = parsed.tree();
 
-    let (hir, _manifest, diags) = lower::lower(file_id, &tree);
+    let (hir, _manifest, diags) = brink_frontend_ink::lower(file_id, &tree);
     if !diags.is_empty() {
         return Err(RespellError::InkLowering(
             diags.iter().map(|d| format!("{d:?}")).collect(),

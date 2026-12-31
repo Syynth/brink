@@ -29,7 +29,8 @@
     reason = "always-empty file_paths map handed to lower_to_program, no order to leak"
 )]
 
-use brink_ir::hir::{InkProvenanceResolver, lower, normalize_file};
+use brink_frontend_ink::{InkProvenanceResolver, lower};
+use brink_ir::hir::normalize_file;
 use brink_ir::provenance::{KindToken, NodeClass, Provenance, ProvenanceResolver};
 use brink_ir::{FileId, HirFile, SymbolKind, SymbolManifest, hir};
 use brink_syntax::ast::AstNode;

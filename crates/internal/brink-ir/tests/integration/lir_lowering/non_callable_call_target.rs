@@ -51,7 +51,7 @@ fn lower_call_refuses_a_resolution_pointed_at_a_non_callable_symbol() {
 
     let parsed = brink_syntax::parse(source);
     let file_id = FileId(0);
-    let (mut file, manifest, _diags) = brink_ir::hir::lower(file_id, &parsed.tree());
+    let (mut file, manifest, _diags) = brink_frontend_ink::lower(file_id, &parsed.tree());
     brink_ir::hir::normalize_file(&mut file);
 
     let files_for_analysis: Vec<(FileId, &HirFile, &SymbolManifest)> =

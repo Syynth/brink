@@ -168,7 +168,7 @@ fn collect_inferred_type_hint(
 /// #2359) — same TM-5 join, over a native `~ let name = expr` binding
 /// (`ast::LetStmt`) instead of ink's `ast::TempDecl`. Both lower to the same
 /// `Stmt::TempDecl`/`SymbolKind::Temp` HIR shape
-/// (`brink_ir::hir::lower_native::control_flow::lower_temp_decl`), so the
+/// (`brink_frontend_native::control_flow::lower_temp_decl`), so the
 /// analysis-side join (`local_type`) is identical;
 /// only the syntax accessors differ.
 fn collect_inferred_type_hint_native(
@@ -230,7 +230,7 @@ fn collect_param_hints(
 /// over `brink_syntax_native::ast::ArgList`'s raw child expression nodes
 /// (native has no `ast::Arg`/`ast::Expr` wrapper to call `.args()` on; an
 /// `ARG_LIST`'s children are bare expression nodes, the same idiom
-/// `brink_ir::hir::lower_native::expr::lower_call` reads them with).
+/// `brink_frontend_native::expr::lower_call` reads them with).
 fn collect_param_hints_native(
     callee_name: &str,
     arg_list: Option<brink_syntax_native::ast::ArgList>,

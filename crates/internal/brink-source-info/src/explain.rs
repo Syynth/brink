@@ -34,7 +34,7 @@
 //! carries no `kind` field.
 //!
 //! **This module does not compose it, and that is a decision, not an
-//! oversight.** [`brink_ir::hir::lower_native::element::candidate`] — the one
+//! oversight.** [`brink_frontend_native::element::candidate`] — the one
 //! function that computes [`brink_ir::ElementKind`] — reads a **parsed CST
 //! node**, not a bare string, and one variant is chain-gated on more than
 //! the line itself: a [`brink_ir::ElementKind::Parenthetical`] only parses as
@@ -205,7 +205,7 @@ fn explain_match_compiled(
 }
 
 /// Explain the CST node `node` — one of the five claim-candidate shapes
-/// [`brink_ir::hir::lower_native::element::candidate`] recognizes (`CUE`,
+/// [`brink_frontend_native::element::candidate`] recognizes (`CUE`,
 /// `COMPACT_CUE`, `PARENTHETICAL`, `SCENE_HEADING`, or a wholly-literal
 /// `CONTENT_LINE`) — matching the exact sub-node text `candidate`/
 /// `try_claim` extract for that shape, the same way
@@ -705,8 +705,7 @@ mod tests {
 
         let parse = brink_syntax_native::parse(src);
         let tree = parse.tree();
-        let (hir, _manifest, diags) =
-            brink_ir::hir::lower_native::lower(brink_ir::FileId(0), &tree);
+        let (hir, _manifest, diags) = brink_frontend_native::lower(brink_ir::FileId(0), &tree);
         assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
         (hir, tree.syntax().clone())
     }

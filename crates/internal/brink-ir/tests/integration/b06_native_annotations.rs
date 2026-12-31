@@ -2,7 +2,7 @@
 //!
 //! Before this slice only the file-level `@[was("old::path")]` record
 //! lowered; every other annotation — `@[effects(pure)]` above a `fn` most of
-//! all — hit `lower_native`'s catch-all and hard-failed the compile with
+//! all — hit `brink-frontend-native`'s catch-all and hard-failed the compile with
 //! `E129`. These tests pin the wired behaviour: the ruled `effects` tenant
 //! populates `Knot`/`Stitch::effects_assertion` at both container levels,
 //! and every unruled or misplaced annotation is diagnosed exactly once and
@@ -15,7 +15,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_ir::hir::lower_native;
 use brink_ir::{DiagnosticCode, EffectsAssertion, FileId, HirFile};
 
 fn lower(src: &str) -> (HirFile, Vec<brink_ir::Diagnostic>) {
@@ -25,7 +24,7 @@ fn lower(src: &str) -> (HirFile, Vec<brink_ir::Diagnostic>) {
         "fixture must parse cleanly: {:?}",
         parse.errors()
     );
-    let (hir, _manifest, diags) = lower_native::lower(FileId(0), &parse.tree());
+    let (hir, _manifest, diags) = brink_frontend_native::lower(FileId(0), &parse.tree());
     (hir, diags)
 }
 
@@ -191,7 +190,7 @@ fn an_unknown_annotation_name_is_e111() {
 /// channel — a malformed clause under either diagnoses under its own code
 /// (`E159`/`E161`), never falls through to the unknown-name `E111`. The
 /// full declaration-surface coverage (valid parses, capture validation,
-/// pairing) lives in `hir::lower_native::tests`; this only pins that the
+/// pairing) lives in `brink_frontend_native::tests`; this only pins that the
 /// name itself is recognized here, alongside `effects`/`was`/`allow`.
 #[test]
 fn element_and_style_are_recognized_names_not_e111() {

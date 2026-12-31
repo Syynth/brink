@@ -1413,7 +1413,7 @@ mod native_seam_tests {
     /// pipeline to `StoryData` — proving the frontend seam in `lowered_query`
     /// dispatches on the `.brink` extension and that everything downstream of
     /// lowering is frontend-agnostic. This flow falls off the end (the
-    /// `lower_native` implicit `-> DONE`), so no explicit terminator is needed.
+    /// `brink-frontend-native` implicit `-> DONE`), so no explicit terminator is needed.
     #[test]
     fn native_brink_file_compiles_through_to_story_data() {
         let mut db = ProjectDb::new();

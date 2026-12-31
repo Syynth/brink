@@ -42,7 +42,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_ir::hir::lower_native;
 use brink_ir::{FileId, Stmt};
 
 fn lower_native_fixture(
@@ -59,7 +58,7 @@ fn lower_native_fixture(
         parse.errors()
     );
     let tree = parse.tree();
-    lower_native::lower(FileId(0), &tree)
+    brink_frontend_native::lower(FileId(0), &tree)
 }
 
 /// A single, real-shaped `flow` body exercising every B0.7 construct group.
@@ -213,7 +212,7 @@ fn lower_ink_knot(src: &str) -> brink_ir::Knot {
         .children()
         .find_map(brink_syntax::ast::KnotDef::cast)
         .expect("ink fixture must contain one knot");
-    let (knot, diags) = brink_ir::hir::lower::lower_single_knot(FileId(0), &knot_ast);
+    let (knot, diags) = brink_frontend_ink::lower_single_knot(FileId(0), &knot_ast);
     assert!(
         diags.is_empty(),
         "unexpected ink lowering diagnostics: {diags:?}"
@@ -400,7 +399,7 @@ flow weather() {
     assert!(native_cond.branches[1].condition.is_none());
 }
 
-/// Pins the nesting contract `lower_native::cond::lower_conditional`'s doc
+/// Pins the nesting contract `brink_frontend_native::cond::lower_conditional`'s doc
 /// comment asserts for a flat native `else if` chain (issue #1951's 2026-08-01
 /// re-triage, "Hole 5"): a 3-armed `{if … } else if … { … } else { … }}`
 /// lowers to a `CondKind::InitialCondition` with exactly 2 branches, whose

@@ -59,7 +59,7 @@
 //!
 //! - Every native choice unconditionally gets a boundary `Stmt::EndOfLine`
 //!   appended right after its own inline divert region, *before* any braced
-//!   body content (`hir::lower_native::choice::lower_choice`: `stmts =
+//!   body content (`brink_frontend_native::choice::lower_choice`: `stmts =
 //!   [divert?, EndOfLine, ...body]`, "matches old ink's choice body preamble
 //!   … preserved for runtime output parity"). So the single most common
 //!   diverting-choice idiom — a bare `* Choice -> target`, no braces, exactly
@@ -71,7 +71,7 @@
 //!   would call this non-diverging and additionally sit alongside the
 //!   `E033` "unreachable code after divert" this shape independently earns,
 //!   two contradictory diagnostics on the same choice.
-//! - `lower_native::body::lower_items`'s G-1 label-absorption (module doc
+//! - `brink_frontend_native::body::lower_items`'s G-1 label-absorption (module doc
 //!   above) can wrap a choice's own `[content, Divert]` tail into a
 //!   *trailing* `Stmt::LabeledBlock` — the divert is real and unconditional,
 //!   just one level of wrapping down.
@@ -125,7 +125,7 @@
 //! `continuation` is non-empty is never flagged, regardless of how its
 //! choices compare. Native prose structure has **no gather**
 //! (`docs/native-surface-charter.md` §5, "THE GATHER IS DISSOLVED") —
-//! `continuation` is built by `hir::lower_native::body::lower_continuation`
+//! `continuation` is built by `brink_frontend_native::body::lower_continuation`
 //! from whatever source text follows the closed `{? … }` block, i.e. the
 //! dissolved gather's own content. When that continuation is non-empty,
 //! *every* non-diverging choice converges there by design — reconverging
@@ -364,7 +364,7 @@ mod tests {
 
     /// The single most common native diverting-choice idiom — `* Choice ->
     /// target`, no braces — lowers to `[Divert, EndOfLine]`
-    /// (`hir::lower_native::choice::lower_choice`'s mandatory boundary
+    /// (`brink_frontend_native::choice::lower_choice`'s mandatory boundary
     /// marker). `diverges` must see through that, or this lint would never
     /// fire on the issue's own worked example.
     fn idiomatic_diverting_choice() -> Choice {
@@ -469,7 +469,7 @@ mod tests {
         })
     }
 
-    /// (a) G-1 label absorption: `lower_native::body::lower_items` wraps a
+    /// (a) G-1 label absorption: `brink_frontend_native::body::lower_items` wraps a
     /// labeled content line and everything after it into a trailing
     /// `Stmt::LabeledBlock`. A choice whose real divert lives one level down
     /// inside that wrap must still be seen as diverging.

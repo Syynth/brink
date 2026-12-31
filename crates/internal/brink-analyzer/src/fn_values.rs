@@ -420,7 +420,7 @@ fn kind_label(kind: SymbolKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brink_ir::hir::lower;
+    use brink_frontend_ink::lower;
 
     /// Parse → HIR lower → index → resolve — the real per-file pipeline
     /// shape `per_file_diagnostics` drives (same helper style as

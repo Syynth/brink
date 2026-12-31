@@ -1082,13 +1082,13 @@ fn detect_sigil_logic_lines(source: &str, ctx: &mut [LineContext]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brink_ir::{FileId, hir};
+    use brink_ir::FileId;
 
     fn make_contexts(source: &str) -> Vec<LineContext> {
         let parse = brink_syntax::parse(source);
         let file_id = FileId(0);
         let ast = parse.tree();
-        let (hir, _, _) = hir::lower(file_id, &ast);
+        let (hir, _, _) = brink_frontend_ink::lower(file_id, &ast);
         let projection = brink_ir::hir::projection::project_hir_structural(&hir, source);
         line_contexts(source, &parse.syntax(), &projection)
     }
@@ -1100,7 +1100,7 @@ mod tests {
         let parse = brink_syntax_native::parse(source);
         let file_id = FileId(0);
         let ast = parse.tree();
-        let (hir, _, _) = brink_ir::hir::lower_native::lower(file_id, &ast);
+        let (hir, _, _) = brink_frontend_native::lower(file_id, &ast);
         let projection = brink_ir::hir::projection::project_hir_structural(&hir, source);
         line_contexts_native(source, &parse.syntax(), &projection)
     }
@@ -1329,13 +1329,13 @@ TODO knot note
 #[cfg(test)]
 mod dialect_tests {
     use super::*;
-    use brink_ir::{FileId, ResolvedDialect, hir};
+    use brink_ir::{FileId, ResolvedDialect};
 
     fn make_dialect_contexts(source: &str) -> Vec<LineContext> {
         let parse = brink_syntax::parse(source);
         let file_id = FileId(0);
         let ast = parse.tree();
-        let (hir, _, _) = hir::lower(file_id, &ast);
+        let (hir, _, _) = brink_frontend_ink::lower(file_id, &ast);
         let dialect = ResolvedDialect::compile(&brink_ir::DialogueDialect::default())
             .expect("at-cue preset compiles");
         let projection = brink_ir::hir::projection::project_hir_structural(&hir, source);
@@ -1444,7 +1444,7 @@ mod dialect_tests {
         let parse = brink_syntax::parse(source);
         let file_id = FileId(0);
         let ast = parse.tree();
-        let (hir, _, _) = hir::lower(file_id, &ast);
+        let (hir, _, _) = brink_frontend_ink::lower(file_id, &ast);
         let projection = brink_ir::hir::projection::project_hir_structural(&hir, source);
         let ctx = line_contexts(source, &parse.syntax(), &projection);
         assert!(ctx[1].dialect.is_none());

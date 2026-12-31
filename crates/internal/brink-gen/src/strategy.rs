@@ -50,7 +50,7 @@ pub struct Profile {
     pub max_expr_depth: usize,
     /// Whether content lines may carry inline conditionals
     /// (`{cond: a|b}`). Off for the respell route, whose emitter does not
-    /// yet spell them (`hir::emit_native`'s refused shapes).
+    /// yet spell them (`brink_frontend_native::emit_native`'s refused shapes).
     pub inline_conditionals: bool,
     /// Functions per story (0 = none). Function `i` may call only
     /// functions `< i` (`crate::model` rule 8).

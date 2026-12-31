@@ -10,6 +10,8 @@ categories.workspace = true
 description = "Incremental project database for inkle's ink narrative scripting language"
 
 [dependencies]
+brink-frontend-ink = { workspace = true }
+brink-frontend-native = { workspace = true }
 brink-syntax = { workspace = true }
 brink-syntax-native = { workspace = true }
 brink-ir = { workspace = true }

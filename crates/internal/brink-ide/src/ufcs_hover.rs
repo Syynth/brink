@@ -501,7 +501,7 @@ pub fn narrowed_reference_range(
 /// natural-notation element dispatch (issue #1838), not real identifier
 /// source at all.
 ///
-/// `hir::lower_native::element::try_claim` rewrites a claimed prose line
+/// `brink_frontend_native::element::try_claim` rewrites a claimed prose line
 /// into a call whose `Path`/`Name` range is stamped to the **entire claimed
 /// line** — `element.rs`'s own doc: "written at the claimed line … the
 /// range a reader clicking the rewritten call should land on" — not to any

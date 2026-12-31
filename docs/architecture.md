@@ -16,8 +16,8 @@ HIR, and from there on there is one compiler.
 flowchart LR
   ink[".ink"] --> syn["brink-syntax<br/>parse"]
   nat[".brink"] --> synn["brink-syntax-native<br/>parse"]
-  syn --> li["brink-ir hir::lower"]
-  synn --> ln["brink-ir hir::lower_native"]
+  syn --> li["brink-frontend-ink<br/>lower"]
+  synn --> ln["brink-frontend-native<br/>lower"]
   li --> hir(["HIR"])
   ln --> hir
   hir --> an["brink-analyzer<br/>names, types, effects"]
@@ -64,6 +64,9 @@ flowchart TD
   subgraph stages["Compiler steps"]
     an["brink-analyzer"]
     cg["brink-codegen-inkb"]
+    si["brink-source-info"]
+    fi["brink-frontend-ink"]
+    fn["brink-frontend-native"]
     ir["brink-ir"]
     syn["brink-syntax"]
     synn["brink-syntax-native"]
@@ -85,11 +88,14 @@ flowchart TD
   bevy -. optional .-> env
   ide --> env & fmt
   env --> comp --> drv --> db
-  db --> an & cg & cfg
+  db --> an & cg & cfg & si & fi
+  si --> fn & syn
+  fi --> ir & syn
+  fn --> ir & synn
   an --> ir
   cg --> ir
-  fmt --> ir & cfg
-  ir --> syn & synn & fm
+  fmt --> fi & cfg
+  ir --> fm
   cfg --> st
   rt --> fm
   opt --> fm
@@ -115,7 +121,10 @@ flowchart TD
 |---|---|---|
 | `brink-syntax` | Parsing `.ink`, without losing any text | is ink |
 | `brink-syntax-native` | Parsing `.brink`, without losing any text | is native |
-| `brink-ir` | HIR, symbols, LIR; also both frontends' lowering, the `.brink` printer and some editor code | both |
+| `brink-frontend-ink` | `.ink` syntax to HIR | is ink |
+| `brink-frontend-native` | `.brink` syntax to HIR, and HIR to `.brink` text | is native |
+| `brink-ir` | HIR, symbols, LIR, and HIR to LIR | no |
+| `brink-source-info` | What the editor shows for each line and token | both |
 | `brink-analyzer` | Names, types, effects and most diagnostics, over HIR | no: `brink-db` passes in which checks to run |
 | `brink-codegen-inkb` | LIR to bytecode | no: `brink-db` passes in the label for debug info |
 | `brink-format` | `StoryData` and the `.inkb` format: all that compiler and runtime share | no |
@@ -147,28 +156,25 @@ flowchart TD
   anyway. #3855 (stop the damage), #3858 and #1730 (a native formatter).
 - **`bevy-brink` can load `.ink` source files but not `.brink`.** Its source
   loader registers only the `ink` extension.
-- **`brink-ir` contains more than the IR.** #3861.
 - **A documented rule doesn't hold.** The book's *Crate Layout* and
   *Architecture* pages say `brink-lsp` doesn't depend on the compiler. It does:
   `brink-ide` → `brink-environment` → `brink-compiler`, and `brink-db` →
   `brink-codegen-inkb`.
-- **The book describes the ink half.** *Crate Layout* doesn't list
-  `brink-syntax-native`, and *Compilation Pipeline* starts from `.ink` files.
+- **The book describes the ink half.** *Compilation Pipeline*
+  starts from `.ink` files.
 
 The rule that `brink-runtime` depends only on `brink-format` does hold.
 
 ## 5. Open questions
 
 1. **Surface:** ruled on 2026-12-31: shared passes after HIR can't know it (see
-   the decision log). It holds for the analyzer and codegen, and
-   `scripts/check-layers.mjs` keeps it that way. Open: `brink-ir`, which still
-   holds both frontends. (#3859)
+   the decision log). It holds, and `scripts/check-layers.mjs` keeps
+   it that way.
 2. **Formatter:** is `brink-fmt` one crate with a formatter per surface and
    shared settings, or two crates? (#1730)
 3. **Editors and the compiler:** should `brink-ide` stop depending on
    `brink-compiler` and codegen, or is the documented rule out of date?
-4. **Frontends:** separate crates is the target; the plan is in
-   [`frontend-split-plan.md`](frontend-split-plan.md), approved on 2026-12-31.
-   (#3861)
+4. **Frontends:** separate crates, done as
+   [`frontend-split-plan.md`](frontend-split-plan.md) describes. (#3861)
 5. **Mixed projects:** may one project contain both `.ink` and `.brink` files?
    If so, which rules do checks over the whole project use? (#3859)

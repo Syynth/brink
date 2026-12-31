@@ -8,7 +8,7 @@
 //! is unanswerable without the receiver's type, so the verdict cannot be
 //! reached in the frontend or in HIR lowering. The native lowering already
 //! produces `Expr::Call(Path, args)` for a dotted callee unchanged (see
-//! `brink-ir`'s `hir::lower_native::expr::lower_call`) — this module is the
+//! `brink_frontend_native::expr::lower_call`) — this module is the
 //! pass that decides what that shape *means*.
 //!
 //! ## The algorithm, per call site
@@ -63,7 +63,7 @@
 //!   verdicts by call-site range, never by chain.
 //! - **The ink dialect is untouched by construction.** ink's own
 //!   `FunctionCall` lowering always builds a *single-segment* callee path
-//!   (`brink-ir`'s `hir::lower::expr::references`), and its computed-callee
+//!   (`brink_frontend_ink::expr::references`), and its computed-callee
 //!   `CallExpr` is a structural `E104`. A multi-segment `Expr::Call` path
 //!   can therefore only originate in the native frontend, so no dialect
 //!   flag is needed to keep this pass off the ink corpus.

@@ -669,8 +669,8 @@ fn collect_expr(expr: &Expr, ctx: &CollectCtx<'_>, out: &mut Vec<ComparatorSite>
         //
         // The `#fn(target)` literal shape still has **no reachable case
         // here** (audited under #1764, same finding as `range_refinement`):
-        // `Expr::Lambda` is minted only by `hir::lower_native`,
-        // `Expr::FnLiteral` only by `hir::lower` (the native surface has no
+        // `Expr::Lambda` is minted only by `brink_frontend_native`,
+        // `Expr::FnLiteral` only by `brink_frontend_ink` (the native surface has no
         // `#fn` grammar; the ink/brink surface has no lambda grammar), so a
         // `#fn` literal cannot occur inside a lambda body at all.
         //

@@ -724,7 +724,7 @@ fn resolution_index(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brink_ir::hir::lower;
+    use brink_frontend_ink::lower;
 
     /// Real resolutions + a whole-project [`InferenceResult`] — mirrors
     /// `conversions::tests::build_with_inference`.
@@ -915,7 +915,7 @@ mod tests {
     fn check_all_native(src: &str) -> Vec<Diagnostic> {
         let parsed = brink_syntax_native::parse(src);
         assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
-        let (hir, manifest, _diag) = brink_ir::hir::lower_native::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, _diag) = brink_frontend_native::lower(FileId(0), &parsed.tree());
         let (index, _diag) = crate::symbol_index(&[(FileId(0), &manifest)]);
         let (resolutions, _diag) =
             crate::resolve(FileId(0), &manifest, &index, &crate::ImportScope::default());

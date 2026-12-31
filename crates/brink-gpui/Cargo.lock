@@ -758,6 +758,8 @@ dependencies = [
  "brink-analyzer",
  "brink-codegen-inkb",
  "brink-format",
+ "brink-frontend-ink",
+ "brink-frontend-native",
  "brink-ir",
  "brink-project-config",
  "brink-source-info",
@@ -803,6 +805,7 @@ dependencies = [
 name = "brink-fmt"
 version = "0.0.17"
 dependencies = [
+ "brink-frontend-ink",
  "brink-ir",
  "brink-project-config",
  "brink-syntax",
@@ -816,6 +819,27 @@ dependencies = [
  "bitflags 2.13.1",
  "glam",
  "serde",
+]
+
+[[package]]
+name = "brink-frontend-ink"
+version = "0.0.17"
+dependencies = [
+ "brink-ir",
+ "brink-syntax",
+ "rowan",
+]
+
+[[package]]
+name = "brink-frontend-native"
+version = "0.0.17"
+dependencies = [
+ "brink-ir",
+ "brink-syntax-native",
+ "regex",
+ "regex-syntax",
+ "rowan",
+ "thiserror 2.0.20",
 ]
 
 [[package]]
@@ -905,6 +929,8 @@ dependencies = [
  "brink-environment",
  "brink-fmt",
  "brink-format",
+ "brink-frontend-ink",
+ "brink-frontend-native",
  "brink-ir",
  "brink-project-config",
  "brink-source-info",
@@ -936,10 +962,7 @@ version = "0.0.17"
 dependencies = [
  "bitflags 2.13.1",
  "brink-format",
- "brink-syntax",
- "brink-syntax-native",
  "regex",
- "regex-syntax",
  "rowan",
  "serde",
  "thiserror 2.0.20",
@@ -982,6 +1005,7 @@ dependencies = [
 name = "brink-source-info"
 version = "0.0.17"
 dependencies = [
+ "brink-frontend-native",
  "brink-ir",
  "brink-syntax",
  "brink-syntax-native",

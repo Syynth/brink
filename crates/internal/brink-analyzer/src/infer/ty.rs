@@ -721,7 +721,7 @@ pub enum CoalesceError {
 ///   position); `Conflicted` anywhere stays `Conflicted` via the join.
 ///
 /// **Surface spelling landed in B1** (issue #1460): `InfixOp::Coalesce`,
-/// produced only by native lowering (`hir::lower_native::expr::infix_op`,
+/// produced only by native lowering (`brink_frontend_native::expr::infix_op`,
 /// the `KW_OR` token). The brink/ink dialect still has no coalescing
 /// operator to hang this on — `InfixOp::Or` there stays ink's boolean
 /// `||`, oracle-frozen and untouched — so this rule is consumed

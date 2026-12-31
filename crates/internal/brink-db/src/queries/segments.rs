@@ -170,10 +170,11 @@ pub(crate) fn segment_lowered_query<'db>(
 
     let knot_entries: Vec<_> = tree
         .knots()
-        .map(|knot_ast| brink_ir::lower_single_knot(file_id, &knot_ast))
+        .map(|knot_ast| brink_frontend_ink::lower_single_knot(file_id, &knot_ast))
         .collect();
-    let (root_content, top_level_knots, content_diags) = brink_ir::lower_top_level(file_id, &tree);
-    let (decl_hir, decl_diags) = brink_ir::lower_declarations(file_id, &tree);
+    let (root_content, top_level_knots, content_diags) =
+        brink_frontend_ink::lower_top_level(file_id, &tree);
+    let (decl_hir, decl_diags) = brink_frontend_ink::lower_declarations(file_id, &tree);
     let parse_errors = parse
         .errors()
         .iter()

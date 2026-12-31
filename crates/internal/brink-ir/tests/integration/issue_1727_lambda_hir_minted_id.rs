@@ -62,7 +62,6 @@
 
 use std::collections::HashMap;
 
-use brink_ir::hir::lower_native;
 use brink_ir::{BlockStmt, Expr, FileId, HirFile, LambdaBody, LambdaExpr, Stmt, lir};
 
 /// A `flow`'s weave-level `{if …}` conditional — as opposed to a `fn`'s
@@ -93,7 +92,7 @@ fn lower_and_stamp(source: &str) -> HirFile {
         parsed.errors()
     );
     let file_id = FileId(0);
-    let (mut hir, manifest, diags) = lower_native::lower(file_id, &parsed.tree());
+    let (mut hir, manifest, diags) = brink_frontend_native::lower(file_id, &parsed.tree());
     assert!(
         diags.is_empty(),
         "unexpected lowering diagnostics: {diags:?}"
@@ -190,7 +189,7 @@ fn lifted_container_id_matches_the_hir_stamped_id() {
     let parsed = brink_syntax_native::parse(SOURCE);
     assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
     let file_id = FileId(0);
-    let (mut hir, manifest, diags) = lower_native::lower(file_id, &parsed.tree());
+    let (mut hir, manifest, diags) = brink_frontend_native::lower(file_id, &parsed.tree());
     assert!(diags.is_empty(), "{diags:?}");
     brink_ir::hir::normalize_file(&mut hir);
 
@@ -328,7 +327,7 @@ fn nested_decl_lambda_matches_across_stamped_and_unstamped_paths() {
     // `lowered_query`'s output; see its own doc).
     let parsed = brink_syntax_native::parse(NESTED_DECL_SOURCE);
     assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
-    let (raw, manifest, diags) = lower_native::lower(file_id, &parsed.tree());
+    let (raw, manifest, diags) = brink_frontend_native::lower(file_id, &parsed.tree());
     assert!(
         diags.is_empty(),
         "unexpected lowering diagnostics: {diags:?}"

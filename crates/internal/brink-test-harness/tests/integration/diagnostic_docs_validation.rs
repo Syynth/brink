@@ -237,7 +237,7 @@ fn diagnostic_codes_are_unique() {
 /// describes it either:
 ///
 /// - `E130` — a native `flow` nested more than two levels deep; raised only
-///   from `hir::lower_native::container`, whose `title()` reads "native:
+///   from `brink_frontend_native::container`, whose `title()` reads "native:
 ///   `flow` nested more than two levels deep is not yet supported" — `flow`
 ///   is a native-surface container with no ink counterpart.
 /// - `E132` — the native file-level `@[was("…")]` rename record; ink's own
@@ -245,13 +245,13 @@ fn diagnostic_codes_are_unique() {
 /// - `E145` — the `as` binding channel's whole-condition check (`if EXPR as
 ///   name { … }`); `AS_BINDING` is a `brink-syntax-native` grammar node
 ///   with no counterpart in `brink-syntax`, raised only from
-///   `hir::lower_native::control_flow`.
+///   `brink_frontend_native::control_flow`.
 /// - `E153`/`E154`/`E155` — the `@[allow(…)]` suppression channel: §5d says
 ///   "Native surface only" in as many words.
 /// - `E156` — a lambda body assigning to a captured binding; `LAMBDA_EXPR`
 ///   exists only in `brink-syntax-native` (zero occurrences anywhere in
 ///   `brink-syntax`), and the check is raised only from
-///   `hir::lower_native::lambda::check_capture_writes`.
+///   `brink_frontend_native::lambda::check_capture_writes`.
 /// - `E158` — a lambda recursing through its own not-yet-bound name, from
 ///   the same native-only lambda-lifting pass as `E156`.
 /// - `E159`/`E160` — `@[element(…)]`'s declaration-surface checks; `element`
@@ -266,7 +266,7 @@ fn diagnostic_codes_are_unique() {
 /// - `E166`–`E171` — the `@[element(…, block)]` / `@[convention(claims =
 ///   "…", order = N)]` dispatch family, the same native-only annotation
 ///   channel as `E159`/`E160`.
-/// - `E172` — raised only by `hir::lower_native::body::lower_tag`, i.e. only
+/// - `E172` — raised only by `brink_frontend_native::body::lower_tag`, i.e. only
 ///   while lowering a `.brink` file.
 /// - `E173` — the required-markup-attribute check (issue #1780/#1997), the
 ///   same native-only markup channel as `E164`/`E165`; raised from the same
@@ -278,13 +278,13 @@ fn diagnostic_codes_are_unique() {
 /// - `E178`/`E179` — `@[convention(…)]`'s required-and-unique `order`
 ///   property (issue #2164, `docs/decision-log.md` 2026-08-03): `convention`
 ///   is a native-only recognized annotation name, same posture as
-///   `element`/`style`; raised only from `hir::lower_native::annotation`
-///   (`E178`) and `hir::lower_native::element::diagnose_duplicate_order`
+///   `element`/`style`; raised only from `brink_frontend_native::annotation`
+///   (`E178`) and `brink_frontend_native::element::diagnose_duplicate_order`
 ///   (`E179`).
 /// - `E180` — `@[convention(…, attach = StructName)]`'s schema-vs-return-type
 ///   agreement check (issue #2178, split from #2164's 2026-08-03 design
 ///   backport): same native-only posture, raised only from
-///   `hir::lower_native::annotation::parse_convention`.
+///   `brink_frontend_native::annotation::parse_convention`.
 ///
 /// Codes intentionally **excluded** despite living in the same numeric
 /// neighborhood: `E157` (the unnamed-once-only-choice / unnamed-sequence

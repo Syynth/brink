@@ -829,7 +829,7 @@ proptest! {
 /// Parse ink source, lower it, and run analysis. Returns the analysis result.
 fn analyze_ink(source: &str) -> brink_analyzer::AnalysisResult {
     let parsed = brink_syntax::parse(source);
-    let (hir, manifest, _lowering_diags) = brink_ir::lower(FileId(0), &parsed.tree());
+    let (hir, manifest, _lowering_diags) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
     let files = vec![(FileId(0), &hir, &manifest)];
     analyze(&files)
 }
@@ -842,7 +842,7 @@ fn analyze_ink_multi(sources: &[&str]) -> brink_analyzer::AnalysisResult {
         .map(|(i, source)| {
             let parsed = brink_syntax::parse(source);
             let file_id = FileId(i as u32);
-            let (hir, manifest, _) = brink_ir::lower(file_id, &parsed.tree());
+            let (hir, manifest, _) = brink_frontend_ink::lower(file_id, &parsed.tree());
             (file_id, hir, manifest)
         })
         .collect();
@@ -981,7 +981,7 @@ LIST a = pop, other
 -> END
 ",
     );
-    let (hir, manifest, _lowering_diags) = brink_ir::lower(FileId(0), &parsed.tree());
+    let (hir, manifest, _lowering_diags) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
     let files = vec![(FileId(0), &hir, &manifest)];
     // Pin `Gradual` explicitly rather than taking `Dialect::Brink`'s
     // own default (`Strict`, per `resolve_type_policy`) — this

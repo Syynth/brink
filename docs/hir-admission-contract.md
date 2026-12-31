@@ -179,7 +179,7 @@ anchors (F-I#1, F-J).
   #1188):** this is the shape for a *nested* stitch/label. Two real,
   corpus-legitimate shapes are bare (0 dots) instead — a promoted top-level
   stitch (`= stitch` with no enclosing `==knot==`,
-  `hir::lower::structure::stitch::lower_top_level_stitch`) and a label
+  `brink_frontend_ink::structure::stitch::lower_top_level_stitch`) and a label
   declared before the first knot (`hir.root_content`,
   `brink_ir::symbols::project::qualify_label` with no enclosing knot). `E126`
   (`brink_analyzer::admission::conforms_to_convention`) accepts both the
@@ -350,9 +350,9 @@ pushback mandate. Ordered by how badly a second frontend gets hurt.
 > the producing frontend's private syntax kind. Node-resolution is behind
 > the frontend-supplied `ProvenanceResolver` trait (keyed by provenance
 > *value*; `None` is a normal answer); the ink frontend's implementation is
-> `brink_ir::hir::InkProvenanceResolver`, which keeps `SyntaxKind + range`
+> `brink_frontend_ink::InkProvenanceResolver`, which keeps `SyntaxKind + range`
 > resolution behind its own seam. §4.3's "a headless compile never resolves
-> ptrs" is now *tested* (`brink-ir/tests/provenance_seam.rs` garbles every
+> ptrs" is now *tested* (`brink-ir/tests/integration/provenance_seam.rs` garbles every
 > frontend-private half and asserts byte-identical StoryData). The
 > `Return.ptr`-presence bit (D5) is temporarily preserved as
 > `Option<Provenance>` — retired by B0.2's `ReturnKind`.

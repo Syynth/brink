@@ -974,7 +974,7 @@ fn resolved_path_ty(path: &HirPath, ctx: &MistypeCtx<'_>) -> Option<Ty> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brink_ir::hir::lower;
+    use brink_frontend_ink::lower;
 
     fn build(src: &str) -> (HirFile, SymbolIndex) {
         let parsed = brink_syntax::parse(src);
@@ -1012,11 +1012,11 @@ mod tests {
 
     /// [`build_with_inference`]'s native-surface twin. Lambdas exist only on
     /// the native surface, so the #1764 fixtures below must go through
-    /// `lower_native` (the same reason `coalesce`'s `build_native` exists).
+    /// `brink-frontend-native` (the same reason `coalesce`'s `build_native` exists).
     fn build_native(src: &str) -> (HirFile, SymbolIndex, ResolutionMap, InferenceResult) {
         let parsed = brink_syntax_native::parse(src);
         assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
-        let (hir, manifest, _diag) = brink_ir::hir::lower_native::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, _diag) = brink_frontend_native::lower(FileId(0), &parsed.tree());
         let (index, _diag) = crate::symbol_index(&[(FileId(0), &manifest)]);
         let (resolutions, _diag) =
             crate::resolve(FileId(0), &manifest, &index, &crate::ImportScope::default());

@@ -33,7 +33,7 @@ fn analyze_native(src: &str) -> (ResolutionMap, InferenceResult, SymbolIndex) {
         "fixture must parse cleanly: {:?}",
         parse.errors()
     );
-    let (hir, manifest, diags) = brink_ir::hir::lower_native::lower(FileId(0), &parse.tree());
+    let (hir, manifest, diags) = brink_frontend_native::lower(FileId(0), &parse.tree());
     assert!(
         diags.is_empty(),
         "unexpected lowering diagnostics: {diags:?}"

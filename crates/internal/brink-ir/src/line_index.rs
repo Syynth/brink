@@ -85,7 +85,7 @@ impl LineIndex {
 /// contiguous `///` doc-comment block immediately above the declaration at
 /// `decl_start`, or `decl_start` itself if there is none.
 ///
-/// Mirrors the attachment rule of `parse_doc_comment` in `hir::lower`:
+/// Mirrors the attachment rule of `parse_doc_comment` in `brink_frontend_ink`:
 /// contiguous `///` lines directly above the declaration, broken by a
 /// blank line or a plain `//` comment. Per the decision log, a doc block
 /// is structurally part of its declaration — folding, structural moves,

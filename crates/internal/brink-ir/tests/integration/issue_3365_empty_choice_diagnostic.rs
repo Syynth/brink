@@ -5,21 +5,21 @@
 //! `* [] some text` shape — which this code deliberately does not cover).
 //!
 //! Exercises the real production entry point
-//! (`brink_ir::hir::lower::choice::LowerChoice::lower_choice`, called
-//! through `hir::lower`) over real `.ink` source parsed by `brink_syntax` —
+//! (`brink_frontend_ink::choice::LowerChoice::lower_choice`, called
+//! through `brink_frontend_ink`) over real `.ink` source parsed by `brink_syntax` —
 //! not a hand-built `Choice` fixture — so deleting the fix in
-//! `crates/internal/brink-ir/src/hir/lower/choice.rs` turns every `fires`
+//! `crates/internal/brink-frontend-ink/src/choice.rs` turns every `fires`
 //! case in this file red.
 
 use brink_ir::DiagnosticCode;
 use brink_ir::hir::FileId;
 
-/// The diagnostic codes `hir::lower` produced for `src`, parsed as ink
+/// The diagnostic codes `brink_frontend_ink` produced for `src`, parsed as ink
 /// source at file id 0.
 fn lowering_codes(src: &str) -> Vec<DiagnosticCode> {
     let parsed = brink_syntax::parse(src);
     let tree = parsed.tree();
-    let (_hir, _manifest, diags) = brink_ir::hir::lower(FileId(0), &tree);
+    let (_hir, _manifest, diags) = brink_frontend_ink::lower(FileId(0), &tree);
     diags.into_iter().map(|d| d.code).collect()
 }
 
@@ -135,7 +135,7 @@ fn does_not_fire_with_bracket_text() {
 //
 // E034 ("choice set has only fallback choices") is a `brink-analyzer`
 // pass over already-lowered HIR (`validate::validate`), not a lowering-time
-// diagnostic — `hir::lower` alone never produces it, so the interaction
+// diagnostic — `brink_frontend_ink` alone never produces it, so the interaction
 // with E195 is exercised through the full compile pipeline instead, in
 // `crates/brink-compiler/tests/integration/issue_3365_empty_choice_warning.rs`'s
 // `e034_and_e195_can_co_occur_without_interference`.

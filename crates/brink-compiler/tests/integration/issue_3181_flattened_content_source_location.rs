@@ -122,7 +122,7 @@ fn flattened_choice_content_gets_a_real_source_location_ink() {
     // location: the whole choice-region's span
     // (`lir::Content::source_location`, built from `hir::Content::ptr` —
     // populated for choice regions by this same fix, see
-    // `hir::lower::choice::lower_choice`'s `start_content`), matching the
+    // `brink_frontend_ink::choice::lower_choice`'s `start_content`), matching the
     // one-location-per-line granularity the recognized path already used.
     let whole_region = "Roll the dice: {highRoll: high|low} result!";
     for entry in find_lines(&output.data, "Roll the dice:") {

@@ -24,10 +24,10 @@
 //! `docs/decision-log.md` 2026-07-31, "Conventions are annotated
 //! handlers": there is a handler or there isn't.)
 //!
-//! Downstream, `hir::lower_native::element` (issue #1838) now claims a
+//! Downstream, `brink_frontend_native::element` (issue #1838) now claims a
 //! heading whose text a natural-notation `@[element(claims = "…")]`
 //! handler matches, rewriting it to one call. Every *other* shape here —
-//! and any heading nothing claims — still meets `hir::lower_native`'s
+//! and any heading nothing claims — still meets `brink_frontend_native`'s
 //! loud-`E129` default arm ("parses cleanly but has no HIR lowering yet in
 //! this slice"), which is the deliberate staging, not a silent drop.
 //!
@@ -434,7 +434,7 @@ fn cue_name(p: &mut Parser<'_, '_>) {
 /// Recognition only — whether `name` actually names a declared
 /// `@[element(args = "…")]` handler, and whether that handler's pattern
 /// matches the remainder, is a lowering-time question
-/// (`hir::lower_native::element::try_dispatch`), not this function's. An
+/// (`brink_frontend_native::element::try_dispatch`), not this function's. An
 /// unresolved `!name` line still parses cleanly (see [`bang_dispatch`]'s
 /// doc for why that composes with `\!`, the ruled line-start escape).
 pub(crate) fn at_bang_dispatch(p: &Parser<'_, '_>) -> bool {
@@ -450,11 +450,11 @@ pub(crate) fn at_bang_dispatch(p: &Parser<'_, '_>) -> bool {
 /// line.
 ///
 /// Reusing `content_line` here, rather than a bespoke raw-text scan, is
-/// deliberate: `hir::lower_native::element::try_dispatch` requires the
+/// deliberate: `brink_frontend_native::element::try_dispatch` requires the
 /// remainder to be **wholly literal** (no interpolation etc.) before a
 /// portable-regex pattern can match it — exactly the same requirement
 /// natural-notation claiming already enforces
-/// (`hir::lower_native::element::candidate`) — so a dynamic remainder still
+/// (`brink_frontend_native::element::candidate`) — so a dynamic remainder still
 /// parses, and is diagnosed loudly downstream (`E129`, "parses cleanly but
 /// has no HIR lowering yet") rather than being rejected here at the grammar
 /// level.

@@ -11,7 +11,8 @@
 use std::collections::BTreeMap;
 
 use brink_db::{compute_relative_path, resolve_include_path};
-use brink_ir::{FileId, InkProvenanceResolver, Provenance};
+use brink_frontend_ink::InkProvenanceResolver;
+use brink_ir::{FileId, Provenance};
 use brink_syntax::SyntaxNode;
 use brink_syntax::ast::{AstNode as _, IncludeStmt};
 use rowan::TextRange;

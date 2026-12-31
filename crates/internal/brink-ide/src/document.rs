@@ -169,7 +169,7 @@ mod tests {
 
     fn symbols_for(src: &str) -> Vec<super::DocumentSymbol> {
         let parsed = brink_syntax::parse(src);
-        let (hir, manifest, _) = brink_ir::hir::lower(brink_ir::FileId(0), &parsed.tree());
+        let (hir, manifest, _) = brink_frontend_ink::lower(brink_ir::FileId(0), &parsed.tree());
         document_symbols(&hir, &manifest, src)
     }
 
@@ -283,8 +283,7 @@ flow main() {
 }
 ";
         let parsed = brink_syntax_native::parse(src);
-        let (hir, manifest, _) =
-            brink_ir::hir::lower_native::lower(brink_ir::FileId(0), &parsed.tree());
+        let (hir, manifest, _) = brink_frontend_native::lower(brink_ir::FileId(0), &parsed.tree());
         let syms = document_symbols(&hir, &manifest, src);
 
         let knot = syms

@@ -4,7 +4,7 @@ The compiler transforms `.ink` source files into bytecode through six phases:
 
 ```text
 Phase 1: Discovery + Parse    (brink-db, brink-syntax)    per-file    -> CST -> AST
-Phase 2: HIR Lowering          (brink-ir::hir)             per-file    -> HIR
+Phase 2: HIR Lowering          (brink-frontend-ink)        per-file    -> HIR
 Phase 3: Analysis              (brink-analyzer)            cross-file  -> symbol resolution, types
 Phase 4: LIR Lowering          (brink-ir::lir)             cross-file  -> unified LIR program
 Phase 5: Bytecode Codegen      (brink-codegen-inkb)        per-container -> StoryData

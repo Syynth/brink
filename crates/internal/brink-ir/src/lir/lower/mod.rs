@@ -1251,7 +1251,7 @@ fn lower_block_with_children(
     let mut pos = 0;
     let file = ctx.file;
     // Issue #1992 review finding F1: a code-ground body's `> text` split
-    // (`hir::lower_native::body::mark_split_logic_block_scopes`) opens one
+    // (`brink_frontend_native::body::mark_split_logic_block_scopes`) opens one
     // shared T1b scope across every split `LogicBlock` run, but leaves the
     // matching pop to *this* function rather than to any particular run —
     // a `Stmt::Content` sibling from a trailing `> text` line can legally

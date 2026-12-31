@@ -392,7 +392,7 @@ pub(crate) fn at_line_start_escape(p: &Parser<'_, '_>) -> bool {
 /// Consume a confirmed [`at_line_start_escape`] position into an `ESCAPE`
 /// node holding the literal `!`/`@`. Reuses [`escape`]'s exact node shape
 /// (`BACKSLASH` + the one escaped token) so lowering
-/// (`hir::lower_native::body::push_escape`) needs no change — it already
+/// (`brink_frontend_native::body::push_escape`) needs no change — it already
 /// takes any `ESCAPE` node's second token verbatim as the literal it
 /// produces.
 pub(crate) fn line_start_escape(p: &mut Parser<'_, '_>) {

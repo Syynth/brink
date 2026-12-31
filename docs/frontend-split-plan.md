@@ -1,6 +1,6 @@
 # Plan: move the two frontends out of the shared compiler
 
-**Status: approved on 2026-12-31.** It carries out the ruling "Shared
+**Status: approved on 2026-12-31, all steps done.** It carries out the ruling "Shared
 compiler passes can't know which language they are looking at" (decision log,
 2026-12-31). Issues: #3859 and #3861.
 
@@ -147,36 +147,33 @@ and step 7 completes it for `brink-ir`.
 
 ### 6. Move editor code into `brink-source-info`
 
-This comes before the frontends because `classify` calls native lowering. Its 68
-tests move with it.
+*Done.* This came before the frontends because `classify` calls native lowering.
+Its 68 tests moved with it.
 
 ### 7. Move the frontends
 
-Both new crates, `brink-ir` added to `scripts/check-layers.mjs`, and updates to
-`hir-admission-contract.md`, `architecture.md` and the book. 77 tests in the
-`brink-ir` core run a frontend. They become integration tests of `brink-ir`,
-which already tests against `brink-analyzer` that way.
+*Done.* `brink-ir` has no parser among its dependencies, and
+`scripts/check-layers.mjs` now covers it too.
 
-*Behaviour of 6 and 7:* unchanged. We run the editor benchmark before and after,
-because calls between crates can be slower.
+Tests in the `brink-ir` core that ran a frontend and only use public items are
+integration tests now. The others test private parts of LIR lowering, so they
+stayed and build their HIR by hand.
+
+*Behaviour of 6 and 7:* unchanged.
 
 ## What needs you
 
 - **Publishing three new crates.** They sit under published crates, so they have
   to be published too, and crates.io needs a person to publish each one the first
   time (`docs/releasing.md`). Until then CI's `publishable` job fails, and merging
-  anyway would block every release. That is one crate in step 6 and two in
-  step 7.
-- **Rulings for step 2:** effect checks and reserved names for `.brink`.
-- **Timing.** Three open PRs edit the same files: #3863, #3585 and #3586. They
-  should land before step 1, or be updated after it.
+  anyway would block every release.
 
 ## Not in this plan
 
 - Making editor features work on `.brink` (#3860) and the native formatter
-  (#3858). Step 7 gives them a clear place to live.
+  (#3858). Both now have a clear place to live.
 - Splitting HIR from LIR, or `brink-db` into project assembly and caching. Both
-  become easier afterwards. `brink-db` will know both languages and hold more
-  than it does today, so it is the next candidate.
+  are easier now. `brink-db` knows both languages and holds more than it did, so it
+  is the next candidate.
 - Putting each frontend into its parser's crate. That saves two crates, but then
   everything that only needs a parser would also pull in the IR.

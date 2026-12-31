@@ -560,7 +560,7 @@ pub(crate) fn header_tag_tail(p: &mut Parser<'_, '_>) {
 /// holds, but `ast::Tag::text()` (`ast/nodes.rs`) is a *later* materialization
 /// point that now strips a recognized escape's backslash from the tag's
 /// rendered text (parity with `markup::escape`'s stripping for ordinary
-/// content), and `hir::lower_native::body::lower_tag` was changed to funnel
+/// content), and `brink_frontend_native::body::lower_tag` was changed to funnel
 /// through it instead of hand-rolling its own HASH-skip + concatenation —
 /// so "not stripped" is only true of the raw CST node, not of every reader
 /// of a tag's text. Pinned by

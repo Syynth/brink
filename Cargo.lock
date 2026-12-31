@@ -2295,6 +2295,8 @@ name = "brink-analyzer"
 version = "0.0.17"
 dependencies = [
  "brink-format",
+ "brink-frontend-ink",
+ "brink-frontend-native",
  "brink-ir",
  "brink-syntax",
  "brink-syntax-native",
@@ -2349,6 +2351,7 @@ dependencies = [
  "brink-compiler",
  "brink-driver",
  "brink-format",
+ "brink-frontend-ink",
  "brink-ir",
  "brink-runtime",
  "brink-syntax",
@@ -2366,6 +2369,8 @@ dependencies = [
  "brink-analyzer",
  "brink-codegen-inkb",
  "brink-format",
+ "brink-frontend-ink",
+ "brink-frontend-native",
  "brink-ir",
  "brink-project-config",
  "brink-source-info",
@@ -2414,6 +2419,7 @@ dependencies = [
 name = "brink-fmt"
 version = "0.0.17"
 dependencies = [
+ "brink-frontend-ink",
  "brink-ir",
  "brink-project-config",
  "brink-syntax",
@@ -2435,6 +2441,27 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "brink-frontend-ink"
+version = "0.0.17"
+dependencies = [
+ "brink-ir",
+ "brink-syntax",
+ "rowan",
+]
+
+[[package]]
+name = "brink-frontend-native"
+version = "0.0.17"
+dependencies = [
+ "brink-ir",
+ "brink-syntax-native",
+ "regex",
+ "regex-syntax",
+ "rowan",
+ "thiserror 2.0.18",
 ]
 
 [[package]]
@@ -2460,6 +2487,8 @@ dependencies = [
  "brink-environment",
  "brink-fmt",
  "brink-format",
+ "brink-frontend-ink",
+ "brink-frontend-native",
  "brink-ir",
  "brink-project-config",
  "brink-runtime",
@@ -2498,11 +2527,12 @@ dependencies = [
  "brink-analyzer",
  "brink-codegen-inkb",
  "brink-format",
+ "brink-frontend-ink",
+ "brink-frontend-native",
  "brink-syntax",
  "brink-syntax-native",
  "insta",
  "regex",
- "regex-syntax",
  "rowan",
  "serde",
  "serde_json",
@@ -2569,6 +2599,8 @@ name = "brink-respell"
 version = "0.0.17"
 dependencies = [
  "brink-driver",
+ "brink-frontend-ink",
+ "brink-frontend-native",
  "brink-ir",
  "brink-syntax",
  "brink-syntax-native",
@@ -2594,6 +2626,8 @@ dependencies = [
 name = "brink-source-info"
 version = "0.0.17"
 dependencies = [
+ "brink-frontend-ink",
+ "brink-frontend-native",
  "brink-ir",
  "brink-syntax",
  "brink-syntax-native",
@@ -2635,6 +2669,8 @@ dependencies = [
  "brink-driver",
  "brink-environment",
  "brink-format",
+ "brink-frontend-ink",
+ "brink-frontend-native",
  "brink-ide",
  "brink-intl",
  "brink-ir",

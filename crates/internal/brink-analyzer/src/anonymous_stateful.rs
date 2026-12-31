@@ -57,7 +57,7 @@
 //!   choice gating. Flagging it would be a false positive on stateless
 //!   syntax, exactly what the ruling calls "worse than a miss".
 //! - **A fallback (`else`) choice is never flagged.** `is_sticky` is
-//!   documented as meaningless for one (`hir::lower_native::choice`'s
+//!   documented as meaningless for one (`brink_frontend_native::choice`'s
 //!   `lower_fallback_choice`: "native's fallback has no bullet, so
 //!   `is_sticky` is meaningless here and defaults `false`") — treating that
 //!   default as "once-only" would be reading a signal that was never set
@@ -91,8 +91,8 @@
 //! this runs at the same lowering seam `brink-db`'s per-file `E151`/`E156`
 //! checks do (`lower_file` for ink, `lower_native_file` for native), rather
 //! than the whole-project analysis layer. Both frontends parse `(label)`
-//! choice labels into `Choice::label` before this runs (`hir::lower::choice`
-//! / `hir::lower_native::choice`), so the check needs no later
+//! choice labels into `Choice::label` before this runs (`brink_frontend_ink::choice`
+//! / `brink_frontend_native::choice`), so the check needs no later
 //! `stamp_container_ids` pass — the author-facing "did you name it" signal
 //! is available immediately after lowering.
 
@@ -188,14 +188,14 @@ mod tests {
     fn lower_ink(src: &str) -> HirFile {
         let parsed = parse(src);
         let tree = parsed.tree();
-        let (hir, _, _) = brink_ir::hir::lower::lower(FileId(0), &tree);
+        let (hir, _, _) = brink_frontend_ink::lower(FileId(0), &tree);
         hir
     }
 
     fn lower_native(src: &str) -> HirFile {
         let parsed = brink_syntax_native::parse(src);
         let tree = parsed.tree();
-        let (hir, _, _) = brink_ir::hir::lower_native::lower(FileId(0), &tree);
+        let (hir, _, _) = brink_frontend_native::lower(FileId(0), &tree);
         hir
     }
 

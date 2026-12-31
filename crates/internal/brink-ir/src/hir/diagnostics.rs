@@ -863,7 +863,7 @@ pub enum DiagnosticCode {
 
     // ── B0.6 native frontend (docs/b0-sequencing.md §B0.6) ──
     //
-    // The native `.brink` declaration lowering (`hir::lower_native`) is
+    // The native `.brink` declaration lowering (`brink_frontend_native`) is
     // deliberately partial — bodies are B0.7/B0.8, and a handful of
     // declaration-layer constructs (nested modules, `fn` nested below top
     // level, the `@[…]` annotation channel, lambda expressions in value
@@ -873,7 +873,7 @@ pub enum DiagnosticCode {
     /// A native construct parses cleanly but has no HIR lowering yet in
     /// this slice (a nested `module { … }` block, a `fn` declared below top
     /// level, an `@[…]` annotation line, a lambda expression in value
-    /// position, or any other CST shape `hir::lower_native` does not yet
+    /// position, or any other CST shape `brink_frontend_native` does not yet
     /// recognize). The construct is skipped — not silently: this diagnostic
     /// names exactly what was skipped and why.
     ///
@@ -884,7 +884,7 @@ pub enum DiagnosticCode {
     /// dual-reading — a declared **submodule**. Aliasing an entire
     /// imported module's export set has no `Import`/`ImportItem`
     /// representation, same as the single-segment `use a as m;` form
-    /// `lower_native::import::lower_use_decl` already rejects with this
+    /// `brink_frontend_native::import::lower_use_decl` already rejects with this
     /// code; this later firing exists only because that verdict isn't
     /// decidable until the analyzer's whole-project pass.
     E129,
@@ -933,7 +933,7 @@ pub enum DiagnosticCode {
     E133,
     /// A native file's HIR carries an `IncludeSite` — native has no textual
     /// `INCLUDE` graph (charter §13.2, "the tree is the compilation
-    /// universe"); `hir::lower_native::lower` always leaves `includes`
+    /// universe"); `brink_frontend_native::lower` always leaves `includes`
     /// empty, so any entry here is ink-only baggage that reached native HIR
     /// some other way.
     E134,
@@ -941,7 +941,7 @@ pub enum DiagnosticCode {
     /// legal native splice positions B0.7's choice-point lowering produces:
     /// immediately preceding the `ChoiceSet` it preambles, or as the
     /// trailing statement(s) of a `Choice`'s own body
-    /// (`hir::lower_native::choice::lower_choice_point`). An "ambient"
+    /// (`brink_frontend_native::choice::lower_choice_point`). An "ambient"
     /// thread start anywhere else has no structural meaning on the native
     /// surface (charter §11 narrows threads to scoped splices inside `{?
     /// … }` choice points).
@@ -1031,7 +1031,7 @@ pub enum DiagnosticCode {
     E145,
     /// RETIRED (issue #1508) — previously "an `as` binding in a choice
     /// guard (`* {if EXPR as name} [text]`) is ruled but not yet
-    /// implemented". `hir::lower_native::choice::lower_choice` now lowers
+    /// implemented". `brink_frontend_native::choice::lower_choice` now lowers
     /// it for real: capture-at-presentation, by-value COW
     /// (`docs/decision-log.md` 2026-07-26, "Choice-guard `as`
     /// un-deferred"), reusing the same `OptionBind`/frame-slot machinery
@@ -1362,7 +1362,7 @@ pub enum DiagnosticCode {
     /// Issue #1848: dispatch order is first-match-wins over the module's
     /// claiming handlers, ordered by `@[convention]`'s required `order`
     /// property (issue #2164 — declaration order, the interim pre-#2164
-    /// rule, no longer applies; `hir::lower_native::element::try_claim`'s
+    /// rule, no longer applies; `brink_frontend_native::element::try_claim`'s
     /// own doc) — an undocumented rule until this issue, and one with no
     /// diagnostic when two patterns can both claim the same line. This is
     /// the *sound*, narrow slice of that check: identical patterns provably match
@@ -1375,7 +1375,7 @@ pub enum DiagnosticCode {
     /// claim a line living inside the earlier one's own body. So this
     /// diagnosis runs after the whole file is lowered and only fires when
     /// the later twin produced zero actual claims
-    /// (`hir::lower_native::element::diagnose_duplicate_patterns`'s own
+    /// (`brink_frontend_native::element::diagnose_duplicate_patterns`'s own
     /// doc) — a later twin that is live for even one line is not flagged.
     ///
     /// General overlap between two *different* patterns (e.g. one whose
@@ -1454,7 +1454,7 @@ pub enum DiagnosticCode {
     /// `string` nor absent nor `content` — `int`, `float`, `bool`, a
     /// struct name, a generic, or a `fn` type.
     ///
-    /// A capture is text: `hir::lower_native::element::capture_arg` passes it
+    /// A capture is text: `brink_frontend_native::element::capture_arg` passes it
     /// as a content value or a string, and never converts it to anything
     /// else. So `@[convention(claims = "^Take (?<n>\\d+)$", order = N)] fn
     /// take(n: int)` could never receive an `int`. Numeric capture coercion
@@ -1476,11 +1476,11 @@ pub enum DiagnosticCode {
     ///
     /// `#@…` is not its own grammar production in either dialect: it is an
     /// ordinary tag (`HASH` + free text), and only ink's HIR lowerer
-    /// (`hir::lower::directive::parse_directive_tag`) gives a leading `@`
+    /// (`brink_frontend_ink::directive::parse_directive_tag`) gives a leading `@`
     /// special, compile-time-consumed meaning. `#` is already the runtime-
     /// tag sigil in native content position (that is exactly *why* `#@…`
     /// parses as a tag rather than a directive there too), and
-    /// `hir::lower_native` has no matching check — so before this code, an
+    /// `brink_frontend_native` has no matching check — so before this code, an
     /// author porting a file from ink, or splitting time between the two
     /// dialects, got no error and no warning: the directive text became
     /// ordinary tag content on the compiled story, silently, which is worse
@@ -1491,7 +1491,7 @@ pub enum DiagnosticCode {
     /// deliberate runtime convention for a host that wants one (the issue's
     /// own caution), so the diagnostic is `[lints]`-configurable and
     /// `@[allow(E172)]`-suppressible rather than blocking, the same posture
-    /// as `E132`/`E168`/`E170`. `hir::lower_native::body::lower_tag` raises
+    /// as `E132`/`E168`/`E170`. `brink_frontend_native::body::lower_tag` raises
     /// it, naming the native spelling to use instead when the tag names a
     /// real ink directive that has one (`@[was(…)]`, `@[effects(…)]`) and
     /// saying so plainly when it does not (`module`, `public`, `private`,
@@ -1883,7 +1883,7 @@ pub enum DiagnosticCode {
     /// parsed and stored on `ConventionAnnotation` but never consulted, and
     /// the author got zero signal that half of what they wrote did
     /// nothing (verified: `red_probe_block_and_attach_together_compile_clean_with_attach_inert_today`
-    /// in `lower_native::tests`, run BEFORE this code existed, proves the
+    /// in `brink_frontend_native::tests`, run BEFORE this code existed, proves the
     /// silent-drop shape end to end).
     ///
     /// This is deliberately a hard rejection, not an attempt to define what
@@ -2084,7 +2084,7 @@ pub enum DiagnosticCode {
     /// warning — "Blank choice", on the `* [] some text` shape — which this
     /// code deliberately does not cover).
     ///
-    /// Raised from `hir::lower::choice::LowerChoice::lower_choice` (the ink
+    /// Raised from `brink_frontend_ink::choice::LowerChoice::lower_choice` (the ink
     /// surface only — see this code's doc page for why the native `{? … }`
     /// surface is deliberately not wired to it), where the same-line
     /// evidence the check needs — whether a `->`/divert token was written at
