@@ -90,11 +90,16 @@ fn lower_native(source: &str, path: &str) -> lir::Program {
 }
 
 fn emit_with_debug_info(program: &lir::Program) -> StoryData {
+    // Nothing here reads the file table.
+    let file = brink_codegen_inkb::DebugFile {
+        surface: brink_format::FileSurface::Synthetic,
+        source: String::new(),
+    };
+    let files = std::collections::BTreeMap::from([(FileId(0), file)]);
     brink_codegen_inkb::emit_with_options(
         program,
         EmitOptions {
-            emit_debug_info: true,
-            debug_sources: None,
+            debug_files: Some(&files),
         },
     )
     .expect("emit_with_options(debug_info: true) succeeds")

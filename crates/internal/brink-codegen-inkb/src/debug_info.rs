@@ -2,12 +2,12 @@
 //! `(bytecode_offset, source_range)` pairs as `emit` walks the container
 //! tree, and assembling them into a `brink_format::DebugInfoSection`.
 //!
-//! Gated on [`EmitOptions::emit_debug_info`], default `false` — the
+//! Gated on [`EmitOptions::debug_files`], default `None` — the
 //! ship-policy default (§1.2): a release compile never pays for this, and
 //! never changes a single emitted byte (the byte-identical guarantee this
 //! module exists to preserve).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use brink_format::{
     DEBUG_FLAG_IS_STMT, DEBUG_FLAG_PROLOGUE_END, DebugContainerTable, DebugEntry, DebugFileEntry,
@@ -15,33 +15,30 @@ use brink_format::{
 };
 use brink_ir::{FileId, Provenance, lir};
 
-/// Codegen-facing knobs for one `emit` call. `emit_debug_info` is the only
-/// field today — a `struct` (not a bare bool parameter) so a future knob
-/// (e.g. a D7 "populate locals" toggle) doesn't need another `emit_with_*`
-/// overload.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// Codegen-facing knobs for one `emit` call.
+#[derive(Debug, Clone, Copy, Default)]
 pub struct EmitOptions<'a> {
-    /// Emit the `SectionKind::DebugInfo` section (`docs/debugger-spec.md`
-    /// §2). `false` (the `Default`) reproduces today's `emit()` behavior
+    /// `Some` emits the `SectionKind::DebugInfo` section
+    /// (`docs/debugger-spec.md` §2), and has to say something about every
+    /// file in the program. `None` (the `Default`) reproduces `emit()`
     /// byte-for-byte — this is what the ship-policy ruling (§1.2) and the
     /// oracle-safety guarantee both depend on.
-    pub emit_debug_info: bool,
-    /// Source text per file, for the `DebugInfo` file table's `source_hash`
-    /// and `line_starts` (#3261). Only read when `emit_debug_info` is set,
-    /// so a release compile never pays for gathering it.
+    pub debug_files: Option<&'a BTreeMap<FileId, DebugFile>>,
+}
+
+/// What the `DebugInfo` file table records about one source file, besides its
+/// path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DebugFile {
+    /// Which language the file is in. Only for the debugger to show and to
+    /// pick a resolver with: codegen does the same thing for all of them.
+    pub surface: FileSurface,
+    /// The file's text, for `source_hash` and `line_starts` (#3261).
     ///
-    /// The text must be **exactly what the compiler consumed** — the hash
-    /// is a staleness detector and any normalisation applied here but not
-    /// by a later reader (or vice versa) turns it into a permanent false
-    /// alarm.
-    ///
-    /// `None` (or a file missing from the map) means that file's entry gets
-    /// `source_hash: 0` and no line index: the section is still valid and
-    /// positions still resolve, but staleness cannot be detected and
-    /// `file:line` lookups for that file are unavailable. Degrading rather
-    /// than failing is deliberate — a debug artifact without the extras
-    /// beats no debug artifact.
-    pub debug_sources: Option<&'a std::collections::BTreeMap<brink_ir::FileId, String>>,
+    /// It must be **exactly what the compiler consumed** — the hash is a
+    /// staleness detector and any normalisation applied here but not by a
+    /// later reader (or vice versa) turns it into a permanent false alarm.
+    pub source: String,
 }
 
 /// One recorded `(bytecode_offset, provenance)` pair for a single
@@ -150,7 +147,7 @@ impl DebugCollector {
     pub(crate) fn finish(
         mut self,
         program: &lir::Program,
-        sources: Option<&std::collections::BTreeMap<FileId, String>>,
+        debug_files: &BTreeMap<FileId, DebugFile>,
         errors: &mut Vec<crate::CodegenError>,
     ) -> DebugInfoSection {
         // A line site names its file by path (it is a line-table
@@ -168,7 +165,7 @@ impl DebugCollector {
                 self.files.intern(file);
             }
         }
-        let files = self.files.to_entries(program, sources, errors);
+        let files = self.files.to_entries(program, debug_files, errors);
         let index_of = |file: FileId| -> u32 { self.files.index_of(file) };
         // Resolve a `NameId` against the program's name table — falls back
         // to an empty name (never panics, per `CLAUDE.md`'s deny-`unwrap`/
@@ -296,7 +293,7 @@ impl FileTableBuilder {
     }
 
     /// `errors` receives a [`crate::CodegenError`] for every interned
-    /// `FileId` that `program.file_paths` cannot resolve (#3219 review): a
+    /// `FileId` that `program.file_paths` or `debug_files` lacks (#3219 review): a
     /// silent `unwrap_or_default()` used to land such a file at its
     /// already-assigned real index as `{surface: Ink, path: ""}` — a wrong
     /// answer stamped with unwarranted confidence, worse than failing,
@@ -307,7 +304,7 @@ impl FileTableBuilder {
     fn to_entries(
         &self,
         program: &lir::Program,
-        sources: Option<&std::collections::BTreeMap<FileId, String>>,
+        debug_files: &BTreeMap<FileId, DebugFile>,
         errors: &mut Vec<crate::CodegenError>,
     ) -> Vec<DebugFileEntry> {
         self.order
@@ -321,27 +318,20 @@ impl FileTableBuilder {
                         line_starts: Vec::new(),
                     };
                 }
-                if let Some(path) = program.file_paths.get(file) {
-                    // #3261: hash and line index, when the caller supplied
-                    // this file's text. Absent text degrades to
-                    // `source_hash: 0` + no index rather than failing —
-                    // positions still resolve, only staleness detection and
-                    // `file:line` lookup are unavailable.
-                    let (source_hash, line_starts) = sources.and_then(|m| m.get(file)).map_or_else(
-                        || (0, Vec::new()),
-                        |text| (brink_format::content_hash(text), line_starts_of(text)),
-                    );
+                if let Some(path) = program.file_paths.get(file)
+                    && let Some(debug_file) = debug_files.get(file)
+                {
                     DebugFileEntry {
-                        surface: surface_from_path(path),
+                        surface: debug_file.surface,
                         path: path.clone(),
-                        source_hash,
-                        line_starts,
+                        source_hash: brink_format::content_hash(&debug_file.source),
+                        line_starts: line_starts_of(&debug_file.source),
                     }
                 } else {
                     errors.push(crate::CodegenError::new(format!(
                         "codegen: DebugInfo file table references {file:?}, which has no \
-                         entry in Program.file_paths — cannot resolve its path or surface \
-                         for the debug-info section (#3219)"
+                         entry in Program.file_paths or EmitOptions::debug_files — cannot \
+                         resolve its path or surface for the debug-info section (#3219)"
                     )));
                     DebugFileEntry {
                         surface: FileSurface::Synthetic,
@@ -381,23 +371,4 @@ fn line_starts_of(text: &str) -> Vec<u32> {
         }
     }
     starts
-}
-
-/// Classify a source file's frontend from its path — the same pure,
-/// deterministic extension test `brink-db::queries::file_language` uses
-/// (`.brink` case-insensitive → native, everything else → ink).
-/// Duplicated here rather than shared: `brink-codegen-inkb` cannot depend
-/// on `brink-db` (wrong dependency direction — `brink-db` depends on the
-/// compiler crates, not the reverse), and this is a one-line pure
-/// path-string predicate with nothing else worth extracting a shared crate
-/// for.
-fn surface_from_path(path: &str) -> FileSurface {
-    let is_native = std::path::Path::new(path)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("brink"));
-    if is_native {
-        FileSurface::Native
-    } else {
-        FileSurface::Ink
-    }
 }

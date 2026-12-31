@@ -43,7 +43,6 @@ fn infer_native(src: &str) -> (InferenceResult, SymbolIndex) {
         diags.is_empty(),
         "unexpected lowering diagnostics: {diags:?}"
     );
-    assert!(hir.native, "lower_native must stamp HirFile::native");
     infer(&hir, &manifest)
 }
 
@@ -51,10 +50,6 @@ fn infer_native(src: &str) -> (InferenceResult, SymbolIndex) {
 fn infer_ink(src: &str) -> (InferenceResult, SymbolIndex) {
     let parsed = brink_syntax::parse(src);
     let (hir, manifest, _diags) = brink_ir::lower(FileId(0), &parsed.tree());
-    assert!(
-        !hir.native,
-        "the ink frontend must not stamp HirFile::native"
-    );
     infer(&hir, &manifest)
 }
 

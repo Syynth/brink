@@ -409,10 +409,8 @@ the reason line↔byte conversion has one implementation rather than one per
 consumer. Line indices are **0-based** here; a UI showing 1-based numbers
 converts at its own edge.
 
-Both degrade rather than fail. A compile that supplies no source text
-(`EmitOptions::debug_sources = None`) emits `source_hash: 0` and an empty
-index: positions still resolve, only staleness detection and `file:line`
-lookup are unavailable. `source_hash: 0` reads as "cannot tell", which is
+A compile that asks for debug info supplies each file's text and language
+(`EmitOptions::debug_files`). `source_hash: 0` reads as "cannot tell", which is
 deliberately distinct from "stale" — collapsing them would make every
 hash-less artifact look permanently dirty. The reserved synthetic sentinel
 at index 0 names no real file and carries both empty.

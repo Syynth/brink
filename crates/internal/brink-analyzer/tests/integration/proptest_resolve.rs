@@ -295,7 +295,6 @@ fn empty_hir() -> HirFile {
         allow_scopes: Vec::new(),
         element_matches: Vec::new(),
         cue_names: Vec::new(),
-        native: false,
         claim_handlers: Vec::new(),
         dispatch_handlers: Vec::new(),
     }

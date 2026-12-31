@@ -7,7 +7,7 @@ mod debug_info;
 mod expr;
 
 pub use chunk::{ContainerChunk, NameRef, Relocation, UNRESOLVED_NAME_ID};
-pub use debug_info::EmitOptions;
+pub use debug_info::{DebugFile, EmitOptions};
 
 use std::collections::HashMap;
 
@@ -102,16 +102,16 @@ fn collapse_whitespace(s: &str) -> String {
 /// `brink-ir::lir::lower` ever hands back) always succeeds.
 ///
 /// Equivalent to [`emit_with_options`] with [`EmitOptions::default()`] —
-/// `emit_debug_info: false`, reproducing every byte this function has ever
+/// `debug_files: None`, reproducing every byte this function has ever
 /// emitted (the D6 byte-identical guarantee, `docs/debugger-spec.md` §1.2).
 pub fn emit(program: &lir::Program) -> Result<StoryData, CodegenError> {
     emit_with_options(program, EmitOptions::default())
 }
 
 /// [`emit`] with explicit [`EmitOptions`] — the D6 (`docs/debugger-spec.md`
-/// §2) entry point. `options.emit_debug_info` gates the `DebugInfo` section
-/// (`SectionKind::DebugInfo`, tag `0x11`): `false` takes the exact same code
-/// path `emit` always has, byte-for-byte; `true` additionally records
+/// §2) entry point. `options.debug_files` gates the `DebugInfo` section
+/// (`SectionKind::DebugInfo`, tag `0x11`): `None` takes the exact same code
+/// path `emit` always has, byte-for-byte; `Some` additionally records
 /// `(bytecode_offset, source_range)` pairs during the same container walk
 /// and attaches them as `StoryData::debug_info`.
 pub fn emit_with_options(
@@ -132,8 +132,8 @@ pub fn emit_with_options(
         name_index: HashMap::new(),
         errors: Vec::new(),
         debug: options
-            .emit_debug_info
-            .then(debug_info::DebugCollector::new),
+            .debug_files
+            .map(|_| debug_info::DebugCollector::new()),
     };
 
     // Build the name index from the existing name table for dedup.
@@ -158,7 +158,8 @@ pub fn emit_with_options(
     let debug_info = state
         .debug
         .take()
-        .map(|d| d.finish(program, options.debug_sources, &mut state.errors));
+        .zip(options.debug_files)
+        .map(|(debug, files)| debug.finish(program, files, &mut state.errors));
 
     if let Some(first) = core::mem::take(&mut state.errors).into_iter().next() {
         return Err(first);

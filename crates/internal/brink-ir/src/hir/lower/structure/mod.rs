@@ -328,8 +328,6 @@ fn assemble_hir_file(
         // Same reason, extended to the harvest obligation (issue #2114):
         // ink's grammar has no `@NAME` cue channel to harvest.
         cue_names: Vec::new(),
-        // This module *is* the ink frontend — see `HirFile::native`.
-        native: false,
         // Same reason, extended to the declaration record (issue #1844):
         // ink has no claiming handlers to declare.
         claim_handlers: Vec::new(),

@@ -1573,7 +1573,8 @@ pub(crate) fn subset_analysis_query<'db>(
 
     let mut resolutions = brink_ir::ResolutionMap::new();
     let mut scopes: BTreeMap<FileId, brink_analyzer::ImportScope> = BTreeMap::new();
-    for &(file_id, hir, manifest, _) in &files {
+    for ((source, _), &(file_id, hir, manifest, _)) in lowered.iter().zip(&files) {
+        let is_ink = super::file_language(source.path(db)) == super::Language::Ink;
         let declared_module = match module_map.get(&file_id) {
             Some(resolved) => resolved.declared.then(|| resolved.name.clone()),
             None => hir.module.as_ref().map(|m| m.name.clone()),
@@ -1582,7 +1583,7 @@ pub(crate) fn subset_analysis_query<'db>(
         let story = super::include_graph_query(db, project).joined_with(file_id);
         let root_temps = files
             .iter()
-            .filter(|&&(other, ..)| !hir.native && other != file_id && story.contains(&other))
+            .filter(|&&(other, ..)| is_ink && other != file_id && story.contains(&other))
             .flat_map(|(_, hir, ..)| brink_ir::lir::root_temp_names(&hir.root_content))
             .collect();
         let (file_map, file_diags) =

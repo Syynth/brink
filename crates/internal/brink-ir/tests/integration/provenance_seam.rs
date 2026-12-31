@@ -349,7 +349,6 @@ fn garble_file(hir: &mut HirFile) {
         // (issue #2114).
         cue_names: _,
         // A frontend-provenance flag, not a source `Provenance`.
-        native: _,
         // Likewise: a declaration record (name + annotation range), no
         // `Provenance` (issue #1844).
         claim_handlers: _,

@@ -151,15 +151,6 @@ pub struct HirFile {
     /// always empty for the ink frontend, whose grammar has no cue
     /// channel.
     pub cue_names: Vec<CueSite>,
-    /// Which frontend produced this file: `true` for the native (`.brink`)
-    /// surface (`hir::lower_native`), `false` for the ink one
-    /// (`hir::lower::structure`).
-    ///
-    /// It goes away in step 5 of `docs/frontend-split-plan.md`, so don't add a
-    /// use of it: a question that the languages answer differently belongs in
-    /// the HIR, as
-    /// [`Path::bare_function`] does.
-    pub native: bool,
     /// Every natural-notation claiming handler *declared* in this file
     /// (issue #1844), in ascending `@[convention]` `order` (issue #2164,
     /// `docs/decision-log.md` 2026-08-03 — declaration position no longer

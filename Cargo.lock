@@ -2302,7 +2302,6 @@ dependencies = [
  "regex",
  "rowan",
  "serde",
- "tracing",
 ]
 
 [[package]]
