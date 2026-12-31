@@ -6618,5 +6618,5 @@
 - **PROJECT:** brink
 - **SYSTEM:** brink-environment, brink-web, brink-lsp, brink-cli, brink-gpui; #3865, #2330
 - **SCOPE:** moderate
-- **WHAT:** The `std/` sources are not mounted into a project that only has `.ink` files. This narrows "Stdlib mounts into `Environment`'s manifest at the producer" (#2080), which mounts them into every project. #3865 tracks the work.
+- **WHAT:** The `std/` sources are not mounted into a project that only has `.ink` files. This narrows "Stdlib mounts into `Environment`'s manifest at the producer" (#2080), which mounts them into every project. `ProjectDb::set_library` decides it for every host with its own database, as the author's files come and go; `Project::load` decides it for `brink compile`. One `.brink` file of the author's is enough.
 - **WHY:** Maintainer ruling. An ink file can't use anything in the library, but its names can still collide with the author's.

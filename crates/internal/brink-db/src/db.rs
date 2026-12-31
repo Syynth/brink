@@ -51,6 +51,11 @@ pub struct ProjectDb {
     /// permanently unreachable dead entries (rust-analyzer precedent).
     retired: LookupMap<String, SourceFile>,
     next_id: u32,
+    /// The library this project can use, as `(path, source)`. See
+    /// [`set_library`](Self::set_library).
+    library: Vec<(String, String)>,
+    /// The library files that are in the project now.
+    library_ids: BTreeSet<FileId>,
 }
 
 impl ProjectDb {
@@ -93,6 +98,8 @@ impl ProjectDb {
             id_to_path: LookupMap::new(),
             retired: LookupMap::new(),
             next_id: id_base,
+            library: Vec::new(),
+            library_ids: BTreeSet::new(),
         }
     }
 
@@ -103,7 +110,68 @@ impl ProjectDb {
     /// previously [`remove_file`](Self::remove_file)d reinstates its original
     /// `FileId` and salsa input, so per-file memos are overwritten in place
     /// instead of accumulating under freshly-minted dead ids.
+    ///
+    /// The file is the author's, even at a path the library uses: theirs wins.
     pub fn set_file(&mut self, path: &str, source: String) -> FileId {
+        let is_new = !self.path_to_id.contains_key(path);
+        let id = self.write_file(path, source);
+        if self.library_ids.remove(&id) || is_new {
+            self.sync_library();
+        }
+        id
+    }
+
+    /// Set the library: `.brink` files that aren't the author's, like the
+    /// standard library, at the paths they should have in this project.
+    ///
+    /// They are in the project only while it has a `.brink` file of the
+    /// author's. An `.ink` file can't use anything in them, but their names
+    /// could still collide with its own (#3865).
+    pub fn set_library(&mut self, files: Vec<(String, String)>) {
+        if self.library == files {
+            return;
+        }
+        self.unload_library();
+        self.library = files;
+        self.sync_library();
+    }
+
+    /// Whether `id` came from the library rather than the author.
+    pub fn is_library_file(&self, id: FileId) -> bool {
+        self.library_ids.contains(&id)
+    }
+
+    /// The library files in the project now, in id order.
+    pub fn library_file_ids(&self) -> impl Iterator<Item = FileId> + '_ {
+        self.library_ids.iter().copied()
+    }
+
+    fn sync_library(&mut self) {
+        let wanted = self
+            .files
+            .keys()
+            .any(|&id| !self.is_library_file(id) && self.is_native(id));
+        if !wanted {
+            self.unload_library();
+            return;
+        }
+        for (path, source) in self.library.clone() {
+            if !self.path_to_id.contains_key(&path) {
+                let id = self.write_file(&path, source);
+                self.library_ids.insert(id);
+            }
+        }
+    }
+
+    fn unload_library(&mut self) {
+        for id in std::mem::take(&mut self.library_ids) {
+            if let Some(path) = self.id_to_path.get(&id).cloned() {
+                self.drop_file(&path);
+            }
+        }
+    }
+
+    fn write_file(&mut self, path: &str, source: String) -> FileId {
         if let Some(&id) = self.path_to_id.get(path) {
             if let Some(&file) = self.files.get(&id) {
                 file.set_text(&mut self.salsa).to(source);
@@ -155,6 +223,11 @@ impl ProjectDb {
     /// gone — enumeration, lookups, and INCLUDE resolution behave exactly as
     /// if it never existed; re-adding the path reuses its original `FileId`.
     pub fn remove_file(&mut self, path: &str) {
+        self.drop_file(path);
+        self.sync_library();
+    }
+
+    fn drop_file(&mut self, path: &str) {
         if let Some(id) = self.path_to_id.remove(path) {
             self.id_to_path.remove(&id);
             if let Some(file) = self.files.remove(&id) {

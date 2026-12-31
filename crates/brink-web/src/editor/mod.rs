@@ -104,24 +104,6 @@ pub struct EditorSession {
     /// `lint_overrides`. `None` means unset — `file_lint_policy.deny_warnings`
     /// (or `false`, absent a file) applies.
     deny_warnings_override: Option<bool>,
-    /// Every `FileId` seeded by the constructor's stdlib mount, not a real
-    /// project file (issue #2231 review finding, mirroring `brink-lsp`'s
-    /// `NativeProjects::mounted_std_ids`). `list_files`, `project_outline`,
-    /// and `story_graph` all **list** these ids alongside real project
-    /// files, flagged `mounted: true` on the returned DTOs (issue
-    /// #2306/#2343, "Mounted stdlib presents as a read-only library node"
-    /// — superseding #2231's original "exclude entirely", which the
-    /// ruling found left stdlib neither fully hidden nor marked read-only).
-    /// The flag lets the Binder render a distinct, collapsed, read-only
-    /// "Library" section instead of hiding stdlib or letting it masquerade
-    /// as an ordinary project file. It still fully participates in
-    /// analysis/resolution (nothing here touches `db.file_ids()`'s use by
-    /// the compiler/analyzer). `update_file`
-    /// removes an id from this set the moment a real file is written at
-    /// the same key, mirroring `NativeProjects::set_file`'s
-    /// already-present-wins precedent — so the mount stays invisible only
-    /// until a project file shadows it.
-    ///
     /// The explain-match query's memoized cache (issue #2113, NS-T seam
     /// 3/6) — kept on the session so it survives across keystrokes, per the
     /// ruled cost compensation (`(line text, projection revision)`
@@ -172,33 +154,12 @@ impl Default for EditorSession {
 impl EditorSession {
     /// Create a new empty editor session.
     ///
-    /// Mounts the shared stdlib (issue #2231, the `brink-web` sibling of
-    /// #2198/#2225) into the session before anything else runs: every
-    /// `(root-relative key, source text)` pair from
-    /// `brink_environment::stdlib_sources()` is fed through
-    /// `IdeSession::update_source` — the same source of truth
-    /// `brink_environment::Project::load`'s own `mount_stdlib` and `brink
-    /// ide`/`brink-lsp`'s (#2225) loaders use — so a project opened in the
-    /// wasm/studio editor sees `std::` exactly as a real compile does.
-    /// `update_source` (unlike `update_and_analyze`) doesn't trigger
-    /// analysis, matching `Project::ide_session()`'s ordering precedent
-    /// (`crates/brink-cli/src/ide/project.rs`): the stdlib is seeded first,
-    /// with no project files loaded yet, so any later `update_file`/
-    /// `update_source` call at the same key (a real project file shadowing
-    /// `std/`) naturally wins by simply overwriting it — before any
-    /// dialect/type-policy setter has a chance to run and reanalyze against
-    /// a stdlib-less file set.
+    /// The stdlib is in the session while it has a `.brink` file of the
+    /// author's, as in a real compile (issues #2231, #3865).
     #[wasm_bindgen(constructor)]
     pub fn new() -> EditorSession {
         let mut session = IdeSession::new();
-        for (key, text) in brink_environment::stdlib_sources() {
-            session.update_source(key, (*text).to_owned());
-            if let Some(id) = session.file_id(key) {
-                // Which files are the author's is a session-layer fact —
-                // rules are written against it (drafts, rename, delete).
-                session.mark_mounted_std(id);
-            }
-        }
+        session.set_library(brink_environment::stdlib_library(None));
         EditorSession {
             session,
             active_path: "main.ink".to_owned(),
@@ -237,29 +198,13 @@ impl EditorSession {
         } else {
             timed_update_and_analyze(&mut self.session, &self.active_path, source.to_owned());
         }
-        // Same already-present-wins precedent as `update_file` (issue
-        // #2231 review finding): a real edit at a mounted stdlib key's
-        // path un-mounts it.
-        if let Some(id) = self.session.file_id(&self.active_path) {
-            self.session.unmount_std(id);
-        }
     }
 
     /// Add or update a file by path. Re-analyzes the project.
     ///
-    /// A real file arriving at a path that used to be (or still is) a
-    /// mounted stdlib key wins over the mount, mirroring `mount_stdlib`'s
-    /// own already-present precedence and `brink-lsp`'s
-    /// `NativeProjects::set_file` (issue #2231 review finding):
-    /// `update_and_analyze` reuses the same `FileId` for an existing path,
-    /// so without this the id would stay marked as a mount forever — it
-    /// would stay flagged `mounted: true` in `list_files`/`project_outline`/
-    /// `story_graph` even after its real content replaced the stdlib copy.
+    /// A real file at a mounted stdlib file's path replaces it.
     pub fn update_file(&mut self, path: &str, source: &str) {
         timed_update_and_analyze(&mut self.session, path, source.to_owned());
-        if let Some(id) = self.session.file_id(path) {
-            self.session.unmount_std(id);
-        }
     }
 
     /// Remove a file from the project. Returns `false` (no-op) when `path`
@@ -1078,9 +1023,6 @@ impl EditorSession {
     /// memoized — never the analysis composition.
     pub(crate) fn write_source_no_analysis(&mut self, path: &str, source: &str) {
         self.session.update_source(path, source.to_owned());
-        if let Some(id) = self.session.file_id(path) {
-            self.session.unmount_std(id);
-        }
     }
 
     /// Apply an already-parsed `[project]`/`[lints]` table to this session —
@@ -1600,62 +1542,44 @@ mod tests {
     use super::EditorSession;
 
     // ── Stdlib mounting (issue #2231) ───────────────────────────────
-    // `EditorSession::new()` is the wasm/studio editor's own `IdeSession`
-    // producer — a third road alongside `brink-cli`/`brink-lsp` (#2198,
-    // fixed for those two by #2225). These pin that a freshly constructed
-    // session already sees every `brink_environment::stdlib_sources()` key,
-    // and that a real project file at the same key still wins.
+    // A session has the stdlib while it has a `.brink` file of the author's
+    // (#3865), and a real project file at one of its keys wins.
+
+    /// A session with one `.brink` file, so the stdlib is mounted.
+    fn session_with_stdlib() -> EditorSession {
+        let mut s = EditorSession::new();
+        s.update_file("native.brink", "");
+        s
+    }
 
     #[test]
-    fn new_session_mounts_every_stdlib_source() {
-        let s = EditorSession::new();
+    fn the_stdlib_is_there_only_with_a_brink_file() {
+        let mut s = EditorSession::new();
+        s.update_file("main.ink", "-> DONE\n");
+        assert_eq!(s.session.mounted_std_ids().count(), 0);
+
+        s.update_file("native.brink", "");
         for (key, text) in brink_environment::stdlib_sources() {
-            let id = s
-                .session
-                .file_id(key)
-                .expect("mounted stdlib key must be a registered file");
-            assert_eq!(
-                s.session.source(id),
-                Some(*text),
-                "mounted source for `{key}` must match brink_environment::stdlib_sources()"
-            );
+            let id = s.session.file_id(key).expect("mounted");
+            assert!(s.session.is_mounted_std(id));
+            assert_eq!(s.session.source(id), Some(*text));
         }
+
+        assert!(s.remove_file("native.brink"));
+        assert_eq!(s.session.mounted_std_ids().count(), 0);
     }
 
     #[test]
     fn project_file_at_stdlib_key_wins_over_mounted_copy() {
-        // A project file loaded after construction at the same key as a
-        // mounted stdlib module must overwrite it. Unlike `brink-cli`'s
-        // `mount_stdlib`, this isn't an already-present *guard* — `new()`
-        // seeds the stdlib first, with no project files loaded, so a later
-        // `update_file` at the same key wins purely by construction-time
-        // ordering (last write wins), exactly as `EditorSession::new()`'s
-        // doc comment says (issue #2231 review finding).
         let (key, mounted_text) = brink_environment::stdlib_sources()[0];
-        let mut s = EditorSession::new();
+        let mut s = session_with_stdlib();
+        let mounted_id = s.session.file_id(key).expect("mounted");
+        assert_eq!(s.session.source(mounted_id), Some(mounted_text));
 
-        // Pre-state: the mounted stdlib copy, at some FileId.
-        let mounted_id = s
-            .session
-            .file_id(key)
-            .expect("mounted stdlib key must be a registered file");
-        assert_eq!(
-            s.session.source(mounted_id),
-            Some(mounted_text),
-            "pre-state must be the mounted stdlib copy, not the project text"
-        );
-
-        // A real project file at the same key overwrites the same FileId
-        // (`ProjectDb::set_file`/`update_file` reuse the id for an existing
-        // path) rather than allocating a new one.
         s.update_file(key, "-> DONE\n");
         let id = s.session.file_id(key).expect("key still registered");
         assert_eq!(id, mounted_id, "overwrite must reuse the same FileId");
-        assert_eq!(
-            s.session.source(id),
-            Some("-> DONE\n"),
-            "a real project file at a stdlib key must win over the mounted copy"
-        );
+        assert_eq!(s.session.source(id), Some("-> DONE\n"));
     }
 
     #[test]
@@ -1666,7 +1590,7 @@ mod tests {
         // library node" — superseding #2231's original exclude-entirely,
         // which the ruling found left stdlib neither hidden nor marked
         // read-only). A real project file must be flagged `mounted: false`.
-        let mut s = EditorSession::new();
+        let mut s = session_with_stdlib();
         s.update_file("main.ink", "-> DONE\n");
 
         let files: serde_json::Value = serde_json::from_str(&s.list_files()).unwrap_or_default();
@@ -1676,7 +1600,7 @@ mod tests {
         let std_entry = files
             .iter()
             .find(|f| f["path"].as_str().unwrap_or_default().starts_with("std/"))
-            .expect("a fresh session's list_files() must still contain std/ entries");
+            .expect("a session's list_files() must still contain std/ entries");
         assert_eq!(
             std_entry["mounted"], true,
             "a mounted stdlib file must be flagged mounted:true, got {std_entry}"
@@ -1698,7 +1622,7 @@ mod tests {
         let std_outline_entry = outline
             .iter()
             .find(|f| f["path"].as_str().unwrap_or_default().starts_with("std/"))
-            .expect("a fresh session's project_outline() must still contain std/ entries");
+            .expect("a session's project_outline() must still contain std/ entries");
         assert_eq!(
             std_outline_entry["mounted"], true,
             "a mounted stdlib outline entry must be flagged mounted:true, got {std_outline_entry}"
@@ -1712,7 +1636,7 @@ mod tests {
         // (issue #2231/#2306 review finding) — the mount is no longer "not
         // a file the user opened".
         let key = brink_environment::stdlib_sources()[0].0;
-        let mut s = EditorSession::new();
+        let mut s = session_with_stdlib();
         s.update_file(key, "-> DONE\n");
 
         let files: serde_json::Value = serde_json::from_str(&s.list_files()).unwrap_or_default();
@@ -1738,7 +1662,7 @@ mod tests {
     #[test]
     fn is_read_only_true_for_mount_false_once_shadowed_or_ordinary() {
         let key = brink_environment::stdlib_sources()[0].0;
-        let mut s = EditorSession::new();
+        let mut s = session_with_stdlib();
         assert!(
             s.is_read_only(key),
             "a freshly mounted stdlib key must report read-only"
@@ -1770,7 +1694,7 @@ mod tests {
         // inherited symbol) even though it is read-only. `open_document`
         // succeeds and returns a real handle...
         let key = brink_environment::stdlib_sources()[0].0;
-        let mut s = EditorSession::new();
+        let mut s = session_with_stdlib();
         let doc = s.open_document(key);
         assert_ne!(
             doc, 0,
@@ -1805,7 +1729,7 @@ mod tests {
         // silently forks the library file into the project via
         // `session.update_and_analyze`.
         let key = brink_environment::stdlib_sources()[0].0;
-        let mut s = EditorSession::new();
+        let mut s = session_with_stdlib();
         s.update_file("economy.ink", "=== trade ===\nbuy.\n-> END\n");
         let doc = s.open_document(key);
         assert_ne!(
@@ -1850,7 +1774,7 @@ mod tests {
         // shadowing contract even when checked immediately beforehand,
         // exactly as a caller (e.g. `ProjectSession.initialize()`) would.
         let key = brink_environment::stdlib_sources()[0].0;
-        let mut s = EditorSession::new();
+        let mut s = session_with_stdlib();
         assert!(s.is_read_only(key));
         s.update_file(key, "-> DONE\n");
         assert!(
@@ -1873,7 +1797,7 @@ mod tests {
     #[test]
     fn remove_file_on_a_mounted_stdlib_key_is_refused() {
         let key = brink_environment::stdlib_sources()[0].0;
-        let mut s = EditorSession::new();
+        let mut s = session_with_stdlib();
         assert!(
             !s.remove_file(key),
             "remove_file on a mounted stdlib key must be refused (return false)"
@@ -1898,7 +1822,7 @@ mod tests {
     #[test]
     fn rename_file_from_a_mounted_stdlib_key_is_refused() {
         let key = brink_environment::stdlib_sources()[0].0;
-        let s = EditorSession::new();
+        let s = session_with_stdlib();
         let resp: serde_json::Value =
             serde_json::from_str(&s.rename_file(key, "new_name.ink")).expect("valid JSON");
         assert_eq!(
@@ -2825,26 +2749,21 @@ mod tests {
         // render its own story-graph nodes rather than the mount vanishing
         // from the graph entirely.
         //
-        // The real stdlib mount (`std/conventions/screenplay.brink`) declares
-        // no knots at all (it's `extern`/`fn`/`struct` handlers, no `===`
-        // weave) — asserting against it would prove nothing about this
-        // code path. Instead, mark an ordinary loaded file's id as mounted
-        // directly (the same `mounted_std_ids` set `EditorSession::new`
-        // seeds from the real mount), which exercises exactly the flag
-        // computation `story_graph` performs, on content that actually has
-        // a knot node to flag.
+        // The real stdlib declares no knots, so it would prove nothing here.
         let mut s = EditorSession::new();
+        s.session.set_library(vec![(
+            "mounted.brink".to_owned(),
+            "flow waypoint() {\n  Hi. -> END\n}\n".to_owned(),
+        )]);
         s.update_file("main.ink", GRAPH_MAIN);
-        s.update_file("mounted.ink", "=== waypoint ===\n-> END\n");
-        let mounted_id = s.session.file_id("mounted.ink").unwrap();
-        s.session.mark_mounted_std(mounted_id);
+        s.update_file("native.brink", "");
 
         let json = s.story_graph();
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         let nodes = v["nodes"].as_array().unwrap();
         let mounted_node = nodes
             .iter()
-            .find(|n| n["file"] == "mounted.ink")
+            .find(|n| n["file"] == "mounted.brink")
             .expect("the mounted file's knot must still appear in story_graph()");
         assert_eq!(
             mounted_node["mounted"], true,
@@ -5278,7 +5197,9 @@ mod tests {
     fn the_glob_report_never_attributes_a_mounted_stdlib_file_to_a_glob() {
         // `draft_path_list` excludes the mount; a report that did not would
         // offer the author a "draft" they cannot open or edit.
-        let s = drafts_session("[project]\ndrafts = [\"**\"]\n");
+        let mut s = drafts_session("[project]\ndrafts = [\"**\"]\n");
+        s.update_file("native.brink", "");
+        assert!(s.session.mounted_std_ids().count() > 0);
         let r = glob_report(&s);
         let listed: Vec<String> = r["globs"][0]["drafts"]
             .as_array()

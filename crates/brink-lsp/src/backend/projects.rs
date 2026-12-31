@@ -95,7 +95,7 @@
 //! full compile-identity but re-fragment the "no config yet" workflow this
 //! branch exists to preserve, which needs its own sign-off before changing.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -259,57 +259,13 @@ fn discover_other_native_roots(roots: &[PathBuf], default_root: Option<&Path>) -
     found
 }
 
-/// Mount the stdlib source set (#2080's mount) into a freshly created
-/// project `db` — the LSP counterpart of `brink_environment::Project::load`'s
-/// own `mount_stdlib` call (issue #2198). Before this, `brink-lsp` built its
-/// `ProjectDb`s through an entirely separate path that never mounted
-/// anything, so a mounted std symbol was invisible to the editor even though
-/// a real compile through `Environment::load` already saw it.
-///
-/// Keyed by `root_dir.join(key)` — an **absolute** path, matching this
-/// module's own `set_native_root`/`set_ink_root` convention (see
-/// `discover_native`'s `absolute_keys_plus_native_root_mint_compile_identical_
-/// identity` test): `db`'s registered native/ink root strips that prefix back
-/// down to the same root-relative key (`std/conventions/screenplay.brink`)
-/// `Environment::load`'s manifest uses, so module identity mints identically
-/// either way. `root_dir` is `None` only for the rare rootless-and-wholly-
-/// unconfigured-workspace fallback (see the module doc's "Known
-/// non-compile-identical carve-out") — there is no real root to key an
-/// absolute path against there, so mounting is skipped rather than minting
-/// an ambiguous identity; a real compile of that same rootless tree has no
-/// stable root either. Pulls the identical `(key, text)` pairs
-/// `Environment::load` mounts from `brink_environment::stdlib_sources` (the
-/// shared source of truth, #2198), never a second copy of the stdlib.
-///
-/// Returns every mounted key's absolute path **and** whether this call is
-/// the one that actually inserted it (`false` means the path already named
-/// a file in `db` — either a previous mount, or a real project file that
-/// beat us to the key). Only the caller of a genuine insertion should route
-/// the path into [`NativeProjects::owner`]/`mounted_std_ids` (issue #2198
-/// review finding): a project file already registered at the same key must
-/// win over the mounted copy, mirroring `mount_stdlib`'s own
-/// already-present guard — claiming ownership of an already-present path
-/// unconditionally would clobber a real project file's `owner` entry the
-/// moment a reload re-mounts, permanently hiding it from `file_meta` (and so
-/// from `publishDiagnostics`, `workspace/symbol`, and
-/// `$/brink/backgroundAnalysisComplete`'s `file_count`) even though `db`
-/// itself holds its real content.
-fn mount_stdlib(db: &mut brink_db::ProjectDb, root_dir: Option<&Path>) -> Vec<(String, bool)> {
-    let Some(root_dir) = root_dir else {
-        return Vec::new();
-    };
-    let mut mounted = Vec::with_capacity(brink_environment::stdlib_sources().len());
-    for (key, text) in brink_environment::stdlib_sources() {
-        let abs = root_dir.join(key).to_string_lossy().into_owned();
-        let inserted = if db.file_id(&abs).is_none() {
-            db.set_file(&abs, (*text).to_string());
-            true
-        } else {
-            false
-        };
-        mounted.push((abs, inserted));
-    }
-    mounted
+/// Give `db` the stdlib at `root_dir`, as an absolute path like every other
+/// file here, so its modules get the same names as in `brink compile` (issue
+/// #2198). With no root there is nothing to put it under, so there is none.
+fn mount_stdlib(db: &mut brink_db::ProjectDb, root_dir: Option<&Path>) {
+    db.set_library(root_dir.map_or_else(Vec::new, |root| {
+        brink_environment::stdlib_library(Some(root))
+    }));
 }
 
 /// One project entry: its classification key plus its own, fully
@@ -317,12 +273,6 @@ fn mount_stdlib(db: &mut brink_db::ProjectDb, root_dir: Option<&Path>) -> Vec<(S
 struct ProjectEntry {
     key: NativeProjectKey,
     db: brink_db::ProjectDb,
-    /// Every stdlib absolute path currently mounted *for this entry's own
-    /// root* (issue #2198 review finding) — recomputed on every
-    /// [`NativeProjects::apply_roots_context`] call so a `brink.toml` that
-    /// moves can unmount the stale copy at the old root instead of
-    /// accumulating a ghost alongside the new one.
-    mounted_paths: HashSet<String>,
 }
 
 /// One project root's finished analysis: `(root, members, result)`. Since
@@ -367,21 +317,9 @@ pub(crate) struct NativeProjects {
     entries: Vec<ProjectEntry>,
     key_index: HashMap<NativeProjectKey, usize>,
     /// path -> owning project index, so routing is O(1) instead of scanning
-    /// every project on every request.
+    /// every project on every request. Only the author's files are in it; see
+    /// [`Self::owner_of`] for the stdlib's.
     owner: HashMap<String, usize>,
-    /// Every `FileId` that is a mounted stdlib file, not a real project file
-    /// (issue #2198) — [`Self::snapshot_for_analysis`] excludes these from
-    /// `file_meta` (and so from the `$/brink/backgroundAnalysisComplete`
-    /// `file_count`, `publish_all_diagnostics`, and
-    /// [`Self::all_file_metadata`]'s `workspace/symbol` listing), so the
-    /// mount is observable to real analysis/resolution (it still joins
-    /// `db.compute_projects()`/`analysis_inputs_for()`, matching a real
-    /// compile's symbol universe) without perturbing the client-facing
-    /// "how many of *my* files have been analyzed" protocol every
-    /// `file_count`-synchronized test (and, in principle, a real client)
-    /// relies on — a mount happening to exist is not a file the user
-    /// opened or the workspace scan found on disk.
-    mounted_std_ids: HashSet<FileId>,
     /// See [`Self::generation`].
     generation: u64,
 }
@@ -393,7 +331,6 @@ impl NativeProjects {
             entries: Vec::new(),
             key_index: HashMap::new(),
             owner: HashMap::new(),
-            mounted_std_ids: HashSet::new(),
             generation: 0,
         };
         this.ensure_index(NativeProjectKey::Default);
@@ -467,30 +404,13 @@ impl NativeProjects {
         if key == NativeProjectKey::Default {
             db.set_ink_root(root);
         }
-        let mounted = mount_stdlib(&mut db, root_dir.as_deref());
-        let mounted_paths: HashSet<String> = mounted.iter().map(|(path, _)| path.clone()).collect();
-        // Only a path this call actually inserted is ours to claim — an
-        // already-present path (impossible on this fresh `db`, but mirrors
-        // `apply_roots_context`'s own bookkeeping) must never clobber an
-        // existing `owner`/`mounted_std_ids` entry.
-        let newly_mounted_ids: Vec<FileId> = mounted
-            .iter()
-            .filter(|(_, inserted)| *inserted)
-            .filter_map(|(path, _)| db.file_id(path))
-            .collect();
+        mount_stdlib(&mut db, root_dir.as_deref());
         let idx = self.entries.len();
         self.entries.push(ProjectEntry {
             key: key.clone(),
             db,
-            mounted_paths,
         });
         self.key_index.insert(key, idx);
-        for (path, inserted) in mounted {
-            if inserted {
-                self.owner.insert(path, idx);
-            }
-        }
-        self.mounted_std_ids.extend(newly_mounted_ids);
         idx
     }
 
@@ -528,28 +448,12 @@ impl NativeProjects {
     /// doc's "Known limitation" for what this does *not* do (retroactively
     /// move an already-admitted file to a newly discovered sibling project).
     ///
-    /// Also (re-)mounts the stdlib (issue #2198) into every entry: the
-    /// eagerly-created [`NativeProjectKey::Default`] project
-    /// ([`Self::new`]) is built *before* any workspace root is known, so
-    /// [`ensure_index`](Self::ensure_index)'s own mount attempt at creation
-    /// time sees `root_dir == None` and mounts nothing — this is the first
-    /// point a real root exists for it. [`mount_stdlib`]'s own
-    /// already-present guard makes calling it again for every other,
-    /// already-mounted entry a no-op.
-    ///
-    /// Before mounting at the (possibly new) root, unmounts every stdlib
-    /// path this entry mounted at its *previous* root that is no longer
-    /// part of the new set (issue #2198 review finding): without this, a
-    /// `brink.toml` that moves left the old copy's files in `db` forever —
-    /// still members of `db.compute_projects()`, so their `heading`/
-    /// `transition`/`cue`/… definitions kept colliding with the new mount's
-    /// as duplicate symbols at a path no longer on disk or under the
-    /// entry's own root, and (since `native_project_root` is min-by-path)
-    /// could even be reported as the project root.
+    /// Also moves every entry's stdlib to its new root. The first call is what
+    /// gives the [`NativeProjectKey::Default`] entry one, because it is created
+    /// before any root is known.
     pub(super) fn apply_roots_context(&mut self, ctx: NativeRootsContext) {
         self.ctx = ctx;
-        let mut newly_mounted: Vec<(usize, String)> = Vec::new();
-        for (idx, entry) in self.entries.iter_mut().enumerate() {
+        for entry in &mut self.entries {
             let root_dir = entry.key.root_dir(self.ctx.default_root.as_deref());
             let root = root_dir
                 .as_deref()
@@ -558,41 +462,17 @@ impl NativeProjects {
             if entry.key == NativeProjectKey::Default {
                 entry.db.set_ink_root(root);
             }
-            let mounted = mount_stdlib(&mut entry.db, root_dir.as_deref());
-            let current_paths: HashSet<String> =
-                mounted.iter().map(|(path, _)| path.clone()).collect();
-            for stale in entry.mounted_paths.difference(&current_paths) {
-                let Some(id) = entry.db.file_id(stale) else {
-                    continue;
-                };
-                if !self.mounted_std_ids.contains(&id) {
-                    // A real project file reclaimed this path before the
-                    // root moved (issue #2198 review finding, `set_file`'s
-                    // `mounted_std_ids.remove`) — it is no longer a mount,
-                    // so unmounting the old root must not delete it.
-                    continue;
-                }
-                self.mounted_std_ids.remove(&id);
-                self.owner.remove(stale);
-                entry.db.remove_file(stale);
-            }
-            entry.mounted_paths = current_paths;
-            for (path, inserted) in mounted {
-                if inserted {
-                    newly_mounted.push((idx, path));
-                }
-            }
+            mount_stdlib(&mut entry.db, root_dir.as_deref());
         }
-        for (idx, mounted_key) in newly_mounted {
-            // `inserted` guarantees this path names no pre-existing file in
-            // `db` (real project file or otherwise), so claiming it here can
-            // never clobber a real file's `owner` entry (issue #2198 review
-            // finding).
-            if let Some(id) = self.entries[idx].db.file_id(&mounted_key) {
-                self.mounted_std_ids.insert(id);
-            }
-            self.owner.insert(mounted_key, idx);
-        }
+    }
+
+    /// The project `path` is in, whether it is the author's or the stdlib's.
+    fn owner_of(&self, path: &str) -> Option<usize> {
+        self.owner.get(path).copied().or_else(|| {
+            self.entries
+                .iter()
+                .position(|entry| entry.db.file_id(path).is_some())
+        })
     }
 
     /// Add or update a file, routing it to the correct project. An
@@ -600,7 +480,7 @@ impl NativeProjects {
     /// into (see the module doc's "Known limitation"); a new path is
     /// classified fresh against the current roots context.
     pub(crate) fn set_file(&mut self, path: &str, source: String) -> FileId {
-        let idx = if let Some(&idx) = self.owner.get(path) {
+        let idx = if let Some(idx) = self.owner_of(path) {
             idx
         } else {
             let key = if is_native_path(path) {
@@ -612,16 +492,6 @@ impl NativeProjects {
         };
         let id = self.entries[idx].db.set_file(path, source);
         self.owner.insert(path.to_owned(), idx);
-        // A real file arriving at a path that used to be (or still is) a
-        // mounted stdlib key wins over the mount, mirroring `mount_stdlib`'s
-        // own already-present precedence (issue #2198 review finding):
-        // `ProjectDb::set_file` reuses the same `FileId` for an existing
-        // path, so without this the file would stay marked as a mount
-        // forever — excluded from `file_meta` (and so from
-        // `publishDiagnostics`, `workspace/symbol`, and
-        // `$/brink/backgroundAnalysisComplete`'s `file_count`) even after
-        // its real content replaced the stdlib copy.
-        self.mounted_std_ids.remove(&id);
         id
     }
 
@@ -638,7 +508,7 @@ impl NativeProjects {
     }
 
     pub(crate) fn file_id(&self, path: &str) -> Option<FileId> {
-        let &idx = self.owner.get(path)?;
+        let idx = self.owner_of(path)?;
         self.entries[idx].db.file_id(path)
     }
 
@@ -647,7 +517,7 @@ impl NativeProjects {
     /// `brink-ide` (navigation, hover, rename, code actions all take one
     /// directly, not a project-agnostic view).
     pub(crate) fn project_for_path(&self, path: &str) -> Option<&brink_db::ProjectDb> {
-        let &idx = self.owner.get(path)?;
+        let idx = self.owner_of(path)?;
         Some(&self.entries[idx].db)
     }
 
@@ -658,7 +528,7 @@ impl NativeProjects {
             return Vec::new();
         };
         db.file_ids()
-            .filter(|id| !self.mounted_std_ids.contains(id))
+            .filter(|&id| !db.is_library_file(id))
             .filter_map(|id| db.file_path(id).map(str::to_owned))
             .collect()
     }
@@ -749,15 +619,18 @@ impl NativeProjects {
 
     /// `(FileId, path, source)` for every file in every project — the
     /// workspace-wide view `workspace/symbol` needs. Excludes mounted stdlib
-    /// files (issue #2198, [`mounted_std_ids`](Self::mounted_std_ids)) — a
+    /// files (issue #2198) — a
     /// mount is not a file the workspace scan found or the user opened, so
     /// it stays out of the client-facing file listing exactly as it stays
     /// out of [`snapshot_for_analysis`]'s `file_meta`.
     pub(crate) fn all_file_metadata(&self) -> Vec<(FileId, String, String)> {
         self.entries
             .iter()
-            .flat_map(|e| e.db.file_metadata())
-            .filter(|(id, _, _)| !self.mounted_std_ids.contains(id))
+            .flat_map(|e| {
+                let mut files = e.db.file_metadata();
+                files.retain(|&(id, _, _)| !e.db.is_library_file(id));
+                files
+            })
             .collect()
     }
 
@@ -795,19 +668,15 @@ impl NativeProjects {
                 let result = Arc::new(db.analysis_for_members(members).clone());
                 analyses.push((*root, members.clone(), result));
             }
-            // Excludes mounted stdlib files (issue #2198,
-            // `mounted_std_ids`): a mount still fully participates in
+            // Excludes mounted stdlib files (issue #2198): a mount still fully participates in
             // `compute_projects`/`analysis_inputs_for` above (so real
             // analysis/resolution sees it, matching a real compile's
             // symbol universe), but it is not a file the client's own
             // workspace scan or `didOpen` produced, so it stays out of
             // `file_meta` — the client-facing `file_count`/per-file
             // diagnostic-publish/`workspace-symbol` surface.
-            let meta: Vec<_> = db
-                .file_metadata()
-                .into_iter()
-                .filter(|(fid, _, _)| !self.mounted_std_ids.contains(fid))
-                .collect();
+            let mut meta = db.file_metadata();
+            meta.retain(|&(id, _, _)| !db.is_library_file(id));
             for (fid, _, _) in &meta {
                 if let Some(d) = db.file_diagnostics(*fid) {
                     per_file_diags.push((*fid, d.to_vec()));
@@ -944,13 +813,13 @@ mod tests {
     /// finding on the original version of this test: `db.symbol_index()` is
     /// never read by any `brink-lsp` production path — `grep -rn
     /// "symbol_index()" crates/brink-lsp/src` has zero hits — so asserting
-    /// against it could not have caught an over-broad `mounted_std_ids`
+    /// against it could not have caught an over-broad mounted-file
     /// filter that also dropped the mount out of `analysis_inputs_for`, the
     /// one query real analysis actually reads). Also asserts the mounted
     /// member's own `SymbolManifest` declares `scene_entered` — the exact
     /// external the std file provides — not merely that *some* member
     /// exists. Rule 20a verified: with both `mount_stdlib` call sites in
-    /// this file reverted, this test fails (`file_id(&std_key)` is `None`,
+    /// this file removed, this test fails (`file_id(&std_key)` is `None`,
     /// so the first `assert!` panics before the membership check is ever
     /// reached).
     #[test]
@@ -1038,6 +907,7 @@ mod tests {
         let mut projects = NativeProjects::new();
 
         projects.apply_roots_context(ctx(Some("/ws/a"), true, &[]));
+        projects.set_file("/ws/a/main.brink", String::new());
         let std_a = Path::new("/ws/a")
             .join("std/conventions/screenplay.brink")
             .to_string_lossy()
@@ -1068,9 +938,9 @@ mod tests {
             .expect("the new mount's owning project db");
         assert_eq!(
             db.file_ids().count(),
-            1,
-            "exactly one stdlib file should exist in the db — a ghost copy \
-             from the old root would make this two"
+            2,
+            "`main.brink` and one stdlib file; a ghost copy from the old root \
+             would make this three"
         );
     }
 
@@ -1079,12 +949,13 @@ mod tests {
     /// that collides with the mount's own reserved key must win over the
     /// embedded stdlib copy, AND must not be permanently excluded from
     /// `file_meta` (`snapshot_for_analysis`'s and `all_file_metadata`'s
-    /// `mounted_std_ids` filter) once its real content has replaced the
+    /// filter) once its real content has replaced the
     /// mount's.
     #[test]
     fn mount_stdlib_lets_a_same_key_project_file_win() {
         let mut projects = NativeProjects::new();
         projects.apply_roots_context(ctx(Some("/ws/game"), true, &[]));
+        projects.set_file("/ws/game/main.brink", String::new());
 
         let std_key = Path::new("/ws/game")
             .join("std/conventions/screenplay.brink")

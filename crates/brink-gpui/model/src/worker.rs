@@ -436,23 +436,10 @@ impl Worker {
     }
 }
 
-/// A fresh session with the stdlib mounted.
-///
-/// Seeded **before** any project file, and with `update_source` rather than
-/// `update_and_analyze`: a real project file at the same key then wins by
-/// simply overwriting the embedded copy, with no analysis having run in
-/// between against a stdlib-less file set. Same ordering as
-/// `EditorSession::new` and `brink-cli`'s `Project::ide_session`.
+/// A fresh session that has the stdlib while there is a `.brink` file.
 fn session_with_stdlib() -> IdeSession {
     let mut session = IdeSession::new();
-    for (key, text) in brink_environment::stdlib_sources() {
-        session.update_source(key, (*text).to_owned());
-        if let Some(id) = session.file_id(key) {
-            // Which files are the author's is a session-layer fact; rules
-            // are written against it (drafts, rename, delete).
-            session.mark_mounted_std(id);
-        }
-    }
+    session.set_library(brink_environment::stdlib_library(None));
     session
 }
 
@@ -1221,7 +1208,10 @@ mod tests {
 
     #[test]
     fn the_stdlib_is_mounted_but_is_not_one_of_the_authors_files() {
-        let tree = Tree::new("std", &[("main.ink", "Hello.\n-> DONE\n")]);
+        let tree = Tree::new(
+            "std",
+            &[("main.brink", "flow main() {\n  Hello. -> END\n}\n")],
+        );
         let (session, opened) = open_tree(&tree);
 
         let mounted: Vec<String> = session
@@ -1234,7 +1224,7 @@ mod tests {
         );
         assert_eq!(
             opened.files,
-            vec!["main.ink".to_owned()],
+            vec!["main.brink".to_owned()],
             "the mounted stdlib is not the author's file and must not be listed"
         );
     }

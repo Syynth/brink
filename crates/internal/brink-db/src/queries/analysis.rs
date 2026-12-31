@@ -506,7 +506,7 @@ fn expected_conventions_module(db: &dyn salsa::Database, project: ProjectInput) 
 /// **A file mounted under a reserved peer root is exempt entirely**
 /// (`std::…`, `brink_ir::symbols::is_reserved_root_module`, issue #2251) —
 /// found while implementing the unset-key case above: `brink-environment`
-/// unconditionally mounts `std::conventions::screenplay` into every
+/// mounts `std::conventions::screenplay` into every
 /// compiled project's file set (issue #2080) regardless of whether that
 /// project's own `brink.toml` ever names it, so with no exemption every
 /// project with *no* `conventions` key configured would suddenly fail to

@@ -32,6 +32,7 @@ mod issue_460_shared_chunk_ctx;
 mod issue_786_external_handle_check;
 mod issue_805_external_scalar_inline_return_check;
 mod issue_815_unreachable_file_narrowing;
+mod library_files;
 mod lir_severity_partition;
 mod local_signature;
 mod native_project_grouping;

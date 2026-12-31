@@ -45,11 +45,6 @@ pub struct IdeSession {
     /// tier is layered on top — the base a host reapplies its overrides
     /// against (#1417).
     file_lint_policy: LintPolicy,
-    /// Files mounted from the stdlib rather than authored by the user
-    /// ([`Self::mount_stdlib`]). They are tracked because several surfaces
-    /// have to exclude them — a mounted file is never the author's draft,
-    /// and never theirs to rename or delete.
-    mounted_std_ids: std::collections::BTreeSet<FileId>,
     /// The registered host-capability manifest (tooling/author-time), if any:
     /// the one a host hands over through the API. It wins over
     /// [`Self::config_host_manifest`] (decision log 2026-10-09).
@@ -155,7 +150,6 @@ impl IdeSession {
             draft_globs: Vec::new(),
             settings: crate::project_settings::ProjectSettings::default(),
             file_lint_policy: LintPolicy::default(),
-            mounted_std_ids: std::collections::BTreeSet::new(),
             host_manifest: None,
             config_host_manifest: None,
             host_values: crate::HostValues::new(),
@@ -195,31 +189,21 @@ impl IdeSession {
         copy
     }
 
-    /// Record that `id` was mounted from the stdlib rather than authored.
-    ///
-    /// The mounting itself stays with the host: the stdlib's text lives in
-    /// `brink-environment`, and making this crate depend on the compiler to
-    /// save a four-line loop would push that weight onto every consumer
-    /// (`brink-lsp` included). What must live here is the *consequence* —
-    /// which files are the author's — because rules are written against it.
-    pub fn mark_mounted_std(&mut self, id: FileId) {
-        self.mounted_std_ids.insert(id);
-    }
-
-    /// Whether `id` is a mounted stdlib file rather than the author's own.
+    /// Whether `id` is a mounted stdlib file rather than the author's own. It
+    /// is never their draft, and never theirs to edit, rename or delete.
     #[must_use]
     pub fn is_mounted_std(&self, id: FileId) -> bool {
-        self.mounted_std_ids.contains(&id)
+        self.db.is_library_file(id)
     }
 
     /// Every mounted stdlib file, in id order.
     pub fn mounted_std_ids(&self) -> impl Iterator<Item = FileId> + '_ {
-        self.mounted_std_ids.iter().copied()
+        self.db.library_file_ids()
     }
 
-    /// Forget a mounted id — for a host that removes files from the session.
-    pub fn unmount_std(&mut self, id: FileId) {
-        self.mounted_std_ids.remove(&id);
+    /// See [`ProjectDb::set_library`].
+    pub fn set_library(&mut self, files: Vec<(String, String)>) {
+        self.db.set_library(files);
     }
 
     /// The file-resolved lint policy — see the field.
