@@ -94,6 +94,7 @@ use brink_ir::{
 };
 use rowan::TextRange;
 
+use crate::Words;
 use crate::determinism::{LookupMap, LookupSet};
 
 /// Where a temp was declared, for the message's declaration half.
@@ -155,17 +156,13 @@ impl LocalRefs {
 /// cross-region reference is `E194`'s subject, issue #3373, not this
 /// pass's: see the module doc's account of the shape this used to cover.)
 ///
-/// `is_native` picks the message's vocabulary to match what the author
-/// actually wrote (issue #3369 review: the message previously said
-/// `` `~ temp n` `` and "knot" unconditionally, even for a native `.brink`
-/// file spelling the same declaration `~ let n` inside a `flow`) — the
-/// same flag `per_file_diagnostics` already threads to every other
-/// surface-aware check.
+/// `words` is what the message calls a knot and a temp, to match what the
+/// author wrote (issue #3369 review).
 pub(crate) fn check(
     file: FileId,
     hir: &HirFile,
     locals: &LocalRefs,
-    is_native: bool,
+    words: Words,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     check_frame(
@@ -174,11 +171,11 @@ pub(crate) fn check(
         &hir.root_content,
         "the file's root content",
         &[],
-        is_native,
+        words,
         &mut out,
     );
     for knot in &hir.knots {
-        check_knot(file, locals, knot, is_native, &mut out);
+        check_knot(file, locals, knot, words, &mut out);
     }
     out
 }
@@ -187,10 +184,10 @@ fn check_knot(
     file: FileId,
     locals: &LocalRefs,
     knot: &Knot,
-    is_native: bool,
+    words: Words,
     out: &mut Vec<Diagnostic>,
 ) {
-    let knot_noun = if is_native { "flow" } else { "knot" };
+    let knot_noun = words.knot;
     let knot_owner = format!("{knot_noun} `{}`", knot.name.text);
     let knot_params: Vec<&str> = knot.params.iter().map(|p| p.name.text.as_str()).collect();
     check_frame(
@@ -199,7 +196,7 @@ fn check_knot(
         &knot.body,
         &knot_owner,
         &knot_params,
-        is_native,
+        words,
         out,
     );
 
@@ -212,7 +209,7 @@ fn check_knot(
             &stitch.body,
             &stitch_owner,
             &stitch_params,
-            is_native,
+            words,
             out,
         );
     }
@@ -227,10 +224,10 @@ fn check_frame(
     block: &Block,
     owner: &str,
     params: &[&str],
-    is_native: bool,
+    words: Words,
     out: &mut Vec<Diagnostic>,
 ) {
-    let decl_keyword = if is_native { "let" } else { "temp" };
+    let decl_keyword = words.temp;
     // Every classic `~ temp` this region declares, keyed by name. The first
     // declaration wins the message's declaration half — a second one of the
     // same name reuses the same slot (`alloc_temps` inserts once).

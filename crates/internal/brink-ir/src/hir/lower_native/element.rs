@@ -1111,6 +1111,7 @@ pub(super) fn try_claim(
             }],
             range: claimed,
             crosses_module_wall: false,
+            bare_function: crate::BareFunction::Value,
         },
         call_args,
     );
@@ -1638,6 +1639,7 @@ pub(super) fn try_dispatch(
             }],
             range: claimed,
             crosses_module_wall: false,
+            bare_function: crate::BareFunction::Value,
         },
         call_args,
     );

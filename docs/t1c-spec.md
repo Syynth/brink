@@ -124,8 +124,8 @@ Consequences that follow from "bare name, no sigil":
   as one (a call-graph edge plus the Fork A creation atom). That is
   what makes §4's static checking apply to it: passing `f` where an
   `int` is declared is an ordinary `E063`, not an opaque `Unknown`
-  deferred to the runtime. Both typing paths key off the same per-file
-  frontend flag lowering gates on, so typing and lowering cannot
+  deferred to the runtime. Both typing paths read what the frontend recorded on
+  the path (`hir::Path::bare_function`), as lowering does, so they cannot
   disagree about which references are fn values **when the target is
   an actual knot**. The two gates are not otherwise identical: lowering's
   `SymbolInfo::is_function_definition` accepts `SymbolKind::Knot |
@@ -137,11 +137,10 @@ Consequences that follow from "bare name, no sigil":
   typing, a genuine one-sided disagreement reachable from a native
   declaration initializer naming that stitch and not yet closed:
   - **Body/expression position** — an argument, an operand, a call
-    target — through `HirFile::native` → `Def::native` →
-    `BodyCtx::native` (`infer::body`'s `native_fn_value_target`,
-    mirroring `lir::lower::expr::lower_path`'s `MakeFnValue` gate).
+    target — through `hir::Path::is_function_value`, which
+    `lir::lower::expr::lower_path`'s `MakeFnValue` gate uses too.
   - **Declaration-initializer position** (`var f = double;`) through
-    `HirFile::native` → `signature::declared_fn_type` (issue #1895),
+    `hir::Path::bare_function` in `signature::declared_fn_type` (issue #1895),
     mirroring `lir::lower::decls::fold_path_ref`'s `ConstValue::FnRef`
     gate. This makes `Sig::value_ty` a real `Ty::Fn`, so the global
     lands in `infer::collect_globals` and a later `f(3)` type-checks

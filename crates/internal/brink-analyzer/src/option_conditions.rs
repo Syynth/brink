@@ -1035,6 +1035,7 @@ mod tests {
                 }],
                 range,
                 crosses_module_wall: false,
+                bare_function: brink_ir::BareFunction::VisitCount,
             },
             Vec::new(),
         );

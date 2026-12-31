@@ -618,13 +618,6 @@ pub struct Def<'a> {
     /// the annotated type, so `#fn` rows built from this signature are
     /// concrete). `None` for stitches and unannotated knots.
     pub return_annotation: Option<&'a TypeExpr>,
-    /// Which frontend produced [`Self::file`] — [`HirFile::native`] (issue
-    /// #1862), carried per def because that is the granularity every
-    /// consumer of this struct has: `brink-db`'s narrowed per-def HIR
-    /// projection never holds a whole [`HirFile`]. Reaches inference as
-    /// [`body::BodyCtx::native`], where the native bare-name fn-value rule
-    /// (issue #1876) keys off it.
-    pub native: bool,
 }
 
 /// What one file's references resolve to, by range.
@@ -1049,7 +1042,6 @@ pub(crate) fn collect_defs<'a>(
                 params: &[],
                 body: Cow::Borrowed(&hir.root_content),
                 return_annotation: None,
-                native: hir.native,
             });
         }
 
@@ -1060,7 +1052,6 @@ pub(crate) fn collect_defs<'a>(
                 params: &[],
                 body: Cow::Owned(body),
                 return_annotation: None,
-                native: hir.native,
             });
         }
 
@@ -1073,7 +1064,6 @@ pub(crate) fn collect_defs<'a>(
                     params: &knot.params,
                     body: Cow::Borrowed(&knot.body),
                     return_annotation: knot.return_type.as_ref(),
-                    native: hir.native,
                 });
             }
             for stitch in &knot.stitches {
@@ -1087,7 +1077,6 @@ pub(crate) fn collect_defs<'a>(
                         // #1509 widened `Stitch` with the same `return_type`
                         // grammar position `Knot` carries.
                         return_annotation: stitch.return_type.as_ref(),
-                        native: hir.native,
                     });
                 }
             }
@@ -1110,7 +1099,7 @@ fn find_def<'a>(
 ) -> Option<Def<'a>> {
     let Some(info) = index.symbols.get(&def) else {
         // Only these two kinds of body have no symbol.
-        let (file, hir, body) = files.iter().find_map(|&(file, hir)| {
+        let (file, body) = files.iter().find_map(|&(file, hir)| {
             let body = if def == root_content_def_id(file) && !hir.root_content.stmts.is_empty() {
                 Cow::Borrowed(&hir.root_content)
             } else if def == declared_lambdas_def_id(file) {
@@ -1118,7 +1107,7 @@ fn find_def<'a>(
             } else {
                 return None;
             };
-            Some((file, hir, body))
+            Some((file, body))
         })?;
         return Some(Def {
             id: def,
@@ -1126,7 +1115,6 @@ fn find_def<'a>(
             params: &[],
             body,
             return_annotation: None,
-            native: hir.native,
         });
     };
     let &(file, hir) = files.iter().find(|(file, _)| *file == info.file)?;
@@ -1138,7 +1126,6 @@ fn find_def<'a>(
                 params: &knot.params,
                 body: Cow::Borrowed(&knot.body),
                 return_annotation: knot.return_type.as_ref(),
-                native: hir.native,
             });
         }
         if info.kind != SymbolKind::Stitch {
@@ -1158,7 +1145,6 @@ fn find_def<'a>(
                 params: &stitch.params,
                 body: Cow::Borrowed(&stitch.body),
                 return_annotation: stitch.return_type.as_ref(),
-                native: hir.native,
             });
         }
     }
@@ -1266,7 +1252,6 @@ impl<'a> ProjectCtx<'a> {
             // every batch, and a project can mix `.ink` and `.brink` files
             // (INCLUDE/IMPORT across surfaces), so the frontend flag must
             // follow the body being walked — issue #1876.
-            native: def.native,
             // Issue #2233 (review finding: keyed by file, not by the def's
             // own id — see `IndexNames::file_modules`'s doc for why the
             // synthetic root-content def needs this). `None` for a file with
@@ -1912,7 +1897,6 @@ mod tests {
                 d.params.to_vec(),
                 d.body.clone().into_owned(),
                 d.return_annotation.cloned(),
-                d.native,
             )
         }
         let (hir, index, _) = build(
@@ -3619,7 +3603,6 @@ mod tests {
                     params,
                     body: Cow::Borrowed(body),
                     return_annotation: return_annotation.as_ref(),
-                    native: false,
                 })
                 .collect();
 

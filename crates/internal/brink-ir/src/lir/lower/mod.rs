@@ -191,7 +191,6 @@ pub fn lower_to_program_with_type_mode(
         }
         for knot in &hir_file.knots {
             let (chunk, diags) = lower_knot_chunk(
-                hir_file,
                 knot,
                 index,
                 &resolutions,
@@ -601,7 +600,6 @@ fn lower_root_content_chunks(
         let (stmts, mut block_children) = {
             let mut ctx = make_ctx(
                 file_id,
-                hir_file.native,
                 resolutions,
                 index,
                 &temp_map,
@@ -656,7 +654,6 @@ fn lower_root_content_chunks(
 #[expect(clippy::too_many_arguments)]
 #[must_use]
 fn lower_knot_chunk(
-    hir_file: &hir::HirFile,
     knot: &hir::Knot,
     index: &SymbolIndex,
     resolutions: &ResolutionLookup,
@@ -690,7 +687,6 @@ fn lower_knot_chunk(
     let mut lifted = Vec::new();
     let knot_container = lower_knot(
         file_id,
-        hir_file,
         knot,
         resolutions,
         index,
@@ -759,13 +755,11 @@ impl ChunkLoweringCtx {
 }
 
 /// Incremental entry point (`brink-db`'s per-knot salsa memo): lower a single
-/// knot from cutoff-friendly inputs — the declaring file's already
-/// normalized+stamped HIR, the whole-project symbol index, and the
+/// knot from cutoff-friendly inputs — its already normalized+stamped HIR, the whole-project symbol index, and the
 /// project-wide [`ChunkLoweringCtx`] (which the memo reads through its own
 /// query, so every knot shares one build of it).
 #[must_use]
 pub fn lower_knot_chunk_incremental(
-    hir_file: &hir::HirFile,
     knot: &hir::Knot,
     index: &SymbolIndex,
     ctx: &ChunkLoweringCtx,
@@ -778,7 +772,6 @@ pub fn lower_knot_chunk_incremental(
         type_mode: ctx.type_mode,
     };
     lower_knot_chunk(
-        hir_file,
         knot,
         index,
         &ctx.resolutions,
@@ -927,7 +920,6 @@ pub fn assemble_program(
 #[expect(clippy::too_many_arguments)]
 fn lower_knot(
     file_id: FileId,
-    hir_file: &hir::HirFile,
     knot: &hir::Knot,
     resolutions: &ResolutionLookup,
     index: &SymbolIndex,
@@ -958,7 +950,6 @@ fn lower_knot(
     let knot_param_names: Vec<&str> = knot.params.iter().map(|p| p.name.text.as_str()).collect();
     let mut ctx = make_ctx(
         file_id,
-        hir_file.native,
         resolutions,
         index,
         &temp_map,
@@ -985,7 +976,6 @@ fn lower_knot(
     for stitch in &knot.stitches {
         children.push(lower_stitch(
             file_id,
-            hir_file.native,
             knot,
             stitch,
             &temp_map,
@@ -1040,7 +1030,6 @@ fn lower_knot(
 #[expect(clippy::too_many_arguments)]
 fn lower_stitch(
     file_id: FileId,
-    native: bool,
     knot: &hir::Knot,
     stitch: &hir::Stitch,
     temp_map: &TempMap,
@@ -1065,7 +1054,6 @@ fn lower_stitch(
         stitch.params.iter().map(|p| p.name.text.as_str()).collect();
     let mut ctx = make_ctx(
         file_id,
-        native,
         resolutions,
         index,
         temp_map,
@@ -2183,7 +2171,6 @@ fn lower_choice_with_child(
 #[expect(clippy::too_many_arguments)]
 fn make_ctx<'a>(
     file: FileId,
-    native: bool,
     resolutions: &'a ResolutionLookup,
     index: &'a SymbolIndex,
     temps: &'a TempMap,
@@ -2202,7 +2189,6 @@ fn make_ctx<'a>(
 ) -> LowerCtx<'a> {
     LowerCtx {
         file,
-        native,
         resolutions,
         index,
         temps,

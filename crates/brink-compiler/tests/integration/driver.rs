@@ -1816,8 +1816,8 @@ fn native_choice_guard_as_two_choices_binding_the_same_name_both_compile_clean()
 
 /// The gate's ink half: in **ink** a bare function-knot name in expression
 /// position is still the knot's **visit count**, not a fn value —
-/// `#fn(f)` remains ink's only fn-value spelling. Dropping the
-/// `LowerCtx::native` guard in `lir::lower::expr::lower_path` would turn
+/// `#fn(f)` remains ink's only fn-value spelling. Giving ink's
+/// paths [`brink_ir::BareFunction::Value`] would turn
 /// this `0` into a function value and print something else entirely.
 #[test]
 fn ink_bare_function_name_is_still_a_visit_count() {
@@ -1836,7 +1836,7 @@ fn ink_bare_function_name_is_still_a_visit_count() {
 /// A native bare-name reference binds **zero** arguments — the `#fn(f, a)`
 /// binding form has no native spelling — so a target with a `ref`
 /// parameter can never satisfy "all ref params bind at creation" and is
-/// `E080` at the reference site (`fn_values::check_native_bare_refs`).
+/// `E080` at the reference site (`fn_values::check_bare_refs`).
 /// Before this check existed the reference compiled clean.
 #[test]
 fn native_bare_name_fn_value_with_a_ref_param_is_e080() {
@@ -1869,11 +1869,11 @@ fn native_bare_name_fn_value_with_a_ref_param_is_e080() {
 
 /// Same obligation, but the bare-name reference sits in **declaration-
 /// initializer** position (`var f = heal`) rather than inside a function
-/// body. `check_native_bare_refs` only walks the block tree
+/// body. `check_bare_refs` only walks the block tree
 /// (`hir::visit::visit`), which never descends into a file-level `VAR`/
 /// `CONST` initializer — so before this test's fix, a `ref`-param target
 /// referenced only this way compiled clean with no E080 at all, even
-/// though the reviewer's own doc comment on `check_native_bare_refs`
+/// though the reviewer's own doc comment on `check_bare_refs`
 /// asserts the obligation as an absolute ("a target with any ref parameter
 /// can never be referenced by bare name").
 #[test]
@@ -2033,7 +2033,7 @@ fn native_bare_name_fn_value_satisfies_a_declared_fn_parameter() {
 // #1876 typed the *expression* position only. Lowering has always minted
 // the fn value at a declaration initializer too
 // (`lir::lower::decls::fold_path_ref` → `ConstValue::FnRef`), and
-// `fn_values::check_native_bare_refs` already walks decl initializers for
+// `fn_values::check_bare_refs` already walks decl initializers for
 // E080 — so the typing side was the odd one out, leaving the global at
 // `Ty::Unknown` and turning a later call through it into `E065` on
 // perfectly valid code.
@@ -2196,10 +2196,10 @@ fn native_bare_name_shadowed_by_a_same_named_list_item_is_not_typed_as_a_fn_valu
 }
 
 /// The ink surface is untouched: `VAR f = double` in `.ink` has never been
-/// a fn value (a bare knot name there is a visit count), so the new arm
-/// must stay off unless the declaring file is native. Kept as a guard on
-/// the `hir.native` conjunct — dropping it would silently give every ink
-/// `VAR` initialized to a function knot's name a `Ty::Fn`.
+/// a fn value (a bare knot name there is a visit count), so the arm
+/// must stay off unless the path means a value
+/// ([`brink_ir::BareFunction::Value`]). Without that check, every ink
+/// `VAR` initialized to a function knot's name would be a `Ty::Fn`.
 ///
 /// Must actually be able to fail, so this compiles through
 /// `compile_path_with_options` with `dialect = Brink` + `types = Strict`

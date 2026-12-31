@@ -63,6 +63,7 @@ fn synthetic_target(name: &str) -> DivertTarget {
             }],
             range,
             crosses_module_wall: false,
+            bare_function: brink_ir::BareFunction::VisitCount,
         }),
         args: Vec::new(),
     }
