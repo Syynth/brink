@@ -1208,6 +1208,36 @@ fn resolve_function(
         return;
     }
 
+    if let Some(id) = lookup_callee_value(index, scope, locals, uref) {
+        map.push(ResolvedRef {
+            file: file_id,
+            range: uref.range,
+            target: id,
+        });
+        return;
+    }
+
+    diagnostics.push(unresolved_diag(
+        index,
+        scope,
+        file_id,
+        uref.range,
+        path,
+        DiagnosticCode::E025,
+        &[SymbolKind::Knot],
+    ));
+}
+
+/// The value that a callee names when no function has its name: the receiver of
+/// a method call, or a local that isn't visible there.
+fn lookup_callee_value(
+    index: &SymbolIndex,
+    scope: &ImportScope,
+    locals: &[LocalSymbol],
+    uref: &brink_ir::UnresolvedRef,
+) -> Option<DefinitionId> {
+    let path = &uref.path;
+
     // B3a UFCS-shaped callee (issue #1482, D1–D5 RULED 2026-07-26): every
     // static dotted-path interpretation above has failed, but the path's
     // *head* segment alone names a value in scope — this is method-call
@@ -1239,46 +1269,19 @@ fn resolve_function(
     // resolving to its head value.
     if uref.arg_count.is_some()
         && let Some((head, _rest)) = path.split_once('.')
-        && let Some(id) = lookup_local_in_scope(locals, head, uref).or_else(|| {
-            lookup_by_name(
-                index,
-                scope,
-                head,
-                &[SymbolKind::Variable, SymbolKind::Constant],
-            )
-        })
     {
-        map.push(ResolvedRef {
-            file: file_id,
-            range: uref.range,
-            target: id,
-        });
-        return;
+        return lookup_local_in_scope(locals, head, uref)
+            .or_else(|| {
+                lookup_by_name(
+                    index,
+                    scope,
+                    head,
+                    &[SymbolKind::Variable, SymbolKind::Constant],
+                )
+            })
+            .or_else(|| lookup_hidden_local(locals, head, uref));
     }
-
-    // Nothing else has this name, so it means a local that isn't visible here.
-    let head = match path.split_once('.') {
-        Some((head, _rest)) if uref.arg_count.is_some() => head,
-        _ => path,
-    };
-    if let Some(id) = lookup_hidden_local(locals, head, uref) {
-        map.push(ResolvedRef {
-            file: file_id,
-            range: uref.range,
-            target: id,
-        });
-        return;
-    }
-
-    diagnostics.push(unresolved_diag(
-        index,
-        scope,
-        file_id,
-        uref.range,
-        path,
-        DiagnosticCode::E025,
-        &[SymbolKind::Knot],
-    ));
+    lookup_hidden_local(locals, path, uref)
 }
 
 /// Check that the number of arguments at the call site matches the target's parameter count.

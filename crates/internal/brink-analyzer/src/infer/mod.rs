@@ -640,13 +640,16 @@ type FileResolutions = BTreeMap<(u32, u32), DefinitionId>;
 pub struct ResolutionsByFile(BTreeMap<FileId, Arc<FileResolutions>>);
 
 impl ResolutionsByFile {
-    /// `locals` is what each file declares (its manifest's `locals`). A caller
-    /// that wants types has to have them, so that inference finds the same id
-    /// at a variable's declaration as at its uses.
+    /// `manifests` say which local variables each file declares. A caller that
+    /// wants types has to have them, so that inference finds the same id at a
+    /// variable's declaration as at its uses.
+    ///
+    /// A use of a variable where it isn't visible is left out: the variable's
+    /// type says nothing about it, and it says nothing about the type.
     #[must_use]
     pub fn new(
         resolutions: &ResolutionMap,
-        locals: &[(FileId, &[brink_ir::symbols::LocalSymbol])],
+        manifests: &[(FileId, &brink_ir::SymbolManifest)],
     ) -> Self {
         let mut by_file: BTreeMap<FileId, FileResolutions> = BTreeMap::new();
         for r in resolutions {
@@ -655,9 +658,14 @@ impl ResolutionsByFile {
                 .or_default()
                 .insert(range_key(r.range), r.target);
         }
-        for &(file, locals) in locals {
-            by_file.entry(file).or_default().extend(
-                locals
+        for &(file, manifest) in manifests {
+            let ranges = by_file.entry(file).or_default();
+            for hidden in crate::hidden_locals::ranges(file, manifest, resolutions) {
+                ranges.remove(&range_key(hidden));
+            }
+            ranges.extend(
+                manifest
+                    .locals
                     .iter()
                     .map(|local| (range_key(local.range), crate::local_definition_id(local))),
             );
@@ -1457,11 +1465,8 @@ fn resolutions_and_locals(
         .iter()
         .map(|&(file, hir)| (file, brink_ir::symbols::project_manifest(hir)))
         .collect();
-    let locals: Vec<_> = manifests
-        .iter()
-        .map(|(file, manifest)| (*file, manifest.locals.as_slice()))
-        .collect();
-    ResolutionsByFile::new(resolutions, &locals)
+    let manifests: Vec<_> = manifests.iter().map(|(file, m)| (*file, m)).collect();
+    ResolutionsByFile::new(resolutions, &manifests)
 }
 
 // ─── Per-def/per-SCC query boundary (FG-2, issue #631) ────────────────

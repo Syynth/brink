@@ -3249,6 +3249,28 @@ mod tests {
         assert_eq!(renamed["safe"], true, "{renamed}");
     }
 
+    /// Issue #3877: the editor names the mistake, and not only a value without
+    /// a type that follows from it.
+    #[test]
+    fn a_local_used_where_it_is_not_visible_is_an_error_while_typing() {
+        for (body, code) in [
+            ("let a = w;\n  let w = 9;\n  return a;", "E082"),
+            ("let f = |x| f(x - 1);\n  return f(1);", "E158"),
+        ] {
+            let mut s = EditorSession::new();
+            s.set_language_dialect("brink");
+            s.update_file(
+                "main.brink",
+                &format!("flow main() {{\n  {{q()}}\n  -> END\n}}\nfn q() {{\n  {body}\n}}\n"),
+            );
+            let db = s.session.db();
+            let file = db.file_id("main.brink").expect("the file is there");
+            let found = db.diagnostics(file).expect("it has diagnostics");
+            let codes: Vec<_> = found.iter().map(|d| d.code.as_str()).collect();
+            assert_eq!(codes, [code], "{found:?}");
+        }
+    }
+
     /// What completion offers at the `|` in a file, with no settings.
     fn offered(path: &str, source: &str) -> Vec<String> {
         let at = source.find('|').expect("a caret");

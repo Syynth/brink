@@ -18,7 +18,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use brink_compiler::{AnalysisOptions, CompileError, DiagnosticCode, Dialect};
+use brink_compiler::{AnalysisOptions, CompileError, DiagnosticCode, Dialect, TypePolicy};
 use brink_runtime::{DotNetRng, Step, Story};
 
 const NATIVE_PRELUDE: &str = "\
@@ -26,17 +26,21 @@ struct Bag {
   n: int,
   items: Array<int>,
 }
-fn bump(ref r) {
+fn bump(ref r: int) {
   r = r + 1;
 }
-fn total(b) {
+fn total(b: Bag): int {
   return b.n;
 }
 ";
 
 /// Compile one file. A `.brink` entry is found by walking a real directory,
 /// so both surfaces go through one.
-fn compile(entry: &str, source: &str) -> Result<brink_compiler::CompileOutput, CompileError> {
+fn compile(
+    entry: &str,
+    source: &str,
+    types: Option<TypePolicy>,
+) -> Result<brink_compiler::CompileOutput, CompileError> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
         "brink-issue-3744-{}-{}",
@@ -46,12 +50,13 @@ fn compile(entry: &str, source: &str) -> Result<brink_compiler::CompileOutput, C
     std::fs::create_dir_all(&dir).expect("create the fixture directory");
     let path = dir.join(entry);
     std::fs::write(&path, source).expect("write the fixture");
-    // `.brink` is always the brink dialect. Only `.ink` has to ask for it, and
-    // asking also turns on strict typing, which these fixtures are not about.
+    // Only `.ink` has to ask for brink's additions, and asking also turns on
+    // strict types.
     let mut options = AnalysisOptions::default();
-    if entry == "main.ink" {
+    if entry == "main.ink" || types == Some(TypePolicy::Strict) {
         options.dialect = Dialect::Brink;
     }
+    options.types = types;
     let result = brink_compiler::compile_path_with_options(&path, options);
     std::fs::remove_dir_all(&dir).expect("remove the fixture directory");
     result
@@ -61,9 +66,25 @@ fn native(body: &str) -> String {
     format!("{NATIVE_PRELUDE}fn t() {{\n{body}\n}}\nflow main() {{\n  Out: {{t()}} -> END\n}}\n")
 }
 
-/// Every error `source` is refused with, as `(code, message)`.
+/// Every error `source` is refused with, as `(code, message)`. They are the
+/// same with strict types: the mistake leaves values without a type, and that
+/// is no error of its own (#3877).
 fn errors(entry: &str, source: &str) -> Vec<(DiagnosticCode, String)> {
-    let result = compile(entry, source);
+    let found = errors_with(entry, source, None);
+    assert_eq!(
+        found,
+        errors_with(entry, source, Some(TypePolicy::Strict)),
+        "with strict types, for:\n{source}"
+    );
+    found
+}
+
+fn errors_with(
+    entry: &str,
+    source: &str,
+    types: Option<TypePolicy>,
+) -> Vec<(DiagnosticCode, String)> {
+    let result = compile(entry, source, types);
     assert!(result.is_err(), "expected a compile error for:\n{source}");
     let err = result.expect_err("just asserted above");
     assert!(
@@ -95,7 +116,7 @@ fn assert_one_error(label: &str, body: &str, code: DiagnosticCode, name: &str) -
 
 fn play_native(label: &str, body: &str) -> String {
     let source = native(body);
-    let result = compile("main.brink", &source);
+    let result = compile("main.brink", &source, None);
     assert!(result.is_ok(), "{label}: {:?}", result.err());
     let data = result.expect("just asserted above").data;
     let (program, line_tables) = brink_runtime::link(&data).expect("links");
@@ -164,7 +185,7 @@ fn a_native_local_used_before_its_let_is_e082() {
 #[test]
 fn an_ink_block_temp_used_before_its_declaration_is_e082() {
     let cases = [
-        ("read", "~ {\n  temp a: int = w\n  temp w = 9\n  g = a\n}"),
+        ("read", "~ {\n  temp a = w\n  temp w = 9\n  g = a\n}"),
         ("assignment", "~ {\n  w = 3\n  temp w = 9\n  g = w\n}"),
         ("ref argument", "~ {\n  bump(w)\n  temp w = 9\n  g = w\n}"),
     ];
@@ -181,6 +202,25 @@ fn an_ink_block_temp_used_before_its_declaration_is_e082() {
             "{label}: {found:?}"
         );
     }
+}
+
+/// The example from #3877, and other values that have no type because of the
+/// mistake.
+#[test]
+fn a_value_without_a_type_is_not_a_second_error() {
+    let assert = |body: &str, code| assert_one_error(body, body, code, "w");
+    for body in [
+        "let a = w;\nlet b = [a];\nlet w = 9;\nreturn b;",
+        "if true { let w = \"s\"; }\nlet a = w;\nreturn a + 1;",
+        "if true { let w = 1; }\nw = \"s\";\nreturn 1;",
+        "let a = w(1);\nlet w = |x: int| x;\nreturn a;",
+    ] {
+        assert(body, DiagnosticCode::E082);
+    }
+    assert(
+        "let w = |x| {\nif x <= 0 { return 0; }\nreturn w(x - 1) + 1;\n};\nreturn w(3);",
+        DiagnosticCode::E158,
+    );
 }
 
 #[test]

@@ -223,9 +223,10 @@ live surface. The enumeration (recon + code):
 1. **Per-file parse/lowering diagnostics** (`lowered_query(..).diagnostics`)
    — already reach the editor via `db.diagnostics(file)`, the Problems
    panel's road. No gap; no action.
-2. **LIR-lowering codes** — E030 E031 E052 E054–E060 E073–E077 E082 E083
-   E099 E120 E143 E144 E148 E158 E181 E183 E184 E187 — run only when the
-   compilation closure is error-free, scoped to that closure.
+2. **LIR-lowering codes** — E030 E031 E052 E054–E060 E073–E077 E083
+   E099 E120 E143 E144 E148 E181 E183 E184 E187 — run only when the
+   compilation closure is error-free, scoped to that closure. (E082 and E158
+   moved to analysis in #3877, so the editor shows them while typing.)
 3. **Codegen codes** — E052 E057 E081, plus the synthesized E060 on emit
    failure.
 

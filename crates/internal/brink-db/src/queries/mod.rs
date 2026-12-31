@@ -1367,8 +1367,8 @@ pub(crate) fn resolutions_by_file_query(
     file: SourceFile,
 ) -> ResolutionsByFile {
     let (resolutions, _diags) = resolve_query(db, project, file);
-    let locals = &lowered_query(db, project, file).manifest.locals;
-    ResolutionsByFile::new(resolutions, &[(file.file_id(db), locals)])
+    let manifest = &lowered_query(db, project, file).manifest;
+    ResolutionsByFile::new(resolutions, &[(file.file_id(db), manifest)])
 }
 
 /// Interned key for [`signature_query`] and [`local_signature_query`].
