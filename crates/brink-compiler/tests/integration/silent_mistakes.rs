@@ -302,3 +302,74 @@ fn a_list_name_as_a_type_gets_a_hint() {
     let fixed = source.replace(": L", ": List<L>");
     assert!(ink(&fixed, TypePolicy::Strict).is_ok());
 }
+
+/// #3881: only a struct has fields. Reading or writing one of anything else
+/// used to stop the story.
+#[test]
+fn a_field_of_a_value_without_fields_is_an_error() {
+    for (body, at) in [
+        ("return k.bogus;", vec!["bogus"]),
+        ("k.bogus = 2;\n  return k;", vec!["bogus"]),
+        (
+            "let a = 1;\n  a.bogus = 2;\n  return a.bogus;",
+            vec!["bogus"; 2],
+        ),
+        ("let a = 1.5;\n  return a.bogus;", vec!["bogus"]),
+        ("let a = true;\n  return a.bogus;", vec!["bogus"]),
+        ("let a = \"x\";\n  return a.bogus;", vec!["bogus"]),
+        ("let a = [k];\n  return a.bogus;", vec!["bogus"]),
+        ("let a = first([k]);\n  return a.bogus;", vec!["bogus"]),
+        ("let a = |x: int| x;\n  return a.bogus;", vec!["bogus"]),
+        ("let a = [Point { n: 1 }];\n  return a.n + 1;", vec!["n"]),
+        (
+            "let p = Point { n: 1 };\n  return p.n.bogus;",
+            vec!["bogus"],
+        ),
+        (
+            "if k.bogus {\n    return 1;\n  }\n  return 2;",
+            vec!["bogus"],
+        ),
+        ("let s = \"{k.bogus}\";\n  return len(s);", vec!["bogus"]),
+        ("g.bogus = 2;\n  return g;", vec!["bogus"]),
+    ] {
+        let source = format!(
+            "struct Point {{\n  n: int,\n}}\nvar g = 3\nflow main() {{\n  {{f(1)}}\n  -> END\n}}\n\
+             fn f(k: int): int {{\n  {body}\n}}\n"
+        );
+        let expected: Vec<_> = at.into_iter().map(|at| ("E185", at)).collect();
+        assert_eq!(errors(&source, brink(&source)), expected, "{source}");
+    }
+}
+
+#[test]
+fn a_field_of_an_ink_value_without_fields_is_an_error_under_strict_types() {
+    for (value, field) in [
+        ("3", "bogus"),
+        ("(sword)", "sword"),
+        ("#{\"a\": 1}", "a"),
+        ("-> k", "bogus"),
+    ] {
+        let source = format!(
+            "LIST Items = sword\n~ temp v = {value}\n{{v.{field}}}\n-> k\n=== k ===\n-> END\n"
+        );
+        let found = errors(&source, ink(&source, TypePolicy::Strict));
+        assert_eq!(found, [("E185", field)], "{source}");
+        assert!(ink(&source, TypePolicy::Gradual).is_ok(), "{source}");
+    }
+    for source in [
+        // Neither of these reads a field.
+        "LIST Items = sword\n=== k ===\n= s\n{Items.sword} {k.s}\n-> END\n",
+        // A vector has fields.
+        "~ temp v = vec2(3, 4)\n{v.x} {v.y}\n-> END\n",
+    ] {
+        assert_eq!(errors(source, ink(source, TypePolicy::Strict)), []);
+    }
+}
+
+/// The type of `v` isn't known, so it may be a struct.
+#[test]
+fn a_field_of_a_value_of_unknown_type_is_not_an_e185() {
+    let source = "=== function f(v) ===\n~ return v.bogus\n=== k ===\n{f(1)}\n-> END\n";
+    let found = errors(source, ink(source, TypePolicy::Strict));
+    assert!(found.iter().all(|(code, _)| *code == "E065"), "{found:?}");
+}

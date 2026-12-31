@@ -477,7 +477,7 @@ fn body_types_heap(b: &BodyTypes) -> usize {
         + vec_heap(&b.unknown_field_reads)
         + b.unknown_field_reads
             .iter()
-            .map(|r| string_heap(&r.shape) + string_heap(&r.field))
+            .map(|r| ty_heap(&r.on) + string_heap(&r.field))
             .sum::<usize>()
         + vec_heap(&b.index_mismatches)
         + b.index_mismatches

@@ -236,35 +236,43 @@ impl ShapeTable {
     }
 }
 
-/// A field path that names a field its struct does not declare.
+/// A field path that names a field its value does not have.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MissingField<'n> {
-    pub(crate) shape: String,
+    /// The value's type: a struct without this field, or something else.
+    pub(crate) on: Ty,
     pub(crate) field: &'n Name,
+}
+
+/// Whether the compiler knows which fields a value of type `ty` has: a
+/// struct's are declared, and most other types have none. A vector's or a
+/// matrix's components (`v.x`) are known only to the runtime.
+fn fields_are_known(ty: &Ty) -> bool {
+    !ty.is_unresolved() && !matches!(ty, Ty::Tower(_))
 }
 
 /// The type reached by reading `fields` in turn from a value of type `ty`.
 ///
-/// `Ty::Unknown` whenever a step can't be followed: the value isn't a struct,
-/// or `shape_of` can't tell which declaration its name means. `Err` only when
-/// the struct is known and has no such field.
+/// `Ty::Unknown` whenever a step can't be followed: the value's type isn't
+/// known, or `shape_of` can't tell which declaration a struct's name means.
+/// `Err` only when the type is known and has no such field.
 pub(crate) fn walk_fields<'s, 'n>(
     mut ty: Ty,
     fields: &'n [Name],
     shape_of: impl Fn(&str) -> Option<&'s ShapeInfo>,
 ) -> Result<Ty, MissingField<'n>> {
     for field in fields {
-        let Ty::Struct(shape_name) = ty else {
+        if !fields_are_known(&ty) {
             return Ok(Ty::Unknown);
+        }
+        let Ty::Struct(shape_name) = &ty else {
+            return Err(MissingField { on: ty, field });
         };
-        let Some(shape) = shape_of(&shape_name) else {
+        let Some(shape) = shape_of(shape_name) else {
             return Ok(Ty::Unknown);
         };
         let Some(field_ty) = shape.field_ty(&field.text) else {
-            return Err(MissingField {
-                shape: shape_name,
-                field,
-            });
+            return Err(MissingField { on: ty, field });
         };
         ty = field_ty.clone();
     }
@@ -444,7 +452,7 @@ pub fn check_assignments(
         let mut reported = BTreeSet::new();
         for read in &body.unknown_field_reads {
             if reported.insert(range_key(read.range)) {
-                out.push(unknown_field(file, read.range, &read.shape, &read.field));
+                out.push(unknown_field(file, read.range, &read.on, &read.field));
             }
         }
     }
@@ -452,14 +460,17 @@ pub fn check_assignments(
 }
 
 /// `E185`, for a write and a read alike.
-fn unknown_field(file: FileId, range: TextRange, shape: &str, field: &str) -> Diagnostic {
+fn unknown_field(file: FileId, range: TextRange, on: &Ty, field: &str) -> Diagnostic {
+    let detail = if let Ty::Struct(shape) = on {
+        format!("`{shape}` has no field `{field}`")
+    } else {
+        let on = on.display();
+        format!("`{on}` isn't a struct, so it has no field `{field}`")
+    };
     Diagnostic {
         file,
         range,
-        message: format!(
-            "{}: `{shape}` has no field `{field}`",
-            DiagnosticCode::E185.title()
-        ),
+        message: format!("{}: {detail}", DiagnosticCode::E185.title()),
         code: DiagnosticCode::E185,
     }
 }
@@ -467,7 +478,7 @@ fn unknown_field(file: FileId, range: TextRange, shape: &str, field: &str) -> Di
 /// Walk one [`FieldAssignMismatch`]'s field chain from its already-resolved
 /// root type down to the specific field being assigned, comparing the
 /// result against the RHS's own type. Silently unclassifiable (no
-/// diagnostic) whenever the walk hits a non-`Struct` type or an unresolved
+/// diagnostic) whenever the walk hits an unresolved type or an unresolved
 /// shape name (`E068` already covers that separately) — matching
 /// [`check_literal`]'s own "unresolved -> silent" contract for the same
 /// reason: with no resolved shape to check the name against, "Unknown never
@@ -507,24 +518,24 @@ fn check_field_assign_mismatch(
 ) {
     let mut current = fact.root_ty.clone();
     for segment in &fact.path {
-        let Ty::Struct(shape_name) = &current else {
+        if !fields_are_known(&current) {
             return;
+        }
+        let shape = if let Ty::Struct(shape_name) = &current {
+            let Some(shape) = shapes.resolve(shape_name, scope, index) else {
+                return;
+            };
+            Some(shape)
+        } else {
+            None
         };
-        let Some(shape) = shapes.resolve(shape_name, scope, index) else {
-            return;
-        };
-        let Some(field_ty) = shape.field_ty(&segment.text) else {
-            // Issue #1944: the receiver's shape resolved, but it declares
-            // no field with this name — the E070 mirror for a plain
-            // assignment target. Stop the walk here (there is no further
+        let Some(field_ty) = shape.and_then(|shape| shape.field_ty(&segment.text)) else {
+            // Issue #1944: the receiver's type is known, but it has no field
+            // with this name — the E070 mirror for a plain assignment
+            // target. Stop the walk here (there is no further
             // field type to compare the RHS against, and continuing would
             // only risk a confusing second diagnostic on the same target).
-            out.push(unknown_field(
-                file,
-                segment.range,
-                shape_name,
-                &segment.text,
-            ));
+            out.push(unknown_field(file, segment.range, &current, &segment.text));
             return;
         };
         current = field_ty.clone();

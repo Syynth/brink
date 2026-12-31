@@ -176,14 +176,16 @@ It is an `Error`. The boundary is permanent for chained writes
 There are three ways to use one outside its scope:
 
 - **After its block has closed.** The confusing part is that the declaration is still sitting right there in the source, a few lines up — nothing about the shape of the code signals that it stopped applying.
-- **Before its declaration.** The name is visible from its declaration onwards, so `let a = w; let w = 9;` reads a `w` that does not exist yet. So does `let w = w;` when there is no outer `w`.
+- **Before its declaration.** The name is visible from its declaration onwards, so `let a = w; let w = 9;` reads a `w` that does not exist yet. So does `let w = w;`.
 - **Outside the lambda that declares it.** A lambda's parameters and the `let`s in its body belong to that lambda alone.
+
+This is only an error when the name means nothing else there. If a global, a parameter or an outer `let` has the same name, the name means that one wherever the block's own is not visible: after `var hp = 7`, a block can say `let hp = hp + 1;`, and `hp` is the global again once the block has closed (#3853).
 
 All three used to compile with no diagnostic. The local has no slot at that point, so the compiler emitted an id that names nothing (and dropped a field write such as `p.n = 5` altogether), and the story failed or misbehaved at runtime (#680, #3744).
 
-Every lookup of a local goes through `LowerCtx::temp_slot`, which only consults currently-*open* block scopes. When that misses and no classic temp of the name exists in the frame, `LowerCtx::refuse_missing_local` reports it, and the message says which of the three cases it is. A miss that is none of them is a compiler bug, reported as [E060](E060.md).
+Analysis reports it, and the message says which of the three cases it is. What the use leaves without a type is not reported as `E065` too (#3877). LIR lowering checks again: every lookup of a local goes through `LowerCtx::temp_slot`, which only consults currently-*open* block scopes, and `LowerCtx::refuse_missing_local` reports a miss. A miss that is none of the three cases is a compiler bug, reported as [E060](E060.md).
 
-This mechanism is shared LIR lowering, reached from both source surfaces: ink's own `~ { … }` block syntax, and the native `.brink` surface's own code-ground logic blocks, which lower through the identical scope-tracking pass (see the native lowering's own cross-reference to this exact E082 arm in `hir::lower_native::body::mark_split_logic_block_scopes`'s doc comment, guarding a `> text` prose-line split against attributing a later read to the wrong block).
+This works the same for both source surfaces: ink's own `~ { … }` block syntax, and the native `.brink` surface's own code-ground logic blocks, which lower through the identical scope-tracking pass (see the native lowering's own cross-reference to this exact E082 arm in `hir::lower_native::body::mark_split_logic_block_scopes`'s doc comment, guarding a `> text` prose-line split against attributing a later read to the wrong block).
 
 **Plain classic temps behave differently.** A *classic* `temp` — one declared directly in a knot/stitch body, not inside a nested block — used before its own declaring statement is a forward reference on the flow graph, not a lexical-scope defect: it lives in the same call frame, so since issue #3362 it resolves to that frame's own slot (`temp_slot_raw`) and is reported as [E193](E193.md), a `[lints]`-overridable warning, while the runtime reads the still-unset slot as ink's missing-variable default. (Until #3362 it emitted a hashed `GetGlobal`/`RefGlobal` id — matching how the converter's own hashing works — with no compile diagnostic at all, which failed at link with `unresolved global`.) A block-scoped temp read after its block closes gets the opposite treatment on purpose — it is unambiguously a real defect, and one that was never expressible in inklecate at all, so it is refused at compile time instead of deferred to a runtime fault (the #680 root cause this diagnostic replaced)."#,
     ),
@@ -264,7 +266,9 @@ fn a() {
 
 `f`'s initializer (the lambda itself) is scanned for captures *before* the enclosing `let f = …` finishes binding `f` — so `f` has no temp slot yet when the lambda body's `f(x - 1)` call is scanned, even though the analyzer resolves that same `f` as a real local. Falling through silently here would leave call lowering to target the `let`'s own `DefinitionId` as though it were a callable function — not a compile error, but a program that compiles clean and faults at runtime when `f` is called from inside itself.
 
-Recursive lambdas are not supported in this slice. `E158` refuses the program at compile time instead of shipping that miscompile."#,
+Recursive lambdas are not supported in this slice. `E158` refuses the program at compile time instead of shipping that miscompile.
+
+If something else has the name, such as a global or an outer `let`, the lambda uses that one, and there is no error."#,
     ),
     (
         DiagnosticCode::E164,
@@ -513,7 +517,9 @@ Reachable **today** for `EXTERNAL`, the same way issue #2240 found `E181` reacha
         DiagnosticCode::E185,
         r#"Under strict typing the type of `p` is known, so whether `p.bogus` exists is known too. Without this check the story compiles and then stops at that line when it is played, with `struct has no field "bogus"`.
 
-The struct comes from the value's own type: a `VAR` or `CONST`'s declaration, an annotated parameter or `~ temp`, or what an unannotated `~ temp` was initialized with. If the compiler can't tell which struct a value is, it can't check the name, and says nothing.
+Apart from the components of a vector or a matrix (`v.x`), only a struct has fields. So with strict types, a field of anything else, such as an `int`, an array or a function, is the same error (#3881). It used to stop the story with `cannot access a field on a int value`.
+
+The type is the value's own: a `VAR` or `CONST`'s declaration, an annotated parameter or `~ temp`, or what an unannotated `~ temp` was initialized with. If the compiler can't tell what a value is, it can't check the name, and says nothing.
 
 Two other positions have their own codes for the same mistake: a field in a construction literal is `E070`, and one in a `ref` argument (`ref npc.bogus`) is `E098`. A method call to a name that doesn't exist (`p.bogus(1)`) is `E141`."#,
     ),

@@ -24,6 +24,7 @@ mod effects_assertions;
 mod external_check;
 mod fn_values;
 mod harvest;
+mod hidden_locals;
 mod infer;
 mod manifest;
 mod map_keys;
@@ -821,9 +822,14 @@ pub fn analyze_with_options(
 /// diverge (issue #2272's own root cause: a per-file-local re-derivation
 /// disagreed with the real declared-module identity for a std/native file).
 #[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is one input that `brink-db` tracks on its own"
+)]
 pub fn per_file_diagnostics(
     file: FileId,
     hir: &HirFile,
+    manifest: &SymbolManifest,
     file_resolutions: &ResolutionMap,
     index: &SymbolIndex,
     checks: Checks,
@@ -833,7 +839,10 @@ pub fn per_file_diagnostics(
     let files = [(file, hir)];
     let mut out = validate::validate(&files);
     if checks.reject_extensions {
+        // `E051` already rejects every block and lambda as a whole.
         out.extend(dialect_gate::check(&files, file_resolutions));
+    } else {
+        out.extend(hidden_locals::check(file, hir, manifest, file_resolutions));
     }
     // NS-A1 E107 (bare-`none`-needs-context, docs/stdlib-spec.md §1.4) —
     // dialect-INDEPENDENT, unlike the brink-only block below: the rule is
@@ -1087,7 +1096,7 @@ pub fn module_diagnostics(
 /// production one.
 #[must_use]
 pub fn strict_diagnostics(
-    files: &[(FileId, &HirFile, Checks)],
+    files: &[(FileId, &HirFile, &SymbolManifest, Checks)],
     index: &SymbolIndex,
     resolutions: &ResolutionMap,
     opts: &AnalysisOptions,
@@ -1097,21 +1106,25 @@ pub fn strict_diagnostics(
     let mut diagnostics = Vec::new();
     if let Some(&(file, ..)) = files
         .iter()
-        .find(|(_, _, checks)| checks.strict_types == StrictTypes::Unavailable)
+        .find(|(.., checks)| checks.strict_types == StrictTypes::Unavailable)
     {
         diagnostics.push(strict::unavailable_error(file));
     }
 
     let strict_files: BTreeSet<FileId> = files
         .iter()
-        .filter(|(_, _, checks)| checks.strict_types == StrictTypes::On)
+        .filter(|(.., checks)| checks.strict_types == StrictTypes::On)
         .map(|&(file, ..)| file)
         .collect();
     if strict_files.is_empty() {
         return diagnostics;
     }
 
-    let files: Vec<(FileId, &HirFile)> = files.iter().map(|&(id, hir, _)| (id, hir)).collect();
+    let hidden_locals = files
+        .iter()
+        .map(|&(file, _, manifest, _)| (file, hidden_locals::scopes(file, manifest, resolutions)))
+        .collect();
+    let files: Vec<(FileId, &HirFile)> = files.iter().map(|&(id, hir, ..)| (id, hir)).collect();
     let owned_inference;
     let inference = if let Some(inf) = strict_inference {
         inf
@@ -1131,6 +1144,7 @@ pub fn strict_diagnostics(
         inference,
         resolutions,
         opts.host_manifest.as_ref(),
+        &hidden_locals,
     );
     // Issue #1004: escape-check each registered `EXTERNAL` declaration's own
     // param types against the manifest/inline-doc signatures. `strict::check`
@@ -1193,12 +1207,8 @@ pub fn whole_project_diagnostics(
 
     // TM-3 strict typed-mode policy. Gradual mode returns empty here —
     // byte-identical, forever.
-    let strict_inputs: Vec<(FileId, &HirFile, Checks)> = files
-        .iter()
-        .map(|&(id, hir, _, checks)| (id, hir, checks))
-        .collect();
     diagnostics.extend(strict_diagnostics(
-        &strict_inputs,
+        files,
         index,
         resolutions,
         opts,
@@ -1565,7 +1575,7 @@ pub fn finish_analysis(
     scopes: &BTreeMap<FileId, ImportScope>,
 ) -> AnalysisResult {
     let default_scope = ImportScope::default();
-    for &(file_id, hir, _manifest, checks) in files {
+    for &(file_id, hir, manifest, checks) in files {
         let file_resolutions: ResolutionMap = resolutions
             .iter()
             .filter(|r| r.file == file_id)
@@ -1575,6 +1585,7 @@ pub fn finish_analysis(
         diagnostics.extend(per_file_diagnostics(
             file_id,
             hir,
+            manifest,
             &file_resolutions,
             &index,
             checks,
@@ -1982,6 +1993,7 @@ EXTERNAL add_state(who)
         let diags = per_file_diagnostics(
             FileId(0),
             &hir,
+            &manifest,
             &resolutions,
             &index,
             checks_for(RuleSet::Native, &AnalysisOptions::default()),
@@ -2004,6 +2016,7 @@ EXTERNAL add_state(who)
         let diags = per_file_diagnostics(
             FileId(0),
             &hir,
+            &manifest,
             &resolutions,
             &index,
             checks_for(RuleSet::StrictInk, &AnalysisOptions::default()),

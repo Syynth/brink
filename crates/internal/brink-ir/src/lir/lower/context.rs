@@ -976,9 +976,8 @@ impl<'a> LowerCtx<'a> {
             (
                 DiagnosticCode::E082,
                 format!(
-                    "`{name}` was declared in a `~ {{ … }}` block that has already closed — \
-                     block-scoped temps (docs/t1b-surface-spec.md §2) are only visible for the \
-                     rest of their own block"
+                    "`{name}` was declared in a block that has already closed — it is only \
+                     visible for the rest of its own block"
                 ),
             )
         } else if self.lifted_lambda_names.contains(name) {

@@ -3226,6 +3226,51 @@ mod tests {
         assert_eq!(renamed["safe"], true, "{renamed}");
     }
 
+    /// Issue #3853: the block's `hp` hides the global only after its `let`.
+    #[test]
+    fn a_global_is_found_beside_a_block_variable_with_its_name() {
+        let main = "var hp = 7\nflow main() {\n  {q(5)}\n  -> END\n}\nfn q(x: int): int {\n  if x > 2 {\n    let hp = hp + 1;\n    return hp;\n  }\n  return hp;\n}\n";
+        let mut s = EditorSession::new();
+        s.update_file("main.brink", main);
+        assert!(s.set_active_file("main.brink"));
+
+        let last = u32::try_from(main.rfind("hp").expect("present")).expect("short");
+        let definition = json(&s.goto_definition(last));
+        assert_eq!(definition["start"], 4, "{definition}");
+
+        let renamed = json(&s.rename_symbol_at("main.brink", last, "health"));
+        let expected = format!(
+            "@[was(hp)]\n{}",
+            main.replace("var hp", "var health")
+                .replace("hp + 1", "health + 1")
+                .replace("  return hp;\n}\n", "  return health;\n}\n")
+        );
+        assert_eq!(renamed["new_source"], *expected, "{renamed}");
+        assert_eq!(renamed["safe"], true, "{renamed}");
+    }
+
+    /// Issue #3877: the editor names the mistake, and not only a value without
+    /// a type that follows from it.
+    #[test]
+    fn a_local_used_where_it_is_not_visible_is_an_error_while_typing() {
+        for (body, code) in [
+            ("let a = w;\n  let w = 9;\n  return a;", "E082"),
+            ("let f = |x| f(x - 1);\n  return f(1);", "E158"),
+        ] {
+            let mut s = EditorSession::new();
+            s.set_language_dialect("brink");
+            s.update_file(
+                "main.brink",
+                &format!("flow main() {{\n  {{q()}}\n  -> END\n}}\nfn q() {{\n  {body}\n}}\n"),
+            );
+            let db = s.session.db();
+            let file = db.file_id("main.brink").expect("the file is there");
+            let found = db.diagnostics(file).expect("it has diagnostics");
+            let codes: Vec<_> = found.iter().map(|d| d.code.as_str()).collect();
+            assert_eq!(codes, [code], "{found:?}");
+        }
+    }
+
     /// What completion offers at the `|` in a file, with no settings.
     fn offered(path: &str, source: &str) -> Vec<String> {
         let at = source.find('|').expect("a caret");

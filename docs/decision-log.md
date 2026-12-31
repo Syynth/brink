@@ -6636,3 +6636,11 @@
 - **SCOPE:** moderate
 - **WHAT:** `types` works like `dialect`: it has no effect on a `.brink` file, which is always strictly typed. `E137`, the error for `types = "gradual"` on a `.brink` file, is removed. Nothing is reported in its place for now. Longer term, `brink.toml` gets one warning when it sets `dialect` or `types` and the project has no `.ink` files (#3872). The code change is part of step 2 of `docs/frontend-split-plan.md`.
 - **WHY:** Maintainer ruling. It follows "Typing posture ruled" (2026-07-19): strict typing is "not a project knob" on the native surface. `types` is one setting for the whole project, so with the error, a project with both languages couldn't choose gradual typing for its `.ink` files.
+
+## A name means the outer variable where a block's own isn't visible
+- **WHEN:** 2026-12-31
+- **PROJECT:** brink
+- **SYSTEM:** brink-analyzer (name resolution, strict types); both surfaces
+- **SCOPE:** moderate
+- **WHAT:** **(1)** (#3853) A variable of a block, a loop or a lambda hides one outside only from its declaration to the end of its block. Elsewhere in the function the name means the outer one, also when that is a global: after `var hp = 7`, `let hp = hp + 1;` reads the global. An outer `let` or parameter already worked like this. An ink `~ temp` outside any block still covers its knot. **(2)** (#3877) If nothing outside has the name, that is `E082`, or `E158` for a lambda that uses its own name. Analysis reports both now, so the editor shows them while typing, and what follows from the mistake (`E065`) isn't reported. **(3)** (#3881) Under strict types, a field of a value that isn't a struct is `E185`. A value of unknown type is left alone.
+- **WHY:** Maintainer approval of the plan. (1) refused programs that are fine. (2) told the author to write a type when the mistake was elsewhere. (3) compiled and then stopped the story.
