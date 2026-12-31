@@ -516,14 +516,18 @@ pub struct Backend {
 /// 2, blocking: `rename()` itself gates on this same condition, but this
 /// wiring site — and the equivalent one in `publish_all_diagnostics` — had
 /// no dialect check at all).
+///
+/// A `.brink` file gets none either: it can't record a declaration's old name
+/// (issue #3854).
 fn rename_suspicion_diags(
     previous_manifests: &Mutex<HashMap<brink_ir::FileId, brink_ir::SymbolManifest>>,
     dialect: Dialect,
+    path: &str,
     file_id: brink_ir::FileId,
     new_manifest: &brink_ir::SymbolManifest,
     idx: &LineIndex,
 ) -> Vec<tower_lsp::lsp_types::Diagnostic> {
-    if dialect != Dialect::Brink {
+    if dialect != Dialect::Brink || is_native_path(path) {
         return Vec::new();
     }
     let previous = previous_manifests
@@ -829,6 +833,7 @@ impl Backend {
                 lsp_diags.extend(rename_suspicion_diags(
                     &self.previous_manifests,
                     dialect,
+                    path,
                     file_id,
                     new_manifest,
                     &idx,
@@ -3540,6 +3545,7 @@ async fn publish_all_diagnostics(
                     lsp_diags.extend(rename_suspicion_diags(
                         previous_manifests,
                         opts.dialect,
+                        path,
                         *file_id,
                         new_manifest,
                         &idx,
@@ -3577,6 +3583,7 @@ async fn publish_all_diagnostics(
             lsp_diags.extend(rename_suspicion_diags(
                 previous_manifests,
                 opts.dialect,
+                path,
                 *file_id,
                 new_manifest,
                 &idx,
@@ -4707,6 +4714,7 @@ mod tests {
         let strict_ink = rename_suspicion_diags(
             &previous_manifests,
             Dialect::StrictInk,
+            "main.ink",
             file_id,
             &new_manifest,
             &idx,
@@ -4720,6 +4728,7 @@ mod tests {
         let brink = rename_suspicion_diags(
             &previous_manifests,
             Dialect::Brink,
+            "main.ink",
             file_id,
             &new_manifest,
             &idx,
@@ -4730,6 +4739,16 @@ mod tests {
             "the same diff must surface the hint under Dialect::Brink: {brink:?}"
         );
         assert_eq!(brink[0].code, Some(lsp_code("rename-suspicion")));
+
+        let native = rename_suspicion_diags(
+            &previous_manifests,
+            Dialect::Brink,
+            "main.brink",
+            file_id,
+            &new_manifest,
+            &idx,
+        );
+        assert!(native.is_empty(), "`.brink` has no `#@was`: {native:?}");
     }
 
     /// Build the `NumberOrString::String` code value `diagnostic_to_lsp`/
