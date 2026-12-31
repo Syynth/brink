@@ -517,7 +517,9 @@ Reachable **today** for `EXTERNAL`, the same way issue #2240 found `E181` reacha
         DiagnosticCode::E185,
         r#"Under strict typing the type of `p` is known, so whether `p.bogus` exists is known too. Without this check the story compiles and then stops at that line when it is played, with `struct has no field "bogus"`.
 
-The struct comes from the value's own type: a `VAR` or `CONST`'s declaration, an annotated parameter or `~ temp`, or what an unannotated `~ temp` was initialized with. If the compiler can't tell which struct a value is, it can't check the name, and says nothing.
+Apart from the components of a vector or a matrix (`v.x`), only a struct has fields. So with strict types, a field of anything else, such as an `int`, an array or a function, is the same error (#3881). It used to stop the story with `cannot access a field on a int value`.
+
+The type is the value's own: a `VAR` or `CONST`'s declaration, an annotated parameter or `~ temp`, or what an unannotated `~ temp` was initialized with. If the compiler can't tell what a value is, it can't check the name, and says nothing.
 
 Two other positions have their own codes for the same mistake: a field in a construction literal is `E070`, and one in a `ref` argument (`ref npc.bogus`) is `E098`. A method call to a name that doesn't exist (`p.bogus(1)`) is `E141`."#,
     ),

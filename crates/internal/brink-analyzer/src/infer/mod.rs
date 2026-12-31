@@ -260,13 +260,14 @@ impl BodyTypes {
     }
 }
 
-/// A field read (`p.bogus`, `items[0].bogus`) whose struct is known and has no
-/// such field.
+/// A field read (`p.bogus`, `items[0].bogus`) on a value whose type is known and
+/// has no such field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnknownFieldRead {
     /// The field name, as written.
     pub range: TextRange,
-    pub shape: String,
+    /// The value's type.
+    pub on: Ty,
     pub field: String,
 }
 
