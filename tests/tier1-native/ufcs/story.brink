@@ -1,10 +1,10 @@
 var hp: int = 10
 
-fn bump(ref n, amount) {
+fn bump(ref n: int, amount: int) {
   n = n + amount;
 }
 
-fn heal(amount) {
+fn heal(amount: int) {
   hp.bump(amount);
   return hp;
 }
@@ -18,7 +18,7 @@ fn describe_double() {
   return n.double();
 }
 
-fn tally() {
+fn tally(): int {
   let m = Map { "a": 1, "b": 2, "c": 3 };
   return m.len();
 }

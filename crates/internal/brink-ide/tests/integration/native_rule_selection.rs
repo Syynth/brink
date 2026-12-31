@@ -10,12 +10,9 @@
 //! judged by the *ink* rule set:
 //!
 //! - the ink-only T1b dialect gate (`E051`) rejected ordinary native syntax
-//!   as "a brink extension",
+//!   as "a brink extension", and
 //! - the ink-only `types = strict` config error (`E064`) fired on a native
-//!   project that dialed strict (the only policy native even has), and
-//! - the B0.9 native strict-only gate (`E137`) — explicit `types = gradual`
-//!   is not a policy native source can compile under — could not fire at
-//!   all, because the pure path had no way to express it.
+//!   project that dialed strict (the only policy native even has).
 //!
 //! Every test whose assertion is an *absence* (no `E051`/`E064`/…) pairs it
 //! with the *ink arm* of the same inputs, run through the same analyzer
@@ -150,21 +147,22 @@ fn native_session_never_runs_the_ink_only_strict_config_error() {
     );
 }
 
+/// `types` is a setting for `.ink`, so `types = gradual` doesn't make a native
+/// file gradually typed.
 #[test]
-fn native_session_reports_the_strict_only_gate_for_explicit_gradual() {
-    let mut session = native_session();
+fn a_native_file_is_strictly_typed_whatever_types_says() {
+    let mut session = IdeSession::new();
     session.set_type_policy(TypePolicy::Gradual);
+    session.update_and_analyze("main.brink", "fn f(x) {\n  return x;\n}\n".to_owned());
     let analysis = session.analysis().expect("analysis");
 
     assert!(
-        !has(&ink_arm(&session), DiagnosticCode::E137),
-        "guard: `E137` is native-only — the ink arm must never produce it, \
-         or this test would pass for the wrong reason"
+        !has(&ink_arm(&session), DiagnosticCode::E065),
+        "guard: the ink arm must be gradual here, or this test proves nothing"
     );
     assert!(
-        has(analysis, DiagnosticCode::E137),
-        "explicit `types = gradual` is not a policy native source can \
-         compile under (B0.9 strict-only ruling): {:?}",
+        has(analysis, DiagnosticCode::E065),
+        "{:?}",
         analysis.diagnostics
     );
 }

@@ -8,7 +8,7 @@ fn sum_all() {
 }
 
 fn empty_count() {
-  let items = [];
+  let items: Array<int> = [];
   let n = 0;
   for x in items {
     n = n + 1;

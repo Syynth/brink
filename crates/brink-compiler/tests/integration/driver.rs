@@ -347,7 +347,7 @@ fn compile_path_native_lambda_self_reference_is_e158() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("main.brink"),
-        "fn a() {\n  let f = |x| {\n    if x <= 0 { return 0; }\n    \
+        "fn a(): int {\n  let f: fn(int): int = |x: int|: int {\n    if x <= 0 { return 0; }\n    \
          return f(x - 1) + 1;\n  };\n  return f(3);\n}\n\n\
          flow main() {\n  Out: {a()} -> END\n}\n",
     )
@@ -739,8 +739,7 @@ fn compile_path_native_ufcs_call_in_lambda_decl_default_is_e142_unannotated_rece
 /// The positive twin of the test above (issue #2096's own "option 1: the
 /// call resolves instead of hard-erroring" ask, proven by actually running
 /// the story — not just by inspecting the verdict table). Annotating the
-/// lambda param's own type (`|g: Guest|`, unlike `greet`'s own untyped
-/// params — this pass only needs the *receiver's* type, per D3) gives
+/// lambda param's own type (`|g: Guest|`) gives
 /// `ufcs::resolve` everything it needs: `Guest` declares no `greet` field
 /// (D1 loses), so it falls to D4 — `greet` is a free function in ordinary
 /// lexical scope, resolved and desugared to `greet(g, 3)`.
@@ -758,7 +757,7 @@ fn compile_path_native_ufcs_call_in_lambda_decl_default_resolves_and_runs() {
     let output = compile_and_run_native(
         "ufcs-lambda-decl-default-resolves",
         "struct Guest {\n  hp: int\n}\n\n\
-         fn greet(g, loudness) {\n  return loudness;\n}\n\n\
+         fn greet(g: Guest, loudness: int): int {\n  return loudness;\n}\n\n\
          const callGreet = |g: Guest| g.greet(3)\n\n\
          flow main() {\n  Result: {callGreet(Guest { hp: 1 })} -> END\n}\n",
     );
@@ -767,34 +766,6 @@ fn compile_path_native_ufcs_call_in_lambda_decl_default_resolves_and_runs() {
         "the UFCS call inside the decl-default lambda body must actually run and \
          produce `greet`'s own return value (loudness=3), not just compile, got: {output:?}"
     );
-}
-
-/// Compile a native `.brink` entry from disk with `Dialect::Brink` explicitly
-/// requested — mirrors `seq_verbs.rs`'s own `compile_native` helper.
-/// `comparator_contract`'s E119 gate is `dialect == Brink`-only, with no
-/// `is_native` fallback the way `map_keys`'s gate has (`lib.rs`: `if
-/// opts.dialect == Dialect::Brink && needs_effects`), so it must be
-/// requested explicitly even though the source is already native-surface —
-/// the same "brink-dialect analysis over native-surface source" combination
-/// issue #1887 is about.
-fn compile_native_brink_dialect(
-    dir_suffix: &str,
-    source: &str,
-) -> Result<brink_compiler::CompileOutput, brink_compiler::CompileError> {
-    let dir = std::env::temp_dir().join(format!(
-        "brink-compiler-comparator-contract-{dir_suffix}-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("main.brink"), source).unwrap();
-    let options = brink_compiler::AnalysisOptions {
-        dialect: brink_compiler::Dialect::Brink,
-        ..brink_compiler::AnalysisOptions::default()
-    };
-    let result = brink_compiler::compile_path_with_options(&dir.join("main.brink"), options);
-    std::fs::remove_dir_all(&dir).ok();
-    result
 }
 
 /// Issue #2085 (the `comparator_contract.rs` half of #1774's
@@ -819,7 +790,7 @@ fn compile_path_native_comparator_contract_call_in_lambda_decl_default_is_e119()
          const doIt = || map([1, 2], spy)\n\n\
          flow main() {\n  Hi. -> END\n}\n";
 
-    let err = compile_native_brink_dialect("lambda-decl-default", source).expect_err(
+    let err = compile_native("lambda-decl-default", source).expect_err(
         "an impure named callback of a pure-callback verb, called inside a decl-default \
          lambda's own body, must be refused by E119 — not compile clean because the \
          analyzer never visited the initializer",
@@ -844,7 +815,7 @@ fn compile_path_native_comparator_contract_pure_call_in_lambda_decl_default_comp
          const doIt = || map([1, 2], double)\n\n\
          flow main() {\n  Hi. -> END\n}\n";
 
-    compile_native_brink_dialect("lambda-decl-default-pure", source).expect(
+    compile_native("lambda-decl-default-pure", source).expect(
         "a pure named callback inside a decl-default lambda body must compile clean \
          (E119 is exceedance-only, not a blanket refusal of the new initializer reach)",
     );
@@ -863,7 +834,7 @@ fn compile_path_native_comparator_contract_call_directly_in_var_initializer_is_e
          var sorted = sort_by([2, 1], spy)\n\n\
          flow main() {\n  Hi. -> END\n}\n";
 
-    let err = compile_native_brink_dialect("var-initializer-direct", source).expect_err(
+    let err = compile_native("var-initializer-direct", source).expect_err(
         "an impure named comparator called directly in a VAR initializer (no lambda \
          involved) must be refused by E119 — issue #1769's own gap",
     );
@@ -897,7 +868,7 @@ fn compile_path_native_contains_domain_call_in_lambda_decl_default_is_e152() {
     let source = "const doIt = || {\n  let hit = contains(Map { 1: \"a\" }, 3.5);\n  0\n}\n\n\
          flow main() {\n  Hi. -> END\n}\n";
 
-    let result = compile_native_brink_dialect("contains-domain-lambda-decl-default", source);
+    let result = compile_native("contains-domain-lambda-decl-default", source);
     let out = result.expect(
         "a decl-default lambda body's contains() misuse compiles clean (E152 is a warning), \
          with E152 firing alongside it",
@@ -918,7 +889,7 @@ fn compile_path_native_conversions_call_in_lambda_decl_default_is_e078() {
     let source = "const doIt = || {\n  let x = int(Map { 1: 2 });\n  0\n}\n\n\
          flow main() {\n  Hi. -> END\n}\n";
 
-    let err = compile_native_brink_dialect("conversions-lambda-decl-default", source).expect_err(
+    let err = compile_native("conversions-lambda-decl-default", source).expect_err(
         "a bad int() conversion inside a decl-default lambda body must be refused by E078",
     );
     let codes = diagnostic_codes(&err);
@@ -940,7 +911,7 @@ fn compile_path_native_structs_literal_in_lambda_decl_default_is_e071() {
          const doIt = || Point { x: \"hi\" }\n\n\
          flow main() {\n  Hi. -> END\n}\n";
 
-    let err = compile_native_brink_dialect("structs-lambda-decl-default", source).expect_err(
+    let err = compile_native("structs-lambda-decl-default", source).expect_err(
         "a struct literal with a field type mismatch inside a decl-default lambda body \
          must be refused by E071",
     );
@@ -1068,88 +1039,43 @@ fn compile_path_native_walks_up_to_brink_toml() {
     );
 }
 
-// ── B0.9 native strict-only enforcement (issue #1342) ────────────────
-//
-// Native is strict-only by design (decision-log 2026-07-19 "Typing posture
-// ruled"): a `.brink` compile with an explicit `types = gradual` knob is a
-// hard error (`E137`), never silently accepted. A bare `.brink` compile
-// with no explicit `types` (the two tests above, `AnalysisOptions::default()`)
-// is unaffected — the gate only fires on an explicit `gradual` choice, see
-// `brink_analyzer::strict::required_error`'s doc.
+// ── `.brink` files are always strictly typed (issue #1342) ───────────
 
-/// `types = gradual` explicitly requested for a native entry is refused
-/// with `E137`, not silently compiled.
+/// `types` is a setting for `.ink`, so a `.brink` file compiles the same
+/// whatever it says: no `E064` for asking for strict types without `dialect =
+/// brink`, and an untyped parameter is refused even with `types = gradual`.
 #[test]
-fn compile_path_native_with_explicit_gradual_types_is_e137() {
-    let dir = std::env::temp_dir().join(format!(
-        "brink-compiler-native-gradual-{}",
-        std::process::id()
-    ));
+fn a_native_compile_ignores_the_types_setting() {
+    let dir = std::env::temp_dir().join(format!("brink-compiler-types-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("main.brink"),
-        "flow main() {\n  Hello. -> END\n}\n",
-    )
-    .unwrap();
+    let path = dir.join("main.brink");
+    for types in [
+        None,
+        Some(brink_compiler::TypePolicy::Gradual),
+        Some(brink_compiler::TypePolicy::Strict),
+    ] {
+        let options = brink_compiler::AnalysisOptions {
+            types,
+            ..Default::default()
+        };
+        std::fs::write(&path, "flow main() {\n  Hello. -> END\n}\n").unwrap();
+        let output = brink_compiler::compile_path_with_options(&path, options.clone()).unwrap();
+        assert!(output.warnings.is_empty(), "types = {types:?}");
 
-    let options = brink_compiler::AnalysisOptions {
-        types: Some(brink_compiler::TypePolicy::Gradual),
-        ..Default::default()
-    };
-    let result = brink_compiler::compile_path_with_options(&dir.join("main.brink"), options);
+        std::fs::write(
+            &path,
+            "fn f(x) {\n  return x;\n}\n\nflow main() {\n  Hi. -> END\n}\n",
+        )
+        .unwrap();
+        let err = brink_compiler::compile_path_with_options(&path, options).unwrap_err();
+        assert_eq!(
+            diagnostic_codes(&err),
+            ["E065", "E065"],
+            "types = {types:?}"
+        );
+    }
     std::fs::remove_dir_all(&dir).ok();
-
-    let err = result.expect_err("a gradual-knob .brink compile must be a hard error");
-    assert!(
-        matches!(err, brink_compiler::CompileError::Diagnostics(_)),
-        "expected a Diagnostics(E137) compile error, got: {err}"
-    );
-    let codes = diagnostic_codes(&err);
-    assert!(
-        codes.contains(&"E137"),
-        "expected E137 (native strict-only) among diagnostics, got: {codes:?}"
-    );
-}
-
-/// `types = strict` explicitly requested for a native entry compiles
-/// cleanly — the paired positive case for the gate above.
-///
-/// No `dialect` setting at all (issue #1348): `dialect` is an ink-only axis
-/// (docs/t1b-surface-spec.md §1), orthogonal to native's `Language`
-/// classification, so a native compile must never need one — the ink-only
-/// `E064` config error (`types = strict` + `dialect != brink`) must not fire
-/// against a `.brink` entry even at `dialect`'s `StrictInk` default.
-#[test]
-fn compile_path_native_with_explicit_strict_types_compiles() {
-    let dir = std::env::temp_dir().join(format!(
-        "brink-compiler-native-strict-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("main.brink"),
-        "flow main() {\n  Hello. -> END\n}\n",
-    )
-    .unwrap();
-
-    let options = brink_compiler::AnalysisOptions {
-        types: Some(brink_compiler::TypePolicy::Strict),
-        ..Default::default()
-    };
-    let result = brink_compiler::compile_path_with_options(&dir.join("main.brink"), options);
-    std::fs::remove_dir_all(&dir).ok();
-
-    // `E064` is a hard error (`DiagnosticCode::severity`) — if the ink-only
-    // dialect gate had fired, this `expect` would panic showing it, exactly
-    // the regression `compile_path_native_with_explicit_gradual_types_is_e137`
-    // above proves the *sibling* `E137` gate the same way.
-    let output = result.expect("types = strict native compile should succeed with no dialect set");
-    assert!(
-        !output.data.containers.is_empty(),
-        "expected non-empty containers"
-    );
 }
 
 /// The T1b dialect gate itself (`dialect_gate::check`, `E051`) must not fire
@@ -1366,15 +1292,13 @@ fn native_or_coalescing_chain_preserves_optionality_through_intermediate_some() 
 ///
 /// (`brink-analyzer`'s `coalesce_types.rs` pins the *verdict* for this exact
 /// chain; this pins the program it actually produces.)
-/// Shared with `native_or_coalescing_and_as_binding_strict_findings_match_baseline`
-/// below — a single source of truth so a change here cannot silently drift
-/// out of sync with what the strict sweep actually compiles.
-const OR_COALESCING_CHAIN_WITH_CALL_SRC: &str = "fn maybe() {\n  return none;\n}\n\
-     flow main() {\n  Chained: {some(5) or maybe() or 99} -> END\n}\n";
-
 #[test]
 fn native_or_coalescing_chain_with_intermediate_call_yields_the_leading_some() {
-    let output = compile_and_run_native("chain-call", OR_COALESCING_CHAIN_WITH_CALL_SRC);
+    let output = compile_and_run_native(
+        "chain-call",
+        "fn maybe(): Option<int> {\n  return none;\n}\n\
+         flow main() {\n  Chained: {some(5) or maybe() or 99} -> END\n}\n",
+    );
     assert!(
         output.contains("Chained: 5"),
         "expected the leading `some(5)` to win through an Option-returning \
@@ -1405,49 +1329,34 @@ fn native_or_coalescing_rhs_visit_count_reference_is_tracked() {
     );
 }
 
-/// The `CoalesceShape::RuntimeCheck` posture, still intact (RULED, issue
-/// #1492, documented on `brink_format::Opcode::CoalesceSome`): with an
-/// unpinned left-hand type — an untyped parameter under the native default
-/// `types = gradual` — the analyzer commits to no shape, and **the runtime
-/// check is the operator's semantics**. A plain (non-`Option`) value
-/// reaching the step is a turn-terminating `TypeError`, not a silent
-/// coalesce and not a compile error.
-/// Shared with `native_or_coalescing_and_as_binding_strict_findings_match_baseline`
-/// below — a single source of truth so a change here cannot silently drift
-/// out of sync with what the strict sweep actually compiles.
-const OR_COALESCING_UNPINNED_LHS_FAULT_SRC: &str = "fn pick(x) {\n  return x or 99;\n}\n\
-     flow main() {\n  Value: {pick(1)} -> END\n}\n";
-
+/// The left-hand side is an unannotated parameter, so the body's use of it
+/// makes it an `Option`, and a call that passes a plain value is refused.
 #[test]
-fn native_or_coalescing_unpinned_lhs_faults_on_a_plain_value() {
-    let err =
-        try_compile_and_run_native("runtime-check-fault", OR_COALESCING_UNPINNED_LHS_FAULT_SRC)
-            .expect_err("a plain `Int` left-hand side must fault at runtime");
-    assert!(
-        matches!(&err, brink_runtime::RuntimeError::TypeError(msg)
-            if msg.contains("or-coalescing requires an Option left-hand side")),
-        "expected the or-coalescing TypeError, got: {err:?}"
-    );
+fn native_or_coalescing_refuses_a_plain_value_for_the_lhs() {
+    let err = compile_native(
+        "or-lhs-plain",
+        "fn pick(x): int {\n  return x or 99;\n}\n\
+         flow main() {\n  Value: {pick(1)} -> END\n}\n",
+    )
+    .expect_err("a plain `int` for an `Option` must be refused");
+    assert_eq!(diagnostic_codes(&err), ["E063", "E035"]);
 }
 
-/// The other arm of the same unpinned step, so the test above cannot pass
-/// by the operator being broken outright: an actual `Option` flowing into
-/// an unpinned `lhs` coalesces normally (and still short-circuits — the
-/// runtime check gates the *value*, not the branch).
+/// The same function with an actual `Option` coalesces.
 #[test]
-fn native_or_coalescing_unpinned_lhs_coalesces_an_option() {
+fn native_or_coalescing_lhs_from_a_parameter_coalesces_an_option() {
     let output = compile_and_run_native(
-        "runtime-check-ok",
-        "fn pick(x) {\n  return x or 99;\n}\n\
+        "or-lhs-option",
+        "fn pick(x): int {\n  return x or 99;\n}\n\
          flow main() {\n  Some: {pick(some(5))}\n  None: {pick(none)} -> END\n}\n",
     );
     assert!(
         output.contains("Some: 5"),
-        "an unpinned `lhs` holding `some(5)` must unwrap, got: {output:?}"
+        "an `lhs` holding `some(5)` must unwrap, got: {output:?}"
     );
     assert!(
         output.contains("None: 99"),
-        "an unpinned `lhs` holding `none` must fall through, got: {output:?}"
+        "an `lhs` holding `none` must fall through, got: {output:?}"
     );
 }
 
@@ -1498,7 +1407,7 @@ fn native_as_binding_statement_form_binds_payload_and_falls_to_else() {
     let output = compile_and_run_native(
         "as-if",
         "fn present() {\n  if some(41) as n {\n    return n + 1;\n  }\n  return 0;\n}\n\
-         fn absent() {\n  if none as n {\n    return n;\n  }\n  return -7;\n}\n\
+         fn absent() {\n  if none as n {\n    return n + 1;\n  }\n  return -7;\n}\n\
          flow main() {\n  Present: {present()}\n  Absent: {absent()} -> END\n}\n",
     );
     assert!(
@@ -1549,7 +1458,7 @@ fn native_as_binding_template_form_binds_inside_the_success_arm() {
         "as-template",
         "flow main() {\n\
          \x20 Leader: {if some(9) as l: number {l} else: nobody}\n\
-         \x20 Empty: {if none as l: number {l} else: nobody} -> END\n}\n",
+         \x20 Empty: {if none as l: number {l + 0} else: nobody} -> END\n}\n",
     );
     assert!(
         output.contains("Leader: number 9"),
@@ -1741,7 +1650,7 @@ fn native_choice_guard_as_false_condition_hides_the_choice() {
     let source = "flow main() {\n\
          \x20 {?\n\
          \x20   * {if none as n} [pick it] {\n\
-         \x20     You have {n}.\n\
+         \x20     You have {n + 0}.\n\
          \x20     -> DONE\n\
          \x20   }\n\
          \x20   else {\n\
@@ -2002,7 +1911,7 @@ fn native_bare_name_fn_value_without_ref_params_compiles_and_runs() {
         "fnvalue-plain",
         "fn double(x) {\n\
          \x20 return x * 2;\n}\n\
-         fn apply(g, v) {\n\
+         fn apply(g: fn(int): int, v: int): int {\n\
          \x20 return g(v);\n}\n\
          flow main() {\n  Applied: {apply(double, 21)} -> END\n}\n",
     );
@@ -2022,12 +1931,8 @@ fn native_bare_name_fn_value_without_ref_params_compiles_and_runs() {
 // legitimate callback is not a false positive). The runtime half stays in
 // the `tests/tier1-native/fn-value-bare-name/` golden case.
 
-/// Compile one `.brink` source under the strict typed posture a real
-/// native project runs in — `dialect = "brink"` in `brink.toml`, whose
-/// `types` default is [`TypePolicy::Strict`] (`resolve_type_policy`) and
-/// which is what makes `strict::check`'s inference-driven codes (`E063`
-/// among them) fire at all.
-fn compile_native_strict(
+/// Compile one `.brink` source from disk.
+fn compile_native(
     dir_suffix: &str,
     source: &str,
 ) -> Result<brink_compiler::CompileOutput, brink_compiler::CompileError> {
@@ -2038,14 +1943,7 @@ fn compile_native_strict(
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("main.brink"), source).unwrap();
-    let result = brink_compiler::compile_path_with_options(
-        &dir.join("main.brink"),
-        brink_compiler::AnalysisOptions {
-            dialect: brink_compiler::Dialect::Brink,
-            types: Some(brink_compiler::TypePolicy::Strict),
-            ..brink_compiler::AnalysisOptions::default()
-        },
-    );
+    let result = brink_compiler::compile_path(&dir.join("main.brink"));
     std::fs::remove_dir_all(&dir).ok();
     result
 }
@@ -2058,7 +1956,7 @@ fn compile_native_strict(
 /// spelling *on the grounds* that the type checker catches this.
 #[test]
 fn native_bare_name_fn_value_passed_where_an_int_is_expected_is_e063() {
-    let err = compile_native_strict(
+    let err = compile_native(
         "mismatch",
         "fn double(x: int): int {\n\
          \x20 return x * 2;\n}\n\
@@ -2100,7 +1998,7 @@ fn native_bare_name_fn_value_passed_where_an_int_is_expected_is_e063() {
 /// but the target's own signature would break every legitimate callback.
 #[test]
 fn native_bare_name_fn_value_satisfies_a_declared_fn_parameter() {
-    let data = compile_native_strict(
+    let data = compile_native(
         "annotated-param",
         "fn double(x: int): int {\n\
          \x20 return x * 2;\n}\n\
@@ -2148,7 +2046,7 @@ fn native_bare_name_fn_value_satisfies_a_declared_fn_parameter() {
 /// `UnknownCallee` → E065 on correct code.
 #[test]
 fn native_bare_name_fn_value_decl_initializer_call_is_not_e065() {
-    let data = compile_native_strict(
+    let data = compile_native(
         "decl-init-call",
         "fn double(x: int): int {\n\
          \x20 return x * 2;\n}\n\
@@ -2182,7 +2080,7 @@ fn native_bare_name_fn_value_decl_initializer_call_is_not_e065() {
 /// fixture compile clean again.
 #[test]
 fn native_bare_name_fn_value_decl_initializer_type_is_the_targets_signature() {
-    let err = compile_native_strict(
+    let err = compile_native(
         "decl-init-mismatch",
         "fn double(x: int): int {\n\
          \x20 return x * 2;\n}\n\
@@ -2218,7 +2116,7 @@ fn native_bare_name_fn_value_decl_initializer_type_is_the_targets_signature() {
 /// bogus E063 on the `total(alias)` call.
 #[test]
 fn native_bare_name_shadowed_by_a_same_named_global_is_not_typed_as_a_fn_value() {
-    let data = compile_native_strict(
+    let data = compile_native(
         "decl-init-shadowed",
         "fn double(x: int): int {\n\
          \x20 return x * 2;\n}\n\
@@ -2266,7 +2164,7 @@ fn native_bare_name_shadowed_by_a_same_named_global_is_not_typed_as_a_fn_value()
 /// and this fails with a bogus `E063` alone (verified per house rule 20a).
 #[test]
 fn native_bare_name_shadowed_by_a_same_named_list_item_is_not_typed_as_a_fn_value() {
-    let data = compile_native_strict(
+    let data = compile_native(
         "decl-init-shadowed-by-list-item",
         "flags Palette = double, other\n\
          fn double(x: int): int {\n\
@@ -2353,154 +2251,6 @@ fn ink_var_initialized_to_a_function_name_is_not_typed_as_a_fn_value() {
             diagnostic_codes(&err)
         )
     });
-}
-
-// ── Strict-typing sweep of gradual-only native fixtures (issue #1916)
-//    ───────────────────────────────────────────────────────────────────
-//
-// `native_or_coalescing_*` and `native_as_binding_*` above compile
-// exclusively through `compile_and_run_native`, which uses
-// `brink_compiler::compile_path` — default `AnalysisOptions`
-// (`types = None`, resolving to `Gradual` for `Dialect::StrictInk`). The
-// strict type checker (`strict::check`) never runs on those two families,
-// even though a real `.brink` project with `dialect = "brink"` in its
-// `brink.toml` gets `Strict` by default. The gap does NOT extend to the
-// `native_bare_name_fn_value_*` family immediately above: those tests
-// already compile under `compile_native_strict` (issue #1876), so strict
-// coverage for bare-name fn values already exists.
-//
-// This sweep compiles two fixtures — reusing their exact sources via the
-// `OR_COALESCING_CHAIN_WITH_CALL_SRC` / `OR_COALESCING_UNPINNED_LHS_FAULT_SRC`
-// constants above, so a change to either fixture cannot silently drift out
-// of sync with what this sweep actually compiles — and records the
-// resulting `strict::check` findings as a baseline. Both were chosen
-// because they are empirically confirmed to produce NEW findings rows, not
-// zero-yield duplicates: every fixture tried below that returned no
-// findings, or that duplicates coverage already established elsewhere, was
-// left out, specifically —
-//   * `native_or_coalescing_collapse_form_unwraps_some_and_falls_back_on_none`,
-//     `native_or_coalescing_chain_falls_through_to_final_fallback`, the
-//     short-circuit pair (`native_or_coalescing_short_circuits_rhs_on_some_
-//     lhs` / `..._still_evaluates_rhs_when_lhs_is_none`), and
-//     `native_as_binding_while_form_rebinds_each_iteration` all compile with
-//     ZERO strict findings (confirmed by running each through
-//     `compile_native_strict` and inspecting `CompileOutput::warnings`) —
-//     sweeping them adds no coverage.
-//   * `native_as_binding_statement_form_binds_payload_and_falls_to_else`
-//     and `native_bare_name_fn_value_without_ref_params_compiles_and_runs`
-//     are byte-identical to (respectively a strict superset of)
-//     `tests/tier1-native/as-binding/story.brink` and
-//     `tests/tier1-native/fn-value-bare-name/story.brink`, both already
-//     swept by `tests/driver_native_strict.rs`'s baseline — re-sweeping
-//     them here would add zero net new rows.
-//
-// This is a **partial** sweep (2 of the 22 `native_*` fixtures in this
-// file) — see issue #1916 for the tracked remainder covering the other
-// `native_or_coalescing_*` and `native_as_binding_*` fixtures.
-
-/// Collect strict-pass findings (E063/E065/E066 diagnostics) from a compile
-/// result.
-fn strict_findings(
-    fixture_name: &str,
-    result: Result<brink_compiler::CompileOutput, brink_compiler::CompileError>,
-) -> Vec<(String, String, String)> {
-    let mut findings = Vec::new();
-    let diagnostics = match result {
-        Ok(output) => output.warnings,
-        Err(brink_compiler::CompileError::Diagnostics(ds)) => ds,
-        Err(e) => panic!("{fixture_name}: unexpected compile failure: {e}"),
-    };
-    for d in diagnostics {
-        if matches!(
-            d.code,
-            brink_ir::DiagnosticCode::E063
-                | brink_ir::DiagnosticCode::E065
-                | brink_ir::DiagnosticCode::E066
-        ) {
-            findings.push((
-                fixture_name.to_string(),
-                d.code.as_str().to_string(),
-                d.message,
-            ));
-        }
-    }
-    findings
-}
-
-/// Baseline of strict findings for the two swept fixtures, recorded from an
-/// actual `compile_native_strict` run (not hand-derived).
-///
-/// `or-coalescing-chain-call`: `maybe()`'s return type is unannotated, so it
-/// escapes strict inference as Unknown.
-///
-/// `or-coalescing-unpinned-lhs-fault`: `pick`'s parameter `x` and return
-/// type are both unannotated (`strict::check` reports the return type;
-/// `x`'s own Unknown-ness surfaces indirectly as the argument-type mismatch
-/// on the call site, since the runtime-check posture the analyzer commits
-/// to for an unpinned `lhs` still requires a *known* `Option` argument
-/// under strict `check_direct_call_args`).
-const BASELINE: &[(&str, &str, &str)] = &[
-    (
-        "or-coalescing-chain-call",
-        "E065",
-        "`maybe`'s return type escapes strict inference as Unknown — annotate or restructure",
-    ),
-    (
-        "or-coalescing-unpinned-lhs-fault",
-        "E063",
-        "argument 1 of call to `pick` has type `int` but its known type expects `Option<int>`",
-    ),
-    (
-        "or-coalescing-unpinned-lhs-fault",
-        "E065",
-        "`pick`'s return type escapes strict inference as Unknown — annotate or restructure",
-    ),
-];
-
-/// Gate: the swept driver.rs fixtures' findings under strict typing must
-/// match the recorded baseline.
-#[test]
-fn native_or_coalescing_strict_findings_match_baseline() {
-    let mut actual = Vec::new();
-
-    let result = compile_native_strict("or-coalesce-chain-call", OR_COALESCING_CHAIN_WITH_CALL_SRC);
-    actual.extend(strict_findings("or-coalescing-chain-call", result));
-
-    let result = compile_native_strict(
-        "or-coalesce-unpinned-lhs-fault",
-        OR_COALESCING_UNPINNED_LHS_FAULT_SRC,
-    );
-    actual.extend(strict_findings("or-coalescing-unpinned-lhs-fault", result));
-
-    actual.sort();
-    let expected: Vec<(String, String, String)> = BASELINE
-        .iter()
-        .map(|(f, c, m)| ((*f).to_string(), (*c).to_string(), (*m).to_string()))
-        .collect();
-
-    assert_eq!(
-        actual, expected,
-        "swept driver.rs native fixtures' strict findings drifted from baseline.\n\
-         Do NOT edit the fixtures to make this pass — triage each finding and either \
-         fix the checker or update BASELINE with a classification and tracking issue."
-    );
-}
-
-/// Guard against the sweep going vacuous if strict options are misconfigured.
-#[test]
-fn the_sweep_actually_runs_under_strict() {
-    let result = compile_native_strict(
-        "guard-check",
-        "fn f(x) { return x; }\nflow main() { -> END }\n",
-    );
-    let findings = strict_findings("guard", result);
-    // At minimum, an unannotated parameter `x` should escape as Unknown
-    // under strict mode. If we get nothing, the strict pass is not running.
-    assert!(
-        !findings.is_empty(),
-        "the strict pass produced no findings at all — it is almost certainly \
-         not running (issue #1916's original bug)"
-    );
 }
 
 // ── compile_path (disk-based) ───────────────────────────────────────

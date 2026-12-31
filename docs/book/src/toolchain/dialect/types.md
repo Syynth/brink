@@ -45,9 +45,9 @@ policy never changes what a program *means*, only whether the compiler
 insists on proving more about it before it's allowed to run.
 
 **Strict is the language's posture.** Since the 2026-07-19 typing-posture
-ruling, a brink-dialect project with no `types` setting is strict; the
-native `.brink` surface, when it lands, is strict-*only*. You opt out per
-project, in [`brink.toml`](../project-config.md):
+ruling, a brink-dialect project with no `types` setting is strict. A `.brink`
+file is always strict: `types` is a setting for `.ink` files. You opt those out
+per project, in [`brink.toml`](../project-config.md):
 
 ```toml
 [project]

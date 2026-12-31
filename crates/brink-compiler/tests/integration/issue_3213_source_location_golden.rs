@@ -133,7 +133,7 @@ fn brink_fixture_source() -> String {
     [
         "var h = true",
         "",
-        "flow greet(pname) {",
+        "flow greet(pname: string) {",
         "  Length is {len(\"Hi {pname} there\")}.",
         "}",
         "",

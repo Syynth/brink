@@ -516,91 +516,12 @@ Then **T1c unfreezes** with `fn(T…): R` types from day one, then the
 T2 effects round. Spine slices run as single reviewed, oracle-gated
 agents; the tail as a pump wave — the T1b working method unchanged.
 
-## 10. Where the strict pass is exercised — RULED
+## 10. Where the strict pass is exercised
 
-TM-3's checks only run where a corpus is actually compiled under
-`types = strict`, and until #1882 the **native** golden corpus was not
-one of those places. `tier1_native.rs` compiles every
-`tests/tier1-native/<case>/story.brink` with `AnalysisOptions::default()`
-(`dialect = StrictInk` → `Gradual`), so `strict::check` never saw
-`.brink` source — while a real `.brink` project that sets
-`dialect = "brink"` gets `Strict` from §1's dialect-keyed default. Every
-native strict-typing bug found between #1849 and #1902 was a question
-that corpus would have answered.
+A `.brink` file is always strictly typed, so `tier1_native.rs` runs the strict
+checks on every story in `tests/tier1-native/`: a finding fails its compile.
+New cases need no extra step.
 
-**Ruled: the native corpus is swept under strict, against a recorded
-baseline** — `crates/internal/brink-test-harness/tests/
-tier1_native_strict.rs`. It compiles every case under
-`types = strict` and asserts the resulting `E063`/`E065`/`E066` set
-matches a hand-classified table, failing in **both** directions (a new
-finding needs triage; a finding that stops firing means a gap closed or
-a check regressed).
-
-Two things this deliberately is *not*:
-
-- It is **not** a flip of `tier1_native.rs`'s own posture. That file's
-  goldens stay on the default (gradual) compile, so the sweep can never
-  turn a typing question into a transcript failure. `tier1_native_
-  strict.rs` pins that separation with its own assertion.
-- It is **not** licence to edit fixtures until the sweep is green.
-  CLAUDE.md's rule stands: a check that trips on real corpus code means
-  the check is wrong, or reality differs from this spec — flag it. The
-  baseline is a worklist, and each row names whether it is a true
-  positive or a checker gap.
-
-The first sweep produced 37 findings across 7 of 14 cases, filed as
-#1909 (UFCS method-call results type as `Unknown` where the direct-call
-spelling is clean), #1910 (pure verb results and lambda-bound locals
-type as `Unknown`), #1911 (`string + int` concatenation reports `E066`
-on legal, running ink), and #1912 (`content`-typed parameters — value
-reads type as `Unknown`, and `try_claim` synthesizes `string`
-arguments the handler signature rejects). The rest are fixtures written
-in gradual style, expected under §2 and §5.
-
-**#1909's free-function half is closed.** A UFCS call that desugars to
-a free function (`n.double()` → `double(n)`) now takes that function's
-own declared return type, so its result is no longer an `Unknown`
-escape, and one baseline row (`ufcs`/`describe_double`) went away. The
-call also records the call-graph edge the desugar implies, which is
-what makes the target's signature reliably available first. The
-*prelude*-verb half (`m.len()`, `tally`'s row) stays open: typing it
-means running the intrinsic-typing arms on the desugared argument list,
-which would double-report `E149` against `ufcs::check_strict`'s copy —
-issue #1540's second symptom, tracked separately.
-
-Two findings land back on this spec rather than on the analyzer. §4's
-coercion lattice does not say what `string + T` concatenation does at
-all (#1911). And §2's "internal helpers never require an annotation"
-promise is not what the corpus experiences: a helper whose body
-genuinely constrains nothing (`fn bump(ref n, amount) { n = n +
-amount; }`) is an `Unknown` escape — correct under "call-site-driven
-inference is forbidden", but not what that sentence leads a writer to
-expect. §2 is RULED, so its wording is not re-struck here; the
-discrepancy is filed as #1915 for sign-off on the replacement text.
-
-**#1911 is now fixed** (this PR): §4's new `string + T` display-concat
-ruling above closes the spec gap this paragraph identifies, and the
-`for-k-v` case's two `E066` rows are gone from `tier1_native_strict.rs`'s
-`BASELINE` — the sweep's finding count drops from 37 to 35, and `for-k-v`
-now produces no strict finding at all, so the case count drops from 7 of
-14 to 6 of 14.
-
-**#1910 is now resolved in part** (this PR): `InferPass::infer_lambda`
-reads a lambda's own body-derived narrowing back (mono-HM, the same
-overlay a top-level `fn`'s own params/return already get) instead of
-discarding it and rebuilding the lambda's `Ty::Fn` row from written
-annotations alone. Of the 16 `BASELINE` rows attributable to #1910 (the
-sweep's `lambda-verbs` case in full, plus `fn-value-bare-name`'s `mixed`
-row), 10 are gone: `braced`, `call_through_capture` (return type and both
-temps), `chained`, `doubled`, `map_each_scaled`, `positives`, `total`, and
-`mixed`. Six remain, none in this PR's scope:
-
-- `scaled`'s parameter `factor` and return type (2 rows): call-site-driven
-  inference is forbidden by §2, so `Unknown` is the specified outcome
-  here — the same reasoning as `ufcs`'s `bump`/`heal`.
-- `ufcs_through_capture`'s return type and temp `f` (2 rows): blocked on
-  #1909's own remaining gap (`items.len()`'s UFCS-desugared result still
-  types `Unknown`), not on anything #1910 fixes.
-- `field_through_capture`'s return type and temp `f` (2 rows): a separate
-  gap (#1924), where a field read (`p.x`) had the type of the whole struct.
-  Fixed since by #3763: see §6.
+This replaces the ruling that the corpus was swept separately, against a
+recorded baseline (#1882). At the time a default compile of a `.brink` file was
+gradual and never reached these checks.

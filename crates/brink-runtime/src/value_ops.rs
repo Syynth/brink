@@ -1078,16 +1078,12 @@ fn list_ordinal_shift(lv: &ListValue, shift: i32, program: &Program) -> ListValu
 /// `Opcode::CoalesceSome`.
 ///
 /// `val` — the already-popped `lhs` — must be `Value::OptionVal`. Note this
-/// is a *runtime* check, not a statically-guaranteed invariant: native's
-/// strict-only wiring (B0.10) has not landed
-/// (`brink-analyzer::strict::required_error`'s own doc), so a
-/// native compile with an un-overridden default `types` policy runs zero
-/// strict-mode checks — `brink_analyzer::coalesce::check`'s `E066` (review
-/// finding on PR #1469/#1460) only fires when a caller has explicitly set
-/// `types = strict`. A non-Option `lhs` reaching here can therefore be an
-/// un-caught author mistake, not only malformed bytecode; it faults rather
-/// than guessing either way. That fault is the whole of the gradual-mode
-/// posture ruled on issue #1492: with an unpinned left-hand type, **this
+/// is a *runtime* check, not a statically-guaranteed invariant:
+/// `brink_analyzer::coalesce::check` reports a left-hand side it knows is not
+/// an Option (`E066`), but stays silent about one it can't classify. A
+/// non-Option `lhs` reaching here can therefore be an un-caught author
+/// mistake, not only malformed bytecode; it faults rather than guessing
+/// either way (ruled on issue #1492): with an unpinned left-hand type, **this
 /// check is the operator's semantics** — an Option coalesces, a plain value
 /// faults.
 ///

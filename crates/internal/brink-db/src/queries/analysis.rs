@@ -1256,15 +1256,11 @@ pub(crate) fn ufcs_resolution_query(
 /// `E066` diagnostics are strict-mode-only and already reach
 /// [`whole_project_diagnostics_query`] through `strict::check`'s own wiring
 /// (see `brink_analyzer::coalesce_types`' doc — surfacing them from here
-/// too would emit strict-only diagnostics under `types = gradual`, and
-/// duplicate them under strict).
+/// too would report them twice).
 ///
 /// Deliberately **not** gated on the `types` policy: the recorded shapes are
-/// a typing *record*, not a strict-mode check. Native's un-overridden
-/// default is gradual (`brink-analyzer::strict::required_error`'s
-/// own doc), and a gradual chain whose operands *are* statically pinned
-/// still deserves the right code shape; only genuinely unpinned steps come
-/// back as `CoalesceShape::RuntimeCheck`.
+/// a typing *record*, not a strict-mode check. Only genuinely unpinned
+/// steps come back as `CoalesceShape::RuntimeCheck`.
 ///
 /// Memoized once per project and read by the two LIR-lowering call sites
 /// (`lir_knot_chunk_query`, `lir_lowering_query`'s root-content step), so

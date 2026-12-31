@@ -1661,34 +1661,18 @@ mod tests {
     }
 
     #[test]
-    fn mounted_stdlib_introduces_no_diagnostics_under_types_strict() {
-        // Review finding on #2080: the mounted module now sits inside
-        // every native project's compilation closure, but the only
-        // existing compile test for it (`mounted_stdlib_compiles_cleanly_
-        // alongside_an_ordinary_native_project`, above) runs under
-        // `AnalysisOptions::default()`, which resolves `TypePolicy::
-        // Gradual`. A real `.brink` project setting `dialect = brink` in
-        // `brink.toml` resolves `TypePolicy::Strict` instead
-        // (`tier1_native_strict.rs`'s own module doc), and any strict
-        // diagnostic the mounted module produced would then fail every
-        // strict build. It is clean today — `tier1_native_strict.rs`'s
-        // baseline has zero rows for `conventions-screenplay-preset` —
-        // which is exactly what makes this guard cheap to add now, before
-        // the module grows and a strict finding sneaks in unnoticed.
+    fn mounted_stdlib_introduces_no_diagnostics() {
+        // The mounted module sits inside every native project's compilation
+        // closure, so any strict diagnostic in it would fail every build.
         let t = tree(&[("main.brink", "flow main() { Hello. }")]);
-        let overrides = OptionOverrides {
-            types: Some(TypePolicy::Strict),
-            ..OptionOverrides::default()
-        };
-        let env = Project::load(&t, "main.brink", &overrides).expect("loads");
+        let env = Project::load(&t, "main.brink", &OptionOverrides::default()).expect("loads");
         let out = compile(&env).expect(
-            "a plain native project must compile cleanly under types = strict \
-             with the stdlib mounted alongside it",
+            "a plain native project must compile cleanly with the stdlib mounted \
+             alongside it",
         );
         assert!(
             out.warnings.is_empty(),
-            "the mounted stdlib module must not itself introduce diagnostics \
-             under types = strict: {:?}",
+            "the mounted stdlib module must not itself introduce diagnostics: {:?}",
             out.warnings
         );
     }

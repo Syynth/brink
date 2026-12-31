@@ -70,12 +70,20 @@ fn explore_config() -> ExploreConfig {
 /// [`brink_test_harness::corpus::explore_from_brink_native`], which the ink
 /// leg's real compile never uses.
 fn assert_episode_identical(case: &str, ink_rel: &str) {
+    assert_episode_identical_after(case, ink_rel, |emitted| emitted);
+}
+
+/// The same, after `edit` changes the respelled source. `.brink` is always
+/// strictly typed, so a function whose body doesn't show its types needs them
+/// written in by hand.
+fn assert_episode_identical_after(case: &str, ink_rel: &str, edit: fn(String) -> String) {
     let ink_path = repo_root().join(ink_rel);
     let ink_src = std::fs::read_to_string(&ink_path)
         .unwrap_or_else(|e| panic!("{case}: read {}: {e}", ink_path.display()));
 
     let emitted = respell_ink_source(&ink_src)
         .unwrap_or_else(|e| panic!("{case}: mechanical respell failed: {e}"));
+    let emitted = edit(emitted);
 
     let config = explore_config();
     let ink_episodes = explore_from_ink(&ink_path, &config)
@@ -323,8 +331,9 @@ fn i113_else_branches() {
 // this PR adds test coverage only, not a production change.
 #[test]
 fn complex_func2_fn_body_mid_statement() {
-    assert_episode_identical(
+    assert_episode_identical_after(
         "complex-func2",
         "tests/tier2/function/complex-func2/story.ink",
+        |emitted| emitted.replace("fn derp(a, b)", "fn derp(a: int, b: int)"),
     );
 }

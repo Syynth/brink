@@ -16,7 +16,7 @@ flow main() {
   Value is {n}.
   ~ let m = n + 1
   Temp is {m}.
-  ~ n = shout()
+  ~ shout()
   ~{
     let k = m + 2;
     n = k;

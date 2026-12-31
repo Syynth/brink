@@ -18,7 +18,6 @@ mod issue_1865_struct_shadows_builtin_type;
 mod issue_1918_field_call_arg_check;
 mod issue_1921_ufcs_external_arg_check;
 mod issue_2083_fn_valued_const_global_call_site;
-mod issue_2099_effects_family_dialect_gate;
 mod issue_2111_conventions_projection;
 mod issue_2114_harvest_index;
 mod issue_2134_harvest_completion;

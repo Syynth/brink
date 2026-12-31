@@ -211,6 +211,10 @@ exactly that default changes nothing — the effective visibility is the same
 either way — so it warns rather than silently doing nothing.",
     ),
     (
+        DiagnosticCode::E137,
+        r"This code no longer fires. A `.brink` file is always strictly typed, whatever `types` says.",
+    ),
+    (
         DiagnosticCode::E156,
         r#"Brink lambdas capture **by value, always** (RULED 2026-07-19, `docs/decision-log.md` "Lambdas ruled: Rust pipes under the RustScript north star"): there is no `move` keyword because move semantics are the only mode, and there are no reference captures in v1.
 
@@ -253,8 +257,8 @@ A free name that is not a local of the enclosing frame at all (a module-level `v
 The one shape that happens in practice is recursion:
 
 ```brink,fires(E158)
-fn a() {
-  let f = |x| {
+fn a(): int {
+  let f: fn(int): int = |x: int|: int {
     if x <= 0 { return 0; }
     return f(x - 1) + 1;
   };

@@ -955,13 +955,9 @@ pub enum DiagnosticCode {
     /// from, so any other value means a weave-fold concept leaked in from
     /// somewhere it shouldn't have.
     E136,
-    /// The B0.9 native strict-only enforcement point (docs/b0-sequencing.md
-    /// §B0.9, decision-log 2026-07-19 "Typing posture ruled"): a native
-    /// `.brink` file was compiled with an explicit `types = gradual` knob.
-    /// Gradual typing does not exist on the native surface — `types` is not
-    /// a project knob there the way it is for the transitional brink
-    /// dialect, so an explicit `gradual` setting reaching a `.brink` compile
-    /// is refused, loudly, rather than silently accepted.
+    /// RETIRED: reported `types = gradual` on a native `.brink` file. `types`
+    /// is a setting for `.ink`, and `.brink` files ignore it. Code kept
+    /// reserved, not reused.
     E137,
 
     // ── B5: the construction initializer (issue #1464, #1103 RULED
@@ -2773,7 +2769,7 @@ impl DiagnosticCode {
             }
             Self::E135 => "native accept-list: thread-start outside choice-point splice position",
             Self::E136 => "native accept-list: choice set carries a non-neutral weave-fold value",
-            Self::E137 => "native .brink compile requires types = strict",
+            Self::E137 => "retired — `types` no longer applies to `.brink` files",
             Self::E138 => "map construction literal supplies a duplicate key",
             Self::E139 => "construction literal entries do not match the target type's form",
             Self::E140 => "method-call syntax matched a field that is not callable",

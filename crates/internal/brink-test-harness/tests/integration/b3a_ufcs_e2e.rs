@@ -74,7 +74,7 @@ flow main() {{
   {{shout()}}
 }}
 
-fn shout() {{
+fn shout(): int {{
   let g = Guest {{ name: \"ada\" }};
   {body}
 }}
@@ -83,7 +83,7 @@ fn shout() {{
 }
 
 const GREET: &str = "\
-fn greet(g, loudness) {
+fn greet(g: Guest, loudness: int): int {
   return loudness;
 }
 ";
@@ -110,7 +110,7 @@ fn a_free_fn_desugar_compiles_and_plays_via_ufcs_syntax() {
 fn a_prelude_desugar_compiles_and_plays_via_ufcs_syntax() {
     let out = play(
         "\
-fn count() {
+fn count(): int {
   let m = Map { \"a\": 1, \"b\": 2, \"c\": 3 };
   return m.len();
 }
@@ -137,7 +137,7 @@ flow main() {
 fn a_prelude_desugar_mutator_compiles_and_plays_via_ufcs_syntax() {
     let out = play(
         "\
-fn count() {
+fn count(): int {
   let m = Map { \"a\": 1, \"b\": 2 };
   m.insert(\"c\", 3);
   return m.len();
@@ -215,7 +215,7 @@ fn shout(guest) {{
 fn auto_ref_mutates_a_local_receiver_end_to_end() {
     let out = play(
         "\
-fn bump(ref n, amount) {
+fn bump(ref n: int, amount: int) {
   n = n + amount;
 }
 
@@ -241,7 +241,7 @@ fn auto_ref_mutates_a_global_var_receiver_end_to_end() {
         "\
 var hp: int = 1
 
-fn bump(ref n, amount) {
+fn bump(ref n: int, amount: int) {
   n = n + amount;
 }
 
@@ -269,7 +269,7 @@ flow main() {
 fn the_explicit_free_call_spelling_matches_auto_ref_for_a_local_receiver() {
     let out = play(
         "\
-fn bump(ref n, amount) {
+fn bump(ref n: int, amount: int) {
   n = n + amount;
 }
 
@@ -294,7 +294,7 @@ fn the_explicit_free_call_spelling_matches_auto_ref_for_a_global_var_receiver() 
         "\
 var hp: int = 1
 
-fn bump(ref n, amount) {
+fn bump(ref n: int, amount: int) {
   n = n + amount;
 }
 
@@ -321,7 +321,7 @@ fn a_non_ref_first_param_puts_no_lvalue_requirement_on_the_receiver() {
         "\
 const START: int = 1
 
-fn plus(n, amount) {
+fn plus(n: int, amount: int): int {
   return n + amount;
 }
 
@@ -347,7 +347,7 @@ fn auto_ref_onto_a_const_receiver_refuses_the_compile() {
         "\
 const START: int = 1
 
-fn bump(ref n, amount) {
+fn bump(ref n: int, amount: int) {
   n = n + amount;
 }
 
@@ -385,7 +385,7 @@ struct Guest {
   hp: int
 }
 
-fn heal(ref h, amount) {
+fn heal(ref h: int, amount: int) {
   h = h + amount;
 }
 
@@ -420,7 +420,7 @@ struct Guest {
   hp: Hp
 }
 
-fn heal(ref h, amount) {
+fn heal(ref h: int, amount: int) {
   h = h + amount;
 }
 
@@ -455,13 +455,14 @@ struct Guest {
   hp: int
 }
 
-fn heal(ref h, amount) {
+fn heal(ref h: int, amount: int): int {
   h = h + amount;
+  return h;
 }
 
 fn total() {
   let g = Guest { hp: 1 };
-  let unused = g.hp.heal(5);
+  let unused: int = g.hp.heal(5);
   return g.hp;
 }
 
@@ -509,7 +510,7 @@ struct Guest {
 
 var g: Guest = Guest { hp: 1 }
 
-fn heal(ref h, amount) {
+fn heal(ref h: int, amount: int) {
   h = h + amount;
 }
 
@@ -540,7 +541,7 @@ struct Guest {
 
 var g = Guest { hp: 1 }
 
-fn heal(ref h, amount) {
+fn heal(ref h: int, amount: int) {
   h = h + amount;
 }
 
@@ -585,8 +586,8 @@ flow main() {
 
 /// The malformed half of #1530's narrowed `E075`: a declaration default
 /// that omits a declared field has no `RecordNew` runtime step left to
-/// fault at (the value is baked into `StoryData`), so it stays a compile
-/// error rather than baking a half-built record.
+/// fault at (the value is baked into `StoryData`), so it's a compile error.
+/// Strict types report it (`E069`) before lowering gets to `E075`.
 #[test]
 fn a_struct_typed_global_missing_a_declared_field_refuses_the_compile() {
     let err = refuse(
@@ -603,7 +604,7 @@ flow main() {
 }
 ",
     );
-    assert!(err.contains("E075"), "expected E075, got: {err}");
+    assert!(err.contains("E069"), "expected E069, got: {err}");
 }
 
 /// The explicit free-call spelling keeps working end to end — the sugar is

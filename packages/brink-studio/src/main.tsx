@@ -210,9 +210,7 @@ const FIXABLE_FIXTURE: Record<string, string> = {
   // `dialect = "brink"` because every directive below is a brink extension.
   // No `types` key: `brink` defaults to strict, and the two knot signatures
   // in market.ink are annotated so strict inference has nothing to complain
-  // about — a `types = "gradual"` opt-out would keep the ink files quiet but
-  // make the mounted native `std/` illegal (E137) on the `brink compile`
-  // road, which is not a difference this fixture should carry.
+  // about.
   "brink.toml": `[project]
 entry = "main.ink"
 dialect = "brink"

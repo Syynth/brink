@@ -42,16 +42,13 @@ pub struct Checks {
     pub strict_types: StrictTypes,
 }
 
-/// Whether the strict typing checks run on a file. The last two are mistakes
-/// in the project's settings.
+/// Whether the strict typing checks run on a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StrictTypes {
     Off,
     On,
     /// The settings turn them on, but this file can't have them (`E064`).
     Unavailable,
-    /// The settings turn them off, but this file must have them (`E137`).
-    Required,
 }
 
 /// The three sets of rules a file can follow.
@@ -116,27 +113,19 @@ pub fn checks_for(rules: RuleSet, opts: &AnalysisOptions) -> Checks {
                 StrictTypes::Off
             },
         },
-        RuleSet::Native => {
-            // `dialect` is a setting for `.ink` and shouldn't matter here.
-            // Step 2 of the plan stops reading it.
-            let brink = opts.dialect == Dialect::Brink;
-            Checks {
-                reject_extensions: false,
-                annotations: true,
-                literals: true,
-                function_values: brink,
-                bare_function_names: true,
-                reserved_names: brink,
-                effects: brink,
-                names_per_module: true,
-                strict_types: if opts.types == Some(TypePolicy::Gradual) {
-                    StrictTypes::Required
-                } else if strict {
-                    StrictTypes::On
-                } else {
-                    StrictTypes::Off
-                },
-            }
-        }
+        // `dialect` and `types` are settings for `.ink`, so nothing here
+        // reads them.
+        RuleSet::Native => Checks {
+            reject_extensions: false,
+            annotations: true,
+            literals: true,
+            // `.brink` has no way to write either one.
+            function_values: false,
+            bare_function_names: true,
+            reserved_names: true,
+            effects: true,
+            names_per_module: true,
+            strict_types: StrictTypes::On,
+        },
     }
 }

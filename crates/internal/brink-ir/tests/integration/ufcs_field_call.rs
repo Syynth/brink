@@ -52,9 +52,13 @@ struct Guest {
   greet: fn(int): int
 }
 
+fn hello(n: int): int {
+  return n;
+}
+
 fn main() {
-  let g = Guest { greet: \"hi\" };
-  let n = g.greet(3);
+  let g = Guest { greet: hello };
+  let n: int = g.greet(3);
 }
 ";
     let parsed = brink_syntax_native::parse(src);

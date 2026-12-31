@@ -26,6 +26,8 @@ name = "Harbour Lights"  # the project's display name: the desktop and
 dialect = "brink"      # "brink" | "strict-ink" (default: "strict-ink")
 types   = "gradual"    # "gradual" | "strict"   (default: dialect-keyed —
                        # strict for "brink", gradual for "strict-ink")
+                       # `dialect` and `types` are for .ink files; a .brink
+                       # file is always strictly typed
 entry = "story.ink"    # a project-relative path to the project's entry
                        # file, superseding the embedder's own
                        # constructor-time entry-file argument (issue

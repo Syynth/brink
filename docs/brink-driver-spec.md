@@ -203,8 +203,8 @@ impl Driver {
     /// options-honoring (#1553): runs with the db's own `module_map()` and
     /// registered `AnalysisOptions`, and folds in the map's stem-collision
     /// diagnostics for the given files. Native-aware (#1358): an all-native
-    /// `file_ids` selects the native rule arm (no ink-only E051/E064, and
-    /// the B0.9 strict-only E137 gate runs); a mixed subset stays on ink.
+    /// `file_ids` selects the native rule arm (no ink-only E051/E064); a
+    /// mixed subset stays on ink.
     pub fn analyze_project(&self, file_ids: &[FileId]) -> AnalysisResult;
 
     /// Snapshot analysis inputs for a subset of files.

@@ -331,15 +331,6 @@ fn writing_map_callback_directly_in_var_initializer_is_e119() {
 
 /// Compile a native `.brink` entry from disk — mirrors
 /// `crates/brink-compiler/tests/integration/e0xx_diagnostics.rs`'s `compile_native`.
-/// Native compiles are strict-only (`docs/decision-log.md` "Typing posture
-/// ruled", 2026-07-19 — `E137` otherwise), so this leaves `types` at its
-/// native default rather than requesting `Gradual` the way the ink-surface
-/// helpers above do. `dialect` does NOT default to `Brink` just because
-/// the source is native (`brink-test-harness::corpus`'s own doc: "a native
-/// project carries no dialect opinion unless it explicitly opts in") — the
-/// whole E119 gate is `dialect == Brink`-only (see `check`'s module doc),
-/// so it must be requested explicitly, exactly the combination issue
-/// #1887 is about: brink-dialect analysis over native-surface source.
 fn compile_native(
     dir_suffix: &str,
     source: &str,
@@ -351,11 +342,7 @@ fn compile_native(
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create temp dir");
     std::fs::write(dir.join("main.brink"), source).expect("write main.brink");
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
-    };
-    let result = brink_compiler::compile_path_with_options(&dir.join("main.brink"), options);
+    let result = brink_compiler::compile_path(&dir.join("main.brink"));
     std::fs::remove_dir_all(&dir).ok();
     result
 }

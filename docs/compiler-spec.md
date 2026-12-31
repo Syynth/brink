@@ -544,7 +544,7 @@ through the real native driver.
 | [`E134`](diagnostics/E134.md) | A native file's HIR carries an `IncludeSite` — native has no textual `INCLUDE` graph (charter §13.2, "the... |
 | [`E135`](diagnostics/E135.md) | A `ThreadStart` (`<- target`) appears somewhere other than the two legal native splice positions B0.7's... |
 | [`E136`](diagnostics/E136.md) | A native `ChoiceSet` carries a `depth`/`context` other than the B0.7-documented neutral values (`depth =... |
-| [`E137`](diagnostics/E137.md) | The B0.9 native strict-only enforcement point: |
+| [`E137`](diagnostics/E137.md) | RETIRED: `types = gradual` on a `.brink` file. |
 | [`E138`](diagnostics/E138.md) | A map literal supplies the same key twice (`Map { k: |
 | [`E139`](diagnostics/E139.md) | A construction literal's entries are not in the form its target type constructs from — `Map { a }`... |
 | [`E140`](diagnostics/E140.md) | **D1**: |

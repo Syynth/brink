@@ -915,46 +915,8 @@ pub fn validate(story: &Story) -> Result<(), Invalid> {
         return Err(Invalid("story has no knots".into()));
     }
     validate_names(story)?;
-    let global_vars: Vec<(String, Ty)> = story
-        .vars
-        .iter()
-        .map(|v| (v.name.clone(), v.init.ty()))
-        .chain(
-            story
-                .lists
-                .iter()
-                .enumerate()
-                .map(|(i, l)| (l.name.clone(), Ty::List(i))),
-        )
-        .collect();
-    // Functions: each body sees globals + its params and may call only
-    // earlier functions (rule 8), so signatures are checked in order.
-    let mut sigs: Vec<FnSig> = Vec::new();
-    for (i, f) in story.functions.iter().enumerate() {
-        if f.body.is_empty() && f.ret.is_none() {
-            return Err(Invalid(format!("function `{}` is empty", f.name)));
-        }
-        let mut seen_p = BTreeSet::new();
-        for p in &f.params {
-            if !seen_p.insert(p.name.as_str()) || global_vars.iter().any(|(n, _)| *n == p.name) {
-                return Err(Invalid(format!(
-                    "parameter `{}` of `{}` duplicates a visible name",
-                    p.name, f.name
-                )));
-            }
-        }
-        let mut scope = Scope {
-            vars: global_vars.clone(),
-            funcs: sigs.clone(),
-            lists: story.lists.clone(),
-        };
-        scope
-            .vars
-            .extend(f.params.iter().map(|p| (p.name.clone(), p.ty)));
-        validate_items(story, &f.body, &mut scope, false, usize::MAX - i, None)?;
-        let sig = f.signature(&scope.vars, &sigs, &story.lists)?;
-        sigs.push(sig);
-    }
+    let global_vars = global_vars(story);
+    let sigs = check_functions(story, &global_vars)?;
     let globals = Scope {
         vars: global_vars,
         funcs: sigs,
@@ -977,6 +939,52 @@ pub fn validate(story: &Story) -> Result<(), Invalid> {
         }
     }
     Ok(())
+}
+
+/// Every global with its type.
+fn global_vars(story: &Story) -> Vec<(String, Ty)> {
+    let vars = story.vars.iter().map(|v| (v.name.clone(), v.init.ty()));
+    let lists = story.lists.iter().enumerate();
+    vars.chain(lists.map(|(i, l)| (l.name.clone(), Ty::List(i))))
+        .collect()
+}
+
+/// Check every function (rule 8) and return their signatures, in order.
+fn check_functions(story: &Story, global_vars: &[(String, Ty)]) -> Result<Vec<FnSig>, Invalid> {
+    // Functions: each body sees globals + its params and may call only
+    // earlier functions (rule 8), so signatures are checked in order.
+    let mut sigs: Vec<FnSig> = Vec::new();
+    for (i, f) in story.functions.iter().enumerate() {
+        if f.body.is_empty() && f.ret.is_none() {
+            return Err(Invalid(format!("function `{}` is empty", f.name)));
+        }
+        let mut seen_p = BTreeSet::new();
+        for p in &f.params {
+            if !seen_p.insert(p.name.as_str()) || global_vars.iter().any(|(n, _)| *n == p.name) {
+                return Err(Invalid(format!(
+                    "parameter `{}` of `{}` duplicates a visible name",
+                    p.name, f.name
+                )));
+            }
+        }
+        let mut scope = Scope {
+            vars: global_vars.to_vec(),
+            funcs: sigs.clone(),
+            lists: story.lists.clone(),
+        };
+        scope
+            .vars
+            .extend(f.params.iter().map(|p| (p.name.clone(), p.ty)));
+        validate_items(story, &f.body, &mut scope, false, usize::MAX - i, None)?;
+        let sig = f.signature(&scope.vars, &sigs, &story.lists)?;
+        sigs.push(sig);
+    }
+    Ok(sigs)
+}
+
+/// The signature of every function in a valid story, in order.
+pub fn signatures(story: &Story) -> Result<Vec<FnSig>, Invalid> {
+    check_functions(story, &global_vars(story))
 }
 
 /// The flow a weave belongs to, for the per-kind rules (10–11).

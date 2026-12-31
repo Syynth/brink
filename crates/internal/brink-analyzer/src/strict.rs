@@ -3,8 +3,8 @@
 //! `types = strict` is a project-level config option. Which files it applies to
 //! is decided by [`crate::checks_for`], not here. Three jobs live here:
 //!
-//! - [`unavailable_error`] and [`required_error`]: the setting asks for
-//!   something a file can't have (`E064`, `E137`).
+//! - [`unavailable_error`]: the setting asks for something a file can't have
+//!   (`E064`).
 //! - [`check`]: the inference-driven strict diagnostics — Unknown-escape
 //!   (`E065`) and Conflicted-escape (`E066`) over every inferable def's
 //!   signature and body-local slots (spec §1: "Unknown escaping inference is
@@ -19,13 +19,8 @@
 //!   production under strict (the inherited #640-round ruling: "TM-3's
 //!   strict-policy wiring, which must run inference anyway, is where E063
 //!   starts firing in production").
-//! - [`effective_severity`]: the policy-conditional severity lookup both of
-//!   `brink-db`'s diagnostic-partitioning sites (`partition_diagnostics`'s
-//!   two call sites, plus `lir_query`'s own LIR-diagnostic partition) must
-//!   call instead of the raw [`brink_ir::DiagnosticCode::severity`] default —
-//!   `E063` is `Warning` under `types = gradual` but `Error`-eligible under
-//!   `types = strict` (the #640-round ruling this module's `check` doc above
-//!   already cites); every other code's severity is policy-independent.
+//! - [`effective_severity`]: the severity to report a code at, after the
+//!   project's `[lints]`.
 //!
 //! A slot is exempted from Unknown-escape when an explicit, resolvable type
 //! annotation is present (TM-2's "annotation = firewall" — the entire point
@@ -103,7 +98,7 @@ pub use brink_project_config::LintLevel;
 /// cheaply-`PartialEq`-comparable value — rather than as two loose scalars —
 /// so `brink-db`'s severity-partitioning call sites can share one narrow
 /// salsa projection the same way [`TypePolicy`] already does (see
-/// `brink-db`'s `type_policy_query`/`lint_policy_query` doc comments for the
+/// `brink-db`'s `type_mode_query`/`lint_policy_query` doc comments for the
 /// cutoff argument).
 ///
 /// This is the `AnalysisOptions::lints` field's type — resolved once, at
@@ -255,24 +250,6 @@ pub fn unavailable_error(file: FileId) -> brink_ir::Diagnostic {
                    `dialect = brink` or drop back to `types = gradual`"
             .to_owned(),
         code: brink_ir::DiagnosticCode::E064,
-    }
-}
-
-/// `types = gradual` on a file that must be strictly typed (issue #1342,
-/// decision log 2026-07-19 "Typing posture ruled"). Only an explicit setting
-/// gets this. A project that never sets `types` hasn't asked for anything the
-/// file can't do.
-#[must_use]
-pub fn required_error(file: FileId) -> brink_ir::Diagnostic {
-    brink_ir::Diagnostic {
-        file,
-        range: TextRange::new(0.into(), 0.into()),
-        message: "native `.brink` compiles are strict-only — `types = gradual` is not a valid \
-                   policy for native source (docs/decision-log.md \"Typing posture ruled\", \
-                   2026-07-19); drop the `types` setting (native strict is the only policy) or \
-                   set `types = strict` explicitly"
-            .to_owned(),
-        code: brink_ir::DiagnosticCode::E137,
     }
 }
 
@@ -1996,7 +1973,7 @@ mod tests {
 
     // ── NG-A/NG-B: the annotation firewall reaches the NATIVE frontend ──
     //
-    // Issues #1487/#1488. Native is strict-only (E137, #1342), so before
+    // Issues #1487/#1488. Native is strict-only, so before
     // the `: type` grammar existed every escaping native param/binding was
     // structurally condemned to `E065` — this module's annotation firewall
     // (`check_def`'s `p.annotation` / `TempSlot::annotated`

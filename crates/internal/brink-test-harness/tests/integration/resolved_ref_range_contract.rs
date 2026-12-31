@@ -76,7 +76,7 @@ fn ref_texts<'a>(src: &'a str, resolutions: &brink_ir::ResolutionMap) -> Vec<&'a
 /// range narrowed to the receiver segment alone, never a legitimate
 /// unrelated variable reference.
 const UFCS_PIN_SRC: &str = "\
-fn bump(ref n, amount) {
+fn bump(ref n: int, amount: int) {
   n = n + amount;
 }
 
@@ -107,9 +107,9 @@ struct Outer {
   inner: Inner
 }
 
-var o: Outer = 0
+var o: Outer = Outer { inner: Inner { n: 0 } }
 
-fn bump(ref x, amount) {
+fn bump(ref x: int, amount: int) {
   x = x + amount;
 }
 

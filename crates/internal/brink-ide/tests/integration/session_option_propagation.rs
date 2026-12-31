@@ -15,32 +15,28 @@ use brink_analyzer::{Dialect, TypePolicy};
 use brink_ide::session::IdeSession;
 use brink_ir::DiagnosticCode;
 
-/// A native `.brink` file — the B0.9 strict-only check (`E137`) is the
-/// narrowest observable tell that `AnalysisOptions::types` reached the db:
-/// `per_file_diagnostics_query` fires it only for an *explicit*
-/// `types = gradual`, so the unset default can never produce it.
-const NATIVE: &str = "\
-flow start() {
-  The market is busy.
-}
-";
+/// Strict types report `f`'s parameter (`E065`), and gradual types don't, so
+/// this shows whether `AnalysisOptions::types` reached the db.
+const UNTYPED: &str = "=== function f(x) ===\n~ return x\n";
 
-/// `db.per_file_diagnostics` must see the session's explicit
-/// `types = gradual`, which on a native file is `E137`.
+/// `db.diagnostics` must see the session's
+/// explicit `types = gradual`.
 #[test]
-fn explicit_gradual_reaches_the_db_native_strict_only_check() {
+fn explicit_gradual_reaches_the_db() {
     let mut session = IdeSession::new();
     session.set_language_dialect(Dialect::Brink);
-    let file = session.update_and_analyze("main.brink", NATIVE.to_owned());
-    session.set_type_policy(TypePolicy::Gradual);
+    let file = session.update_and_analyze("main.ink", UNTYPED.to_owned());
+    let codes = |session: &IdeSession| -> Vec<DiagnosticCode> {
+        let diags = session.db().diagnostics(file).expect("file is loaded");
+        diags.iter().map(|d| d.code).collect()
+    };
+    assert_eq!(codes(&session), [DiagnosticCode::E065; 2]);
 
-    let diags = session
-        .db()
-        .per_file_diagnostics(file)
-        .expect("file is loaded");
-    assert!(
-        diags.iter().any(|d| d.code == DiagnosticCode::E137),
-        "the session's explicit `types = gradual` never reached its own db: {diags:?}"
+    session.set_type_policy(TypePolicy::Gradual);
+    assert_eq!(
+        codes(&session),
+        [],
+        "the session's explicit `types = gradual` never reached its own db"
     );
 }
 

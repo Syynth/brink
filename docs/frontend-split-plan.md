@@ -75,7 +75,8 @@ The analyzer gets a `Checks` struct with a switch per group of checks. A functio
 in `brink-db` fills it for each file. `Checks` has no defaults, so a new switch
 doesn't compile until every rule set gives it a value.
 
-What the code does today, which this step must reproduce:
+The table as it is after step 2. Step 1 reproduced what the code did before, where
+the last four native cells depended on `dialect` and `types`:
 
 | Switch | Strict ink | Extended ink | Native |
 |---|---|---|---|
@@ -83,10 +84,10 @@ What the code does today, which this step must reproduce:
 | Annotation contents (`E061`) | off | on | on |
 | Struct and map literals (`E084`, `E106`, `E138`, `E188`) | off | on | on |
 | Same name in two modules is allowed | off | on | on |
-| `#fn` and `ref` creation (`E079`–`E081`, `E097`) | off | on | only if `dialect = "brink"` |
-| Reserved names (`E113`) | off | on | only if `dialect = "brink"` |
-| Effects (`E102`, `E103`, `E105`, `E108`, `E109`, `E119`) | off | on | only if `dialect = "brink"` |
-| Strict types | error (`E064`) | on, can be turned off | only if `dialect = "brink"` or `types = "strict"` |
+| `#fn` and `ref` creation (`E079`–`E081`, `E097`) | off | on | off |
+| Reserved names (`E113`) | off | on | on |
+| Effects (`E102`, `E103`, `E105`, `E108`, `E109`, `E119`) | off | on | on |
+| Strict types | error (`E064`) | on, can be turned off | on |
 
 *Behaviour:* unchanged for projects in one language. In the editor, a project
 with both languages changes: today one `.ink` file switches whole-project checks
@@ -100,11 +101,11 @@ examples in `docs/`, every diagnostic was compared before and after by hand.
 
 ### 2. Turn on what is ruled for `.brink`
 
-Strict types always (#3847), plus the effect checks (#2099) and reserved names
-(#2155), all ruled. `#fn` and `ref` arguments can't be written in `.brink`, so that
-switch goes off. The "only if" cells in the table become "on" or "off".
-`types` stops applying to `.brink` files, like `dialect`, so `E137` is removed
-(#3867).
+*Done.* Strict types always (#3847), plus the effect checks (#2099) and reserved
+names (#2155), all ruled. `#fn` and `ref` arguments can't be written in `.brink`, so
+that switch is off. `types` stops applying to `.brink` files, like `dialect`, so `E137` is removed
+(#3867). `E063` is always an error, so working out a diagnostic's severity no longer
+needs the project's typing setting.
 
 *Behaviour:* changes. 7 of the 29 stories in `tests/tier1-native` stop compiling
 and are fixed in the same PR. Turning on all of them breaks the same 7.

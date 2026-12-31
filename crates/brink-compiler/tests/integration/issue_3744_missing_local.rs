@@ -26,10 +26,10 @@ struct Bag {
   n: int,
   items: Array<int>,
 }
-fn bump(ref r) {
+fn bump(ref r: int) {
   r = r + 1;
 }
-fn total(b) {
+fn total(b: Bag): int {
   return b.n;
 }
 ";
@@ -46,8 +46,7 @@ fn compile(entry: &str, source: &str) -> Result<brink_compiler::CompileOutput, C
     std::fs::create_dir_all(&dir).expect("create the fixture directory");
     let path = dir.join(entry);
     std::fs::write(&path, source).expect("write the fixture");
-    // `.brink` is always the brink dialect. Only `.ink` has to ask for it, and
-    // asking also turns on strict typing, which these fixtures are not about.
+    // Only `.ink` has to ask for the brink dialect.
     let mut options = AnalysisOptions::default();
     if entry == "main.ink" {
         options.dialect = Dialect::Brink;
@@ -57,8 +56,13 @@ fn compile(entry: &str, source: &str) -> Result<brink_compiler::CompileOutput, C
     result
 }
 
+/// `t` returns an `int`, unless `body` starts with another type and `::`.
 fn native(body: &str) -> String {
-    format!("{NATIVE_PRELUDE}fn t() {{\n{body}\n}}\nflow main() {{\n  Out: {{t()}} -> END\n}}\n")
+    let (ret, body) = body.split_once("::").unwrap_or(("int", body));
+    let ret = format!(": {ret}");
+    format!(
+        "{NATIVE_PRELUDE}fn t(){ret} {{\n{body}\n}}\nflow main() {{\n  Out: {{t()}} -> END\n}}\n"
+    )
 }
 
 /// Every error `source` is refused with, as `(code, message)`.
@@ -119,16 +123,24 @@ const BAG: &str = "let p = Bag { n: 1, items: [1] };";
 fn a_native_local_used_before_its_let_is_e082() {
     let early_p = |statement: &str| format!("{statement}\n{BAG}\nreturn p.n;");
     let cases = [
-        ("read", "let a = w;\nlet w = 9;\nreturn a;".to_owned(), "w"),
-        ("own initializer", "let w = w;\nreturn w;".to_owned(), "w"),
+        (
+            "read",
+            "let a: int = w;\nlet w = 9;\nreturn a;".to_owned(),
+            "w",
+        ),
+        (
+            "own initializer",
+            "let w: int = w;\nreturn w;".to_owned(),
+            "w",
+        ),
         (
             "interpolation",
-            "let a = \"v{w}\";\nlet w = 9;\nreturn a;".to_owned(),
+            "string::let a = \"v{w}\";\nlet w = 9;\nreturn a;".to_owned(),
             "w",
         ),
         (
             "nested block",
-            "if true {\nlet a = w;\nlet w = 2;\nreturn a;\n}\nreturn 0;".to_owned(),
+            "if true {\nlet a: int = w;\nlet w = 2;\nreturn a;\n}\nreturn 0;".to_owned(),
             "w",
         ),
         (
@@ -143,14 +155,14 @@ fn a_native_local_used_before_its_let_is_e082() {
         ),
         (
             "mutator",
-            "push(w, 1);\nlet w = [9];\nreturn w;".to_owned(),
+            "Array<int>::push(w, 1);\nlet w = [9];\nreturn w;".to_owned(),
             "w",
         ),
-        ("field read", early_p("let a = p.n;"), "p"),
+        ("field read", early_p("let a: int = p.n;"), "p"),
         ("field write", early_p("p.n = 5;"), "p"),
         ("field mutator", early_p("push(p.items, 5);"), "p"),
         ("field ref argument", early_p("p.n.bump();"), "p"),
-        ("method receiver", early_p("let a = p.total();"), "p"),
+        ("method receiver", early_p("let a: int = p.total();"), "p"),
     ];
     for (label, body, name) in cases {
         let message = assert_one_error(label, &body, DiagnosticCode::E082, name);
@@ -188,12 +200,12 @@ fn a_local_a_lambda_declares_later_in_its_own_body_is_e082() {
     for (label, body, name) in [
         (
             "read",
-            "let f = |x| { let a = w; let w = 9; a };\nreturn f(1);",
+            "let f: fn(int): int = |x: int|: int { let a: int = w; let w = 9; a };\nreturn f(1);",
             "w",
         ),
         (
             "field read",
-            "let f = |x| { let a = p.n; let p = Bag { n: 1, items: [1] }; a };\nreturn f(1);",
+            "let f: fn(int): int = |x: int|: int { let a: int = p.n; let p = Bag { n: 1, items: [1] }; a };\nreturn f(1);",
             "p",
         ),
     ] {
@@ -219,10 +231,10 @@ fn a_lambdas_own_local_used_outside_it_is_e082() {
             "m",
         ),
         ("write", "let f = |q| q + 1;\nq = 3;\nreturn f(1);", "q"),
-        ("call", "let f = |q| q + 1;\nreturn q(1);", "q"),
+        ("call", "let f = |q: fn(int): int| q(1);\nreturn q(1);", "q"),
         (
             "nested",
-            "let f = |x| { let g = |q| q; g(x) + q };\nreturn f(1);",
+            "let f: fn(int): int = |x: int|: int { let g = |q: int| q; g(x) + q };\nreturn f(1);",
             "q",
         ),
     ] {
@@ -236,26 +248,34 @@ fn a_lambdas_own_local_used_outside_it_is_e082() {
 #[test]
 fn an_uncapturable_local_is_reported_once() {
     for (label, body, name) in [
-        ("self read", "let f = |x| f;\nreturn f(1);", "f"),
-        ("self call", "let f = |x| f(x);\nreturn f(1);", "f"),
+        (
+            "self read",
+            "let f: fn(int): int = |x: int|: int { let g: fn(int): int = f; x };\nreturn f(1);",
+            "f",
+        ),
+        (
+            "self call",
+            "let f: fn(int): int = |x: int|: int f(x);\nreturn f(1);",
+            "f",
+        ),
         (
             "read twice",
-            "let f = |x| w + w;\nlet w = 1;\nreturn f(1);",
+            "let f: fn(int): int = |x: int|: int w + w;\nlet w = 1;\nreturn f(1);",
             "w",
         ),
         (
             "nested lambda",
-            "let f = |x| { let g = |y| y + w; g(x) };\nlet w = 1;\nreturn f(1);",
+            "let f: fn(int): int = |x: int|: int { let g: fn(int): int = |y: int|: int y + w; g(x) };\nlet w = 1;\nreturn f(1);",
             "w",
         ),
         (
             "sibling parameter",
-            "let f = |q| q + 1;\nlet h = |x| q + x;\nreturn h(1);",
+            "let f = |q| q + 1;\nlet h: fn(int): int = |x: int|: int q + x;\nreturn h(1);",
             "q",
         ),
         (
             "interpolation",
-            "let f = |x| \"v{w}\";\nlet w = 1;\nreturn f(1);",
+            "string::let f = |x: int| \"v{w}\";\nlet w = 1;\nreturn f(1);",
             "w",
         ),
     ] {
@@ -268,11 +288,12 @@ fn an_uncapturable_local_is_reported_once() {
 /// `body` runs with `v`, `s`, `xs`, `p` and `add` captured from `let`s, then
 /// again with the same names captured from an enclosing function's
 /// parameters. Lowering answered the two kinds of miss differently.
-fn assert_capture(label: &str, lambda: &str, expected: &str) {
-    let values = "7, \"hi\", [1, 2], Bag { n: 3, items: [4, 5] }, |a, b| a + b";
+fn assert_capture(label: &str, lambda: &str, ret: &str, expected: &str) {
+    let lambda = lambda.replacen("|x: int|", &format!("|x: int|: {ret}"), 1);
+    let values = "7, \"hi\", [1, 2], Bag { n: 3, items: [4, 5] }, |a: int, b: int|: int a + b";
     let from_lets = format!(
-        "let v = 7;\nlet s = \"hi\";\nlet xs = [1, 2];\n\
-         let p = Bag {{ n: 3, items: [4, 5] }};\nlet add = |a, b| a + b;\n\
+        "{ret}::let v = 7;\nlet s = \"hi\";\nlet xs = [1, 2];\n\
+         let p = Bag {{ n: 3, items: [4, 5] }};\nlet add = |a: int, b: int|: int a + b;\n\
          let f = {lambda};\nreturn f(1);"
     );
     assert_eq!(
@@ -281,8 +302,8 @@ fn assert_capture(label: &str, lambda: &str, expected: &str) {
         "{label}, captured from `let`s"
     );
     let from_params = format!(
-        "return inner({values});\n}}\n\
-         fn inner(v: int, s: string, xs: Array<int>, p: Bag, add: fn(int, int): int) {{\n\
+        "{ret}::return inner({values});\n}}\n\
+         fn inner(v: int, s: string, xs: Array<int>, p: Bag, add: fn(int, int): int): {ret} {{\n\
          let f = {lambda};\nreturn f(1);"
     );
     assert_eq!(
@@ -294,62 +315,95 @@ fn assert_capture(label: &str, lambda: &str, expected: &str) {
 
 #[test]
 fn every_capture_shape_runs() {
-    for (label, lambda, expected) in [
-        ("bare read", "|x| v", "7"),
-        ("operand", "|x| x + v", "8"),
-        ("negation", "|x| -v", "-7"),
-        ("interpolation", "|x| \"{v}-{s}\"", "7-hi"),
-        ("array literal", "|x| [x, v]", "[1, 7]"),
+    for (label, lambda, ret, expected) in [
+        ("bare read", "|x: int| v", "int", "7"),
+        ("operand", "|x: int| x + v", "int", "8"),
+        ("negation", "|x: int| -v", "int", "-7"),
+        ("interpolation", "|x: int| \"{v}-{s}\"", "string", "7-hi"),
+        ("array literal", "|x: int| [x, v]", "Array<int>", "[1, 7]"),
         (
             "struct literal",
-            "|x| { let b = Bag { n: v, items: [x] }; b.n }",
+            "|x: int| { let b = Bag { n: v, items: [x] }; b.n }",
+            "int",
             "7",
         ),
-        ("field read", "|x| p.n", "3"),
-        ("call argument", "|x| add(x, v)", "8"),
-        ("callee", "|x| add(x, x)", "2"),
-        ("method receiver", "|x| p.total()", "3"),
-        ("let initializer", "|x| { let y = v; y + x }", "8"),
+        ("field read", "|x: int| p.n", "int", "3"),
+        ("call argument", "|x: int| add(x, v)", "int", "8"),
+        ("callee", "|x: int| add(x, x)", "int", "2"),
+        ("method receiver", "|x: int| p.total()", "int", "3"),
+        (
+            "let initializer",
+            "|x: int| { let y: int = v; y + x }",
+            "int",
+            "8",
+        ),
         (
             "if condition",
-            "|x| { if v > 3 { return 1; } return 0; }",
+            "|x: int| { if v > 3 { return 1; } return 0; }",
+            "int",
             "1",
         ),
-        ("if body", "|x| { if x > 0 { return v; } return 0; }", "7"),
+        (
+            "if body",
+            "|x: int| { if x > 0 { return v; } return 0; }",
+            "int",
+            "7",
+        ),
         (
             "else body",
-            "|x| { if x > 5 { return 0; } else { return v; } }",
+            "|x: int| { if x > 5 { return 0; } else { return v; } }",
+            "int",
             "7",
         ),
         (
             "else-if condition",
-            "|x| { if x > 5 { return 0; } else if v > 3 { return 2; } return 1; }",
+            "|x: int| { if x > 5 { return 0; } else if v > 3 { return 2; } return 1; }",
+            "int",
             "2",
         ),
         (
             "while condition",
-            "|x| { let i = 0; while i < v { i = i + 1; } i }",
+            "|x: int| { let i = 0; while i < v { i = i + 1; } i }",
+            "int",
             "7",
         ),
         (
             "while body",
-            "|x| { let i = 0; while i < 1 { i = i + v; } i }",
+            "|x: int| { let i = 0; while i < 1 { i = i + v; } i }",
+            "int",
             "7",
         ),
         (
             "for iterable",
-            "|x| { let t = 0; for y in xs { t = t + y; } t }",
+            "|x: int| { let t = 0; for y in xs { t = t + y; } t }",
+            "int",
             "3",
         ),
         (
             "for body",
-            "|x| { let t = 0; for y in xs { t = t + v; } t }",
+            "|x: int| { let t = 0; for y in xs { t = t + v; } t }",
+            "int",
             "14",
         ),
-        ("assigned value", "|x| { let y = 0; y = v; y }", "7"),
-        ("nested lambda", "|x| { let g = |y| y + v; g(x) }", "8"),
-        ("shadowed after a read", "|x| { let v = v + 1; v }", "8"),
+        (
+            "assigned value",
+            "|x: int| { let y: int = 0; y = v; y }",
+            "int",
+            "7",
+        ),
+        (
+            "nested lambda",
+            "|x: int| { let g = |y: int|: int y + v; g(x) }",
+            "int",
+            "8",
+        ),
+        (
+            "shadowed after a read",
+            "|x: int| { let v: int = v + 1; v }",
+            "int",
+            "8",
+        ),
     ] {
-        assert_capture(label, lambda, expected);
+        assert_capture(label, lambda, ret, expected);
     }
 }
