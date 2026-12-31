@@ -164,8 +164,7 @@ fn a_copy_of_a_parameter_has_the_type_that_is_written_on_it() {
     assert_eq!(lambda("let y = x;"), unknown);
 }
 
-/// Types are kept by name, so two variables of the same name in one function
-/// have only one between them. With two written types, neither can be used.
+/// One's written type isn't the other's.
 #[test]
 fn two_variables_of_one_name_with_different_written_types() {
     let got = run_with(
@@ -174,7 +173,7 @@ fn two_variables_of_one_name_with_different_written_types() {
          let y: int = x;\n  return y.dbl();\n}",
         "return q(5, \"a\");",
     );
-    assert_eq!(got, error("E142", "y.dbl"));
+    assert_eq!(got.as_deref(), Ok("10"));
 }
 
 /// A lambda's parameter without a type takes it from the written type of the

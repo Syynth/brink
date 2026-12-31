@@ -485,25 +485,15 @@ fn check_escapes(
 ) -> Vec<brink_ir::Diagnostic> {
     let names = annotations::TypeNames::new(index, manifest);
     let mut out = Vec::new();
-    let root_locals = root_locals(files, inference, &names);
+    let mut root_temps = root_temps(files, inference);
     for &(file, hir) in files {
         // Content before the first knot has temps but no params or return.
         let root = crate::infer::root_content_def_id(file);
         if let Some(body_types) = inference.bodies.get(&root)
-            && let Some(locals) = root_locals.get(&file)
+            && let Some(temps) = root_temps.remove(&file)
         {
             let start = TextRange::default();
-            check_slots(
-                file,
-                None,
-                start,
-                &[],
-                &hir.root_content,
-                &names,
-                locals,
-                body_types,
-                &mut out,
-            );
+            check_slots(file, None, start, temps, body_types, &mut out);
         }
         // Only what is inside these lambdas. The declarations themselves are
         // globals, which don't have to have a known type.
@@ -530,7 +520,6 @@ fn check_escapes(
                     knot.is_function,
                     knot.return_type.as_ref(),
                     &knot.params,
-                    &knot.body,
                     &names,
                     inference,
                     body_has_value_return,
@@ -563,7 +552,6 @@ fn check_escapes(
                         false,
                         stitch.return_type.as_ref(),
                         &stitch.params,
-                        &stitch.body,
                         &names,
                         inference,
                         body_has_value_return,
@@ -704,7 +692,6 @@ fn check_def(
     is_function: bool,
     return_type: Option<&TypeExpr>,
     params: &[brink_ir::Param],
-    body: &Block,
     names: &annotations::TypeNames,
     inference: &InferenceResult,
     // The has-value-return fact for the `E150` fall-through check below,
@@ -833,95 +820,107 @@ fn check_def(
         file,
         Some(def_label),
         name_range,
-        params,
-        body,
-        names,
-        &body_types.locals,
+        temps(body_types),
         body_types,
         out,
     );
 }
 
-/// Each file's root locals with their types. A `~ temp` that another file
+/// The temps of one body with their types.
+fn temps(body_types: &crate::infer::BodyTypes) -> Vec<(&crate::infer::TempSlot, Ty)> {
+    body_types
+        .temps
+        .iter()
+        .map(|(id, temp)| {
+            let ty = body_types.locals.get(id).cloned().unwrap_or(Ty::Unknown);
+            (temp, ty)
+        })
+        .collect()
+}
+
+/// Each file's root temps with their types. A `~ temp` that another file
 /// declares is in that file's, with the uses of both joined, so a conflict is
-/// found, once, where the temp is declared (#3838).
-fn root_locals(
+/// found, once, where the temp is declared (#3838). Both files have the same
+/// id for it.
+fn root_temps<'a>(
     files: &[(FileId, &HirFile)],
-    inference: &InferenceResult,
-    names: &annotations::TypeNames,
-) -> BTreeMap<FileId, BTreeMap<String, Ty>> {
-    let mut declared_in: BTreeMap<String, Vec<FileId>> = BTreeMap::new();
-    for &(file, hir) in files {
-        for name in brink_ir::lir::root_temp_names(&hir.root_content) {
-            declared_in.entry(name).or_default().push(file);
-        }
-    }
-    let mut out = BTreeMap::new();
-    let mut used_elsewhere = Vec::new();
-    for &(file, hir) in files {
-        let root = crate::infer::root_content_def_id(file);
-        let Some(body_types) = inference.bodies.get(&root) else {
-            continue;
-        };
-        let own = collect_temps(&hir.root_content, names);
-        let mut locals = body_types.locals.clone();
-        locals.retain(|name, ty| {
-            let Some(files) = declared_in.get(name).filter(|_| !own.contains_key(name)) else {
-                return true;
-            };
-            // With several, which of them this file goes with isn't known
-            // here, so their types can't be compared. A conflict within this
-            // file still counts.
-            if files.len() == 1 || ty.is_conflicted() {
-                used_elsewhere.push((files[0], name.clone(), ty.clone()));
+    inference: &'a InferenceResult,
+) -> BTreeMap<FileId, Vec<(&'a crate::infer::TempSlot, Ty)>> {
+    let bodies: Vec<(FileId, &crate::infer::BodyTypes)> = files
+        .iter()
+        .filter_map(|&(file, _)| {
+            let root = crate::infer::root_content_def_id(file);
+            Some((file, inference.bodies.get(&root)?))
+        })
+        .collect();
+    let mut declared_in: BTreeMap<DefinitionId, Vec<FileId>> = BTreeMap::new();
+    for (file, body_types) in &bodies {
+        for (id, temp) in &body_types.temps {
+            if temp.declaration.is_some() {
+                declared_in.entry(*id).or_default().push(*file);
             }
-            false
-        });
-        out.insert(file, locals);
-    }
-    for (file, name, ty) in used_elsewhere {
-        if let Some(declared) = out.get_mut(&file).and_then(|locals| locals.get_mut(&name)) {
-            *declared = crate::infer::unify(declared, &ty);
         }
     }
-    out
+    let mut used_elsewhere: BTreeMap<(FileId, DefinitionId), Vec<Ty>> = BTreeMap::new();
+    let mut own: BTreeMap<FileId, Vec<(DefinitionId, &crate::infer::TempSlot, Ty)>> =
+        BTreeMap::new();
+    for (file, body_types) in &bodies {
+        let own = own.entry(*file).or_default();
+        for ((id, _), (temp, ty)) in body_types.temps.iter().zip(temps(body_types)) {
+            match declared_in.get(id) {
+                // With several, which of them this file goes with isn't known
+                // here, so their types can't be compared. A conflict within
+                // this file still counts.
+                Some(files) if temp.declaration.is_none() => {
+                    if files.len() == 1 || ty.is_conflicted() {
+                        used_elsewhere.entry((files[0], *id)).or_default().push(ty);
+                    }
+                }
+                _ => own.push((*id, temp, ty)),
+            }
+        }
+    }
+    own.into_iter()
+        .map(|(file, temps)| {
+            let temps = temps
+                .into_iter()
+                .map(|(id, temp, ty)| {
+                    let others = used_elsewhere.get(&(file, id)).into_iter().flatten();
+                    (
+                        temp,
+                        others.fold(ty, |ty, other| crate::infer::unify(&ty, other)),
+                    )
+                })
+                .collect();
+            (file, temps)
+        })
+        .collect()
 }
 
 /// The temp and lambda half of [`check_def`]. `def_label` is `None` for a
 /// file's root content, which has no name.
-#[expect(clippy::too_many_arguments, reason = "internal helper, not public API")]
 fn check_slots(
     file: FileId,
     def_label: Option<&str>,
     name_range: TextRange,
-    params: &[brink_ir::Param],
-    body: &Block,
-    names: &annotations::TypeNames,
-    locals: &BTreeMap<String, Ty>,
+    mut temps: Vec<(&crate::infer::TempSlot, Ty)>,
     body_types: &crate::infer::BodyTypes,
     out: &mut Vec<brink_ir::Diagnostic>,
 ) {
+    // The order of their ids means nothing.
+    temps.sort_by_key(|(temp, _)| temp.declaration.map(TextRange::start));
     let knock_on = !body_types.unknown_field_reads.is_empty();
 
-    // Temps: an explicit ascription (`~ temp x: T = ...`) exempts the slot
-    // the same way a param annotation does (Unknown-escape only, per above).
-    let param_names: std::collections::BTreeSet<&str> =
-        params.iter().map(|p| p.name.text.as_str()).collect();
-    let temp_decls = collect_temps(body, names);
-    for (name, ty) in locals {
-        if param_names.contains(name.as_str()) {
-            continue; // already checked above, positionally + annotation-aware
-        }
-        let decl = temp_decls.get(name);
-        let annotated = decl.is_some_and(|d| d.annotation_ty.is_some());
-        let range = decl.map_or(name_range, |d| d.range);
+    // An explicit ascription (`~ temp x: T = ...`) exempts the slot the same
+    // way a param annotation does (Unknown-escape only, per above).
+    for (temp, ty) in temps {
         emit_escape(
             file,
             def_label,
-            &format!("temp `{name}`"),
-            range,
-            ty,
-            annotated || knock_on,
+            &format!("temp `{}`", temp.name),
+            temp.declaration.unwrap_or(name_range),
+            &ty,
+            temp.annotated || knock_on,
             out,
         );
     }
@@ -1901,276 +1900,6 @@ fn path_display(path: &Path) -> String {
         .join(".")
 }
 
-/// A temp declaration's own name span plus its resolved ascription type
-/// (`None` if unascribed or the ascription doesn't resolve — same "silent,
-/// not binding" contract [`annotations::resolve`] documents).
-struct TempDecl {
-    range: TextRange,
-    annotation_ty: Option<Ty>,
-}
-
-/// Walk one def's body collecting every `~ temp name[: type] = expr`
-/// declaration by bare name (last declaration wins on a shadowed name — this
-/// is diagnostic-only positioning, not a binding scope resolution). Mirrors
-/// `infer::body`'s and `dialect_gate`'s own recursive shapes: `Stmt`-level
-/// nesting (`ChoiceSet`/`Conditional`/`Sequence`/`LabeledBlock`/inline
-/// content) plus the closed T1b `~ { … }` `BlockStmt` tree, which needs its
-/// own hand-recursion (see `dialect_gate`'s module doc on why).
-///
-/// Deliberately does **not** descend into an `Expr::Lambda` reachable from a
-/// `TempDecl`/`Assignment`/`Return`/`ExprStmt`'s own expression, looking for
-/// the lambda's own `~ temp`/`let` declarations (issue #1763, filed from the
-/// #1749/#1750 wave retro — that pair is the *effect-row* instance of a
-/// block-bodied lambda's `stmts` going unwalked; this is the *strict-mode
-/// temp-ascription* instance, in a different function, with a different
-/// consumer). This walker has exactly one call site: `check_def`'s loop
-/// over `body_types.locals`, `InferPass`'s accumulated map of the
-/// **enclosing** def's own locals. After #1750's frame-boundary fix,
-/// `InferPass::infer_lambda` snapshots `locals` (plus `annotated` /
-/// `return_ty` / `has_value_return` / `local_fn_origins`) before walking a
-/// block-bodied lambda's own body — its `stmts` through `infer_block_stmt`
-/// and, since #1789, its tail expression too — and restores the snapshot
-/// wholesale afterward, so a name declared only
-/// inside a lambda body can **never** end up as a key in the enclosing
-/// def's `body_types.locals`. On an *unshadowed* name that just means a
-/// naive `Expr::Lambda` arm here would populate `TempDecl` entries this
-/// module's one consumer structurally cannot look up — a dead entry,
-/// nothing more. But on a *shadowed* name (the enclosing def declares the
-/// same bare name the lambda does), `collect_temps`'s own last-write-wins
-/// insert (see this fn's doc above) means a naive `Expr::Lambda` arm would
-/// not stay dead: it would overwrite the enclosing declaration's
-/// `TempDecl` — both `range` and `annotation_ty` — with the lambda's,
-/// silently exempting the outer temp from `E065` and mis-spanning any
-/// `E066` that does fire. That shadowing collision, not the harmlessness
-/// of a dead entry on the unshadowed case, is the load-bearing reason not
-/// to descend. Pinned by
-/// `native_shadowed_lambda_local_temp_does_not_exempt_enclosing_temp`
-/// (the shadowed case, proving the enclosing temp still `E065`-escapes
-/// despite the lambda-local ascription), below.
-///
-/// Issue #1770 has since given a lambda its own strict-checked frame —
-/// but not by descending here. `InferPass::infer_lambda` records a
-/// lambda's own params/body-declared temps into a wholly separate,
-/// cumulative vector (`BodyTypes::lambda_escapes`,
-/// [`crate::infer::LambdaEscapeSlot`]), re-emitted by `check_def` under
-/// the enclosing def's own label — never merged into, and never read
-/// back out of, `body_types.locals`. So the shadowing collision this doc
-/// describes is still exactly as live a hazard for *this* function as it
-/// ever was: a naive `Expr::Lambda` arm added directly to `collect_temps`
-/// would still overwrite an enclosing shadowed name's `TempDecl` with the
-/// lambda-local one. #1770 sidesteps the whole question rather than
-/// answering it — don't read the existence of `lambda_escapes` as license
-/// to add that arm here; the two mechanisms solve different problems
-/// (this fn's one consumer keys off *bare name*, which is exactly what
-/// breaks under shadowing, while `lambda_escapes` never keys off name at
-/// all). See `native_lambda_local_temp_ascription_now_reaches_its_own_
-/// escape_check`, below, for the now-visible unshadowed case this doc
-/// used to pin here before #1770 gave it a home of its own.
-///
-/// See `docs/effects-spec.md` §4.1 (issue #1762) for the general
-/// frame-scoped-vs-cumulative `InferPass` field rule this is the mirror
-/// case of: `locals` is frame-scoped and must not leak a lambda-local
-/// name out into the enclosing def, from either direction.
-fn collect_temps(body: &Block, names: &annotations::TypeNames) -> BTreeMap<String, TempDecl> {
-    let mut out = BTreeMap::new();
-    collect_temps_block(body, names, &mut out);
-    out
-}
-
-fn collect_temps_block(
-    block: &Block,
-    names: &annotations::TypeNames,
-    out: &mut BTreeMap<String, TempDecl>,
-) {
-    for stmt in &block.stmts {
-        collect_temps_stmt(stmt, names, out);
-    }
-}
-
-fn collect_temps_stmt(
-    stmt: &Stmt,
-    names: &annotations::TypeNames,
-    out: &mut BTreeMap<String, TempDecl>,
-) {
-    match stmt {
-        // `t.value` (the initializer expression) is never inspected here —
-        // only the declaration's own name/ascription. See `collect_temps`'s
-        // doc comment for why a nested `Expr::Lambda` inside it is not
-        // walked either.
-        Stmt::TempDecl(t) => {
-            let annotation_ty = t
-                .annotation
-                .as_ref()
-                .and_then(|te| annotations::resolve(te, names));
-            out.insert(
-                t.name.text.clone(),
-                TempDecl {
-                    range: t.name.range,
-                    annotation_ty,
-                },
-            );
-        }
-        Stmt::ChoiceSet(cs) => {
-            for choice in &cs.choices {
-                collect_temps_block(&choice.body, names, out);
-                if let Some(c) = &choice.start_content {
-                    collect_temps_content(c, names, out);
-                }
-                if let Some(c) = &choice.bracket_content {
-                    collect_temps_content(c, names, out);
-                }
-                if let Some(c) = &choice.inner_content {
-                    collect_temps_content(c, names, out);
-                }
-            }
-            collect_temps_block(&cs.continuation, names, out);
-        }
-        Stmt::LabeledBlock(b) => collect_temps_block(b, names, out),
-        Stmt::Conditional(c) => {
-            for branch in &c.branches {
-                collect_temps_block(&branch.body, names, out);
-            }
-        }
-        Stmt::Sequence(s) => {
-            for branch in &s.branches {
-                collect_temps_block(&branch.body, names, out);
-            }
-        }
-        Stmt::Content(c) => collect_temps_content(c, names, out),
-        Stmt::LogicBlock(lb) => {
-            for bs in &lb.stmts {
-                collect_temps_block_stmt(bs, names, out);
-            }
-        }
-        // An `await` condition is an expression — it declares no temps
-        // (docs/flow-suspension-spec.md §3). `Assignment`/`Return`/
-        // `ExprStmt`/`Await` each carry an expression too (any of which
-        // could itself be, or embed, an `Expr::Lambda`) that is likewise
-        // never inspected — see `collect_temps`'s doc comment.
-        Stmt::Divert(_)
-        | Stmt::TunnelCall(_)
-        | Stmt::ThreadStart(_)
-        | Stmt::Assignment(_)
-        | Stmt::Return(_)
-        | Stmt::ExprStmt(_)
-        | Stmt::Await(_)
-        | Stmt::EndOfLine
-        | Stmt::AttachElement(_)
-        | Stmt::EndElementRun
-        | Stmt::Include(_) => {}
-    }
-}
-
-fn collect_temps_content(
-    content: &Content,
-    names: &annotations::TypeNames,
-    out: &mut BTreeMap<String, TempDecl>,
-) {
-    for part in &content.parts {
-        collect_temps_content_part(part, names, out);
-    }
-}
-
-fn collect_temps_content_part(
-    part: &ContentPart,
-    names: &annotations::TypeNames,
-    out: &mut BTreeMap<String, TempDecl>,
-) {
-    match part {
-        ContentPart::InlineConditional(c) => {
-            for branch in &c.branches {
-                collect_temps_block(&branch.body, names, out);
-            }
-        }
-        ContentPart::InlineSequence(s) => {
-            for branch in &s.branches {
-                collect_temps_block(&branch.body, names, out);
-            }
-        }
-        // A span can nest a conditional/sequence (§4.3).
-        ContentPart::Span(span) => {
-            for child in &span.children {
-                collect_temps_content_part(child, names, out);
-            }
-        }
-        ContentPart::Interpolation(_)
-        | ContentPart::Text(_)
-        | ContentPart::Glue
-        | ContentPart::Spring => {}
-    }
-}
-
-fn collect_temps_block_stmt(
-    bs: &BlockStmt,
-    names: &annotations::TypeNames,
-    out: &mut BTreeMap<String, TempDecl>,
-) {
-    match bs {
-        // `t.value` is never inspected — this is also the arm a `let g =
-        // |x| …;` lambda-literal binding takes; see `collect_temps`'s doc
-        // comment for why its body is not walked looking for the lambda's
-        // own temps.
-        BlockStmt::TempDecl(t) => {
-            let annotation_ty = t
-                .annotation
-                .as_ref()
-                .and_then(|te| annotations::resolve(te, names));
-            out.insert(
-                t.name.text.clone(),
-                TempDecl {
-                    range: t.name.range,
-                    annotation_ty,
-                },
-            );
-        }
-        BlockStmt::If(i) => collect_temps_if(i, names, out),
-        BlockStmt::While(w) => {
-            for s in &w.body {
-                collect_temps_block_stmt(s, names, out);
-            }
-        }
-        BlockStmt::For(f) => {
-            for name in std::iter::once(&f.var_name).chain(&f.val_name) {
-                out.entry(name.text.clone()).or_insert(TempDecl {
-                    range: name.range,
-                    annotation_ty: None,
-                });
-            }
-            for s in &f.body {
-                collect_temps_block_stmt(s, names, out);
-            }
-        }
-        // Each of these carries an expression too (any of which could
-        // itself be, or embed, an `Expr::Lambda`) that is likewise never
-        // inspected — see `collect_temps`'s doc comment.
-        BlockStmt::Assignment(_)
-        | BlockStmt::Return(_)
-        | BlockStmt::ExprStmt(_)
-        | BlockStmt::Await(_)
-        | BlockStmt::Break(_)
-        | BlockStmt::Continue(_) => {}
-    }
-}
-
-fn collect_temps_if(
-    i: &IfStmt,
-    names: &annotations::TypeNames,
-    out: &mut BTreeMap<String, TempDecl>,
-) {
-    for s in &i.body {
-        collect_temps_block_stmt(s, names, out);
-    }
-    match &i.else_branch {
-        Some(ElseBranch::ElseIf(inner)) => collect_temps_if(inner, names, out),
-        Some(ElseBranch::Else(stmts)) => {
-            for s in stmts {
-                collect_temps_block_stmt(s, names, out);
-            }
-        }
-        None => {}
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2422,7 +2151,7 @@ mod tests {
     // Issues #1487/#1488. Native is strict-only (E137, #1342), so before
     // the `: type` grammar existed every escaping native param/binding was
     // structurally condemned to `E065` — this module's annotation firewall
-    // (`check_def`'s `p.annotation` / `collect_temps`' `annotation_ty`
+    // (`check_def`'s `p.annotation` / `TempSlot::annotated`
     // exemption, which exempts an `Unknown` escape but never a
     // `Conflicted` one) was unreachable from a `.brink` file. These prove
     // it now fires, through the same `check` entry point the ink fixtures
@@ -2553,7 +2282,7 @@ mod tests {
     #[test]
     fn native_annotated_let_is_exempt_from_unknown_escape() {
         // NG-B's binding half: an ascribed `let` inside a code-ground `fn`
-        // body reaches `collect_temps`' `annotation_ty` exemption.
+        // body is exempt through `TempSlot::annotated`.
         let bare = native_strict_diags("fn f(n: int): int {\n  let t;\n  return n;\n}\n");
         assert!(
             bare.iter().any(|d| d.code == DiagnosticCode::E065),
@@ -2614,25 +2343,11 @@ mod tests {
         );
     }
 
-    /// Guards the shadowing hazard the `collect_temps` doc comment calls
-    /// out: on a shadowed name, `collect_temps`'s last-write-wins insert
-    /// means a naive `Expr::Lambda` arm added directly to it would
-    /// overwrite the *enclosing* `let t;`'s `TempDecl` with the
-    /// lambda-local `let t: string;`'s ascribed one, silently exempting the
-    /// outer temp from `E065`. Issue #1770 gives the lambda's own `t` a
-    /// genuine escape-check frame now (a separate, `LambdaEscapeSlot`-based
-    /// map fed straight from `InferPass::infer_lambda`'s own walk — see
-    /// that fact's own doc for why this sidesteps the collision entirely,
-    /// never touching `collect_temps`), so this fixture's own hazard
-    /// (`collect_temps_stmt`/`collect_temps_block_stmt` growing a naive
-    /// `Expr::Lambda` arm) remains exactly as un-triggered as before. Still
-    /// pins the enclosing temp's own escape, now expected to be the *only*
-    /// diagnostic (the lambda's own `t: string` is separately, correctly
-    /// exempt by its own ascription). (Shadowing itself is legal here:
-    /// `check_capture_writes`
+    /// The enclosing `let t;` has no type, and the lambda's own `t: string`
+    /// doesn't give it one: it must still escape, as the only diagnostic.
+    /// (A lambda may declare a `t` of its own. `check_capture_writes`
     /// (`crates/internal/brink-ir/src/hir/lower_native/lambda.rs`) fires
-    /// `E156` only on writes to *captured* outers, never on a lambda-local
-    /// re-declaration of the same name.)
+    /// `E156` only on writes to *captured* outers.)
     #[test]
     fn native_shadowed_lambda_local_temp_does_not_exempt_enclosing_temp() {
         let diags = native_strict_diags(
@@ -2642,11 +2357,7 @@ mod tests {
             diags.len(),
             1,
             "the enclosing, unannotated `let t;` must still escape as E065 \
-             even though a lambda-local `let t: string;` shadows the same \
-             bare name with its own ascription — a naive `Expr::Lambda` arm \
-             in `collect_temps` would overwrite the enclosing `TempDecl` \
-             and silently swallow this; the lambda's own `t` is separately \
-             exempt by its own ascription, so nothing else should appear: \
+             even though the lambda's own `t` has a type: \
              {diags:?}"
         );
         assert_eq!(diags[0].code, DiagnosticCode::E065);
@@ -2677,21 +2388,10 @@ mod tests {
         assert!(diags[0].message.contains("lambda temp `t`"), "{diags:?}");
     }
 
-    /// Review finding on #1770: a param name the lambda's own body
-    /// re-binds (`|t: int| { let t = 1; t = "oops"; t }`) must be reported
-    /// as the *rebound local's* own escape, never misattributed to the
-    /// annotated parameter of the same spelling. Before this fix, the
-    /// params governance loop read `self.locals["t"]` — by then the
-    /// rebound local's accumulated type, `Conflicted` here, not the
-    /// param's — straight into a `LambdaEscapeSlot` labeled
-    /// `"lambda parameter `t`"`, blaming the annotated param for a
-    /// contradiction entirely internal to the fresh local that shadows it,
-    /// while the body-declared-temps loop silently skipped the name
-    /// entirely (see `LambdaEscapeSlot::annotated`'s doc and
-    /// `InferPass::infer_lambda`'s two governance-loop comments). The
-    /// temps loop now owns this name instead, so the only lambda-frame
-    /// row is a `"lambda temp `t`"` one and no `"lambda parameter `t`"`
-    /// row appears. The enclosing `let g = …` temp also escapes as
+    /// Review finding on #1770: in `|t: int| { let t = 1; t = "oops"; t }` it
+    /// is the body's own `t` that has two types, so the escape is a
+    /// `"lambda temp `t`"` one and no `"lambda parameter `t`"` row appears.
+    /// The enclosing `let g = …` temp also escapes as
     /// Conflicted in its own right — `g`'s inferred `fn(Conflicted):
     /// Conflicted` type recursively classifies as Conflicted too
     /// (`classify`'s own `Ty::Fn` arm, the same shape
@@ -3019,14 +2719,9 @@ mod tests {
 
     #[test]
     fn native_lambda_temp_shadowing_an_enclosing_local_does_not_poison_the_lambda_result() {
-        // A regression this fix's own `self.locals` shadow had to grow to
-        // cover: `g`'s `let a = "str";` reuses the enclosing `a`'s bare
-        // name. Before extending the shadow past just params (issue #1910
-        // review), the lambda's *first* `TempDecl` write of "a" `unify`d
-        // with the enclosing `a: int`'s already-accumulated type —
-        // `unify(int, string) == Conflicted` — and that `Conflicted` value,
-        // now read back as this lambda's own tail type, made `map`'s whole
-        // result (and so `scaled`'s return) `Conflicted` under strict.
+        // The lambda's own `a` is a string, whatever the enclosing `a` is.
+        // When the two shared a type, that was `Conflicted`, and so was
+        // `map`'s whole result.
         let diags = native_strict_diags(
             "fn scaled() {\n  let a = 1;\n  let items = [1, 2, 3];\n  let scaled = map(items, |x| {\n    let a = \"str\";\n    a\n  });\n  return len(scaled);\n}\n",
         );
@@ -3057,18 +2752,9 @@ mod tests {
 
     #[test]
     fn native_lambda_param_does_not_inherit_an_enclosing_annotated_local_of_the_same_name() {
-        // Regression (review follow-up on #1910): the `self.locals` shadow
-        // `infer_lambda` grew is not the only bare-name-keyed map read
-        // during the body walk — `self.annotated` is a second one, read
-        // through `own_annotation`'s bare-single-segment fallback (used by
-        // `or_own_annotation` for every intrinsic argument, and by
-        // `annotated_callee_ty` for a direct-call callee). The enclosing
-        // `let x: string = "s";` ascribes `x` in `self.annotated`; without
-        // shadowing that map too, the lambda's own unannotated param `x`
-        // (bound to an `int` from `items`) read the enclosing ascription
-        // back through `own_annotation` and disagreed with the annotated
-        // return type — `E063 annotated type Array<Option<int>> disagrees
-        // with the type inferred from usage (Array<Option<string>>)`.
+        // Regression (review follow-up on #1910): the lambda's own
+        // unannotated `x` is an `int` from `items`, not the `string` that is
+        // written on the enclosing `x`.
         let diags = native_strict_diags(
             "fn f(): Array<Option<int>> {\n  let x: string = \"s\";\n  let items = [1, 2, 3];\n  return map(items, |x| some(x));\n}\n",
         );
@@ -3211,20 +2897,8 @@ mod tests {
 
     #[test]
     fn native_lambda_param_annotation_seed_does_not_leak_into_a_rebound_temp_of_the_same_name() {
-        // #1954 review finding (BLOCKING): `check_declared_assign_target`'s
-        // own `SymbolKind::Temp` arm reads the same bare-name-keyed
-        // `self.annotated` map the #1941 seed populates — it is a mismatch
-        // *reporter*, not a pure read site like `own_annotation`'s other
-        // consumers, and it cannot distinguish "the param's own annotation"
-        // from "a fresh same-named local's own (absent) annotation". Without
-        // excluding a body-rebound name from the seed, `t`'s param
-        // annotation (`int`) leaked into the *lambda-local* `t` this body
-        // re-declares, so assigning it a `string` falsely reported
-        // `` `t` has type `string` but its declared type is `int` ``
-        // (E063) even though the local `t` was never declared `: int` at
-        // all. Verified empirically before this fix: reverting the
-        // `body_bound_names` exclusion in `infer_lambda` reproduces this
-        // exact diagnostic on this exact snippet.
+        // #1954 review finding: the body's own `t` was never declared `: int`,
+        // so assigning it a `string` is no `E063`.
         let diags = native_strict_diags(
             "fn f() {\n  let g = |t: int| {\n    let t = \"a\";\n    t = \"b\";\n    t\n  };\n}\n",
         );
@@ -3240,7 +2914,7 @@ mod tests {
     fn native_lambda_param_annotation_seed_reaches_every_own_annotation_read_site_in_the_body() {
         // #1954 review finding: the #1941 seed's blast radius is wider than
         // the PR's own description states — it is read by
-        // `own_annotation`'s bare-name fallback at *every*
+        // `own_annotation` at *every*
         // `or_own_annotation`/`annotated_callee_ty` consumer reachable
         // during the body walk, not only the tail/expr value position. This
         // mirrors a `fn`/`flow`'s own `new_pass`-time seed, which already

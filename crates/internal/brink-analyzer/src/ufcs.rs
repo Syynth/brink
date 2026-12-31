@@ -808,14 +808,6 @@ impl HirVisitor for UfcsVisitor<'_> {
             self.resolve_call(path, args.len());
         }
     }
-
-    fn enter_lambda(&mut self, l: &brink_ir::LambdaExpr) {
-        self.body.enter_lambda(l);
-    }
-
-    fn exit_lambda(&mut self, _l: &brink_ir::LambdaExpr) {
-        self.body.exit_lambda();
-    }
 }
 
 /// The receiver half of one UFCS call site, resolved: everything the two
@@ -1429,7 +1421,7 @@ impl UfcsVisitor<'_> {
     /// (`resolve::lookup_by_name`), not file-scoped, so this returns the
     /// same project-wide [`DefinitionId`] rather than re-deriving one from
     /// the head's name alone — [`Self::head_ty`] types it from exactly that
-    /// id, the same way `structs::resolved_symbol_ty` types any other
+    /// id, the same way `structs::resolved_path_ty` types any other
     /// resolved reference.
     fn value_receiver_def(&self, path: &HirPath) -> Option<DefinitionId> {
         // `path.range` here is the callee `Path`'s whole span — this lookup
@@ -1463,8 +1455,8 @@ impl UfcsVisitor<'_> {
     /// declared shape table. `None` whenever any step lands on an unknown or
     /// conflicted type — the D3 case.
     fn receiver_ty(&self, head_def: DefinitionId, segments: &[brink_ir::Name]) -> Option<Ty> {
-        let (head, rest) = segments.split_first()?;
-        let ty = walk_fields(self.head_ty(head_def, head)?, rest, |name| {
+        let (_, rest) = segments.split_first()?;
+        let ty = walk_fields(self.head_ty(head_def)?, rest, |name| {
             self.shapes.resolve(name, self.scope, self.index)
         })
         .ok()?;
@@ -1472,30 +1464,17 @@ impl UfcsVisitor<'_> {
     }
 
     /// The head segment's type, read from `def` — the *resolved* definition,
-    /// exactly as `structs::resolved_symbol_ty` reads any other resolved
-    /// reference: a param/temp reads the enclosing def's finalized local *by
-    /// name* (`def`'s own name — locals are keyed by name, not id); a global
+    /// exactly as `structs::resolved_path_ty` reads any other resolved
+    /// reference: a param/temp reads [`BodyTypes::local_type`]; a global
     /// `VAR`/`CONST` reads `infer::collect_globals`'s declaration-derived
-    /// type *by id*, project-wide, never file-scoped. Dispatching on `def`'s
-    /// own kind (rather than trying the locals by `head.text` first,
-    /// unconditionally) also means a body-local shadowing a same-named
-    /// global after the call site can never be mistaken for the global the
-    /// resolver actually bound.
-    fn head_ty(&self, def: DefinitionId, head: &brink_ir::Name) -> Option<Ty> {
-        match self.index.symbols.get(&def) {
-            Some(info) => match info.kind {
-                SymbolKind::Param | SymbolKind::Temp => {
-                    self.body.locals()?.get(&info.name).cloned()
-                }
-                SymbolKind::Variable | SymbolKind::Constant => self.globals.get(&def).cloned(),
-                _ => None,
-            },
-            // brink-db's narrowed index projection can strip locals (see
-            // `value_receiver_def`'s own fallback); the enclosing body's
-            // finalized locals are keyed by name and unaffected by that
-            // projection, so fall back to `head.text`.
-            None => self.body.locals()?.get(&head.text).cloned(),
+    /// type, project-wide, never file-scoped.
+    fn head_ty(&self, def: DefinitionId) -> Option<Ty> {
+        // By the id's tag, because brink-db's narrowed index projection can
+        // strip locals (see `value_receiver_def`'s own fallback).
+        if def.tag() == brink_format::DefinitionTag::LocalVar {
+            return self.body.body()?.local_type(def).cloned();
         }
+        self.globals.get(&def).cloned()
     }
 
     fn push(&mut self, range: TextRange, code: DiagnosticCode, detail: &str) {

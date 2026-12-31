@@ -24,6 +24,11 @@ fn def_named(db: &ProjectDb, name: &str) -> brink_format::DefinitionId {
     *ids.first().expect("indexed name has at least one def")
 }
 
+fn type_of_v(body: &brink_analyzer::BodyTypes) -> Option<&brink_analyzer::Ty> {
+    let (id, _) = body.temps.iter().find(|(_, temp)| temp.name == "v")?;
+    body.locals.get(id)
+}
+
 #[test]
 fn inferred_signature_is_reachable_and_matches_infer_body() {
     let mut db = ProjectDb::new();
@@ -108,7 +113,7 @@ fn adding_a_call_edge_changes_the_scc_solve_downstream() {
     let main = def_named(&db, "main");
     let before = db.infer_body(main).expect("main has a body");
     assert_eq!(
-        before.locals.get("v").map(brink_analyzer::Ty::display),
+        type_of_v(&before).map(brink_analyzer::Ty::display),
         Some("int".to_string()),
         "v is only ever assigned an int literal before the edit"
     );
@@ -125,7 +130,7 @@ fn adding_a_call_edge_changes_the_scc_solve_downstream() {
     );
     let after = db.infer_body(main).expect("main still has a body");
     assert_eq!(
-        after.locals.get("v").map(brink_analyzer::Ty::display),
+        type_of_v(&after).map(brink_analyzer::Ty::display),
         Some("float".to_string()),
         "adding the use_it(v) call edge must flow use_it's Float param back onto v \
          (the call-graph-topology change must be picked up by the decomposed \
@@ -185,8 +190,8 @@ fn unrelated_scc_solve_survives_a_body_edit_in_another_file_no_shared_globals_or
     // changed anywhere).
     let after_x = db.infer_body(helper_x).expect("helper_x still has a body");
     assert_ne!(
-        before_x.locals.get("v"),
-        after_x.locals.get("v"),
+        type_of_v(&before_x),
+        type_of_v(&after_x),
         "helper_x's own body edit should change its own inferred local type"
     );
 
@@ -240,8 +245,7 @@ fn a_field_read_follows_the_declared_type_and_survives_other_edits() {
         "=== reader(p: Bag) ===\n~ temp v = p.n\n-> DONE\n".to_owned(),
     );
     let reader = def_named(&db, "reader");
-    let local =
-        |body: &brink_analyzer::BodyTypes| body.locals.get("v").map(brink_analyzer::Ty::display);
+    let local = |body: &brink_analyzer::BodyTypes| type_of_v(body).map(brink_analyzer::Ty::display);
 
     let before = db.infer_body(reader).expect("reader has a body");
     assert_eq!(local(&before), Some("int".to_string()));
@@ -263,8 +267,7 @@ fn a_field_read_follows_the_declared_type_and_survives_other_edits() {
 /// and editing one file's doesn't re-infer another file's bodies.
 #[test]
 fn editing_one_files_root_content_leaves_other_bodies_alone() {
-    let local =
-        |body: &brink_analyzer::BodyTypes| body.locals.get("v").map(brink_analyzer::Ty::display);
+    let local = |body: &brink_analyzer::BodyTypes| type_of_v(body).map(brink_analyzer::Ty::display);
     let mut db = ProjectDb::new();
     let a = db.set_file("a.ink", "~ temp v = 1\n{v}\n-> END\n".to_owned());
     let b = db.set_file(

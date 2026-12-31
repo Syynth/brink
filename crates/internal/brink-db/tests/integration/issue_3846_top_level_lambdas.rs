@@ -64,8 +64,13 @@ fn an_edit_to_another_function_leaves_the_lambdas_alone() {
     let lambdas = declared_lambdas_def_id(file);
     let before = db.infer_body(lambdas).expect("the file has a lambda");
     assert_eq!(
-        before.lambda_locals[0].types.get("b").map(Ty::display),
-        Some("int".to_owned())
+        before
+            .lambda_locals
+            .values()
+            .map(Ty::display)
+            .collect::<Vec<_>>(),
+        // `x` and `b`.
+        ["int", "int"]
     );
 
     db.update_file("main.brink", source("int").replace("return 2", "return 3"));

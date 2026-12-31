@@ -21,19 +21,16 @@ pub(crate) fn local_type(
     db: &ProjectDb,
     info: &SymbolInfo,
 ) -> Option<Ty> {
-    let body = if info.scope.as_ref()?.knot.is_some() {
+    let ty = if info.scope.as_ref()?.knot.is_some() {
         db.infer_body(enclosing_callable(analysis, info)?)?
+            .local_type(info.id)
+            .cloned()
     } else {
-        db.infer_body(declared_lambdas_def_id(info.file))
-            .filter(|body| {
-                let mut lambdas = body.lambda_locals.iter();
-                lambdas.any(|lambda| lambda.range.contains_range(info.range))
-            })
-            .or_else(|| db.infer_body(root_content_def_id(info.file)))?
+        [declared_lambdas_def_id, root_content_def_id]
+            .into_iter()
+            .find_map(|body| db.infer_body(body(info.file))?.local_type(info.id).cloned())
     };
-    body.declared_type(&info.name, info.range)
-        .filter(|ty| !ty.is_unknown())
-        .cloned()
+    ty.filter(|ty| !ty.is_unknown())
 }
 
 /// The enclosing knot/stitch `DefinitionId` for a param/temp [`SymbolInfo`],

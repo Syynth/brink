@@ -164,43 +164,10 @@ impl HirVisitor for RefinementVisitor<'_> {
             signatures: self.signatures,
             resolution_by_range: self.resolution_by_range,
             field_types: self.field_types,
-            locals: self.scope.locals(),
             body: self.scope.body(),
         };
         let fold = self.fold_ctx();
         check_call(expr, self.file, &ctx, &fold, self.diagnostics);
-    }
-
-    /// ⚠ VACUOUS TODAY, kept deliberately (issue #2773 review finding).
-    ///
-    /// Unlike this fix's sibling consumers, E117 has **no reachable
-    /// fixture**: a range literal (`a..b`) parses only on the ink/brink
-    /// surface (`brink-syntax`), while a lambda literal (`|x| …`) parses
-    /// only on the native surface (`brink-syntax-native`) — the two are
-    /// mutually exclusive, so no source can put a range inside a lambda
-    /// body. `brink-syntax-native` has no `..` grammar at all, and
-    /// `annotations::resolve` has no `Range` arm, so a lambda param cannot
-    /// be annotated into `Ty::Range` either. `check_call`'s other leg needs
-    /// `Ty::Range { non_empty: false }`, which is only ever minted from a
-    /// range literal or `non_empty(...)` — both `..`-dependent.
-    ///
-    /// The frame is therefore installed for **uniformity, not coverage**:
-    /// the moment the native surface grows range literals, this consumer
-    /// would otherwise inherit the shadowing hazard silently, exactly as
-    /// this file and `contains_domain.rs` did before #2773 — so the hooks
-    /// stay rather than being removed and re-derived later.
-    /// `crates/brink-compiler/tests/integration/driver.rs`'s
-    /// `compile_ink_brink_range_refinement_direct_var_initializer_is_e117`
-    /// records the same surface-disjointness finding for issue #1774.
-    ///
-    /// Stated here rather than papered over with a "test" that would only
-    /// prove the two surfaces don't mix.
-    fn enter_lambda(&mut self, l: &brink_ir::LambdaExpr) {
-        self.scope.enter_lambda(l);
-    }
-
-    fn exit_lambda(&mut self, _l: &brink_ir::LambdaExpr) {
-        self.scope.exit_lambda();
     }
 }
 
@@ -378,14 +345,12 @@ mod tests {
 
     // ─── issue #2793: the ordinary (non-lambda) fn/knot annotated-param
     // half of #2786's `BodyTypes::locals` visibility fix — structurally
-    // vacuous here, same as the lambda half `enter_lambda`'s own doc
-    // records ────────────────────────────────────────────────────────
+    // vacuous here ──────────────────────────────────────────────────
 
     /// #2793 audit finding for this file specifically: unlike its five
     /// sibling consumers, an *ordinary* `fn`/knot param's own written
     /// annotation can **never** make a new `E117` positive reachable here,
-    /// for the identical reason [`RefinementVisitor::enter_lambda`]'s own
-    /// doc records for the *lambda* half — `annotations::resolve` has no
+    /// because `annotations::resolve` has no
     /// `Range` arm at all (only `Named`/`Generic`/`Fn` `TypeExpr` shapes
     /// resolve, and none of those names `Range`), so a param can never be
     /// *annotated* into `Ty::Range { non_empty: false }` — the one shape
@@ -395,9 +360,7 @@ mod tests {
     /// wrong *kind* of evidence for this check to act on — `int(r)` here is
     /// TM-3's plain conversion leg (`conversions.rs`'s own E078 domain,
     /// which `int` already permits), not the range-draw leg at all. Pinned
-    /// as a negative control rather than left undocumented, mirroring
-    /// `enter_lambda`'s own "stated here rather than papered over with a
-    /// 'test' that would only prove the two surfaces don't mix" posture.
+    /// as a negative control. The same goes for a lambda's parameter.
     #[test]
     fn annotated_fn_param_non_range_type_never_reaches_e117() {
         let diags = check_all("=== main(r: int) ===\n~ x = int(r)\n-> DONE\n");

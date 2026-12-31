@@ -387,7 +387,6 @@ impl HirVisitor for CoalesceVisitor<'_> {
             signatures: self.signatures,
             resolution_by_range: self.resolution_by_range,
             field_types: self.field_types,
-            locals: self.scope.locals(),
             body: self.scope.body(),
         };
         analyze_chain(
@@ -398,14 +397,6 @@ impl HirVisitor for CoalesceVisitor<'_> {
             self.table,
             self.diagnostics,
         );
-    }
-
-    fn enter_lambda(&mut self, l: &brink_ir::LambdaExpr) {
-        self.scope.enter_lambda(l);
-    }
-
-    fn exit_lambda(&mut self, _l: &brink_ir::LambdaExpr) {
-        self.scope.exit_lambda();
     }
 }
 
@@ -784,11 +775,8 @@ mod tests {
     /// protects this wrong, walk-assumed entry from ever being corrected by
     /// `x`'s real `int` annotation: the overlay sees `"x"` already present
     /// and skips it. The lambda-param path is immune to this because
-    /// `structs::pruned_locals_for_lambda` re-seeds a lambda's own
-    /// annotated param straight from its `TypeExpr` (`annotations::resolve`)
-    /// rather than reading back through this same mutated `pass.locals`
-    /// map — an asymmetry between the two param-visibility paths #2786's
-    /// own fix left in place.
+    /// `BodyTypes::lambda_locals` has a parameter's written type, whatever
+    /// the walk did to `pass.locals`.
     ///
     /// This is exactly the case `docs/typed-mode-spec.md` §2's **RULED
     /// (issue #1912)** paragraph already carves out: "*evidence-producing*
@@ -1164,23 +1152,20 @@ mod tests {
         );
     }
 
-    // ─── issue #2773: the pruned lambda frame changes the RECORDED SHAPE,
+    // ─── issue #2773: a lambda's own variable decides the RECORDED SHAPE,
     // not just which diagnostics fire ─────────────────────────────────
 
-    /// Review finding on issue #2773: of the six consumers the lambda-frame
-    /// fix touches, this one is **not** diagnostics-only. `analyze_chain`
+    /// Review finding on issue #2773: a wrong type here is **not** only a
+    /// matter of diagnostics. `analyze_chain`
     /// writes `CoalesceStep::shape` into the `CoalesceTable`, which
     /// `brink_analyzer::coalesce_lir_lookup` hands to `brink-db`'s
     /// `coalesce_types_query` and from there to
     /// `lir::lower::expr::lower_coalesce_chain` — so a flipped shape is
     /// **different emitted bytecode**, not a different squiggle.
     ///
-    /// This is the control half. The lambda's own `x` carries a resolvable
-    /// `: Option<int>` annotation, so `pruned_locals_for_lambda` seeds it
-    /// back after pruning: the left-hand operand stays pinned and the step
-    /// still records `PreserveOption`. Unchanged by the fix — it is here so
-    /// the flip below is demonstrably caused by the *missing annotation*
-    /// and not by the pruning eating every lambda param unconditionally.
+    /// This is the control half. The lambda's own `x` is written as
+    /// `Option<int>`, so the step records `PreserveOption`, and the test below
+    /// differs from it in nothing but the missing annotation.
     #[test]
     fn an_annotated_shadowing_lambda_param_keeps_its_preserve_option_shape() {
         let chain = only_chain(
@@ -1192,21 +1177,15 @@ mod tests {
         assert_eq!(step.shape, CoalesceShape::PreserveOption);
     }
 
-    /// The flip itself. `build`'s own `x` is `Option<int>`; the lambda's
-    /// own `x` param shadows it and carries **no** annotation, so the
-    /// pruned frame removes it and re-seeds nothing.
+    /// The flip itself. `build`'s own `x` is `Option<int>`; the lambda's own
+    /// `x` has the same name and **no** annotation.
     ///
-    /// Pre-fix, `classify_coalesce_operand` read the *outer* `x` by bare
-    /// name and pinned the left-hand side to `Option<int>` — recording
-    /// `PreserveOption` from a binding that is not the one in scope, which
-    /// is a real miscompile, not merely a wrong diagnostic. Post-fix the
-    /// operand is genuinely unclassifiable, `analyze_chain`'s
-    /// `.unwrap_or(Ty::Unknown)` records `Ty::Unknown`, and `step_shape`
-    /// short-circuits to `RuntimeCheck` — the honest posture for a value
-    /// whose Option-ness is not knowable here.
-    ///
-    /// If a future edit dropped the frame push, this regresses to
-    /// `PreserveOption` and silently changes generated code again.
+    /// Reading the *outer* `x` would record `PreserveOption` from a variable
+    /// that is not the one in scope, a real miscompile. The operand is
+    /// genuinely unclassifiable, `analyze_chain`'s `.unwrap_or(Ty::Unknown)`
+    /// records `Ty::Unknown`, and `step_shape` short-circuits to
+    /// `RuntimeCheck` — the honest posture for a value whose Option-ness is not
+    /// knowable here.
     #[test]
     fn an_unannotated_shadowing_lambda_param_flips_the_step_to_runtime_check() {
         let chain = only_chain("fn build() {\n  let x = some(1);\n  let f = |x| x or none;\n}\n");

@@ -86,14 +86,16 @@ fn def_named(index: &SymbolIndex, name: &str) -> DefinitionId {
 
 /// The type inference gave local `local` inside def `owner`.
 fn local_ty(result: &InferenceResult, owner: DefinitionId, local: &str) -> Ty {
-    result
+    let body = result
         .bodies
         .get(&owner)
-        .unwrap_or_else(|| panic!("no inferred body for {owner:?}"))
-        .locals
-        .get(local)
-        .unwrap_or_else(|| panic!("no local `{local}` in the inferred body"))
-        .clone()
+        .unwrap_or_else(|| panic!("no inferred body for {owner:?}"));
+    let (id, _) = body
+        .temps
+        .iter()
+        .find(|(_, temp)| temp.name == local)
+        .unwrap_or_else(|| panic!("no local `{local}` in the inferred body"));
+    body.locals[id].clone()
 }
 
 /// Fixture shape shared by both species: a fn-valued GLOBAL named `twice`

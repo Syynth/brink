@@ -55,7 +55,7 @@ mod graph;
 mod intrinsics;
 mod ty;
 
-pub(crate) use body::{is_string_concat, lambda_own_bindings};
+pub(crate) use body::is_string_concat;
 pub(crate) use intrinsics::{intrinsic_effects, intrinsic_returns_option};
 
 use std::borrow::Cow;
@@ -106,13 +106,18 @@ pub struct InferredSig {
 }
 
 /// The full inferred picture of one def's body: params, every local
-/// (params ∪ temps) by name, and the return type. A superset of
+/// (params ∪ temps) by its own id, and the return type. A superset of
 /// [`InferredSig`] — `signatures` is the firewall-facing projection,
 /// `bodies` is what a hover/diagnostic consumer (TM-5) wants.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct BodyTypes {
     pub params: Vec<(String, Ty)>,
-    pub locals: BTreeMap<String, Ty>,
+    /// What this body declares or uses, except for what is in
+    /// `lambda_locals`. The ids are [`crate::local_definition_id`]'s, so two
+    /// variables with the same name each have a type (issue #3848).
+    pub locals: BTreeMap<DefinitionId, Ty>,
+    /// Where each of `locals` is declared. A parameter isn't here.
+    pub temps: BTreeMap<DefinitionId, TempSlot>,
     pub return_ty: Ty,
     /// Issue #1028: whether the body contains at least one value-carrying
     /// `return <expr>` anywhere — see [`body::BodyResult::has_value_return`]
@@ -226,39 +231,32 @@ pub struct BodyTypes {
     /// strict mode (`strict::check_def`, the same `E065`/`E066` codes a
     /// top-level def's own params/temps already use).
     pub lambda_escapes: Vec<LambdaEscapeSlot>,
-    /// What each lambda in this body declares, nested ones included. `locals`
-    /// has none of these names, because one of them can also be the name of
-    /// something in the enclosing body.
-    pub lambda_locals: Vec<LambdaLocals>,
+    /// What the lambdas in this body declare, nested ones included.
+    ///
+    /// A parameter is only here if its type is written, on it or on the
+    /// lambda's variable. The others stay unknown to the checks that run after
+    /// inference.
+    pub lambda_locals: BTreeMap<DefinitionId, Ty>,
 }
 
-/// The names that a lambda's own body declares (`let`, `for`, `if … as`), with
-/// their types.
-///
-/// A parameter is only here if its type is written on the lambda's variable. The
-/// checks after inference read one that is written on the parameter from the
-/// lambda itself, and the others stay unknown to them.
+/// A temp in [`BodyTypes::locals`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LambdaLocals {
-    /// The whole lambda.
-    pub range: TextRange,
-    pub types: BTreeMap<String, Ty>,
+pub struct TempSlot {
+    pub name: String,
+    /// The name in its last declaration, or `None` if this body only uses the
+    /// temp: another file's root content can declare it (issue #3838).
+    pub declaration: Option<TextRange>,
+    /// Whether that declaration has a type.
+    pub annotated: bool,
 }
 
 impl BodyTypes {
-    /// The type of the temp or parameter `name` that is declared at
-    /// `declaration`, in this body or in a lambda in it.
+    /// The type of a temp or parameter of this body or of a lambda in it.
     #[must_use]
-    pub fn declared_type(&self, name: &str, declaration: TextRange) -> Option<&Ty> {
-        let lambda = self
-            .lambda_locals
-            .iter()
-            .filter(|lambda| lambda.range.contains_range(declaration))
-            .min_by_key(|lambda| lambda.range.len());
-        match lambda {
-            Some(lambda) => lambda.types.get(name),
-            None => self.locals.get(name),
-        }
+    pub fn local_type(&self, local: DefinitionId) -> Option<&Ty> {
+        self.locals
+            .get(&local)
+            .or_else(|| self.lambda_locals.get(&local))
     }
 }
 
@@ -322,7 +320,7 @@ pub struct UfcsCallArgs {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypedAssignMismatch {
     /// The diagnostic site: the temp's own name range for a `~ temp`
-    /// initializer (matching `strict::collect_temps`'s escape-check anchor),
+    /// initializer (as in [`TempSlot::declaration`]),
     /// or the assignment target `Path`'s own range for a plain assignment
     /// (matching [`DirectCallArgMismatch::range`]'s callee-range
     /// convention).
@@ -430,17 +428,6 @@ pub struct LambdaEscapeSlot {
     /// nothing left for a separate exemption to do there — this field only
     /// ever does real work for a body-declared temp, which carries no such
     /// overlay.
-    ///
-    /// That holds only for a param whose name the lambda's own body never
-    /// re-binds. A name the body *does* re-bind (`|t: int| { let t = 1;
-    /// t = "oops"; t }`) never reaches a param slot at all — review finding
-    /// on #1770: the governance overlay's rebound-name branch reads `ty`
-    /// straight from `self.locals[name]`, i.e. the shadowing local's own
-    /// accumulated type, not the annotated param's, so `infer_lambda`
-    /// excludes that name from this loop entirely and reports it only as a
-    /// `` "lambda temp" `` slot instead (built from the same body-declared-
-    /// temps loop every ordinary temp goes through) — the escape belongs to
-    /// the fresh local, not the parameter of the same spelling.
     pub annotated: bool,
     /// The slot's own label, ready to hand straight to `emit_escape` — e.g.
     /// `` "lambda parameter `x`" `` / `` "lambda temp `t`" `` — prefixed so
@@ -643,7 +630,8 @@ pub struct Def<'a> {
 type FileResolutions = BTreeMap<(u32, u32), DefinitionId>;
 
 /// What each reference resolves to, by file and then by range: a `Path`'s
-/// range is only unique within its own file.
+/// range is only unique within its own file. The name in a declaration of a
+/// local variable is here too, and stands for that variable.
 ///
 /// Building it reads every resolution, so a caller that infers a project one
 /// def at a time builds it once per file and shares it, or the work grows
@@ -652,14 +640,27 @@ type FileResolutions = BTreeMap<(u32, u32), DefinitionId>;
 pub struct ResolutionsByFile(BTreeMap<FileId, Arc<FileResolutions>>);
 
 impl ResolutionsByFile {
+    /// `locals` is what each file declares (its manifest's `locals`). A caller
+    /// that wants types has to have them, so that inference finds the same id
+    /// at a variable's declaration as at its uses.
     #[must_use]
-    pub fn new(resolutions: &ResolutionMap) -> Self {
+    pub fn new(
+        resolutions: &ResolutionMap,
+        locals: &[(FileId, &[brink_ir::symbols::LocalSymbol])],
+    ) -> Self {
         let mut by_file: BTreeMap<FileId, FileResolutions> = BTreeMap::new();
         for r in resolutions {
             by_file
                 .entry(r.file)
                 .or_default()
                 .insert(range_key(r.range), r.target);
+        }
+        for &(file, locals) in locals {
+            by_file.entry(file).or_default().extend(
+                locals
+                    .iter()
+                    .map(|local| (range_key(local.range), crate::local_definition_id(local))),
+            );
         }
         Self(
             by_file
@@ -985,6 +986,20 @@ fn declared_lambdas(hir: &HirFile) -> Option<Block> {
         })
         .collect();
     (!stmts.is_empty()).then(|| Block::from_stmts(stmts))
+}
+
+/// The id for a `let` that isn't in its file's table of variables, because
+/// [`declared_lambdas`] made it from a `var` or `const`. Nothing refers to it.
+fn unreferenced_temp_id(name: &Name) -> DefinitionId {
+    crate::local_definition_id(&brink_ir::symbols::LocalSymbol {
+        name: name.text.clone(),
+        range: name.range,
+        scope: brink_ir::Scope::default(),
+        kind: SymbolKind::Temp,
+        param_detail: None,
+        annotation: None,
+        binding: 0,
+    })
 }
 
 /// Every inferable (knot/stitch) def in the project, resolved back to its
@@ -1336,6 +1351,7 @@ fn solve_one_batch(
                 BodyTypes {
                     params: result.params,
                     locals: result.locals,
+                    temps: result.temps,
                     return_ty: result.return_ty,
                     has_value_return: result.has_value_return,
                     value_calls: result.value_calls,
@@ -1412,7 +1428,7 @@ pub fn infer_project(
     manifest: Option<&HostManifest>,
     inline_docs: &BTreeMap<(SymbolKind, String), DocBlock>,
 ) -> InferenceResult {
-    let by_file = ResolutionsByFile::new(resolutions);
+    let by_file = resolutions_and_locals(files, resolutions);
     let globals = collect_globals(files, index, manifest);
     let defs = collect_defs(files, index);
     let inferable: BTreeSet<DefinitionId> = defs.iter().map(|d| d.id).collect();
@@ -1430,6 +1446,22 @@ pub fn infer_project(
     let (signatures, bodies) = solve_batches(&batches, &by_id, &ctx, &external_sigs);
 
     InferenceResult { signatures, bodies }
+}
+
+/// [`ResolutionsByFile`] for `files`, with the local variables they declare.
+fn resolutions_and_locals(
+    files: &[(FileId, &HirFile)],
+    resolutions: &ResolutionMap,
+) -> ResolutionsByFile {
+    let manifests: Vec<_> = files
+        .iter()
+        .map(|&(file, hir)| (file, brink_ir::symbols::project_manifest(hir)))
+        .collect();
+    let locals: Vec<_> = manifests
+        .iter()
+        .map(|(file, manifest)| (*file, manifest.locals.as_slice()))
+        .collect();
+    ResolutionsByFile::new(resolutions, &locals)
 }
 
 // ─── Per-def/per-SCC query boundary (FG-2, issue #631) ────────────────
@@ -1677,7 +1709,7 @@ pub fn effects_project(
     resolutions: &ResolutionMap,
     manifest: Option<&HostManifest>,
 ) -> BTreeMap<DefinitionId, EffectRow> {
-    let resolutions = &ResolutionsByFile::new(resolutions);
+    let resolutions = &resolutions_and_locals(files, resolutions);
     let defs = collect_defs(files, index);
     let inferable: BTreeSet<DefinitionId> = defs.iter().map(|d| d.id).collect();
 
@@ -1851,6 +1883,17 @@ pub fn solve_scc(
 mod tests {
     use super::*;
     use brink_ir::lower;
+
+    /// The type of the only variable called `name` in `body`.
+    fn local<'a>(body: &'a BodyTypes, index: &SymbolIndex, name: &str) -> Option<&'a Ty> {
+        let mut found = body
+            .locals
+            .iter()
+            .filter(|(id, _)| index.symbols.get(id).is_some_and(|s| s.name == name));
+        let ty = found.next().map(|(_, ty)| ty);
+        assert!(found.next().is_none(), "two variables called `{name}`");
+        ty
+    }
 
     /// [`find_def`] is a shortcut for one entry of [`collect_defs`], so it has
     /// to agree with it on every shape of def, and on an id that is no def.
@@ -2170,7 +2213,7 @@ mod tests {
             .expect("drop_at");
         let body = result.bodies.get(&drop_at_id).expect("drop_at body");
         assert_eq!(
-            body.locals.get("arr"),
+            local(body, &index, "arr"),
             Some(&Ty::Array(Box::new(Ty::String))),
             "fixture sanity: arr must actually be known as an array of strings, or this test \
              can't distinguish the fix from the bug it guards"
@@ -2246,7 +2289,7 @@ mod tests {
             .copied()
             .expect("main");
         let main_body = result.bodies.get(&main_id).expect("main body");
-        assert_eq!(main_body.locals.get("v"), Some(&Ty::Float));
+        assert_eq!(local(main_body, &index, "v"), Some(&Ty::Float));
     }
 
     // ─── `EXTERNAL` call-site checking (issue #786) ─────────────────────
@@ -2313,7 +2356,7 @@ mod tests {
             .expect("main");
         let main_body = result.bodies.get(&main_id).expect("main body");
         assert_eq!(
-            main_body.locals.get("s"),
+            local(main_body, &index, "s"),
             Some(&Ty::Handle("AudioInstance".to_string())),
             "s picks up its own declared return kind cleanly: {main_body:?}"
         );
@@ -2348,7 +2391,7 @@ mod tests {
             .expect("main");
         let main_body = result.bodies.get(&main_id).expect("main body");
         assert_eq!(
-            main_body.locals.get("t"),
+            local(main_body, &index, "t"),
             Some(&Ty::Conflicted),
             "t is Timer-kinded but play_sound declares AudioInstance: {main_body:?}"
         );
@@ -2375,7 +2418,7 @@ mod tests {
         let main_body = result.bodies.get(&main_id).expect("main body");
         // `t` is pinned Int by its own `= 1` initializer, unaffected by the
         // unchecked external call.
-        assert_eq!(main_body.locals.get("t"), Some(&Ty::Int));
+        assert_eq!(local(main_body, &index, "t"), Some(&Ty::Int));
     }
 
     /// An `EXTERNAL` with no matching registered manifest entry AND no
@@ -2405,7 +2448,7 @@ mod tests {
             .copied()
             .expect("main");
         let main_body = result.bodies.get(&main_id).expect("main body");
-        assert_eq!(main_body.locals.get("t"), Some(&Ty::Int));
+        assert_eq!(local(main_body, &index, "t"), Some(&Ty::Int));
     }
 
     // ─── Issue #805: scalar semantic types, inline-only externals, and
@@ -2464,7 +2507,7 @@ mod tests {
             .expect("main");
         let main_body = result.bodies.get(&main_id).expect("main body");
         assert_eq!(
-            main_body.locals.get("s"),
+            local(main_body, &index, "s"),
             Some(&Ty::Int),
             "s unifies cleanly against toggle's declared switch_id (base int): {main_body:?}"
         );
@@ -2508,7 +2551,7 @@ mod tests {
             .expect("main");
         let main_body = result.bodies.get(&main_id).expect("main body");
         assert_eq!(
-            main_body.locals.get("s"),
+            local(main_body, &index, "s"),
             Some(&Ty::Conflicted),
             "s is a string but toggle declares switch_id (base int): {main_body:?}"
         );
@@ -2563,7 +2606,7 @@ mod tests {
             .expect("main");
         let main_body = result.bodies.get(&main_id).expect("main body");
         assert_eq!(
-            main_body.locals.get("s"),
+            local(main_body, &index, "s"),
             Some(&Ty::Handle("AudioInstance".to_string())),
             "s unifies cleanly against play_sound's inline-doc-declared AudioInstance: {main_body:?}"
         );
@@ -2616,7 +2659,7 @@ mod tests {
             .expect("main");
         let main_body = result.bodies.get(&main_id).expect("main body");
         assert_eq!(
-            main_body.locals.get("t"),
+            local(main_body, &index, "t"),
             Some(&Ty::Conflicted),
             "t is Timer-kinded but play_sound's inline doc declares AudioInstance: {main_body:?}"
         );
@@ -2663,7 +2706,7 @@ mod tests {
             .expect("main");
         let main_body = result.bodies.get(&main_id).expect("main body");
         assert_eq!(
-            main_body.locals.get("x"),
+            local(main_body, &index, "x"),
             Some(&Ty::Conflicted),
             "x is spawn_timer's declared Timer return, passed where play_sound declares \
              AudioInstance: {main_body:?}"
@@ -2704,7 +2747,7 @@ mod tests {
             .expect("main");
         let main_body = result.bodies.get(&main_id).expect("main body");
         assert_eq!(
-            main_body.locals.get("x"),
+            local(main_body, &index, "x"),
             Some(&Ty::Handle("AudioInstance".to_string())),
             "x is spawn_audio's declared AudioInstance return, matching play_sound's own \
              declared param kind: {main_body:?}"
@@ -2777,8 +2820,11 @@ mod tests {
             .copied()
             .expect("main");
         let body = result.bodies.get(&main_id).expect("main body");
-        assert_eq!(body.locals.get("arr"), Some(&Ty::Array(Box::new(Ty::Int))));
-        assert_eq!(body.locals.get("n"), Some(&Ty::Int));
+        assert_eq!(
+            local(body, &index, "arr"),
+            Some(&Ty::Array(Box::new(Ty::Int)))
+        );
+        assert_eq!(local(body, &index, "n"), Some(&Ty::Int));
     }
 
     #[test]
@@ -2912,7 +2958,7 @@ mod tests {
                 .unwrap_or_else(|| unreachable!("no symbol named {name}"))
         };
         let body = result.bodies.get(&id_of("main")).expect("main body");
-        let f = body.locals.get("f").expect("f");
+        let f = local(body, &index, "f").expect("f");
         let Ty::Fn(_, _, row) = f else {
             unreachable!("expected a fn type, got {f:?}")
         };
@@ -2946,7 +2992,7 @@ mod tests {
                 .copied()
                 .expect("main");
             let body = result.bodies.get(&main_id).expect("main body");
-            let f = body.locals.get("f").expect("f");
+            let f = local(body, &index, "f").expect("f");
             let Ty::Fn(_, _, row) = f else {
                 unreachable!("expected a fn type for {order:?}, got {f:?}")
             };
@@ -3006,7 +3052,7 @@ mod tests {
                 .unwrap_or_else(|| unreachable!("no symbol named {name}"))
         };
         let body = result.bodies.get(&id_of("main")).expect("main body");
-        let g = body.locals.get("g").expect("g");
+        let g = local(body, &index, "g").expect("g");
         let Ty::Fn(params, _, row) = g else {
             unreachable!("expected a fn type, got {g:?}")
         };
@@ -3040,7 +3086,7 @@ mod tests {
             .and_then(|ids| ids.first())
             .copied()
             .expect("heal");
-        let cb = body.locals.get("heal_player").expect("heal_player");
+        let cb = local(body, &index, "heal_player").expect("heal_player");
         assert_eq!(
             crate::infer::erase_fn_rows(cb),
             Ty::Fn(vec![Ty::Int], Box::new(Ty::Int), FnRow::unknown())
@@ -3068,7 +3114,7 @@ mod tests {
             .copied()
             .expect("main");
         let body = result.bodies.get(&main_id).expect("main body");
-        let f = body.locals.get("f").expect("f");
+        let f = local(body, &index, "f").expect("f");
         assert_eq!(
             crate::infer::erase_fn_rows(f),
             Ty::Fn(vec![Ty::Int], Box::new(Ty::Int), FnRow::unknown())
@@ -3086,7 +3132,7 @@ mod tests {
             .copied()
             .expect("main");
         let body = result.bodies.get(&main_id).expect("main body");
-        assert_eq!(body.locals.get("f"), Some(&Ty::Unknown));
+        assert_eq!(local(body, &index, "f"), Some(&Ty::Unknown));
     }
 
     /// T1c overlay: an annotated param the body never constrains surfaces
@@ -3355,7 +3401,7 @@ mod tests {
             main_id,
             &files,
             &index,
-            &ResolutionsByFile::new(&res),
+            &resolutions_and_locals(&files, &res),
             &inferable,
             &IndexNames::from_index(&index),
             None,
@@ -3369,7 +3415,7 @@ mod tests {
             use_it_id,
             &files,
             &index,
-            &ResolutionsByFile::new(&res),
+            &resolutions_and_locals(&files, &res),
             &inferable,
             &IndexNames::from_index(&index),
             None,
@@ -3388,7 +3434,7 @@ mod tests {
                 bogus,
                 &files,
                 &index,
-                &ResolutionsByFile::new(&res),
+                &resolutions_and_locals(&files, &res),
                 &inferable,
                 &IndexNames::from_index(&index),
                 None
@@ -3453,7 +3499,7 @@ mod tests {
             spend_id,
             &files,
             &index,
-            &ResolutionsByFile::new(&res),
+            &resolutions_and_locals(&files, &res),
             &IndexNames::from_index(&index),
             None,
         );
@@ -3479,7 +3525,7 @@ mod tests {
                 main_id,
                 &files,
                 &index,
-                &ResolutionsByFile::new(&res),
+                &resolutions_and_locals(&files, &res),
                 &IndexNames::from_index(&index),
                 None
             )
@@ -3541,7 +3587,7 @@ mod tests {
                 def,
                 &files,
                 &index,
-                &ResolutionsByFile::new(&res),
+                &resolutions_and_locals(&files, &res),
                 &defs,
                 &IndexNames::from_index(&index),
                 None,
@@ -3582,7 +3628,7 @@ mod tests {
                     id,
                     &files,
                     &index,
-                    &ResolutionsByFile::new(&res),
+                    &resolutions_and_locals(&files, &res),
                     &IndexNames::from_index(&index),
                     None,
                 ));
@@ -3600,7 +3646,7 @@ mod tests {
                 batch,
                 &batch_defs,
                 &index,
-                &ResolutionsByFile::new(&res),
+                &resolutions_and_locals(&files, &res),
                 &globals,
                 &defs,
                 known_sigs.clone(),
@@ -3662,7 +3708,7 @@ mod tests {
                 def,
                 &files,
                 &index,
-                &ResolutionsByFile::new(&res),
+                &resolutions_and_locals(&files, &res),
                 &inferable,
                 &IndexNames::from_index(&index),
                 None,
@@ -4524,7 +4570,7 @@ mod tests {
                 id_of(&index, name),
                 &files,
                 &index,
-                &ResolutionsByFile::new(&res),
+                &resolutions_and_locals(&files, &res),
                 &inferable,
                 &IndexNames::from_index(&index),
                 None,
@@ -4568,7 +4614,7 @@ mod tests {
             id_of(&index, "hands_out"),
             &files,
             &index,
-            &ResolutionsByFile::new(&res),
+            &resolutions_and_locals(&files, &res),
             &inferable,
             &IndexNames::from_index(&index),
             None,
@@ -4596,7 +4642,7 @@ mod tests {
             id_of(&index, "hands_out"),
             &files,
             &index,
-            &ResolutionsByFile::new(&res),
+            &resolutions_and_locals(&files, &res),
             &inferable,
             &IndexNames::from_index(&index),
             None,

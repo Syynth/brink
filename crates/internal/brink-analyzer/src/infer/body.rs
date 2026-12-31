@@ -34,7 +34,7 @@ use super::effects::FnArgOrigins;
 use super::ty::{FnRow, TowerTy, Ty, assignable, coalesce, ref_assignable, unify, unify_all};
 use super::{
     DirectCallArgMismatch, FieldAssignMismatch, IndexMismatch, InferredSig,
-    LambdaAnnotationMismatch, LambdaEscapeSlot, LambdaLocals, TypedAssignMismatch, UfcsCallArgs,
+    LambdaAnnotationMismatch, LambdaEscapeSlot, TempSlot, TypedAssignMismatch, UfcsCallArgs,
     UnknownFieldRead, ValueCallFact, ValueCallKind, range_key,
 };
 
@@ -44,7 +44,8 @@ pub(super) struct BodyCtx<'a> {
     /// reference's own `TextRange` — a `Path`'s range in
     /// `Expr::Path`/`DivertTarget`/`ListLiteral` items always matches one of
     /// these keys when resolvable. `TextRange` itself has no `Ord` impl, so
-    /// the key is the `(start, end)` `u32` pair.
+    /// the key is the `(start, end)` `u32` pair. The name in a declaration of
+    /// a local variable is here too, with that variable's own id.
     pub resolution_by_range: &'a BTreeMap<(u32, u32), DefinitionId>,
     /// The project-wide symbol index (locals included) — used to turn a
     /// resolved `DefinitionId` back into a bare name + kind.
@@ -102,6 +103,12 @@ pub(super) struct BodyCtx<'a> {
 }
 
 impl BodyCtx<'_> {
+    /// What the reference at `range` means, or the variable that the name at
+    /// `range` declares.
+    fn resolve(&self, range: TextRange) -> Option<DefinitionId> {
+        self.resolution_by_range.get(&range_key(range)).copied()
+    }
+
     /// This body's view of the declared struct field types.
     fn field_types(&self) -> crate::structs::FieldTypes<'_> {
         crate::structs::FieldTypes {
@@ -137,10 +144,12 @@ impl BodyCtx<'_> {
 pub(super) struct BodyResult {
     /// Declared params, in declaration order, with their observed type.
     pub params: Vec<(String, Ty)>,
-    /// Every local (params ∪ temps) by bare name — `params` is the ordered
-    /// subset callers care about for a `Sig`-shaped view; `locals` is the
-    /// full picture for hover/diagnostics consumers (TM-5).
-    pub locals: BTreeMap<String, Ty>,
+    /// Every local (params ∪ temps) — `params` is the ordered subset callers
+    /// care about for a `Sig`-shaped view; `locals` is the full picture for
+    /// hover/diagnostics consumers (TM-5).
+    pub locals: BTreeMap<DefinitionId, Ty>,
+    /// See [`super::BodyTypes::temps`].
+    pub temps: BTreeMap<DefinitionId, TempSlot>,
     pub return_ty: Ty,
     /// Issue #1028: whether the body contains at least one `return <expr>`
     /// (a value-carrying return) anywhere — a bare `return`/`return ->
@@ -244,7 +253,7 @@ pub(super) struct BodyResult {
     /// mode.
     pub lambda_escapes: Vec<LambdaEscapeSlot>,
     /// See [`super::BodyTypes::lambda_locals`].
-    pub lambda_locals: Vec<LambdaLocals>,
+    pub lambda_locals: BTreeMap<DefinitionId, Ty>,
     /// Issue #1532 (the #1501 review's `remove`/`remove_at` migration-tail
     /// finding): every `remove(a, i)` call site in this body whose first
     /// argument is statically known to be `Ty::Array` — the pre-#1484 array
@@ -297,12 +306,12 @@ pub(super) struct BodyResult {
 fn new_pass<'a, 'b>(
     ctx: &'a BodyCtx<'b>,
     def: &super::Def<'_>,
-    annotated: BTreeMap<String, Ty>,
+    annotated: BTreeMap<DefinitionId, Ty>,
 ) -> InferPass<'a, 'b> {
     InferPass {
         ctx,
         locals: BTreeMap::new(),
-        written_types: BTreeMap::new(),
+        declared: BTreeMap::new(),
         return_ty: Ty::Unknown,
         has_value_return: false,
         calls: BTreeSet::new(),
@@ -327,21 +336,19 @@ fn new_pass<'a, 'b>(
         lambda_annotation_mismatches: Vec::new(),
         ufcs_call_args: Vec::new(),
         lambda_escapes: Vec::new(),
-        lambda_locals: Vec::new(),
+        lambda_locals: BTreeMap::new(),
         array_remove_calls: Vec::new(),
         created_fn_values: BTreeSet::new(),
         local_fn_origins: BTreeMap::new(),
         pending_value_calls: Vec::new(),
-        lambda_param_names: BTreeMap::new(),
         // §6.1 (issue #1680): `ref` params are excluded — see the field doc.
         param_index: def
             .params
             .iter()
             .enumerate()
             .filter(|(_, p)| !p.is_ref)
-            .filter_map(|(i, p)| u32::try_from(i).ok().map(|i| (p.name.text.clone(), i)))
+            .filter_map(|(i, p)| Some((ctx.resolve(p.name.range)?, u32::try_from(i).ok()?)))
             .collect(),
-        param_names: def.params.iter().map(|p| p.name.text.clone()).collect(),
         param_writes: BTreeSet::new(),
         param_holes: BTreeSet::new(),
         pending_call_fn_args: Vec::new(),
@@ -367,12 +374,12 @@ fn new_pass<'a, 'b>(
 /// `Conflicted` (E066) — the #627 lattice is untouched.
 pub(super) fn infer_def_body(def: &super::Def<'_>, ctx: &BodyCtx<'_>) -> BodyResult {
     let names = ctx.type_names();
-    let annotated: BTreeMap<String, Ty> = def
+    let annotated: BTreeMap<DefinitionId, Ty> = def
         .params
         .iter()
         .filter_map(|p| {
             let ty = crate::annotations::param_type(p, &names)?;
-            Some((p.name.text.clone(), ty))
+            Some((ctx.resolve(p.name.range)?, ty))
         })
         .collect();
 
@@ -389,51 +396,35 @@ pub(super) fn infer_def_body(def: &super::Def<'_>, ctx: &BodyCtx<'_>) -> BodyRes
     }
     pass.infer_block(&def.body);
     pass.finish_walk();
+    let param_ids: Vec<Option<DefinitionId>> = def
+        .params
+        .iter()
+        .map(|p| ctx.resolve(p.name.range))
+        .collect();
+    let temps = pass.temps(&param_ids);
     // Issue #2782: overlay each param's own written annotation onto
     // `pass.locals` itself wherever the body walk left it absent — the
     // exact same "body wins, annotation only covers Unknown" firewall the
-    // `param_types` overlay just below already applies to `InferredSig`,
-    // just applied here to the bare-name-keyed `locals` map that becomes
-    // `BodyTypes::locals`. Every body-level classifier reads THAT map (not
-    // `param_types`) for a param/temp's type — `option_conditions.rs`'s
-    // `resolved_symbol_ty` chief among them (`ctx.locals?.get(&info.name)`)
-    // — so without this overlay a written `: Option<T>` param annotation
-    // never reached E116's truthiness check: only an inference-derived
-    // Option type (one the body walk's own `observe` calls actually wrote
-    // into `locals`) did. `annotated` here is the same param-only map
-    // built above, cloned before `new_pass` moved the original into
-    // `pass.annotated` — deliberately narrower than `pass.annotated` as it
-    // stands post-walk, which can also hold `~ temp name: T = …`
-    // ascriptions (`register_ascription`) this fix does not touch.
+    // `param_types` overlay just below already applies to `InferredSig`.
+    // The checks that run after inference read `BodyTypes::locals`, so
+    // without this a written `: Option<T>` never reached E116's truthiness
+    // check. `annotated` is the parameters' own, without the ascriptions
+    // that `pass.annotated` has by now.
     //
-    // Deliberately keyed on absence (`contains_key`), not on the stored
-    // type being `Unknown`: a body that re-binds the param via a fresh
-    // same-spelled `let` (`fn heal(x: Option<int>, y) { let x = y; ... }`)
-    // already wrote an entry for `x` into `pass.locals` during the walk —
-    // one for the *re-bound* temp, which is legitimately `Unknown` on its
-    // own. An `is_unknown()` check can't tell that entry apart from a param
-    // that was simply never observed, so it clobbered the re-bound temp's
-    // type with the outer param's annotation. `contains_key` only overlays
-    // when the body never wrote an entry for this name at all, mirroring
-    // the lambda half's `body_bound_names.contains` guard on its own
-    // `self.annotated` seed (docs/typed-mode-spec.md §2's RULED #1912
-    // firewall: an unascribed temp merely copying an annotated parameter
-    // does not inherit the annotation transitively).
-    for (name, ty) in &annotated {
-        if !pass.locals.contains_key(name) {
-            pass.locals.insert(name.clone(), ty.clone());
-        }
+    // Only where there is no entry at all, rather than an `Unknown` one: in
+    // ink a `~ temp` with a parameter's name is that same variable, and an
+    // unascribed temp doesn't get an annotation (RULED #1912,
+    // docs/typed-mode-spec.md §2).
+    for (id, ty) in &annotated {
+        pass.locals.entry(*id).or_insert_with(|| ty.clone());
     }
     let param_types = def
         .params
         .iter()
-        .map(|p| {
-            let inferred = pass
-                .locals
-                .get(&p.name.text)
-                .cloned()
-                .unwrap_or(Ty::Unknown);
-            let ty = match pass.annotated.get(&p.name.text) {
+        .zip(&param_ids)
+        .map(|(p, id)| {
+            let inferred = id.map_or(Ty::Unknown, |id| pass.local_ty(id));
+            let ty = match id.and_then(|id| pass.annotated.get(&id)) {
                 Some(annotation) => fill_unknown(inferred, annotation),
                 None => inferred,
             };
@@ -448,13 +439,14 @@ pub(super) fn infer_def_body(def: &super::Def<'_>, ctx: &BodyCtx<'_>) -> BodyRes
         Some(annotation) => fill_unknown(pass.return_ty, &annotation),
         None => pass.return_ty,
     };
-    // Only now: a parameter's own type, above, doesn't come from a `let` that
-    // hides it.
-    fill_written(&mut pass.locals, &pass.written_types);
+    // Only now: a parameter's own type, above, doesn't come from an ink
+    // `~ temp` with its name.
+    fill_written(&mut pass.locals, &pass.declared);
 
     BodyResult {
         params: param_types,
         locals: pass.locals,
+        temps,
         return_ty,
         has_value_return: pass.has_value_return,
         calls: pass.calls,
@@ -468,7 +460,11 @@ pub(super) fn infer_def_body(def: &super::Def<'_>, ctx: &BodyCtx<'_>) -> BodyRes
         effect_faults_refined: pass.effect_faults_refined,
         value_calls: pass.value_calls,
         direct_call_arg_mismatches: pass.direct_call_arg_mismatches,
-        typed_assign_mismatches: pass.typed_assign_mismatches,
+        typed_assign_mismatches: pass
+            .typed_assign_mismatches
+            .into_iter()
+            .map(|(fact, _)| fact)
+            .collect(),
         field_assign_mismatches: pass.field_assign_mismatches,
         index_mismatches: pass.index_mismatches,
         unknown_field_reads: pass
@@ -525,81 +521,6 @@ fn fold_literal_int_bound(expr: &Expr) -> Option<i64> {
     }
 }
 
-/// Issue #1910: every bare name a lambda's own block body directly binds —
-/// `TempDecl`, a `for` loop's `var_name`/`val_name`, or an `if`/`while`
-/// `EXPR as NAME` binding — collected recursively through `if`/`while`/`for`
-/// nesting, together with the binding's own name-range and (`TempDecl` only)
-/// its written ascription. Used by `InferPass::infer_lambda` two ways: the
-/// name-only projection (`.keys()`) extends its `self.locals` shadow past
-/// just the lambda's own params (see that call site's own doc: any of these
-/// can collide with an enclosing same-named local exactly the way an
-/// unshadowed param would), and the full range/ascription pair is issue
-/// #1770's per-lambda escape-check frame source — the diagnostic anchor and
-/// annotation-exemption input `strict::collect_temps` already produces for a
-/// top-level def's own body, just scoped to this lambda's own frame instead.
-///
-/// Deliberately does **not** recurse into a nested `Expr::Lambda` (there is
-/// none to walk into here regardless — `BlockStmt` only carries expressions,
-/// and a lambda literal nested inside one of those is a leaf as far as this
-/// binding collection is concerned): a nested lambda's own body binds its
-/// own names, shadowed (and — since #1770 — escape-checked) by *its own*
-/// `infer_lambda` call when that literal is walked, not this one's.
-///
-/// `pub(crate)` (issue #2764 review) so `option_conditions::walk_expr_for_
-/// lambdas` can reuse the identical name set to *prune* a lambda's own
-/// bindings out of the enclosing def's `MistypeCtx::locals` before checking
-/// the lambda's block body: `structs::resolved_symbol_ty` looks up a
-/// Param/Temp by bare name, and a lambda-own binding that shadows an outer
-/// same-named local must not resolve to the outer binding's type while its
-/// own block body is being checked — this function is exactly the set that
-/// needs to disappear from the lookup for that body's own checks.
-pub(crate) fn lambda_own_bindings(
-    stmts: &[brink_ir::BlockStmt],
-    out: &mut BTreeMap<String, (TextRange, Option<brink_ir::TypeExpr>)>,
-) {
-    fn walk_if(
-        i: &brink_ir::IfStmt,
-        out: &mut BTreeMap<String, (TextRange, Option<brink_ir::TypeExpr>)>,
-    ) {
-        if let Some(b) = &i.binding {
-            out.insert(b.text.clone(), (b.range, None));
-        }
-        lambda_own_bindings(&i.body, out);
-        match &i.else_branch {
-            Some(brink_ir::ElseBranch::ElseIf(nested)) => walk_if(nested, out),
-            Some(brink_ir::ElseBranch::Else(body)) => lambda_own_bindings(body, out),
-            None => {}
-        }
-    }
-    for s in stmts {
-        match s {
-            brink_ir::BlockStmt::TempDecl(t) => {
-                out.insert(t.name.text.clone(), (t.name.range, t.annotation.clone()));
-            }
-            brink_ir::BlockStmt::If(i) => walk_if(i, out),
-            brink_ir::BlockStmt::While(w) => {
-                if let Some(b) = &w.binding {
-                    out.insert(b.text.clone(), (b.range, None));
-                }
-                lambda_own_bindings(&w.body, out);
-            }
-            brink_ir::BlockStmt::For(f) => {
-                out.insert(f.var_name.text.clone(), (f.var_name.range, None));
-                if let Some(v) = &f.val_name {
-                    out.insert(v.text.clone(), (v.range, None));
-                }
-                lambda_own_bindings(&f.body, out);
-            }
-            brink_ir::BlockStmt::Assignment(_)
-            | brink_ir::BlockStmt::Return(_)
-            | brink_ir::BlockStmt::Break(_)
-            | brink_ir::BlockStmt::Continue(_)
-            | brink_ir::BlockStmt::ExprStmt(_)
-            | brink_ir::BlockStmt::Await(_) => {}
-        }
-    }
-}
-
 /// The type of `-x`: `-true` is the int -1.
 fn negated(ty: Ty) -> Ty {
     if ty == Ty::Bool { Ty::Int } else { ty }
@@ -642,9 +563,12 @@ fn fill_unknown(inferred: Ty, annotation: &Ty) -> Ty {
 }
 
 /// [`fill_unknown`] for the variables that have a written type.
-fn fill_written(types: &mut BTreeMap<String, Ty>, written: &BTreeMap<String, Option<Ty>>) {
-    for (name, annotation) in written {
-        if let (Some(ty), Some(annotation)) = (types.get_mut(name), annotation) {
+fn fill_written(
+    types: &mut BTreeMap<DefinitionId, Ty>,
+    declared: &BTreeMap<DefinitionId, DeclaredTemp>,
+) {
+    for (id, temp) in declared {
+        if let (Some(ty), Some(annotation)) = (types.get_mut(id), &temp.written) {
             *ty = fill_unknown(std::mem::replace(ty, Ty::Unknown), annotation);
         }
     }
@@ -704,13 +628,29 @@ fn mixed_tower_result(op: InfixOp, l: &Ty, r: &Ty) -> Option<Ty> {
     Some(Ty::Tower(*kind))
 }
 
+/// A temp that the current frame declares: `~ temp`, `let`, `for`, `if … as`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DeclaredTemp {
+    /// The name in its last declaration. In ink, each `~ temp x` in a knot
+    /// declares the same `x`.
+    name: Name,
+    /// The type that is written on it, or `None` if it has none, or if two
+    /// declarations differ. Unlike `InferPass::annotated`, a parameter's type
+    /// is never here: an unannotated copy must not get that (RULED #1912).
+    written: Option<Ty>,
+    /// Whether its last declaration has a type.
+    annotated: bool,
+}
+
+/// Local variables are keyed by their own id, never by name: a block, loop or
+/// lambda can declare one with the name of another (issue #3848).
 #[expect(
     clippy::struct_excessive_bools,
     reason = "accumulator for the same independent facts BodyResult carries"
 )]
 struct InferPass<'a, 'b> {
     ctx: &'a BodyCtx<'b>,
-    locals: BTreeMap<String, Ty>,
+    locals: BTreeMap<DefinitionId, Ty>,
     return_ty: Ty,
     /// See [`BodyResult::has_value_return`] — set the moment any
     /// `return <expr>` is walked, anywhere in the body.
@@ -730,59 +670,45 @@ struct InferPass<'a, 'b> {
     effect_faults: bool,
     /// NS-A4 / F29(a): the refined faults bit (see `BodyResult`'s field).
     effect_faults_refined: bool,
-    /// The type that is written on each temp of this frame, or `None` if one
-    /// has none, or if two temps of the same name differ. Unlike `annotated`,
-    /// it has no parameters, whose types an unannotated copy must not get
-    /// (RULED #1912).
-    written_types: BTreeMap<String, Option<Ty>>,
-    /// Resolvable annotation/ascription types by local name — params up
+    /// The temps that this frame declares, without its parameters.
+    declared: BTreeMap<DefinitionId, DeclaredTemp>,
+    /// Resolvable annotation/ascription types of locals — params up
     /// front, temps added as their declarations are walked. Consulted only
     /// as a *fallback* at consumption sites where the body-derived type is
     /// still `Unknown` (call-position callee lookup, the end-of-walk
     /// signature overlay) — never joined into the lattice, so E063's
     /// two-independent-derivations comparison stays intact.
-    annotated: BTreeMap<String, Ty>,
+    annotated: BTreeMap<DefinitionId, Ty>,
     value_calls: Vec<ValueCallFact>,
     /// See [`BodyResult::direct_call_arg_mismatches`] — accumulated the
     /// same way `value_calls` is, during the one body walk.
     direct_call_arg_mismatches: Vec<DirectCallArgMismatch>,
     /// See [`BodyResult::typed_assign_mismatches`] — accumulated the same
-    /// way `direct_call_arg_mismatches` is, during the one body walk.
-    typed_assign_mismatches: Vec<TypedAssignMismatch>,
+    /// way `direct_call_arg_mismatches` is, during the one body walk. Each
+    /// with what it assigns to.
+    typed_assign_mismatches: Vec<(TypedAssignMismatch, DefinitionId)>,
     /// See [`BodyResult::field_assign_mismatches`] — accumulated the same
     /// way `typed_assign_mismatches` is, during the one body walk.
     field_assign_mismatches: Vec<FieldAssignMismatch>,
-    /// See [`UnknownFieldRead`]. The name beside a read is an unannotated
+    /// See [`UnknownFieldRead`]. The variable beside a read is an unannotated
     /// temp whose shape was only inferred: the read is dropped if that temp
-    /// is reassigned anywhere in its frame, the same rule a write to one
-    /// follows (issue #2906). [`Self::settle_unknown_field_reads_from`]
-    /// decides that and clears the name.
-    unknown_field_reads: Vec<(UnknownFieldRead, Option<String>)>,
+    /// is reassigned anywhere, the same rule a write to one follows (issue
+    /// #2906). [`Self::settle_unknown_field_reads`] decides that.
+    unknown_field_reads: Vec<(UnknownFieldRead, Option<DefinitionId>)>,
     /// See [`BodyResult::index_mismatches`].
     index_mismatches: Vec<IndexMismatch>,
     /// Issue #2906: an unannotated `~ temp name = expr` local's own
-    /// initializer-inferred shape, by name — recorded only when `expr`'s
+    /// initializer-inferred shape — recorded only when `expr`'s
     /// own inferred type is a concrete `Ty::Struct(_)` (mirrors
-    /// [`Self::annotated`]'s "resolvable declared shape by name" role, but
+    /// [`Self::annotated`]'s "resolvable declared shape" role, but
     /// derived from the initializer instead of a written ascription).
     /// [`Self::check_declared_field_assign_target`]'s Temp arm consults
     /// this only as a fallback, after `annotated` — an explicit ascription
     /// always wins. Re-keyed (inserted) every time an unannotated `TempDecl`
-    /// for that name is walked, so a same-named redeclaration always
-    /// reflects its own, freshest initializer shape.
-    ///
-    /// BLOCKING review finding on issue #2906's own PR: this used to be
-    /// deliberately flat/cumulative, excluded from [`FrameSnapshot`] — the
-    /// doc here claimed a lambda-local shadow's imprecision was
-    /// under-detection-only, never a false positive. That claim was wrong: a
-    /// lambda-local `~ temp p = …` permanently clobbers an *outer* `p`'s
-    /// entry with nothing to undo it once the lambda's frame closes, so a
-    /// later outer `p.field = …` reads the lambda's stale shape — a false
-    /// positive/negative on a receiver the lambda never touches. Now part of
-    /// [`FrameSnapshot`], restored on lambda-frame close exactly like
-    /// `annotated` already is, for the identical reason.
-    temp_init_shapes: BTreeMap<String, Ty>,
-    /// Issue #2906: every Temp bare-name (`~ name = expr`, any `AssignOp`,
+    /// for that variable is walked, so ink's second `~ temp` of one name
+    /// always reflects its own, freshest initializer shape.
+    temp_init_shapes: BTreeMap<DefinitionId, Ty>,
+    /// Issue #2906: every Temp (`~ name = expr`, any `AssignOp`,
     /// **or a `ref`-out call-site rebind** — see
     /// [`Self::record_ref_param_writes`]) reassigned anywhere in this walk —
     /// the conservative gate `resolve_pending_field_assign_mismatches`
@@ -793,28 +719,20 @@ struct InferPass<'a, 'b> {
     /// `self.locals`' own final type: `Ty::unify`'s identity rule
     /// (`unify(Struct(_), Unknown) == Struct(_)`, `infer/ty.rs`) means a
     /// reassignment to something *unresolvable* (an unannotated call
-    /// result, say) never disturbs `self.locals[name]` at all — it would
+    /// result, say) never disturbs its entry in `self.locals` at all — it would
     /// stay the original `Struct` shape, silently masking exactly the
     /// "reassigned to an unknown shape" case issue #2906 calls out as
     /// unsafe to trust. A reassignment to a different *concrete* shape does
-    /// separately drive `self.locals[name]` to `Ty::Conflicted` (already
+    /// separately drive that entry to `Ty::Conflicted` (already
     /// caught by the existing `root_ty.is_unresolved()` guard), but this
     /// set catches both cases uniformly with one mechanism rather than
     /// relying on two.
     ///
-    /// Now part of [`FrameSnapshot`] (see `temp_init_shapes`'s own doc for
-    /// why), restored on lambda-frame close alongside it. Also no longer
-    /// cleared by a same-named `TempDecl` redeclaration (a second BLOCKING
-    /// review finding): `register_temp_init_shape` used to unconditionally
-    /// `.remove()` a name's entry here on every redeclaration, which could
-    /// erase reassignment history a still-*pending* fact staged between the
-    /// reassignment and the redeclaration depended on — dropped rather than
-    /// fixed with a resolve-at-redeclaration-point, per the finding's own
-    /// "over-conservative but sound" alternative: once a name has been
-    /// reassigned to something untrustworthy anywhere in this walk, every
-    /// `temp_init_shapes` fact for that bare name — past or future
-    /// redeclaration alike — stays conservatively withdrawn.
-    reassigned_temps: BTreeSet<String>,
+    /// Never cleared by a second `~ temp` of the same name either: that would
+    /// erase history that a fact still *pending* from before it depends on.
+    /// Once a variable has been reassigned anywhere in this walk, every
+    /// `temp_init_shapes` fact for it stays conservatively withdrawn.
+    reassigned_temps: BTreeSet<DefinitionId>,
     /// Issue #2906: `field_assign_mismatches` facts whose root type came
     /// from `temp_init_shapes` rather than an explicit annotation/global —
     /// staged here instead of pushed straight into `field_assign_mismatches`
@@ -822,10 +740,9 @@ struct InferPass<'a, 'b> {
     /// the point of the write) is known. Drained into
     /// `field_assign_mismatches` by
     /// [`Self::resolve_pending_field_assign_mismatches`], called once from
-    /// [`Self::finish_walk`] after the whole body (including every nested
-    /// lambda, since this pass shares one flat namespace across lambda
-    /// frames — see `temp_init_shapes`'s doc) has been walked.
-    pending_inferred_field_assign_mismatches: Vec<FieldAssignMismatch>,
+    /// [`Self::finish_walk`] after the whole body has been walked. Each with
+    /// its root.
+    pending_inferred_field_assign_mismatches: Vec<(FieldAssignMismatch, DefinitionId)>,
     /// See [`BodyResult::lambda_annotation_mismatches`] — accumulated the
     /// same way `typed_assign_mismatches` is, pushed by [`Self::infer_lambda`]
     /// itself rather than snapshotted/restored per lambda frame: a mismatch
@@ -840,7 +757,7 @@ struct InferPass<'a, 'b> {
     /// pushed by [`Self::infer_lambda`] itself.
     lambda_escapes: Vec<LambdaEscapeSlot>,
     /// See [`BodyResult::lambda_locals`].
-    lambda_locals: Vec<LambdaLocals>,
+    lambda_locals: BTreeMap<DefinitionId, Ty>,
     /// See [`BodyResult::array_remove_calls`] — accumulated the same way
     /// `value_calls` is, during the one body walk.
     array_remove_calls: Vec<TextRange>,
@@ -849,11 +766,13 @@ struct InferPass<'a, 'b> {
     created_fn_values: BTreeSet<DefinitionId>,
     /// T2 §8 precision rung (docs/effects-spec.md §6 item 3/§8, issue #872;
     /// widened to a *set* by Fork A, issue #1726): every write (`TempDecl`
-    /// initializer or bare-`Path` `Assignment`) to a Temp local, by name,
-    /// folded into the [`LocalFnOrigins`] summary of what that name can hold.
+    /// initializer or bare-`Path` `Assignment`) to a Temp local, folded into
+    /// the [`LocalFnOrigins`] summary of what that local can hold.
     /// Param writes are deliberately not recorded here for narrowing purposes
     /// (see [`InferPass::local_call_origin`]'s doc) — a Param carries an
     /// implicit caller-provided initial value no write summary can ever see.
+    /// A lambda's own parameter carries one too, but is a Temp, so
+    /// [`InferPass::infer_lambda`] records it as an untraced write.
     ///
     /// Consulted only after the whole body is walked
     /// ([`InferPass::resolve_pending_value_calls`]) — a single-pass "as
@@ -862,52 +781,18 @@ struct InferPass<'a, 'b> {
     /// earlier-positioned call on the next iteration. Whole-body-final
     /// summaries close that hole: the narrowed edge set is the join over
     /// *every* write's origin, so a loop-carried reassignment is already
-    /// covered rather than needing to poison the name.
-    local_fn_origins: BTreeMap<String, LocalFnOrigins>,
+    /// covered rather than needing to poison the local.
+    local_fn_origins: BTreeMap<DefinitionId, LocalFnOrigins>,
     /// Every value-call site's narrowing candidate, recorded during the walk
     /// and resolved once by [`InferPass::resolve_pending_value_calls`] after
     /// the whole body (and therefore `local_fn_origins`) is final.
     pending_value_calls: Vec<ValueCallOrigin>,
-    /// Issue #1779: a reference count, by name, of every param belonging to
-    /// a lambda we are *currently* walking the body of (any depth of
-    /// nesting). Non-empty for a name for as long as
-    /// [`InferPass::infer_lambda`] is walking that lambda's `stmts` **and**
-    /// its tail/expr value — see that function's doc for why the count must
-    /// bracket both.
-    ///
-    /// A lambda's own params are recorded as `SymbolKind::Temp`, the exact
-    /// same project-wide, flat, by-*name* keyspace an enclosing `~ temp` (or
-    /// a `for` binding) gets (`symbols/project.rs::walk_lambda`) — so a
-    /// lambda param can collide by name with an unrelated enclosing Temp.
-    /// Unlike a genuine `~ temp`, though, a lambda param is never written by
-    /// a `TempDecl`/`Assignment` this pass observes — it is bound
-    /// implicitly by whatever the caller passes at the call site, exactly
-    /// like one of *this* definition's own declared params
-    /// ([`InferPass::local_call_origin`]'s `SymbolKind::Param` arm already
-    /// refuses to trust those as `Local`, for the identical reason: "carries
-    /// an implicit caller-provided initial value [the local write summary]
-    /// never sees"). `local_call_origin` consults this map to apply the same
-    /// refusal to a lambda's own param, for as long as we are inside that
-    /// lambda (or a lambda nested within it) — whatever
-    /// `self.local_fn_origins[name]` currently holds could be an unrelated
-    /// enclosing local's own summary (inherited, unmodified, from before we
-    /// ever entered this lambda) or a join corrupted by a write this
-    /// lambda made to its *own* same-named param; neither bounds what this
-    /// lambda's param can actually hold.
-    ///
-    /// A reference count, not a flat set, so two sibling lambdas that reuse
-    /// the same param name don't leak into each other (each push/pop pair
-    /// is exactly balanced), and a nested lambda re-using an enclosing
-    /// lambda's own param name still counts once per active frame.
-    lambda_param_names: BTreeMap<String, u32>,
-    /// §6.1 (issue #1680): this definition's own params by name → declaration
+    /// §6.1 (issue #1680): this definition's own params → declaration
     /// index, restricted to the params a row variable may legally be minted
     /// for. `ref` params are excluded at construction: the slot aliases the
     /// caller's storage, so what it holds at the call-through site is not
     /// pinned by the argument the caller passed.
-    param_index: BTreeMap<String, u32>,
-    /// This def's own parameter names, `ref` ones included.
-    param_names: BTreeSet<String>,
+    param_index: BTreeMap<DefinitionId, u32>,
     /// §6.1: the indices in [`Self::param_index`] the body **writes** —
     /// assigns to directly, or hands to a `ref` slot. A written param no
     /// longer holds the caller's argument at every read, so it cannot carry a
@@ -959,27 +844,9 @@ struct InferPass<'a, 'b> {
 struct FrameSnapshot {
     return_ty: Ty,
     has_value_return: bool,
-    locals: BTreeMap<String, Ty>,
-    annotated: BTreeMap<String, Ty>,
-    written_types: BTreeMap<String, Option<Ty>>,
-    local_fn_origins: BTreeMap<String, LocalFnOrigins>,
-    /// BLOCKING review finding on issue #2906's own PR: these two used to be
-    /// deliberately excluded here as "cumulative/flat, like
-    /// `lambda_annotation_mismatches`" — but unlike that field, a lambda-local
-    /// shadow of an outer `~ temp` (`let p = Other {…}; let f = ||: int { let
-    /// p = Point {…}; 0 }; p.y = 1.0;`) permanently clobbers the outer `p`'s
-    /// entry with the lambda's own, with nothing to undo it once the lambda's
-    /// frame closes — a false positive (or false negative) on the *outer*
-    /// `p`, not the conservative-only "under-detection" the old doc claimed
-    /// was the only failure mode. `annotated` is frame-scoped for exactly
-    /// this same shadowing hazard; these now are too. See
-    /// `InferPass::infer_lambda`'s own call to
-    /// `resolve_lambda_pending_field_assign_mismatches` for the companion
-    /// half of this fix — the facts staged *during* a lambda's own frame
-    /// must be resolved against the lambda's own reassignment history before
-    /// that history is rolled back here.
-    temp_init_shapes: BTreeMap<String, Ty>,
-    reassigned_temps: BTreeSet<String>,
+    locals: BTreeMap<DefinitionId, Ty>,
+    declared: BTreeMap<DefinitionId, DeclaredTemp>,
+    local_fn_origins: BTreeMap<DefinitionId, LocalFnOrigins>,
 }
 
 /// Fork A (issue #1726): what one Temp local can hold, summarized over every
@@ -1007,7 +874,7 @@ struct FrameSnapshot {
 /// project.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct LocalFnOrigins {
-    /// The creation targets this name's writes traced to, sorted.
+    /// The creation targets this local's writes traced to, sorted.
     targets: BTreeSet<DefinitionId>,
     /// At least one write's value did not trace to a creation site.
     untraced: bool,
@@ -1024,10 +891,10 @@ enum ValueCallOrigin {
     /// The callee is a bare Temp local reference (never a Param — see
     /// [`InferPass::local_call_origin`]'s doc for why a Param can't be
     /// trusted here). Resolved post-walk: narrowable to the join over every
-    /// creation target `name`'s writes traced to, and only if *every* write
+    /// creation target its writes traced to, and only if *every* write
     /// traced (Fork A, issue #1726 — see
     /// [`InferPass::resolve_pending_value_calls`]).
-    Local(String),
+    Local(DefinitionId),
     /// The callee is *itself* (optionally through one or more `bind(…)`
     /// wrappers) an `#fn(target, …)` literal evaluated fresh at this call
     /// site — no stored value, so no write-count question applies; always
@@ -1054,7 +921,12 @@ impl InferPass<'_, '_> {
     // ── Definitions / resolution ──────────────────────────────────────
 
     fn resolve(&self, range: TextRange) -> Option<DefinitionId> {
-        self.ctx.resolution_by_range.get(&range_key(range)).copied()
+        self.ctx.resolve(range)
+    }
+
+    /// What the walk so far says about a local's type.
+    fn local_ty(&self, local: DefinitionId) -> Ty {
+        self.locals.get(&local).cloned().unwrap_or(Ty::Unknown)
     }
 
     fn ty_of_def(&mut self, def: DefinitionId) -> Ty {
@@ -1072,9 +944,7 @@ impl InferPass<'_, '_> {
             return self.infer_native_fn_value(def);
         }
         match info.kind {
-            SymbolKind::Param | SymbolKind::Temp => {
-                self.locals.get(&info.name).cloned().unwrap_or(Ty::Unknown)
-            }
+            SymbolKind::Param | SymbolKind::Temp => self.local_ty(def),
             SymbolKind::Variable | SymbolKind::Constant => {
                 // Record the reference regardless of whether `ctx.globals`
                 // has an entry for it — a pre-scan call (empty/placeholder
@@ -1216,9 +1086,7 @@ impl InferPass<'_, '_> {
         if !matches!(info.kind, SymbolKind::Param | SymbolKind::Temp) {
             return;
         }
-        let name = info.name.clone();
-        let cur = self.locals.get(&name).cloned().unwrap_or(Ty::Unknown);
-        self.locals.insert(name, unify(&cur, ty));
+        self.bind_local(def, ty);
     }
 
     /// Whether `expr` is exactly the expression shape [`Self::observe`]
@@ -1245,29 +1113,83 @@ impl InferPass<'_, '_> {
         matches!(info.kind, SymbolKind::Param | SymbolKind::Temp)
     }
 
-    /// Record a temp in `written_types`.
-    fn declare(&mut self, name: &str, written: Option<Ty>) {
-        self.written_types
-            .entry(name.to_owned())
+    /// Record a temp in `declared`, and give the variable that it declares.
+    fn declare(&mut self, name: &Name, written: Option<Ty>) -> DefinitionId {
+        let id = self
+            .resolve(name.range)
+            .unwrap_or_else(|| super::unreferenced_temp_id(name));
+        let annotated = written.is_some();
+        self.declared
+            .entry(id)
             .and_modify(|earlier| {
-                if *earlier != written {
-                    *earlier = None;
+                earlier.name = name.clone();
+                earlier.annotated = annotated;
+                if earlier.written != written {
+                    earlier.written = None;
                 }
             })
-            .or_insert(written);
+            .or_insert_with(|| DeclaredTemp {
+                name: name.clone(),
+                written,
+                annotated,
+            });
+        id
     }
 
-    /// Record a `~ temp name: T = …` ascription in the annotated-fallback
-    /// map (same role as a param annotation — see the field's doc).
-    fn register_ascription(&mut self, t: &brink_ir::TempDecl) {
+    /// [`Self::declare`] for a `~ temp` or `let`. Its ascription is also
+    /// recorded in the annotated-fallback map (same role as a param
+    /// annotation — see the field's doc).
+    fn declare_temp(&mut self, t: &brink_ir::TempDecl) -> DefinitionId {
         let ty = t
             .annotation
             .as_ref()
             .and_then(|te| crate::annotations::resolve(te, &self.ctx.type_names()));
-        if let Some(ty) = &ty {
-            self.annotated.insert(t.name.text.clone(), ty.clone());
+        let id = self.declare(&t.name, ty.clone());
+        if let Some(ty) = ty {
+            self.annotated.insert(id, ty);
         }
-        self.declare(&t.name.text, ty);
+        id
+    }
+
+    /// The end of a `~ temp` or `let`, once its initializer has a type.
+    fn bind_temp(&mut self, t: &brink_ir::TempDecl, id: DefinitionId, ty: &Ty) {
+        // Issue #1877: the initializer's own type checked against
+        // this `~ temp`'s explicit ascription, if any.
+        self.check_declared_temp_init(t, id, ty);
+        self.register_temp_init_shape(t, id, ty);
+        self.bind_local(id, ty);
+        // T2 §8 (issue #872): track this write towards the local's
+        // whole-body write summary — see `bump_local_write`.
+        let origin = t
+            .value
+            .as_ref()
+            .and_then(|e| self.fn_literal_write_origin(e));
+        self.bump_local_write(id, origin);
+    }
+
+    /// See [`super::BodyTypes::temps`]. A used local that this body doesn't
+    /// declare gets its name from the index.
+    fn temps(&self, params: &[Option<DefinitionId>]) -> BTreeMap<DefinitionId, TempSlot> {
+        self.locals
+            .keys()
+            .filter(|id| !params.contains(&Some(**id)))
+            .filter_map(|id| {
+                let slot = if let Some(temp) = self.declared.get(id) {
+                    TempSlot {
+                        name: temp.name.text.clone(),
+                        declaration: Some(temp.name.range),
+                        annotated: temp.annotated,
+                    }
+                } else {
+                    TempSlot {
+                        name: self.ctx.index.symbols.get(id)?.name.clone(),
+                        declaration: None,
+                        annotated: false,
+                    }
+                };
+                Some((*id, slot))
+            })
+            .collect()
     }
 
     /// Issue #1877 (the remainder of #1864 PR #1875 left): check a `~ temp
@@ -1284,14 +1206,14 @@ impl InferPass<'_, '_> {
     /// check today; no double-report risk *on this exact write* (unlike
     /// `check_declared_assign_target`'s Temp case below), since this runs
     /// once per declaration, before `bind_local` ever touches `self.locals`
-    /// for this name. A *later* read of the same temp can still
+    /// for this variable. A *later* read of the same temp can still
     /// independently conflict it (e.g. `~ temp t: int = "hi"\n~ return t +
     /// 1`), which `check_escapes` reports as `E066` for the same
     /// disagreement —
     /// [`Self::drop_typed_assign_mismatches_conflicted_by_a_later_read`]
     /// (called post-walk, from `infer_def_body` via [`Self::finish_walk`])
     /// is what actually prevents that double-report, not anything here.
-    fn check_declared_temp_init(&mut self, t: &brink_ir::TempDecl, found: &Ty) {
+    fn check_declared_temp_init(&mut self, t: &brink_ir::TempDecl, id: DefinitionId, found: &Ty) {
         if found.is_unresolved() {
             return;
         }
@@ -1302,12 +1224,13 @@ impl InferPass<'_, '_> {
         if declared.is_unresolved() || assignable(&declared, found) {
             return;
         }
-        self.typed_assign_mismatches.push(TypedAssignMismatch {
+        let fact = TypedAssignMismatch {
             range: t.name.range,
             target: t.name.text.clone(),
             expected: declared,
             found: found.clone(),
-        });
+        };
+        self.typed_assign_mismatches.push((fact, id));
     }
 
     /// The type of the value that a declaration starts with.
@@ -1395,11 +1318,10 @@ impl InferPass<'_, '_> {
         let declared = match info.kind {
             SymbolKind::Variable | SymbolKind::Constant => self.ctx.globals.get(&def).cloned(),
             SymbolKind::Temp => {
-                let cur = self.locals.get(&info.name).cloned().unwrap_or(Ty::Unknown);
-                if unify(&cur, found).is_conflicted() {
+                if unify(&self.local_ty(def), found).is_conflicted() {
                     return; // `check_escapes` (E066) already reports this write.
                 }
-                self.annotated.get(&info.name).cloned()
+                self.annotated.get(&def).cloned()
             }
             _ => None,
         };
@@ -1407,12 +1329,13 @@ impl InferPass<'_, '_> {
         if declared.is_unresolved() || assignable(&declared, found) {
             return;
         }
-        self.typed_assign_mismatches.push(TypedAssignMismatch {
+        let fact = TypedAssignMismatch {
             range: p.range,
             target: info.name.clone(),
             expected: declared,
             found: found.clone(),
-        });
+        };
+        self.typed_assign_mismatches.push((fact, def));
     }
 
     /// Issue #1900 (split from #1864/#1877 — PR #1899's own review flagged
@@ -1532,10 +1455,10 @@ impl InferPass<'_, '_> {
             SymbolKind::Variable | SymbolKind::Constant => {
                 (self.ctx.globals.get(&def).cloned(), false)
             }
-            SymbolKind::Param => (self.annotated.get(&info.name).cloned(), false),
-            SymbolKind::Temp => match self.annotated.get(&info.name).cloned() {
+            SymbolKind::Param => (self.annotated.get(&def).cloned(), false),
+            SymbolKind::Temp => match self.annotated.get(&def).cloned() {
                 Some(ty) => (Some(ty), false),
-                None => (self.temp_init_shapes.get(&info.name).cloned(), true),
+                None => (self.temp_init_shapes.get(&def).cloned(), true),
             },
             _ => (None, false),
         };
@@ -1557,7 +1480,8 @@ impl InferPass<'_, '_> {
         // anywhere in scope. An annotation/global-sourced fact keeps its
         // existing unconditional-record behavior unchanged.
         if from_inferred_init {
-            self.pending_inferred_field_assign_mismatches.push(fact);
+            self.pending_inferred_field_assign_mismatches
+                .push((fact, def));
         } else {
             self.field_assign_mismatches.push(fact);
         }
@@ -1566,44 +1490,21 @@ impl InferPass<'_, '_> {
     /// Issue #2906: seed [`Self::temp_init_shapes`]'s fallback for an
     /// unannotated `~ temp name = expr` whose initializer resolved to a
     /// concrete `Ty::Struct(name)` — the initializer-derived counterpart of
-    /// [`Self::register_ascription`], called from the identical two
-    /// `TempDecl` call sites right alongside it.
+    /// [`Self::declare_temp`]'s ascription.
     ///
     /// A no-op (indeed, an explicit clear) whenever `t` carries its own
     /// ascription: that temp's shape already flows through `self.annotated`,
     /// checked first by `check_declared_field_assign_target`, so there is
     /// nothing for this fallback to usefully hold. Also clears (rather than
     /// leaving stale) whenever `ty` is not `Ty::Struct(_)` — every branch
-    /// re-keys `temp_init_shapes` for this exact name unconditionally, so a
-    /// same-named redeclaration (`~ temp p = …` appearing twice in the same
+    /// re-keys `temp_init_shapes` for this variable unconditionally, so a
+    /// same-named redeclaration in ink (`~ temp p = …` appearing twice in the same
     /// scope) always reflects only its own, freshest initializer shape.
-    ///
-    /// BLOCKING review finding on issue #2906's own PR: this used to also
-    /// unconditionally `self.reassigned_temps.remove(&t.name.text)` here —
-    /// but `pending_inferred_field_assign_mismatches` is resolved once,
-    /// post-walk, so a *later* redeclaration erasing the reassignment
-    /// history a fact staged *earlier* (between the reassignment and this
-    /// redeclaration) depended on retroactively un-withdraws that fact.
-    /// Dropped rather than patched with a resolve-at-redeclaration-point,
-    /// per the finding's own sound-but-conservative alternative: once a bare
-    /// name has been reassigned to something untrustworthy anywhere in this
-    /// walk, every `temp_init_shapes` fact for it — past or future
-    /// redeclaration alike — stays withdrawn. `reassigned_temps` is only
-    /// ever cleared now by a lambda-frame restore (see `FrameSnapshot`'s
-    /// doc), never by a same-scope redeclaration.
-    fn register_temp_init_shape(&mut self, t: &brink_ir::TempDecl, ty: &Ty) {
-        if t.annotation.is_some() {
-            self.temp_init_shapes.remove(&t.name.text);
-            return;
-        }
-        match ty {
-            Ty::Struct(_) => {
-                self.temp_init_shapes
-                    .insert(t.name.text.clone(), ty.clone());
-            }
-            _ => {
-                self.temp_init_shapes.remove(&t.name.text);
-            }
+    fn register_temp_init_shape(&mut self, t: &brink_ir::TempDecl, id: DefinitionId, ty: &Ty) {
+        if t.annotation.is_none() && matches!(ty, Ty::Struct(_)) {
+            self.temp_init_shapes.insert(id, ty.clone());
+        } else {
+            self.temp_init_shapes.remove(&id);
         }
     }
 
@@ -1628,7 +1529,7 @@ impl InferPass<'_, '_> {
             return;
         };
         if info.kind == SymbolKind::Temp {
-            self.reassigned_temps.insert(info.name.clone());
+            self.reassigned_temps.insert(def);
         }
     }
 
@@ -1637,63 +1538,26 @@ impl InferPass<'_, '_> {
     /// root was ever reassigned ([`Self::reassigned_temps`]) anywhere in
     /// this walk — see `reassigned_temps`'s own doc for why that has to be
     /// tracked explicitly rather than read back from `self.locals`'s final
-    /// type. Called once, after the whole body (every nested lambda
-    /// included — this pass shares one flat frame-independent namespace for
-    /// both maps, see `temp_init_shapes`'s doc) has been walked, mirroring
+    /// type. Called once, after the whole body has been walked, mirroring
     /// [`Self::drop_typed_assign_mismatches_conflicted_by_a_later_read`]'s
     /// identical "resolve once every write is known" shape for the sibling
     /// `typed_assign_mismatches` fact.
     fn resolve_pending_field_assign_mismatches(&mut self) {
-        self.resolve_pending_field_assign_mismatches_from(0);
+        let facts = std::mem::take(&mut self.pending_inferred_field_assign_mismatches);
+        self.field_assign_mismatches.extend(
+            facts
+                .into_iter()
+                .filter(|(_, root)| !self.reassigned_temps.contains(root))
+                .map(|(fact, _)| fact),
+        );
     }
 
-    /// The frame-scoped half of the fix for a BLOCKING review finding on
-    /// issue #2906's own PR: `temp_init_shapes`/`reassigned_temps` are now
-    /// part of [`FrameSnapshot`], restored (rolled back to the enclosing
-    /// frame's state) when a lambda's own body-block frame closes — but
-    /// `pending_inferred_field_assign_mismatches` is deliberately *not*
-    /// frame-scoped (facts a nested lambda stages must still survive into
-    /// the enclosing body's own result, same as `lambda_annotation_mismatches`).
-    /// That split means a fact staged *during* the lambda's own frame must be
-    /// resolved against the lambda's own `reassigned_temps` — which is about
-    /// to be rolled back — before [`InferPass::restore_frame`] runs, or the
-    /// lambda's own reassignment history is lost to it forever (silently
-    /// under-withdrawing, or worse, over-reporting, depending on what the
-    /// enclosing frame's `reassigned_temps` happened to hold instead).
-    ///
-    /// `mark` is the length of `pending_inferred_field_assign_mismatches`
-    /// captured right after [`InferPass::frame_snapshot`] was taken, i.e.
-    /// before this lambda's own body walk pushed anything — so only the
-    /// facts *this* frame staged are drained and resolved here, via
-    /// [`Vec::split_off`]; every fact staged before the lambda opened (by the
-    /// enclosing frame, or by an earlier sibling lambda) is left untouched,
-    /// to be resolved later — by an enclosing lambda's own call to this
-    /// method, or by [`Self::resolve_pending_field_assign_mismatches`] at
-    /// [`Self::finish_walk`] — against the *whole* walk's eventual
-    /// reassignment history, exactly as before this fix.
-    fn resolve_pending_field_assign_mismatches_from(&mut self, mark: usize) {
-        let facts = self
-            .pending_inferred_field_assign_mismatches
-            .split_off(mark.min(self.pending_inferred_field_assign_mismatches.len()));
-        for fact in facts {
-            if self.reassigned_temps.contains(&fact.root) {
-                continue;
-            }
-            self.field_assign_mismatches.push(fact);
-        }
-    }
-
-    /// Decide every read recorded since `mark` that depends on its temp never
-    /// being reassigned.
-    fn settle_unknown_field_reads_from(&mut self, mark: usize) {
-        let reads = self
-            .unknown_field_reads
-            .split_off(mark.min(self.unknown_field_reads.len()));
-        for (read, inferred_temp) in reads {
-            if inferred_temp.is_none_or(|name| !self.reassigned_temps.contains(&name)) {
-                self.unknown_field_reads.push((read, None));
-            }
-        }
+    /// Drop every read that depends on its temp never being reassigned, if
+    /// that temp was.
+    fn settle_unknown_field_reads(&mut self) {
+        let reassigned = &self.reassigned_temps;
+        self.unknown_field_reads
+            .retain(|(_, temp)| temp.is_none_or(|temp| !reassigned.contains(&temp)));
     }
 
     /// Infer an expression that names a place: an assignment's target, or
@@ -1737,7 +1601,7 @@ impl InferPass<'_, '_> {
     /// `Ty::Conflicted` further down the same body. That later join still
     /// reports as `E066` via `strict::check_escapes`, which reads each
     /// local's *final* whole-body type, not any single write. So a fact
-    /// recorded during the walk for a name whose final `locals` entry ends
+    /// recorded during the walk for a local whose final `locals` entry ends
     /// up `Conflicted` would double-report the same disagreement as both
     /// `E063` and `E066`. Called once, post-walk, once every local's final
     /// type is known — the one point that actually matches what
@@ -1745,12 +1609,12 @@ impl InferPass<'_, '_> {
     /// never joined into `locals` at all.
     fn drop_typed_assign_mismatches_conflicted_by_a_later_read(&mut self) {
         self.typed_assign_mismatches
-            .retain(|fact| !self.locals.get(&fact.target).is_some_and(Ty::is_conflicted));
+            .retain(|(_, target)| !self.locals.get(target).is_some_and(Ty::is_conflicted));
     }
 
-    fn bind_local(&mut self, name: &str, ty: &Ty) {
-        let cur = self.locals.get(name).cloned().unwrap_or(Ty::Unknown);
-        self.locals.insert(name.to_string(), unify(&cur, ty));
+    fn bind_local(&mut self, local: DefinitionId, ty: &Ty) {
+        let joined = unify(&self.local_ty(local), ty);
+        self.locals.insert(local, joined);
     }
 
     fn record_call_edge(&mut self, def: DefinitionId) {
@@ -1889,23 +1753,10 @@ impl InferPass<'_, '_> {
     /// [`Self::resolve_pending_value_calls`] enforces.
     fn local_call_origin(&self, def: DefinitionId) -> ValueCallOrigin {
         match self.ctx.index.symbols.get(&def) {
-            // Issue #1779: a Temp whose name is currently shadowed by an
-            // active lambda's own param (`self.lambda_param_names`) must not
-            // trust `local_fn_origins[name]` — see that field's doc. This
-            // check is by *name*, matching the map's own keying, and is
-            // strictly more conservative than the pre-fix behavior (it only
-            // ever turns a `Local` into an `Unknown`, never the reverse), so
-            // it cannot introduce a new under-report of its own.
-            Some(info) if info.kind == SymbolKind::Temp => {
-                if self.lambda_param_names.contains_key(&info.name) {
-                    ValueCallOrigin::Unknown
-                } else {
-                    ValueCallOrigin::Local(info.name.clone())
-                }
-            }
+            Some(info) if info.kind == SymbolKind::Temp => ValueCallOrigin::Local(def),
             Some(info) if info.kind == SymbolKind::Param => self
                 .param_index
-                .get(&info.name)
+                .get(&def)
                 .copied()
                 .map_or(ValueCallOrigin::Unknown, ValueCallOrigin::Param),
             _ => ValueCallOrigin::Unknown,
@@ -1932,14 +1783,14 @@ impl InferPass<'_, '_> {
         ValueCallOrigin::Unknown
     }
 
-    /// Fold one write to a Temp local into that name's [`LocalFnOrigins`]
+    /// Fold one write to a Temp local into its [`LocalFnOrigins`]
     /// summary — a traced `#fn`/`bind`-chain origin joins `targets`, an
-    /// untraced one poisons the name. A no-op for any other resolution
+    /// untraced one poisons it. A no-op for any other resolution
     /// (mirrors [`Self::observe`]'s own guard: a VAR/CONST/other target isn't
     /// tracked by this local-only rung at all, the heap case stays pessimal
     /// per spec §5/§8).
-    fn bump_local_write(&mut self, name: &str, origin: Option<DefinitionId>) {
-        let entry = self.local_fn_origins.entry(name.to_string()).or_default();
+    fn bump_local_write(&mut self, local: DefinitionId, origin: Option<DefinitionId>) {
+        let entry = self.local_fn_origins.entry(local).or_default();
         match origin {
             Some(def) => {
                 entry.targets.insert(def);
@@ -1953,14 +1804,8 @@ impl InferPass<'_, '_> {
     /// Temp counts (a dotted/indexed target reassigns a *nested* slot, not
     /// the local's own value, same guard [`Self::observe`] applies).
     ///
-    /// A Param write is deliberately *not* folded into
-    /// [`Self::local_fn_origins`] — not for soundness (folding a param write
-    /// in can only ever *add* to a name's summary, and a Param is never
-    /// classified as [`ValueCallOrigin::Local`] in the first place, so this
-    /// can't under-report), but to avoid contaminating a same-named Temp
-    /// elsewhere in the body: without this guard, a Param write would land
-    /// under that param's name, and if a Temp happens to share the name the
-    /// two summaries would collide in the same map entry. It is instead
+    /// A Param write isn't folded into [`Self::local_fn_origins`], because a
+    /// Param is never classified as [`ValueCallOrigin::Local`]. It is instead
     /// recorded in [`Self::param_writes`], which §6.1 (issue #1680) needs to
     /// know about: a param the body reassigns no longer holds the caller's
     /// argument, so it must not carry a row variable.
@@ -1976,12 +1821,9 @@ impl InferPass<'_, '_> {
             return;
         };
         match info.kind {
-            SymbolKind::Temp => {
-                let name = info.name.clone();
-                self.bump_local_write(&name, origin);
-            }
+            SymbolKind::Temp => self.bump_local_write(def, origin),
             SymbolKind::Param => {
-                if let Some(&idx) = self.param_index.get(&info.name) {
+                if let Some(&idx) = self.param_index.get(&def) {
                     self.param_writes.insert(idx);
                 }
             }
@@ -2003,7 +1845,7 @@ impl InferPass<'_, '_> {
         // Issue #2906: see `resolve_pending_field_assign_mismatches`'s own
         // doc for why this belongs here, alongside the drop above.
         self.resolve_pending_field_assign_mismatches();
-        self.settle_unknown_field_reads_from(0);
+        self.settle_unknown_field_reads();
     }
 
     /// Resolve every value-call site recorded during the walk
@@ -2013,7 +1855,7 @@ impl InferPass<'_, '_> {
     /// `local_fn_origins`'s field doc for the loop-carried-reassignment
     /// hazard a mid-walk read would risk). `Inline` narrows unconditionally;
     /// `Local` narrows to the **join over every creation target its writes
-    /// traced to** (Fork A, issue #1726 — a name written twice with two known
+    /// traced to** (Fork A, issue #1726 — a local written twice with two known
     /// origins reaches one of them, so joining both is conservative);
     /// `Unknown`, a `Local` with an untraced write, and a `Local` never
     /// written at all keep the pessimal floor — `effect_opaque = true`,
@@ -2049,7 +1891,7 @@ impl InferPass<'_, '_> {
             }
             let narrowed: BTreeSet<DefinitionId> = match origin {
                 ValueCallOrigin::Inline(def) => BTreeSet::from([def]),
-                ValueCallOrigin::Local(name) => match self.local_fn_origins.get(&name) {
+                ValueCallOrigin::Local(local) => match self.local_fn_origins.get(&local) {
                     Some(summary) if !summary.untraced => summary.targets.clone(),
                     _ => BTreeSet::new(),
                 },
@@ -2111,7 +1953,7 @@ impl InferPass<'_, '_> {
         for (def, idx, origin) in pending {
             let (targets, untraced) = match origin {
                 ValueCallOrigin::Inline(target) => (BTreeSet::from([target]), false),
-                ValueCallOrigin::Local(name) => match self.local_fn_origins.get(&name) {
+                ValueCallOrigin::Local(local) => match self.local_fn_origins.get(&local) {
                     Some(summary) => (summary.targets.clone(), summary.untraced),
                     None => (BTreeSet::new(), true),
                 },
@@ -2445,7 +2287,10 @@ impl InferPass<'_, '_> {
             return ty;
         }
         let head = if ty.is_unknown() {
-            self.field_read_annotation(def).unwrap_or(ty)
+            // For a body that has said nothing else about the local. The local
+            // itself stays `Unknown`: its annotation only says which struct
+            // declares the field.
+            self.annotated.get(&def).cloned().unwrap_or(ty)
         } else {
             ty
         };
@@ -2454,10 +2299,8 @@ impl InferPass<'_, '_> {
             .index
             .symbols
             .get(&def)
-            .filter(|info| {
-                info.kind == SymbolKind::Temp && !self.annotated.contains_key(&info.name)
-            })
-            .map(|info| info.name.clone());
+            .filter(|info| info.kind == SymbolKind::Temp && !self.annotated.contains_key(&def))
+            .map(|_| def);
         self.read_fields(head, fields, inferred_temp)
     }
 
@@ -2480,7 +2323,7 @@ impl InferPass<'_, '_> {
         &mut self,
         head: Ty,
         fields: &[brink_ir::Name],
-        inferred_temp: Option<String>,
+        inferred_temp: Option<DefinitionId>,
     ) -> Ty {
         let missing = match self.ctx.field_types().walk(head, fields) {
             Ok(ty) => return ty,
@@ -2493,23 +2336,6 @@ impl InferPass<'_, '_> {
         };
         self.unknown_field_reads.push((read, inferred_temp));
         Ty::Unknown
-    }
-
-    /// The written type of a local whose field is being read, for a body that
-    /// has said nothing else about the local. The local itself stays
-    /// `Unknown`: its annotation only says which struct declares the field.
-    ///
-    /// `annotated` is keyed by name, so a temp that reuses an annotated
-    /// parameter's name would find the parameter's type there. A name in both
-    /// maps is only trusted when the resolved local is not such a temp.
-    fn field_read_annotation(&self, def: DefinitionId) -> Option<Ty> {
-        let info = self.ctx.index.symbols.get(&def)?;
-        let shadows_param = info.kind == SymbolKind::Temp && self.param_names.contains(&info.name);
-        let rebound = info.kind == SymbolKind::Param && self.locals.contains_key(&info.name);
-        if shadows_param || rebound {
-            return None;
-        }
-        self.annotated.get(&info.name).cloned()
     }
 
     fn infer_list_literal(&self, items: &[HirPath]) -> Ty {
@@ -2759,9 +2585,7 @@ impl InferPass<'_, '_> {
             return Ty::Unknown;
         };
         match info.kind {
-            SymbolKind::Param | SymbolKind::Temp => {
-                self.locals.get(&info.name).cloned().unwrap_or(Ty::Unknown)
-            }
+            SymbolKind::Param | SymbolKind::Temp => self.local_ty(def),
             SymbolKind::Variable | SymbolKind::Constant => {
                 self.ctx.globals.get(&def).cloned().unwrap_or(Ty::Unknown)
             }
@@ -2885,9 +2709,8 @@ impl InferPass<'_, '_> {
     /// came back `Unknown` purely because nothing in the body compared or
     /// combined it with anything else yet — the "pass a param straight
     /// through" case (issue #1168: `some(x)`, `get(m, k)`, a `for` loop's
-    /// iterable). Mirrors [`Self::annotated_callee_ty`]'s exact resolution
-    /// shape (a real def's name, or the bare single-segment fallback for a
-    /// locals-stripped index) but for the *value*, not the *callee*.
+    /// iterable). Like [`Self::annotated_callee_ty`], but for the *value*,
+    /// not the *callee*.
     ///
     /// `infer_infix`'s comparison/arithmetic arms deliberately never call
     /// this: TM-2's "a body use that disagrees with the annotation still
@@ -2905,18 +2728,7 @@ impl InferPass<'_, '_> {
         if p.segments.len() > 1 {
             return None;
         }
-        if let Some(def) = self.resolve(p.range)
-            && let Some(name) = self.ctx.index.symbols.get(&def).map(|i| i.name.clone())
-            && let Some(ann) = self.annotated.get(&name)
-        {
-            return Some(ann.clone());
-        }
-        if let [seg] = p.segments.as_slice()
-            && let Some(ann) = self.annotated.get(&seg.text)
-        {
-            return Some(ann.clone());
-        }
-        None
+        self.annotated.get(&self.resolve(p.range)?).cloned()
     }
 
     /// Apply [`Self::own_annotation`]'s fallback to an already-computed
@@ -2938,7 +2750,7 @@ impl InferPass<'_, '_> {
         let InferPass {
             ctx: _,
             locals,
-            written_types,
+            declared,
             return_ty,
             has_value_return,
             calls: _,
@@ -2950,25 +2762,19 @@ impl InferPass<'_, '_> {
             effect_tags: _,
             effect_faults: _,
             effect_faults_refined: _,
-            annotated,
+            // A lambda's variables have their own ids, so nothing that is
+            // recorded about one can be mistaken for an enclosing variable's.
+            annotated: _,
+            temp_init_shapes: _,
+            reassigned_temps: _,
             value_calls: _,
             direct_call_arg_mismatches: _,
             typed_assign_mismatches: _,
             field_assign_mismatches: _,
-            // Cumulative like the mismatches above; a lambda settles its own
-            // reads before its frame closes.
             unknown_field_reads: _,
             index_mismatches: _,
-            // Issue #2906 (BLOCKING review finding): frame-scoped, restored
-            // on lambda-frame close — see the fields' own docs.
-            temp_init_shapes,
-            reassigned_temps,
-            // Drained (never snapshotted) once per whole-body walk by
+            // Drained once per whole-body walk by
             // `resolve_pending_field_assign_mismatches` — see its own doc.
-            // A lambda's own *frame-local* slice is drained early instead,
-            // by `resolve_lambda_pending_field_assign_mismatches` — see
-            // `infer_lambda`'s call to it, right before this snapshot is
-            // restored.
             pending_inferred_field_assign_mismatches: _,
             // Deliberately cumulative, not frame-scoped (issue #1994): a
             // mismatch a nested lambda's own annotation-precedence overlay
@@ -2989,28 +2795,18 @@ impl InferPass<'_, '_> {
             created_fn_values: _,
             local_fn_origins,
             pending_value_calls: _,
-            lambda_param_names: _,
             param_index: _,
-            param_names: _,
             param_writes: _,
             param_holes: _,
             pending_call_fn_args: _,
             call_fn_args: _,
-            // Deliberately cumulative, not frame-scoped: `infer_lambda`
-            // manages this field's lifetime itself (reset before, consulted
-            // and restored after each lambda's own body walk) — see its own
-            // field doc for why the frame-snapshot mechanism is the wrong
-            // tool here.
         } = self;
         FrameSnapshot {
             return_ty: return_ty.clone(),
             has_value_return: *has_value_return,
             locals: locals.clone(),
-            annotated: annotated.clone(),
-            written_types: written_types.clone(),
+            declared: declared.clone(),
             local_fn_origins: local_fn_origins.clone(),
-            temp_init_shapes: temp_init_shapes.clone(),
-            reassigned_temps: reassigned_temps.clone(),
         }
     }
 
@@ -3024,20 +2820,14 @@ impl InferPass<'_, '_> {
             return_ty,
             has_value_return,
             locals,
-            annotated,
-            written_types,
+            declared,
             local_fn_origins,
-            temp_init_shapes,
-            reassigned_temps,
         } = snapshot;
         self.return_ty = return_ty;
         self.has_value_return = has_value_return;
         self.locals = locals;
-        self.annotated = annotated;
-        self.written_types = written_types;
+        self.declared = declared;
         self.local_fn_origins = local_fn_origins;
-        self.temp_init_shapes = temp_init_shapes;
-        self.reassigned_temps = reassigned_temps;
     }
 
     /// `|x| …` — a lambda (issue #1685) is fn-colored always, so its type is
@@ -3067,18 +2857,12 @@ impl InferPass<'_, '_> {
     /// though, not a lambda-scoped one — left unchanged, it also mutates
     /// frame-scoped bookkeeping that belongs to the lambda's own
     /// (unmodeled) frame: `BlockStmt::Return` flips `return_ty`/
-    /// `has_value_return`, and `BlockStmt::TempDecl`'s `bind_local` *unifies
-    /// into* `locals` (so even a same-named enclosing local gets corrupted,
-    /// not just a fresh key added). `annotated` and `local_fn_origins` are
-    /// the same shape of leak for ascriptions and write-narrowing. So the
-    /// block-body walk below snapshots and restores all five frame-scoped
-    /// fields around **both** the `stmts` and the tail (issue #1789 — the
-    /// tail is the block's value position and reads, and via `observe`
-    /// writes, the locals those statements just bound, so restoring
-    /// between the two inferred it against the enclosing def's `locals`
-    /// instead; `locals` is keyed by bare name, so on a shadowed name that
-    /// both hid the lambda's own temp from its tail and leaked the tail's
-    /// `observe` into the enclosing local). Only the effect-atom
+    /// `has_value_return`, a use of an enclosing local joins into `locals`,
+    /// and a `let` adds to `declared` and `local_fn_origins`. So the
+    /// block-body walk below snapshots and restores those fields around
+    /// **both** the `stmts` and the tail (issue #1789 — the tail is the
+    /// block's value position and reads, and via `observe` writes, the locals
+    /// those statements just bound). Only the effect-atom
     /// accumulators (`referenced_globals`,
     /// `effect_writes`, `calls`, `external_calls`, `effect_opaque`,
     /// `effect_emits`, `effect_tags`, `effect_faults`,
@@ -3092,19 +2876,10 @@ impl InferPass<'_, '_> {
     ///
     /// This is the worked example of a general rule — the full
     /// frame-scoped-vs-cumulative field split for every `InferPass` field
-    /// (not just these five), and why the fix below is a wholesale
+    /// (not just these), and why the fix below is a wholesale
     /// snapshot/restore rather than a diff-based undo — is written up in
     /// `docs/effects-spec.md` §4.1 (issue #1762). Keep both in sync if the
     /// field list ever changes.
-    ///
-    /// A snapshot/restore of these five is not, by itself, enough: a
-    /// cumulative field can still refer to frame-scoped state *by name*
-    /// rather than by `DefinitionId`, and a lambda param collides with an
-    /// enclosing local exactly that way (issue #1779, `docs/effects-spec.md`
-    /// §4.1's "third hazard"). `Self::lambda_param_names` guards that
-    /// separately, by shadowing this lambda's own param names for the
-    /// duration of the whole body walk below (both branches) — see its own
-    /// field doc.
     ///
     /// The effect row is the unknown top element. `Ty::Fn` does carry a
     /// [`FnRow`] since #1680 step 3, but a `FnRow` names **creation
@@ -3137,290 +2912,53 @@ impl InferPass<'_, '_> {
     /// analyzer-side work, which has landed (Fork D retired T1c item 4's row
     /// field outright). Pinned by
     /// `brink-db/tests/issue_1680_lambda_effect_row_gap.rs`.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one lambda-body walk threading two independent bare-name \
-                  shadows (locals, annotated) through both the Block and \
-                  Expr body shapes — \
-                  splitting the shadow save/restore pairs across helper \
-                  functions would scatter the exact frame-scoping hazards \
-                  this function's own doc walks through in order"
-    )]
     ///
     /// `expected`: the parameter types that the lambda's own declaration has
     /// written on it, one for each parameter. A parameter without a type
     /// takes its own from there, and everything below treats that as if it
     /// were written on the parameter.
     fn infer_lambda(&mut self, l: &brink_ir::LambdaExpr, expected: Option<&[Ty]>) -> Ty {
-        // Issue #1779: shadow this lambda's own param names for the whole
-        // duration of walking its body — `stmts` *and* the tail/expr value
-        // below, an expression-bodied lambda has no `stmts` to bracket at
-        // all, so the shadow must cover both branches uniformly. Balanced
-        // with the matching decrement after the tail walk, regardless of
-        // which branch ran. See `Self::lambda_param_names`'s field doc for
-        // why `local_call_origin` needs this.
-        for p in &l.params {
-            *self
-                .lambda_param_names
-                .entry(p.name.text.clone())
-                .or_insert(0) += 1;
-        }
-        // Issue #1910: shadow every name this lambda's own body binds —
-        // every param, plus (for a block body) every `TempDecl`/`for`/`as`
-        // binding the body itself introduces, collected recursively through
-        // `if`/`while`/`for` nesting by `lambda_own_binding_names` (never
-        // through a nested `Expr::Lambda`, which shadows its own names when
-        // *its* `infer_lambda` runs) — for the same duration as the walk
-        // below. `self.locals` is keyed by bare *name* and shared with the
-        // enclosing frame; `bind_local`/`observe` UNIFY with whatever
-        // already occupies a name, which is correct for repeated writes to
-        // the SAME binding but not for a same-spelled *new* binding a
-        // nested scope introduces — without this shadow, an enclosing local
-        // already sitting under this name would silently seed (or worse,
-        // `Conflicted`-poison) the lambda's own fresh one the moment its
-        // first `TempDecl` writes it, and — for a param specifically — an
-        // enclosing same-named local's type would seed the param itself.
-        // `self.annotated` is a *second* bare-name-keyed map with the exact
-        // same hazard: it is read through `own_annotation`'s bare-single-
-        // segment fallback (used by `or_own_annotation` for every intrinsic
-        // argument, and by `annotated_callee_ty` for a direct-call callee)
-        // during the body walk below, so an enclosing same-named ANNOTATED
-        // local's `~ temp` ascription would otherwise leak into a lambda
-        // param or temp of the same name (issue #1910 follow-up review) —
-        // shadowed here for the identical reason and duration as `locals`.
-        // `frame_snapshot`/`restore_frame` below (issue #1816) already keeps
-        // this contamination from ever reaching the *enclosing* frame once
-        // the walk finishes; what it does not do is stop this function's own
-        // `body_ty`/`narrowed_params` overlay — or any `own_annotation` read
-        // *during* the walk — from reading contaminated values, which is
-        // what made this shadow necessary the moment #1910 started reading
-        // them at all. `saved`/`saved_annotated` record exactly what (if
-        // anything) occupied each name in each map so it can be put back
-        // verbatim, `None` when nothing did.
-        let param_names: BTreeSet<String> = l.params.iter().map(|p| p.name.text.clone()).collect();
-        // Collected separately from `shadow_names` below (issue #1941 review
-        // finding): the seed loop after it needs to know which param names
-        // the lambda's own body *re-binds* via a fresh `TempDecl`/`if`/
-        // `while`/`for` binding of the same spelling — see that loop's doc
-        // for why a re-bound name must never be seeded.
-        // Issue #1770: the richer sibling of the pre-existing name-only
-        // collection — same walk, plus each binding's own range/ascription
-        // for this lambda's own escape-check frame (built below, once the
-        // body walk's final types are in). `body_bound_names` stays the
-        // exact `BTreeSet<String>` every existing shadow computation below
-        // already expects.
-        let mut body_bound_decls: BTreeMap<String, (TextRange, Option<brink_ir::TypeExpr>)> =
-            BTreeMap::new();
-        if let brink_ir::LambdaBody::Block { stmts, .. } = &l.body {
-            lambda_own_bindings(stmts, &mut body_bound_decls);
-        }
-        let body_bound_names: BTreeSet<String> = body_bound_decls.keys().cloned().collect();
-        let shadow_names: BTreeSet<String> = param_names
-            .iter()
-            .cloned()
-            .chain(body_bound_names.iter().cloned())
-            .collect();
-        let saved: Vec<(String, Option<Ty>)> = shadow_names
-            .iter()
-            .map(|name| (name.clone(), self.locals.remove(name)))
-            .collect();
-        let saved_annotated: Vec<(String, Option<Ty>)> = shadow_names
-            .iter()
-            .map(|name| (name.clone(), self.annotated.remove(name)))
-            .collect();
-        // Issue #1941: seed `self.annotated` with *this* lambda's own
-        // resolvable param annotations before walking its body. This seed
-        // is read by `own_annotation`'s bare-name fallback at every
-        // `or_own_annotation`/`annotated_callee_ty` consumer reachable during
-        // the walk below — not only the tail/expr value position — exactly
-        // like a `fn`/`flow`'s own `new_pass`-time seed already covers its
-        // whole body, not only its `return`s. `infer_def_body` gets this for
-        // free at pass-creation time — the `annotated` map handed to
-        // `new_pass` is built straight from `def.params` (see this module's
-        // top-level doc) — but a lambda opens no such seed anywhere: the
-        // shadow above only ever *clears* whatever an enclosing same-named
-        // local's annotation left behind, it never installs the lambda's
-        // own. Without this, `own_annotation` finds nothing for a lambda's
-        // own param even when that param carries a `: T` annotation, which
-        // is exactly what let `|t: content| { t }`'s tail read — and
-        // `|t: content| t`'s expression body — keep exporting `Unknown`
-        // after #1938 fixed the structurally identical `return t;` case for
-        // a plain `fn`. Scoped to this walk alone: every name here is one
-        // `saved_annotated` just recorded as `None` (nothing occupied it
-        // once shadowed), so the restore loop after the walk removes it
-        // again, cleanly — a body use that *disagrees* with the annotation
-        // still starts from this same seed and can still diverge from it via
-        // an ordinary `unify`, exactly like a `fn`/`flow` param's overlay.
-        //
-        // A param name the body itself *re-binds* (review finding on this
-        // issue: `|t: int| { let t = "a"; t = "b"; t }`) is the one case
-        // this seed must never cover: `check_declared_assign_target`'s own
-        // `SymbolKind::Temp` arm reads this exact bare-name-keyed map to
-        // find a Temp's *declared* type — it has no way to tell "the
-        // param's own annotation" apart from "this fresh same-named local's
-        // own (absent) annotation", so seeding the param's `int` here would
-        // leak into the fresh `t: string` local's mismatch check as a false
-        // `E063`. Excluded via `body_bound_names` above, computed before any
-        // shadowing so it reflects the body's *own* re-binds, not whatever
-        // the shadow just cleared.
-        let type_names = self.ctx.type_names();
-        let written_params: Vec<Option<Ty>> = l
-            .params
-            .iter()
-            .enumerate()
-            .map(|(i, p)| match &p.annotation {
-                Some(te) => crate::annotations::resolve(te, &type_names),
-                None => expected
-                    .and_then(|types| types.get(i))
-                    .filter(|ty| !ty.is_unresolved())
-                    .cloned(),
-            })
-            .collect();
-        for (p, written) in l.params.iter().zip(&written_params) {
-            if body_bound_names.contains(&p.name.text) {
-                continue;
-            }
-            if let Some(ty) = written {
-                self.annotated.insert(p.name.text.clone(), ty.clone());
-            }
-        }
-        // Issue #1910: capture the body's own derivation of the lambda's
-        // return type and each param's type — read back from `self.locals`
-        // *before* any restore below discards it, into plain local
-        // variables rather than back into `self.locals`. This is the
-        // lambda's counterpart of `infer_def_body`'s own post-walk
-        // `param_types`/`return_ty` overlay (`pass.locals.get(&p.name.text)`
-        // preferred over the annotation, annotation only as the Unknown
-        // fallback) — previously this function walked the body purely for
-        // its side effects and then discarded everything it learned,
-        // rebuilding `params`/`ret` from written annotations alone, which is
-        // exactly what let a pure verb's callback (`|x| x * 2`) and a
-        // lambda-bound local (`let f = |x| x + 1;`) escape strict inference
-        // as `Unknown` even when the body unambiguously pins the type
-        // (issue #1910).
-        let mut declared: BTreeMap<String, Ty> = BTreeMap::new();
+        let (param_ids, written_params) = self.enter_lambda_params(l, expected);
+        // Issue #1910: the body's own derivation of the lambda's return type
+        // and of each param's type — read back from `self.locals` *before* the
+        // restore below discards it. This is the lambda's counterpart of
+        // `infer_def_body`'s own post-walk `param_types`/`return_ty` overlay.
         let (body_ty, narrowed_params): (Ty, Vec<Ty>) = match &l.body {
             brink_ir::LambdaBody::Block { stmts, tail } => {
-                // Wholesale snapshot/restore (not a "remove newly-inserted
-                // keys" diff) — `bind_local` unifies into a pre-existing entry
-                // of the same name, so a diff-based undo would still leak a
-                // same-named outer local's corrupted type. `frame_snapshot`/
-                // `restore_frame` (issue #1816) are what make this wholesale
-                // set mechanically enforced rather than a five-line list a
-                // future field can silently fall off of — see
+                // `frame_snapshot`/`restore_frame` (issue #1816) are what make
+                // this wholesale set mechanically enforced rather than a list
+                // a future field can silently fall off of — see
                 // `FrameSnapshot`'s doc.
                 let snapshot = self.frame_snapshot();
-                // Issue #2906 (BLOCKING review finding): the mark this
-                // lambda's own frame-local pending facts are drained from —
-                // see `resolve_pending_field_assign_mismatches_from`'s doc.
-                let pending_field_assign_mark = self.pending_inferred_field_assign_mismatches.len();
-                let field_read_mark = self.unknown_field_reads.len();
                 // #1910: reset `return_ty`/`has_value_return` to a fresh
                 // baseline for the lambda's own frame, mirroring `new_pass`'s
                 // fresh start for a top-level def — without this, an
                 // internal `return` below (see `LambdaBody::Block`'s own
                 // doc: "return leaves the lambda") would `unify` into
-                // whatever the *enclosing* def's `return_ty` already held
-                // (e.g. an earlier `return` in the enclosing body), which
-                // `restore_frame` only ever cleaned up *after* the fact —
-                // fine when the accumulated value was simply discarded (the
-                // pre-#1910 behavior), but wrong the moment it is read back
-                // below as this lambda's own signature.
+                // whatever the *enclosing* def's `return_ty` already held.
                 self.return_ty = Ty::Unknown;
                 self.has_value_return = false;
-                self.written_types.clear();
+                self.declared.clear();
                 for s in stmts {
                     self.infer_block_stmt(s);
                 }
                 // The tail is part of the *same* frame as the `stmts` above
                 // (issue #1789): it is the block's value position, and it
                 // reads — and, through `observe`, writes — the very locals
-                // those statements just bound. Walking it after the restore
-                // inferred it against the *enclosing* def's `locals`, which
-                // is wrong in both directions on a shadowed name: a
-                // lambda-local temp read in tail position saw the enclosing
-                // def's same-named local, and an `observe` from the tail
-                // (e.g. an argument-position use) unified the lambda's type
-                // into the enclosing local — manufacturing a spurious
-                // `Conflicted` escape (`E066`) on a temp the enclosing body
-                // never misuses. Inside the window, both directions stay in
-                // the lambda's own frame and are discarded by the restore.
-                // Issue #1941: the tail is this lambda's own value position —
-                // the exact structural counterpart of `return t;`, which
-                // #1938 already runs through `or_own_annotation` inside
-                // `infer_return`. A bare `|t: content| { t }` tail is a pure
-                // read of `t`, joined into `self.return_ty` below and never
-                // `observe`d back onto anything else, so it is precisely the
-                // "read site that doesn't itself produce counter-evidence"
-                // `or_own_annotation`'s own doc requires — a body use that
-                // *disagrees* with the annotation (`t + 1`, say) still infers
-                // its own concrete type here, since `or_own_annotation` only
-                // ever overlays an `Unknown`.
+                // those statements just bound.
+                // Issue #1941: it is also the exact structural counterpart of
+                // `return t;`, which #1938 already runs through
+                // `or_own_annotation` inside `infer_return`.
                 let tail_ty = tail.as_ref().map_or(Ty::Unknown, |t| {
                     let ty = self.infer_expr(t);
                     self.or_own_annotation(t, ty)
                 });
                 // #1910: the lambda's own return type is the join of its
                 // tail value (if any) and every internal `return <expr>;`
-                // this walk observed (`self.return_ty`, freshly reset above)
-                // — a block-bodied lambda that ends in a `return` rather
-                // than a trailing expression (`positives`'s `filter_map`
-                // callback: an `if`/`return` shape with no tail at all)
-                // still has a real signature, and previously this function
-                // never looked at `return_ty` here at all.
+                // this walk observed.
                 let ty = unify(&self.return_ty, &tail_ty);
-                // Read the params' narrowed types *before* `restore_frame`
-                // resets `self.locals` back to `snapshot` — after that call
-                // every name this walk touched, param or `TempDecl` alike,
-                // is gone.
-                let narrowed = l
-                    .params
-                    .iter()
-                    .map(|p| {
-                        self.locals
-                            .get(&p.name.text)
-                            .cloned()
-                            .unwrap_or(Ty::Unknown)
-                    })
-                    .collect();
-                // Issue #1770: this lambda's own body-declared temps'
-                // escape-check slots — read back from `self.locals` for the
-                // exact same reason `narrowed` just above is: one line later,
-                // `restore_frame` wipes every name this walk touched.
-                //
-                // A name in `body_bound_names` that is *also* a param name
-                // (a re-bound param, `|t: int| { let t = "a"; t }`) is
-                // deliberately **not** skipped here (review finding on
-                // #1770): `self.locals[name]` holds the fresh local's own
-                // accumulated type, not the param's, so the escape genuinely
-                // belongs to the temp, not the parameter. The `params`
-                // governance loop below owns the opposite carve-out — it
-                // skips pushing a slot for exactly this name — so the two
-                // loops never both report the same rebound name, and this
-                // one reports it under the accurate `` "lambda temp" ``
-                // label rather than misattributing it to the annotated
-                // parameter of the same spelling.
-                for (name, (range, annotation)) in &body_bound_decls {
-                    let ty = self.locals.get(name).cloned().unwrap_or(Ty::Unknown);
-                    let annotated = annotation
-                        .as_ref()
-                        .is_some_and(|te| crate::annotations::resolve(te, &type_names).is_some());
-                    self.lambda_escapes.push(LambdaEscapeSlot {
-                        range: *range,
-                        ty: ty.clone(),
-                        annotated,
-                        slot_label: format!("lambda temp `{name}`"),
-                    });
-                    declared.insert(name.clone(), ty);
-                }
-                fill_written(&mut declared, &self.written_types);
-                // Issue #2906 (BLOCKING review finding): resolve this
-                // lambda's own staged facts against its own reassignment
-                // history *before* `restore_frame` rolls `reassigned_temps`
-                // back to the enclosing frame's — see
-                // `resolve_pending_field_assign_mismatches_from`'s doc.
-                self.resolve_pending_field_assign_mismatches_from(pending_field_assign_mark);
-                self.settle_unknown_field_reads_from(field_read_mark);
+                let narrowed = self.param_tys(&param_ids);
+                self.keep_lambda_temps();
                 self.restore_frame(snapshot);
                 (ty, narrowed)
             }
@@ -3434,74 +2972,14 @@ impl InferPass<'_, '_> {
                 // twin of `return t;` one syntax form over.
                 let ty = self.infer_expr(e);
                 let ty = self.or_own_annotation(e, ty);
-                let narrowed = l
-                    .params
-                    .iter()
-                    .map(|p| {
-                        self.locals
-                            .get(&p.name.text)
-                            .cloned()
-                            .unwrap_or(Ty::Unknown)
-                    })
-                    .collect();
+                let narrowed = self.param_tys(&param_ids);
+                // They aren't the enclosing body's.
+                for id in param_ids.iter().flatten() {
+                    self.locals.remove(id);
+                }
                 (ty, narrowed)
             }
         };
-        // The checks that run later read a parameter's written type from the
-        // lambda itself. One from the declaration isn't there.
-        for (p, written) in l.params.iter().zip(&written_params) {
-            if p.annotation.is_none()
-                && let Some(ty) = written
-            {
-                declared
-                    .entry(p.name.text.clone())
-                    .or_insert_with(|| ty.clone());
-            }
-        }
-        self.lambda_locals.push(LambdaLocals {
-            range: l.ptr.text_range(),
-            types: declared,
-        });
-        // Undo the `self.locals` and `self.annotated` shadows (mirrors the
-        // `lambda_param_names` decrement below): restore whatever an
-        // enclosing same-named local/annotation held, or leave the name
-        // absent if nothing did.
-        for (name, prior) in saved {
-            match prior {
-                Some(ty) => {
-                    self.locals.insert(name, ty);
-                }
-                None => {
-                    self.locals.remove(&name);
-                }
-            }
-        }
-        for (name, prior) in saved_annotated {
-            match prior {
-                Some(ty) => {
-                    self.annotated.insert(name, ty);
-                }
-                None => {
-                    self.annotated.remove(&name);
-                }
-            }
-        }
-        for p in &l.params {
-            if let std::collections::btree_map::Entry::Occupied(mut o) =
-                self.lambda_param_names.entry(p.name.text.clone())
-            {
-                *o.get_mut() -= 1;
-                if *o.get() == 0 {
-                    o.remove();
-                }
-            }
-        }
-        // Issue #1941 review finding: reuses the `type_names` snapshot taken
-        // before the seed loop above rather than cloning `self.ctx.list_names`/
-        // `struct_names`/`handle_names` a second time — `self.ctx` is never
-        // mutated between that seed and this overlay, so the same snapshot
-        // is valid here too.
-        //
         // Issue #1994 (RULED 2026-08-01, closing #1932): **narrowed to the
         // unannotated case** — #1910's own posture below (body-derived wins
         // whenever it isn't `Unknown`, annotation only the `Unknown`
@@ -3521,39 +2999,12 @@ impl InferPass<'_, '_> {
         // report elsewhere; double-reporting the same fact here would be
         // exactly the hazard `annotations::report_if_mismatched`'s identical
         // guard exists to avoid.
-        //
-        // One more exclusion, the same shape as the `#1941`/`#1954` seed's
-        // own `body_bound_names` guard above: a param name the body itself
-        // *re-binds* (`|t: int| { let t = "a"; t = "b"; t }`) is never run
-        // through the new governs-unconditionally precedence at all.
-        // `narrowed_params`/`self.locals` is bare-name-keyed, so once the
-        // body's own `TempDecl` re-declares `t`, `self.locals["t"]` holds
-        // the *fresh local's* accumulated type, not the param's — there is
-        // nothing left in this pass's bookkeeping that still distinguishes
-        // "the param's own narrowing" from "the shadowing local's". Running
-        // the disagreement check against that value would compare the
-        // param's annotation against a completely unrelated binding's type
-        // and report a false `E174` the instant the two disagree (the exact
-        // review-finding shape #1954 already fixed once for the `self.
-        // annotated` seed — a rebound name is excluded there for the
-        // identical reason). Falls back to #1910's own unannotated-style
-        // posture unconditionally for this one param, matching this
-        // slot's pre-#1994 behavior exactly (no diagnostic either way,
-        // since a rebound name was never seeded into `self.annotated` for
-        // `own_annotation` to compare against anyway).
         let params: Vec<Ty> = l
             .params
             .iter()
             .zip(narrowed_params)
             .zip(written_params)
             .map(|((p, inferred), written)| {
-                if body_bound_names.contains(&p.name.text) {
-                    return if inferred.is_unknown() {
-                        written.unwrap_or(inferred)
-                    } else {
-                        inferred
-                    };
-                }
                 match written {
                     Some(declared_ty) => {
                         // Review finding on #1994 (measured at head c1be12d
@@ -3606,19 +3057,7 @@ impl InferPass<'_, '_> {
         // raw body-derived `inferred` value, which genuinely can still be
         // `Unknown`/`Conflicted` — exactly the escape this issue exists to
         // surface.
-        //
-        // Skips a name the body itself re-binds (`body_bound_names`,
-        // `|t: int| { let t = "a"; t }`) — review finding on #1770: the
-        // governance loop above reads that case's `ty` straight from
-        // `self.locals[name]`, which by then holds the *rebound local's*
-        // accumulated type, not the param's, so a slot pushed here would
-        // blame the annotated parameter for the fresh local's own
-        // contradiction. The body-declared-temps loop above owns this name
-        // instead, under the accurate `` "lambda temp" `` label.
         for (p, ty) in l.params.iter().zip(&params) {
-            if body_bound_names.contains(&p.name.text) {
-                continue;
-            }
             self.lambda_escapes.push(LambdaEscapeSlot {
                 range: p.name.range,
                 ty: ty.clone(),
@@ -3629,7 +3068,7 @@ impl InferPass<'_, '_> {
         let declared_ret = l
             .return_type
             .as_ref()
-            .and_then(|te| crate::annotations::resolve(te, &type_names));
+            .and_then(|te| crate::annotations::resolve(te, &self.ctx.type_names()));
         let ret = match declared_ret {
             Some(declared_ty) => {
                 if !body_ty.is_unresolved() && !assignable(&declared_ty, &body_ty) {
@@ -3660,6 +3099,79 @@ impl InferPass<'_, '_> {
         // "unknown" is the only sound row a lambda can carry until that
         // closes.
         Ty::Fn(params, Box::new(ret), FnRow::unknown())
+    }
+
+    /// Each parameter of a lambda, with the type that is written on it or on the
+    /// variable that the lambda is declared as.
+    fn enter_lambda_params(
+        &mut self,
+        l: &brink_ir::LambdaExpr,
+        expected: Option<&[Ty]>,
+    ) -> (Vec<Option<DefinitionId>>, Vec<Option<Ty>>) {
+        let param_ids: Vec<Option<DefinitionId>> = l
+            .params
+            .iter()
+            .map(|p| self.resolve(p.name.range))
+            .collect();
+        let type_names = self.ctx.type_names();
+        let written_params: Vec<Option<Ty>> = l
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| match &p.annotation {
+                Some(te) => crate::annotations::resolve(te, &type_names),
+                None => expected
+                    .and_then(|types| types.get(i))
+                    .filter(|ty| !ty.is_unresolved())
+                    .cloned(),
+            })
+            .collect();
+        for (id, written) in param_ids.iter().zip(&written_params) {
+            let Some(id) = *id else { continue };
+            // Issue #1779: whoever calls the lambda decides what a parameter
+            // holds, which no write in this body shows.
+            self.bump_local_write(id, None);
+            if let Some(ty) = written {
+                // Read by `own_annotation` during the walk below, exactly like
+                // a `fn`'s parameters, which `new_pass` starts with (#1941).
+                self.annotated.insert(id, ty.clone());
+                // The checks that run after inference read it from there.
+                self.lambda_locals.insert(id, ty.clone());
+            }
+        }
+        (param_ids, written_params)
+    }
+
+    /// What the walk so far says about each of a lambda's parameters.
+    fn param_tys(&self, params: &[Option<DefinitionId>]) -> Vec<Ty> {
+        params
+            .iter()
+            .map(|id| id.map_or(Ty::Unknown, |id| self.local_ty(id)))
+            .collect()
+    }
+
+    /// Record what a lambda's block declares, before
+    /// [`Self::restore_frame`] drops it: the types, and issue #1770's
+    /// escape-check slots.
+    fn keep_lambda_temps(&mut self) {
+        let mut types: BTreeMap<DefinitionId, Ty> = self
+            .declared
+            .keys()
+            .map(|id| (*id, self.local_ty(*id)))
+            .collect();
+        // The order of the ids means nothing.
+        let mut declared: Vec<_> = self.declared.iter().collect();
+        declared.sort_by_key(|(_, temp)| temp.name.range.start());
+        for (id, temp) in declared {
+            self.lambda_escapes.push(LambdaEscapeSlot {
+                range: temp.name.range,
+                ty: types[id].clone(),
+                annotated: temp.annotated,
+                slot_label: format!("lambda temp `{}`", temp.name.text),
+            });
+        }
+        fill_written(&mut types, &self.declared);
+        self.lambda_locals.extend(types);
     }
 
     /// `#fn(target, args…)` — docs/t1c-spec.md §4: consume the bound prefix
@@ -3762,20 +3274,7 @@ impl InferPass<'_, '_> {
     /// `bind(f, args…)` intrinsic forms ([`Self::infer_intrinsic`]) — same
     /// rule, different syntax (spec §3).
     fn annotated_callee_ty(&self, path: &HirPath) -> Option<Ty> {
-        if let Some(def) = self.resolve(path.range)
-            && let Some(name) = self.ctx.index.symbols.get(&def).map(|i| i.name.clone())
-            && let Some(ann) = self.annotated.get(&name)
-        {
-            return Some(ann.clone());
-        }
-        if let [seg] = path.segments.as_slice()
-            && let Some(ann) = self.annotated.get(&seg.text)
-        {
-            // Local callee under a locals-stripped index (see
-            // `infer_call`): the bare name is the path's single segment.
-            return Some(ann.clone());
-        }
-        None
+        self.annotated.get(&self.resolve(path.range)?).cloned()
     }
 
     /// Statically-checkable typing rule for a call *through* an
@@ -4676,21 +4175,9 @@ impl InferPass<'_, '_> {
             }
             Stmt::ThreadStart(t) => self.infer_target(&t.target),
             Stmt::TempDecl(t) => {
-                self.register_ascription(t);
+                let id = self.declare_temp(t);
                 let ty = self.infer_initializer(t);
-                // Issue #1877: the initializer's own type checked against
-                // this `~ temp`'s explicit ascription, if any.
-                self.check_declared_temp_init(t, &ty);
-                // Issue #2906: see `register_temp_init_shape`'s own doc.
-                self.register_temp_init_shape(t, &ty);
-                self.bind_local(&t.name.text, &ty);
-                // T2 §8 (issue #872): track this write towards the local's
-                // whole-body write summary — see `bump_local_write`.
-                let origin = t
-                    .value
-                    .as_ref()
-                    .and_then(|e| self.fn_literal_write_origin(e));
-                self.bump_local_write(&t.name.text, origin);
+                self.bind_temp(t, id, &ty);
             }
             Stmt::Assignment(a) => {
                 let target_ty = self.infer_place(&a.target);
@@ -4892,6 +4379,12 @@ impl InferPass<'_, '_> {
         }
     }
 
+    /// Declare a variable that can't have a written type.
+    fn bind_new(&mut self, name: &Name, ty: &Ty) {
+        let id = self.declare(name, None);
+        self.bind_local(id, ty);
+    }
+
     /// Type an `as` binding (B1b, issue #1475): `Option[T]` unwraps to `T`.
     ///
     /// A condition that isn't a statically known `Option` leaves the
@@ -4905,8 +4398,7 @@ impl InferPass<'_, '_> {
                 Ty::Option(inner) => (**inner).clone(),
                 _ => Ty::Unknown,
             };
-            self.declare(&name.text, None);
-            self.bind_local(&name.text, &bound);
+            self.bind_new(name, &bound);
         }
     }
 
@@ -4921,19 +4413,9 @@ impl InferPass<'_, '_> {
     fn infer_block_stmt(&mut self, bs: &BlockStmt) {
         match bs {
             BlockStmt::TempDecl(t) => {
-                self.register_ascription(t);
+                let id = self.declare_temp(t);
                 let ty = self.infer_initializer(t);
-                // Issue #1877: see `Stmt::TempDecl`'s twin above.
-                self.check_declared_temp_init(t, &ty);
-                // Issue #2906: see `Stmt::TempDecl`'s twin above.
-                self.register_temp_init_shape(t, &ty);
-                self.bind_local(&t.name.text, &ty);
-                // T2 §8 (issue #872): see `Stmt::TempDecl`'s twin above.
-                let origin = t
-                    .value
-                    .as_ref()
-                    .and_then(|e| self.fn_literal_write_origin(e));
-                self.bump_local_write(&t.name.text, origin);
+                self.bind_temp(t, id, &ty);
             }
             BlockStmt::Assignment(a) => {
                 let target_ty = self.infer_place(&a.target);
@@ -4995,8 +4477,7 @@ impl InferPass<'_, '_> {
                 // its only v1 consumer (arrays iterate values, maps iterate
                 // keys; anything else is not iterable and stays `Unknown`).
                 let elem_ty = crate::protocols::iterate_element_ty(&iter_ty).unwrap_or(Ty::Unknown);
-                self.declare(&f.var_name.text, None);
-                self.bind_local(&f.var_name.text, &elem_ty);
+                self.bind_new(&f.var_name, &elem_ty);
                 // Two-binding map iteration (`for k, v in m`, B2 issue
                 // #1461): the second binding's type is the map's value
                 // type. Only maps have a "value at key" — an iterable
@@ -5008,8 +4489,7 @@ impl InferPass<'_, '_> {
                 // `NotIndexable` fault is the actual gate).
                 if let Some(val_name) = &f.val_name {
                     let val_ty = crate::protocols::iterate_val_ty(&iter_ty).unwrap_or(Ty::Unknown);
-                    self.declare(&val_name.text, None);
-                    self.bind_local(&val_name.text, &val_ty);
+                    self.bind_new(val_name, &val_ty);
                 }
                 for s in &f.body {
                     self.infer_block_stmt(s);
@@ -5160,70 +4640,18 @@ mod tests {
             lambda_annotation_mismatches: Vec::new(),
             ufcs_call_args: Vec::new(),
             lambda_escapes: Vec::new(),
-            lambda_locals: Vec::new(),
+            lambda_locals: BTreeMap::new(),
             array_remove_calls: Vec::new(),
             created_fn_values: BTreeSet::new(),
-            written_types: BTreeMap::new(),
+            declared: BTreeMap::new(),
             local_fn_origins: BTreeMap::new(),
             pending_value_calls: Vec::new(),
-            lambda_param_names: BTreeMap::new(),
             param_index: BTreeMap::new(),
-            param_names: BTreeSet::new(),
             param_writes: BTreeSet::new(),
             param_holes: BTreeSet::new(),
             pending_call_fn_args: Vec::new(),
             call_fn_args: BTreeMap::new(),
         }
-    }
-
-    /// Direct, white-box pin on the classification guard itself: a Temp
-    /// resolution named "f" narrows normally when nothing shadows it, and
-    /// stops narrowing the instant an active lambda's own param claims that
-    /// name — regardless of what `local_fn_origins["f"]` says.
-    #[test]
-    fn lambda_param_shadow_forces_local_call_origin_to_unknown() {
-        let f_id = DefinitionId::new(DefinitionTag::LocalVar, 1);
-        let mut index = SymbolIndex::default();
-        index
-            .symbols
-            .insert(f_id, temp_symbol(f_id, "f", range(0, 1)));
-
-        let resolution_by_range = BTreeMap::new();
-        let globals = BTreeMap::new();
-        let known_sigs = BTreeMap::new();
-        let inferable = BTreeSet::new();
-        let list_names = BTreeSet::new();
-        let struct_names = BTreeSet::new();
-        let handle_names = BTreeSet::new();
-        let ctx = BodyCtx {
-            resolution_by_range: &resolution_by_range,
-            index: &index,
-            globals: &globals,
-            known_sigs: &known_sigs,
-            inferable: &inferable,
-            list_names: &list_names,
-            struct_names: &struct_names,
-            shapes: crate::structs::ShapeTable::EMPTY,
-            handle_names: &handle_names,
-            referrer_module: None,
-            native: false,
-        };
-        let mut pass = empty_pass(&ctx);
-
-        assert_eq!(
-            pass.local_call_origin(f_id),
-            ValueCallOrigin::Local("f".to_string()),
-            "outside any lambda, a bare Temp reference narrows normally"
-        );
-
-        pass.lambda_param_names.insert("f".to_string(), 1);
-        assert_eq!(
-            pass.local_call_origin(f_id),
-            ValueCallOrigin::Unknown,
-            "issue #1779: a name shadowed by an active lambda param must \
-             never be trusted as Local, regardless of what local_fn_origins \
-             holds for that name"
-        );
     }
 
     /// End-to-end regression pin for the issue's own suspected repro shape:
@@ -5236,29 +4664,19 @@ mod tests {
     /// The enclosing `f` traces to `bar` (seeded into `local_fn_origins`
     /// directly, standing in for the `#fn(bar)` write `record_fn_write`
     /// would otherwise perform). The lambda's *own* param, also named `f`,
-    /// is a structurally different `DefinitionId` (real name resolution
-    /// disambiguates the two correctly by scope) but the exact same bare
-    /// name `local_call_origin`/`local_fn_origins` key on.
+    /// is another variable, with its own `DefinitionId`.
     ///
-    /// Before the fix: `infer_lambda` walks the lambda's `~ f()`, classifies
-    /// it `ValueCallOrigin::Local("f")`, and `resolve_pending_value_calls`
-    /// (run after `infer_lambda` returns, exactly as `infer_def_body` always
-    /// does) resolves that name against `local_fn_origins["f"]` — which
-    /// still holds the *enclosing* `f`'s summary, since nothing inside this
-    /// lambda ever writes "f" (a pure read never touches
-    /// `local_fn_origins` at all, so no snapshot/restore timing would have
-    /// changed this). The call is spuriously narrowed to `bar`: `calls`
-    /// gains `bar` and `effect_opaque` stays `false` — an under-report, the
-    /// exact direction spec §3 forbids.
-    ///
-    /// After the fix: the lambda's own param name is shadowed for the
-    /// duration of the walk, `local_call_origin` refuses to classify the
-    /// call as `Local` at all, and it correctly falls back to the pessimal
-    /// floor.
+    /// When both were keyed by name, `infer_lambda` walked the lambda's
+    /// `~ f()` and resolved it against the *enclosing* `f`'s summary, since
+    /// nothing inside this lambda ever writes "f". The call was spuriously
+    /// narrowed to `bar`: an under-report, the exact direction spec §3
+    /// forbids. Now a parameter counts as an untraced write, because the
+    /// caller decides what it holds.
     #[test]
     fn lambda_param_collision_with_a_traced_enclosing_local_stays_pessimal() {
         let bar_id = DefinitionId::new(DefinitionTag::Address, 2);
         let lambda_f_id = DefinitionId::new(DefinitionTag::LocalVar, 3);
+        let enclosing_f_id = DefinitionId::new(DefinitionTag::LocalVar, 4);
 
         let mut index = SymbolIndex::default();
         index.symbols.insert(bar_id, knot_symbol(bar_id, "bar"));
@@ -5269,6 +4687,7 @@ mod tests {
         let call_range = range(20, 23);
         let mut resolution_by_range = BTreeMap::new();
         resolution_by_range.insert(range_key(call_range), lambda_f_id);
+        resolution_by_range.insert(range_key(range(10, 11)), lambda_f_id);
 
         let globals = BTreeMap::new();
         let known_sigs = BTreeMap::new();
@@ -5293,7 +4712,7 @@ mod tests {
         // Stands in for the enclosing `~ temp f = #fn(bar)` this pass would
         // already have walked by the time it reaches the lambda.
         pass.local_fn_origins.insert(
-            "f".to_string(),
+            enclosing_f_id,
             LocalFnOrigins {
                 targets: [bar_id].into_iter().collect(),
                 untraced: false,
@@ -5351,8 +4770,7 @@ mod tests {
     /// but the lambda's own param is named `g`, not `f`: the `~ f()` call
     /// inside genuinely captures the *enclosing* local (a legitimate,
     /// non-colliding capture), so it must still narrow to `bar` exactly as
-    /// it did before this fix — the guard is by-name and must not fire for
-    /// a name it was never asked to shadow.
+    /// it did before this fix.
     #[test]
     fn lambda_capturing_a_non_colliding_enclosing_local_still_narrows() {
         let bar_id = DefinitionId::new(DefinitionTag::Address, 12);
@@ -5390,7 +4808,7 @@ mod tests {
         };
         let mut pass = empty_pass(&ctx);
         pass.local_fn_origins.insert(
-            "f".to_string(),
+            enclosing_f_id,
             LocalFnOrigins {
                 targets: [bar_id].into_iter().collect(),
                 untraced: false,
@@ -5443,37 +4861,14 @@ mod tests {
     }
 
     /// Regression guard for issue #1790: frame-scoped fields must be
-    /// snapshot/restored around a lambda body walk.
+    /// snapshot/restored around a lambda body walk, or what the lambda
+    /// declares and returns ends up in the enclosing def's summary.
     ///
-    /// A lambda's own locals (both declared `~ temp` and implicit params)
-    /// are scoped to the lambda's own frame. If the `locals` field (or any
-    /// other frame-scoped field in the snapshot/restore list) is not
-    /// properly restored after a lambda walk, a lambda-local shadow would
-    /// remain in the enclosing def's `locals` map with the *lambda-local's*
-    /// type, corrupting the enclosing def's summary.
-    ///
-    /// This test constructs exactly that scenario: an enclosing `x` of type
-    /// `int`, a lambda that declares its own `x` of type `float` (shadowing
-    /// both `locals` and, via an ascription, `annotated`), and a
-    /// `BlockStmt::Return` inside the lambda body (exercising `return_ty`/
-    /// `has_value_return`). It verifies that after the lambda walk, every
-    /// one of the five frame-scoped fields snapshotted/restored in the
-    /// `LambdaBody::Block` arm of `infer_lambda` — `return_ty`,
-    /// `has_value_return`, `locals`, `annotated`, `local_fn_origins` — has
-    /// been restored to what it held before the walk. If any of them is
-    /// forgotten in the snapshot or restore, this test will fail.
-    ///
-    /// ## Why this catches the hazard
-    ///
-    /// A test that merely asserts "the five fields are restored" would pass
-    /// forever even if a sixth field is added and not snapshotted. This test
-    /// instead exercises the consequence: a leaked field's effects on the
-    /// observable state (in this case, the type of a local). Forgetting to
-    /// snapshot *any* of the five fields would cause this assertion to fail.
-    /// Adding a sixth field and forgetting to snapshot it would also fail
-    /// *if* that field affects locals or another observable surface. (See
-    /// the issue discussion for field-count and exhaustive-match mechanical
-    /// guards that could strengthen this further.)
+    /// This test has an enclosing `x` of type `int`, a lambda that declares
+    /// its own `x` of type `float`, and a `BlockStmt::Return` inside the
+    /// lambda body (exercising `return_ty`/`has_value_return`). After the
+    /// walk every field of [`FrameSnapshot`] must hold what it held before,
+    /// and the enclosing `x` must still have its own ascription.
     #[test]
     fn lambda_local_shadow_frame_boundary_guard() {
         let index = SymbolIndex::default();
@@ -5483,7 +4878,9 @@ mod tests {
         let list_names = BTreeSet::new();
         let struct_names = BTreeSet::new();
         let handle_names = BTreeSet::new();
-        let resolution_by_range = BTreeMap::new();
+        let x_id = DefinitionId::new(DefinitionTag::LocalVar, 1);
+        let lambda_x_id = DefinitionId::new(DefinitionTag::LocalVar, 2);
+        let resolution_by_range = BTreeMap::from([(range_key(range(10, 11)), lambda_x_id)]);
         let ctx = BodyCtx {
             resolution_by_range: &resolution_by_range,
             index: &index,
@@ -5499,24 +4896,15 @@ mod tests {
         };
         let mut pass = empty_pass(&ctx);
 
-        // Enclosing def state before the lambda walk, one entry per
-        // frame-scoped field, all keyed/shadowed by the same name `x`
-        // where that applies:
+        // Enclosing def state before the lambda walk:
         //   - `locals`: a prior `~ temp x = 42` in the enclosing body.
-        pass.locals.insert("x".to_string(), Ty::Int);
+        pass.locals.insert(x_id, Ty::Int);
         //   - `annotated`: a prior `~ temp x: int = …` ascription fallback.
-        pass.annotated.insert("x".to_string(), Ty::Int);
+        pass.annotated.insert(x_id, Ty::Int);
         //   - `local_fn_origins`: a prior traced `~ temp x = #fn(bar)`-style
-        //     write — `untraced: false` so a leaked lambda-local write
-        //     (which sets `untraced: true`, see `bump_local_write`) is
-        //     distinguishable from the pre-walk state.
-        pass.local_fn_origins.insert(
-            "x".to_string(),
-            LocalFnOrigins {
-                targets: BTreeSet::new(),
-                untraced: false,
-            },
-        );
+        //     write.
+        let origins = BTreeMap::from([(x_id, LocalFnOrigins::default())]);
+        pass.local_fn_origins = origins.clone();
         //   - `return_ty`: the enclosing def has already seen a
         //     `~ return` of its own, of type `int`.
         //   - `has_value_return`: deliberately left `false` here (its
@@ -5528,13 +4916,11 @@ mod tests {
         //     brings it back to `false`.
         pass.return_ty = Ty::Int;
 
-        // Lambda body shadows every one of those by name/kind:
+        // The lambda body writes to every one of those fields:
         //   - a `TempDecl` for `x` with both a `float`-typed ascription
-        //     (exercises `annotated` and `register_ascription`) and a
+        //     (exercises `annotated` and `declared`) and a
         //     `float`-typed value (exercises `locals` via `bind_local` and
-        //     `local_fn_origins` via `bump_local_write`, which sets
-        //     `untraced: true` here since the value isn't a traced `#fn`
-        //     literal), and
+        //     `local_fn_origins` via `bump_local_write`), and
         //   - a `BlockStmt::Return` of a `bool` value (exercises
         //     `return_ty`/`has_value_return`).
         let lambda = brink_ir::LambdaExpr {
@@ -5575,25 +4961,30 @@ mod tests {
         // the `LambdaBody::Block` arm of `infer_lambda`, the corresponding
         // assertion below fails.
         assert_eq!(
-            pass.locals.get("x"),
-            Some(&Ty::Int),
-            "issue #1790: a lambda-local shadow must not leak into the \
+            pass.locals,
+            BTreeMap::from([(x_id, Ty::Int)]),
+            "issue #1790: a lambda's own variable must not leak into the \
              enclosing def's `locals`"
         );
         assert_eq!(
-            pass.annotated.get("x"),
+            pass.annotated.get(&x_id),
             Some(&Ty::Int),
-            "issue #1790: a lambda-local ascription must not leak into the \
-             enclosing def's `annotated`"
+            "issue #1790: a lambda-local ascription must not change the \
+             enclosing variable's"
         );
         assert_eq!(
-            pass.local_fn_origins.get("x"),
-            Some(&LocalFnOrigins {
-                targets: BTreeSet::new(),
-                untraced: false,
-            }),
+            pass.local_fn_origins, origins,
             "issue #1790: a lambda-local write must not leak into the \
              enclosing def's `local_fn_origins`"
+        );
+        assert!(
+            pass.declared.is_empty(),
+            "the enclosing def doesn't declare the lambda's own variable"
+        );
+        assert_eq!(
+            pass.lambda_locals,
+            BTreeMap::from([(lambda_x_id, Ty::Float)]),
+            "the lambda's own variable keeps its own type (issue #3848)"
         );
         assert_eq!(
             pass.return_ty,
@@ -5673,7 +5064,7 @@ mod tests {
         // no targets, `untraced: false` — distinguishable from the
         // `untraced: true` a ref-param write sets via `bump_local_write`.
         pass.local_fn_origins.insert(
-            "x".to_string(),
+            x_id,
             LocalFnOrigins {
                 targets: BTreeSet::new(),
                 untraced: false,
@@ -5711,7 +5102,7 @@ mod tests {
         pass.infer_lambda(&lambda, None);
 
         assert_eq!(
-            pass.local_fn_origins.get("x"),
+            pass.local_fn_origins.get(&x_id),
             Some(&LocalFnOrigins {
                 targets: BTreeSet::new(),
                 untraced: true,
@@ -5744,7 +5135,11 @@ mod tests {
         let list_names = BTreeSet::new();
         let struct_names = BTreeSet::new();
         let handle_names = BTreeSet::new();
-        let resolution_by_range = BTreeMap::new();
+        let t_id = DefinitionId::new(DefinitionTag::LocalVar, 1);
+        let resolution_by_range = BTreeMap::from([
+            (range_key(range(10, 11)), t_id),
+            (range_key(range(20, 21)), t_id),
+        ]);
         let ctx = BodyCtx {
             resolution_by_range: &resolution_by_range,
             index: &index,
@@ -5761,10 +5156,7 @@ mod tests {
         let mut pass = empty_pass(&ctx);
 
         // `|t: int| { t }` — a block-bodied lambda whose tail is a bare
-        // read of its own annotated param, no annotation-resolving
-        // `resolution_by_range` entry at all (mirrors `own_annotation`'s
-        // bare single-segment fallback, exercised the same way #1912's
-        // fixtures were).
+        // read of its own annotated param.
         let lambda = brink_ir::LambdaExpr {
             ptr: Provenance::synthetic(NodeClass::Lambda, range(5, 30)),
             params: vec![brink_ir::Param {
@@ -5812,7 +5204,11 @@ mod tests {
         let list_names = BTreeSet::new();
         let struct_names = BTreeSet::new();
         let handle_names = BTreeSet::new();
-        let resolution_by_range = BTreeMap::new();
+        let t_id = DefinitionId::new(DefinitionTag::LocalVar, 1);
+        let resolution_by_range = BTreeMap::from([
+            (range_key(range(10, 11)), t_id),
+            (range_key(range(20, 21)), t_id),
+        ]);
         let ctx = BodyCtx {
             resolution_by_range: &resolution_by_range,
             index: &index,
@@ -5883,7 +5279,11 @@ mod tests {
         let list_names = BTreeSet::new();
         let struct_names = BTreeSet::new();
         let handle_names = BTreeSet::new();
-        let resolution_by_range = BTreeMap::new();
+        let t_id = DefinitionId::new(DefinitionTag::LocalVar, 1);
+        let resolution_by_range = BTreeMap::from([
+            (range_key(range(10, 11)), t_id),
+            (range_key(range(20, 21)), t_id),
+        ]);
         let ctx = BodyCtx {
             resolution_by_range: &resolution_by_range,
             index: &index,
@@ -5900,7 +5300,8 @@ mod tests {
         let mut pass = empty_pass(&ctx);
         // Enclosing frame: a same-named `t` already ascribed `string` (e.g.
         // a prior `~ temp t: string = …`).
-        pass.annotated.insert("t".to_string(), Ty::String);
+        let enclosing_t_id = DefinitionId::new(DefinitionTag::LocalVar, 2);
+        pass.annotated.insert(enclosing_t_id, Ty::String);
 
         let lambda = brink_ir::LambdaExpr {
             ptr: Provenance::synthetic(NodeClass::Lambda, range(5, 30)),
@@ -5935,7 +5336,7 @@ mod tests {
             "the lambda's own `t: int` seed must win inside its own walk"
         );
         assert_eq!(
-            pass.annotated.get("t"),
+            pass.annotated.get(&enclosing_t_id),
             Some(&Ty::String),
             "issue #1941: the lambda's own param-annotation seed must not \
              leak past the walk — the enclosing frame's same-named `t: \
@@ -6027,6 +5428,7 @@ mod tests {
         let target_range = range(20, 21);
         let mut resolution_by_range = BTreeMap::new();
         resolution_by_range.insert(range_key(target_range), x_id);
+        resolution_by_range.insert(range_key(range(10, 11)), x_id);
 
         let globals = BTreeMap::new();
         let known_sigs = BTreeMap::new();
@@ -6129,6 +5531,7 @@ mod tests {
         let target_range = range(20, 21);
         let mut resolution_by_range = BTreeMap::new();
         resolution_by_range.insert(range_key(target_range), x_id);
+        resolution_by_range.insert(range_key(range(10, 11)), x_id);
 
         let globals = BTreeMap::new();
         let known_sigs = BTreeMap::new();
