@@ -17,7 +17,8 @@
 
 use std::sync::Arc;
 
-use brink_analyzer::{AnalysisOptions, SemanticTypeDiagnosticSeverity};
+use brink_analyzer::SemanticTypeDiagnosticSeverity;
+use brink_db::AnalysisOptions;
 use brink_db::{FileDiagnostics, ProjectDb, partition_diagnostics};
 use brink_ir::DiagnosticCode;
 

@@ -34,13 +34,13 @@ enum LoadOrCompileError {
 /// text the diagnostic's `path` was actually parsed from — a single-file
 /// compile always resolves the same source; a multi-file one, e.g.
 /// [`compile_fragment`], looks the path up) and its rendered
-/// severity against `options` — the [`brink_analyzer::AnalysisOptions`]
+/// severity against `options` — the [`brink_db::AnalysisOptions`]
 /// [`compile_over_tree`] actually resolved the compile under, so a
 /// `[lints]`-re-leveled code renders at the same
 /// effective severity it was gated on, not the code's raw default (issue
 /// #1367).
 fn compile_result_json<'a>(
-    options: &brink_analyzer::AnalysisOptions,
+    options: &brink_db::AnalysisOptions,
     result: Result<brink_compiler::CompileOutput, LoadOrCompileError>,
     source_of: impl Fn(&str) -> &'a str,
 ) -> String {
@@ -88,7 +88,7 @@ fn compile_result_json<'a>(
 /// each offset made this O(diagnostics × file size) (#3871, as in #3065).
 fn diagnostics_to_js<'a>(
     diags: &[brink_compiler::ResolvedDiagnostic],
-    options: &brink_analyzer::AnalysisOptions,
+    options: &brink_db::AnalysisOptions,
     source_of: impl Fn(&str) -> &'a str,
 ) -> Vec<DiagnosticJs> {
     let mut indexes: BTreeMap<&str, Utf16Index<'a>> = BTreeMap::new();
@@ -120,7 +120,7 @@ fn diagnostics_to_js<'a>(
 /// ever sees the one `CompileResult` JSON shape — but as its own `Display`
 /// message, not laundered through `CompileError::Io`.
 ///
-/// Also returns the resolved [`brink_analyzer::AnalysisOptions`] alongside
+/// Also returns the resolved [`brink_db::AnalysisOptions`] alongside
 /// the compile result, so the caller can render diagnostics at the effective
 /// severity the compile actually ran under (issue #1367) even on the
 /// `CompileError::Diagnostics` failure path. Falls back to
@@ -131,7 +131,7 @@ fn compile_over_tree(
     tree: &InMemory,
     entry: &str,
 ) -> (
-    brink_analyzer::AnalysisOptions,
+    brink_db::AnalysisOptions,
     Result<brink_compiler::CompileOutput, LoadOrCompileError>,
 ) {
     let overrides = OptionOverrides::default();
@@ -142,7 +142,7 @@ fn compile_over_tree(
             (options, result)
         }
         Err(e) => (
-            brink_analyzer::AnalysisOptions::default(),
+            brink_db::AnalysisOptions::default(),
             Err(LoadOrCompileError::from(e)),
         ),
     }
@@ -761,7 +761,7 @@ mod size_report_tests {
     #[test]
     fn sections_sum_to_the_file_and_shipping_is_exact() {
         let src = "=== k ===\nHello there.\n* [a] A. -> END\n* [b] B. -> END\n";
-        let options = brink_analyzer::AnalysisOptions {
+        let options = brink_db::AnalysisOptions {
             emit_debug_info: true,
             ..Default::default()
         };

@@ -1035,6 +1035,7 @@ mod tests {
                 }],
                 range,
                 crosses_module_wall: false,
+                bare_function: brink_ir::BareFunction::VisitCount,
             },
             Vec::new(),
         );
@@ -1320,7 +1321,6 @@ mod tests {
             allow_scopes: _,
             element_matches: _,
             cue_names: _,
-            native: _,
             claim_handlers: _,
             dispatch_handlers: _,
         } = hir;

@@ -126,6 +126,7 @@ pub(super) fn lower_knot_body(
                     }],
                     range: first.name.range,
                     crosses_module_wall: false,
+                    bare_function: crate::BareFunction::VisitCount,
                 }),
                 args: Vec::new(),
             },

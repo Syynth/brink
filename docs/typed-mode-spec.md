@@ -13,7 +13,7 @@ A **project-level policy over one shared checker**, not a second checker:
 
 > **Amended 2026-07-19 (NS-A9, dialect-keyed default ruling):** the
 > unset-`types` default is now **dialect-keyed**, resolved by one seam
-> (`brink_analyzer::resolve_type_policy`): the **brink dialect defaults to
+> (`brink_db::resolve_type_policy`): the **brink dialect defaults to
 > `types = strict`**; the strict-ink dialect defaults to `types = gradual`
 > (where `strict` remains the E064 config error it always was). An explicit
 > `types` choice — CLI flag, `brink.toml`, or API call — always wins over
@@ -107,9 +107,13 @@ comparison and arithmetic operands, an intrinsic's sibling-argument
 `observe` (#1168's own w65 correction) — deliberately never consult the
 fallback: there, an annotation flowing into the walk would become body
 evidence for a *second* slot and silently discard that slot's own
-annotation. An unascribed temp merely copying an annotated parameter
-(`let v = t;`) likewise does **not** inherit the annotation transitively;
-the boundary is "annotated param / ascribed temp", read directly.
+annotation.
+
+**RULED (issue #3878): a temp without an annotation has the type of the
+annotated parameter or temp it copies.** After `let y = v;`, where `v: int`, `y`
+is an `int`, so using it as a `string` is an error. This replaces the part of the
+#1912 ruling that left such a copy `Unknown`. `v` itself still exports only what
+the body shows about it, so `E063` still compares two derivations.
 
 **Known gap (issue #2793), not a revision of the ruling above:** two
 concrete `infer_infix`/`infer_intrinsic` evidence-producing positions —

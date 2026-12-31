@@ -221,8 +221,8 @@ mod tests {
 
     fn strict_session_with(src: &str) -> IdeSession {
         let mut session = IdeSession::new();
-        session.set_language_dialect(brink_analyzer::Dialect::Brink);
-        session.set_type_policy(brink_analyzer::TypePolicy::Strict);
+        session.set_language_dialect(brink_db::Dialect::Brink);
+        session.set_type_policy(brink_db::TypePolicy::Strict);
         session.update_source("test.ink", src.to_string());
         session.update_and_analyze("test.ink", src.to_string());
         session
@@ -347,11 +347,11 @@ mod tests {
             "{HEAL}=== main ===\n~ temp f = #fn(heal)\n~ temp r = call(f, 1, 2, 3)\n-> DONE\n"
         );
         let mut session = IdeSession::new();
-        session.set_language_dialect(brink_analyzer::Dialect::Brink);
+        session.set_language_dialect(brink_db::Dialect::Brink);
         // `types` defaults to `Strict` under `dialect = brink` (issue #1127
         // ruling) — force `Gradual` explicitly so this test actually
         // exercises the "no diagnostic under gradual" case it's named for.
-        session.set_type_policy(brink_analyzer::TypePolicy::Gradual);
+        session.set_type_policy(brink_db::TypePolicy::Gradual);
         session.update_source("test.ink", src.clone());
         session.update_and_analyze("test.ink", src.clone());
         let file = session.file_id("test.ink").expect("file id");

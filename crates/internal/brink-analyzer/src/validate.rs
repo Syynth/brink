@@ -349,7 +349,6 @@ mod tests {
             allow_scopes: Vec::new(),
             element_matches: Vec::new(),
             cue_names: Vec::new(),
-            native: false,
             claim_handlers: Vec::new(),
             dispatch_handlers: Vec::new(),
         }
@@ -719,6 +718,7 @@ mod tests {
                             }],
                             range: dummy_range(),
                             crosses_module_wall: false,
+                            bare_function: brink_ir::BareFunction::VisitCount,
                         }),
                         args: Vec::new(),
                     },
@@ -777,6 +777,7 @@ mod tests {
                             }],
                             range: dummy_range(),
                             crosses_module_wall: false,
+                            bare_function: brink_ir::BareFunction::VisitCount,
                         }),
                         args: Vec::new(),
                     }],

@@ -11,23 +11,15 @@ description = "Cross-file semantic analysis for inkle's ink narrative scripting 
 
 [dependencies]
 brink-ir = { workspace = true }
-# Owns the project-policy types (Dialect, TypePolicy) this crate re-exports —
-# the edge points this way so brink-project-config can publish standalone (#1234).
-brink-project-config = { workspace = true }
 brink-format = { workspace = true }
-brink-syntax = { workspace = true }
 # Host-manifest regex constraints (#3683), compiled through
 # `brink_ir::anchored_regex`; already in the tree via brink-ir.
 regex.workspace = true
 rowan.workspace = true
 serde = { workspace = true }
-# `conventions_confinement_diagnostics`'s "pointer resolves to no real
-# project file" case (issue #2335) warns instead of silently dropping,
-# mirroring `brink-db`'s own "warn, never silently drop" channel for the
-# same case (`conventions_confinement_diagnostics_query`).
-tracing.workspace = true
 
 [dev-dependencies]
+brink-syntax = { workspace = true }
 proptest.workspace = true
 # B1 `or`-coalescing test fixtures (issue #1460): `InfixOp::Coalesce` is
 # produced only by `hir::lower_native`, so `coalesce`'s own tests

@@ -5,12 +5,14 @@
 //! (docs/decision-log.md, "Shared compiler passes can't know which language
 //! they are looking at").
 
-use crate::{AnalysisOptions, Dialect, TypePolicy};
+use brink_ir::HostManifest;
+
+use crate::{ExternalCheckSeverity, SemanticTypeDiagnosticSeverity};
 
 /// A switch for each group of checks that doesn't run on every file.
 ///
-/// There is no `Default`, and [`checks_for`] writes out every field, so a new
-/// switch doesn't compile until each rule set has a value for it.
+/// There is no `Default`, and `brink-db`'s `checks_for` writes out every field,
+/// so a new switch doesn't compile until each rule set has a value for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -40,6 +42,31 @@ pub struct Checks {
     pub names_per_module: bool,
     /// The strict typing checks.
     pub strict_types: StrictTypes,
+    /// What the messages call things.
+    pub words: Words,
+}
+
+/// What an author writes for the things that messages name. It is only for
+/// wording: nothing may decide what to check from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Words {
+    /// A knot: `flow` in `.brink`.
+    pub knot: &'static str,
+    /// The keyword that declares a temp: `let` in `.brink`.
+    pub temp: &'static str,
+}
+
+impl Words {
+    /// `.ink`.
+    pub const INK: Self = Self {
+        knot: "knot",
+        temp: "temp",
+    };
+    /// `.brink`.
+    pub const NATIVE: Self = Self {
+        knot: "flow",
+        temp: "let",
+    };
 }
 
 /// Whether the strict typing checks run on a file.
@@ -51,81 +78,14 @@ pub enum StrictTypes {
     Unavailable,
 }
 
-/// The three sets of rules a file can follow.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RuleSet {
-    /// `.ink` with `dialect = "strict-ink"`: only what Inkle's ink has.
-    StrictInk,
-    /// `.ink` with `dialect = "brink"`: ink plus brink's additions.
-    ExtendedInk,
-    /// `.brink`.
-    Native,
-}
-
-impl RuleSet {
-    /// The rules for an `.ink` file.
-    #[must_use]
-    pub fn for_ink(dialect: Dialect) -> Self {
-        match dialect {
-            Dialect::StrictInk => Self::StrictInk,
-            Dialect::Brink => Self::ExtendedInk,
-        }
-    }
-}
-
-/// The one place that decides which checks a rule set gets.
-///
-/// This belongs to `brink-db`, not here. It sits next to [`AnalysisOptions`]
-/// because this crate's own tests need it, and step 5 of
-/// docs/frontend-split-plan.md moves the two together.
-#[must_use]
-pub fn checks_for(rules: RuleSet, opts: &AnalysisOptions) -> Checks {
-    let strict = opts.type_policy() == TypePolicy::Strict;
-    match rules {
-        RuleSet::StrictInk => Checks {
-            reject_extensions: true,
-            // `E051` already rejects an annotation or a literal as a whole.
-            annotations: false,
-            literals: false,
-            function_values: false,
-            bare_function_names: false,
-            reserved_names: false,
-            effects: false,
-            names_per_module: false,
-            strict_types: if strict {
-                StrictTypes::Unavailable
-            } else {
-                StrictTypes::Off
-            },
-        },
-        RuleSet::ExtendedInk => Checks {
-            reject_extensions: false,
-            annotations: true,
-            literals: true,
-            function_values: true,
-            bare_function_names: false,
-            reserved_names: true,
-            effects: true,
-            names_per_module: true,
-            strict_types: if strict {
-                StrictTypes::On
-            } else {
-                StrictTypes::Off
-            },
-        },
-        // `dialect` and `types` are settings for `.ink`, so nothing here
-        // reads them.
-        RuleSet::Native => Checks {
-            reject_extensions: false,
-            annotations: true,
-            literals: true,
-            // `.brink` has no way to write either one.
-            function_values: false,
-            bare_function_names: true,
-            reserved_names: true,
-            effects: true,
-            names_per_module: true,
-            strict_types: StrictTypes::On,
-        },
-    }
+/// What the whole project says about its host: the functions and types the
+/// engine provides, and how seriously to take a mismatch.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HostChecks<'a> {
+    /// The registered host-capability manifest, if any.
+    pub manifest: Option<&'a HostManifest>,
+    /// Severity policy for manifest-driven external diagnostics.
+    pub external_check: ExternalCheckSeverity,
+    /// Severity policy for unknown-semantic-type diagnostics (`E040`).
+    pub semantic_type_check: SemanticTypeDiagnosticSeverity,
 }

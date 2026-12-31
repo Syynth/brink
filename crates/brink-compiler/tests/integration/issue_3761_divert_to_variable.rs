@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 
-use brink_analyzer::LintLevel;
+use brink_compiler::LintLevel;
 use brink_compiler::{
     AnalysisOptions, CompileError, CompileOutput, DiagnosticCode, Dialect, Severity,
 };

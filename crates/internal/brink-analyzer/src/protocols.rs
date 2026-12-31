@@ -1357,7 +1357,6 @@ mod tests {
             allow_scopes: _,
             element_matches: _,
             cue_names: _,
-            native: _,
             claim_handlers: _,
             dispatch_handlers: _,
         } = hir;

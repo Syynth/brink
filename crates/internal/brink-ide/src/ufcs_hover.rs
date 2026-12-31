@@ -56,7 +56,7 @@
 //! `ProjectDb::ufcs_verdict` reads through). [`crate::hover::hover`] accepts
 //! an arbitrary caller-supplied `brink_analyzer::AnalysisResult`, which may
 //! still be module-*blind* if the caller built it via
-//! `brink_analyzer::analyze_with_options` — an intentionally module-blind
+//! `brink_analyzer::analyze_with` — an intentionally module-blind
 //! "whole-project convenience path" (see that function's own doc). For a
 //! native `.brink` file, which always carries a real `story::<stem>` module
 //! identity (`brink-db`'s `modules.rs`, "path on disk = path in language"),

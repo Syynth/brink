@@ -64,11 +64,10 @@ pub type ModuleMap = BTreeMap<FileId, ResolvedModule>;
 /// behavior. Use [`merge_manifests_with_modules`] to qualify identity by
 /// declared module.
 pub fn merge_manifests(files: &[(FileId, &SymbolManifest)]) -> (SymbolIndex, Vec<Diagnostic>) {
-    let checks = crate::checks_for(
-        crate::RuleSet::StrictInk,
-        &crate::AnalysisOptions::default(),
-    );
-    let files: Vec<_> = files.iter().map(|&(id, m)| (id, m, checks)).collect();
+    let files: Vec<_> = files
+        .iter()
+        .map(|&(id, m)| (id, m, crate::test_support::STRICT_INK))
+        .collect();
     merge_manifests_with_modules(&files, &ModuleMap::new())
 }
 
@@ -660,7 +659,7 @@ mod tests {
     // relaxes the #784/#793 E096 stopgap) ─────────────────────────────
 
     /// Two *declared* modules (different names) each defining `start` now
-    /// **coexist** under `Dialect::Brink`: no diagnostic, and *both*
+    /// **coexist** under extended ink: no diagnostic, and *both*
     /// definitions land in the index under the shared bare name so
     /// import-scoped resolution can bind each referring file to the module
     /// it imported. This is the E096 relaxation — the case #793 hard-errored
@@ -691,7 +690,7 @@ mod tests {
             },
         );
 
-        let (index, diags) = merge_with_rules(&files, &modules, crate::RuleSet::ExtendedInk);
+        let (index, diags) = merge_with_checks(&files, &modules, crate::test_support::EXTENDED_INK);
 
         assert!(
             diags.is_empty(),
@@ -721,7 +720,7 @@ mod tests {
 
     /// Two files sharing the **same** declared module keep the ordinary
     /// within-module `E022` warning — never `E096` — even under
-    /// `Dialect::Brink`.
+    /// extended ink.
     #[test]
     fn same_declared_module_duplicate_stays_e022_under_brink() {
         let mut m1 = SymbolManifest::default();
@@ -742,7 +741,8 @@ mod tests {
             );
         }
 
-        let (_index, diags) = merge_with_rules(&files, &modules, crate::RuleSet::ExtendedInk);
+        let (_index, diags) =
+            merge_with_checks(&files, &modules, crate::test_support::EXTENDED_INK);
 
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].code, DiagnosticCode::E022);
@@ -770,7 +770,8 @@ mod tests {
         );
         // FileId(1) absent from `modules` -> undeclared, hashes bare.
 
-        let (_index, diags) = merge_with_rules(&files, &modules, crate::RuleSet::ExtendedInk);
+        let (_index, diags) =
+            merge_with_checks(&files, &modules, crate::test_support::EXTENDED_INK);
 
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].code, DiagnosticCode::E022);
@@ -803,7 +804,7 @@ mod tests {
             },
         );
 
-        let (_index, diags) = merge_with_rules(&files, &modules, crate::RuleSet::StrictInk);
+        let (_index, diags) = merge_with_checks(&files, &modules, crate::test_support::STRICT_INK);
 
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].code, DiagnosticCode::E022);
@@ -837,7 +838,7 @@ mod tests {
             },
         );
 
-        let (index, diags) = merge_with_rules(&files, &modules, crate::RuleSet::Native);
+        let (index, diags) = merge_with_checks(&files, &modules, crate::test_support::NATIVE);
 
         assert!(
             diags.is_empty(),
@@ -846,12 +847,11 @@ mod tests {
         assert_eq!(index.by_name.get("start").map(Vec::len), Some(2));
     }
 
-    fn merge_with_rules(
+    fn merge_with_checks(
         files: &[(FileId, &SymbolManifest)],
         modules: &ModuleMap,
-        rules: crate::RuleSet,
+        checks: crate::Checks,
     ) -> (brink_ir::SymbolIndex, Vec<brink_ir::Diagnostic>) {
-        let checks = crate::checks_for(rules, &crate::AnalysisOptions::default());
         let files: Vec<_> = files.iter().map(|&(id, m)| (id, m, checks)).collect();
         merge_manifests_with_modules(&files, modules)
     }
@@ -891,11 +891,12 @@ mod tests {
                 was: None,
             },
         );
-        let (with_undeclared, _) = merge_with_rules(&files, &modules, crate::RuleSet::StrictInk);
+        let (with_undeclared, _) =
+            merge_with_checks(&files, &modules, crate::test_support::STRICT_INK);
 
         // (3) A file absent from the map must also stay bare.
         let (with_empty, _) =
-            merge_with_rules(&files, &ModuleMap::new(), crate::RuleSet::StrictInk);
+            merge_with_checks(&files, &ModuleMap::new(), crate::test_support::STRICT_INK);
 
         let mut base_ids: Vec<_> = baseline.symbols.keys().map(|id| id.to_raw()).collect();
         base_ids.sort_unstable();
@@ -954,7 +955,7 @@ mod tests {
                 was: None,
             },
         );
-        let (qualified, _) = merge_with_rules(&files, &modules, crate::RuleSet::StrictInk);
+        let (qualified, _) = merge_with_checks(&files, &modules, crate::test_support::STRICT_INK);
 
         let bare_start = bare.by_name.get("start").and_then(|v| v.first()).copied();
         let q_start = qualified

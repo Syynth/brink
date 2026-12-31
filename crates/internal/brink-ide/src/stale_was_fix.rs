@@ -363,7 +363,7 @@ mod tests {
 
     fn session_with(path: &str, src: &str) -> IdeSession {
         let mut session = IdeSession::new();
-        session.set_language_dialect(brink_analyzer::Dialect::Brink);
+        session.set_language_dialect(brink_db::Dialect::Brink);
         session.update_source(path, src.to_string());
         session.update_and_analyze(path, src.to_string());
         session
@@ -537,7 +537,7 @@ mod tests {
         // never existing, so a future change that somehow raised E095 on a
         // native file could not silently earn an unsafe fix.
         let mut session = IdeSession::new();
-        session.set_language_dialect(brink_analyzer::Dialect::Brink);
+        session.set_language_dialect(brink_db::Dialect::Brink);
         let src = "flow greet() {\n  Hello!\n  -> END\n}\n";
         session.update_source("test.brink", src.to_string());
         session.update_and_analyze("test.brink", src.to_string());

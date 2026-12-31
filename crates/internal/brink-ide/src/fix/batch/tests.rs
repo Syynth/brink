@@ -9,7 +9,7 @@
 //! multi-edit fix, a cross-file fix) are properties of the planner, not of any
 //! one fixer — but they call the same [`plan`] the batch road runs.
 
-use brink_analyzer::{AnalysisOptions, Dialect};
+use brink_db::{AnalysisOptions, Dialect};
 use rowan::TextSize;
 
 use super::*;

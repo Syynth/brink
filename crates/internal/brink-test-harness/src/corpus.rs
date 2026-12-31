@@ -324,7 +324,7 @@ pub fn run_native_transcript(brink_path: &Path) -> Result<String, String> {
 
 /// Discover a `brink.toml` governing `entry`'s project (walking up from it,
 /// [`brink_project_config::load_from_entry`]) and fold it into a fresh
-/// [`brink_analyzer::AnalysisOptions`] the same way every production entry
+/// [`brink_db::AnalysisOptions`] the same way every production entry
 /// point does (`dialect`/`types` unset-means-untouched, so passing `false`
 /// for both `_overridden` flags here matches "nothing else has claimed
 /// these yet"). `Ok(AnalysisOptions::default())`, byte-identical to today,
@@ -335,10 +335,10 @@ pub fn run_native_transcript(brink_path: &Path) -> Result<String, String> {
 /// tests, which link a fixture themselves (via `brink_compiler::
 /// compile_path_with_options` + `brink_runtime::link`) rather than driving
 /// it to a transcript through this module's own [`drive_native_transcript`].
-pub fn native_analysis_options(entry: &Path) -> Result<brink_analyzer::AnalysisOptions, String> {
+pub fn native_analysis_options(entry: &Path) -> Result<brink_db::AnalysisOptions, String> {
     let (loaded, _discovery_warnings) = brink_project_config::load_from_entry(entry)
         .map_err(|e| format!("load brink.toml governing {}: {e}", entry.display()))?;
-    let mut options = brink_analyzer::AnalysisOptions::default();
+    let mut options = brink_db::AnalysisOptions::default();
     if let Some(loaded) = loaded {
         let _config_warnings = options.apply_project_config(&loaded.config, false, false);
     }
@@ -540,7 +540,7 @@ pub fn run_native_transcript_via_environment(brink_path: &Path) -> Result<String
 /// one file, not the full `brink compile scene.brink` CLI path.
 ///
 /// **Analyzer configuration (issue #1472):** the checks a `.brink` file gets
-/// in a real compile, from `brink_analyzer::checks_for` with
+/// in a real compile, from `brink_db::checks_for` with
 /// `RuleSet::Native`.
 ///
 /// The module-blind `ModuleMap::new()` it passes is right for this harness
@@ -611,7 +611,7 @@ pub fn compile_and_explore_from_brink_native_at(
     // `AnalysisOptions::default()`: `dialect` stays `StrictInk`, `types`
     // stays unset — a native project's real defaults (see the doc comment
     // above).
-    let analysis_opts = brink_analyzer::AnalysisOptions::default();
+    let analysis_opts = brink_db::AnalysisOptions::default();
 
     // The rules real `.brink` compiles get. An empty `ModuleMap` keeps identity
     // module-blind, matching this single-file, path-less harness.
@@ -621,7 +621,7 @@ pub fn compile_and_explore_from_brink_native_at(
     // harness is the documented deliberately-hand-composed, no-salsa
     // first-light path (#1106), so spelling the index → resolve → finish
     // composition out here IS its design, not a workaround.
-    let checks = brink_analyzer::checks_for(brink_analyzer::RuleSet::Native, &analysis_opts);
+    let checks = brink_db::checks_for(brink_db::RuleSet::Native, &analysis_opts);
     let empty_map = brink_analyzer::ModuleMap::new();
     let (index, mut diagnostics) =
         brink_analyzer::symbol_index_with_modules(&[(file_id, &manifest, checks)], &empty_map);
@@ -641,7 +641,7 @@ pub fn compile_and_explore_from_brink_native_at(
         index,
         std::sync::Arc::unwrap_or_clone(file_map),
         diagnostics,
-        &analysis_opts,
+        analysis_opts.host_checks(),
         None,
         &scopes,
     );

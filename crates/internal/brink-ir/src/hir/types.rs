@@ -41,6 +41,30 @@ pub struct Path {
     /// module-qualified divert could never resolve as one (see
     /// `resolve::lookup_qualified_divert`).
     pub crosses_module_wall: bool,
+    /// What the name means if it turns out to be a function. The frontend
+    /// knows this, so later passes don't ask which language they are in: they
+    /// use [`Path::is_function_value`].
+    pub bare_function: BareFunction,
+}
+
+/// What a function's name means where it isn't called.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BareFunction {
+    /// The function as a value, as in `map(items, double)`: `.brink` (ruled
+    /// 2026-08-01, `docs/t1c-spec.md` §2a).
+    Value,
+    /// How often the function has been visited, as for any other knot: `.ink`.
+    VisitCount,
+}
+
+impl Path {
+    /// Whether this path, not being called, is the function `target` as a
+    /// value. Type inference and lowering both decide it here, so they can't
+    /// disagree.
+    #[must_use]
+    pub fn is_function_value(&self, target: &crate::SymbolInfo) -> bool {
+        self.bare_function == BareFunction::Value && target.is_function_definition()
+    }
 }
 
 /// A tag attached to content — may contain dynamic inline expressions.
@@ -127,23 +151,6 @@ pub struct HirFile {
     /// always empty for the ink frontend, whose grammar has no cue
     /// channel.
     pub cue_names: Vec<CueSite>,
-    /// Which frontend produced this file: `true` for the native (`.brink`)
-    /// surface (`hir::lower_native`), `false` for the ink one
-    /// (`hir::lower::structure`).
-    ///
-    /// The two surfaces share every HIR shape below this struct, so a
-    /// downstream pass that must decide a question the *surface* answers
-    /// differently has nowhere else to ask. Today that is exactly one
-    /// question — the 2026-08-01 ruling that a statically-named function in
-    /// expression position **is** a fn value in native (`handler(scene)`,
-    /// no sigil) while the same bare name in ink is a knot's visit count
-    /// (`docs/t1c-spec.md` §2a). `lir::lower::expr::lower_path` and
-    /// `brink-analyzer`'s `fn_values`/`infer` read this flag; see those
-    /// sites for why a per-*file* answer (rather than the project-wide
-    /// `is_native` flag `brink_analyzer::analyze_with_modules` takes) is the
-    /// right granularity: the fact travels with the HIR it describes, so
-    /// every pass that already holds an `HirFile` gets it for free.
-    pub native: bool,
     /// Every natural-notation claiming handler *declared* in this file
     /// (issue #1844), in ascending `@[convention]` `order` (issue #2164,
     /// `docs/decision-log.md` 2026-08-03 — declaration position no longer

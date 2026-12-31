@@ -99,7 +99,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use brink_analyzer::AnalysisOptions;
+use brink_db::AnalysisOptions;
 use brink_ir::{Diagnostic, FileId, HirFile, SymbolManifest, suppressions::Suppressions};
 use brink_syntax::Parse;
 use brink_syntax_native::Parse as NativeParse;
@@ -853,9 +853,9 @@ mod tests {
         );
         let std_id = std_id.expect("checked above");
 
-        let opts = brink_analyzer::AnalysisOptions {
-            dialect: brink_analyzer::Dialect::Brink,
-            ..brink_analyzer::AnalysisOptions::default()
+        let opts = brink_db::AnalysisOptions {
+            dialect: brink_db::Dialect::Brink,
+            ..brink_db::AnalysisOptions::default()
         };
         let snapshot = projects.snapshot_for_analysis(&opts);
 
@@ -978,9 +978,9 @@ mod tests {
              embedded stdlib copy"
         );
 
-        let opts = brink_analyzer::AnalysisOptions {
-            dialect: brink_analyzer::Dialect::Brink,
-            ..brink_analyzer::AnalysisOptions::default()
+        let opts = brink_db::AnalysisOptions {
+            dialect: brink_db::Dialect::Brink,
+            ..brink_db::AnalysisOptions::default()
         };
         let snapshot = projects.snapshot_for_analysis(&opts);
         assert!(

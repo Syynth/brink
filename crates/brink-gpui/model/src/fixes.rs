@@ -151,7 +151,7 @@ fn visible_diagnostics(session: &IdeSession, file: FileId) -> Vec<brink_ir::Diag
     let lints = session.lint_policy();
     unsuppressed
         .into_iter()
-        .filter(|d| brink_analyzer::effective_severity(d.code, lints).is_some())
+        .filter(|d| brink_db::effective_severity(d.code, lints).is_some())
         .collect()
 }
 

@@ -562,7 +562,7 @@ mod tests {
     /// Load `src` into a session the way a real native project reaches it —
     /// through a `brink.toml` declaring `dialect = "brink"`, parsed by
     /// [`brink_project_config::parse_str`] and applied via
-    /// [`brink_analyzer::AnalysisOptions::apply_project_config`] +
+    /// [`brink_db::AnalysisOptions::apply_project_config`] +
     /// [`IdeSession::apply_analysis_options`] — instead of a bare,
     /// unconfigured `IdeSession::new()`.
     ///
@@ -594,7 +594,7 @@ mod tests {
             config_warnings.is_empty(),
             "unexpected brink.toml warnings: {config_warnings:?}"
         );
-        let mut options = brink_analyzer::AnalysisOptions::default();
+        let mut options = brink_db::AnalysisOptions::default();
         let apply_warnings = options.apply_project_config(&config, false, false);
         assert!(
             apply_warnings.is_empty(),
@@ -611,10 +611,10 @@ mod tests {
         // layer up. Pin both roads: the session's own resolved dialect,
         // and the db-direct road's copy that `apply_analysis_options`'s
         // doc comment claims `sync_db_options` keeps in step "for free".
-        assert_eq!(session.language_dialect(), brink_analyzer::Dialect::Brink);
+        assert_eq!(session.language_dialect(), brink_db::Dialect::Brink);
         assert_eq!(
             session.db().analysis_options().dialect,
-            brink_analyzer::Dialect::Brink
+            brink_db::Dialect::Brink
         );
 
         (session, file_id)

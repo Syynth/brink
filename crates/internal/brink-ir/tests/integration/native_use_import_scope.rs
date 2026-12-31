@@ -32,7 +32,7 @@ use std::collections::BTreeMap;
 
 use crate::analysis_fixture;
 
-use brink_analyzer::{AnalysisOptions, Dialect, ModuleMap, ResolvedModule};
+use brink_analyzer::{ModuleMap, ResolvedModule};
 use brink_ir::{FileId, HirFile, SymbolManifest};
 
 /// `market/barter.ink` — module `story::market::barter`, exporting `haggle`.
@@ -142,15 +142,10 @@ fn resolved_haggle_modules() -> BTreeMap<FileId, Option<String>> {
             .map(|(id, (hir, manifest))| (id, hir, manifest))
             .collect();
 
-    let opts = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
-    };
     let result = analysis_fixture::analyze_with_map(
         &inputs,
         &module_map(),
-        &opts,
-        brink_analyzer::RuleSet::Native,
+        brink_analyzer::test_support::NATIVE,
     );
 
     // Both `haggle` definitions must survive into the index — M-2d
@@ -212,15 +207,10 @@ fn a_qualified_use_licenses_the_reference_it_names() {
             .zip(files.iter())
             .map(|(id, (hir, manifest))| (id, hir, manifest))
             .collect();
-    let opts = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
-    };
     let result = analysis_fixture::analyze_with_map(
         &inputs,
         &module_map(),
-        &opts,
-        brink_analyzer::RuleSet::Native,
+        brink_analyzer::test_support::NATIVE,
     );
 
     let offenders: Vec<_> = result
@@ -317,15 +307,10 @@ fn analyze_qualified_project(main_src: &str) -> brink_analyzer::AnalysisResult {
         (QUALIFIED_MARKET_FILE, &market.0, &market.1),
         (QUALIFIED_MAIN_FILE, &main.0, &main.1),
     ];
-    let opts = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
-    };
     analysis_fixture::analyze_with_map(
         &inputs,
         &qualified_module_map(),
-        &opts,
-        brink_analyzer::RuleSet::Native,
+        brink_analyzer::test_support::NATIVE,
     )
 }
 

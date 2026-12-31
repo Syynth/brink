@@ -60,9 +60,9 @@ fn story_from_native_source(src: &str) -> Story<FastRng> {
     // conventions module. `compile_path` never reads a co-located
     // `brink.toml` (its own doc says it bypasses `Environment`/config
     // entirely), so this has to be an explicit option, not a written file.
-    let options = brink_analyzer::AnalysisOptions {
+    let options = brink_compiler::AnalysisOptions {
         conventions: Some("main.brink".to_owned()),
-        ..brink_analyzer::AnalysisOptions::default()
+        ..brink_compiler::AnalysisOptions::default()
     };
     let result = brink_compiler::compile_path_with_options(&path, options);
     let _ = std::fs::remove_dir_all(&dir);
@@ -347,9 +347,9 @@ flow outside() {
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join("main.brink");
     std::fs::write(&path, src).expect("write fixture");
-    let options = brink_analyzer::AnalysisOptions {
+    let options = brink_compiler::AnalysisOptions {
         conventions: Some("main.brink".to_owned()),
-        ..brink_analyzer::AnalysisOptions::default()
+        ..brink_compiler::AnalysisOptions::default()
     };
     let result = brink_compiler::compile_path_with_options(&path, options);
     let _ = std::fs::remove_dir_all(&dir);
@@ -396,9 +396,9 @@ flow main() {
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join("main.brink");
     std::fs::write(&path, src).expect("write fixture");
-    let options = brink_analyzer::AnalysisOptions {
+    let options = brink_compiler::AnalysisOptions {
         conventions: Some("main.brink".to_owned()),
-        ..brink_analyzer::AnalysisOptions::default()
+        ..brink_compiler::AnalysisOptions::default()
     };
     let result = brink_compiler::compile_path_with_options(&path, options);
     let _ = std::fs::remove_dir_all(&dir);

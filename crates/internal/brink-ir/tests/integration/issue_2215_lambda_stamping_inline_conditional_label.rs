@@ -67,7 +67,7 @@ use std::collections::HashMap;
 
 use crate::analysis_fixture;
 
-use brink_analyzer::{AnalysisOptions, Dialect, ModuleMap, ResolvedModule};
+use brink_analyzer::{ModuleMap, ResolvedModule};
 use brink_format::DefinitionId;
 use brink_ir::hir::lower_native;
 use brink_ir::{Choice, ContentPart, FileId, HirFile, Stmt, SymbolManifest};
@@ -161,15 +161,10 @@ fn analyze_and_stamp(files: Vec<(FileId, HirFile, SymbolManifest)>) -> Vec<HirFi
         .iter()
         .map(|(id, hir, manifest)| (*id, hir, manifest))
         .collect();
-    let opts = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
-    };
     let result = analysis_fixture::analyze_with_map(
         &inputs,
         &module_map(&file_ids),
-        &opts,
-        brink_analyzer::RuleSet::Native,
+        brink_analyzer::test_support::NATIVE,
     );
 
     let file_paths: HashMap<FileId, String> = HashMap::new();
@@ -241,15 +236,10 @@ fn inline_conditional_labeled_choice_keeps_self_identity_when_a_coexisting_modul
         let (hir_b, manifest_b) = lower(FILE_B, SOURCE_B);
         let inputs: Vec<(FileId, &HirFile, &SymbolManifest)> =
             vec![(FILE_A, &hir_a, &manifest_a), (FILE_B, &hir_b, &manifest_b)];
-        let opts = AnalysisOptions {
-            dialect: Dialect::Brink,
-            ..AnalysisOptions::default()
-        };
         let result = analysis_fixture::analyze_with_map(
             &inputs,
             &module_map(&[FILE_A, FILE_B]),
-            &opts,
-            brink_analyzer::RuleSet::Native,
+            brink_analyzer::test_support::NATIVE,
         );
         assert_eq!(
             result.index.by_name.get("start.dup").map(Vec::len),

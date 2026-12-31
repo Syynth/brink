@@ -134,7 +134,7 @@
 //! but `Allow` does not *remove* the diagnostic the way Rust's `allow`
 //! does. `LintLevel::Allow` only buys immunity from `deny-warnings`; the
 //! diagnostic still resolves to `Severity::Warning` and is still reported
-//! (`brink_analyzer::effective_severity`'s doc comment, step 3). An author
+//! (`brink_db::effective_severity`'s doc comment, step 3). An author
 //! who wants a code gone entirely wants `brink_ir::suppressions`
 //! (`//brink-disable`), a different, per-site mechanism — not `[lints]`.
 //!
@@ -169,7 +169,7 @@ use brink_source_tree::{IGNORED_DIR_NAMES, SourceTree};
 /// **project-policy** type: the analyzer consumes it, this crate parses it,
 /// and owning it here is what keeps this crate free of workspace
 /// dependencies (#1234). `brink-analyzer` re-exports it, so
-/// `brink_analyzer::Dialect` remains the canonical path for consumers.
+/// `brink_db::Dialect` remains the canonical path for consumers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum Dialect {
     #[default]
@@ -183,7 +183,7 @@ pub enum Dialect {
 /// `dialect = brink`.
 ///
 /// The *default* is dialect-keyed since the 2026-07-19 "Typing posture
-/// ruled" decision (issue #1127) — see `brink_analyzer::resolve_type_policy`.
+/// ruled" decision (issue #1127) — see `brink_db::resolve_type_policy`.
 /// The derived `Default` (`Gradual`) exists only so pre-resolution containers
 /// can derive theirs; policy defaulting must never read it directly.
 ///

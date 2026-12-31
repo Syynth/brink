@@ -5,7 +5,7 @@
 //!
 //! - [`check`] — the `#fn(name, args…)` literal, available on both surfaces
 //!   under `dialect = brink`.
-//! - [`check_native_bare_refs`] — the native-only bare-name spelling
+//! - [`check_bare_refs`] — the native-only bare-name spelling
 //!   (`handler(scene)`, no sigil), unconditional for every native file
 //!   regardless of `dialect`; see that function's own doc for why.
 //!
@@ -40,7 +40,7 @@
 //! Dialect-level, not type-policy-level: these obligations hold under
 //! `types = gradual` too.
 //!
-//! [`check_native_bare_refs`] has its own switch
+//! [`check_bare_refs`] has its own switch
 //! ([`crate::Checks::bare_function_names`]), because writing a function's bare
 //! name only makes a function value in `.brink`. Of the three
 //! obligations above, only E080 survives the bare-name translation (see
@@ -107,27 +107,22 @@ pub fn check(
 /// other than a function is simply not a fn value at all (it stays a
 /// variable read / visit count, `lir::lower::expr::lower_path`).
 ///
-/// Runs for every native file regardless of the (ink-only) `dialect` axis
-/// — the same wiring rule the construction-literal checks use, and for the
-/// same reason: a `.brink` file compiled under the default `strict-ink`
-/// dialect must still get these errors.
+/// Only a path that means a value ([`brink_ir::BareFunction::Value`]) is
+/// checked. In ink the same name is a visit count.
 #[must_use]
-pub fn check_native_bare_refs(
+pub fn check_bare_refs(
     files: &[(FileId, &HirFile)],
     file_resolutions: &ResolutionMap,
     index: &SymbolIndex,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for &(file, hir) in files {
-        if !hir.native {
-            continue;
-        }
         let by_range: BTreeMap<(u32, u32), DefinitionId> = file_resolutions
             .iter()
             .filter(|r| r.file == file)
             .map(|r| (range_key(r.range), r.target))
             .collect();
-        let mut v = NativeFnRefVisitor {
+        let mut v = BareFnRefVisitor {
             file,
             by_range: &by_range,
             index,
@@ -146,14 +141,14 @@ pub fn check_native_bare_refs(
     out
 }
 
-struct NativeFnRefVisitor<'a> {
+struct BareFnRefVisitor<'a> {
     file: FileId,
     by_range: &'a BTreeMap<(u32, u32), DefinitionId>,
     index: &'a SymbolIndex,
     diagnostics: &'a mut Vec<Diagnostic>,
 }
 
-impl HirVisitor for NativeFnRefVisitor<'_> {
+impl HirVisitor for BareFnRefVisitor<'_> {
     fn visit_exprs(&self) -> bool {
         true
     }
@@ -171,7 +166,7 @@ impl HirVisitor for NativeFnRefVisitor<'_> {
         let Some(info) = self.index.symbols.get(&def) else {
             return;
         };
-        if !info.is_function_definition() {
+        if !path.is_function_value(info) {
             return;
         }
         let target_name = path

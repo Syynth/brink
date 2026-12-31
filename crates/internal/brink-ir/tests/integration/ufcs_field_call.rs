@@ -85,10 +85,7 @@ fn main() {
     // `brink-test-harness::corpus::compile_and_explore_from_brink_native`
     // makes, which computes its own. `brink_analyzer::analyze` uses the
     // rules for `.ink`, which would reject this fixture's `struct` (E051).
-    let checks = brink_analyzer::checks_for(
-        brink_analyzer::RuleSet::Native,
-        &brink_analyzer::AnalysisOptions::default(),
-    );
+    let checks = brink_analyzer::test_support::NATIVE;
     let (index, mut diagnostics) = brink_analyzer::symbol_index(&[(file_id, &manifest)]);
     let scope =
         brink_analyzer::ImportScope::new(hir.module.as_ref().map(|m| m.name.clone()), &hir.imports);
@@ -119,7 +116,7 @@ fn main() {
         &files_for_meta,
         &index,
         &resolutions,
-        &brink_analyzer::AnalysisOptions::default(),
+        brink_analyzer::HostChecks::default(),
         Some(&inference),
     );
     diagnostics.extend(whole_diagnostics);

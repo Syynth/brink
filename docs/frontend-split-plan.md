@@ -23,8 +23,6 @@ flowchart TD
   fn --> ir
   an --> ir
   cg --> ir
-  an --> li["brink-lints<br/>new"]
-  cfg --> li
 ```
 
 | Crate | Holds |
@@ -33,7 +31,6 @@ flowchart TD
 | `brink-frontend-ink` | `hir::lower`, `ink_provenance` |
 | `brink-frontend-native` | `hir::lower_native`, `emit_native` |
 | `brink-source-info` | `semantic_tokens`, `line_context`, `classify`, `explain`, `trivia` |
-| `brink-lints` | `LintLevel`, `FixPolicy`, `TypePolicy`, so that the analyzer needn't depend on `brink-project-config`, where `Dialect` lives |
 
 `brink-source-info` can't be part of `brink-ide`: `brink-db` uses it, and
 `brink-ide` depends on `brink-db`.
@@ -112,7 +109,7 @@ and are fixed in the same PR. Turning on all of them breaks the same 7.
 
 ### 3. The frontend records what a bare function name means
 
-`hir::Path` gets a field that says what the name means if it turns out to be a
+*Done.* `hir::Path` has a field that says what the name means if it turns out to be a
 function: its value (native) or its visit count (ink). `crosses_module_wall` on
 the same type is the precedent. Inference, signatures, the comparator check,
 `fn_values` and LIR lowering read the field and stop asking for the language.
@@ -121,24 +118,32 @@ the same type is the precedent. Inference, signatures, the comparator check,
 
 ### 4. Error wording is passed in
 
-`temp_dominance` and `knot_temp_from_stitch` choose between "knot" and "flow",
-and "temp" and "let". They get the words from the caller.
+*Done.* `temp_dominance` and `knot_temp_from_stitch` chose between "knot" and "flow",
+and "temp" and "let". They get the words from the caller, in `Checks`.
 
 *Behaviour:* unchanged.
 
 ### 5. Take the language away from the shared crates
 
-- Delete `HirFile.native` and every `is_native` parameter.
-- Move `AnalysisOptions`, which holds `dialect`, from `brink-analyzer` to
-  `brink-db`. About 150 files name it, mostly tests, so this is the largest diff.
-- Create `brink-lints`, and drop the analyzer's dependency on
-  `brink-project-config`.
-- Move the `.brink` path handling in `conventions_confinement` to `brink-db`,
-  which already has its own copy.
-- Give codegen each file's `FileSurface` for debug info, so it stops reading the
-  file extension. The label stays in the format because the debugger shows it.
+*Done.*
 
-*Behaviour:* unchanged. After this step the ruling holds.
+- `HirFile.native` is gone.
+- `AnalysisOptions`, the lint policy and the table that turns settings into
+  checks are in `brink-db`. The analyzer gets `Checks` for each file and
+  `HostChecks` for the project.
+- The analyzer no longer depends on `brink-project-config` or on a parser. This
+  step had a fourth new crate, `brink-lints`, for the lint types the analyzer
+  shares with the settings. The analyzer turned out not to use them, so there is
+  no need for it.
+- `brink-db` alone works out which file `[project] conventions` names.
+- Codegen gets each file's `FileSurface` for debug info instead of reading the
+  file extension. The label stays in the format because the debugger shows it.
+- `scripts/check-layers.mjs` fails in CI if the analyzer or codegen depends on a
+  parser, on `brink-project-config` or on `brink-db`.
+
+*Behaviour:* unchanged, except that `brink-lsp` now understands an absolute path
+in `[project] conventions`. The ruling now holds for the analyzer and codegen,
+and step 7 completes it for `brink-ir`.
 
 ### 6. Move editor code into `brink-source-info`
 
@@ -147,7 +152,7 @@ tests move with it.
 
 ### 7. Move the frontends
 
-Both new crates, the CI check on dependencies, and updates to
+Both new crates, `brink-ir` added to `scripts/check-layers.mjs`, and updates to
 `hir-admission-contract.md`, `architecture.md` and the book. 77 tests in the
 `brink-ir` core run a frontend. They become integration tests of `brink-ir`,
 which already tests against `brink-analyzer` that way.
@@ -157,11 +162,11 @@ because calls between crates can be slower.
 
 ## What needs you
 
-- **Publishing four new crates.** They sit under published crates, so they have
+- **Publishing three new crates.** They sit under published crates, so they have
   to be published too, and crates.io needs a person to publish each one the first
   time (`docs/releasing.md`). Until then CI's `publishable` job fails, and merging
-  anyway would block every release. That is one crate in step 5, one in step 6
-  and two in step 7.
+  anyway would block every release. That is one crate in step 6 and two in
+  step 7.
 - **Rulings for step 2:** effect checks and reserved names for `.brink`.
 - **Timing.** Three open PRs edit the same files: #3863, #3585 and #3586. They
   should land before step 1, or be updated after it.

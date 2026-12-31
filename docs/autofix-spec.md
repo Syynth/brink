@@ -259,7 +259,7 @@ Problems panel sees.
 **A fix surface must intersect the caller's own severity resolution — RULED
 (issue #3459).** "Sees what the Problems panel sees" has *two* filters, not
 one. `apply_suppressions` covers the `@[allow(…)]` / `#@allow` source
-channel; the second is `brink_analyzer::effective_severity`, which answers
+channel; the second is `brink_db::effective_severity`, which answers
 `None` for a code the project's `[lints]` table set to `"allow"` (#3173) and
 whose diagnostic the panel therefore never renders at all.
 `ProjectDb::diagnostics` is the RAW list and carries both kinds. A surface

@@ -1552,6 +1552,7 @@ mod tests {
             }],
             range: rng(),
             crosses_module_wall: false,
+            bare_function: brink_ir::BareFunction::VisitCount,
         };
         HirFile {
             root_content: Block::from_stmts(vec![Stmt::ExprStmt(Expr::Call(path, args))]),
@@ -1570,7 +1571,6 @@ mod tests {
             allow_scopes: Vec::new(),
             element_matches: Vec::new(),
             cue_names: Vec::new(),
-            native: false,
             claim_handlers: Vec::new(),
             dispatch_handlers: Vec::new(),
         }
@@ -1663,6 +1663,7 @@ mod tests {
             }],
             range: rng(),
             crosses_module_wall: false,
+            bare_function: brink_ir::BareFunction::VisitCount,
         });
         let diags = run_call_check("tint", vec![var], &meta);
         assert!(

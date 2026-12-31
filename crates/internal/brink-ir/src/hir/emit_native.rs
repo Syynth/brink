@@ -2377,6 +2377,7 @@ mod tests {
                     }],
                     range: rowan::TextRange::new(rowan::TextSize::new(0), rowan::TextSize::new(1)),
                     crosses_module_wall: false,
+                    bare_function: crate::BareFunction::VisitCount,
                 })),
                 onwards_args: Vec::new(),
             })],

@@ -194,6 +194,7 @@ pub(super) fn lower_path(path: &ast::Path) -> Path {
         segments,
         range,
         crosses_module_wall: path.crosses_module_wall(),
+        bare_function: crate::BareFunction::Value,
     }
 }
 
@@ -374,6 +375,7 @@ fn lower_construct(file_id: FileId, node: &SyntaxNode, diags: &mut Vec<Diagnosti
                     }],
                     range: type_path.range(),
                     crosses_module_wall: false,
+                    bare_function: crate::BareFunction::Value,
                 },
                 args,
             )

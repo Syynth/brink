@@ -2,7 +2,7 @@
 //! (issue #1373), used by both `brink compile` ([`crate::main`]) and `brink
 //! ide` ([`crate::ide`], issue #1417) — one place that turns the repeatable
 //! CLI flags into the `(lints, deny_warnings)` pair
-//! [`brink_analyzer::AnalysisOptions::apply_lint_overrides`] consumes, so the
+//! [`brink_db::AnalysisOptions::apply_lint_overrides`] consumes, so the
 //! two CLI surfaces can never silently drift on flag semantics.
 
 use std::collections::BTreeMap;

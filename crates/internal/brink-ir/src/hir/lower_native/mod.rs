@@ -381,8 +381,6 @@ pub fn lower_with_conventions(
             sites.sort_by_key(|c| c.range.start());
             sites
         },
-        // This module *is* the native frontend — see `HirFile::native`.
-        native: true,
         claim_handlers,
         dispatch_handlers,
     };
@@ -429,6 +427,7 @@ fn entry_root_content(knots: &[Knot]) -> crate::Block {
                 segments: vec![main.name.clone()],
                 range: main.name.range,
                 crosses_module_wall: false,
+                bare_function: crate::BareFunction::Value,
             }),
             args: Vec::new(),
         },

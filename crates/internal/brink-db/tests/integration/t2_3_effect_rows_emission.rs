@@ -111,7 +111,7 @@ fn story_data_emits_a_populated_effect_rows_table() {
 /// entry point. The public knot/function stay unaffected (`is_entry: true`).
 #[test]
 fn private_def_row_stays_in_table_but_not_the_entry_set() {
-    use brink_analyzer::{AnalysisOptions, Dialect};
+    use brink_db::{AnalysisOptions, Dialect};
 
     let mut db = ProjectDb::new();
     // `#@private` is dialect-gated (M-2, docs/modules-spec.md §2/§4) — under

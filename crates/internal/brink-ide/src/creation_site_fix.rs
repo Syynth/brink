@@ -343,7 +343,7 @@ mod tests {
         // `#fn(...)` is brink-dialect-only syntax (`fn_values::check` "runs
         // only under dialect = brink"); under the default `StrictInk` it is
         // extension syntax rejected as `E051`, never reaching E080/E081.
-        session.set_language_dialect(brink_analyzer::Dialect::Brink);
+        session.set_language_dialect(brink_db::Dialect::Brink);
         session.update_source("test.ink", src.to_string());
         session.update_and_analyze("test.ink", src.to_string());
         session
@@ -599,7 +599,7 @@ mod tests {
         // which `matching_global_var`'s `SymbolKind::Variable` filter
         // discards, so `HEAL` alone never contributes to the ambiguity.
         let mut session = IdeSession::new();
-        session.set_language_dialect(brink_analyzer::Dialect::Brink);
+        session.set_language_dialect(brink_db::Dialect::Brink);
         let a = format!(
             "#@module(a)\n{HEAL}VAR hp = 10\n=== main ===\n~ temp f = #fn(heal)\n-> DONE\n"
         );
@@ -629,7 +629,7 @@ mod tests {
     #[test]
     fn native_file_gets_no_creation_site_fix() {
         let mut session = IdeSession::new();
-        session.set_language_dialect(brink_analyzer::Dialect::Brink);
+        session.set_language_dialect(brink_db::Dialect::Brink);
         let src = "flow start() {\n  Hi\n}\n".to_owned();
         session.update_and_analyze("story.brink", src);
         let file = session.file_id("story.brink").expect("file id");

@@ -2296,14 +2296,12 @@ version = "0.0.17"
 dependencies = [
  "brink-format",
  "brink-ir",
- "brink-project-config",
  "brink-syntax",
  "brink-syntax-native",
  "proptest",
  "regex",
  "rowan",
  "serde",
- "tracing",
 ]
 
 [[package]]
@@ -2369,6 +2367,7 @@ dependencies = [
  "brink-codegen-inkb",
  "brink-format",
  "brink-ir",
+ "brink-project-config",
  "brink-source-tree",
  "brink-syntax",
  "brink-syntax-native",
@@ -2579,7 +2578,6 @@ dependencies = [
 name = "brink-runtime"
 version = "0.0.17"
 dependencies = [
- "brink-analyzer",
  "brink-compiler",
  "brink-format",
  "divan",

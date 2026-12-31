@@ -281,7 +281,7 @@ pub fn rename(
     // exactly the bare name token's own span (edit 1 above replaces only
     // that span), and a record always has the bare old name (stitch.rs's
     // own doc comment: "takes the bare old stitch name").
-    if db.is_native(decl_file) || db.analysis_options().dialect == brink_analyzer::Dialect::Brink {
+    if db.is_native(decl_file) || db.analysis_options().dialect == brink_db::Dialect::Brink {
         let old_name = db.source(decl_file).and_then(|src| {
             src.get(usize::from(decl_range.start())..usize::from(decl_range.end()))
         });
@@ -1597,7 +1597,7 @@ fn main() {
 
     fn brink_session(src: &str) -> (IdeSession, brink_ir::FileId) {
         let mut s = IdeSession::new();
-        s.set_language_dialect(brink_analyzer::Dialect::Brink);
+        s.set_language_dialect(brink_db::Dialect::Brink);
         let id = s.update_and_analyze("t.ink", src.to_string());
         (s, id)
     }
@@ -1607,7 +1607,7 @@ fn main() {
     fn renamed(path: &str, source: &str, old: &str, new: &str) -> String {
         let run = |source: &str, old: &str, new: &str| {
             let mut session = IdeSession::new();
-            session.set_language_dialect(brink_analyzer::Dialect::Brink);
+            session.set_language_dialect(brink_db::Dialect::Brink);
             let file = session.update_and_analyze(path, source.to_owned());
             // The record comes before the name, and it isn't a use of it.
             let at = source.rfind(old).expect("a declaration or a use");
@@ -1842,7 +1842,7 @@ fn main() {
         // The doc block itself must survive re-analysis, still attached to
         // the renamed declaration.
         let mut fresh = IdeSession::new();
-        fresh.set_language_dialect(brink_analyzer::Dialect::Brink);
+        fresh.set_language_dialect(brink_db::Dialect::Brink);
         let fresh_id = fresh.update_and_analyze("t.ink", new_source.to_owned());
         let manifest = fresh.manifest(fresh_id).expect("manifest");
         let doc = manifest

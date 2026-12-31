@@ -6,7 +6,7 @@
 //! 2026-07-26).
 //!
 //! A pure, dialect-agnostic data table: callers decide whether/how to gate
-//! by [`brink_analyzer::Dialect`] (completion and signature help gate to
+//! by [`brink_db::Dialect`] (completion and signature help gate to
 //! `Brink` only, per the issue's "never offered in `StrictInk`" rule; hover
 //! stays informational in both dialects, mirroring [`crate::builtin_hover_text`]).
 //!

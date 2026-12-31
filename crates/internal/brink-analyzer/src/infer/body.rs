@@ -78,17 +78,6 @@ pub(super) struct BodyCtx<'a> {
     /// when no manifest is registered, same degrade posture as every other
     /// manifest-driven check.
     pub handle_names: &'a BTreeSet<String>,
-    /// Which frontend produced the file this body was declared in: `true`
-    /// for the native (`.brink`) surface, `false` for the ink one — the
-    /// inference-side mirror of [`brink_ir::HirFile::native`] and
-    /// `lir::lower::context::LowerCtx::native` (issue #1862), threaded
-    /// through [`super::Def::native`].
-    ///
-    /// One rule keys off it: a bare name resolving to a **function
-    /// definition** is a fn *value* on the native surface (RULED
-    /// 2026-08-01, `docs/t1c-spec.md` §2a) and a knot's **visit count** in
-    /// ink. See [`InferPass::native_fn_value_target`].
-    pub native: bool,
     /// The declared module of the def whose body this is (`None` for an
     /// undeclared stem-module referrer — the same value
     /// [`crate::resolve::ImportScope::file_module`] would carry for this
@@ -418,9 +407,9 @@ pub(super) fn infer_def_body(def: &super::Def<'_>, ctx: &BodyCtx<'_>) -> BodyRes
     // that `pass.annotated` has by now.
     //
     // Only where there is no entry at all, rather than an `Unknown` one: in
-    // ink a `~ temp` with a parameter's name is that same variable, and an
-    // unascribed temp doesn't get an annotation (RULED #1912,
-    // docs/typed-mode-spec.md §2).
+    // ink a `~ temp` with a parameter's name is that same variable, and
+    // sharing the name doesn't give it the annotation
+    // (docs/typed-mode-spec.md §2).
     for (id, ty) in &annotated {
         pass.locals.entry(*id).or_insert_with(|| ty.clone());
     }
@@ -888,18 +877,17 @@ impl InferPass<'_, '_> {
         self.locals.get(&local).cloned().unwrap_or(Ty::Unknown)
     }
 
-    fn ty_of_def(&mut self, def: DefinitionId) -> Ty {
+    /// The type of `def`, which `path` resolved to.
+    fn ty_of_def(&mut self, path: &HirPath, def: DefinitionId) -> Ty {
         let Some(info) = self.ctx.index.symbols.get(&def) else {
             return Ty::Unknown;
         };
         // Native bare-name fn value (issue #1876, the typing half of
         // #1862's RULED 2026-08-01 lowering): checked *before* the kind
-        // match because the reference's type is decided by the surface it
-        // was written on, not by the kind alone — the very same
+        // match because the kind alone doesn't decide the type: the same
         // `SymbolKind::Knot` is a visit count in ink and a fn value in
-        // native. `native_fn_value_target` is the one gate; everything it
-        // declines falls through to the kind match below unchanged.
-        if self.native_fn_value_target(def) {
+        // native. The path says which.
+        if self.is_function_value(path, def) {
             return self.infer_native_fn_value(def);
         }
         match info.kind {
@@ -942,31 +930,16 @@ impl InferPass<'_, '_> {
         }
     }
 
-    /// Whether a bare reference to `def` is a **native bare-name fn value**
-    /// (RULED 2026-08-01, `docs/t1c-spec.md` §2a, issues #1862/#1876): the
-    /// sigil-free second spelling of `#fn(def)`, admitted on the native
-    /// (`.brink`) surface only.
-    ///
-    /// The predicate is deliberately the *same* two conjuncts
-    /// `lir::lower::expr::lower_path` gates its `MakeFnValue` on — this
-    /// body's file is native, and the target is a statically-named function
-    /// definition ([`brink_ir::SymbolInfo::is_function_definition`], the
-    /// shared creation-site predicate) — so typing and lowering can never
-    /// disagree about which references are fn values. In ink the same bare
-    /// name is a knot's visit count and this is always `false`.
+    /// Whether `path`, which resolved to `def`, is a function value: the same
+    /// question [`brink_ir::Path::is_function_value`] answers for lowering.
     ///
     /// A local of the same name never reaches here: `resolve` maps the
     /// reference to the local's own `DefinitionId` (`resolve::lookup_variable`
     /// step 1 shadows every global interpretation), exactly as `lower_path`
     /// consults its temp map before its resolution map.
-    fn native_fn_value_target(&self, def: DefinitionId) -> bool {
-        self.ctx.native
-            && self
-                .ctx
-                .index
-                .symbols
-                .get(&def)
-                .is_some_and(brink_ir::SymbolInfo::is_function_definition)
+    fn is_function_value(&self, path: &HirPath, def: DefinitionId) -> bool {
+        let target = self.ctx.index.symbols.get(&def);
+        target.is_some_and(|info| path.is_function_value(info))
     }
 
     /// Type a native bare-name fn value — the zero-bound-argument case of
@@ -1230,7 +1203,15 @@ impl InferPass<'_, '_> {
             return Ty::Unknown;
         };
         let Expr::Lambda(l) = value else {
-            return self.infer_expr(value);
+            let ty = self.infer_expr(value);
+            // A copy has the type that the variable is annotated with
+            // (issue #3878). The variable itself keeps only what the body
+            // shows, so `E063` still checks its annotation.
+            return if t.annotation.is_none() {
+                self.or_own_annotation(value, ty)
+            } else {
+                ty
+            };
         };
         let declared = t
             .annotation
@@ -1669,7 +1650,7 @@ impl InferPass<'_, '_> {
             }
             // Issue #1876: on the native surface a bare name resolving to a
             // function definition is the *same* creation site, spelled
-            // without the sigil ([`Self::native_fn_value_target`]) — so it
+            // without the sigil ([`Self::is_function_value`]) — so it
             // traces to exactly the same origin `#fn(target)` does. Without
             // this arm the value #1862 made writable would be untraceable:
             // `map(items, double)` would poison `map`'s §6.1 row-variable
@@ -1678,7 +1659,7 @@ impl InferPass<'_, '_> {
             // `is_effect_edge_target` gate as the literal arm.
             Expr::Path(p) => {
                 let def = self.resolve(p.range)?;
-                (self.native_fn_value_target(def) && self.is_effect_edge_target(def)).then_some(def)
+                (self.is_function_value(p, def) && self.is_effect_edge_target(def)).then_some(def)
             }
             Expr::Call(path, args)
                 if path.segments.len() == 1
@@ -2272,7 +2253,7 @@ impl InferPass<'_, '_> {
             }
             return Ty::Unknown;
         };
-        let ty = self.ty_of_def(def);
+        let ty = self.ty_of_def(p, def);
         // A multi-segment path that resolved to a value is a field read
         // spelled as a path: `p.n` resolves to `p`. Any other target
         // (`knot.stitch`, `List.item`) is what the whole path names.
@@ -3346,7 +3327,7 @@ impl InferPass<'_, '_> {
         args: &[Expr],
         arg_tys: &[Ty],
     ) -> Ty {
-        let mut callee_ty = self.ty_of_def(def);
+        let mut callee_ty = self.ty_of_def(path, def);
         if callee_ty.is_unknown()
             && let Some(ann) = self.annotated_callee_ty(path)
         {
@@ -4789,7 +4770,6 @@ mod tests {
             shapes: crate::structs::ShapeTable::EMPTY,
             handle_names: &handle_names,
             referrer_module: None,
-            native: false,
         };
         let mut pass = empty_pass(&ctx);
         // Stands in for the enclosing `~ temp f = #fn(bar)` this pass would
@@ -4823,6 +4803,7 @@ mod tests {
                         }],
                         range: call_range,
                         crosses_module_wall: false,
+                        bare_function: brink_ir::BareFunction::VisitCount,
                     },
                     Vec::new(),
                 ))],
@@ -4887,7 +4868,6 @@ mod tests {
             shapes: crate::structs::ShapeTable::EMPTY,
             handle_names: &handle_names,
             referrer_module: None,
-            native: false,
         };
         let mut pass = empty_pass(&ctx);
         pass.local_fn_origins.insert(
@@ -4919,6 +4899,7 @@ mod tests {
                         }],
                         range: call_range,
                         crosses_module_wall: false,
+                        bare_function: brink_ir::BareFunction::VisitCount,
                     },
                     Vec::new(),
                 ))],
@@ -4975,7 +4956,6 @@ mod tests {
             shapes: crate::structs::ShapeTable::EMPTY,
             handle_names: &handle_names,
             referrer_module: None,
-            native: false,
         };
         let mut pass = empty_pass(&ctx);
 
@@ -5140,7 +5120,6 @@ mod tests {
             shapes: crate::structs::ShapeTable::EMPTY,
             handle_names: &handle_names,
             referrer_module: None,
-            native: false,
         };
         let mut pass = empty_pass(&ctx);
         // Enclosing def state before the lambda walk: `x` already traced to
@@ -5169,6 +5148,7 @@ mod tests {
                     }],
                     range: call_range,
                     crosses_module_wall: false,
+                    bare_function: brink_ir::BareFunction::VisitCount,
                 },
                 vec![Expr::Path(HirPath {
                     segments: vec![Name {
@@ -5177,6 +5157,7 @@ mod tests {
                     }],
                     range: x_arg_range,
                     crosses_module_wall: false,
+                    bare_function: brink_ir::BareFunction::VisitCount,
                 })],
             ))),
             container_id: None,
@@ -5234,7 +5215,6 @@ mod tests {
             shapes: crate::structs::ShapeTable::EMPTY,
             handle_names: &handle_names,
             referrer_module: None,
-            native: false,
         };
         let mut pass = empty_pass(&ctx);
 
@@ -5264,6 +5244,7 @@ mod tests {
                     }],
                     range: range(20, 21),
                     crosses_module_wall: false,
+                    bare_function: brink_ir::BareFunction::VisitCount,
                 }))),
             },
             container_id: None,
@@ -5303,7 +5284,6 @@ mod tests {
             shapes: crate::structs::ShapeTable::EMPTY,
             handle_names: &handle_names,
             referrer_module: None,
-            native: false,
         };
         let mut pass = empty_pass(&ctx);
 
@@ -5332,6 +5312,7 @@ mod tests {
                 }],
                 range: range(20, 21),
                 crosses_module_wall: false,
+                bare_function: brink_ir::BareFunction::VisitCount,
             }))),
             container_id: None,
         };
@@ -5378,7 +5359,6 @@ mod tests {
             shapes: crate::structs::ShapeTable::EMPTY,
             handle_names: &handle_names,
             referrer_module: None,
-            native: false,
         };
         let mut pass = empty_pass(&ctx);
         // Enclosing frame: a same-named `t` already ascribed `string` (e.g.
@@ -5408,6 +5388,7 @@ mod tests {
                 }],
                 range: range(20, 21),
                 crosses_module_wall: false,
+                bare_function: brink_ir::BareFunction::VisitCount,
             }))),
             container_id: None,
         };
@@ -5454,7 +5435,6 @@ mod tests {
             shapes: crate::structs::ShapeTable::EMPTY,
             handle_names: &handle_names,
             referrer_module: None,
-            native: false,
         };
         let mut pass = empty_pass(&ctx);
 
@@ -5530,7 +5510,6 @@ mod tests {
             shapes: crate::structs::ShapeTable::EMPTY,
             handle_names: &handle_names,
             referrer_module: None,
-            native: false,
         };
         let mut pass = empty_pass(&ctx);
 
@@ -5564,6 +5543,7 @@ mod tests {
                         }],
                         range: target_range,
                         crosses_module_wall: false,
+                        bare_function: brink_ir::BareFunction::VisitCount,
                     }),
                     op: AssignOp::Set,
                     value: Expr::Bool(true),
@@ -5633,7 +5613,6 @@ mod tests {
             shapes: crate::structs::ShapeTable::EMPTY,
             handle_names: &handle_names,
             referrer_module: None,
-            native: false,
         };
         let mut pass = empty_pass(&ctx);
 
@@ -5660,6 +5639,7 @@ mod tests {
                         }],
                         range: target_range,
                         crosses_module_wall: false,
+                        bare_function: brink_ir::BareFunction::VisitCount,
                     }),
                     op: AssignOp::Set,
                     value: Expr::Bool(true),

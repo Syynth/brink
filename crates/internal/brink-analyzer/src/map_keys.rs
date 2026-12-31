@@ -415,34 +415,33 @@ mod tests {
         assert_eq!(diags[0].code, DiagnosticCode::E106);
     }
 
-    /// Full-pipeline reachability: `analyze_with_options` (the entry point
+    /// Full-pipeline reachability: `analyze_with` (the entry point
     /// `brink-db`'s real diagnostics query drives, per `lib.rs`'s own doc)
     /// wires this through `finish_analysis` -> `per_file_diagnostics` ->
     /// `map_keys::check`, unconditionally under `dialect = Brink` — no
     /// `types`-policy gate (see module doc), so it fires identically under
-    /// both `TypePolicy::Gradual` (the default) and `TypePolicy::Strict`.
+    /// both gradual and strict typing.
     #[test]
     fn fires_through_analyze_under_both_gradual_and_strict_type_policy() {
-        use crate::{AnalysisOptions, Dialect, TypePolicy, analyze_with_options};
+        use crate::{HostChecks, analyze_with, test_support};
 
         let src = "=== main ===\n~ temp m = #{3.5: 1}\n-> DONE\n";
         let parsed = brink_syntax::parse(src);
         let (hir, manifest, diag) = lower(FileId(0), &parsed.tree());
         assert!(diag.is_empty(), "{diag:?}");
 
-        for types in [TypePolicy::Gradual, TypePolicy::Strict] {
-            let opts = AnalysisOptions {
-                dialect: Dialect::Brink,
-                types: Some(types),
-                ..Default::default()
-            };
-            let result = analyze_with_options(&[(FileId(0), &hir, &manifest)], &opts);
+        for checks in [
+            test_support::GRADUAL_EXTENDED_INK,
+            test_support::EXTENDED_INK,
+        ] {
+            let host = HostChecks::default();
+            let result = analyze_with(&[(FileId(0), &hir, &manifest)], checks, host);
             assert!(
                 result
                     .diagnostics
                     .iter()
                     .any(|d| d.code == DiagnosticCode::E106),
-                "types={types:?}: {:?}",
+                "{checks:?}: {:?}",
                 result.diagnostics
             );
         }

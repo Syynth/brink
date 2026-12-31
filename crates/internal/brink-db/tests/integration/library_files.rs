@@ -82,8 +82,8 @@ fn a_new_library_replaces_the_old_one_but_not_the_authors_files() {
 #[test]
 fn an_ink_project_can_use_a_name_the_library_has() {
     let mut db = db();
-    db.set_analysis_options(brink_analyzer::AnalysisOptions {
-        dialect: brink_analyzer::Dialect::Brink,
+    db.set_analysis_options(brink_db::AnalysisOptions {
+        dialect: brink_db::Dialect::Brink,
         ..Default::default()
     });
     let id = db.set_file(

@@ -301,23 +301,24 @@ mod tests {
     use brink_ir::hir::lower_native;
     use brink_ir::{DiagnosticCode, FileId, HostManifest};
 
-    use crate::{AnalysisOptions, AnalysisResult, analyze_with_options};
+    use crate::{AnalysisResult, analyze_with};
 
     /// Lower `src` as a single-file native project and run it through the
-    /// full [`analyze_with_options`] pipeline — the same monolithic path
+    /// full [`analyze_with`] pipeline — the same monolithic path
     /// `query_equivalence.rs` pins against the salsa-composed one, so a
     /// test passing here is evidence the real `whole_project_diagnostics`
     /// wiring fires, not just this module's own `check` in isolation.
-    fn analyze(src: &str, host_manifest: Option<HostManifest>) -> AnalysisResult {
+    fn analyze(src: &str, host_manifest: Option<&HostManifest>) -> AnalysisResult {
         let parsed = brink_syntax_native::parse(src);
         assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
         let (hir, manifest, diags) = lower_native::lower(FileId(0), &parsed.tree());
         assert!(diags.is_empty(), "{diags:?}");
-        let opts = AnalysisOptions {
-            host_manifest,
-            ..AnalysisOptions::default()
+        let checks = crate::test_support::STRICT_INK;
+        let host = crate::HostChecks {
+            manifest: host_manifest,
+            ..crate::HostChecks::default()
         };
-        analyze_with_options(&[(FileId(0), &hir, &manifest)], &opts)
+        analyze_with(&[(FileId(0), &hir, &manifest)], checks, host)
     }
 
     fn e182(result: &AnalysisResult) -> Vec<&brink_ir::Diagnostic> {

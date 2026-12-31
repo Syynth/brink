@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use crate::AnalysisOptions;
 use brink_analyzer::{
-    AnalysisOptions, AnalysisResult, BodyTypes, EffectRow, HarvestIndex, HarvestNames,
-    InferenceResult, InferredSig, Sig, SymbolMeta,
+    AnalysisResult, BodyTypes, EffectRow, HarvestIndex, HarvestNames, InferenceResult, InferredSig,
+    Sig, SymbolMeta,
 };
 use brink_format::DefinitionId;
 use brink_ir::suppressions::Suppressions;
@@ -769,7 +770,7 @@ impl ProjectDb {
     }
 
     /// Which set of rules a file follows. `None` for a file that isn't here.
-    pub fn rules(&self, id: FileId) -> Option<brink_analyzer::RuleSet> {
+    pub fn rules(&self, id: FileId) -> Option<crate::RuleSet> {
         let opts = self.analysis_options();
         self.file_path(id)
             .map(|path| crate::queries::file_rules(path, opts))
@@ -830,7 +831,7 @@ impl ProjectDb {
     /// so the caller can run `brink_analyzer::analyze_with_modules` (with
     /// [`module_map`](Self::module_map), also snapshotted) without holding
     /// the lock. Issue #1526: a bare `brink_analyzer::analyze()` /
-    /// `analyze_with_options` over these inputs is module-*blind* and mints
+    /// `analyze_with` over these inputs is module-*blind* and mints
     /// different `DefinitionId`s than this db's own queries for native
     /// `.brink` files — see [`module_map`](Self::module_map)'s doc.
     pub fn analysis_inputs(&self) -> Vec<(FileId, HirFile, SymbolManifest)> {
@@ -987,7 +988,7 @@ impl ProjectDb {
     /// `brink_analyzer::analyze_with_modules` over
     /// [`analysis_inputs`](Self::analysis_inputs) and
     /// [`module_map`](Self::module_map) by construction. For native
-    /// `.brink` files this is *not* identical to `analyze_with_options`
+    /// `.brink` files this is *not* identical to `analyze_with`
     /// (module-blind), which mints different `DefinitionId`s — see
     /// [`module_map`](Self::module_map)'s doc (issue #1526).
     /// Subset analysis for one project root's member files (option A total,
@@ -1405,7 +1406,7 @@ mod path_tests {
 mod native_seam_tests {
     use super::ProjectDb;
 
-    use brink_analyzer::{AnalysisOptions, Dialect};
+    use crate::{AnalysisOptions, Dialect};
 
     /// B0.10a gate (issue #1106): a native `.brink` file, registered by the
     /// plain public db API, must compile all the way through the *real* salsa
@@ -2493,10 +2494,10 @@ mod module_tests {
     // ── M-2c cross-module collisions (issue #784, decision-log
     // "Cross-module name collisions" 2026-07-14) ────────────────────────
 
-    fn brink_opts() -> brink_analyzer::AnalysisOptions {
-        brink_analyzer::AnalysisOptions {
-            dialect: brink_analyzer::Dialect::Brink,
-            ..brink_analyzer::AnalysisOptions::default()
+    fn brink_opts() -> crate::AnalysisOptions {
+        crate::AnalysisOptions {
+            dialect: crate::Dialect::Brink,
+            ..crate::AnalysisOptions::default()
         }
     }
 

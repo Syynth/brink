@@ -234,7 +234,7 @@ fn classify(scope: &ImportScope, info: &SymbolInfo) -> Candidacy {
 /// Resolve all unresolved references across files.
 ///
 /// Per-file concatenation of [`resolve_file`], preserving input file order.
-/// The production orchestrator (`analyze_with_options`) drives the per-file
+/// The production orchestrator (`analyze_with`) drives the per-file
 /// [`crate::resolve`] query directly; this whole-project wrapper survives as
 /// a test convenience.
 #[cfg(test)]

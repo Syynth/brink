@@ -62,17 +62,16 @@
 //!
 //! Brink-only, same posture as the other effect passes: under strict-ink
 //! the `#fn(…)` literal (and the verbs themselves) are already rejected by
-//! the dialect gate; the native bare-name spelling (issue #1887) simply
-//! does not arise on the ink surface at all — a bare name there is a
-//! visit count, never a fn value, so this gate's bare-name `collect_expr`
-//! arm is unreachable outside `ctx.native`.
+//! the dialect gate; a bare name (issue #1887) is a fn value only
+//! where the frontend says so ([`BareFunction::Value`]), which ink's never
+//! does.
 
 use std::collections::BTreeMap;
 
 use brink_format::DefinitionId;
 use brink_ir::{
-    Block, BlockStmt, Content, ContentPart, Diagnostic, DiagnosticCode, Expr, FileId, HirFile,
-    ResolutionMap, Stmt, SymbolIndex,
+    BareFunction, Block, BlockStmt, Content, ContentPart, Diagnostic, DiagnosticCode, Expr, FileId,
+    HirFile, ResolutionMap, Stmt, SymbolIndex,
 };
 use rowan::TextRange;
 
@@ -131,7 +130,6 @@ pub fn check(
     let by_range = range_map(file, resolutions);
     let is_fn_target = |range: TextRange| is_fn_target_ref(range, &by_range, index);
     let ctx = CollectCtx {
-        native: hir.native,
         is_fn_target: &is_fn_target,
     };
     let mut sites = Vec::new();
@@ -188,7 +186,6 @@ pub fn hir_has_comparator_site(hir: &HirFile) -> bool {
     // made the whole pass native-blind).
     let is_fn_target = |_: TextRange| true;
     let ctx = CollectCtx {
-        native: hir.native,
         is_fn_target: &is_fn_target,
     };
     let mut sites = Vec::new();
@@ -214,7 +211,6 @@ pub fn comparator_callees(
     let by_range = range_map(file, resolutions);
     let is_fn_target = |range: TextRange| is_fn_target_ref(range, &by_range, index);
     let ctx = CollectCtx {
-        native: hir.native,
         is_fn_target: &is_fn_target,
     };
     let mut sites = Vec::new();
@@ -260,10 +256,6 @@ fn callback_role(verb: &str) -> (&'static str, &'static str) {
 /// needed to recognize the native bare-name callback shape (issue #1887)
 /// alongside the pre-existing `#fn(target)` literal shape.
 struct CollectCtx<'a> {
-    /// `hir.native` — a bare-name callback is a fn value only on the
-    /// native surface (§2a); in ink the same shape is a knot's visit count
-    /// and must never be collected as a comparator site.
-    native: bool,
     /// Whether the `Expr::Path` at this range is *proven* to resolve to a
     /// statically-named function definition — the same "exceedance-only"
     /// posture [`contract_exceedance`] enforces for the row itself:
@@ -283,9 +275,8 @@ fn range_key(range: TextRange) -> (u32, u32) {
 /// The real bare-name-is-a-fn-value predicate for [`check`]/
 /// [`comparator_callees`]: `range` must resolve (through `by_range`) to a
 /// definition that [`brink_ir::SymbolInfo::is_function_definition`] — the
-/// same shared creation-site predicate `lir::lower::expr::lower_path` and
-/// `InferPass::native_fn_value_target` gate their native bare-name
-/// handling on, so this gate can never disagree with lowering about which
+/// same shared creation-site predicate [`brink_ir::Path::is_function_value`] gives lowering and
+/// inference, so this gate can never disagree with lowering about which
 /// references are fn values. An opaque reference (a VAR/CONST global, a
 /// param, a temp) answers `false` here — exactly the exceedance-only,
 /// proven-only posture the module doc requires: an opaque value is not
@@ -586,16 +577,16 @@ fn collect_expr(expr: &Expr, ctx: &CollectCtx<'_>, out: &mut Vec<ComparatorSite>
                     // Native bare-name callback (issue #1887, #1862's
                     // 2026-08-01 ruling): `map(items, double)` — no `#fn`,
                     // no sigil, because `#` is already the tag sigil in
-                    // native content position. Ink-blind by construction:
-                    // `ctx.native` gates it exactly like
-                    // `lir::lower::expr::lower_path`'s `MakeFnValue` arm
-                    // and `InferPass::native_fn_value_target` do, and
-                    // `ctx.is_fn_target` additionally proves the reference
+                    // native content position. The path says that it means a
+                    // value, and `ctx.is_fn_target` proves the reference
                     // resolves to a real function definition — never an
                     // opaque VAR/param/temp/list-item, which stay
                     // unprovable and pass (the module doc's
                     // exceedance-only posture).
-                    Expr::Path(p) if ctx.native && (ctx.is_fn_target)(p.range) => {
+                    Expr::Path(p)
+                        if p.bare_function == BareFunction::Value
+                            && (ctx.is_fn_target)(p.range) =>
+                    {
                         out.push(ComparatorSite {
                             call_range: path.range,
                             verb,

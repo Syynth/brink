@@ -35,26 +35,22 @@ use brink_ir::{DiagnosticCode, FileId, SymbolManifest};
 /// diagnostics, which the caller asserts empty separately).
 fn resolve_diags_native(src: &str) -> Vec<brink_ir::Diagnostic> {
     let parse = brink_syntax_native::parse(src);
-    let (hir, manifest, lower_diags) = brink_ir::hir::lower_native::lower(FileId(0), &parse.tree());
+    let (_hir, manifest, lower_diags) =
+        brink_ir::hir::lower_native::lower(FileId(0), &parse.tree());
     assert!(
         lower_diags.is_empty(),
         "fixture must lower cleanly: {lower_diags:?}"
     );
-    assert!(hir.native, "lower_native must stamp HirFile::native");
     resolve_diags(&manifest)
 }
 
 /// The ink counterpart of [`resolve_diags_native`].
 fn resolve_diags_ink(src: &str) -> Vec<brink_ir::Diagnostic> {
     let parsed = brink_syntax::parse(src);
-    let (hir, manifest, lower_diags) = brink_ir::lower(FileId(0), &parsed.tree());
+    let (_hir, manifest, lower_diags) = brink_ir::lower(FileId(0), &parsed.tree());
     assert!(
         lower_diags.is_empty(),
         "fixture must lower cleanly: {lower_diags:?}"
-    );
-    assert!(
-        !hir.native,
-        "the ink frontend must not stamp HirFile::native"
     );
     resolve_diags(&manifest)
 }

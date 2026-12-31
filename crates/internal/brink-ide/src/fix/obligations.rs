@@ -24,7 +24,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use brink_analyzer::{Dialect, TypePolicy};
+use brink_db::{Dialect, TypePolicy};
 use brink_ir::{Diagnostic, DiagnosticCode, FileId, Severity};
 
 use super::{FixCx, Fixer, fixes_for};
@@ -311,7 +311,7 @@ pub(crate) fn assert_fixture_matches_fixer(fixer: &dyn Fixer) {
         session.update_source(name, text.clone());
     }
     let entry = session.update_source(&fixture.entry_name, fixture.before.clone());
-    let mut options = brink_analyzer::AnalysisOptions::default();
+    let mut options = brink_db::AnalysisOptions::default();
     if let Some(toml) = &fixture.config {
         let parsed = brink_project_config::parse_str(toml);
         assert!(

@@ -199,7 +199,7 @@ fn include_target(
 /// Re-derive `(file, range)`'s `DefinitionId` in `db`'s own identity space
 /// (issue #1539). A caller-supplied [`AnalysisResult`] (`IdeSession`'s
 /// cached analysis, the LSP's `analysis_loop`) is built by
-/// `brink_analyzer::analyze_with_options`, an intentionally module-*blind*
+/// `brink_analyzer::analyze_with`, an intentionally module-*blind*
 /// convenience path; `ProjectDb::ufcs_call_sites_for_target` only speaks
 /// `db.resolutions_index()`'s module-aware identity space — see
 /// `crate::ufcs_hover`'s module doc's "Why a `FreeFnDesugar`/`FreeFnAutoRef`

@@ -6,8 +6,8 @@
 
 use std::sync::Arc;
 
-use brink_analyzer::{AnalysisOptions, Dialect, TypePolicy};
 use brink_db::ProjectDb;
+use brink_db::{AnalysisOptions, Dialect, TypePolicy};
 use brink_ir::{FileId, Severity};
 
 fn project(source: &str) -> (ProjectDb, FileId) {

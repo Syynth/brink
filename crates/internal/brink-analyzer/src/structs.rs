@@ -396,7 +396,7 @@ pub fn check(
 /// `strict_diagnostics` only concatenate each check's output in a fixed
 /// call order, with no sort in either. The only downstream ordering is
 /// `brink_db::queries::mod::partition_diagnostics` grouping by `FileId` for
-/// the salsa query path; the pure `analyze_with_options` path has no
+/// the salsa query path; the pure `analyze_with` path has no
 /// ordering step at all. Iterating `inference.bodies` (`Ord`-keyed by
 /// `DefinitionId`) still makes this function's own output deterministic —
 /// just not because anything downstream re-sorts it.
@@ -1858,10 +1858,7 @@ mod tests {
             },
         );
 
-        let checks = crate::checks_for(
-            crate::RuleSet::ExtendedInk,
-            &crate::AnalysisOptions::default(),
-        );
+        let checks = crate::test_support::EXTENDED_INK;
         let (index, diag) = crate::symbol_index_with_modules(
             &[
                 (project_file, &project_manifest, checks),

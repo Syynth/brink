@@ -85,8 +85,8 @@ flowchart TD
   bevy -. optional .-> env
   ide --> env & fmt
   env --> comp --> drv --> db
-  db --> an & cg
-  an --> ir & cfg
+  db --> an & cg & cfg
+  an --> ir
   cg --> ir
   fmt --> ir & cfg
   ir --> syn & synn & fm
@@ -115,13 +115,13 @@ flowchart TD
 |---|---|---|
 | `brink-syntax` | Parsing `.ink`, without losing any text | is ink |
 | `brink-syntax-native` | Parsing `.brink`, without losing any text | is native |
-| `brink-ir` | HIR, symbols, LIR; also both frontends' lowering, the `.brink` printer and some editor code | both, plus `HirFile.native` |
-| `brink-analyzer` | Names, types, effects and most diagnostics, over HIR | through `is_native`, `HirFile.native` and `dialect` |
-| `brink-codegen-inkb` | LIR to bytecode | only to label debug info |
+| `brink-ir` | HIR, symbols, LIR; also both frontends' lowering, the `.brink` printer and some editor code | both |
+| `brink-analyzer` | Names, types, effects and most diagnostics, over HIR | no: `brink-db` passes in which checks to run |
+| `brink-codegen-inkb` | LIR to bytecode | no: `brink-db` passes in the label for debug info |
 | `brink-format` | `StoryData` and the `.inkb` format: all that compiler and runtime share | no |
 | `brink-runtime` | Playing a compiled story | no |
 | `brink-opt` | Making a compiled story cheaper to run | no |
-| `brink-db` | Cached queries over a project's files; picks the frontend for each file | decides it |
+| `brink-db` | Cached queries over a project's files; the project's settings; picks the frontend and the checks for each file | decides it |
 | `brink-driver` | Finding files, collecting diagnostics | how files are found, with its own `is_native` |
 | `brink-compiler` | One compile from start to finish | how files are found |
 | `brink-environment` | Everything a compile reads, as one value; the standard library | through file names |
@@ -138,9 +138,9 @@ flowchart TD
 
 ## 4. Where the shape breaks down
 
-- **There is no single answer to which surface a file is, or which rules
-  apply.** `dialect` is an `.ink` setting, but some checks on `.brink` files
-  depend on it. #3859; symptoms: #3847, #2099, #2155, #3857.
+- **Which surface a file is gets decided in more than one place.** `brink-db`
+  decides which rules apply, but `brink-driver` and others look at file names
+  too. #3859; symptoms: #3857, #3870.
 - **`brink-ide` treats ink as the default.** Functions that parse text as ink
   accept `.brink` text too. #3860; symptoms: #3852, #3856.
 - **`brink-fmt` only knows ink**, and `brink fmt` runs it on `.brink` files
@@ -160,7 +160,9 @@ The rule that `brink-runtime` depends only on `brink-format` does hold.
 ## 5. Open questions
 
 1. **Surface:** ruled on 2026-12-31: shared passes after HIR can't know it (see
-   the decision log). Open: the steps to get there. (#3859)
+   the decision log). It holds for the analyzer and codegen, and
+   `scripts/check-layers.mjs` keeps it that way. Open: `brink-ir`, which still
+   holds both frontends. (#3859)
 2. **Formatter:** is `brink-fmt` one crate with a formatter per surface and
    shared settings, or two crates? (#1730)
 3. **Editors and the compiler:** should `brink-ide` stop depending on

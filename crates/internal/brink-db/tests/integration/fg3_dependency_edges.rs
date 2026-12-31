@@ -18,7 +18,8 @@
 
 use std::sync::Arc;
 
-use brink_analyzer::{AnalysisOptions, ExternalCheckSeverity, SemanticTypeDiagnosticSeverity};
+use brink_analyzer::{ExternalCheckSeverity, SemanticTypeDiagnosticSeverity};
+use brink_db::AnalysisOptions;
 use brink_db::{ProjectDb, ResolvedProject};
 use brink_ir::DiagnosticCode;
 

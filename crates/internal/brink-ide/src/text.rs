@@ -102,7 +102,7 @@ pub fn builtin_hover_text(name: &str) -> Option<String> {
 /// name would be flagged `E051` ("brink extension") — the hover explains
 /// what the name means and that it needs the brink dialect, rather than
 /// staying silent. Callers that want dialect-gated *offering* of these names
-/// (completion, signature help) consult `brink_analyzer::Dialect` themselves;
+/// (completion, signature help) consult `brink_db::Dialect` themselves;
 /// this function never does.
 #[must_use]
 pub fn stdlib_hover_text(name: &str) -> Option<String> {

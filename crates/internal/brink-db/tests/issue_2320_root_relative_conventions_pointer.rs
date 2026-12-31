@@ -36,7 +36,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_analyzer::AnalysisOptions;
+use brink_db::AnalysisOptions;
 use brink_db::ProjectDb;
 use brink_ir::{Diagnostic, DiagnosticCode};
 use std::path::PathBuf;
@@ -167,41 +167,31 @@ fn conventions_confinement_survives_a_relative_pointer_with_native_root_and_a_ne
     let _ = std::fs::remove_dir_all(&native_root);
 }
 
-/// The OFF-DB road (issue #2320's wave-145 ask): the same scenario through
-/// `brink_analyzer::analyze_with_modules` — the exact composition
-/// `IdeSnapshot::analyze` runs (inputs + the db's `module_map()` + the
-/// snapshot's raw `conventions` pointer; see
-/// `crates/internal/brink-ide/src/session.rs`) and the road `brink-lsp`'s
-/// `analysis_loop` takes in production. This road resolves the pointer via
-/// the analyzer's own `native_module_path(pointer)` with no cwd in the
-/// computation at all, so a relative pointer was never cwd-mangled here —
-/// this test pins that behavior AND that the two roads agree on the
-/// LSP-shaped scenario, so neither can drift without failing here.
-///
-/// (Known, pre-existing both-roads drift for an ABSOLUTE pointer — the db
-/// road strips it to a root-relative key, the off-db road mints a module
-/// from the absolute path verbatim — is out of this test's scope and
-/// tracked on issue #2320.)
+/// The member-set road, which `brink-lsp` uses, gives the same answer as the
+/// whole project. It used to resolve the pointer with its own copy of the path
+/// code, which got an absolute pointer wrong.
 #[test]
-fn off_db_road_agrees_with_native_root_and_a_nested_lsp_cwd() {
+fn the_member_set_road_resolves_the_pointer_the_same_way() {
     let _cwd_guard = cwd_lock();
     let original_cwd = std::env::current_dir().expect("process must have a cwd");
     let _restore = RestoreCwd(original_cwd);
 
-    let native_root = unique_temp_dir("off-db-road");
+    let native_root = unique_temp_dir("member-set-road");
     let nested_cwd = native_root.join("scenes");
     std::fs::create_dir_all(&nested_cwd).expect("create the nested LSP-launch-cwd dir");
     std::env::set_current_dir(&nested_cwd).expect("chdir into the nested LSP-launch cwd");
 
-    let db = lsp_shaped_db(&native_root);
-
-    // The off-db mirror half of this test retired with option A total
-    // (2026-08-24): `IdeSnapshot::analyze` no longer exists, so there is
-    // no second road to agree with — the divergence this comparison
-    // guarded is impossible by construction. What remains pinned is the
-    // payload: the LSP-shaped db resolves the raw relative pointer and
-    // produces the confinement `E169` verdict.
-    assert_confinement_e169(&db.analysis().diagnostics);
+    let absolute = native_root.join("conventions.brink");
+    for pointer in ["conventions.brink", &absolute.to_string_lossy()] {
+        let mut db = lsp_shaped_db(&native_root);
+        db.set_analysis_options(AnalysisOptions {
+            conventions: Some(pointer.to_owned()),
+            ..AnalysisOptions::default()
+        });
+        let members: Vec<_> = db.file_ids().collect();
+        assert_confinement_e169(&db.analysis().diagnostics);
+        assert_confinement_e169(&db.analysis_for_members(&members).diagnostics);
+    }
 
     let _ = std::fs::remove_dir_all(&native_root);
 }

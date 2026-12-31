@@ -17,7 +17,8 @@
 
 use std::sync::Arc;
 
-use brink_analyzer::{AnalysisOptions, InferenceResult};
+use brink_analyzer::InferenceResult;
+use brink_db::AnalysisOptions;
 use brink_db::ProjectDb;
 use brink_ir::{
     DiagnosticCode, ExternalKind, HostManifest, ManifestExternal, ManifestParam, TypeRef,

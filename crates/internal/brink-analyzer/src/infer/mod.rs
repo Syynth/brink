@@ -657,13 +657,6 @@ pub struct Def<'a> {
     /// the annotated type, so `#fn` rows built from this signature are
     /// concrete). `None` for stitches and unannotated knots.
     pub return_annotation: Option<&'a TypeExpr>,
-    /// Which frontend produced [`Self::file`] — [`HirFile::native`] (issue
-    /// #1862), carried per def because that is the granularity every
-    /// consumer of this struct has: `brink-db`'s narrowed per-def HIR
-    /// projection never holds a whole [`HirFile`]. Reaches inference as
-    /// [`body::BodyCtx::native`], where the native bare-name fn-value rule
-    /// (issue #1876) keys off it.
-    pub native: bool,
 }
 
 /// What one file's references resolve to, by range.
@@ -823,7 +816,7 @@ pub(crate) fn collect_globals(
 /// silently treated as an untyped call) read the identical `(params, return)`
 /// signatures from here. The strict-escape reader lives on the shared
 /// [`crate::strict_diagnostics`] seam, so the analysis path
-/// (`analyze_with_options`) and the compile path (`brink-db`'s
+/// (`analyze_with`) and the compile path (`brink-db`'s
 /// `whole_project_diagnostics_query`) get byte-identical external escapes
 /// from one helper — never a second, drift-prone re-resolution.
 ///
@@ -1088,7 +1081,6 @@ pub(crate) fn collect_defs<'a>(
                 params: &[],
                 body: Cow::Borrowed(&hir.root_content),
                 return_annotation: None,
-                native: hir.native,
             });
         }
 
@@ -1099,7 +1091,6 @@ pub(crate) fn collect_defs<'a>(
                 params: &[],
                 body: Cow::Owned(body),
                 return_annotation: None,
-                native: hir.native,
             });
         }
 
@@ -1112,7 +1103,6 @@ pub(crate) fn collect_defs<'a>(
                     params: &knot.params,
                     body: Cow::Borrowed(&knot.body),
                     return_annotation: knot.return_type.as_ref(),
-                    native: hir.native,
                 });
             }
             for stitch in &knot.stitches {
@@ -1126,7 +1116,6 @@ pub(crate) fn collect_defs<'a>(
                         // #1509 widened `Stitch` with the same `return_type`
                         // grammar position `Knot` carries.
                         return_annotation: stitch.return_type.as_ref(),
-                        native: hir.native,
                     });
                 }
             }
@@ -1149,7 +1138,7 @@ fn find_def<'a>(
 ) -> Option<Def<'a>> {
     let Some(info) = index.symbols.get(&def) else {
         // Only these two kinds of body have no symbol.
-        let (file, hir, body) = files.iter().find_map(|&(file, hir)| {
+        let (file, body) = files.iter().find_map(|&(file, hir)| {
             let body = if def == root_content_def_id(file) && !hir.root_content.stmts.is_empty() {
                 Cow::Borrowed(&hir.root_content)
             } else if def == declared_lambdas_def_id(file) {
@@ -1157,7 +1146,7 @@ fn find_def<'a>(
             } else {
                 return None;
             };
-            Some((file, hir, body))
+            Some((file, body))
         })?;
         return Some(Def {
             id: def,
@@ -1165,7 +1154,6 @@ fn find_def<'a>(
             params: &[],
             body,
             return_annotation: None,
-            native: hir.native,
         });
     };
     let &(file, hir) = files.iter().find(|(file, _)| *file == info.file)?;
@@ -1177,7 +1165,6 @@ fn find_def<'a>(
                 params: &knot.params,
                 body: Cow::Borrowed(&knot.body),
                 return_annotation: knot.return_type.as_ref(),
-                native: hir.native,
             });
         }
         if info.kind != SymbolKind::Stitch {
@@ -1197,7 +1184,6 @@ fn find_def<'a>(
                 params: &stitch.params,
                 body: Cow::Borrowed(&stitch.body),
                 return_annotation: stitch.return_type.as_ref(),
-                native: hir.native,
             });
         }
     }
@@ -1305,7 +1291,6 @@ impl<'a> ProjectCtx<'a> {
             // every batch, and a project can mix `.ink` and `.brink` files
             // (INCLUDE/IMPORT across surfaces), so the frontend flag must
             // follow the body being walked — issue #1876.
-            native: def.native,
             // Issue #2233 (review finding: keyed by file, not by the def's
             // own id — see `IndexNames::file_modules`'s doc for why the
             // synthetic root-content def needs this). `None` for a file with
@@ -1952,7 +1937,6 @@ mod tests {
                 d.params.to_vec(),
                 d.body.clone().into_owned(),
                 d.return_annotation.cloned(),
-                d.native,
             )
         }
         let (hir, index, _) = build(
@@ -2021,10 +2005,7 @@ mod tests {
                 was: None,
             },
         );
-        let checks = crate::checks_for(
-            crate::RuleSet::ExtendedInk,
-            &crate::AnalysisOptions::default(),
-        );
+        let checks = crate::test_support::EXTENDED_INK;
         let (index, _diag) =
             crate::symbol_index_with_modules(&[(FileId(0), &manifest, checks)], &modules);
         let scope = crate::ImportScope::new(Some(module_name.to_string()), &hir.imports);
@@ -3269,22 +3250,20 @@ mod tests {
         assert_eq!(mistakes, 1);
     }
 
-    /// Review correction (w65, changeset wording): only an ANNOTATED param
-    /// or an ASCRIBED temp reaches `self.annotated` (`infer_def_body`'s
-    /// `annotated` map + `register_ascription`) — an unascribed temp
-    /// merely *copying* an annotated param's value does not inherit that
-    /// annotation transitively. `v` here has no `: T` ascription of its
-    /// own, so `some(v)` still infers `Option[Unknown]`, pinning the
-    /// boundary the `.changeset/issue-1168-option-return-inference.md`
-    /// wording now names explicitly ("annotated param / ascribed temp",
-    /// not any "param/temp passed straight through").
+    /// Issue #3878: a temp without an annotation that copies an annotated
+    /// param or temp has that type, and so does a copy of the copy.
     #[test]
-    fn unascribed_temp_copy_of_an_annotated_param_does_not_inherit_the_annotation() {
-        let (hir, index, res) =
-            build("=== function f(x: int) ===\n~ temp v = x\n~ return some(v)\n");
-        let result = infer_project(&[(FileId(0), &hir)], &index, &res, None, &BTreeMap::new());
-        let sig = sig_of(&result, &index, "f");
-        assert_eq!(sig.return_ty, Ty::Option(Box::new(Ty::Unknown)));
+    fn a_copy_of_an_annotated_local_has_its_type() {
+        for source in [
+            "=== function f(x: int) ===\n~ temp v = x\n~ return some(v)\n",
+            "=== function f(x: int) ===\n~ temp v = x\n~ temp w = v\n~ return some(w)\n",
+            "=== function f(x) ===\n~ temp v: int = x\n~ temp w = v\n~ return some(w)\n",
+        ] {
+            let (hir, index, res) = build(source);
+            let result = infer_project(&[(FileId(0), &hir)], &index, &res, None, &BTreeMap::new());
+            let sig = sig_of(&result, &index, "f");
+            assert_eq!(sig.return_ty, Ty::Option(Box::new(Ty::Int)), "{source}");
+        }
     }
 
     /// Review correction (w65): `contains`'s `self.observe(needle, elem)`
@@ -3669,7 +3648,6 @@ mod tests {
                     params,
                     body: Cow::Borrowed(body),
                     return_annotation: return_annotation.as_ref(),
-                    native: false,
                 })
                 .collect();
 

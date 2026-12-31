@@ -292,7 +292,7 @@ mod tests {
 
     fn ink_session(src: &str) -> IdeSession {
         let mut session = IdeSession::new();
-        session.set_language_dialect(brink_analyzer::Dialect::Brink);
+        session.set_language_dialect(brink_db::Dialect::Brink);
         session.update_source("test.ink", src.to_string());
         session.update_and_analyze("test.ink", src.to_string());
         session
@@ -456,7 +456,7 @@ mod tests {
         // with a missing name is one of them; regardless of shape, the
         // dialect gate in `fix` refuses before any structural check runs.
         let mut session = IdeSession::new();
-        session.set_language_dialect(brink_analyzer::Dialect::Brink);
+        session.set_language_dialect(brink_db::Dialect::Brink);
         let src = "flow main() {\n  ~ let = 5\n}\n";
         session.update_source("test.brink", src.to_string());
         session.update_and_analyze("test.brink", src.to_string());

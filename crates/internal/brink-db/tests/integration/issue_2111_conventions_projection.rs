@@ -20,7 +20,7 @@
 
 use std::sync::Arc;
 
-use brink_analyzer::AnalysisOptions;
+use brink_db::AnalysisOptions;
 use brink_db::ProjectDb;
 use brink_ir::{ConventionAttachField, ConventionAttachSchema, ConventionMode, SchemaTypeShape};
 

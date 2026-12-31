@@ -37,6 +37,7 @@ pub fn lower_path(path: &ast::Path) -> Path {
         // ink has no `::` module-qualifying separator at all — always
         // `false` (see `hir::Path::crosses_module_wall`'s doc).
         crosses_module_wall: false,
+        bare_function: crate::BareFunction::VisitCount,
     }
 }
 

@@ -9,10 +9,8 @@
 
 use std::sync::Arc;
 
-use brink_analyzer::{
-    AnalysisOptions, AnalysisResult, Dialect, ExternalCheckSeverity, LintPolicy,
-    SemanticTypeDiagnosticSeverity, TypePolicy,
-};
+use brink_analyzer::{AnalysisResult, ExternalCheckSeverity, SemanticTypeDiagnosticSeverity};
+use brink_db::{AnalysisOptions, Dialect, LintPolicy, TypePolicy};
 use brink_db::{CompileProduct, ProjectDb};
 use brink_ir::{FileId, HirFile, HostManifest, ResolvedDialect, SymbolManifest};
 
@@ -82,7 +80,7 @@ pub struct IdeSession {
     /// `set_type_policy`. `None` until a caller opts in — the effective
     /// policy is then the dialect-keyed default (issue #1127, ruled
     /// 2026-07-19: `brink` → strict, `strict-ink` → gradual), resolved by
-    /// `brink_analyzer::resolve_type_policy` via `AnalysisOptions::
+    /// `brink_db::resolve_type_policy` via `AnalysisOptions::
     /// type_policy()`. Mirrors `language_dialect` exactly (#660: PR #656
     /// left this hardcoded to `Gradual` in both `snapshot` and
     /// `analysis_options`, so the IDE/LSP/web surface could not reach
@@ -353,10 +351,10 @@ impl IdeSession {
     /// `set_type_policy` value if one was ever registered, else the
     /// dialect-keyed default (issue #1127 — `brink` → `Strict`,
     /// `strict-ink` → `Gradual`), resolved through the one
-    /// `brink_analyzer::resolve_type_policy` seam.
+    /// `brink_db::resolve_type_policy` seam.
     #[must_use]
     pub fn type_policy(&self) -> TypePolicy {
-        brink_analyzer::resolve_type_policy(self.language_dialect, self.type_policy)
+        brink_db::resolve_type_policy(self.language_dialect, self.type_policy)
     }
 
     /// Set the resolved `[lints]` policy (issue #1160/#1366), then
@@ -411,7 +409,7 @@ impl IdeSession {
     /// The raw registered `[project] types` override, if any — `None` means
     /// "never explicitly set", distinct from [`Self::type_policy`] (the
     /// *effective* value, which resolves `None` to the dialect-keyed
-    /// default via [`brink_analyzer::resolve_type_policy`]). A producer that
+    /// default via [`brink_db::resolve_type_policy`]). A producer that
     /// needs to round-trip [`AnalysisOptions::types`] without collapsing an
     /// unset override into an explicitly-chosen one (issue #2334's
     /// `apply_analysis_options` seam — a caller re-deriving a full
@@ -1636,9 +1634,9 @@ EXTERNAL add_state(who)
     #[test]
     fn apply_analysis_options_forwards_dialect_types_lints_and_conventions_in_one_call() {
         let mut session = IdeSession::new();
-        let lints = brink_analyzer::LintPolicy {
+        let lints = brink_db::LintPolicy {
             deny_warnings: true,
-            ..brink_analyzer::LintPolicy::default()
+            ..brink_db::LintPolicy::default()
         };
         let options = AnalysisOptions {
             host_manifest: None,

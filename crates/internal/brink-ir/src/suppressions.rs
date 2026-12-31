@@ -36,7 +36,7 @@
 //!
 //! # A source `allow` beats a project-level `deny`
 //!
-//! Suppression runs *before* `brink_analyzer::effective_severity` at every
+//! Suppression runs *before* `brink_db::effective_severity` at every
 //! call site (see `brink-db`'s `partition_diagnostics`), so an
 //! `@[allow(E151)]` removes the diagnostic outright even when the project's
 //! `brink.toml` says `[lints] E151 = "deny"` or `deny-warnings = true`. That

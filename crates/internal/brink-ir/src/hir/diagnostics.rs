@@ -33,7 +33,7 @@ pub struct Diagnostic {
 /// ([`DiagnosticCode::severity`]) was ever `Info` or `Hint` — the two
 /// advisory tiers existed only so a project's `[lints]` table
 /// (`brink-project-config`'s `LintLevel::Info`/`LintLevel::Hint`, resolved
-/// through `brink_analyzer::effective_severity`) could opt a `Warning`-default
+/// through `brink_db::effective_severity`) could opt a `Warning`-default
 /// code down to one when a squiggle is too loud (issue #1162). Moving any
 /// *existing* code's default into one of these tiers is a separate decision,
 /// deliberately not made by the issue that introduced the tiers.
@@ -1167,7 +1167,7 @@ pub enum DiagnosticCode {
     /// admission diagnostics never route through
     /// [`crate::suppressions::apply_suppressions`] at all. This mirrors the
     /// `[lints]` table's own hard-error exemption (issue #1160, step 2 of
-    /// `brink_analyzer::effective_severity`): rather than curating which
+    /// `brink_db::effective_severity`): rather than curating which
     /// `Error` codes are "safe" to relax, none of them are reachable.
     E154,
 
