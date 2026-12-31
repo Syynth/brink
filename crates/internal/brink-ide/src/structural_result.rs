@@ -175,7 +175,7 @@ pub fn gate_with_source(
 /// Locations resolve through `new_db` (the overlay db owns the new `FileId`s).
 ///
 /// `lints` is the session's resolved `[lints]` policy (from [`IdeSession::analysis_options`]) — `severity`
-/// renders the [`brink_analyzer::effective_severity`] (issue #1367), not the
+/// renders the [`brink_db::effective_severity`] (issue #1367), not the
 /// raw [`DiagnosticCode::severity`] default. Every caller passes
 /// `IdeSession::analysis_options().lints`, which since #1366 reflects
 /// whatever `IdeSession::set_lint_policy` last resolved (a served
@@ -192,7 +192,7 @@ pub(crate) fn introduced_diagnostics(
     analysis: &AnalysisResult,
     new_analysis: &AnalysisResult,
     new_db: &brink_db::ProjectDb,
-    lints: &brink_analyzer::LintPolicy,
+    lints: &brink_db::LintPolicy,
 ) -> Vec<IntroducedDiagnostic> {
     let mut baseline: BTreeMap<(&str, &str), i32> = BTreeMap::new();
     for d in &analysis.diagnostics {
@@ -212,7 +212,7 @@ pub(crate) fn introduced_diagnostics(
         }
         // Suppressed by `[lints] allow` — not an introduced diagnostic,
         // because it is not a diagnostic (#3173).
-        let Some(severity) = brink_analyzer::effective_severity(d.code, lints) else {
+        let Some(severity) = brink_db::effective_severity(d.code, lints) else {
             continue;
         };
         let path = new_db.file_path(d.file).unwrap_or_default().to_owned();
@@ -270,12 +270,12 @@ mod tests {
             introduced.first().map(|d| d.severity)
         };
         assert_eq!(
-            severity(brink_analyzer::LintPolicy::default()),
+            severity(brink_db::LintPolicy::default()),
             Some(Severity::Warning)
         );
-        let denied = brink_analyzer::LintPolicy {
+        let denied = brink_db::LintPolicy {
             deny_warnings: true,
-            ..brink_analyzer::LintPolicy::default()
+            ..brink_db::LintPolicy::default()
         };
         assert_eq!(severity(denied), Some(Severity::Error));
     }

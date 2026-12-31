@@ -30,7 +30,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use brink_analyzer::LintLevel;
+use brink_compiler::LintLevel;
 use brink_compiler::{AnalysisOptions, DiagnosticCode, Dialect};
 use brink_runtime::{DotNetRng, Step, Story};
 

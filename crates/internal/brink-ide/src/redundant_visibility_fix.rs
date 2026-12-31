@@ -437,7 +437,7 @@ mod tests {
     use crate::session::IdeSession;
     use brink_ir::Visibility;
 
-    fn session_with(dialect: brink_analyzer::Dialect, path: &str, src: &str) -> IdeSession {
+    fn session_with(dialect: brink_db::Dialect, path: &str, src: &str) -> IdeSession {
         let mut session = IdeSession::new();
         session.set_language_dialect(dialect);
         session.update_source(path, src.to_string());
@@ -497,7 +497,7 @@ mod tests {
     #[test]
     fn e092_ink_var_redundant_public_removes_the_whole_line() {
         let src = "#@public\nVAR score = 0\nHello, world.\n~ score = score + 1\nScore is {score}.\n-> DONE\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("score").expect("cursor site")).expect("fits");
         let cx = FixCx::new(session.db());
@@ -515,7 +515,7 @@ mod tests {
         // analyzer's *resolved* visibility for the definition (not just the
         // raw `#@public` mark) is the exact same value on both sides.
         let src = "#@public\nVAR score = 0\nHello, world.\n-> DONE\n";
-        let before_session = session_with(brink_analyzer::Dialect::Brink, "test.ink", src);
+        let before_session = session_with(brink_db::Dialect::Brink, "test.ink", src);
         let before_vis = resolved_visibility(&before_session, "score");
         assert_eq!(before_vis, Visibility::Public);
 
@@ -526,7 +526,7 @@ mod tests {
         let fix = only_fix(&fixes);
         let patched = applied(src, fix);
 
-        let after_session = session_with(brink_analyzer::Dialect::Brink, "test.ink", &patched);
+        let after_session = session_with(brink_db::Dialect::Brink, "test.ink", &patched);
         let after_vis = resolved_visibility(&after_session, "score");
         assert_eq!(
             after_vis, before_vis,
@@ -537,7 +537,7 @@ mod tests {
     #[test]
     fn e092_reanalysis_clears_the_diagnostic() {
         let src = "#@public\nVAR score = 0\nHello, world.\n-> DONE\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("score").expect("cursor site")).expect("fits");
         let cx = FixCx::new(session.db());
@@ -545,7 +545,7 @@ mod tests {
         let fix = only_fix(&fixes);
         let patched = applied(src, fix);
 
-        let after = session_with(brink_analyzer::Dialect::Brink, "test.ink", &patched);
+        let after = session_with(brink_db::Dialect::Brink, "test.ink", &patched);
         let after_file = after.file_id("test.ink").expect("file id");
         let diags = after.db().diagnostics(after_file).expect("diagnostics");
         assert!(
@@ -559,7 +559,7 @@ mod tests {
     #[test]
     fn e092_ink_const_redundant_public_removes_the_whole_line() {
         let src = "#@public\nCONST SPEED = 3\nGo.\n-> DONE\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("SPEED").expect("cursor site")).expect("fits");
         let cx = FixCx::new(session.db());
@@ -571,7 +571,7 @@ mod tests {
     #[test]
     fn e092_ink_external_redundant_public_removes_the_whole_line() {
         let src = "#@public\nEXTERNAL ping()\nHi.\n-> DONE\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("ping").expect("cursor site")).expect("fits");
         let cx = FixCx::new(session.db());
@@ -589,7 +589,7 @@ mod tests {
         // mirrors `brink_db::db`'s own
         // `redundant_private_in_declared_module_is_e092` end-to-end test.
         let src = "#@module(quest)\n=== ambush ===\n#@private\nHi\n-> DONE\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("ambush").expect("cursor site")).expect("fits");
         let cx = FixCx::new(session.db());
@@ -604,7 +604,7 @@ mod tests {
     #[test]
     fn e092_ink_knot_reanalysis_clears_the_diagnostic() {
         let src = "#@module(quest)\n=== ambush ===\n#@private\nHi\n-> DONE\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("ambush").expect("cursor site")).expect("fits");
         let cx = FixCx::new(session.db());
@@ -612,7 +612,7 @@ mod tests {
         let fix = only_fix(&fixes);
         let patched = applied(src, fix);
 
-        let after = session_with(brink_analyzer::Dialect::Brink, "test.ink", &patched);
+        let after = session_with(brink_db::Dialect::Brink, "test.ink", &patched);
         let after_file = after.file_id("test.ink").expect("file id");
         let diags = after.db().diagnostics(after_file).expect("diagnostics");
         assert!(
@@ -628,7 +628,7 @@ mod tests {
     #[test]
     fn e092_ink_stitch_redundant_public_removes_the_whole_line() {
         let src = "=== town ===\nHi\n= market\n#@public\nStalls.\n-> DONE\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("market").expect("cursor site")).expect("fits");
         let cx = FixCx::new(session.db());
@@ -658,7 +658,7 @@ mod tests {
         // handing it a native file must return nothing rather than run that
         // parser over native syntax and risk a bogus match.
         let src = "pub var score = 0\nflow main() {\n  Hello\n  -> END\n}\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.brink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.brink", src);
         let file = session.file_id("test.brink").expect("file id");
         assert!(
             session
@@ -699,7 +699,7 @@ mod tests {
         // Public — is also redundant, so `E092` fires too. This fixer
         // declines rather than guess which line the diagnostic means.
         let src = "#@public\n#@private\nVAR score = 0\nHello.\n-> DONE\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
         let file = session.file_id("test.ink").expect("file id");
         let diags = session.db().diagnostics(file).expect("diagnostics");
         assert!(
@@ -716,7 +716,7 @@ mod tests {
     #[test]
     fn e092_no_offer_when_the_directive_is_not_redundant() {
         let src = "#@private\nVAR secret = 0\nHello.\n-> DONE\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
         let file = session.file_id("test.ink").expect("file id");
         let diags = session.db().diagnostics(file).expect("diagnostics");
         assert!(
@@ -743,7 +743,7 @@ mod tests {
         // would leave `@[private]` as the sole surviving directive and flip
         // the resolved visibility to Private. Must decline instead.
         let src = "=== ambush ===\n#@public\n@[private]\nGotcha!\n-> DONE\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
         let file = session.file_id("test.ink").expect("file id");
         let diags = session.db().diagnostics(file).expect("diagnostics");
         assert!(
@@ -762,7 +762,7 @@ mod tests {
         // and offered to delete it — which does not clear `E092` at all
         // (the annotation alone is still the redundant chosen mark).
         let src = "=== ambush ===\n@[public]\n#@public\nHi\n-> DONE\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
         let file = session.file_id("test.ink").expect("file id");
         let diags = session.db().diagnostics(file).expect("diagnostics");
         assert!(
@@ -784,7 +784,7 @@ mod tests {
         // so `count` stayed 0 and it already declined here — this pins that
         // behaviour is preserved by the new annotation-aware counting.
         let src = "=== ambush ===\n@[public]\nHi\n-> DONE\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
         let file = session.file_id("test.ink").expect("file id");
         let diags = session.db().diagnostics(file).expect("diagnostics");
         assert!(
@@ -811,7 +811,7 @@ mod tests {
         // directly adjacent) both counted, forcing a false decline via
         // count == 2 for the knot's own diagnostic.
         let src = "#@module(quest)\nStart {score}.\n-> ambush\n\n=== ambush ===\n#@private\n# roomtag\n#@private\nVAR score = 0\nHi\n-> DONE\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
         let file = session.file_id("test.ink").expect("file id");
         let diags = session.db().diagnostics(file).expect("diagnostics");
         let e092_count = diags
@@ -845,7 +845,7 @@ mod tests {
     #[test]
     fn e092_indented_tag_line_removes_its_own_leading_whitespace_too() {
         let src = "    #@public\nVAR score = 0\nHello, world.\n-> DONE\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("score").expect("cursor site")).expect("fits");
         let cx = FixCx::new(session.db());

@@ -40,7 +40,8 @@
 
 use std::ops::Range;
 
-use brink_analyzer::{AnalysisOptions, Dialect, ImportScope, TypePolicy};
+use brink_analyzer::ImportScope;
+use brink_db::{AnalysisOptions, Dialect, TypePolicy};
 use brink_ir::FileId;
 use brink_test_harness::ExploreConfig;
 use brink_test_harness::corpus::explore_from_brink_native;
@@ -217,7 +218,11 @@ flow main() {
         types: Some(TypePolicy::Strict),
         ..AnalysisOptions::default()
     };
-    let result = brink_analyzer::analyze_with_options(&[(FileId(0), &hir, &manifest)], &opts);
+    let result = brink_analyzer::analyze_with(
+        &[(FileId(0), &hir, &manifest)],
+        brink_db::checks_for(brink_db::RuleSet::for_ink(opts.dialect), &opts),
+        opts.host_checks(),
+    );
     assert!(
         result
             .diagnostics

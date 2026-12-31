@@ -875,7 +875,7 @@ fn apply_config_text_with(
             session.clear_project_config();
             let dialect = config.dialect.unwrap_or_default();
             session.set_language_dialect(dialect);
-            session.set_type_policy(brink_analyzer::resolve_type_policy(dialect, config.types));
+            session.set_type_policy(brink_db::resolve_type_policy(dialect, config.types));
             let root = state.root.clone();
             let artifacts = state.artifacts.clone();
             let asked: RefCell<BTreeSet<String>> = RefCell::new(BTreeSet::new());
@@ -1032,7 +1032,7 @@ fn analyze(session: &mut IdeSession, config: &ConfigState, revision: u64) -> Ana
         let found: Vec<Diagnostic> = raw
             .iter()
             .filter_map(|d| {
-                let severity = brink_analyzer::effective_severity(d.code, &lints)?;
+                let severity = brink_db::effective_severity(d.code, &lints)?;
                 Some(Diagnostic {
                     start: d.range.start().into(),
                     end: d.range.end().into(),

@@ -47,7 +47,7 @@ use std::collections::BTreeMap;
 
 use crate::analysis_fixture;
 
-use brink_analyzer::{AnalysisOptions, Dialect, ModuleMap, ResolvedModule};
+use brink_analyzer::{ModuleMap, ResolvedModule};
 use brink_ir::{DiagnosticCode, FileId, HirFile, SymbolManifest};
 
 /// `market/barter.ink` — module `story::market::barter`, exporting `haggle`.
@@ -167,15 +167,10 @@ fn use_naming_a_module_licenses_qualified_access_to_its_exports() {
         (BARTER_FILE, &barter.0, &barter.1),
         (MAIN_FILE, &main.0, &main.1),
     ];
-    let opts = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
-    };
     let result = analysis_fixture::analyze_with_map(
         &inputs,
         &module_map(),
-        &opts,
-        brink_analyzer::RuleSet::Native,
+        brink_analyzer::test_support::NATIVE,
     );
 
     let offenders: Vec<_> = result
@@ -226,15 +221,10 @@ fn use_naming_a_module_does_not_license_bare_access_to_its_exports() {
         (BARTER_FILE, &barter.0, &barter.1),
         (MAIN_FILE, &main.0, &main.1),
     ];
-    let opts = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
-    };
     let result = analysis_fixture::analyze_with_map(
         &inputs,
         &module_map(),
-        &opts,
-        brink_analyzer::RuleSet::Native,
+        brink_analyzer::test_support::NATIVE,
     );
 
     let e024: Vec<_> = result
@@ -264,15 +254,10 @@ fn use_naming_neither_an_item_nor_a_module_now_diagnoses() {
         (BARTER_FILE, &barter.0, &barter.1),
         (MAIN_FILE, &main.0, &main.1),
     ];
-    let opts = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
-    };
     let result = analysis_fixture::analyze_with_map(
         &inputs,
         &module_map(),
-        &opts,
-        brink_analyzer::RuleSet::Native,
+        brink_analyzer::test_support::NATIVE,
     );
 
     let e088: Vec<_> = result
@@ -312,15 +297,10 @@ fn parent_importing_its_own_declared_child_submodule_licenses_with_no_e090() {
         (BARTER_FILE, &barter.0, &barter.1),
         (MAIN_FILE, &main.0, &main.1),
     ];
-    let opts = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
-    };
     let result = analysis_fixture::analyze_with_map(
         &inputs,
         &module_map_with_main(MAIN_MODULE),
-        &opts,
-        brink_analyzer::RuleSet::Native,
+        brink_analyzer::test_support::NATIVE,
     );
 
     assert!(
@@ -371,15 +351,10 @@ fn aliased_trailing_segment_resolving_to_a_module_diagnoses_e129() {
         (BARTER_FILE, &barter.0, &barter.1),
         (MAIN_FILE, &main.0, &main.1),
     ];
-    let opts = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
-    };
     let result = analysis_fixture::analyze_with_map(
         &inputs,
         &module_map(),
-        &opts,
-        brink_analyzer::RuleSet::Native,
+        brink_analyzer::test_support::NATIVE,
     );
 
     let e129: Vec<_> = result

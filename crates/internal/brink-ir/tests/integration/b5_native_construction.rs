@@ -245,10 +245,7 @@ fn native_diagnostics(src: &str) -> Vec<Diagnostic> {
         &manifest,
         &analysis.resolutions,
         &analysis.index,
-        brink_analyzer::checks_for(
-            brink_analyzer::RuleSet::Native,
-            &brink_analyzer::AnalysisOptions::default(),
-        ),
+        brink_analyzer::test_support::NATIVE,
         None,
         &brink_analyzer::ImportScope::default(),
     )

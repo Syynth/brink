@@ -33,7 +33,7 @@ use rowan::TextRange;
 /// its own.
 #[must_use]
 pub fn style_hover_text(hir: &HirFile, info: &SymbolInfo) -> Option<String> {
-    if !hir.native || !matches!(info.kind, SymbolKind::Knot | SymbolKind::Stitch) {
+    if !matches!(info.kind, SymbolKind::Knot | SymbolKind::Stitch) {
         return None;
     }
     let style = find_style_annotation(hir, info.range)?;
@@ -166,9 +166,9 @@ fn cue(name: string) {
 
     #[test]
     fn an_ink_file_never_produces_style_hover_text() {
-        // `style_annotation` is native-only — always `None` for an ink
-        // frontend HIR (`HirFile::native` is `false`), even if a symbol
-        // happens to share a name a native fixture would annotate.
+        // `style_annotation` is native-only — always `None` in an
+        // ink file, even if a symbol happens to share a name a native
+        // fixture would annotate.
         let mut session = IdeSession::new();
         let src = "=== radio ===\nHello.\n-> END\n";
         let file_id = session.update_and_analyze("test.ink", src.to_string());

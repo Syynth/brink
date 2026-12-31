@@ -96,9 +96,10 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use crate::{AnalysisOptions, RuleSet};
 use brink_analyzer::{
-    AnalysisOptions, CallGraph, Checks, HarvestIndex, HarvestNames, ImportScope, InferenceResult,
-    ResolutionsByFile, RuleSet, SccGraph, Sig, StrictTypes,
+    CallGraph, Checks, HarvestIndex, HarvestNames, ImportScope, InferenceResult, ResolutionsByFile,
+    SccGraph, Sig, StrictTypes,
 };
 use brink_format::{
     CallAtom, CapabilityParam, DefinitionId, DirectEffects, EffectRowEntry, NameId, StoryData,
@@ -673,7 +674,7 @@ pub(crate) fn lowered_query(
 /// issue #1106). Deliberately *not* stored on any input, HIR, or
 /// `AnalysisOptions`: the "no dialect tag near HIR" posture keeps this an
 /// internal, ephemeral classification used only as [`file_language`]'s return.
-/// It is a different axis from `brink_analyzer::Dialect` (an ink-extension
+/// It is a different axis from `crate::Dialect` (an ink-extension
 /// gate) — do not conflate the two.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Language {
@@ -995,7 +996,7 @@ pub(crate) fn file_checks(
     file: SourceFile,
 ) -> Checks {
     let opts = project.analysis_options(db);
-    brink_analyzer::checks_for(file_rules(file.path(db), opts), opts)
+    crate::checks_for(file_rules(file.path(db), opts), opts)
 }
 
 /// Which set of rules the file at `path` follows.
@@ -2762,7 +2763,7 @@ pub(crate) fn type_mode_query(
 pub(crate) fn lint_policy_query(
     db: &dyn salsa::Database,
     project: ProjectInput,
-) -> brink_analyzer::LintPolicy {
+) -> crate::LintPolicy {
     project.analysis_options(db).lints.clone()
 }
 
@@ -2918,7 +2919,7 @@ pub(crate) fn lir_lowering_query(db: &dyn salsa::Database, project: ProjectInput
     let mut lir_errors: Vec<Diagnostic> = Vec::new();
     let mut lir_warnings: Vec<Diagnostic> = Vec::new();
     for d in lir_diagnostics {
-        match brink_analyzer::effective_severity(d.code, &lints) {
+        match crate::effective_severity(d.code, &lints) {
             None => {}
             Some(Severity::Error) => lir_errors.push(d),
             Some(_) => lir_warnings.push(d),
@@ -3252,23 +3253,30 @@ pub(crate) fn story_data_query(db: &dyn salsa::Database, project: ProjectInput) 
     // fully re-execute (and allocate a fresh `Arc<StoryData>`) on any
     // unrelated options edit.
     let emit_debug_info = debug_info_policy_query(db, project);
-    // #3261: the file table's `source_hash` and line index need each file's
-    // text. Gathered ONLY when debug info was asked for — a release compile
+    // The file table records each file's language, and its `source_hash` and
+    // line index need the text (#3261). Gathered ONLY when debug info was asked for — a release compile
     // walks none of this. Keyed by the `FileId`s the program actually
     // references, so an unrelated file loaded in the same session costs
     // nothing.
-    let debug_sources: Option<std::collections::BTreeMap<FileId, String>> =
+    let debug_files: Option<std::collections::BTreeMap<FileId, brink_codegen_inkb::DebugFile>> =
         emit_debug_info.then(|| {
             project
                 .files(db)
                 .iter()
                 .filter(|f| program.file_paths.contains_key(&f.file_id(db)))
-                .map(|f| (f.file_id(db), f.text(db).to_owned()))
+                .map(|f| {
+                    let surface = match file_language(f.path(db)) {
+                        Language::Ink => brink_format::FileSurface::Ink,
+                        Language::Native => brink_format::FileSurface::Native,
+                    };
+                    let source = f.text(db).to_owned();
+                    let debug_file = brink_codegen_inkb::DebugFile { surface, source };
+                    (f.file_id(db), debug_file)
+                })
                 .collect()
         });
     let debug_options = brink_codegen_inkb::EmitOptions {
-        emit_debug_info,
-        debug_sources: debug_sources.as_ref(),
+        debug_files: debug_files.as_ref(),
     };
     match brink_codegen_inkb::emit_with_options(program, debug_options) {
         Ok(mut story) => {
@@ -3341,7 +3349,7 @@ static NO_SUPPRESSIONS: Suppressions = Suppressions {
 /// mode where analysis diagnostics are always included.
 ///
 /// `lints`: the project's resolved `[lints]` policy (issue #1160), which
-/// [`brink_analyzer::effective_severity`] partitions by — per-code
+/// [`crate::effective_severity`] partitions by — per-code
 /// `deny`/`warn`/`allow`/`info`/`hint` overrides (issue #1162 added the
 /// latter two) plus `deny-warnings`.
 #[must_use]
@@ -3349,7 +3357,7 @@ pub fn partition_diagnostics(
     files: &[FileDiagnostics<'_>],
     analysis_diagnostics: &[Diagnostic],
     disable_all: bool,
-    lints: &brink_analyzer::LintPolicy,
+    lints: &crate::LintPolicy,
 ) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
@@ -3357,7 +3365,7 @@ pub fn partition_diagnostics(
     let mut partition = |d: Diagnostic| {
         // `None` is `[lints] allow` — dropped, not demoted to a warning
         // (#3173).
-        match brink_analyzer::effective_severity(d.code, lints) {
+        match crate::effective_severity(d.code, lints) {
             None => {}
             Some(Severity::Error) => errors.push(d),
             Some(_) => warnings.push(d),

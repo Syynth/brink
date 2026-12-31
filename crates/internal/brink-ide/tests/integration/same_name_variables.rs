@@ -7,7 +7,7 @@
 
 #![allow(clippy::expect_used)]
 
-use brink_analyzer::Dialect;
+use brink_db::Dialect;
 use brink_ide::session::IdeSession;
 use rowan::TextSize;
 

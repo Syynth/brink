@@ -523,9 +523,10 @@ fn strict_ink_suppresses_annotation_content_checks() {
     let (hir, manifest) = lower(FileId(0), src);
     let files = [(FileId(0), &hir, &manifest)];
 
-    let strict = brink_analyzer::analyze_with_options(
+    let strict = brink_analyzer::analyze_with(
         &files,
-        &brink_analyzer::AnalysisOptions::default(), // dialect = StrictInk
+        brink_analyzer::test_support::STRICT_INK,
+        brink_analyzer::HostChecks::default(),
     );
     assert!(
         strict
@@ -543,12 +544,10 @@ fn strict_ink_suppresses_annotation_content_checks() {
         strict.diagnostics
     );
 
-    let brink = brink_analyzer::analyze_with_options(
+    let brink = brink_analyzer::analyze_with(
         &files,
-        &brink_analyzer::AnalysisOptions {
-            dialect: brink_analyzer::Dialect::Brink,
-            ..Default::default()
-        },
+        brink_analyzer::test_support::EXTENDED_INK,
+        brink_analyzer::HostChecks::default(),
     );
     assert!(
         brink

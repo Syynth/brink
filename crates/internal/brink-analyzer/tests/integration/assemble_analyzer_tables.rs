@@ -21,7 +21,7 @@
 //! `analyze_native` below deliberately mirrors `brink-test-harness`'s
 //! `corpus.rs::compile_and_explore_from_brink_native`'s own analysis call
 //! (`is_native = true`, `dialect` left at its `StrictInk` default) rather
-//! than reaching for this crate's `analyze`/`analyze_with_options`
+//! than reaching for this crate's `analyze`/`analyze_with`
 //! convenience wrappers — both of those hardcode `is_native = false`, which
 //! spuriously diagnoses every native-only syntax form this fixture needs
 //! (`STRUCT`, `some`, struct construction literals) as brink-extension-gated
@@ -33,7 +33,7 @@
 
 use std::sync::Arc;
 
-use brink_analyzer::{AnalysisOptions, ModuleMap, ResolutionMap, assemble_analyzer_tables};
+use brink_analyzer::{ModuleMap, ResolutionMap, assemble_analyzer_tables};
 use brink_ir::hir::lower_native;
 use brink_ir::{Diagnostic, FileId, HirFile, SymbolIndex, SymbolManifest};
 
@@ -86,8 +86,7 @@ fn analyze_native(
     hir: &HirFile,
     manifest: &SymbolManifest,
 ) -> (Arc<SymbolIndex>, ResolutionMap, Vec<Diagnostic>) {
-    let opts = AnalysisOptions::default();
-    let checks = brink_analyzer::checks_for(brink_analyzer::RuleSet::Native, &opts);
+    let checks = brink_analyzer::test_support::NATIVE;
     let empty_map = ModuleMap::new();
     let (index, mut diagnostics) =
         brink_analyzer::symbol_index_with_modules(&[(file_id, manifest, checks)], &empty_map);
@@ -102,7 +101,7 @@ fn analyze_native(
         index,
         std::sync::Arc::unwrap_or_clone(file_map),
         diagnostics,
-        &opts,
+        brink_analyzer::HostChecks::default(),
         None,
         &scopes,
     );

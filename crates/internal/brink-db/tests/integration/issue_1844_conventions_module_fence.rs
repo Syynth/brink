@@ -15,7 +15,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_analyzer::AnalysisOptions;
+use brink_db::AnalysisOptions;
 use brink_db::ProjectDb;
 use brink_ir::DiagnosticCode;
 

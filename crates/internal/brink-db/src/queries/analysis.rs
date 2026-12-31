@@ -32,7 +32,7 @@
 //   `db.analysis()` stays output-identical to the monolithic, module-aware
 //   `brink_analyzer::analyze_with_modules` path (pinned by
 //   `query_equivalence.rs`) — only equal to the module-*blind*
-//   `analyze_with_options` for ink projects without a declared `#@module`,
+//   `analyze_with` for ink projects without a declared `#@module`,
 //   see `ProjectDb::module_map`'s doc (issue #1526).
 // - [`analysis_query`] — kept as a thin assembler over the above three for
 //   `db.analysis()`'s existing LSP/IDE/CLI-facing `AnalysisResult` shape.
@@ -245,7 +245,7 @@ pub(crate) fn external_meta_query(db: &dyn salsa::Database, project: ProjectInpu
     let inline_docs = inline_docs_query(db, project);
     let opts = project.analysis_options(db);
     let (symbol_meta, diagnostics) =
-        brink_analyzer::external_meta_diagnostics(index, inline_docs, opts);
+        brink_analyzer::external_meta_diagnostics(index, inline_docs, opts.host_checks());
     ExternalMeta {
         symbol_meta,
         diagnostics,
@@ -448,7 +448,7 @@ pub(crate) fn await_purity_diagnostics_query(
 fn expected_conventions_module(db: &dyn salsa::Database, project: ProjectInput) -> Option<String> {
     let opts = project.analysis_options(db);
     let pointer = opts.conventions.as_deref()?;
-    if !brink_analyzer::is_path_shaped_conventions_pointer(pointer) {
+    if !crate::is_path_shaped_conventions_pointer(pointer) {
         return None;
     }
     // `conventions_pointer_key`, NOT `root_relative_key` (issue #2320): a
@@ -470,13 +470,8 @@ fn expected_conventions_module(db: &dyn salsa::Database, project: ProjectInput) 
 /// renamed from `elements` by issue #2180); this is the db-direct seam that
 /// has both a file's real module identity ([`module_map_query`]'s native
 /// branch, `crate::modules::native_module_path`) and the resolved
-/// `AnalysisOptions` the pointer travels on. `brink_analyzer::
-/// analyze_with_modules` (the off-db road: `IdeSnapshot::analyze`,
-/// `brink-lsp`'s `analysis_loop`) is now a second such seam — issue #2335
-/// added `brink_analyzer::conventions_confinement_diagnostics`, which
-/// mirrors this query file-for-file via its own caller-computed module
-/// identity, since a caller with no `ProjectDb` cannot ask
-/// [`module_map_query`] directly.
+/// `AnalysisOptions` the pointer travels on. The member-set road
+/// ([`subset_analysis_query`]) asks this query too.
 ///
 /// Lazy in the same shape as [`await_purity_diagnostics_query`]/
 /// [`comparator_contract_diagnostics_query`]: a file with no declared claim
@@ -594,11 +589,6 @@ pub(crate) fn conventions_confinement_diagnostics_query(
              (expected module `{expected_module}`) — conventions-module confinement (E169) \
              is skipped until this is fixed"
         );
-        // Issue #2320: mirrored in the off-db road's sibling
-        // (`brink_analyzer::conventions_confinement_diagnostics`, the one
-        // `IdeSnapshot::analyze`/`brink-web` actually call) so the two
-        // roads stay behaviorally aligned rather than diverging on which
-        // one got fixed.
         return Arc::new(
             brink_analyzer::conventions_pointer_unresolvable_diagnostics(file_id, hir, pointer),
         );
@@ -1059,7 +1049,7 @@ pub(crate) fn whole_project_diagnostics_query(
         &strict_inputs,
         &resolved.index,
         &resolved.resolutions,
-        opts,
+        opts.host_checks(),
         strict_inference,
         inline_docs_query(db, project),
     ));
@@ -1340,7 +1330,7 @@ pub(crate) fn analysis_diagnostics_query(
 /// result. Output-identical to the pre-FG-3 query and to the monolithic,
 /// module-aware `analyze_with_modules` path (pinned by
 /// `query_equivalence.rs`) — only equal to the module-*blind*
-/// `analyze_with_options` for ink projects without a declared `#@module`,
+/// `analyze_with` for ink projects without a declared `#@module`,
 /// see `ProjectDb::module_map`'s doc (issue #1526); the decomposition
 /// changes *dependency edges*, not values. Narrower consumers
 /// ([`diagnostics_query`], [`lir_query`]) read the three sub-queries
@@ -1394,7 +1384,7 @@ pub(crate) fn diagnostics_query(
 }
 
 /// Whether the project has at least one Error-severity diagnostic after
-/// suppression filtering and [`brink_analyzer::effective_severity`]
+/// suppression filtering and [`crate::effective_severity`]
 /// partitioning (issue #791 / FG-4a — PR #753's seam finding #3: "`lir_query`
 /// still reads `analysis_diagnostics_query` wholesale for its error gate;
 /// FG-4's per-container chunks will want a 'has any error' boolean
@@ -1515,7 +1505,7 @@ pub(crate) fn has_errors_in_closure_query(db: &dyn salsa::Database, project: Pro
 // `brink_analyzer::analyze_with_modules` monolith's composition RELOCATED
 // into a member-set-keyed salsa query — same piece functions
 // (`symbol_index_with_modules` → per-file `ImportScope`/`resolve` →
-// `conventions_confinement_diagnostics` → `finish_analysis`), same
+// `conventions_confinement_diagnostics_query` → `finish_analysis`), same
 // per-subset granularity the LSP always had, now memoized by set (a
 // no-change background pass costs a validation, not a re-analysis) and fed
 // by the per-file `lowered_query` memos instead of cloned-out inputs.
@@ -1583,7 +1573,8 @@ pub(crate) fn subset_analysis_query<'db>(
 
     let mut resolutions = brink_ir::ResolutionMap::new();
     let mut scopes: BTreeMap<FileId, brink_analyzer::ImportScope> = BTreeMap::new();
-    for &(file_id, hir, manifest, _) in &files {
+    for ((source, _), &(file_id, hir, manifest, _)) in lowered.iter().zip(&files) {
+        let is_ink = super::file_language(source.path(db)) == super::Language::Ink;
         let declared_module = match module_map.get(&file_id) {
             Some(resolved) => resolved.declared.then(|| resolved.name.clone()),
             None => hir.module.as_ref().map(|m| m.name.clone()),
@@ -1592,7 +1583,7 @@ pub(crate) fn subset_analysis_query<'db>(
         let story = super::include_graph_query(db, project).joined_with(file_id);
         let root_temps = files
             .iter()
-            .filter(|&&(other, ..)| !hir.native && other != file_id && story.contains(&other))
+            .filter(|&&(other, ..)| is_ink && other != file_id && story.contains(&other))
             .flat_map(|(_, hir, ..)| brink_ir::lir::root_temp_names(&hir.root_content))
             .collect();
         let (file_map, file_diags) =
@@ -1602,13 +1593,11 @@ pub(crate) fn subset_analysis_query<'db>(
         scopes.insert(file_id, scope);
     }
 
-    let hir_files: Vec<(FileId, &brink_ir::HirFile)> =
-        files.iter().map(|&(id, hir, ..)| (id, hir)).collect();
-    diagnostics.extend(brink_analyzer::conventions_confinement_diagnostics(
-        &hir_files,
-        module_map,
-        opts.conventions.as_deref(),
-    ));
+    for (file, _) in &lowered {
+        let found = conventions_confinement_diagnostics_query(db, project, *file);
+        diagnostics.extend(found.iter().cloned());
+    }
 
-    brink_analyzer::finish_analysis(&files, index, resolutions, diagnostics, opts, None, &scopes)
+    let host = opts.host_checks();
+    brink_analyzer::finish_analysis(&files, index, resolutions, diagnostics, host, None, &scopes)
 }

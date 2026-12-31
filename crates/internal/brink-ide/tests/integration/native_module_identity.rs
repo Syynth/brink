@@ -17,7 +17,7 @@
 //! qualifying module differs per file, so a single shared bare-name index
 //! cannot stand in for it.
 
-use brink_analyzer::Dialect;
+use brink_db::Dialect;
 use brink_ide::hover::hover;
 use brink_ide::session::IdeSession;
 use rowan::TextSize;

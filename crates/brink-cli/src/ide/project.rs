@@ -43,7 +43,7 @@ use super::handlers::{Mutation, emit_mutation};
 /// fourth path).
 #[derive(Clone, Default)]
 pub(crate) struct LintOverrides {
-    pub(super) lints: BTreeMap<String, brink_analyzer::LintLevel>,
+    pub(super) lints: BTreeMap<String, brink_db::LintLevel>,
     pub(super) deny_warnings: Option<bool>,
 }
 
@@ -111,8 +111,8 @@ fn resolve_analysis_options(
     root: &Path,
     entry_key: &str,
     overrides: &LintOverrides,
-) -> Result<brink_analyzer::AnalysisOptions, String> {
-    let mut options = brink_analyzer::AnalysisOptions::default();
+) -> Result<brink_db::AnalysisOptions, String> {
+    let mut options = brink_db::AnalysisOptions::default();
     if let Some(config_key) = brink_project_config::discover_from_entry_in_tree(tree, entry_key)
         .map_err(|e| format!("{e}"))?
     {
@@ -759,7 +759,7 @@ impl Project {
         // below. `dialect`/`types`/`lints`/`conventions` are discarded here
         // (`_`) because `apply_analysis_options` forwards them itself,
         // below.
-        let brink_analyzer::AnalysisOptions {
+        let brink_db::AnalysisOptions {
             host_manifest,
             external_check,
             semantic_type_check,
@@ -1282,7 +1282,7 @@ mod git_baseline_config_tests {
         );
         assert_eq!(
             head.driver.db().analysis_options().dialect,
-            brink_analyzer::Dialect::Brink,
+            brink_db::Dialect::Brink,
             "sanity: brink.toml's dialect = \"brink\" must actually be in effect"
         );
 
@@ -1480,7 +1480,7 @@ mod git_baseline_config_tests {
         );
         assert_eq!(
             baseline.driver.db().analysis_options().dialect,
-            brink_analyzer::Dialect::StrictInk,
+            brink_db::Dialect::StrictInk,
             "the out-of-repo brink.toml (dialect = \"brink\") must never be discovered, so \
              default AnalysisOptions apply"
         );
@@ -1650,7 +1650,7 @@ mod git_baseline_config_tests {
 
         assert_eq!(
             baseline.driver.db().analysis_options().dialect,
-            brink_analyzer::Dialect::Brink,
+            brink_db::Dialect::Brink,
             "sub/brink.toml's dialect must be discovered and applied"
         );
         let db = baseline.driver.db();
@@ -1703,7 +1703,7 @@ mod ide_session_project_config_tests {
 
         assert_eq!(
             session.language_dialect(),
-            brink_analyzer::Dialect::Brink,
+            brink_db::Dialect::Brink,
             "ide_session() must forward the resolved [project] dialect"
         );
         // `types = "gradual"` is the non-default posture for the `Brink`
@@ -1713,12 +1713,12 @@ mod ide_session_project_config_tests {
         // through to the dialect-keyed default.
         assert_eq!(
             session.type_policy(),
-            brink_analyzer::TypePolicy::Gradual,
+            brink_db::TypePolicy::Gradual,
             "ide_session() must forward the resolved [project] types"
         );
         assert_eq!(
             session.lint_policy().overrides.get("E014"),
-            Some(&brink_analyzer::LintLevel::Deny),
+            Some(&brink_db::LintLevel::Deny),
             "ide_session() must forward the resolved [lints] re-level"
         );
         // Issue #2317: `conventions` defaults to `None` on a bare
@@ -1764,19 +1764,13 @@ mod ide_session_project_config_tests {
             "ide_session() must still analyze even when the resolved options match \
              IdeSession::new()'s own defaults byte-for-byte"
         );
-        assert_eq!(
-            session.language_dialect(),
-            brink_analyzer::Dialect::default()
-        );
+        assert_eq!(session.language_dialect(), brink_db::Dialect::default());
         assert_eq!(
             session.type_policy(),
-            brink_analyzer::TypePolicy::Gradual,
+            brink_db::TypePolicy::Gradual,
             "no brink.toml must resolve through the StrictInk-keyed default, not invent a policy"
         );
-        assert_eq!(
-            *session.lint_policy(),
-            brink_analyzer::LintPolicy::default()
-        );
+        assert_eq!(*session.lint_policy(), brink_db::LintPolicy::default());
         assert_eq!(
             session.conventions(),
             None,
@@ -2064,7 +2058,7 @@ mod resolve_analysis_options_source_tree_seam_tests {
 
         assert_eq!(
             options.dialect,
-            brink_analyzer::Dialect::Brink,
+            brink_db::Dialect::Brink,
             "must discover + apply a brink.toml that exists only in the SourceTree, never on disk"
         );
     }
@@ -2083,7 +2077,7 @@ mod resolve_analysis_options_source_tree_seam_tests {
             resolve_analysis_options(&tree, Path::new("."), "main.ink", &LintOverrides::default())
                 .expect("resolves options with no config");
 
-        assert_eq!(options, brink_analyzer::AnalysisOptions::default());
+        assert_eq!(options, brink_db::AnalysisOptions::default());
     }
 
     /// The tree-based probe walks up from a nested entry key exactly like
@@ -2110,6 +2104,6 @@ mod resolve_analysis_options_source_tree_seam_tests {
         )
         .expect("resolves options by walking up the tree");
 
-        assert_eq!(options.dialect, brink_analyzer::Dialect::Brink);
+        assert_eq!(options.dialect, brink_db::Dialect::Brink);
     }
 }

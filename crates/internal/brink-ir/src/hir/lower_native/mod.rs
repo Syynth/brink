@@ -381,8 +381,6 @@ pub fn lower_with_conventions(
             sites.sort_by_key(|c| c.range.start());
             sites
         },
-        // This module *is* the native frontend — see `HirFile::native`.
-        native: true,
         claim_handlers,
         dispatch_handlers,
     };

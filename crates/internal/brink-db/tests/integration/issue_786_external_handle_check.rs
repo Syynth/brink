@@ -14,8 +14,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_analyzer::{AnalysisOptions, Dialect, TypePolicy};
 use brink_db::ProjectDb;
+use brink_db::{AnalysisOptions, Dialect, TypePolicy};
 use brink_ir::{
     BaseType, DiagnosticCode, ExternalKind, HostManifest, ManifestExternal, ManifestParam,
     SemanticTypeDef, TypeRef,

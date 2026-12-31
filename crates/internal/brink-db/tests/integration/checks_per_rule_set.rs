@@ -10,8 +10,8 @@
 
 use std::fmt::Write as _;
 
-use brink_analyzer::{AnalysisOptions, Dialect, TypePolicy};
 use brink_db::ProjectDb;
+use brink_db::{AnalysisOptions, Dialect, TypePolicy};
 use brink_ir::Diagnostic;
 
 /// The settings, in the order [`row`] prints them.

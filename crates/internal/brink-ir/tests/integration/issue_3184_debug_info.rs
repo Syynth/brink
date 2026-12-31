@@ -1,6 +1,6 @@
 //! Issue #3184 (D6, `docs/debugger-spec.md` §2): `brink-codegen-inkb` emits
 //! the `DebugInfo` section (`.inkb` tag `0x11`) from `Container`/`Stmt`
-//! provenance (delivered by #3183/D5) when `EmitOptions::emit_debug_info` is
+//! provenance (delivered by #3183/D5) when `EmitOptions::debug_files` is
 //! set.
 //!
 //! Proof shape, per the issue's own acceptance bar:
@@ -48,7 +48,9 @@
     reason = "single-entry file_paths map, read only by key — see file doc"
 )]
 
-use brink_codegen_inkb::EmitOptions;
+use std::collections::BTreeMap;
+
+use brink_codegen_inkb::{DebugFile, EmitOptions};
 use brink_format::{DEBUG_FLAG_IS_STMT, DEBUG_FLAG_PROLOGUE_END, FileSurface, StoryData};
 use brink_ir::{FileId, HirFile, SymbolManifest, lir};
 
@@ -97,11 +99,11 @@ fn lower_native(source: &str, path: &str) -> lir::Program {
 
     let files_for_analysis: Vec<(FileId, &HirFile, &SymbolManifest)> =
         vec![(file_id, &hir, &manifest)];
-    let analysis_opts = brink_analyzer::AnalysisOptions {
-        dialect: brink_analyzer::Dialect::Brink,
-        ..Default::default()
-    };
-    let analysis = brink_analyzer::analyze_with_options(&files_for_analysis, &analysis_opts);
+    let analysis = brink_analyzer::analyze_with(
+        &files_for_analysis,
+        brink_analyzer::test_support::EXTENDED_INK,
+        brink_analyzer::HostChecks::default(),
+    );
     assert!(
         analysis.diagnostics.is_empty(),
         "unexpected analysis diagnostics: {:?}",
@@ -118,6 +120,21 @@ fn lower_native(source: &str, path: &str) -> lir::Program {
     );
     assert!(diags.is_empty(), "unexpected LIR diagnostics: {diags:?}");
     program.expect("well-formed native source always lowers to a program")
+}
+
+/// Emit with debug info for the fixture's one file, [`FileId`] 0.
+fn emit_with_debug_info(program: &lir::Program, surface: FileSurface) -> StoryData {
+    let file = DebugFile {
+        surface,
+        source: String::new(),
+    };
+    brink_codegen_inkb::emit_with_options(
+        program,
+        EmitOptions {
+            debug_files: Some(&BTreeMap::from([(FileId(0), file)])),
+        },
+    )
+    .expect("emit succeeds")
 }
 
 // ─── 1. Byte-identical when off — THE most important test ──────────────────
@@ -159,14 +176,9 @@ fn byte_identical_when_debug_info_off_ink() {
     let via_default_options =
         brink_codegen_inkb::emit_with_options(&program, EmitOptions::default())
             .expect("emit_with_options(default) succeeds");
-    let via_explicit_off = brink_codegen_inkb::emit_with_options(
-        &program,
-        EmitOptions {
-            emit_debug_info: false,
-            debug_sources: None,
-        },
-    )
-    .expect("emit_with_options(off) succeeds");
+    let via_explicit_off =
+        brink_codegen_inkb::emit_with_options(&program, EmitOptions { debug_files: None })
+            .expect("emit_with_options(off) succeeds");
 
     assert!(via_emit.debug_info.is_none());
     assert!(via_default_options.debug_info.is_none());
@@ -177,7 +189,7 @@ fn byte_identical_when_debug_info_off_ink() {
     );
     assert_eq!(
         via_emit, via_explicit_off,
-        "emit() must reproduce emit_with_options(emit_debug_info: false) field-for-field"
+        "emit() must reproduce emit_with_options(debug_files: None) field-for-field"
     );
 
     let mut buf_a = Vec::new();
@@ -286,14 +298,7 @@ fn debug_info_entry_resolves_to_the_correct_source_text_ink() {
         .expect("root body should contain the `~ x = 5` assignment")
         .clone();
 
-    let story = brink_codegen_inkb::emit_with_options(
-        &program,
-        EmitOptions {
-            emit_debug_info: true,
-            debug_sources: None,
-        },
-    )
-    .expect("emit succeeds");
+    let story = emit_with_debug_info(&program, FileSurface::Ink);
 
     let (_, _, entry) = find_matching_entry(&story, assign.provenance)
         .expect("an entry matching the Assign stmt's own provenance must exist");
@@ -337,14 +342,7 @@ fn debug_info_entry_resolves_to_the_correct_source_text_native() {
         .expect("main body should contain the `~ x = 5` assignment")
         .clone();
 
-    let story = brink_codegen_inkb::emit_with_options(
-        &program,
-        EmitOptions {
-            emit_debug_info: true,
-            debug_sources: None,
-        },
-    )
-    .expect("emit succeeds");
+    let story = emit_with_debug_info(&program, FileSurface::Native);
 
     let (_, _, entry) = find_matching_entry(&story, assign.provenance)
         .expect("an entry matching the Assign stmt's own provenance must exist");
@@ -413,14 +411,7 @@ fn debug_info_structural_invariants_hold_ink() {
          -> END\n",
         "story.ink",
     );
-    let story = brink_codegen_inkb::emit_with_options(
-        &program,
-        EmitOptions {
-            emit_debug_info: true,
-            debug_sources: None,
-        },
-    )
-    .expect("emit succeeds");
+    let story = emit_with_debug_info(&program, FileSurface::Ink);
     assert_structural_invariants(&story);
 
     // `.inkb` v10 (`docs/compiler-spec.md` §"Parameter binding"): a
@@ -460,14 +451,7 @@ fn debug_info_structural_invariants_hold_native() {
         "flow main() {\n  ~ let x = 0\n  ~ x = 5\n  -> END\n}\n",
         "scene.brink",
     );
-    let story = brink_codegen_inkb::emit_with_options(
-        &program,
-        EmitOptions {
-            emit_debug_info: true,
-            debug_sources: None,
-        },
-    )
-    .expect("emit succeeds");
+    let story = emit_with_debug_info(&program, FileSurface::Native);
     assert_structural_invariants(&story);
 }
 
@@ -519,14 +503,7 @@ fn debug_info_covers_a_statement_inside_an_if_branch() {
         .clone();
     assert!(matches!(&nested_assign.kind, lir::StmtKind::Assign { .. }));
 
-    let story = brink_codegen_inkb::emit_with_options(
-        &program,
-        EmitOptions {
-            emit_debug_info: true,
-            debug_sources: None,
-        },
-    )
-    .expect("emit succeeds");
+    let story = emit_with_debug_info(&program, FileSurface::Native);
 
     let (_, _, entry) = find_matching_entry(&story, nested_assign.provenance).expect(
         "a DebugEntry matching the Assign stmt nested inside the if branch \
@@ -569,14 +546,7 @@ fn debug_info_covers_a_statement_inside_a_while_loop_body() {
         .clone();
     assert!(matches!(&nested_assign.kind, lir::StmtKind::Assign { .. }));
 
-    let story = brink_codegen_inkb::emit_with_options(
-        &program,
-        EmitOptions {
-            emit_debug_info: true,
-            debug_sources: None,
-        },
-    )
-    .expect("emit succeeds");
+    let story = emit_with_debug_info(&program, FileSurface::Native);
 
     let (_, _, entry) = find_matching_entry(&story, nested_assign.provenance).expect(
         "a DebugEntry matching the Assign stmt nested inside the while \
@@ -625,14 +595,7 @@ fn debug_info_prologue_end_lands_after_a_leading_choice_output_not_on_it() {
     // Assign wherever it is".
     let landing_stmt = target.body[1].clone();
 
-    let story = brink_codegen_inkb::emit_with_options(
-        &program,
-        EmitOptions {
-            emit_debug_info: true,
-            debug_sources: None,
-        },
-    )
-    .expect("emit succeeds");
+    let story = emit_with_debug_info(&program, FileSurface::Ink);
 
     let container_idx = story
         .containers
@@ -689,14 +652,7 @@ fn debug_info_prologue_end_lands_after_a_leading_choice_output_not_on_it() {
 #[test]
 fn debug_info_survives_inkt_round_trip() {
     let program = lower_ink("VAR x = 0\n~ x = 5\n-> END\n", "story.ink");
-    let story = brink_codegen_inkb::emit_with_options(
-        &program,
-        EmitOptions {
-            emit_debug_info: true,
-            debug_sources: None,
-        },
-    )
-    .expect("emit succeeds");
+    let story = emit_with_debug_info(&program, FileSurface::Ink);
     assert!(story.debug_info.is_some());
 
     let mut text = String::new();

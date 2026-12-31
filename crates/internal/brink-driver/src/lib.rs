@@ -13,8 +13,9 @@ mod source_tree;
 use std::collections::HashMap;
 use std::io;
 
-pub use brink_analyzer::{
-    AnalysisOptions, AnalysisResult, Dialect, LintLevel, LintPolicy, TypePolicy, effective_severity,
+pub use brink_analyzer::AnalysisResult;
+pub use brink_db::{
+    AnalysisOptions, Dialect, LintLevel, LintPolicy, TypePolicy, effective_severity,
 };
 pub use brink_db::{CompileProduct, LirProduct, ProjectDb, SourceTree};
 pub use brink_ir::FileId;
@@ -102,7 +103,7 @@ impl Driver {
     /// [`AnalysisOptions`], so the `DefinitionId`s it mints key this db's
     /// per-def queries and the declared dialect/types/lints reach it — the
     /// same contract [`analyze`](Self::analyze) has. A bare
-    /// `brink_analyzer::analyze`/`analyze_with_options` here was
+    /// `brink_analyzer::analyze`/`analyze_with` here was
     /// module-*blind* and dropped the options entirely, which for a native
     /// `.brink` project (whose module is its path, always declared) mints a
     /// different identity space than the db's — see
@@ -202,7 +203,7 @@ mod tests {
     /// same db per-def queries ([`ProjectDb::effects`],
     /// [`ProjectDb::signature`]) the db itself is queried by elsewhere —
     /// otherwise every `analyze_project`-derived id misses on those queries
-    /// (issue #1553). A bare `brink_analyzer::analyze`/`analyze_with_options`
+    /// (issue #1553). A bare `brink_analyzer::analyze`/`analyze_with`
     /// over the same inputs is module-*blind*: a native file's module is
     /// path-derived and always declared, so it mints a different identity
     /// space than the db's own module-aware queries, and this test fails
@@ -284,13 +285,13 @@ flow start() {
         );
 
         // The guard: the same inputs through the ink arm do provoke `E051`.
-        // `analyze_with_options` is the analyzer's module-blind, ink-arm
+        // `analyze` is the analyzer's module-blind, ink-arm
         // test surface (the `analyze_with_modules` monolith retired with
         // option A total, 2026-08-24); E051 is the per-file dialect gate,
         // module-independent, so blindness costs the guard nothing.
         let inputs = driver.db().analysis_inputs_for(&[native]);
         let refs: Vec<_> = inputs.iter().map(|(id, hir, m)| (*id, hir, m)).collect();
-        let ink_arm = brink_analyzer::analyze_with_options(&refs, driver.db().analysis_options());
+        let ink_arm = brink_analyzer::analyze(&refs);
         assert!(
             ink_arm
                 .diagnostics

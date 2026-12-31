@@ -18,9 +18,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_analyzer::{
-    AnalysisOptions, AnalysisResult, ModuleMap, ResolvedModule, RuleSet, UfcsVerdict, checks_for,
-};
+use brink_analyzer::{AnalysisResult, ModuleMap, ResolvedModule, UfcsVerdict};
+use brink_analyzer::{Checks, HostChecks, test_support};
 use brink_ir::hir::lower_native;
 use brink_ir::{Diagnostic, DiagnosticCode, FileId, HirFile, Name, SymbolManifest, hir::visit};
 
@@ -32,10 +31,8 @@ use brink_ir::{Diagnostic, DiagnosticCode, FileId, HirFile, Name, SymbolManifest
 fn analyze_with_map(
     files: &[(FileId, &HirFile, &SymbolManifest)],
     modules: &ModuleMap,
-    opts: &AnalysisOptions,
-    rules: RuleSet,
+    checks: Checks,
 ) -> AnalysisResult {
-    let checks = checks_for(rules, opts);
     let manifest_inputs: Vec<_> = files.iter().map(|&(id, _hir, m)| (id, m, checks)).collect();
     let (index, mut diagnostics) =
         brink_analyzer::symbol_index_with_modules(&manifest_inputs, modules);
@@ -56,7 +53,15 @@ fn analyze_with_map(
         .iter()
         .map(|&(id, hir, m)| (id, hir, m, checks))
         .collect();
-    brink_analyzer::finish_analysis(&files, index, resolutions, diagnostics, opts, None, &scopes)
+    brink_analyzer::finish_analysis(
+        &files,
+        index,
+        resolutions,
+        diagnostics,
+        HostChecks::default(),
+        None,
+        &scopes,
+    )
 }
 
 type CheckedFile<'a> = (
@@ -68,10 +73,8 @@ type CheckedFile<'a> = (
 
 fn with_checks<'a>(
     files: &[(FileId, &'a HirFile, &'a SymbolManifest)],
-    rules: RuleSet,
-    opts: &AnalysisOptions,
+    checks: Checks,
 ) -> Vec<CheckedFile<'a>> {
-    let checks = checks_for(rules, opts);
     files
         .iter()
         .map(|&(id, hir, m)| (id, hir, m, checks))
@@ -96,12 +99,12 @@ fn lower(src: &str) -> (HirFile, SymbolManifest) {
 fn diagnostics(hir: &HirFile, manifest: &SymbolManifest) -> Vec<Diagnostic> {
     let files = vec![(FileId(0), hir, manifest)];
     let analysis = brink_analyzer::analyze(&files);
-    let checked_files = with_checks(&files, RuleSet::StrictInk, &AnalysisOptions::default());
+    let checked_files = with_checks(&files, test_support::STRICT_INK);
     let (diags, _meta) = brink_analyzer::whole_project_diagnostics(
         &checked_files,
         &analysis.index,
         &analysis.resolutions,
-        &AnalysisOptions::default(),
+        HostChecks::default(),
         None,
     );
     diags
@@ -340,12 +343,12 @@ fn main() {
         (FileId(1), &hir_b, &manifest_b),
     ];
     let analysis = brink_analyzer::analyze(&files);
-    let checked_files = with_checks(&files, RuleSet::StrictInk, &AnalysisOptions::default());
+    let checked_files = with_checks(&files, test_support::STRICT_INK);
     let (diags, _meta) = brink_analyzer::whole_project_diagnostics(
         &checked_files,
         &analysis.index,
         &analysis.resolutions,
-        &AnalysisOptions::default(),
+        HostChecks::default(),
         None,
     );
     assert!(
@@ -1221,9 +1224,8 @@ fn noop() {}
     let analysis = analyze_with_map(
         &files,
         &modules,
-        &AnalysisOptions::default(),
         // Native `.brink` fixtures throughout this file (issue #1358).
-        RuleSet::Native,
+        test_support::NATIVE,
     );
     assert!(
         !analysis
@@ -1477,17 +1479,12 @@ fn main() {}
 fn strict_diagnostics(hir: &HirFile, manifest: &SymbolManifest) -> Vec<Diagnostic> {
     let files = vec![(FileId(0), hir, manifest)];
     let analysis = brink_analyzer::analyze(&files);
-    let opts = AnalysisOptions {
-        dialect: brink_analyzer::Dialect::Brink,
-        types: Some(brink_analyzer::TypePolicy::Strict),
-        ..Default::default()
-    };
-    let checked_files = with_checks(&files, RuleSet::Native, &opts);
+    let checked_files = with_checks(&files, test_support::NATIVE);
     let (diags, _meta) = brink_analyzer::whole_project_diagnostics(
         &checked_files,
         &analysis.index,
         &analysis.resolutions,
-        &opts,
+        HostChecks::default(),
         None,
     );
     diags

@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use brink_analyzer::{AnalysisOptions, AnalysisResult, ImportScope, ModuleMap, RuleSet};
+use brink_analyzer::{AnalysisResult, Checks, HostChecks, ImportScope, ModuleMap};
 use brink_ir::{FileId, HirFile, SymbolManifest};
 
 /// Compose index → resolve → finish over `files` with a hand-crafted
@@ -24,10 +24,8 @@ use brink_ir::{FileId, HirFile, SymbolManifest};
 pub fn analyze_with_map(
     files: &[(FileId, &HirFile, &SymbolManifest)],
     modules: &ModuleMap,
-    opts: &AnalysisOptions,
-    rules: RuleSet,
+    checks: Checks,
 ) -> AnalysisResult {
-    let checks = brink_analyzer::checks_for(rules, opts);
     let manifest_inputs: Vec<_> = files.iter().map(|&(id, _hir, m)| (id, m, checks)).collect();
     let (index, mut diagnostics) =
         brink_analyzer::symbol_index_with_modules(&manifest_inputs, modules);
@@ -46,16 +44,17 @@ pub fn analyze_with_map(
         scopes.insert(file_id, scope);
     }
 
-    let hir_files: Vec<(FileId, &HirFile)> = files.iter().map(|&(id, hir, _)| (id, hir)).collect();
-    diagnostics.extend(brink_analyzer::conventions_confinement_diagnostics(
-        &hir_files,
-        modules,
-        opts.conventions.as_deref(),
-    ));
-
     let files: Vec<_> = files
         .iter()
         .map(|&(id, hir, m)| (id, hir, m, checks))
         .collect();
-    brink_analyzer::finish_analysis(&files, index, resolutions, diagnostics, opts, None, &scopes)
+    brink_analyzer::finish_analysis(
+        &files,
+        index,
+        resolutions,
+        diagnostics,
+        HostChecks::default(),
+        None,
+        &scopes,
+    )
 }

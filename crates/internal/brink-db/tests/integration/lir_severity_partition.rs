@@ -12,12 +12,12 @@
 //! brink-ir layer tests cannot pin it.
 //!
 //! PR #656's review then re-threaded the same partition through
-//! `brink_analyzer::effective_severity`.
+//! `brink_db::effective_severity`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_analyzer::{AnalysisOptions, Dialect};
 use brink_db::ProjectDb;
+use brink_db::{AnalysisOptions, Dialect};
 use brink_ir::DiagnosticCode;
 
 fn brink_opts() -> AnalysisOptions {

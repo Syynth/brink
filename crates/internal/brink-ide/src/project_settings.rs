@@ -108,14 +108,14 @@ impl IdeSession {
         // (issue #1397), so a throwaway `AnalysisOptions::default()` is
         // enough here — `dialect`/`types` are resolved separately below, so
         // passing `true` for both touches nothing but `.lints`/`.conventions`.
-        let mut lint_options = brink_analyzer::AnalysisOptions::default();
+        let mut lint_options = brink_db::AnalysisOptions::default();
         let lint_warnings = lint_options.apply_project_config(config, true, true);
         self.set_file_lint_policy(lint_options.lints.clone());
 
         // `type_policy_override()` (not the dialect-keyed *effective*
         // value) is read here so an unset override round-trips as `None`
         // rather than being frozen into an explicit choice.
-        let resolved = brink_analyzer::AnalysisOptions {
+        let resolved = brink_db::AnalysisOptions {
             dialect: if dialect_explicit {
                 self.language_dialect()
             } else {

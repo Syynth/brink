@@ -13,7 +13,7 @@ A **project-level policy over one shared checker**, not a second checker:
 
 > **Amended 2026-07-19 (NS-A9, dialect-keyed default ruling):** the
 > unset-`types` default is now **dialect-keyed**, resolved by one seam
-> (`brink_analyzer::resolve_type_policy`): the **brink dialect defaults to
+> (`brink_db::resolve_type_policy`): the **brink dialect defaults to
 > `types = strict`**; the strict-ink dialect defaults to `types = gradual`
 > (where `strict` remains the E064 config error it always was). An explicit
 > `types` choice — CLI flag, `brink.toml`, or API call — always wins over

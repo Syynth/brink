@@ -1055,7 +1055,7 @@ mod provenance_tests {
         let k = plain_model.knots.iter().find(|n| n.name == "k").expect("k");
         assert!(k.disasm.iter().all(|l| l.src.is_none()));
 
-        let options = brink_analyzer::AnalysisOptions {
+        let options = brink_db::AnalysisOptions {
             emit_debug_info: true,
             ..Default::default()
         };

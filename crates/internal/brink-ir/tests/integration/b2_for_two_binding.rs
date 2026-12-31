@@ -12,7 +12,7 @@
 //!
 //! This drives real native `.brink` source all the way through the
 //! production pipeline — `brink_syntax_native::parse` →
-//! `hir::lower_native::lower` → `brink_analyzer::analyze_with_options` →
+//! `hir::lower_native::lower` → `brink_analyzer::analyze_with` →
 //! `lir::lower_to_program` — the same low-level pipeline shape
 //! `brink-test-harness::corpus::compile_and_explore_from_brink_native` runs,
 //! stopping one step short of codegen so the test can inspect the
@@ -95,11 +95,11 @@ fn lower_native_program(src: &str, expect_e065_for: &[&str]) -> lir::Program {
 
     let files_for_analysis: Vec<(FileId, &HirFile, &SymbolManifest)> =
         vec![(file_id, &hir, &manifest)];
-    let analysis_opts = brink_analyzer::AnalysisOptions {
-        dialect: brink_analyzer::Dialect::Brink,
-        ..Default::default()
-    };
-    let analysis = brink_analyzer::analyze_with_options(&files_for_analysis, &analysis_opts);
+    let analysis = brink_analyzer::analyze_with(
+        &files_for_analysis,
+        brink_analyzer::test_support::EXTENDED_INK,
+        brink_analyzer::HostChecks::default(),
+    );
     for d in &analysis.diagnostics {
         assert_eq!(
             d.code,

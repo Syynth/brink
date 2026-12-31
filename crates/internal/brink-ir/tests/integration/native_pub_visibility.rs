@@ -22,7 +22,7 @@
 
 use crate::analysis_fixture;
 
-use brink_analyzer::{AnalysisOptions, Dialect, ModuleMap, ResolvedModule};
+use brink_analyzer::{ModuleMap, ResolvedModule};
 use brink_ir::{DiagnosticCode, FileId, HirFile, SymbolManifest, VisibilityMark};
 
 const MARKET_FILE: FileId = FileId(0);
@@ -89,15 +89,10 @@ fn diagnostics_for(market_src: &str, main_src: &str) -> Vec<brink_ir::Diagnostic
         (MARKET_FILE, &market.0, &market.1),
         (MAIN_FILE, &main.0, &main.1),
     ];
-    let opts = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
-    };
     let result = analysis_fixture::analyze_with_map(
         &files,
         &module_map(),
-        &opts,
-        brink_analyzer::RuleSet::Native,
+        brink_analyzer::test_support::NATIVE,
     );
     result.diagnostics
 }
