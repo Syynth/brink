@@ -20,7 +20,8 @@ use super::helpers::lower_path;
 
 /// Extension trait for lowering divert-related AST nodes.
 pub trait LowerDivert {
-    fn lower_divert(&self, scope: &LowerScope, sink: &mut impl LowerSink) -> Lowered<Stmt>;
+    /// Two statements for `-> a -> b`: a tunnel call, then a divert.
+    fn lower_divert(&self, scope: &LowerScope, sink: &mut impl LowerSink) -> Lowered<Vec<Stmt>>;
 }
 
 /// The diverts at the end of a line, among its children. There are two in
@@ -33,124 +34,141 @@ pub fn lower_line_diverts(
     line.children()
         .filter_map(ast::DivertNode::cast)
         .filter_map(|divert| divert.lower_divert(scope, sink).ok())
+        .flatten()
         .collect()
 }
 
 // ─── DivertNode ─────────────────────────────────────────────────────
 
 impl LowerDivert for ast::DivertNode {
-    fn lower_divert(&self, scope: &LowerScope, sink: &mut impl LowerSink) -> Lowered<Stmt> {
+    fn lower_divert(&self, scope: &LowerScope, sink: &mut impl LowerSink) -> Lowered<Vec<Stmt>> {
         let range = self.syntax().text_range();
 
-        // Thread start: `<- target`
-        if let Some(thread) = self.thread_start() {
-            // The parser always creates a PATH node (empty on error + E037),
-            // so lower_thread_target always returns Some (lane-A audit, #709:
-            // E013 is unreachable).
-            match lower_thread_target(&thread, scope, sink) {
-                Some(ts) => return Ok(Stmt::ThreadStart(ts)),
-                None => unreachable!("parser guarantees PATH node in ThreadStart"),
-            }
-        }
-
-        // Tunnel call: `-> target ->`
-        if let Some(tunnel) = self.tunnel_call() {
-            let targets: Vec<DivertTarget> = tunnel
+        // `-> target`, or `-> a -> b`. Without an arrow at the end, only the
+        // targets before the last are tunnels, and the story doesn't come
+        // back from the last one (#3889).
+        if let Some(simple) = self.simple_divert() {
+            let mut tunnels: Vec<DivertTarget> = simple
                 .targets()
                 .filter_map(|t| lower_divert_target_with_args(&t, scope, sink))
                 .collect();
+            let Some(target) = tunnels.pop() else {
+                return Err(sink.diagnose(range, DiagnosticCode::E012));
+            };
+            let mut stmts = Vec::new();
+            if !tunnels.is_empty() {
+                stmts.push(Stmt::TunnelCall(TunnelCall {
+                    ptr: scope.prov(NodeClass::TunnelCall, self.syntax()),
+                    targets: tunnels,
+                }));
+            }
+            stmts.push(Stmt::Divert(Divert {
+                ptr: Some(scope.prov(NodeClass::Divert, self.syntax())),
+                target,
+            }));
+            return Ok(stmts);
+        }
+
+        lower_thread_or_tunnel(self, scope, sink).map(|stmt| vec![stmt])
+    }
+}
+
+/// Everything but [`ast::SimpleDivert`], each of which is one statement.
+fn lower_thread_or_tunnel(
+    node: &ast::DivertNode,
+    scope: &LowerScope,
+    sink: &mut impl LowerSink,
+) -> Lowered<Stmt> {
+    let range = node.syntax().text_range();
+
+    // Thread start: `<- target`
+    if let Some(thread) = node.thread_start() {
+        // The parser always creates a PATH node (empty on error + E037),
+        // so lower_thread_target always returns Some (lane-A audit, #709:
+        // E013 is unreachable).
+        match lower_thread_target(&thread, scope, sink) {
+            Some(ts) => return Ok(Stmt::ThreadStart(ts)),
+            None => unreachable!("parser guarantees PATH node in ThreadStart"),
+        }
+    }
+
+    // Tunnel call: `-> target ->`
+    if let Some(tunnel) = node.tunnel_call() {
+        let targets: Vec<DivertTarget> = tunnel
+            .targets()
+            .filter_map(|t| lower_divert_target_with_args(&t, scope, sink))
+            .collect();
+        if !targets.is_empty() {
+            return Ok(Stmt::TunnelCall(TunnelCall {
+                ptr: scope.prov(NodeClass::TunnelCall, node.syntax()),
+                targets,
+            }));
+        }
+        return Err(sink.diagnose(range, DiagnosticCode::E012));
+    }
+
+    // Tunnel onwards: `->->` (with optional target/chained tunnel)
+    if let Some(tunnel_onwards) = node.tunnel_onwards() {
+        let onwards_targets: Vec<DivertTarget> = tunnel_onwards
+            .targets()
+            .filter_map(|t| lower_divert_target_with_args(&t, scope, sink))
+            .collect();
+
+        if let Some(tc) = tunnel_onwards.tunnel_call() {
+            // `->-> A -> B` — chained tunnel call through onwards target
+            let mut targets = onwards_targets;
+            targets.extend(
+                tc.targets()
+                    .filter_map(|t| lower_divert_target_with_args(&t, scope, sink)),
+            );
             if !targets.is_empty() {
                 return Ok(Stmt::TunnelCall(TunnelCall {
-                    ptr: scope.prov(NodeClass::TunnelCall, self.syntax()),
+                    ptr: scope.prov(NodeClass::TunnelCall, node.syntax()),
                     targets,
                 }));
             }
-            return Err(sink.diagnose(range, DiagnosticCode::E012));
-        }
-
-        // Tunnel onwards: `->->` (with optional target/chained tunnel)
-        if let Some(tunnel_onwards) = self.tunnel_onwards() {
-            let onwards_targets: Vec<DivertTarget> = tunnel_onwards
-                .targets()
-                .filter_map(|t| lower_divert_target_with_args(&t, scope, sink))
-                .collect();
-
-            if let Some(tc) = tunnel_onwards.tunnel_call() {
-                // `->-> A -> B` — chained tunnel call through onwards target
-                let mut targets = onwards_targets;
-                targets.extend(
-                    tc.targets()
-                        .filter_map(|t| lower_divert_target_with_args(&t, scope, sink)),
-                );
-                if !targets.is_empty() {
-                    return Ok(Stmt::TunnelCall(TunnelCall {
-                        ptr: scope.prov(NodeClass::TunnelCall, self.syntax()),
-                        targets,
+        } else if let Some(target) = onwards_targets.into_iter().next() {
+            // `->-> B` — tunnel return with divert override.
+            match &target.path {
+                DivertPath::Path(path) => {
+                    return Ok(Stmt::Return(Return {
+                        ptr: None,
+                        kind: ReturnKind::TunnelRedirect,
+                        value: Some(Expr::DivertTarget(path.clone())),
+                        onwards_args: target.args,
                     }));
                 }
-            } else if let Some(target) = onwards_targets.into_iter().next() {
-                // `->-> B` — tunnel return with divert override.
-                match &target.path {
-                    DivertPath::Path(path) => {
-                        return Ok(Stmt::Return(Return {
-                            ptr: None,
-                            kind: ReturnKind::TunnelRedirect,
-                            value: Some(Expr::DivertTarget(path.clone())),
-                            onwards_args: target.args,
-                        }));
-                    }
-                    DivertPath::Done => {
-                        return Ok(Stmt::Divert(Divert {
-                            ptr: Some(scope.prov(NodeClass::Divert, self.syntax())),
-                            target: DivertTarget {
-                                path: DivertPath::Done,
-                                args: Vec::new(),
-                            },
-                        }));
-                    }
-                    DivertPath::End => {
-                        return Ok(Stmt::Divert(Divert {
-                            ptr: Some(scope.prov(NodeClass::Divert, self.syntax())),
-                            target: DivertTarget {
-                                path: DivertPath::End,
-                                args: Vec::new(),
-                            },
-                        }));
-                    }
+                DivertPath::Done => {
+                    return Ok(Stmt::Divert(Divert {
+                        ptr: Some(scope.prov(NodeClass::Divert, node.syntax())),
+                        target: DivertTarget {
+                            path: DivertPath::Done,
+                            args: Vec::new(),
+                        },
+                    }));
+                }
+                DivertPath::End => {
+                    return Ok(Stmt::Divert(Divert {
+                        ptr: Some(scope.prov(NodeClass::Divert, node.syntax())),
+                        target: DivertTarget {
+                            path: DivertPath::End,
+                            args: Vec::new(),
+                        },
+                    }));
                 }
             }
-
-            // Bare `->->` with no targets — tunnel return
-            return Ok(Stmt::Return(Return {
-                ptr: None,
-                kind: ReturnKind::TunnelRedirect,
-                value: None,
-                onwards_args: Vec::new(),
-            }));
         }
 
-        // Simple divert: `-> target` or multi-target `-> A -> B`
-        if let Some(simple) = self.simple_divert() {
-            let targets: Vec<DivertTarget> = simple
-                .targets()
-                .filter_map(|t| lower_divert_target_with_args(&t, scope, sink))
-                .collect();
-            return match targets.len() {
-                0 => Err(sink.diagnose(range, DiagnosticCode::E012)),
-                1 => Ok(Stmt::Divert(Divert {
-                    ptr: Some(scope.prov(NodeClass::Divert, self.syntax())),
-                    #[expect(clippy::unwrap_used, reason = "length checked to be 1")]
-                    target: targets.into_iter().next().unwrap(),
-                })),
-                _ => Ok(Stmt::TunnelCall(TunnelCall {
-                    ptr: scope.prov(NodeClass::TunnelCall, self.syntax()),
-                    targets,
-                })),
-            };
-        }
-
-        Err(sink.diagnose(range, DiagnosticCode::E012))
+        // Bare `->->` with no targets — tunnel return
+        return Ok(Stmt::Return(Return {
+            ptr: None,
+            kind: ReturnKind::TunnelRedirect,
+            value: None,
+            onwards_args: Vec::new(),
+        }));
     }
+
+    Err(sink.diagnose(range, DiagnosticCode::E012))
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────

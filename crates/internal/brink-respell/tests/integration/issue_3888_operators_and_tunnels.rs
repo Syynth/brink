@@ -1,4 +1,5 @@
-//! Ink's operator levels (issue #3888), from ink to `.brink`, which has others.
+//! Ink's operator levels (issue #3888) and `-> a -> b` (issue #3889), from ink
+//! to `.brink`, which has other levels and no line with two targets.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -27,4 +28,21 @@ fn mixed_operators_keep_inks_answers() {
                {10 - 3 + 2}\n-> END\n";
     // inkjs's lines for the ink source.
     assert_eq!(respelled_lines(ink), ["6", "6", "7", "false", "true", "9"]);
+}
+
+#[test]
+fn a_tunnel_then_a_divert_plays_the_same() {
+    let story = |line| {
+        format!(
+            "-> s\n=== s ===\n{line}\n=== a ===\na\n->->\n=== q ===\n~ temp x = 1\n->->\n\
+             === b ===\nb\n-> END\n"
+        )
+    };
+    // inkjs's lines for each ink source.
+    assert_eq!(respelled_lines(&story("-> a -> b")), ["a", "b"]);
+    assert_eq!(respelled_lines(&story("Go\n-> q -> b")), ["Go", "b"]);
+    // ink prints `Go b` on one line, which `.brink` can't write.
+    assert!(respell_ink_source(&story("Go -> q -> b")).is_err());
+    // This line comes back, so it is not the same thing.
+    assert_eq!(respelled_lines(&story("Go -> a ->\n-> b")), ["Go a", "b"]);
 }
