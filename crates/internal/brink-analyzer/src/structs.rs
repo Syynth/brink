@@ -262,8 +262,7 @@ pub(crate) fn walk_fields<'s, 'n>(
                 Some(shape) => shape.field_ty(&field.text).cloned(),
                 None => return Ok(Ty::Unknown),
             },
-            // Its components are known only to the runtime.
-            Ty::Tower(_) => return Ok(Ty::Unknown),
+            Ty::Tower(kind) => kind.component(&field.text),
             _ => None,
         };
         let Some(field_ty) = found else {
@@ -458,7 +457,7 @@ pub fn check_assignments(
 fn unknown_field(file: FileId, range: TextRange, on: &Ty, field: &str) -> Diagnostic {
     let name = on.display();
     let detail = match on {
-        Ty::Struct(_) => format!("`{name}` has no field `{field}`"),
+        Ty::Struct(_) | Ty::Tower(_) => format!("`{name}` has no field `{field}`"),
         _ => format!("`{name}` isn't a struct, so it has no field `{field}`"),
     };
     Diagnostic {
@@ -507,7 +506,10 @@ fn check_field_assign_mismatch(
                 Some(shape) => shape.field_ty(&segment.text),
                 None => return,
             },
-            Ty::Tower(_) => return,
+            Ty::Tower(kind) if kind.component(&segment.text).is_some() => {
+                out.push(read_only_component(file, segment, &fact.root, kind.name()));
+                return;
+            }
             _ => None,
         };
         let Some(field_ty) = field_ty else {
@@ -592,6 +594,19 @@ fn check_field_assign_mismatch(
         ),
         code: DiagnosticCode::E063,
     });
+}
+
+/// `v.x = 2.0`: a vector or a matrix has no parts that can change.
+fn read_only_component(file: FileId, component: &Name, root: &str, kind: &str) -> Diagnostic {
+    Diagnostic {
+        file,
+        range: component.range,
+        message: format!(
+            "`{root}.{}` can't be changed on its own: give `{root}` a new `{kind}`",
+            component.text
+        ),
+        code: DiagnosticCode::E063,
+    }
 }
 
 /// `TextRange` has no `Ord` impl, so a `Path`/`Call` reference's range keys

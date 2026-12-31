@@ -228,10 +228,33 @@ fn a_mistake_is_reported_once_at_the_operator() {
             "let p = P { n: 1, v: v }; p.v += 1;",
             "`+=` can't be used on `vec2` and `int`",
         ),
+        (
+            "v.x = 2.0;",
+            "`v.x` can't be changed on its own: give `v` a new `vec2`",
+        ),
+        (
+            "v.x += 2.0;",
+            "`v.x` can't be changed on its own: give `v` a new `vec2`",
+        ),
     ] {
         let found = errors(brink(&native(&format!("{line}\n  return s;"))));
         let found: Vec<_> = found.iter().map(|(c, m, _)| (*c, m.as_str())).collect();
         assert_eq!(found, [("E063", message)], "{line}");
+    }
+}
+
+#[test]
+fn a_component_that_does_not_exist_is_an_e185() {
+    for (line, has_none) in [
+        ("let z = v.z;", "`vec2` has no field `z`"),
+        ("let z = m.x;", "`mat2` has no field `x`"),
+        ("let z = m.x_axis.z;", "`vec2` has no field `z`"),
+        ("v.z = 1.0;", "`vec2` has no field `z`"),
+    ] {
+        let found = errors(brink(&native(&format!("{line}\n  return s;"))));
+        assert_eq!(found.len(), 1, "{line}: {found:?}");
+        assert_eq!(found[0].0, "E185", "{line}");
+        assert!(found[0].1.ends_with(has_none), "{line}: {}", found[0].1);
     }
 }
 
@@ -246,6 +269,18 @@ fn what_runs_compiles() {
         ("let z = k + 1.5 + b; return string(z);", "3.5"),
         ("let z = -b; return string(z);", "-1"),
         ("let z = b == k; return string(z);", "true"),
+        (
+            "let z = v.x; let y = m.y_axis; let x = y.y; return string(z + x);",
+            "3",
+        ),
+        (
+            "let p = P { n: 1, v: v }; let z = p.v.y; return string(z);",
+            "2",
+        ),
+        (
+            "let p = P { n: 1, v: v }; p.v += v; let z = p.v.y; return string(z);",
+            "4",
+        ),
         ("let n = 1; n += 1.5; return string(n);", "2.5"),
         ("s += k; return s;", "q1"),
         (
