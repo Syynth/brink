@@ -24,7 +24,7 @@
 //! by hand, same as any other rename.
 //!
 //! Deliberately conservative: a kind (Knot, Stitch, Variable, Constant,
-//! List — the same set [`crate::rename::was_directive_edit`] stamps) only
+//! List — the same set [`crate::rename::rename_record_edit`] stamps) only
 //! reports when it loses **exactly one** declared name and gains **exactly
 //! one**, in the same file, in the same diff step. Two names disappearing
 //! alongside two appearing is not a rename shape this can disambiguate
@@ -138,7 +138,7 @@ fn group_by_parent(
 /// [`diff_kind`]-style whole-name diff conflates a genuine stitch rename with
 /// the cascade a *knot* rename produces on every one of its children's
 /// qualified names, and a nested stitch's `#@was` always takes the **bare**
-/// old name ([`crate::rename::was_directive_edit`]'s doc comment), not the
+/// old name ([`crate::rename::rename_record_edit`]'s doc comment), not the
 /// qualified one this would otherwise report.
 ///
 /// Grouped by qualifier (the parent knot) instead: a name diff runs only
@@ -283,7 +283,7 @@ mod tests {
     fn a_renamed_stitch_is_reported_at_the_stitch_kind_with_its_bare_name() {
         // The reported names are the *bare* stitch names, not the qualified
         // `knot.stitch` form — a nested stitch's `#@was` always takes the
-        // bare old name (`crate::rename::was_directive_edit`'s doc comment),
+        // bare old name (`crate::rename::rename_record_edit`'s doc comment),
         // so `RenameSuspicion::old_name` must match what the directive it
         // suggests actually expects.
         let old = manifest_of("=== hub ===\n= market\nHi.\n-> DONE\n");

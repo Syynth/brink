@@ -6,6 +6,7 @@ use wasm_bindgen::prelude::*;
 use brink_environment::{OptionOverrides, Project};
 use brink_source_tree::InMemory;
 
+use crate::editor::utf16_index::Utf16Index;
 use crate::editor_dto::diagnostic_to_js;
 
 // ── Compilation ─────────────────────────────────────────────────────
@@ -32,26 +33,20 @@ enum LoadOrCompileError {
 /// result, resolving each diagnostic's byte offsets against `source_of` (the
 /// text the diagnostic's `path` was actually parsed from — a single-file
 /// compile always resolves the same source; a multi-file one, e.g.
-/// [`compile_fragment`], looks the path up per diagnostic) and its rendered
+/// [`compile_fragment`], looks the path up) and its rendered
 /// severity against `options` — the [`brink_analyzer::AnalysisOptions`]
 /// [`compile_over_tree`] actually resolved the compile under, so a
-/// `[lints]`-re-leveled or `types = strict`-promoted code renders at the same
+/// `[lints]`-re-leveled code renders at the same
 /// effective severity it was gated on, not the code's raw default (issue
 /// #1367).
-fn compile_result_json(
+fn compile_result_json<'a>(
     options: &brink_analyzer::AnalysisOptions,
     result: Result<brink_compiler::CompileOutput, LoadOrCompileError>,
-    source_of: impl Fn(&str) -> String,
+    source_of: impl Fn(&str) -> &'a str,
 ) -> String {
     match result {
         Ok(output) => {
-            let warnings: Vec<DiagnosticJs> = output
-                .warnings
-                .iter()
-                // `filter_map`: a `[lints] allow` code produces no
-                // diagnostic at all (#3173).
-                .filter_map(|d| diagnostic_to_js(d, &source_of(&d.path), &options.lints))
-                .collect();
+            let warnings = diagnostics_to_js(&output.warnings, options, source_of);
 
             let mut bytes = Vec::new();
             brink_format::write_inkb(&output.data, &mut bytes);
@@ -70,11 +65,7 @@ fn compile_result_json(
 
             match e {
                 LoadOrCompileError::Compile(brink_compiler::CompileError::Diagnostics(diags)) => {
-                    diagnostics = diags
-                        .iter()
-                        // `filter_map`: `[lints] allow` suppresses (#3173).
-                        .filter_map(|d| diagnostic_to_js(d, &source_of(&d.path), &options.lints))
-                        .collect();
+                    diagnostics = diagnostics_to_js(&diags, options, source_of);
                 }
                 other => {
                     error_msg = Some(format!("{other}"));
@@ -90,6 +81,28 @@ fn compile_result_json(
             serde_json::to_string(&resp).unwrap_or_default()
         }
     }
+}
+
+/// Convert `diags` to their JS shape, resolving offsets through one
+/// [`Utf16Index`] per referenced file. A scan from the start of the file for
+/// each offset made this O(diagnostics × file size) (#3871, as in #3065).
+fn diagnostics_to_js<'a>(
+    diags: &[brink_compiler::ResolvedDiagnostic],
+    options: &brink_analyzer::AnalysisOptions,
+    source_of: impl Fn(&str) -> &'a str,
+) -> Vec<DiagnosticJs> {
+    let mut indexes: BTreeMap<&str, Utf16Index<'a>> = BTreeMap::new();
+    diags
+        .iter()
+        // `filter_map`: a `[lints] allow` code produces no diagnostic at all
+        // (#3173).
+        .filter_map(|d| {
+            let index = indexes
+                .entry(&d.path)
+                .or_insert_with(|| Utf16Index::new(source_of(&d.path)));
+            diagnostic_to_js(d, index, &options.lints)
+        })
+        .collect()
 }
 
 /// Compile `entry` over `tree` through the #1306 producer:
@@ -143,7 +156,7 @@ pub fn compile(source: &str) -> String {
         source.to_owned(),
     )]));
     let (options, result) = compile_over_tree(&tree, "main.ink");
-    compile_result_json(&options, result, |_path| source.to_owned())
+    compile_result_json(&options, result, |_path| source)
 }
 
 /// The source-identity checksum of compiled `.inkb` bytes, formatted as
@@ -275,7 +288,7 @@ pub fn compile_fragment(entry: &str, sources_json: &str, synthetic_source: &str)
     let tree = InMemory::new(served.clone());
     let (options, result) = compile_over_tree(&tree, entry);
     compile_result_json(&options, result, |path| {
-        served.get(path).cloned().unwrap_or_default()
+        served.get(path).map_or("", String::as_str)
     })
 }
 
@@ -374,6 +387,41 @@ mod compile_fragment_tests {
             v["warnings"].as_array().is_some_and(|w| !w.is_empty()),
             "unresolved name surfaces as a diagnostic: {json}"
         );
+    }
+
+    /// Each diagnostic's UTF-16 range must land on the right text in its OWN
+    /// file, past characters whose byte and UTF-16 lengths differ, without
+    /// the per-offset scan from the start of the file (#3871).
+    #[test]
+    fn offsets_are_utf16_in_each_file_without_rescanning_the_source() {
+        let main = "INCLUDE other.ink\n-> start\n\n=== start ===\n😀 é {nope_main} \n-> END\n";
+        let other = "=== helper ===\ncafé 🎭🎬 {nope_other}\n-> END\n";
+        let src = sources_json(&[("main.ink", main), ("other.ink", other)]);
+
+        crate::perf::reset();
+        crate::perf::set_enabled(true);
+        let json = compile_fragment("main.ink", &src, "=== __eval_test ===\nHi.\n-> END\n");
+        let counters = crate::perf::report_json();
+        crate::perf::set_enabled(false);
+        assert!(!counters.contains("ide.byteToUtf16"), "{counters}");
+
+        let v: serde_json::Value = serde_json::from_str(&json).expect("valid json");
+        let diags = v["warnings"].as_array().expect("diagnostics array");
+        for (file, source, name) in [
+            ("main.ink", main, "nope_main"),
+            ("other.ink", other, "nope_other"),
+        ] {
+            let units: Vec<u16> = source.encode_utf16().collect();
+            let found = diags.iter().filter(|d| d["file"] == file).any(|d| {
+                let at = |key: &str| {
+                    usize::try_from(d[key].as_u64().expect("an offset")).expect("fits in usize")
+                };
+                units
+                    .get(at("start")..at("end"))
+                    .is_some_and(|range| String::from_utf16_lossy(range) == name)
+            });
+            assert!(found, "no diagnostic on `{name}` in {file}: {json}");
+        }
     }
 
     #[test]

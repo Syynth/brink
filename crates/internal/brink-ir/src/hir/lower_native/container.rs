@@ -254,6 +254,8 @@ pub(super) fn lower_top_level_container(
         diags,
     );
 
+    let was = super::annotation::was_record(file_id, syntax, &name, diags);
+
     Some(Knot {
         ptr: native_provenance(file_id, NodeClass::Knot, syntax),
         name,
@@ -277,15 +279,14 @@ pub(super) fn lower_top_level_container(
         // unchanged. Absent, stays `None` — the ratified 2026-07-23
         // Private-by-default posture.
         visibility: node.is_pub().then_some(crate::VisibilityMark::Public),
-        was: None,
+        was,
     })
 }
 
 /// Lower a `flow` nested one level inside a `Knot`'s body to a `Stitch`.
-/// `enclosing_knot_name` is unused for the HIR node itself (a `Stitch`'s
-/// `name` stays bare — `project_manifest` does the `knot.stitch`
-/// qualification, see `symbols/project.rs::project_knot`) but is threaded
-/// through so a depth-3 diagnostic can name the full path.
+/// A `Stitch`'s `name` stays bare (`project_manifest` does the `knot.stitch`
+/// qualification, see `symbols/project.rs::project_knot`), but its `was` has
+/// `enclosing_knot_name` in it.
 fn lower_stitch(
     file_id: FileId,
     node: &ast::FlowDecl,
@@ -329,7 +330,6 @@ fn lower_stitch(
             }
         }
     }
-    let _ = enclosing_knot_name; // threaded for future diagnostic-message use
     let doc = container_doc(
         file_id,
         node.doc(),
@@ -378,6 +378,10 @@ fn lower_stitch(
         diags,
     );
 
+    // `Stitch::was` has the knot's name in it.
+    let was = super::annotation::was_record(file_id, syntax, &name, diags)
+        .map(|(old, range)| (format!("{enclosing_knot_name}.{old}"), range));
+
     Some(Stitch {
         ptr: native_provenance(file_id, NodeClass::Stitch, syntax),
         name,
@@ -395,6 +399,6 @@ fn lower_stitch(
         // Same marker channel as the top-level container — see
         // `lower_top_level_container`'s parallel comment (issue #1582).
         visibility: node.is_pub().then_some(crate::VisibilityMark::Public),
-        was: None,
+        was,
     })
 }

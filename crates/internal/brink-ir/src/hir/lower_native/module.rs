@@ -73,7 +73,7 @@ pub(super) fn lower_file_module(
         let Some(line) = ast::AnnotationLine::cast(child) else {
             continue;
         };
-        if line.name_token().is_none_or(|t| t.text() != WAS) {
+        if line.name_token().is_none_or(|t| t.text() != WAS) || !is_file_record(&line) {
             continue;
         }
         let range = line.syntax().text_range();
@@ -93,6 +93,16 @@ pub(super) fn lower_file_module(
         name: String::new(),
         range,
         was: Some((old, range)),
+    })
+}
+
+/// Whether a `@[was(…)]` line is about the file: it names a string or a
+/// `::`-path. Any other is about the declaration below it, and
+/// [`super::annotation`] reads that.
+pub(super) fn is_file_record(line: &ast::AnnotationLine) -> bool {
+    let first = line.args().and_then(|args| args.args().next());
+    first.is_some_and(|arg| {
+        arg.path().is_some() || (arg.name_token().is_none() && arg.eq_value().is_some())
     })
 }
 

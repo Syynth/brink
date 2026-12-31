@@ -713,14 +713,14 @@ pub enum DiagnosticCode {
     /// released surface, `@brink-lang/web@0.11.1`).
     E110,
     /// An `@[…]` annotation line naming something outside the channel's
-    /// closed name set: `effects` on the ink surface, `effects` or the
-    /// file-level `was` on the native `.brink` surface. Tag-channel
+    /// closed name set: `effects` on the ink surface, `effects` or `was` on the
+    /// native `.brink` surface. Tag-channel
     /// directive names do not alias into it.
     E111,
     /// An `@[…]` annotation line outside a recognized placement — ink's
     /// leading run at the top of a knot/stitch body, or native's Rust-shaped
-    /// position directly above a `flow`/`fn` declaration (issue #1563; the
-    /// file-level `@[was]` record for native modules). Never a silent drop,
+    /// position directly above a `flow`/`fn` declaration (issue #1563), or any
+    /// declaration that `@[was]` can rename. Never a silent drop,
     /// never content — the `E045` posture, on the annotation channel.
     E112,
 
@@ -906,15 +906,13 @@ pub enum DiagnosticCode {
     /// `ParseSeverity::Warning` diagnostic this code carries once it
     /// reaches `brink-db`'s `lower_native_file`.
     E131,
-    /// A native file-level `@[was(…)]` rename record (issue #1286) carries no
-    /// quoted old module path — a missing argument, or one that is not a
-    /// string literal. Native module paths are `::`-separated and travel as a
-    /// string (`::` is not annotation-argument grammar), so the migration
-    /// target must be spelled `@[was("story::old::path")]`. **Warning
-    /// severity, never blocking** (see `DiagnosticCode::severity`): the
-    /// malformed directive is skipped — no alias is produced — but the file
-    /// still compiles. `brink-ir::hir::lower_native::module::lower_file_module`
-    /// raises it rather than silently dropping the authored record.
+    /// A native `@[was(…)]` rename record without exactly one old name. For
+    /// the declaration below it that is a bare name, `@[was(hp)]` (issue
+    /// #3869), and for the file a string or a `::`-path,
+    /// `@[was("story::old::path")]` (issue #1286). **Warning severity, never
+    /// blocking** (see `DiagnosticCode::severity`): the record is skipped, so
+    /// saves from before the rename don't find what was renamed, but the file
+    /// still compiles.
     E132,
 
     // ── B0.9 native accept-list admission gate (docs/hir-admission-contract.md
@@ -2716,7 +2714,7 @@ impl DiagnosticCode {
                 "unknown annotation name (the `@[…]` channel recognizes `effects`, plus `was` and `allow` on the native surface)"
             }
             Self::E112 => {
-                "annotation line outside a recognized placement (ink: top of a knot/stitch body; native: directly above a `flow`/`fn`, or above any declaration or statement for `allow`)"
+                "annotation line outside a recognized placement (ink: top of a knot/stitch body; native: directly above a `flow`/`fn`, above a `var`, `const`, `flags`, `extern`, `fn` or `flow` for `was`, or above any declaration or statement for `allow`)"
             }
             Self::E113 => {
                 "reserved protocol method name (`display`/`compare`/`next` belong to the protocol registry)"
@@ -2759,7 +2757,7 @@ impl DiagnosticCode {
             Self::E130 => "native: `flow` nested more than two levels deep is not yet supported",
             Self::E131 => "native: `<-` (splice) used outside a choice point has no effect",
             Self::E132 => {
-                "native: `@[was]` needs a quoted old module path, e.g. `@[was(\"story::old::path\")]`"
+                "native: `@[was]` needs one old name: `@[was(hp)]` for the declaration below it, or `@[was(\"story::old::path\")]` for the file"
             }
             Self::E133 => {
                 "native accept-list: root_content must be empty or the synthesized `flow main()` entry divert"

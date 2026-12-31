@@ -350,7 +350,8 @@ allocated, resolution behavior unchanged.
   `#@module` name (or stem) rides along — the door to guard is
   *renaming the module* (or a definition).
 - **`#@was(old_name)`** on a module or definition records the
-  rename. The compiler ships an **old→new DefinitionId alias table**
+  rename. In `.brink` it is `@[was(old_name)]` above a definition, and
+  `@[was("old::path")]` for the file. The compiler ships an **old→new DefinitionId alias table**
   in `.inkb` (compiled-declarations pattern; its own section,
   section-locally versioned like `EffectRows`). Rehydration consults
   the table **on the miss path only**: saved fn tokens, divert
@@ -358,8 +359,12 @@ allocated, resolution behavior unchanged.
 - The rehydration fault message teaches the fix: *"saved token
   `quest_3.ambush` resolves to nothing; if `quest_3` was renamed,
   add `#@was(quest_3)`."*
+- Several of these can have a new name since a save: the module, a knot, a
+  stitch in it, a label in that. The table has an entry for each old
+  combination, so all of them load.
 - **IDE rename writes the directive automatically** (module and knot
-  renames both go through the #305/#306 rename machinery).
+  renames both go through the #305/#306 rename machinery). Renaming back
+  to the recorded name removes it.
 - The directive is **deletable** after a shipped migration window.
 - This retrofits to knots immediately: knot renames silently break
   saves *today*; `#@was` on a knot fixes the pre-existing hole with

@@ -20,9 +20,10 @@
 //!   paren shape 2026-07-19, issue #1120). B0.6's own scope line names
 //!   `effects_assertion` as one of the directive channels native lowering
 //!   owes (`docs/b0-sequencing.md` §B0.6). **This module delivers it.**
-//! - **`was`** — the file-level module-rename record, already delivered by
-//!   [`super::module`] (issue #1286/#1355). This module only keeps it out of
-//!   the unknown-name error and rejects it at non-file-level positions.
+//! - **`was`** — a rename record. `@[was("old::path")]` says where the file
+//!   was, and [`super::module`] reads it (issue #1286/#1355).
+//!   `@[was(old_name)]` says what the declaration below it was called, and
+//!   [`was_record`] reads it (issue #3869).
 //! - **`allow`** — `@[allow(E151, E014)]`, source-level diagnostic
 //!   suppression scoped to the annotated declaration (issue #1161; the
 //!   issue's own framing: "the `@[…]` directive namespace … is the ruled
@@ -82,15 +83,11 @@
 //!   the consumer is the held editor track (NS-T, issues #1131/#1350); see
 //!   [`crate::StyleAnnotation`]'s doc.
 //!
-//! Everything else the specs mention is either *deferred* or *not yet ruled
-//! for a native declaration*, and is deliberately NOT invented here: a
-//! per-*declaration* `@[was(old_name)]` rename (ink's `#@was` on a knot,
-//! `docs/modules-spec.md` §5 — no native ruling, and it would need the
-//! alias-table half too), and `directive-annotations-spec.md` §6's
-//! remaining non-normative future tenants (`@world`, `@returns`,
-//! `@notranslate`, `@maxlen`, `@deprecated`, …). All of them land
-//! on `E111`, which is the reserved-namespace rule (§1.1) working as
-//! designed: an unknown annotation is loud, never a silent no-op.
+//! `directive-annotations-spec.md` §6's remaining non-normative future
+//! tenants (`@world`, `@returns`, `@notranslate`, `@maxlen`, `@deprecated`,
+//! …) are deliberately NOT invented here. All of them land on `E111`, which
+//! is the reserved-namespace rule (§1.1) working as designed: an unknown
+//! annotation is loud, never a silent no-op.
 //!
 //! `is_local` stays unwired for a different reason — it is a *keyword*
 //! channel on the native surface (no `KW_LOCAL` token exists yet), not an
@@ -134,8 +131,8 @@ use super::SyntaxNode;
 /// The effects-assertion annotation name.
 const EFFECTS: &str = "effects";
 
-/// The module-rename annotation name — consumed by [`super::module`] at file
-/// level; named here only so it is not reported as an unknown name.
+/// The rename record's annotation name: for a file ([`super::module`]) or a
+/// declaration ([`was_record`]).
 const WAS: &str = "was";
 
 /// The source-level diagnostic-suppression annotation name (issue #1161).
@@ -284,9 +281,20 @@ fn is_consumed_position(name: &str, line: &SyntaxNode) -> bool {
         CONVENTION => attached_declaration(line).is_some_and(|d| {
             d.kind() == N::FN_DECL && d.parent().is_some_and(|p| p.kind() == N::SOURCE_FILE)
         }),
-        // The module-rename record is a *file-level* fact — `module::
+        // The record of a moved file is a *file-level* fact — `module::
         // lower_file_module` scans `SOURCE_FILE`'s own children for it.
-        WAS => line.parent().is_some_and(|p| p.kind() == N::SOURCE_FILE),
+        WAS if ast::AnnotationLine::cast(line.clone())
+            .is_some_and(|l| super::module::is_file_record(&l)) =>
+        {
+            line.parent().is_some_and(|p| p.kind() == N::SOURCE_FILE)
+        }
+        // The record of a renamed declaration ([`was_record`]).
+        WAS => attached_declaration(line).is_some_and(|d| match d.kind() {
+            N::VAR_DECL | N::CONST_DECL | N::FLAGS_DECL | N::EXTERN_DECL => true,
+            N::FLOW_DECL => container_nesting_depth(&d) <= 1,
+            N::FN_DECL => container_nesting_depth(&d) == 0,
+            _ => false,
+        }),
         // The effects assertion, and the `element`/`style` declaration-
         // surface annotations (issue #1719), attach to a callable container
         // that `container.rs` actually lowers — same consumed-position rule
@@ -323,7 +331,9 @@ fn is_consumed_position(name: &str, line: &SyntaxNode) -> bool {
 /// `docs/directive-annotations-spec.md` §1.1); a recognized name outside its
 /// placement is `E112`.
 pub(super) fn handle_line(file_id: FileId, node: &SyntaxNode, diags: &mut Vec<Diagnostic>) {
-    let Some(name) = ast::AnnotationLine::cast(node.clone()).and_then(|l| l.name_token()) else {
+    let Some((line, name)) =
+        ast::AnnotationLine::cast(node.clone()).and_then(|l| Some((l.clone(), l.name_token()?)))
+    else {
         // The parser already reported the malformed `@[…]` itself.
         return;
     };
@@ -333,6 +343,11 @@ pub(super) fn handle_line(file_id: FileId, node: &SyntaxNode, diags: &mut Vec<Di
         EFFECTS | WAS | ALLOW | ELEMENT | CONVENTION | STYLE
     ) {
         diags.push(diag(file_id, range, DiagnosticCode::E111));
+    } else if name.text() == WAS
+        && !super::module::is_file_record(&line)
+        && old_name(&line).is_none()
+    {
+        diags.push(diag(file_id, range, DiagnosticCode::E132));
     } else if !is_consumed_position(name.text(), node) {
         diags.push(diag(file_id, range, DiagnosticCode::E112));
     }
@@ -470,6 +485,66 @@ pub(super) fn effects_assertion(
         chosen = Some(parsed);
     }
     chosen
+}
+
+/// Read the `@[was(old_name)]` record attached to `decl`, a declaration that
+/// is called `name` now (issue #3869, docs/modules-spec.md §5). The analyzer
+/// maps the old name's id to the current one, so that a save from before the
+/// rename still finds it.
+///
+/// The first record wins, and a second is `E048`. [`handle_line`] reports one
+/// without exactly one plain name.
+pub(super) fn was_record(
+    file_id: FileId,
+    decl: &SyntaxNode,
+    name: &Name,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<(String, TextRange)> {
+    let mut chosen: Option<(String, TextRange)> = None;
+    for line in annotations_before(decl) {
+        if line.name_token().is_none_or(|t| t.text() != WAS) || super::module::is_file_record(&line)
+        {
+            continue;
+        }
+        let range = line.syntax().text_range();
+        let Some(old) = old_name(&line) else {
+            continue;
+        };
+        if chosen.is_some() {
+            diags.push(diag(file_id, range, DiagnosticCode::E048));
+        } else {
+            chosen = Some((old, range));
+        }
+    }
+    if let Some((old, range)) = &chosen
+        && *old == name.text
+    {
+        diags.push(Diagnostic {
+            message: format!(
+                "`@[was({old})]` names the declaration's own current name, so it does nothing"
+            ),
+            ..diag(file_id, *range, DiagnosticCode::E095)
+        });
+        return None;
+    }
+    chosen
+}
+
+/// The name in `@[was(name)]`, if that is all there is in the parentheses.
+fn old_name(line: &ast::AnnotationLine) -> Option<String> {
+    let args = line.args()?;
+    let mut args = args.args();
+    let (arg, None) = (args.next()?, args.next()) else {
+        return None;
+    };
+    let mut parts = arg
+        .syntax()
+        .children_with_tokens()
+        .filter(|part| !part.kind().is_trivia());
+    match (parts.next()?.into_token(), parts.next()) {
+        (Some(name), None) if name.kind() == N::IDENT => Some(name.text().to_owned()),
+        _ => None,
+    }
 }
 
 /// Parse one `@[effects(…)]` line's arguments off the CST.
