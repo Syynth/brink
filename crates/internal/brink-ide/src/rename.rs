@@ -267,36 +267,28 @@ pub fn rename(
         });
     }
 
-    // 4. Stamp `#@was(old_name)` on the renamed declaration (issue #1672,
-    // docs/modules-spec.md §5 — RULED, never implemented until now). This is
-    // the one shared chokepoint every rename surface (CLI, LSP, brink-web's
-    // `rename_safe`) funnels through, so stamping here — rather than in each
-    // caller — is what keeps the surfaces from diverging the way #1539/#1550
-    // did. See [`was_directive_edit`] for the kinds this applies to and why.
+    // 4. Record the old name on the declaration, so that older saves still
+    // find it (issues #1672 and #3869, docs/modules-spec.md §5). Every way to
+    // rename (CLI, LSP, brink-web's `rename_safe`) comes through here.
     //
-    // `#@was` is a brink-extension directive (dialect_gate.rs: "M-3 …
-    // `#@was` is brink-only") — under `Dialect::StrictInk` (the default,
-    // and the dialect the oracle-conformance corpus compiles under)
-    // stamping it would introduce a fresh `E051` on every rename, i.e. this
-    // "safe" rename would no longer be safe. Only stamp under `Brink`.
-    //
-    // And only in ink files: `.brink` has no such record for a declaration
-    // (issue #3854). Its `@[was(…)]` is for a file that moves.
+    // In ink, `#@was` is a brink extension (`dialect_gate.rs`): with strict ink
+    // it is an `E051`, so there is no record. A `.brink` file always has
+    // `@[was(…)]`.
     //
     // `old_name` is read straight out of the pre-edit source at `decl_range`
     // rather than from `SymbolInfo::name` — that field is the *canonical/
     // qualified* name (`hub.market`, `Colors.Red`), but `decl_range` is
     // exactly the bare name token's own span (edit 1 above replaces only
-    // that span), and `#@was` always records the bare old name (stitch.rs's
+    // that span), and a record always has the bare old name (stitch.rs's
     // own doc comment: "takes the bare old stitch name").
-    if db.analysis_options().dialect == brink_analyzer::Dialect::Brink && !db.is_native(decl_file) {
+    if db.is_native(decl_file) || db.analysis_options().dialect == brink_analyzer::Dialect::Brink {
         let old_name = db.source(decl_file).and_then(|src| {
             src.get(usize::from(decl_range.start())..usize::from(decl_range.end()))
         });
         if let Some(old_name) = old_name
             && old_name != new_name
             && let Some(was_edit) =
-                was_directive_edit(db, decl_file, decl_range, target_kind, old_name)
+                rename_record_edit(db, decl_file, decl_range, target_kind, old_name, new_name)
         {
             edits.push(was_edit);
         }
@@ -309,90 +301,140 @@ pub fn rename(
     })
 }
 
-/// Compute the insertion edit that stamps `#@was(old_name)` on the
-/// declaration at `decl_range`, if it is a kind that carries a `was` field
-/// in its HIR node and doesn't already have one.
+/// The edit that keeps the record of an old name right when the declaration at
+/// `decl_range` is renamed: `#@was(old_name)` in ink, `@[was(old_name)]` in
+/// `.brink`.
 ///
-/// `#@was`-eligible kinds are `Knot`, `Stitch`, `Variable`, `Constant`, and
-/// `List` — exactly the ones with a `was: Option<(String, TextRange)>`
-/// field on their HIR node (`hir::types`). `External` is excluded because
-/// [`rename`] already refuses to rename it (a host binding's name can't be
-/// renamed from the ink side); `Label`/`ListItem`/`Param`/`Temp` have no
-/// `was` field at all; `Struct` explicitly never carries one (`StructDecl`'s
-/// own doc comment — M-2 only wires visibility for that kind).
+/// A declaration that has no record gets one. One that has keeps it, so that it
+/// still names what the oldest saves know, unless the new name is that very
+/// name: then the record has nothing left to say and goes.
 ///
-/// Returns `None` — never overwriting or duplicating — when: the kind isn't
-/// `#@was`-eligible, the matching declaration can't be found, the
-/// declaration already carries a `#@was` (a second rename of an
-/// already-migrated declaration keeps its original record rather than
-/// silently losing it), or no insertion point can be computed (e.g. a
-/// knot/stitch header with no trailing newline in the file — degrades to no
-/// stamp rather than risking a corrupt insertion).
-fn was_directive_edit(
+/// Knots, stitches, variables, constants and lists have a record. An external
+/// can have one, but its name belongs to the host, so rename doesn't write it.
+/// Nothing else can have one, a struct included.
+///
+/// `None` also if there is no place for the line, such as below a knot header
+/// that ends the file.
+fn rename_record_edit(
     db: &ProjectDb,
     decl_file: FileId,
     decl_range: TextRange,
     target_kind: brink_ir::SymbolKind,
     old_name: &str,
+    new_name: &str,
 ) -> Option<FileEdit> {
+    use brink_ir::SymbolKind;
+
     let hir = db.hir(decl_file)?;
     let src = db.source(decl_file)?;
 
-    match target_kind {
-        brink_ir::SymbolKind::Knot => {
-            let knot = hir.knots.iter().find(|k| k.name.range == decl_range)?;
-            (knot.was.is_none())
-                .then(|| insert_after_header_line(src, decl_file, knot.ptr.range, old_name))
-                .flatten()
-        }
-        brink_ir::SymbolKind::Stitch => {
-            // Either a top-level `= stitch` promoted to knot status
-            // (`symbol_kind()` reports `Stitch` but it's stored as a
-            // `Knot`, F-I#5) or a real nested `Stitch` under some knot's
-            // `stitches`.
-            if let Some(knot) = hir
-                .knots
-                .iter()
-                .find(|k| k.name.range == decl_range && k.symbol_kind() == target_kind)
-            {
-                return (knot.was.is_none())
-                    .then(|| insert_after_header_line(src, decl_file, knot.ptr.range, old_name))
-                    .flatten();
-            }
-            let stitch = hir
-                .knots
-                .iter()
-                .flat_map(|k| &k.stitches)
-                .find(|s| s.name.range == decl_range)?;
-            (stitch.was.is_none())
-                .then(|| insert_after_header_line(src, decl_file, stitch.ptr.range, old_name))
-                .flatten()
-        }
-        brink_ir::SymbolKind::Variable => {
-            let v = hir.variables.iter().find(|v| v.name.range == decl_range)?;
-            (v.was.is_none())
-                .then(|| insert_before_decl_line(src, decl_file, v.ptr.range, old_name))
-                .flatten()
-        }
-        brink_ir::SymbolKind::Constant => {
-            let c = hir.constants.iter().find(|c| c.name.range == decl_range)?;
-            (c.was.is_none())
-                .then(|| insert_before_decl_line(src, decl_file, c.ptr.range, old_name))
-                .flatten()
-        }
-        brink_ir::SymbolKind::List => {
-            let l = hir.lists.iter().find(|l| l.name.range == decl_range)?;
-            (l.was.is_none())
-                .then(|| insert_before_decl_line(src, decl_file, l.ptr.range, old_name))
-                .flatten()
-        }
-        brink_ir::SymbolKind::External
-        | brink_ir::SymbolKind::ListItem
-        | brink_ir::SymbolKind::Label
-        | brink_ir::SymbolKind::Param
-        | brink_ir::SymbolKind::Temp
-        | brink_ir::SymbolKind::Struct => None,
+    let knot = |k: &brink_ir::Knot| (k.was.clone(), k.ptr.range);
+    let (record, node) = match target_kind {
+        SymbolKind::Knot => hir
+            .knots
+            .iter()
+            .find(|k| k.name.range == decl_range)
+            .map(knot),
+        // A top-level `= stitch` is stored as a `Knot`.
+        SymbolKind::Stitch => hir
+            .knots
+            .iter()
+            .find(|k| k.name.range == decl_range && k.symbol_kind() == target_kind)
+            .map(knot)
+            .or_else(|| {
+                let mut stitches = hir.knots.iter().flat_map(|k| &k.stitches);
+                stitches
+                    .find(|s| s.name.range == decl_range)
+                    .map(|s| (s.was.clone(), s.ptr.range))
+            }),
+        SymbolKind::Variable => hir
+            .variables
+            .iter()
+            .find(|v| v.name.range == decl_range)
+            .map(|v| (v.was.clone(), v.ptr.range)),
+        SymbolKind::Constant => hir
+            .constants
+            .iter()
+            .find(|c| c.name.range == decl_range)
+            .map(|c| (c.was.clone(), c.ptr.range)),
+        SymbolKind::List => hir
+            .lists
+            .iter()
+            .find(|l| l.name.range == decl_range)
+            .map(|l| (l.was.clone(), l.ptr.range)),
+        SymbolKind::External
+        | SymbolKind::ListItem
+        | SymbolKind::Label
+        | SymbolKind::Param
+        | SymbolKind::Temp
+        | SymbolKind::Struct => None,
+    }?;
+
+    if let Some((recorded, range)) = record {
+        // A stitch's record has its knot's name in it.
+        let recorded = recorded.rsplit('.').next()?;
+        // One line of ink can be a record for the file as well (#3477).
+        let for_the_file = hir
+            .module
+            .as_ref()
+            .and_then(|module| module.was.as_ref())
+            .is_some_and(|(_, file_range)| *file_range == range);
+        return (recorded == new_name && !for_the_file).then(|| remove_line(src, decl_file, range));
     }
+    if db.is_native(decl_file) {
+        return insert_native_record(src, decl_file, node, old_name);
+    }
+    match target_kind {
+        SymbolKind::Knot | SymbolKind::Stitch => {
+            insert_after_header_line(src, decl_file, node, old_name)
+        }
+        _ => insert_before_decl_line(src, decl_file, node, old_name),
+    }
+}
+
+/// Remove `range`, and the rest of its lines if there is nothing else on them.
+fn remove_line(src: &str, file: FileId, range: TextRange) -> FileEdit {
+    let (mut start, mut end) = (usize::from(range.start()), usize::from(range.end()));
+    let line_start = src[..start].rfind('\n').map_or(0, |i| i + 1);
+    if src[line_start..start].trim().is_empty() {
+        start = line_start;
+        if !src[start..end].ends_with('\n') {
+            let rest = src[end..].split_inclusive('\n').next().unwrap_or("");
+            if rest.trim().is_empty() {
+                end += rest.len();
+            }
+        }
+    }
+    let to_size = |at: usize| TextSize::try_from(at).unwrap_or(range.end());
+    FileEdit {
+        file,
+        range: TextRange::new(to_size(start), to_size(end)),
+        new_text: String::new(),
+    }
+}
+
+/// Insert `@[was(old_name)]` on a line of its own above a `.brink`
+/// declaration. Its node starts with its `///` comments, so the line goes above
+/// those, and below any other `@[…]`.
+fn insert_native_record(
+    src: &str,
+    file: FileId,
+    node: TextRange,
+    old_name: &str,
+) -> Option<FileEdit> {
+    let start = usize::from(node.start());
+    let line_start = src.get(..start)?.rfind('\n').map_or(0, |i| i + 1);
+    let before = src.get(line_start..start)?;
+    let new_text = if before.trim().is_empty() {
+        format!("@[was({old_name})]\n{before}")
+    } else {
+        format!("\n@[was({old_name})]\n")
+    };
+    Some(FileEdit {
+        file,
+        range: TextRange::empty(node.start()),
+        new_text,
+    })
 }
 
 /// Insert `#@was(old_name)` as the first line of a knot/stitch body — the
@@ -650,7 +692,7 @@ mod tests {
         // into new_source — no cross-file edits, and the old name is gone.
         // `session()` doesn't opt into `Dialect::Brink`, so `#@was` (a brink
         // extension, issue #1672) is correctly withheld here — see
-        // `was_directive_edit_tests` below for the dialect==Brink case where
+        // the rename record tests below for the dialect==Brink case where
         // it stamps.
         let new_source = res.new_source.as_deref().expect("new_source");
         assert!(
@@ -882,12 +924,11 @@ fn main() {
             new_source.contains("fn salute(") && new_source.contains("g.salute(3)"),
             "decl + UFCS call site both rewritten: {new_source}"
         );
-        // `native_session()` doesn't opt into `Dialect::Brink` either, so
-        // `#@was` (issue #1672) is correctly withheld — same reasoning as
-        // `safe_rename_updates_refs_with_no_new_diagnostics` above.
+        // Only the record still has the old name.
+        assert_eq!(new_source.matches("greet").count(), 1, "{new_source}");
         assert!(
-            !new_source.contains("greet"),
-            "old name fully removed: {new_source}"
+            new_source.contains("@[was(greet)]\nfn salute("),
+            "{new_source}"
         );
     }
 
@@ -1561,30 +1602,76 @@ fn main() {
         (s, id)
     }
 
-    /// Issue #3854: a `.brink` file has no such record for a declaration, and
-    /// the line broke it. `@[was(…)]` is there for a file that moves.
-    #[test]
-    fn renaming_in_a_native_file_only_changes_the_name() {
-        for source in [
-            "var hp = 7\nflow main() {\n  {hp}\n  -> END\n}\n",
-            "const hp = 7\nflow main() {\n  {hp}\n  -> END\n}\n",
-            "fn hp(): int {\n  return 7;\n}\nflow main() {\n  {hp()}\n  -> END\n}\n",
-            "flow hp() {\n  Hi.\n  -> END\n}\nflow main() {\n  -> hp\n}\n",
-            "flow main() {\n  -> hp\n  flow hp() {\n    Hi.\n    -> END\n  }\n}\n",
-        ] {
+    /// Renames the first `old` in the file, and checks that this is safe and
+    /// that undoing it by another rename gives `source` back.
+    fn renamed(path: &str, source: &str, old: &str, new: &str) -> String {
+        let run = |source: &str, old: &str, new: &str| {
             let mut session = IdeSession::new();
             session.set_language_dialect(brink_analyzer::Dialect::Brink);
-            let file = session.update_and_analyze("main.brink", source.to_owned());
-            let at = source.find("hp").expect("a declaration or a use");
+            let file = session.update_and_analyze(path, source.to_owned());
+            // The record comes before the name, and it isn't a use of it.
+            let at = source.rfind(old).expect("a declaration or a use");
             let at = TextSize::from(u32::try_from(at).expect("a short source"));
-
-            let result = rename_safe(&session, file, at, "health").expect("rename");
-            assert_eq!(
-                result.new_source.as_deref(),
-                Some(&*source.replace("hp", "health"))
-            );
+            let result = rename_safe(&session, file, at, new).expect("rename");
             assert!(result.safe, "{:?}, {source}", result.introduced);
+            result.new_source.expect("the file has changed")
+        };
+        let after = run(source, old, new);
+        assert_eq!(run(&after, new, old), source, "renamed back");
+        after
+    }
+
+    /// Issue #3869.
+    #[test]
+    fn a_rename_in_a_native_file_records_the_old_name() {
+        for (before, after) in [
+            (
+                "var hp = 7\nflow main() {\n  {hp}\n  -> END\n}\n",
+                "@[was(hp)]\nvar health = 7\nflow main() {\n  {health}\n  -> END\n}\n",
+            ),
+            (
+                "/// The most there can be.\nconst hp = 7\nflow main() {\n  {hp}\n  -> END\n}\n",
+                "@[was(hp)]\n/// The most there can be.\nconst health = 7\nflow main() {\n  {health}\n  -> END\n}\n",
+            ),
+            (
+                "flags hp = low, high\nflow main() {\n  {hp}\n  -> END\n}\n",
+                "@[was(hp)]\nflags health = low, high\nflow main() {\n  {health}\n  -> END\n}\n",
+            ),
+            (
+                "@[was(\"story::old\")]\n@[effects(\n  pure\n)]\nfn hp(): int {\n  return 7;\n}\nflow main() {\n  {hp()}\n  -> END\n}\n",
+                "@[was(\"story::old\")]\n@[effects(\n  pure\n)]\n@[was(hp)]\nfn health(): int {\n  return 7;\n}\nflow main() {\n  {health()}\n  -> END\n}\n",
+            ),
+            (
+                "flow main() {\n  -> hp\n  /// Hi.\n  flow hp() {\n    -> END\n  }\n  -> hp\n}\n",
+                "flow main() {\n  -> health\n  @[was(hp)]\n  /// Hi.\n  flow health() {\n    -> END\n  }\n  -> health\n}\n",
+            ),
+        ] {
+            assert_eq!(renamed("main.brink", before, "hp", "health"), after);
         }
+    }
+
+    #[test]
+    fn a_native_file_keeps_its_first_record() {
+        let source = "@[was(mp)]\nvar hp = 7\nflow main() {\n  {hp}\n  -> END\n}\n";
+        assert_eq!(
+            renamed("main.brink", source, "hp", "health"),
+            source.replace("hp", "health")
+        );
+    }
+
+    #[test]
+    fn renaming_back_removes_the_record_in_ink_too() {
+        let source = "/// The hero's.\nVAR hp = 7\n{hp}\n-> camp\n=== camp ===\nHi.\n-> camp\n";
+        assert_eq!(
+            renamed("main.ink", source, "hp", "health"),
+            "#@was(hp)\n".to_owned() + &source.replace("hp", "health")
+        );
+        assert_eq!(
+            renamed("main.ink", source, "camp", "base"),
+            source
+                .replace("camp", "base")
+                .replace("===\n", "===\n#@was(camp)\n")
+        );
     }
 
     #[test]

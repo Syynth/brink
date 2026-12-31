@@ -93,6 +93,7 @@ pub fn merge_manifests_with_modules(
 ) -> (SymbolIndex, Vec<Diagnostic>) {
     let mut index = SymbolIndex::default();
     let mut diagnostics = Vec::new();
+    let mut aliases = Vec::new();
     let names_per_module: BTreeSet<FileId> = files
         .iter()
         .filter(|(_, _, checks)| checks.names_per_module)
@@ -121,7 +122,18 @@ pub fn merge_manifests_with_modules(
             manifest,
             &names_per_module,
         );
+        aliases.extend(rename_aliases(module, manifest));
     }
+
+    // Two symbols can claim one old id, such as a stitch renamed from `a` and a
+    // new stitch `a` in the same renamed knot. The one with fewer renames wins.
+    aliases.sort_unstable();
+    aliases.dedup_by_key(|alias| alias.old);
+    index.aliases = aliases
+        .into_iter()
+        .filter(|alias| alias.old != alias.new)
+        .map(|RenameAlias { old, new, .. }| brink_format::AliasEntry { old, new })
+        .collect();
 
     (index, diagnostics)
 }
@@ -181,102 +193,131 @@ fn insert_file_symbols(
     for local in &manifest.locals {
         insert_local(index, file_id, local);
     }
-
-    push_transitive_aliases(index, module, manifest);
 }
 
-/// M-3 transitive alias entries (issue #1671, docs/modules-spec.md §5): a
-/// `#@was` on a knot or stitch re-keys **every** stitch/label beneath it,
-/// because their qualified names embed the container's name — but
-/// [`insert_symbol`] mints only the container's *own* alias entry, so a
-/// declared rename still lost every descendant's durable state. The loader
-/// cannot recover this at load time (a `DefinitionId` is a hash; no path can
-/// be derived from one), so it must be materialized here, where the
-/// compiler still knows every descendant's qualified path.
+/// Alias entries for everything a file renamed (docs/modules-spec.md §5): the
+/// ids a symbol had under any mix of the old and current names of its module,
+/// its containers and itself, each mapped to its id now.
 ///
-/// Mirrors [`insert_symbol`]'s own-alias construction, additive and
-/// independent per level — a knot renamed *simultaneously* with one of its
-/// own stitches produces one edge per level (`old_knot.new_stitch...` and
-/// `new_knot.old_stitch...`), not the doubly-old `old_knot.old_stitch...`
-/// form, the same documented limitation [`insert_symbol`]'s module+name
-/// case already carries. Table growth is bounded by the renamed container's
-/// subtree size (docs/format-spec.md's alias-table section).
-fn push_transitive_aliases(
-    index: &mut SymbolIndex,
-    module: ModuleCtx<'_>,
-    manifest: &SymbolManifest,
-) {
-    // A knot rename re-keys every stitch and label qualified under its
-    // (bare) name.
-    for knot in &manifest.knots {
-        let Some((old_name, _range)) = &knot.was else {
-            continue;
-        };
-        if old_name == &knot.name {
-            continue; // already diagnosed E095 at lowering; no bridge to mint
-        }
-        let new_prefix = format!("{}.", knot.name);
-        let old_prefix = format!("{old_name}.");
-        for (descendants, kind) in [
-            (&manifest.stitches, SymbolKind::Stitch),
-            (&manifest.labels, SymbolKind::Label),
-        ] {
-            push_prefix_bridged_aliases(index, module, descendants, kind, &new_prefix, &old_prefix);
-        }
+/// A container's name is part of the name of everything in it, so its record
+/// counts for all of that too. The loader can't work that out, because an id is
+/// a hash. A name has at most four parts (module, knot, stitch, own), so a
+/// symbol gets at most 15 entries.
+fn rename_aliases(module: ModuleCtx<'_>, manifest: &SymbolManifest) -> Vec<RenameAlias> {
+    use SymbolKind::{Constant, External, Knot, Label, List, ListItem, Stitch, Struct, Variable};
+
+    let groups: [(&[brink_ir::DeclaredSymbol], SymbolKind); 9] = [
+        (&manifest.knots, Knot),
+        (&manifest.stitches, Stitch),
+        (&manifest.labels, Label),
+        (&manifest.lists, List),
+        (&manifest.list_items, ListItem),
+        (&manifest.variables, Variable),
+        (&manifest.constants, Constant),
+        (&manifest.structs, Struct),
+        (&manifest.externals, External),
+    ];
+    let mut aliases = Vec::new();
+    if module.was.is_none()
+        && groups
+            .iter()
+            .all(|(g, _)| g.iter().all(|s| s.was.is_none()))
+    {
+        return aliases;
     }
 
-    // A stitch rename re-keys every label qualified under it. `stitch.was`
-    // is already fully qualified as `{knot}.{old_stitch}` (`lower_stitch`
-    // qualifies it with the *current* knot name before storing — see
-    // `Stitch::was`'s doc), matching `stitch.name`'s `{knot}.{new_stitch}`
-    // shape, so only labels (never stitches — stitches don't nest) need a
-    // bridge here.
-    for stitch in &manifest.stitches {
-        let Some((old_qualified, _range)) = &stitch.was else {
-            continue;
-        };
-        if old_qualified == &stitch.name {
-            continue;
+    // Every name a knot, a stitch or a list has had. The groups above are in
+    // this order so that a container's names are known before its contents',
+    // and a list can't take the place of a knot with the same name.
+    let mut containers: BTreeMap<&str, Vec<PastName>> = BTreeMap::new();
+    for (symbols, kind) in groups {
+        for symbol in symbols {
+            let names = past_names(symbol, &containers);
+            let tag = kind.definition_tag();
+            let current = hash_qualified_name(module.name, &symbol.name, tag);
+            let modules = [(module.name, 0), (module.was, 1)];
+            for (module_name, moved) in modules
+                .into_iter()
+                .take(1 + usize::from(module.was.is_some()))
+            {
+                for PastName { name, renames } in &names {
+                    let renames = renames + moved;
+                    if renames == 0 {
+                        continue;
+                    }
+                    let old = hash_qualified_name(module_name, name, tag);
+                    aliases.push(RenameAlias {
+                        old: DefinitionId::new(tag, old),
+                        renames,
+                        new: DefinitionId::new(tag, current),
+                    });
+                    // A list is a variable too, with the same hash.
+                    if kind == List {
+                        aliases.push(RenameAlias {
+                            old: DefinitionId::new(DefinitionTag::GlobalVar, old),
+                            renames,
+                            new: DefinitionId::new(DefinitionTag::GlobalVar, current),
+                        });
+                    }
+                }
+            }
+            if matches!(kind, Knot | Stitch | List) {
+                containers.insert(&symbol.name, names);
+            }
         }
-        let new_prefix = format!("{}.", stitch.name);
-        let old_prefix = format!("{old_qualified}.");
-        push_prefix_bridged_aliases(
-            index,
-            module,
-            &manifest.labels,
-            SymbolKind::Label,
-            &new_prefix,
-            &old_prefix,
-        );
     }
+    aliases
 }
 
-/// For every `descendant` whose qualified name starts with `new_prefix`,
-/// mint an [`brink_format::AliasEntry`] bridging its pre-rename identity
-/// (`old_prefix` substituted for `new_prefix`) to its real, already-current
-/// id. Shared by both [`push_transitive_aliases`] levels (knot→{stitch,
-/// label}, stitch→label) — same substitution, different prefix pair.
-fn push_prefix_bridged_aliases(
-    index: &mut SymbolIndex,
-    module: ModuleCtx<'_>,
-    descendants: &[brink_ir::DeclaredSymbol],
-    kind: SymbolKind,
-    new_prefix: &str,
-    old_prefix: &str,
-) {
-    let tag = kind.definition_tag();
-    for sym in descendants {
-        let Some(rest) = sym.name.strip_prefix(new_prefix) else {
-            continue;
-        };
-        let old_qualified = format!("{old_prefix}{rest}");
-        let old_hash = hash_qualified_name(module.name, &old_qualified, tag);
-        let new_hash = hash_qualified_name(module.name, &sym.name, tag);
-        index.aliases.push(brink_format::AliasEntry {
-            old: DefinitionId::new(tag, old_hash),
-            new: DefinitionId::new(tag, new_hash),
-        });
+/// One id that a renamed symbol had, and how many of the names in it have
+/// changed since.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct RenameAlias {
+    old: DefinitionId,
+    renames: usize,
+    new: DefinitionId,
+}
+
+/// A name that a symbol has or had, without its module.
+struct PastName {
+    name: String,
+    renames: usize,
+}
+
+/// The current name of `symbol`, and its old ones: with its own record, those
+/// of its containers, or both.
+fn past_names(
+    symbol: &brink_ir::DeclaredSymbol,
+    containers: &BTreeMap<&str, Vec<PastName>>,
+) -> Vec<PastName> {
+    let split = |name: &str| match name.rsplit_once('.') {
+        Some((container, own)) => (Some(container.to_owned()), own.to_owned()),
+        None => (None, name.to_owned()),
+    };
+    let (container, own) = split(&symbol.name);
+    let mut own_names = vec![(own, 0)];
+    if let Some((old, _)) = &symbol.was {
+        // A stitch's old name comes with its knot's current one.
+        own_names.push((split(old).1, 1));
     }
+
+    let mut names = Vec::new();
+    for (own, renames) in own_names {
+        match &container {
+            None => names.push(PastName { name: own, renames }),
+            Some(current) => match containers.get(current.as_str()) {
+                None => names.push(PastName {
+                    name: format!("{current}.{own}"),
+                    renames,
+                }),
+                Some(past) => names.extend(past.iter().map(|container| PastName {
+                    name: format!("{}.{own}", container.name),
+                    renames: container.renames + renames,
+                })),
+            },
+        }
+    }
+    names
 }
 
 /// M-2d import-scoped coexistence (issue #790, decision-log "Cross-module
@@ -388,27 +429,6 @@ fn insert_symbol(
         },
     );
     index.by_name.entry(sym.name.clone()).or_default().push(id);
-
-    // M-3 (docs/modules-spec.md §5): compiled alias-table entries. Additive
-    // and independent — a definition-level `#@was` and a module-level
-    // `#@was` on the same symbol both produce an entry (each aliasing a
-    // *different* stale identity to the same current `id`); the rarer case
-    // of both renamed **simultaneously** (old module + old name together)
-    // is a known gap, not covered by either entry alone.
-    if let Some((old_name, _range)) = &sym.was {
-        let old_hash = hash_qualified_name(module.name, old_name, tag);
-        index.aliases.push(brink_format::AliasEntry {
-            old: DefinitionId::new(tag, old_hash),
-            new: id,
-        });
-    }
-    if let Some(old_module) = module.was {
-        let old_hash = hash_qualified_name(Some(old_module), &sym.name, tag);
-        index.aliases.push(brink_format::AliasEntry {
-            old: DefinitionId::new(tag, old_hash),
-            new: id,
-        });
-    }
 
     // Warn if the symbol name shadows a built-in function — the classic
     // uppercase ink intrinsics (`is_builtin_function`) or a T1b stdlib
@@ -1022,9 +1042,27 @@ mod tests {
         assert_eq!(index.aliases.len(), 2, "aliases={:?}", index.aliases);
     }
 
+    /// A stitch renamed from `market`, and a new `market`, in a renamed knot.
+    /// `hub.market` can only become one of them.
+    #[test]
+    fn an_old_id_has_one_new_id() {
+        let mut manifest = SymbolManifest::default();
+        manifest.knots.push(sym_with_was("plaza", 0, "hub"));
+        manifest
+            .stitches
+            .push(sym_with_was("plaza.bazaar", 10, "plaza.market"));
+        manifest.stitches.push(sym("plaza.market", 30));
+
+        let (index, _diags) = merge_manifests(&[(FileId(0), &manifest)]);
+
+        let (old, new) = bridge("hub.market", "plaza.market");
+        let found: Vec<_> = index.aliases.iter().filter(|a| a.old == old).collect();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].new, new);
+    }
+
     /// No `#@was` anywhere — no aliases minted at all, transitive or
-    /// otherwise. (Guards against `push_transitive_aliases` firing on an
-    /// empty-prefix false positive.)
+    /// otherwise.
     #[test]
     fn no_rename_no_aliases() {
         let mut manifest = SymbolManifest::default();

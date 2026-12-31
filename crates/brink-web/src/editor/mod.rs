@@ -3226,6 +3226,20 @@ mod tests {
         assert_eq!(renamed["safe"], true, "{renamed}");
     }
 
+    /// Issue #3869.
+    #[test]
+    fn rename_symbol_at_records_the_old_name_in_a_brink_file() {
+        let main = "var hp = 7\nflow main() {\n  {hp}\n  -> END\n}\n";
+        let mut s = EditorSession::new();
+        s.set_language_dialect("brink");
+        s.update_file("main.brink", main);
+
+        let renamed = json(&s.rename_symbol_at("main.brink", 4, "health"));
+        let expected = format!("@[was(hp)]\n{}", main.replace("hp", "health"));
+        assert_eq!(renamed["new_source"], *expected, "{renamed}");
+        assert_eq!(renamed["safe"], true, "{renamed}");
+    }
+
     /// Issue #3851: `count` is three variables here, but one name to type.
     #[test]
     fn completions_offer_a_name_once() {

@@ -361,14 +361,15 @@ fn rebind_list_def(program: &Program, id: DefinitionId) -> (DefinitionId, bool) 
 
 /// The M-3 teaching fault message (`docs/modules-spec.md` §5): "saved
 /// {subject} `{path}` resolves to nothing; if `{suggestion}` was renamed,
-/// add `#@was({suggestion})`." The suggestion is the path's outermost
+/// add `#@was({suggestion})`", with the `.brink` spelling next to it, because
+/// a compiled story doesn't say which one it came from. The suggestion is the path's outermost
 /// segment (module-qualified paths look like `module.knot`; the module is
 /// usually the rename culprit for a multi-definition miss) falling back to
 /// the whole path for an unqualified name (a bare knot rename).
 fn teach_was_message(subject: &str, path: &str) -> String {
     let suggestion = path.split('.').next().unwrap_or(path);
     format!(
-        "saved {subject} `{path}` resolves to nothing; if `{suggestion}` was renamed, add `#@was({suggestion})`"
+        "saved {subject} `{path}` resolves to nothing; if `{suggestion}` was renamed, add `#@was({suggestion})` (`@[was({suggestion})]` in .brink)"
     )
 }
 
@@ -377,7 +378,7 @@ fn teach_was_message(subject: &str, path: &str) -> String {
 /// the wire format carries only the numeric id, never a path string).
 fn teach_was_message_for_id(subject: &str, id: DefinitionId) -> String {
     format!(
-        "saved {subject} {id} resolves to nothing; if its knot, stitch, or function was renamed, add `#@was(old_name)` to it"
+        "saved {subject} {id} resolves to nothing; if its knot, stitch, or function was renamed, add `#@was(old_name)` (`@[was(old_name)]` in .brink) to it"
     )
 }
 

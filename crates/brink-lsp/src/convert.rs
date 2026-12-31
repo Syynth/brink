@@ -140,8 +140,14 @@ pub fn diagnostic_to_lsp(
 /// sees) so client-side tooling can filter on it if it wants to.
 pub fn rename_suspicion_to_lsp(
     suspicion: &brink_ide::rename_detection::RenameSuspicion,
+    native: bool,
     idx: &LineIndex,
 ) -> lsp_types::Diagnostic {
+    let record = if native {
+        format!("`@[was({})]` above it", suspicion.old_name)
+    } else {
+        format!("`#@was({})` here", suspicion.old_name)
+    };
     lsp_types::Diagnostic {
         range: to_lsp_range(suspicion.new_range, idx),
         severity: Some(lsp_types::DiagnosticSeverity::HINT),
@@ -150,10 +156,10 @@ pub fn rename_suspicion_to_lsp(
         )),
         source: Some("brink".to_owned()),
         message: format!(
-            "`{}` disappeared and `{}` appeared — did you rename it? Add `#@was({})` here to \
+            "`{}` disappeared and `{}` appeared — did you rename it? Add {record} to \
              record the migration (docs/modules-spec.md §5) so saves made under the old name \
              still rebind.",
-            suspicion.old_name, suspicion.new_name, suspicion.old_name
+            suspicion.old_name, suspicion.new_name
         ),
         ..Default::default()
     }

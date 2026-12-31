@@ -6587,6 +6587,14 @@
 - **WHAT:** (#3846, part of #2019) In `var`, `const` and `let`, a lambda parameter without a type takes it from the variable's written type: in `let d: fn(Array<int>): int = |x| len(x)`, `x` is an `Array<int>`. A type written on the parameter itself comes first. A body that disagrees is `E174`, as with a type on the parameter. Nothing is taken over when the number of parameters differs, and the lambda's return type isn't either. Assignments, call arguments such as `fold(items, 0, |acc, x| …)` and struct fields stay as they are, and #2019 stays open for them.
 - **WHY:** Maintainer ruling. The `let` form was refused although the type was right there, and the same line in a top-level `var` compiled only because brink didn't look inside. Now both work the same.
 
+## `.brink` declarations have a rename record
+- **WHEN:** 2026-12-31
+- **PROJECT:** brink
+- **SYSTEM:** brink-ir (native lowering), brink-analyzer (alias table), brink-ide, brink-lsp
+- **SCOPE:** moderate
+- **WHAT:** (#3869) `@[was(old_name)]` above a `var`, `const`, `flags`, `extern`, `fn` or `flow` in a `.brink` file records what it was called, as `#@was(old_name)` does in ink, so older saves and translations still find it. A bare name means the declaration below, and a string or a `::` path still means the file. Rename writes the record in both languages, keeps an existing one, and removes it when the declaration gets its recorded name back. The alias table now has an entry for every combination of old names, and for a renamed list's variable and items.
+- **WHY:** Maintainer ruling. Without it, renaming a `var` or `flow` lost what saves held for it, with no way to say so. A second rename keeps the first record because the oldest saves are the ones that can't be migrated in another way.
+
 ## `.brink` files always get strict types, whatever `brink.toml` leaves out
 - **WHEN:** 2026-12-31
 - **PROJECT:** brink

@@ -593,9 +593,11 @@ be recovered from one), so the compiler must materialize the whole bridge
 set while it still knows every descendant's path. Table growth is therefore
 bounded by the renamed container's subtree size, not by 1 per `#@was`
 directive — a knot with many stitches and labels renamed once produces one
-entry per descendant, additively (a stitch renamed *simultaneously* with
-its own enclosing knot produces one edge per level, not a doubly-old
-composite path).
+entry per descendant. If a stitch and its knot both have a record, there is
+an entry for each combination of old and current names, so a save from before
+both renames loads as well, and the same goes for a renamed module. A list's
+record covers its items and its variable. An old id has one entry; where two
+definitions claim it, the one with the fewest renames wins.
 
 **`FrameShapes` section (`0x10`, FS-3)** — carries per-`await`-site frame
 shapes (`docs/flow-suspension-spec.md` §4/§11): a one-byte section-local

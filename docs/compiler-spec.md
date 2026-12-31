@@ -539,7 +539,7 @@ through the real native driver.
 | [`E129`](diagnostics/E129.md) | A native construct parses cleanly but has no HIR lowering yet in this slice (a nested `module { … }`... |
 | [`E130`](diagnostics/E130.md) | A native `flow` is declared more than two levels deep (a `flow` nested inside another nested `flow`'s... |
 | [`E131`](diagnostics/E131.md) | `<-` (splice) used outside a choice point: |
-| [`E132`](diagnostics/E132.md) | A native file-level `@[was(…)]` rename record carries no quoted old module path — a missing argument, or... |
+| [`E132`](diagnostics/E132.md) | A native `@[was(…)]` rename record without exactly one old name. For the declaration below it that is a bare name... |
 | [`E133`](diagnostics/E133.md) | A native file's `root_content` carries something other than the one documented shape a native lowering may... |
 | [`E134`](diagnostics/E134.md) | A native file's HIR carries an `IncludeSite` — native has no textual `INCLUDE` graph (charter §13.2, "the... |
 | [`E135`](diagnostics/E135.md) | A `ThreadStart` (`<- target`) appears somewhere other than the two legal native splice positions B0.7's... |

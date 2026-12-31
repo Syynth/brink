@@ -166,18 +166,33 @@ fires under `dialect = brink` (`#@was` is itself a brink extension — under
 strict ink it would be rejecting its own migration door), and it never
 overwrites an existing `#@was`, so re-renaming an already-migrated
 declaration keeps its original record rather than losing the chain back to
-the name a save might still carry.
+the name a save might still carry. Renaming a declaration back to the name in
+its record removes the record.
 
-All of this is for `.ink` files. A `.brink` file can record that the file itself
-moved, with `@[was("old::path")]`, but not yet that a declaration in it has a
-new name, so Rename changes only the name there.
+In a `.brink` file the record is `@[was(old_name)]`, on a line above the
+declaration:
+
+```brink
+@[was(hp)]
+var health = 7
+
+@[was(the_ambush)]
+flow ambush() {
+  -> DONE
+}
+```
+
+It works above a `var`, `const`, `flags`, `extern`, `fn` or `flow`, a `flow`
+inside another one included, and Rename writes it there too. With a string or a
+path instead of a name, `@[was("old::path")]`, it says that the file itself
+moved, and stands at the top of the file.
 
 A rename that never goes through that machinery — a hand edit, a `sed`, a
 merge — still needs `#@was` added by hand, same as before. The editor helps
 here too: it diffs each file's declared names against the previous compile,
 and when a name disappears while exactly one same-kind name appears in its
 place, it surfaces a hint — *"`hub` disappeared and `plaza` appeared — did
-you rename it?"* — pointing at the exact `#@was` to add. This is not the
+you rename it?"* — pointing at the exact record to add. This is not the
 fuzzy load-time rematching this page's alias table deliberately avoids: it
 never resolves anything on its own, it only asks, at authoring time, while
 you still remember what you meant. A rename that never passes through brink

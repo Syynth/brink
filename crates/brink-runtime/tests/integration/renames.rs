@@ -445,3 +445,193 @@ divert={target == -> new_name:same|different}
         "without #@was the divert-target value stays the stale id: {output:?}"
     );
 }
+
+/// Plays `before`, saves, and plays `after` from that save.
+fn reload(before: &str, after: &str) -> String {
+    let mut story = link_story(&compile(before));
+    run_to_terminal(&mut story);
+    let save = story.save_state();
+
+    let mut story = link_story(&compile(after));
+    let report = story.load_state(&save);
+    assert!(report.is_clean(), "{report:?}");
+    run_to_terminal(&mut story)
+}
+
+#[test]
+fn a_renamed_list_keeps_its_value_and_its_items() {
+    let output = reload(
+        "LIST loot = sword, shield, potion\n\
+         VAR held = (sword)\n\
+         ~ loot = (shield, potion)\n\
+         -> END\n",
+        "VAR first = 0\n\
+         #@was(loot)\n\
+         LIST gear = sword, shield, potion\n\
+         VAR held = ()\n\
+         {gear} / {held} / {LIST_ALL(held)}\n\
+         -> END\n",
+    );
+    assert_eq!(output, "shield, potion / sword / sword, shield, potion\n");
+}
+
+/// The save knows only the old module with the old names in it.
+#[test]
+fn a_save_from_before_two_renames_still_loads() {
+    let output = reload(
+        "#@module(quest_3)\n\
+         VAR first = 0\n\
+         VAR hp = 7\n\
+         VAR target = -> camp.fire\n\
+         -> camp.fire\n\
+         === camp ===\n\
+         -> DONE\n\
+         = fire\n\
+         -> DONE\n",
+        "#@module(quest_4)\n\
+         #@was(quest_3)\n\
+         VAR first = 0\n\
+         #@was(hp)\n\
+         VAR health = 1\n\
+         VAR target = -> base\n\
+         {health} {READ_COUNT(-> base.hearth)} {target == -> base.hearth}\n\
+         -> END\n\
+         === base ===\n\
+         #@was(camp)\n\
+         -> DONE\n\
+         = hearth\n\
+         #@was(fire)\n\
+         -> DONE\n",
+    );
+    assert_eq!(output, "7 1 true\n");
+}
+
+// ── `@[was(old_name)]` in `.brink` ──────────────────────────────────
+
+/// Compiles the files, the first of which is the entry.
+#[expect(clippy::expect_used)]
+fn compile_native(files: &[(&str, &str)]) -> brink_format::StoryData {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("brink_renames_{}_{n}", std::process::id()));
+    for (path, source) in files {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().expect("a file in a folder")).expect("a folder");
+        std::fs::write(path, source).expect("a source file");
+    }
+    let options = AnalysisOptions {
+        dialect: Dialect::Brink,
+        ..AnalysisOptions::default()
+    };
+    let result = brink_compiler::compile_path_with_options(&dir.join(files[0].0), options);
+    std::fs::remove_dir_all(&dir).expect("remove the files");
+    result.expect("the story compiles").data
+}
+
+fn reload_native(before: &[(&str, &str)], after: &[(&str, &str)]) -> String {
+    let mut story = link_story(&compile_native(before));
+    run_to_terminal(&mut story);
+    let save = story.save_state();
+
+    let mut story = link_story(&compile_native(after));
+    let report = story.load_state(&save);
+    assert!(report.is_clean(), "{report:?}");
+    run_to_terminal(&mut story)
+}
+
+#[test]
+fn a_native_save_finds_every_renamed_declaration() {
+    let output = reload_native(
+        &[(
+            "main.brink",
+            "var hp = 1
+var act = cure
+flags loot = (sword), shield
+var held = (sword)
+fn cure(): int {
+  return 5;
+}
+flow main() {
+  ~ hp = 7
+  {camp.fire}
+  -> camp.fire
+}
+flow camp() {
+  -> END
+  flow fire() {
+    -> END
+  }
+}
+",
+        )],
+        &[(
+            "main.brink",
+            "@[was(hp)]
+var health = 1
+var act = heal
+@[was(loot)]
+flags gear = sword, shield
+var held = (shield)
+@[was(cure)]
+fn heal(): int {
+  return 5;
+}
+flow main() {
+  {health} {act()} {gear} {held} {base.hearth}
+  -> END
+}
+@[was(camp)]
+flow base() {
+  -> END
+  @[was(fire)]
+  flow hearth() {
+    -> END
+  }
+}
+",
+        )],
+    );
+    assert_eq!(output, "7 5 sword sword 1\n");
+}
+
+/// The file has moved as well, and so has its record.
+#[test]
+fn a_native_save_finds_a_renamed_declaration_in_a_moved_file() {
+    let main = |used: &str| {
+        format!("use {used};\nflow main() {{\n  {{shown()}}\n  ~ change()\n  -> END\n}}\n")
+    };
+    let output = reload_native(
+        &[
+            ("main.brink", &main("story::old::hero::{shown, change}")),
+            (
+                "old/hero.brink",
+                "var hp = 1
+pub fn shown(): int {
+  return hp;
+}
+pub fn change() {
+  hp = 7;
+}
+",
+            ),
+        ],
+        &[
+            ("main.brink", &main("story::new::hero::{shown, change}")),
+            (
+                "new/hero.brink",
+                "@[was(\"story::old::hero\")]
+@[was(hp)]
+var health = 1
+pub fn shown(): int {
+  return health;
+}
+pub fn change() {
+  health = 2;
+}
+",
+            ),
+        ],
+    );
+    assert_eq!(output, "7\n");
+}
