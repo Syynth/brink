@@ -3226,6 +3226,29 @@ mod tests {
         assert_eq!(renamed["safe"], true, "{renamed}");
     }
 
+    /// Issue #3853: the block's `hp` hides the global only after its `let`.
+    #[test]
+    fn a_global_is_found_beside_a_block_variable_with_its_name() {
+        let main = "var hp = 7\nflow main() {\n  {q(5)}\n  -> END\n}\nfn q(x: int): int {\n  if x > 2 {\n    let hp = hp + 1;\n    return hp;\n  }\n  return hp;\n}\n";
+        let mut s = EditorSession::new();
+        s.update_file("main.brink", main);
+        assert!(s.set_active_file("main.brink"));
+
+        let last = u32::try_from(main.rfind("hp").expect("present")).expect("short");
+        let definition = json(&s.goto_definition(last));
+        assert_eq!(definition["start"], 4, "{definition}");
+
+        let renamed = json(&s.rename_symbol_at("main.brink", last, "health"));
+        let expected = format!(
+            "@[was(hp)]\n{}",
+            main.replace("var hp", "var health")
+                .replace("hp + 1", "health + 1")
+                .replace("  return hp;\n}\n", "  return health;\n}\n")
+        );
+        assert_eq!(renamed["new_source"], *expected, "{renamed}");
+        assert_eq!(renamed["safe"], true, "{renamed}");
+    }
+
     /// What completion offers at the `|` in a file, with no settings.
     fn offered(path: &str, source: &str) -> Vec<String> {
         let at = source.find('|').expect("a caret");
