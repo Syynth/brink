@@ -29,6 +29,7 @@
 pub mod lower;
 mod types;
 
+pub use lower::KEEP_ALTERNATIVES;
 pub use lower::recognize::{
     VARIANT_CAP, VariantAlt, VariantCapExceeded, VariantEnumeration, enumerate_variant_contents,
 };

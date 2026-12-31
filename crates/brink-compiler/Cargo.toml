@@ -13,6 +13,8 @@ description = "Compiler for inkle's ink narrative scripting language"
 brink-ir = { workspace = true }
 brink-format = { workspace = true }
 brink-codegen-inkb = { workspace = true }
+brink-codegen-json = { workspace = true, optional = true }
+brink-json = { workspace = true, optional = true }
 brink-driver = { workspace = true }
 rowan.workspace = true
 thiserror.workspace = true
@@ -41,7 +43,11 @@ brink-compiler = { path = ".", features = ["test-util"] }
 # this feature exists so tests/benches/examples that still compile inline
 # ink source without an `Environment` keep working, while the functions
 # stay off the default public surface for any real consumer (issue #2168).
-test-util = []
+test-util = ["dep:brink-codegen-json", "dep:brink-json"]
+
+[[example]]
+name = "emit_corpus"
+required-features = ["test-util"]
 
 [lints]
 workspace = true

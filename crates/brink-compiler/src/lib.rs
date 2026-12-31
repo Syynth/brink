@@ -215,3 +215,6 @@ impl From<brink_driver::DiscoverError> for CompileError {
         }
     }
 }
+
+#[cfg(feature = "test-util")]
+pub use driver::compile_to_json;

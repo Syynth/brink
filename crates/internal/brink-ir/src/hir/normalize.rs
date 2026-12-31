@@ -108,6 +108,9 @@ impl Hoister {
 /// Normalize an entire HIR file by lifting inline sequences/conditionals
 /// in all blocks (root, knot bodies, stitch bodies).
 pub fn normalize_file(hir: &mut HirFile) {
+    if crate::lir::KEEP_ALTERNATIVES.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     let mut hoister = Hoister::default();
     normalize_block(&mut hir.root_content, &mut hoister);
     for knot in &mut hir.knots {

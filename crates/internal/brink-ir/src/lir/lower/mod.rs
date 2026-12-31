@@ -1104,6 +1104,12 @@ fn lower_stitch(
     }
 }
 
+/// PROTOTYPE, for ink JSON output: leave inline alternatives and conditionals
+/// as written, because ink JSON can't express the counter their copies share.
+/// Needs to become a compile option that the salsa queries see.
+pub static KEEP_ALTERNATIVES: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// #3274 (stage-2 flip): lower a variant-claimed content line to
 /// [`lir::StmtKind::EmitLineVariants`] plus its shared alternative stub
 /// containers (one per authored construct — visit-state carriers, never
@@ -1122,6 +1128,9 @@ fn try_lower_variant_line(
     ctx: &mut LowerCtx<'_>,
     stmt_prov: Provenance,
 ) -> Option<(lir::StmtKind, Vec<lir::Container>)> {
+    if KEEP_ALTERNATIVES.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
     let en = match recognize::enumerate_variant_contents(content) {
         Ok(Some(en)) => en,
         Ok(None) => return None,

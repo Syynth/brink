@@ -155,3 +155,21 @@ where
         warnings: resolve_diagnostics(&driver, product.warnings),
     })
 }
+
+/// PROTOTYPE: compile to ink JSON. Sets a process-wide switch
+/// (`KEEP_ALTERNATIVES`), so don't also compile to `.inkb` in this process.
+#[cfg(feature = "test-util")]
+pub fn compile_to_json<F>(entry: &str, read_file: F) -> Result<brink_json::InkJson, CompileError>
+where
+    F: FnMut(&str) -> Result<String, io::Error>,
+{
+    brink_ir::lir::KEEP_ALTERNATIVES.store(true, std::sync::atomic::Ordering::Relaxed);
+    let (driver, _) = prepare_driver(entry, read_file, AnalysisOptions::default())?;
+    let p = driver.db().lir_product().cloned().unwrap_or_default();
+    match p.program {
+        Some(prog) if p.errors.is_empty() => Ok(brink_codegen_json::emit(&prog)),
+        _ => Err(CompileError::Diagnostics(resolve_diagnostics(
+            &driver, p.errors,
+        ))),
+    }
+}
