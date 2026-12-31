@@ -12,30 +12,38 @@ tree is finished. The old backend predicted paths while it was still building.
 
 Compile through `brink_compiler::compile_to_json` (feature `test-util`).
 
+The layout follows ink's compiler: which weaves get a container, how choices
+and gathers are numbered, where a choice goes when it ends, and when a path is
+relative. Some of that needs text and jumps that brink normally drops because
+they can't be reached. `KEEP_ALTERNATIVES` in `brink-ir` keeps them.
+
 ## Score
 
-Stories that play the same as inkjs's own output, up to 40 playthroughs per
-story and 6 choices deep. Score a folder with
-`tools/inkjs-oracle/compare-ink-json.sh`.
+Run `tools/inkjs-oracle/compare-ink-json.sh` on a folder of stories.
 
-| Stories | Same |
-|---|---|
-| `tests/tier1` to `tier3` | 408 / 414 |
-| `tests/tier4-generated` | 87 / 88 |
-| single-file stories in `tests_github` and `tests_patched` | 406 / 417 |
+- **Plays the same**: same output as inkjs's own JSON, in up to 40
+  playthroughs per story, 6 choices deep.
+- **Same structure**: the same JSON tree, paths included. Object key order is
+  ignored.
 
-The old backend scored 233 / 414.
+| Stories | Plays the same | Same structure |
+|---|---|---|
+| `tests/tier1` to `tier3` | 410 / 414 | 392 / 414 |
+| `tests/tier4-generated` | 87 / 88 | 67 / 88 |
+| single-file stories in `tests_github` and `tests_patched` | 413 / 417 | 369 / 417 |
+
+The old backend had 233 and 115 of 414.
 
 ## Not done
 
-- **Layout.** No real story has exactly the same JSON structure as inkjs's
-  output. Tools that read the structure, not only play it, may not work.
-- **Shuffles** pick a different order, because ink seeds them from the path.
-  Matching the layout should fix this.
+- **Object key order** doesn't follow ink's, so the files aren't the same byte
+  for byte.
+- **Layout that still differs**: `INCLUDE`d files with choices, a nested block
+  followed by code, spaces around tags and in empty alternatives, some deeper
+  gathers, and the `"listDefs"` order of tied items.
+- `includes/included-file-trailing-weave` ends too early.
 - **`KEEP_ALTERNATIVES`** is a global switch in `brink-ir`. It has to become a
   real compile option.
 - **Native-only features** (`.brink` loops, structs, spans and so on) panic.
   They need diagnostics.
-- Some real stories still differ and haven't been traced: list order for tied
-  items, a leading space in choice text, and a few others.
 - The code hasn't been cleaned up and doesn't pass clippy.

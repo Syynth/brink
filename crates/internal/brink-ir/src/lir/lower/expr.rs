@@ -810,9 +810,17 @@ fn lower_path(path: &hir::Path, ctx: &mut LowerCtx<'_>) -> lir::Expr {
                     })
                     .into_iter()
                     .collect();
+                // ink writes the name; `origins` says if the list was named.
+                let origins = if !crate::lir::as_ink_writes_it() {
+                    origin
+                } else if path.segments.len() > 1 {
+                    vec![info.id]
+                } else {
+                    Vec::new()
+                };
                 lir::ExprKind::ListLiteral {
                     items: vec![info.id],
-                    origins: origin,
+                    origins,
                 }
                 .at(ctx.current_stmt_provenance)
             }

@@ -298,7 +298,8 @@ fn fold_weave_at_depth(items: Vec<WeaveItem>, base_depth: usize, before: Before)
                         };
                     }
                     if block.label.is_none()
-                        && (before == Before::NestedWeave
+                        && (crate::lir::as_ink_writes_it()
+                            || before == Before::NestedWeave
                             || Before::stmts(&stmts) == Before::NestedWeave)
                     {
                         let mut gather = block;
@@ -435,6 +436,10 @@ fn nest_deeper_items(items: Vec<WeaveItem>, base_depth: usize) -> Vec<WeaveItem>
                     nested_items.push(next);
                 }
             }
+            let start = nested_items.iter().find_map(|item| match item {
+                WeaveItem::Choice { choice, .. } => Some(choice.ptr.text_range()),
+                _ => None,
+            });
             let mut nested_block = fold_weave_at_depth(nested_items, inner_depth, Before::Text);
 
             // Attach the nested block to the previous weave point's body
@@ -455,6 +460,18 @@ fn nest_deeper_items(items: Vec<WeaveItem>, base_depth: usize) -> Vec<WeaveItem>
                     };
                     let rest = fold_weave_at_depth(iter.by_ref().collect(), base_depth, before);
                     nested_block.continue_with(rest.stmts, |_| OpenChoices::NESTED);
+                }
+                // ink gives the nested weave a container.
+                else if crate::lir::as_ink_writes_it()
+                    && let Some(range) = start
+                {
+                    nested_block.label = Some(Name {
+                        text: format!("$weave{:?}", range.start()),
+                        range,
+                    });
+                    nested_block.recompute_tail();
+                    result.push(WeaveItem::Stmt(Stmt::LabeledBlock(Box::new(nested_block))));
+                    continue;
                 }
                 for stmt in nested_block.stmts {
                     result.push(WeaveItem::Stmt(stmt));

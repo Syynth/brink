@@ -39,6 +39,9 @@ impl LogicLineOutput {
             // a suspension point, not a content-emitting logic line — it never
             // needs the trailing `EndOfLine` inklecate emits after a call on a
             // content line.
+            Self::Return(r) if crate::lir::as_ink_writes_it() => {
+                r.value.as_ref().is_some_and(expr_contains_call)
+            }
             Self::Return(_) | Self::Block(_) | Self::Await(_) => false,
         }
     }

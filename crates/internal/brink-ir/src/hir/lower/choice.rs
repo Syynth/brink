@@ -125,7 +125,9 @@ impl LowerChoice for ast::Choice {
         let mut start_content = self.start_content().map(|sc| {
             let ptr = content_region_ptr(scope, sc.syntax());
             let mut parts = lower_content_node_children(sc.syntax(), scope, sink);
-            replace_trailing_ws_with_spring(&mut parts);
+            if !crate::lir::as_ink_writes_it() {
+                replace_trailing_ws_with_spring(&mut parts);
+            }
             Content {
                 ptr,
                 parts,

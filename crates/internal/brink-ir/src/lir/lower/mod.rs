@@ -426,6 +426,18 @@ pub fn build_prelude_decls(
     );
     let (lists, list_items, list_globals) = decls::collect_lists(files, index, &mut names);
     globals.extend(list_globals);
+    if as_ink_writes_it() {
+        // ink declares variables and lists together, in the order written.
+        let mut at = std::collections::BTreeMap::new();
+        for (i, (_, file)) in files.iter().enumerate() {
+            let vars = file.variables.iter().map(|v| &v.name);
+            for name in vars.chain(file.lists.iter().map(|l| &l.name)) {
+                at.entry(names.intern(&name.text).0)
+                    .or_insert((i, name.range.start()));
+            }
+        }
+        globals.sort_by_key(|g| at.get(&g.name.0).copied());
+    }
     let externals = decls::collect_externals(files, index, &mut names, &mut decl_diagnostics);
 
     let name_seed = names.into_entries();
@@ -1106,9 +1118,16 @@ fn lower_stitch(
 
 /// PROTOTYPE, for ink JSON output: leave inline alternatives and conditionals
 /// as written, because ink JSON can't express the counter their copies share.
+/// Also keeps what ink writes out and brink has no use for: line breaks and
+/// jumps that can't be reached, and gathers that nothing refers to.
 /// Needs to become a compile option that the salsa queries see.
 pub static KEEP_ALTERNATIVES: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+
+#[doc(hidden)]
+pub fn as_ink_writes_it() -> bool {
+    KEEP_ALTERNATIVES.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// #3274 (stage-2 flip): lower a variant-claimed content line to
 /// [`lir::StmtKind::EmitLineVariants`] plus its shared alternative stub

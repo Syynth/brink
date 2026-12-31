@@ -29,7 +29,6 @@
 pub mod lower;
 mod types;
 
-pub use lower::KEEP_ALTERNATIVES;
 pub use lower::recognize::{
     VARIANT_CAP, VariantAlt, VariantCapExceeded, VariantEnumeration, enumerate_variant_contents,
 };
@@ -41,4 +40,5 @@ pub use lower::{
     lower_root_content_for_prelude, lower_to_program, lower_to_program_with_type_mode,
     root_temp_names,
 };
+pub use lower::{KEEP_ALTERNATIVES, as_ink_writes_it};
 pub use types::*;

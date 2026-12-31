@@ -21,7 +21,11 @@ pub fn emit(program: &lir::Program) -> InkJson {
     // Build the root container with inklecate's special wrapping:
     //   root = [ inner_container, "done", { knots + global_decl } ]
     let mut root = build_root(&program.root, program, &lookups);
-    resolve::resolve(&mut root);
+    resolve::resolve(
+        &mut root,
+        &lookups.skipped.borrow(),
+        &lookups.flows.borrow(),
+    );
 
     // Build list definitions
     let list_defs = build_list_defs(program, &lookups);
@@ -46,32 +50,19 @@ pub fn emit(program: &lir::Program) -> InkJson {
 /// - `"done"`: root-level done
 /// - metadata object: knots as named content, plus `"global decl"` if present
 fn build_root(root: &lir::Container, program: &lir::Program, lookups: &Lookups) -> Container {
-    let cctx = emit::ContainerCtx {
-        path: String::new(),
-        param_offset: 0,
-        depth_offset: 0,
-    };
-    let (contents, mut named) = emit::emit_body(root, lookups, &cctx);
+    find_root_end(root, lookups);
+    let mut inner = build_flow(root, lookups, true);
     let mut top = HashMap::new();
     for child in &root.children {
-        if lookups.done.borrow().contains(&child.id) {
-            continue;
+        if child.kind == lir::ContainerKind::Knot {
+            place(
+                &mut top,
+                child.name.as_ref(),
+                build_node(child, lookups, Vec::new()),
+            );
         }
-        let into = if child.kind == lir::ContainerKind::Knot {
-            &mut top
-        } else {
-            &mut named
-        };
-        let node = build_node(child, lookups, Vec::new());
-        place(into, child.name.as_ref(), node);
     }
-    resolve::tag(&mut named, &lookups.container_path(root.id));
-    let inner = Container {
-        flags: None,
-        name: None,
-        named_content: named,
-        contents,
-    };
+    resolve::tag(&mut inner.named_content, &lookups.container_path(root.id));
     let global_decl = build_global_decl_container(program, lookups);
     if !global_decl.contents.is_empty() {
         top.insert("global decl".into(), Element::Container(global_decl));
@@ -84,6 +75,172 @@ fn build_root(root: &lir::Container, program: &lir::Program, lookups: &Lookups) 
             Element::Container(inner),
             Element::ControlCommand(ControlCommand::Done),
         ],
+    }
+}
+
+/// Names and gathers of the weave being emitted. ink numbers choices and
+/// unlabelled gathers per weave, and keeps every gather at the weave's root.
+#[derive(Default)]
+pub(crate) struct Weave {
+    choices: usize,
+    gathers: usize,
+    hoisted: Vec<(String, Container)>,
+}
+
+pub(crate) fn is_done(s: &lir::Stmt) -> bool {
+    matches!(&s.kind, lir::StmtKind::Divert(d) if matches!(d.target, lir::DivertTarget::Done))
+}
+
+/// ink ends the root weave with a gather of its own that holds a DONE. This
+/// finds the last gather, which gets it, unless brink has one just like it.
+fn find_root_end(root: &lir::Container, lookups: &Lookups) {
+    let mut at = root;
+    loop {
+        let next = at.body.iter().rev().find_map(|s| match &s.kind {
+            lir::StmtKind::ChoiceSet(cs) => cs.gather_target,
+            lir::StmtKind::EnterContainer(id) => Some(*id),
+            _ => None,
+        });
+        let next = next.and_then(|id| lookups.containers.get(&id));
+        let Some(gather) = next.filter(|g| g.kind == lir::ContainerKind::Gather) else {
+            break;
+        };
+        at = gather;
+    }
+    let terminus = root
+        .children
+        .iter()
+        .find(|c| c.name.as_deref() == Some("g-final"));
+    if let Some(t) = terminus {
+        lookups.done.borrow_mut().insert(t.id);
+    }
+    let same =
+        at.id != root.id && !at.labeled && added(at, at.body.len()) && at.body.iter().all(is_done);
+    if same {
+        lookups.own_end.set(Some(at.id));
+        if let Some(t) = terminus {
+            let to = Some(lookups.container_path(at.id));
+            lookups
+                .skipped
+                .borrow_mut()
+                .insert(lookups.container_path(t.id), to);
+        }
+    } else {
+        lookups.root_end.set(Some((at.id, terminus.map(|t| t.id))));
+    }
+}
+
+/// Whether the compiler added everything from `c`'s first `n` statements' end
+/// on: such statements take the place of what they come after.
+fn added(c: &lir::Container, n: usize) -> bool {
+    match &c.body[..n] {
+        [.., before, last] => before.provenance == last.provenance,
+        [only] if c.kind == lir::ContainerKind::Root => {
+            only.provenance.file == brink_ir::FileId(u32::MAX)
+        }
+        [only] => only.provenance == c.provenance,
+        [] => true,
+    }
+}
+
+fn end_root(c: &lir::Container, lookups: &Lookups, body: &mut Vec<Element>) {
+    let Some((_, terminus)) = lookups.root_end.get().filter(|(id, _)| *id == c.id) else {
+        return;
+    };
+    let token = terminus.map(|t| lookups.container_path(t));
+    let implied = match body.last() {
+        Some(Element::ControlCommand(ControlCommand::Done)) => added(c, c.body.len()),
+        Some(Element::Divert(brink_json::Divert::Target { path, .. })) => {
+            Some(path) == token.as_ref()
+        }
+        _ => false,
+    };
+    if implied {
+        body.pop();
+    }
+    let mut named_content = HashMap::new();
+    if let Some(token) = token {
+        resolve::tag(&mut named_content, &token);
+    }
+    body.push(Element::Container(Container {
+        flags: None,
+        name: Some(lookups.gather_name(None)),
+        named_content,
+        contents: vec![Element::ControlCommand(ControlCommand::Done)],
+    }));
+}
+
+pub(crate) fn is_weave_point(stmt: &lir::Stmt, lookups: &Lookups) -> bool {
+    match &stmt.kind {
+        lir::StmtKind::ChoiceSet(_) => true,
+        lir::StmtKind::EnterContainer(id) => lookups
+            .containers
+            .get(id)
+            .is_some_and(|c| c.kind == lir::ContainerKind::Gather),
+        _ => false,
+    }
+}
+
+/// A flow or choice body as ink lays it out: a weave with choices or gathers
+/// gets a container of its own, and any other body stays flat.
+fn build_flow(c: &lir::Container, lookups: &Lookups, whole: bool) -> Container {
+    let split = if whole {
+        0
+    } else {
+        c.body
+            .iter()
+            .position(|s| is_weave_point(s, lookups))
+            .unwrap_or(c.body.len())
+    };
+    let (mut contents, mut outer) = emit::emit_body(&c.body[..split], c, lookups);
+    lookups.weaves.borrow_mut().push(Weave::default());
+    let (mut body, mut named) = emit::emit_body(&c.body[split..], c, lookups);
+    end_root(c, lookups, &mut body);
+    // Its own DONE is only for after the last gather, which has one now.
+    if c.kind == lir::ContainerKind::Root
+        && lookups.root_end.get().is_none_or(|(id, _)| id != c.id)
+        && matches!(
+            body.last(),
+            Some(Element::ControlCommand(ControlCommand::Done))
+        )
+        && added(c, c.body.len())
+    {
+        body.pop();
+    }
+    for child in &c.children {
+        if lookups.done.borrow().contains(&child.id) || child.kind == lir::ContainerKind::Knot {
+            continue;
+        }
+        if child.kind == lir::ContainerKind::Stitch {
+            place(
+                &mut outer,
+                child.name.as_ref(),
+                build_node(child, lookups, Vec::new()),
+            );
+        } else {
+            add_child(child, lookups, &mut named);
+        }
+    }
+    lookups.end_weave(&mut named);
+    let has_gather = body
+        .iter()
+        .any(|e| matches!(e, Element::Container(k) if k.name.is_some()));
+    if (named.is_empty() && !has_gather) || c.kind == lir::ContainerKind::Root {
+        contents.extend(body);
+        outer.extend(named);
+    } else {
+        contents.push(Element::Container(Container {
+            flags: None,
+            name: None,
+            named_content: named,
+            contents: body,
+        }));
+    }
+    Container {
+        flags: None,
+        name: None,
+        named_content: outer,
+        contents,
     }
 }
 
@@ -103,24 +260,52 @@ pub(crate) fn build_node(
             },
         ));
     }
-    let cctx = emit::ContainerCtx {
-        path: String::new(),
-        param_offset: 0,
-        depth_offset: 0,
+    let mut node = match c.kind {
+        lir::ContainerKind::Knot | lir::ContainerKind::Stitch => build_flow(c, lookups, true),
+        lir::ContainerKind::ChoiceTarget => build_flow(c, lookups, false),
+        _ if c.name.as_ref().is_some_and(|n| n.starts_with("$weave")) => {
+            lookups.weaves.borrow_mut().push(Weave::default());
+            let (mut contents, mut named_content) = emit::emit_body(&c.body, c, lookups);
+            end_root(c, lookups, &mut contents);
+            add_rest(c, lookups, &mut named_content);
+            lookups.end_weave(&mut named_content);
+            Container {
+                flags: None,
+                name: None,
+                named_content,
+                contents,
+            }
+        }
+        _ => {
+            let (mut contents, mut named_content) = emit::emit_body(&c.body, c, lookups);
+            end_root(c, lookups, &mut contents);
+            add_rest(c, lookups, &mut named_content);
+            Container {
+                flags: None,
+                name: None,
+                named_content,
+                contents,
+            }
+        }
     };
-    let (body, mut named) = emit::emit_body(c, lookups, &cctx);
-    contents.extend(body);
-    add_rest(c, lookups, &mut named);
-    resolve::tag(&mut named, &lookups.container_path(c.id));
-    let flags = convert_counting_flags(c.counting_flags);
-    Container {
-        flags: if flags.is_empty() { None } else { Some(flags) },
-        name: None,
-        named_content: named,
-        contents,
+    contents.append(&mut node.contents);
+    node.contents = contents;
+    resolve::tag(&mut node.named_content, &lookups.container_path(c.id));
+    if matches!(
+        c.kind,
+        lir::ContainerKind::Knot | lir::ContainerKind::Stitch | lir::ContainerKind::Gather
+    ) {
+        lookups.flows.borrow_mut().insert(
+            lookups.container_path(c.id),
+            c.kind == lir::ContainerKind::Gather,
+        );
     }
+    let flags = convert_counting_flags(c.counting_flags);
+    node.flags = (!flags.is_empty()).then_some(flags);
+    node
 }
 
+/// Insert under `name`, or the first free variation of it.
 pub(crate) fn place(named: &mut HashMap<String, Element>, name: Option<&String>, node: Container) {
     let base = name.cloned().unwrap_or_else(|| "_anon".into());
     let (mut key, mut n) = (base.clone(), 1);
@@ -137,11 +322,28 @@ pub(crate) fn add_rest(
     named: &mut HashMap<String, Element>,
 ) {
     for child in &c.children {
-        if lookups.done.borrow().contains(&child.id) {
-            continue;
+        if !lookups.done.borrow().contains(&child.id) {
+            add_child(child, lookups, named);
         }
+    }
+}
+
+fn add_child(child: &lir::Container, lookups: &Lookups, named: &mut HashMap<String, Element>) {
+    if child.kind == lir::ContainerKind::Gather {
+        if lookups.skip_gather(child) {
+            return;
+        }
+        let name = lookups.gather_name(Some(child));
         let node = build_node(child, lookups, Vec::new());
-        place(named, child.name.as_ref(), node);
+        if let Some(weave) = lookups.weaves.borrow_mut().last_mut() {
+            weave.hoisted.push((name, node));
+        }
+    } else {
+        place(
+            named,
+            child.name.as_ref(),
+            build_node(child, lookups, Vec::new()),
+        );
     }
 }
 
@@ -163,8 +365,6 @@ pub(crate) fn convert_counting_flags(flags: brink_format::CountingFlags) -> Cont
 
 /// Precomputed lookup tables for the emission pass.
 pub struct Lookups {
-    /// `DefinitionId` → container path string.
-    container_paths: HashMap<DefinitionId, String>,
     /// `DefinitionId` → global/const/list variable name.
     global_names: HashMap<DefinitionId, String>,
     /// `DefinitionId` → `("ListName.ItemName", ordinal)`.
@@ -176,14 +376,19 @@ pub struct Lookups {
     pub containers: HashMap<DefinitionId, lir::Container>,
     pub done: std::cell::RefCell<std::collections::HashSet<DefinitionId>>,
     pub labels: std::cell::Cell<usize>,
+    pub weaves: std::cell::RefCell<Vec<Weave>>,
+    /// Gathers ink doesn't have, and where flow goes instead.
+    pub skipped: std::cell::RefCell<HashMap<String, Option<String>>>,
+    /// The last gather of the root weave, and brink's own end of it.
+    pub own_end: std::cell::Cell<Option<DefinitionId>>,
+    pub root_end: std::cell::Cell<Option<(DefinitionId, Option<DefinitionId>)>>,
+    /// Knots, stitches and gathers (`true`), which ink counts only if asked to.
+    pub flows: std::cell::RefCell<HashMap<String, bool>>,
+    pub consts: HashMap<DefinitionId, lir::ConstValue>,
 }
 
 impl Lookups {
     fn build(program: &lir::Program) -> Self {
-        // Walk the container tree to build id→path map
-        let mut container_paths = HashMap::new();
-        collect_container_paths(&program.root, "", &mut container_paths);
-
         let mut global_names = HashMap::new();
         for g in &program.globals {
             global_names.insert(g.id, program.name_table[g.name.0 as usize].clone());
@@ -213,7 +418,6 @@ impl Lookups {
         }
 
         Lookups {
-            container_paths,
             global_names,
             list_item_info,
             list_names,
@@ -231,7 +435,77 @@ impl Lookups {
             },
             done: std::cell::RefCell::default(),
             labels: std::cell::Cell::new(0),
+            weaves: std::cell::RefCell::default(),
+            skipped: std::cell::RefCell::default(),
+            own_end: std::cell::Cell::default(),
+            root_end: std::cell::Cell::default(),
+            flows: std::cell::RefCell::default(),
+            consts: program
+                .globals
+                .iter()
+                .filter(|g| !g.mutable)
+                .map(|g| (g.id, g.default.clone()))
+                .collect(),
         }
+    }
+
+    pub fn choice_name(&self) -> String {
+        self.weaves
+            .borrow_mut()
+            .last_mut()
+            .map_or_else(String::new, |w| {
+                w.choices += 1;
+                format!("c-{}", w.choices - 1)
+            })
+    }
+
+    pub fn gather_name(&self, gather: Option<&lir::Container>) -> String {
+        if let Some(label) =
+            gather.filter(|g| !g.name.as_ref().is_some_and(|n| n.starts_with("g-")))
+        {
+            return label.name.clone().unwrap_or_default();
+        }
+        self.weaves
+            .borrow_mut()
+            .last_mut()
+            .map_or_else(String::new, |w| {
+                w.gathers += 1;
+                format!("g-{}", w.gathers - 1)
+            })
+    }
+
+    pub fn end_weave(&self, named: &mut HashMap<String, Element>) {
+        let weave = self.weaves.borrow_mut().pop().unwrap_or_default();
+        for (name, node) in weave.hoisted {
+            place(named, Some(&name), node);
+        }
+    }
+
+    /// LIR gives every set of choices a gather. Where the author wrote none,
+    /// it only passes flow on, and ink sends the choices there directly.
+    fn skip_gather(&self, g: &lir::Container) -> bool {
+        if g.labeled || !g.children.is_empty() || self.own_end.get() == Some(g.id) {
+            return false;
+        }
+        let to = match g.body.as_slice() {
+            [] => None,
+            [only] if is_done(only) && only.provenance == g.provenance => None,
+            [
+                lir::Stmt {
+                    kind: lir::StmtKind::Divert(d),
+                    provenance,
+                },
+            ] if d.args.is_empty() && *provenance == g.provenance => match d.target {
+                lir::DivertTarget::Address(id) => Some(self.container_path(id)),
+                _ => return false,
+            },
+            _ => return false,
+        };
+        self.done.borrow_mut().insert(g.id);
+        self.skipped
+            .borrow_mut()
+            .insert(self.container_path(g.id), to);
+        true
     }
 
     /// Symbolic: `resolve` turns it into a real path once the tree is final.
@@ -264,72 +538,17 @@ impl Lookups {
     }
 }
 
-/// Recursively walk the container tree to build `DefinitionId → path` map.
-///
-/// Paths must reflect the **JSON** tree structure, not the LIR tree.
-/// When a container has choice/gather children, its body gets wrapped
-/// in an inner anonymous container at index 0, shifting all child paths.
-fn collect_container_paths(
-    container: &lir::Container,
-    path: &str,
-    out: &mut HashMap<DefinitionId, String>,
-) {
-    out.insert(container.id, path.to_string());
-    let is_root = container.kind == lir::ContainerKind::Root;
-
-    // Non-root containers with choice/gather children wrap their body
-    // in an inner container at index 0, so named children live under ".0".
-    // Exception: chain gather containers don't wrap — their body and
-    // named_content coexist in a single flat container.
-    let is_chain_gather = container.inline
-        || (container.kind == lir::ContainerKind::Gather
-            && container
-                .children
-                .iter()
-                .any(|c| c.kind == lir::ContainerKind::ChoiceTarget));
-    let will_wrap = !is_root
-        && !is_chain_gather
-        && container.children.iter().any(|c| {
-            matches!(
-                c.kind,
-                lir::ContainerKind::ChoiceTarget | lir::ContainerKind::Gather
-            )
-        });
-
-    for child in &container.children {
-        let child_name = child.name.as_deref().unwrap_or("_anon");
-        let child_path = if is_root && child.kind == lir::ContainerKind::Knot {
-            // Knots go in root named_content — path is just the name.
-            child_name.to_string()
-        } else if is_root {
-            // Non-knot root children go in the inner container at index 0.
-            format!("0.{child_name}")
-        } else if will_wrap {
-            // Children go into the inner container at index 0.
-            if path.is_empty() {
-                format!("0.{child_name}")
-            } else {
-                format!("{path}.0.{child_name}")
-            }
-        } else if path.is_empty() {
-            child_name.to_string()
-        } else {
-            format!("{path}.{child_name}")
-        };
-        collect_container_paths(child, &child_path, out);
-    }
-}
-
 // ─── Global declarations ────────────────────────────────────────────
 
 fn build_global_decl_container(program: &lir::Program, lookups: &Lookups) -> Container {
     let mut contents = Vec::new();
-    let mut has_decls = false;
+    // ink counts the root's own temps as declarations here.
+    let mut has_decls = program.root.temp_slot_count > 0;
 
     // Single ev block wrapping all declarations
     contents.push(Element::ControlCommand(ControlCommand::BeginLogicalEval));
 
-    for global in &program.globals {
+    for global in program.globals.iter().filter(|g| g.mutable) {
         let name = lookups.global_name(global.id);
         emit_const_value(&global.default, lookups, &mut contents);
         contents.push(Element::VariableAssignment(
@@ -388,14 +607,18 @@ fn build_global_decl_container(program: &lir::Program, lookups: &Lookups) -> Con
 }
 
 #[expect(clippy::cast_lossless)]
-fn emit_const_value(value: &lir::ConstValue, lookups: &Lookups, out: &mut Vec<Element>) {
+pub(crate) fn emit_const_value(value: &lir::ConstValue, lookups: &Lookups, out: &mut Vec<Element>) {
     match value {
         lir::ConstValue::Int(n) => out.push(Element::Value(InkValue::Integer(*n as i64))),
         lir::ConstValue::Float(f) => out.push(Element::Value(InkValue::Float(
             f.to_string().parse().unwrap_or(0.0),
         ))),
         lir::ConstValue::Bool(b) => out.push(Element::Value(InkValue::Bool(*b))),
-        lir::ConstValue::String(s) => out.push(Element::Value(InkValue::String(s.clone()))),
+        lir::ConstValue::String(s) => {
+            out.push(Element::ControlCommand(ControlCommand::BeginStringEval));
+            out.push(Element::Value(InkValue::String(s.clone())));
+            out.push(Element::ControlCommand(ControlCommand::EndStringEval));
+        }
         lir::ConstValue::Null => out.push(Element::Void),
         lir::ConstValue::DivertTarget(id) => {
             let path = lookups.container_path(*id);
@@ -414,7 +637,11 @@ fn emit_const_value(value: &lir::ConstValue, lookups: &Lookups, out: &mut Vec<El
                 .collect();
             out.push(Element::Value(InkValue::List(brink_json::InkList {
                 items: map,
-                origins: origin_names,
+                origins: if items.is_empty() {
+                    origin_names
+                } else {
+                    Vec::new()
+                },
             })));
         }
         _ => panic!("unsupported const"),

@@ -10,6 +10,7 @@ out=$(mktemp -d)
 cd "$here/../.."
 cargo run --release -q -p brink-compiler --features test-util --example emit_corpus -- "$root" "$out"
 cd "$here"
+node compare-ink-json-layout.mjs "$out" "$root" 0
 export root out
 (cd "$root" && find . -name story.ink -printf '%h\n' | sed 's|^\./||' | sort) |
   xargs -P4 -I{} bash -c 'r=$(timeout 10 node compare-ink-json.mjs "$out" "$root" "{}" 2>/dev/null) || true; echo "${r:-{\"c\":\"{}\",\"k\":\"timeout\"\}}"' > "$out/scores.jsonl"

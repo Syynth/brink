@@ -114,10 +114,12 @@ impl Serialize for Divert {
                 name,
                 arg_count,
             } => {
-                let len = 2 + usize::from(*conditional);
+                let len = 1 + usize::from(*arg_count > 0) + usize::from(*conditional);
                 let mut map = serializer.serialize_map(Some(len))?;
                 map.serialize_entry("x()", name)?;
-                map.serialize_entry("exArgs", arg_count)?;
+                if *arg_count > 0 {
+                    map.serialize_entry("exArgs", arg_count)?;
+                }
                 if *conditional {
                     map.serialize_entry("c", &true)?;
                 }

@@ -181,6 +181,9 @@ pub fn line_needs_eol(content: &[Stmt], diverts: &[Stmt]) -> bool {
     if only_tags {
         return false;
     }
+    if crate::lir::as_ink_writes_it() {
+        return !content.is_empty();
+    }
     match diverts.last() {
         None => match content.last() {
             Some(Stmt::Content(c)) => !content_ends_with_glue(&c.parts),
@@ -340,7 +343,17 @@ pub(super) fn lower_tag(tag: &ast::Tag, scope: &LowerScope, sink: &mut impl Lowe
             }
         }
     }
-    let remaining = text_buf.trim_end().to_string();
+    // ink takes the space off a tag only at the end of the line.
+    let mid_line = crate::lir::as_ink_writes_it()
+        && std::iter::successors(tag.syntax().last_token(), rowan::SyntaxToken::next_token)
+            .skip(1)
+            .find(|t| !t.text().trim_matches([' ', '\t']).is_empty())
+            .is_some_and(|t| !t.text().starts_with(['\n', '\r']));
+    let remaining = if mid_line {
+        text_buf
+    } else {
+        text_buf.trim_end().to_string()
+    };
     if !remaining.is_empty() {
         parts.push(ContentPart::Text(remaining));
     }

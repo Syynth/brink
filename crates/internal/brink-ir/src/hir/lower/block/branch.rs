@@ -78,7 +78,8 @@ fn lower_branch_body_from_syntax(
                 // `text -> tunnel ->`: the line's break comes after the call.
                 let has_text = acc.has_buffered_parts() || after_content_block;
                 acc.handle(&dn, scope, sink);
-                after_content_block = has_text && acc.last_returns_to_line();
+                after_content_block =
+                    has_text && (crate::lir::as_ink_writes_it() || acc.last_returns_to_line());
             }
             BranchChild::InlineLogic(il) => {
                 flush_pending_ws(&mut acc, &mut pending_ws);
@@ -163,6 +164,8 @@ fn lower_branch_body_from_syntax(
         if !ends_glue {
             acc.push_eol();
         }
+    } else if after_content_block && crate::lir::as_ink_writes_it() {
+        acc.push_eol();
     }
 
     acc.finish()
