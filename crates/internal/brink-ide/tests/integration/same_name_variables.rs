@@ -89,6 +89,148 @@ fn check_fn(body: &str, name: &str) {
 }
 
 #[test]
+fn a_block_variable_and_the_one_outside() {
+    check_fn(
+        "let y = 1;\nif x > 2 {\n  let «y = 2;\n  «y=3;\n  return «y;\n}\nreturn y;",
+        "y",
+    );
+    check_fn(
+        "let «y = 1;\nif x > 2 {\n  let y = 2;\n  y=3;\n  return y;\n}\nreturn «y;",
+        "y",
+    );
+}
+
+#[test]
+fn a_block_variable_that_starts_from_the_one_outside() {
+    check_fn(
+        "let «y = 1;\nif x > 2 {\n  let y = «y+1;\n  return y;\n}\nreturn «y;",
+        "y",
+    );
+    check_fn(
+        "let y = 1;\nif x > 2 {\n  let «y = y+1;\n  return «y;\n}\nreturn y;",
+        "y",
+    );
+}
+
+#[test]
+fn two_branches_with_their_own() {
+    check_fn(
+        "if x > 2 {\n  let «y = 1;\n  return «y;\n} else {\n  let y = 2;\n  return y;\n}",
+        "y",
+    );
+    check_fn(
+        "if x > 2 {\n  let y = 1;\n  return y;\n} else {\n  let «y = 2;\n  return «y;\n}",
+        "y",
+    );
+}
+
+#[test]
+fn the_same_name_twice_in_a_block() {
+    check_fn("let «y = 1;\nlet y = «y+1;\nreturn y;", "y");
+    check_fn("let y = 1;\nlet «y = y+1;\nreturn «y;", "y");
+}
+
+#[test]
+fn a_variable_with_the_name_of_a_parameter() {
+    check(
+        "main.brink",
+        "flow main() {\n  {q(5)}\n  -> END\n}\nfn q(«x: int): int {\n  let w = «x;\n  let x = w+1;\n  return x;\n}\n",
+        "x",
+    );
+    check_fn("let w = x;\nlet «x = w+1;\nreturn «x;", "x");
+}
+
+#[test]
+fn two_loops_with_the_same_variable() {
+    check_fn(
+        "let s = 0;\nfor «i in [1] { s = «i; }\nfor i in [2] { s = i; }\nreturn s;",
+        "i",
+    );
+    check_fn(
+        "let s = 0;\nfor i in [1] { s = i; }\nfor «i in [2] { s = «i; }\nreturn s;",
+        "i",
+    );
+}
+
+#[test]
+fn what_a_condition_binds() {
+    check_fn(
+        "let y = 1;\nif first([1]) as «y { return «y; }\nreturn y;",
+        "y",
+    );
+    check_fn(
+        "let «y = 1;\nif first([1]) as y { return y; }\nreturn «y;",
+        "y",
+    );
+}
+
+#[test]
+fn a_lambda_parameter_and_the_variable_outside() {
+    check_fn(
+        "let y = 1;\nlet f = |«y: int|: int «y+5;\nreturn y+f(x);",
+        "y",
+    );
+    check_fn(
+        "let «y = 1;\nlet f = |y: int|: int y+5;\nreturn «y+f(x);",
+        "y",
+    );
+}
+
+#[test]
+fn two_lambdas_with_the_same_parameter() {
+    check_fn(
+        "let f = |«y: int|: int «y+5;\nlet g = |y: int|: int y+6;\nreturn g(x)+f(x);",
+        "y",
+    );
+    check_fn(
+        "let f = |y: int|: int y+5;\nlet g = |«y: int|: int «y+6;\nreturn g(x)+f(x);",
+        "y",
+    );
+}
+
+#[test]
+fn a_variable_in_a_lambda_with_the_name_of_its_parameter() {
+    check_fn(
+        "let f = |«y: int|: int { let y = «y+1; y };\nreturn f(x);",
+        "y",
+    );
+    check_fn(
+        "let f = |y: int|: int { let «y = y+1; «y };\nreturn f(x);",
+        "y",
+    );
+}
+
+#[test]
+fn a_captured_variable_stays_the_same_one() {
+    check_fn(
+        "let «y = 1;\nlet f = |z: int|: int z+«y;\nreturn f(x);",
+        "y",
+    );
+}
+
+#[test]
+fn a_method_call_on_a_block_variable() {
+    check_fn(
+        "let y = 1;\nif x > 2 {\n  let «y = 2;\n  return «y.dbl();\n}\nreturn y;",
+        "y",
+    );
+}
+
+#[test]
+fn an_ink_block_variable_and_the_temp_outside() {
+    check(
+        "main.ink",
+        "-> k\n=== k ===\n~ temp y = 1\n~ {\n  temp «y = 2\n  «y = 3\n}\n{y}\n-> END\n",
+        "y",
+    );
+    check(
+        "main.ink",
+        "-> k\n=== k ===\n~ temp «y = 1\n~ {\n  temp y = 2\n  y = 3\n}\n{«y}\n-> END\n",
+        "y",
+    );
+}
+
+#[test]
 fn a_space_after_the_name_stays() {
     check_fn("let «y = 1;\n«y = 3;\nreturn «y + 5;", "y");
     check(

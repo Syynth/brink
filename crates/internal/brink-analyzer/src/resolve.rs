@@ -3,8 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use brink_format::DefinitionId;
 use brink_ir::{
     Diagnostic, DiagnosticCode, FileId, Import, LocalSymbol, RefKind, ResolutionMap, ResolvedRef,
-    Scope, SymbolIndex, SymbolInfo, SymbolKind, SymbolManifest, Visibility,
-    is_reserved_root_module,
+    SymbolIndex, SymbolInfo, SymbolKind, SymbolManifest, Visibility, is_reserved_root_module,
 };
 
 use crate::manifest::local_definition_id;
@@ -290,6 +289,7 @@ pub fn resolve_file(
         kind: SymbolKind::Temp,
         param_detail: None,
         annotation: None,
+        binding: 0,
     });
     let locals = &manifest
         .locals
@@ -590,7 +590,7 @@ fn lookup_divert(
     }
 
     // 7. Divert parameter in scope (`=== knot(-> x) ===` then `-> x`)
-    lookup_local_in_scope(locals, path, &uref.scope)
+    lookup_local_in_scope(locals, path, uref)
 }
 
 /// Is `info` reachable *only* through a **qualified-module** import
@@ -855,7 +855,7 @@ fn lookup_variable(
     let path = &uref.path;
 
     // 1. Locals (params/temps) in scope — they shadow globals
-    if let Some(id) = lookup_local_in_scope(locals, path, &uref.scope) {
+    if let Some(id) = lookup_local_in_scope(locals, path, uref) {
         return VarResult::Found(id);
     }
 
@@ -950,7 +950,7 @@ fn lookup_variable(
     // already failed steps 1-2 above (which already check locals/globals for
     // the *whole* path), so this never fires for a bare variable reference.
     if let Some((head, _rest)) = path.split_once('.') {
-        if let Some(id) = lookup_local_in_scope(locals, head, &uref.scope) {
+        if let Some(id) = lookup_local_in_scope(locals, head, uref) {
             return VarResult::Found(id);
         }
         if let Some(id) = lookup_by_name(
@@ -1095,7 +1095,7 @@ fn resolve_function(
     // `VAR`/`List` so the call falls through to the real builtin, or
     // refuse with a compile diagnostic naming the local and its type —
     // deliberately not decided here.
-    if let Some(id) = lookup_local_in_scope(locals, path, &uref.scope) {
+    if let Some(id) = lookup_local_in_scope(locals, path, uref) {
         map.push(ResolvedRef {
             file: file_id,
             range: uref.range,
@@ -1237,7 +1237,7 @@ fn resolve_function(
     // resolving to its head value.
     if uref.arg_count.is_some()
         && let Some((head, _rest)) = path.split_once('.')
-        && let Some(id) = lookup_local_in_scope(locals, head, &uref.scope).or_else(|| {
+        && let Some(id) = lookup_local_in_scope(locals, head, uref).or_else(|| {
             lookup_by_name(
                 index,
                 scope,
@@ -1444,41 +1444,33 @@ fn resolve_type_ref(
 ///
 /// A local matches if its name equals the bare name AND its scope is compatible:
 /// same knot, and either same stitch or a knot-level param (stitch=None) which
-/// is visible in all stitches. When multiple candidates match (e.g. a param and
-/// a temp with the same name), picks the closest-preceding declaration.
+/// is visible in all stitches.
+///
+/// `uref` says which variable of a block, a loop or a lambda is meant, if one
+/// is visible. The others with that name are skipped then (issue #3851).
 fn lookup_local_in_scope(
     locals: &[LocalSymbol],
     bare_name: &str,
-    scope: &Scope,
+    uref: &brink_ir::UnresolvedRef,
 ) -> Option<DefinitionId> {
-    let mut best: Option<&LocalSymbol> = None;
-
-    for local in locals {
-        if local.name != bare_name {
-            continue;
-        }
-        // Knot must match
-        if local.scope.knot != scope.knot {
-            continue;
-        }
-        // A knot-level local (stitch=None) is visible in all stitches.
-        // A stitch-level local is only visible in that stitch.
-        if local.scope.stitch.is_some() && local.scope.stitch != scope.stitch {
-            continue;
-        }
-        // Pick closest-preceding by range start
-        match best {
-            Some(prev) if local.range.start() > prev.range.start() => {
-                best = Some(local);
-            }
-            None => {
-                best = Some(local);
-            }
-            _ => {}
-        }
+    let scope = &uref.scope;
+    // A knot-level local (stitch=None) is visible in all stitches. A
+    // stitch-level local is only visible in that stitch.
+    let mut visible = locals.iter().filter(|local| {
+        local.name == bare_name
+            && local.scope.knot == scope.knot
+            && (local.scope.stitch.is_none() || local.scope.stitch == scope.stitch)
+    });
+    if let Some(binding) = uref.block_binding {
+        return visible
+            .find(|local| local.scope.stitch == scope.stitch && local.binding == binding)
+            .map(local_definition_id);
     }
-
-    best.map(|local| local_definition_id(&local.scope, &local.name, local.kind))
+    // Outside its block, a block's variable has no value. A use there still
+    // means it if there is nothing else, so that lowering can say so (`E082`).
+    visible
+        .max_by_key(|local| (local.binding == 0, local.range.start()))
+        .map(local_definition_id)
 }
 
 /// Ink built-in functions that are resolved at LIR lowering, not by the
@@ -2114,6 +2106,7 @@ mod tests {
             },
             arg_count,
             module_qualified: false,
+            block_binding: None,
         }
     }
 
@@ -2245,6 +2238,7 @@ mod tests {
             kind: SymbolKind::Temp,
             param_detail: None,
             annotation: None,
+            binding: 0,
         });
 
         let mut b = SymbolManifest::default();
@@ -3288,6 +3282,7 @@ mod tests {
             scope: Scope::default(),
             arg_count: None,
             module_qualified: false,
+            block_binding: None,
         };
         let mut map: ResolutionMap = Vec::new();
         resolve_type_ref(&index, &std_scope, referrer_file, &uref, &mut map);
@@ -3321,6 +3316,7 @@ mod tests {
             scope: Scope::default(),
             arg_count: None,
             module_qualified: false,
+            block_binding: None,
         };
         let mut map: ResolutionMap = Vec::new();
         resolve_type_ref(&index, &ImportScope::default(), FileId(0), &uref, &mut map);
@@ -3384,6 +3380,7 @@ mod tests {
             scope: Scope::default(),
             arg_count: None,
             module_qualified: false,
+            block_binding: None,
         };
         let mut map: ResolutionMap = Vec::new();
         resolve_type_ref(&index, &ImportScope::default(), FileId(0), &uref, &mut map);
@@ -3457,6 +3454,7 @@ mod tests {
             scope: Scope::default(),
             arg_count: None,
             module_qualified: false,
+            block_binding: None,
         };
         let mut map: ResolutionMap = Vec::new();
         resolve_type_ref(&index, &scope, FileId(1), &uref, &mut map);
@@ -3982,6 +3980,7 @@ mod tests {
             scope: Scope::default(),
             arg_count: None,
             module_qualified,
+            block_binding: None,
         }
     }
 
@@ -4173,6 +4172,7 @@ mod tests {
             scope: Scope::default(),
             arg_count: Some(arg_count),
             module_qualified: false,
+            block_binding: None,
         }
     }
 
@@ -4434,6 +4434,7 @@ mod tests {
             kind: SymbolKind::Param,
             param_detail: None,
             annotation: None,
+            binding: 0,
         }];
         let uref = divert_uref("target", false);
         assert_eq!(

@@ -658,7 +658,7 @@ pub fn local_signature(
     let local = manifest
         .locals
         .iter()
-        .find(|l| crate::manifest::local_definition_id(&l.scope, &l.name, l.kind) == def)?;
+        .find(|l| crate::manifest::local_definition_id(l) == def)?;
 
     let names = crate::annotations::TypeNames::new(index, host);
     let value_ty = local

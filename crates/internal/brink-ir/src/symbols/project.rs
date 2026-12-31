@@ -55,12 +55,14 @@
 //!   every other field (which *does* provably match legacy order — see that
 //!   test's module doc) byte-for-byte.
 
+use std::collections::BTreeMap;
+
 use rowan::TextRange;
 
 use crate::hir::{
     Block, BlockStmt, Choice, ChoiceSet, CondKind, Conditional, Content, ContentPart, DivertPath,
     DivertTarget, ElseBranch, ForStmt, HirFile, IfStmt, Knot, LambdaBody, LambdaExpr, LogicBlock,
-    Param, Path, Return, ReturnKind, Sequence, Stmt, StringPart, Tag, WhileStmt,
+    LogicBlockScope, Param, Path, Return, ReturnKind, Sequence, Stmt, StringPart, Tag, WhileStmt,
 };
 use crate::host_manifest::DocBlock;
 use crate::{Expr, ParamInfo, Scope, SymbolKind, VisibilityMark};
@@ -191,6 +193,21 @@ pub fn project_manifest(hir: &HirFile) -> SymbolManifest {
 #[derive(Default)]
 struct Projector {
     manifest: SymbolManifest,
+    /// The open blocks, loops and lambdas, innermost last, each with the
+    /// variables that it has declared so far. They open and close where
+    /// lowering's do (`LowerCtx::block_scopes`).
+    blocks: Vec<Vec<(String, u32)>>,
+    /// How many block variables there are so far, by knot, stitch and name.
+    block_variables: BTreeMap<(Option<String>, Option<String>, String), u32>,
+}
+
+/// How long a variable lives.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lifetime {
+    /// As long as its knot or stitch: a parameter or an ink `~ temp`.
+    Frame,
+    /// Until the block, loop or lambda that declares it ends.
+    Block,
 }
 
 impl Projector {
@@ -270,6 +287,11 @@ impl Projector {
         if path.is_empty() {
             return;
         }
+        // `y.field` is a use of `y`.
+        let head = path.split('.').next().unwrap_or(&path);
+        let block_binding = (!module_qualified)
+            .then(|| self.block_binding(head))
+            .flatten();
         self.manifest.unresolved.push(UnresolvedRef {
             path,
             range,
@@ -277,6 +299,7 @@ impl Projector {
             scope: Self::scope_of(knot, stitch),
             arg_count,
             module_qualified,
+            block_binding,
         });
     }
 
@@ -317,15 +340,51 @@ impl Projector {
         stitch: Option<&str>,
         param_detail: Option<ParamInfo>,
         annotation: Option<crate::TypeExpr>,
+        lifetime: Lifetime,
     ) {
+        let scope = Self::scope_of(knot, stitch);
+        let binding = match lifetime {
+            Lifetime::Frame => 0,
+            Lifetime::Block => {
+                let key = (scope.knot.clone(), scope.stitch.clone(), name.clone());
+                let count = self.block_variables.entry(key).or_default();
+                *count += 1;
+                *count
+            }
+        };
+        if lifetime == Lifetime::Block
+            && let Some(block) = self.blocks.last_mut()
+        {
+            block.push((name.clone(), binding));
+        }
         self.manifest.locals.push(LocalSymbol {
             name,
             range,
-            scope: Self::scope_of(knot, stitch),
+            scope,
             kind,
             param_detail,
             annotation,
+            binding,
         });
+    }
+
+    /// The [`LocalSymbol::binding`] of the block variable that `name` means
+    /// here. The same search as `LowerCtx::lookup_block_local`.
+    fn block_binding(&self, name: &str) -> Option<u32> {
+        self.blocks
+            .iter()
+            .rev()
+            .flat_map(|block| block.iter().rev())
+            .find(|(declared, _)| declared == name)
+            .map(|(_, binding)| *binding)
+    }
+
+    fn open_block(&mut self) {
+        self.blocks.push(Vec::new());
+    }
+
+    fn close_block(&mut self) {
+        self.blocks.pop();
     }
 
     /// Register a TM-2 [`crate::TypeExpr`] annotation's bare nominal leaf
@@ -415,6 +474,7 @@ impl Projector {
                 None,
                 Some(param_info(param)),
                 param.annotation.clone(),
+                Lifetime::Frame,
             );
             // Issue #2272: a param's own TM-2 annotation is a nominal
             // grammar reference in exactly the same sense as a `VAR`/
@@ -461,6 +521,7 @@ impl Projector {
                     Some(st.name.text.as_str()),
                     Some(param_info(param)),
                     param.annotation.clone(),
+                    Lifetime::Frame,
                 );
                 // Issue #2272: same param-annotation registration as a
                 // knot-level param above, scoped under this stitch.
@@ -485,9 +546,13 @@ impl Projector {
             let qualified = Self::qualify_label(knot, stitch, &name.text);
             self.push_label(qualified, name.range);
         }
+        let open = self.blocks.len();
         for stmt in &block.stmts {
             self.walk_stmt(stmt, knot, stitch);
         }
+        // A block that is split around its text (`LogicBlockScope::Opens`) ends
+        // with the one that it is in.
+        self.blocks.truncate(open);
     }
 
     fn walk_stmt(&mut self, stmt: &Stmt, knot: Option<&str>, stitch: Option<&str>) {
@@ -517,6 +582,7 @@ impl Projector {
                     stitch,
                     None,
                     t.annotation.clone(),
+                    Lifetime::Frame,
                 );
             }
             Stmt::Assignment(a) => {
@@ -654,6 +720,12 @@ impl Projector {
         if let Some(e) = &choice.condition {
             self.walk_expr(e, knot, stitch);
         }
+        // Guard-`as` binding (issue #1508) — same treatment as
+        // `walk_conditional`'s `branch.binding`/`walk_if_stmt`'s
+        // `i.binding`: index it as an ordinary local, so a `{n}` read in the
+        // choice's text or body resolves instead of raising E025.
+        self.open_block();
+        self.push_as_binding(choice.binding.as_ref(), knot, stitch);
         if let Some(c) = &choice.start_content {
             self.walk_content(c, knot, stitch);
         }
@@ -666,13 +738,8 @@ impl Projector {
         for tag in &choice.tags {
             self.walk_tag(tag, knot, stitch);
         }
-        // Guard-`as` binding (issue #1508) — same treatment as
-        // `walk_conditional`'s `branch.binding`/`walk_if_stmt`'s
-        // `i.binding`: index it as an ordinary local, scoped to the
-        // choice's own body, so a `{n}` read inside resolves instead of
-        // raising E025.
-        self.push_as_binding(choice.binding.as_ref(), knot, stitch);
         self.walk_block(&choice.body, knot, stitch);
+        self.close_block();
     }
 
     fn walk_conditional(&mut self, cond: &Conditional, knot: Option<&str>, stitch: Option<&str>) {
@@ -683,8 +750,10 @@ impl Projector {
             if let Some(e) = &branch.condition {
                 self.walk_expr(e, knot, stitch);
             }
+            self.open_block();
             self.push_as_binding(branch.binding.as_ref(), knot, stitch);
             self.walk_block(&branch.body, knot, stitch);
+            self.close_block();
         }
     }
 
@@ -707,6 +776,7 @@ impl Projector {
                 stitch,
                 None,
                 None,
+                Lifetime::Block,
             );
         }
     }
@@ -718,8 +788,14 @@ impl Projector {
     }
 
     fn walk_logic_block(&mut self, lb: &LogicBlock, knot: Option<&str>, stitch: Option<&str>) {
+        if lb.scope != LogicBlockScope::Continues {
+            self.open_block();
+        }
         for bs in &lb.stmts {
             self.walk_block_stmt(bs, knot, stitch);
+        }
+        if lb.scope == LogicBlockScope::Standalone {
+            self.close_block();
         }
     }
 
@@ -743,6 +819,7 @@ impl Projector {
                     stitch,
                     None,
                     t.annotation.clone(),
+                    Lifetime::Block,
                 );
             }
             BlockStmt::Assignment(a) => {
@@ -765,16 +842,20 @@ impl Projector {
 
     fn walk_if_stmt(&mut self, i: &IfStmt, knot: Option<&str>, stitch: Option<&str>) {
         self.walk_expr(&i.condition, knot, stitch);
+        self.open_block();
         self.push_as_binding(i.binding.as_ref(), knot, stitch);
         for s in &i.body {
             self.walk_block_stmt(s, knot, stitch);
         }
+        self.close_block();
         match &i.else_branch {
             Some(ElseBranch::ElseIf(inner)) => self.walk_if_stmt(inner, knot, stitch),
             Some(ElseBranch::Else(stmts)) => {
+                self.open_block();
                 for s in stmts {
                     self.walk_block_stmt(s, knot, stitch);
                 }
+                self.close_block();
             }
             None => {}
         }
@@ -782,14 +863,17 @@ impl Projector {
 
     fn walk_while_stmt(&mut self, w: &WhileStmt, knot: Option<&str>, stitch: Option<&str>) {
         self.walk_expr(&w.condition, knot, stitch);
+        self.open_block();
         self.push_as_binding(w.binding.as_ref(), knot, stitch);
         for s in &w.body {
             self.walk_block_stmt(s, knot, stitch);
         }
+        self.close_block();
     }
 
     fn walk_for_stmt(&mut self, f: &ForStmt, knot: Option<&str>, stitch: Option<&str>) {
         self.walk_expr(&f.iterable, knot, stitch);
+        self.open_block();
         self.push_local(
             f.var_name.text.clone(),
             f.var_name.range,
@@ -798,6 +882,7 @@ impl Projector {
             stitch,
             None,
             None,
+            Lifetime::Block,
         );
         // Two-binding map iteration (`for k, v in m`, B2 issue #1461): the
         // second binding is a local too, for hover/goto-def/rename parity
@@ -811,11 +896,13 @@ impl Projector {
                 stitch,
                 None,
                 None,
+                Lifetime::Block,
             );
         }
         for s in &f.body {
             self.walk_block_stmt(s, knot, stitch);
         }
+        self.close_block();
     }
 
     // ─── Expressions ────────────────────────────────────────────────
@@ -944,6 +1031,7 @@ impl Projector {
     /// giving hover/goto-def/rename the same handle they have on every
     /// other local).
     fn walk_lambda(&mut self, l: &LambdaExpr, knot: Option<&str>, stitch: Option<&str>) {
+        self.open_block();
         for p in &l.params {
             self.push_local(
                 p.name.text.clone(),
@@ -953,6 +1041,7 @@ impl Projector {
                 stitch,
                 None,
                 None,
+                Lifetime::Block,
             );
             // Issue #2272: a lambda param's own TM-2 annotation, same
             // registration gap as a knot/stitch param's (`project_knot`,
@@ -983,6 +1072,7 @@ impl Projector {
                 }
             }
         }
+        self.close_block();
     }
 }
 
