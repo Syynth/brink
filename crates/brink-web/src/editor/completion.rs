@@ -144,11 +144,8 @@ impl EditorSession {
         // "where cheap".
         let ref_root = brink_ide::ref_arg_root_prefix(source, abs_offset as usize);
 
-        let symbol_items = analysis
-            .index
-            .symbols
-            .values()
-            .filter(|info| brink_ide::is_visible_in_context(&ctx, info, &scope))
+        let symbol_items = brink_ide::visible_symbols(&analysis.index, &ctx, &scope)
+            .into_iter()
             .filter(|info| ref_root.is_none() || info.kind == brink_ir::SymbolKind::Variable)
             .map(|info| {
                 let is_local = matches!(
