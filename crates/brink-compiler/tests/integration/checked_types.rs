@@ -170,6 +170,24 @@ fn a_default_that_is_an_option_too() {
 }
 
 #[test]
+fn a_callback_that_is_not_pure() {
+    check(&[
+        ("let z = map(a, loud);", &["E119"]),
+        ("let z = a.map(loud);", &["E119"]),
+        ("let z = filter(a, loud_test);", &["E119"]),
+        ("let z = a.filter(loud_test);", &["E119"]),
+        ("let z = fold(a, 0, loud_order);", &["E119"]),
+        ("let z = a.fold(0, loud_order);", &["E119"]),
+        ("let z = a.sorted_by(loud_order);", &["E119"]),
+        ("let c = a; c.sort_by(loud_order);", &["E119"]),
+        ("let q = Bag { a: a }; let z = q.a.map(loud);", &["E119"]),
+        ("let z = a.map(quiet);", &[]),
+        // These may change things.
+        ("let z = a.map_each(loud);", &[]),
+    ]);
+}
+
+#[test]
 fn a_field_or_a_function_of_the_story_wins() {
     check(&[
         (
