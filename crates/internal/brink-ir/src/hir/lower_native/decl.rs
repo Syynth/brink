@@ -85,6 +85,7 @@ pub(super) fn lower_var_decl(
     };
     let value = lower_expr(file_id, &value_node, diags);
     let doc = lower_doc_comment(file_id, node.doc(), DocPolicy::VALUE, diags);
+    let was = super::annotation::was_record(file_id, node.syntax(), &name, diags);
     Some(VarDecl {
         ptr: native_provenance(file_id, NodeClass::VarDecl, node.syntax()),
         name,
@@ -93,7 +94,7 @@ pub(super) fn lower_var_decl(
         annotation: binding_annotation(node.type_annotation().as_ref()),
         doc,
         visibility: visibility_mark(node.is_pub()),
-        was: None,
+        was,
     })
 }
 
@@ -114,6 +115,7 @@ pub(super) fn lower_const_decl(
     };
     let value = lower_expr(file_id, &value_node, diags);
     let doc = lower_doc_comment(file_id, node.doc(), DocPolicy::VALUE, diags);
+    let was = super::annotation::was_record(file_id, node.syntax(), &name, diags);
     Some(ConstDecl {
         ptr: native_provenance(file_id, NodeClass::ConstDecl, node.syntax()),
         name,
@@ -121,7 +123,7 @@ pub(super) fn lower_const_decl(
         annotation: binding_annotation(node.type_annotation().as_ref()),
         doc,
         visibility: visibility_mark(node.is_pub()),
-        was: None,
+        was,
     })
 }
 
@@ -154,13 +156,14 @@ pub(super) fn lower_flags_decl(
         })
         .collect();
     let doc = lower_doc_comment(file_id, node.doc(), DocPolicy::VALUE, diags);
+    let was = super::annotation::was_record(file_id, node.syntax(), &name, diags);
     Some(ListDecl {
         ptr: native_provenance(file_id, NodeClass::ListDecl, node.syntax()),
         name,
         members,
         doc,
         visibility: visibility_mark(node.is_pub()),
-        was: None,
+        was,
     })
 }
 
@@ -258,6 +261,7 @@ pub(super) fn lower_extern_decl(
     )]
     let param_count = params.len() as u8;
     let doc = lower_doc_comment(file_id, node.doc(), DocPolicy::EXTERNAL, diags);
+    let was = super::annotation::was_record(file_id, node.syntax(), &name, diags);
     Some(ExternalDecl {
         ptr: native_provenance(file_id, NodeClass::ExternalDecl, node.syntax()),
         name,
@@ -265,7 +269,7 @@ pub(super) fn lower_extern_decl(
         params,
         doc,
         visibility: visibility_mark(node.is_pub()),
-        was: None,
+        was,
     })
 }
 

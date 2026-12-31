@@ -249,6 +249,84 @@ fn the_file_level_was_record_is_still_consumed() {
     );
 }
 
+// ── `@[was(old_name)]`: a renamed declaration ───────────────────────
+
+#[test]
+fn a_bare_name_records_what_a_declaration_was_called() {
+    let (hir, diags) = lower(
+        "@[was(\"story::old\")]\n\
+         @[was(hp)]\n\
+         var health = 7\n\
+         @[was(max)]\n\
+         /// The most there can be.\n\
+         const limit = 9\n\
+         @[was(loot)]\n\
+         flags gear = sword, shield\n\
+         @[was(beep)]\n\
+         extern ring()\n\
+         @[was(cure)]\n\
+         @[effects(pure)]\n\
+         fn heal(): int {\n  return 1;\n}\n\
+         @[was(camp)]\n\
+         flow base() {\n\
+         \x20 @[was(fire)]\n\
+         \x20 flow hearth() {\n    Hi.\n  }\n\
+         }\n",
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+    let name = |was: &Option<(String, _)>| was.as_ref().map(|(old, _)| old.clone());
+    assert_eq!(
+        [
+            name(&hir.module.as_ref().expect("the file's record").was),
+            name(&hir.variables[0].was),
+            name(&hir.constants[0].was),
+            name(&hir.lists[0].was),
+            name(&hir.externals[0].was),
+            name(&hir.knots[0].was),
+            name(&hir.knots[1].was),
+            name(&hir.knots[1].stitches[0].was),
+        ],
+        [
+            "story::old",
+            "hp",
+            "max",
+            "loot",
+            "beep",
+            "cure",
+            "camp",
+            "base.fire"
+        ]
+        .map(|old| Some(old.to_owned())),
+    );
+}
+
+#[test]
+fn a_wrong_record_is_reported() {
+    for (source, code) in [
+        ("@[was]\nvar hp = 1\n", DiagnosticCode::E132),
+        ("@[was()]\nvar hp = 1\n", DiagnosticCode::E132),
+        ("@[was(mp, sp)]\nvar hp = 1\n", DiagnosticCode::E132),
+        ("@[was(5)]\nvar hp = 1\n", DiagnosticCode::E132),
+        ("@[was(mp(sp))]\nvar hp = 1\n", DiagnosticCode::E132),
+        ("@[was(mp = sp)]\nvar hp = 1\n", DiagnosticCode::E132),
+        ("@[was(hp)]\nvar hp = 1\n", DiagnosticCode::E095),
+        ("@[was(hp)]\nflow hp() {\n  Hi.\n}\n", DiagnosticCode::E095),
+        ("@[was(mp)]\n@[was(sp)]\nvar hp = 1\n", DiagnosticCode::E048),
+        (
+            "@[was(npc)]\nstruct Npc {\n  hp: int\n}\n",
+            DiagnosticCode::E112,
+        ),
+        ("var hp = 1\n@[was(mp)]\n", DiagnosticCode::E112),
+        (
+            "flow main() {\n  @[was(mp)]\n  Hi.\n}\n",
+            DiagnosticCode::E112,
+        ),
+    ] {
+        let (_, diags) = lower(source);
+        assert_eq!(codes(&diags), [code], "{source}");
+    }
+}
+
 // ── Erasure ──────────────────────────────────────────────────────────
 
 /// An annotation line is *consumed*, never content: neither a well-placed
