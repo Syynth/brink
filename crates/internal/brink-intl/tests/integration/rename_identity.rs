@@ -377,3 +377,37 @@ fn compile_locale_rebinds_a_stale_locale_file_through_the_alias_table() {
         "the overlay must be keyed on the post-rename id"
     );
 }
+
+/// Issue #3869: a `.brink` file has the same record, `@[was(old_name)]`.
+#[test]
+fn a_renamed_native_flow_keeps_its_translations() {
+    let compile = |source: &str| {
+        let dir = std::env::temp_dir().join(format!("brink_intl_rename_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("main.brink");
+        std::fs::write(&path, source).unwrap();
+        let options = brink_compiler::AnalysisOptions::default();
+        let compiled = brink_compiler::compile_path_with_options(&path, options);
+        std::fs::remove_dir_all(&dir).unwrap();
+        compiled.unwrap().data
+    };
+    let before = "flow hub() {\n  Welcome.\n  -> market\n  flow market() {\n    Fish, mostly.\n    -> END\n  }\n}\n";
+    let after = before
+        .replace("flow hub", "@[was(hub)]\nflow plaza")
+        .replace("  flow market", "  @[was(market)]\n  flow bazaar")
+        .replace("-> market", "-> bazaar");
+    let (before, after) = (compile(before), compile(&after));
+
+    let translated = fully_translated(&before);
+    let regenerated = brink_intl::regenerate_lines(
+        &brink_intl::export_lines(&after, 0),
+        &translated,
+        &after.alias_table,
+    );
+    for (old, new) in [("hub", "plaza"), ("hub.market", "plaza.bazaar")] {
+        let expected = translated_in_scope(&translated, &scope_id_of(&before, old));
+        assert!(expected > 0, "{old}");
+        let found = translated_in_scope(&regenerated, &scope_id_of(&after, new));
+        assert_eq!(found, expected, "{new}");
+    }
+}

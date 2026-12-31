@@ -517,8 +517,7 @@ pub struct Backend {
 /// wiring site — and the equivalent one in `publish_all_diagnostics` — had
 /// no dialect check at all).
 ///
-/// A `.brink` file gets none either: it can't record a declaration's old name
-/// (issue #3854).
+/// A `.brink` file has its record with any dialect.
 fn rename_suspicion_diags(
     previous_manifests: &Mutex<HashMap<brink_ir::FileId, brink_ir::SymbolManifest>>,
     dialect: Dialect,
@@ -527,7 +526,7 @@ fn rename_suspicion_diags(
     new_manifest: &brink_ir::SymbolManifest,
     idx: &LineIndex,
 ) -> Vec<tower_lsp::lsp_types::Diagnostic> {
-    if dialect != Dialect::Brink || is_native_path(path) {
+    if dialect != Dialect::Brink && !is_native_path(path) {
         return Vec::new();
     }
     let previous = previous_manifests
@@ -536,7 +535,7 @@ fn rename_suspicion_diags(
     previous.as_ref().map_or_else(Vec::new, |previous| {
         brink_ide::rename_detection::detect_undeclared_renames(previous, new_manifest)
             .iter()
-            .map(|s| convert::rename_suspicion_to_lsp(s, idx))
+            .map(|s| convert::rename_suspicion_to_lsp(s, is_native_path(path), idx))
             .collect()
     })
 }
@@ -4742,13 +4741,14 @@ mod tests {
 
         let native = rename_suspicion_diags(
             &previous_manifests,
-            Dialect::Brink,
+            Dialect::StrictInk,
             "main.brink",
             file_id,
             &new_manifest,
             &idx,
         );
-        assert!(native.is_empty(), "`.brink` has no `#@was`: {native:?}");
+        assert_eq!(native.len(), 1, "{native:?}");
+        assert!(native[0].message.contains("`@[was(hub)]`"), "{native:?}");
     }
 
     /// Build the `NumberOrString::String` code value `diagnostic_to_lsp`/
