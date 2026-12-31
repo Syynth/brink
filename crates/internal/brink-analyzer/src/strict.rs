@@ -2134,6 +2134,39 @@ mod tests {
         );
     }
 
+    /// Issue #3878: a `let` has the type of the annotated variable it copies,
+    /// so a wrong use of the copy is an error. The param is still checked
+    /// against its own annotation.
+    #[test]
+    fn native_a_let_has_the_type_of_the_annotated_param_it_copies() {
+        for (body, expected) in [
+            ("let y = v; return y;", vec![]),
+            ("let y = v; let z = y; return z;", vec![]),
+            (
+                "let f = |x: int| { let y = v; y + x }; return f(1);",
+                vec![],
+            ),
+            (
+                "let y = v; y = \"s\"; return 1;",
+                vec![DiagnosticCode::E066],
+            ),
+            ("let y = v; return len(y + \"s\");", vec![]),
+            (
+                "let y = v; takes_text(y); return 1;",
+                vec![DiagnosticCode::E066],
+            ),
+            (
+                "let y = v; let z = v + \"s\"; return 1;",
+                vec![DiagnosticCode::E063],
+            ),
+        ] {
+            let diags = native_strict_diags(&format!(
+                "fn takes_text(s: string) {{ }}\nfn f(v: int): int {{ {body} }}\n"
+            ));
+            assert_eq!(codes(&diags), expected, "{body}: {diags:?}");
+        }
+    }
+
     #[test]
     fn native_unresolvable_param_annotation_still_escapes() {
         // The firewall exempts a *resolvable* annotation only

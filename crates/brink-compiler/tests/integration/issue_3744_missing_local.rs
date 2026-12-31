@@ -342,7 +342,7 @@ fn every_capture_shape_runs() {
         ("method receiver", "|x: int| p.total()", "int", "3"),
         (
             "let initializer",
-            "|x: int| { let y: int = v; y + x }",
+            "|x: int| { let y = v; y + x }",
             "int",
             "8",
         ),
@@ -396,7 +396,7 @@ fn every_capture_shape_runs() {
         ),
         (
             "assigned value",
-            "|x: int| { let y: int = 0; y = v; y }",
+            "|x: int| { let y = 0; y = v; y }",
             "int",
             "7",
         ),
@@ -408,7 +408,7 @@ fn every_capture_shape_runs() {
         ),
         (
             "shadowed after a read",
-            "|x: int| { let v: int = v + 1; v }",
+            "|x: int| { let v = v + 1; v }",
             "int",
             "8",
         ),
