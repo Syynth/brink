@@ -2367,6 +2367,27 @@ mod tests {
         assert!(near.extra_edits.is_empty());
     }
 
+    /// Issues #3852 and #3857.
+    #[test]
+    fn a_brink_function_completes_its_locals_and_the_built_ins() {
+        let main = "fn q(lead: int): int {\n  let less = 1;\n  return le;\n}\n";
+        let tree = Tree::new("native_completions", &[("main.brink", main)]);
+        let (mut session, _, config) = open_tree_with_config(&tree);
+        let _ = analyze(&mut session, &config, 1);
+        let offset = main.find("le;").expect("typed") + 2;
+        let QueryResult::Completions(items) = answer(
+            &mut session,
+            &QueryKind::Completions {
+                path: "main.brink".to_owned(),
+                offset: u32::try_from(offset).expect("small"),
+            },
+        ) else {
+            panic!("completions must answer");
+        };
+        let labels: Vec<&str> = items.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels[..3], ["lead", "less", "len"], "{labels:?}");
+    }
+
     #[test]
     fn an_include_path_completes_the_files_not_yet_included() {
         // #3731: from the main file's folder, not itself, not one it

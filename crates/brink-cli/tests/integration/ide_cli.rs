@@ -334,6 +334,25 @@ fn hover_describes_a_symbol() {
     fs::remove_file(&f).ok();
 }
 
+/// Issue #3857: a `.brink` file has brink's own functions without a setting.
+#[test]
+fn signature_of_a_built_in_in_a_brink_file() {
+    let dir = std::env::temp_dir().join(format!("brink-ide-{}-builtin", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("main.brink");
+    fs::write(&f, "fn q(): int {\n  return len(\"abc\");\n}\n").unwrap();
+    let out = brink()
+        .args(["ide", "signature", "--at", "main.brink:2:14", "-e"])
+        .arg("main.brink")
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+    let s = String::from_utf8(out.stdout).unwrap();
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert!(s.contains("len("), "{s}{error}");
+}
+
 #[test]
 fn signature_at_a_call_shows_params() {
     let f = write("sig", CALL_FIXTURE);

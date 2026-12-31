@@ -70,8 +70,13 @@ impl EditorSession {
         };
 
         let abs_offset = self.to_absolute(path, view, offset);
-        let mut ctx = brink_ide::detect_completion_context(source, abs_offset as usize);
-        let scope = brink_ide::cursor_scope(source, abs_offset as usize);
+        let db = self.session.db();
+        let (Some((ctx, scope)), Some(rules)) = (
+            brink_ide::completion_position(db, file_id, abs_offset as usize),
+            db.rules(file_id),
+        ) else {
+            return "[]".to_owned();
+        };
 
         // Cue-name completion (issue #2134, `docs/prose-dialect-spec.md`
         // §5): every `@NAME` cue harvested anywhere in the project — not
@@ -81,45 +86,25 @@ impl EditorSession {
         // the same Eq-cutoff reason `resolution_index_query` exists for the
         // symbol index.
         //
-        // `detect_completion_context` is dialect-agnostic (review finding on
-        // #2134, minor): it classifies purely from source text, so a plain
-        // ink prose line that happens to start with `@` is misread as the
-        // same `CueName` position, even though ink's grammar has no cue
-        // syntax at all (`cue_names_are_never_harvested_from_the_ink_frontend`,
-        // `brink-analyzer`) — an ink file's own harvest contribution is
-        // always empty, project-wide harvest from *other* native files
-        // notwithstanding. Gate on the file's own language (native `.brink`
-        // vs ink), not on whether the harvest happens to be empty right now:
-        // a native file with zero declared cues anywhere in the project is
-        // still a genuine (if currently empty) cue position and must keep
-        // returning no items rather than falling back to ordinary symbols —
-        // exactly what `cue_name_completion_offers_nothing_but_harvested_cues`
-        // pins. Only an ink file — which can never mean a cue, regardless of
-        // harvest state — downgrades `ctx` to `General` here.
+        // A project without any cue yet offers nothing, rather than falling
+        // back to ordinary symbols.
         if matches!(ctx, brink_ide::CompletionContext::CueName) {
-            if is_native_path(path) {
-                let names = self.session.db().harvest_completion_names();
-                let items: Vec<CompletionItemJs> = names
-                    .cues
-                    .iter()
-                    .map(|name| CompletionItemJs {
-                        name: name.clone(),
-                        kind: "cue".to_owned(),
-                        ..Default::default()
-                    })
-                    .collect();
-                return serde_json::to_string(&items).unwrap_or_default();
-            }
-            ctx = brink_ide::CompletionContext::General;
+            let names = db.harvest_completion_names();
+            let items: Vec<CompletionItemJs> = names
+                .cues
+                .iter()
+                .map(|name| CompletionItemJs {
+                    name: name.clone(),
+                    kind: "cue".to_owned(),
+                    ..Default::default()
+                })
+                .collect();
+            return serde_json::to_string(&items).unwrap_or_default();
         }
 
-        // An `INCLUDE` path (#3731) completes the files it can name; the
-        // native surface has no `INCLUDE`, so there it is ordinary text.
+        // An `INCLUDE` path (#3731) completes the files it can name.
         if let brink_ide::CompletionContext::IncludePath { start } = ctx {
-            if !is_native_path(path) {
-                return self.include_completions(path, source, start, offset, abs_offset);
-            }
-            ctx = brink_ide::CompletionContext::General;
+            return self.include_completions(path, source, start, offset, abs_offset);
         }
 
         // Auto-import (#312 F): symbols declared in files NOT reachable from the
@@ -211,11 +196,11 @@ impl EditorSession {
         items.extend(symbol_items);
 
         // Stdlib slice 1 completion (docs/t1b-surface-spec.md §5, #589,
-        // #600) — brink dialect only ("never offered in StrictInk"); an
+        // #600), except in strict ink; an
         // author-defined symbol of the same name is already offered above
         // (shadowing, per §5), mirroring brink-lsp's `completion` handler.
         items.extend(
-            brink_ide::stdlib_completions(&ctx, self.dialect)
+            brink_ide::stdlib_completions(&ctx, rules)
                 .iter()
                 .map(|f| CompletionItemJs {
                     name: f.name.to_owned(),
@@ -227,18 +212,4 @@ impl EditorSession {
 
         serde_json::to_string(&items).unwrap_or_default()
     }
-}
-
-/// Whether `path` names a native `.brink` file — the only frontend whose
-/// grammar has cue (`@NAME`) syntax at all
-/// (`cue_names_are_never_harvested_from_the_ink_frontend`, `brink-analyzer`).
-/// A deliberate, minimal duplicate of `brink-db`'s own `file_language`
-/// extension check (crate-private there), used by
-/// [`EditorSession::completions_impl`]'s cue-completion gate (review finding
-/// on #2134, minor) to tell "an ink prose line that happens to start with
-/// `@`" apart from a real native cue position.
-fn is_native_path(path: &str) -> bool {
-    std::path::Path::new(path)
-        .extension()
-        .is_some_and(|ext| ext == "brink")
 }

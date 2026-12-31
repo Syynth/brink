@@ -398,11 +398,14 @@ impl EditorSession {
         };
 
         let abs_offset = self.to_absolute(path, view, offset);
-        match brink_ide::signature::signature_help_with_dialect(
+        let Some(rules) = self.session.db().rules(file_id) else {
+            return "null".to_owned();
+        };
+        match brink_ide::signature::signature_help_with_builtins(
             analysis,
             source,
             abs_offset as usize,
-            self.dialect,
+            rules,
         ) {
             Some(info) => {
                 let js = SignatureInfoJs {
