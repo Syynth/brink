@@ -50,14 +50,7 @@ fn compile_result_json(
                 .iter()
                 // `filter_map`: a `[lints] allow` code produces no
                 // diagnostic at all (#3173).
-                .filter_map(|d| {
-                    diagnostic_to_js(
-                        d,
-                        &source_of(&d.path),
-                        options.type_policy(),
-                        &options.lints,
-                    )
-                })
+                .filter_map(|d| diagnostic_to_js(d, &source_of(&d.path), &options.lints))
                 .collect();
 
             let mut bytes = Vec::new();
@@ -80,14 +73,7 @@ fn compile_result_json(
                     diagnostics = diags
                         .iter()
                         // `filter_map`: `[lints] allow` suppresses (#3173).
-                        .filter_map(|d| {
-                            diagnostic_to_js(
-                                d,
-                                &source_of(&d.path),
-                                options.type_policy(),
-                                &options.lints,
-                            )
-                        })
+                        .filter_map(|d| diagnostic_to_js(d, &source_of(&d.path), &options.lints))
                         .collect();
                 }
                 other => {

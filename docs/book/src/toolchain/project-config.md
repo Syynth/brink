@@ -208,10 +208,6 @@ suppression that silently does nothing is never allowed.
 Only codes whose *default* severity is not `Error` are overridable at all —
 a diagnostic that is a hard error by default (e.g. a parse error) can never
 be downgraded through `[lints]`; the table is never even consulted for it.
-`E063` (annotation-vs-inference mismatch) is a special case worth knowing:
-its own *base* severity is `types`-policy-dependent (`Error` under `types =
-strict`), so a `[lints]` entry for it is only ever consulted under `types =
-gradual`.
 
 A key that isn't a real diagnostic code, or names a non-overridable one, is
 never merged into the resolved policy — it's reported as a warning (the same

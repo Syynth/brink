@@ -148,20 +148,13 @@ pub fn resolve_type_policy(dialect: crate::Dialect, explicit: Option<TypePolicy>
 }
 
 /// The severity a diagnostic code should actually be reported at, given the
-/// project's `types` policy and resolved `[lints]` policy — the single seam
+/// project's resolved `[lints]` policy — the single seam
 /// every diagnostic-partitioning site must call instead of the raw
 /// [`brink_ir::DiagnosticCode::severity`] default.
 ///
 /// Resolution order:
 ///
-/// 1. **Type-policy carve-out** (the #640-round ruling: "TM-3's
-///    strict-policy wiring, which must run inference anyway, is where E063
-///    starts firing in production") — `E063` (annotation-vs-inference
-///    mismatch) is `Warning` under `types = gradual` but `Error` under
-///    `types = strict`. Every other code's *base* severity is
-///    policy-independent and comes straight from
-///    [`brink_ir::DiagnosticCode::severity`].
-/// 2. **Hard-error exemption** (issue #1160): if the base severity is
+/// 1. **Hard-error exemption** (issue #1160): if the base severity is
 ///    already `Error` AND the code is not a **compat-deny** tier member
 ///    (issue #3373, RULED 2026-09-01 — [`brink_ir::DiagnosticCode::is_compat_deny`]),
 ///    `lints` is never consulted — a code that is a hard error by default
@@ -173,16 +166,16 @@ pub fn resolve_type_policy(dialect: crate::Dialect, explicit: Option<TypePolicy>
 ///    `Error`-base **compat-deny** member since issue #3373) *is* reachable;
 ///    the exemption is specifically about an `Error`-default code that is
 ///    NOT a compat-deny member.
-/// 3. **`[lints]` per-code override**: `Deny` → `Error`; `Allow` → `None`,
+/// 2. **`[lints]` per-code override**: `Deny` → `Error`; `Allow` → `None`,
 ///    the diagnostic is SUPPRESSED and callers must drop it (#3173);
 ///    `Info`/`Hint` (issue #1162) →
-///    `Severity::Info`/`Severity::Hint`, also immune to step 4 — an author
+///    `Severity::Info`/`Severity::Hint`, also immune to step 3 — an author
 ///    who deliberately down-leveled a code to an advisory tier does not want
 ///    `deny-warnings` escalating it back past `Warning`, the same reasoning
 ///    `Allow`'s immunity already rests on; `Warn` → `Severity::Warning`
 ///    unconditionally (an explicit ask to promote an `Info`/`Hint`-base code
 ///    up a tier, or to restate a `Warning`-base code's own default).
-/// 4. **`deny-warnings`**: *no* override, resolving to the base severity —
+/// 3. **`deny-warnings`**: *no* override, resolving to the base severity —
 ///    becomes `Error` if that base is `Warning` and `lints.deny_warnings` is
 ///    set (the `-D warnings` equivalent); an `Info`/`Hint`-base code with no
 ///    override is never touched by `deny-warnings` (issue #1674: the
@@ -203,14 +196,9 @@ pub fn resolve_type_policy(dialect: crate::Dialect, explicit: Option<TypePolicy>
 #[must_use]
 pub fn effective_severity(
     code: brink_ir::DiagnosticCode,
-    types: TypePolicy,
     lints: &LintPolicy,
 ) -> Option<brink_ir::Severity> {
-    let base = if code == brink_ir::DiagnosticCode::E063 && types == TypePolicy::Strict {
-        brink_ir::Severity::Error
-    } else {
-        code.severity()
-    };
+    let base = code.severity();
 
     if base == brink_ir::Severity::Error && !code.is_compat_deny() {
         // A hard error is never suppressible — `validate_lint_code` refuses
@@ -3933,42 +3921,18 @@ mod tests {
 
     // ── effective_severity ──────────────────────────────────────────
 
+    /// Only the strict typing checks report `E063`, so nothing about the
+    /// project's settings can make it less than an error.
     #[test]
-    fn effective_severity_e063_is_warning_under_gradual() {
-        assert_eq!(
-            effective_severity(
-                DiagnosticCode::E063,
-                TypePolicy::Gradual,
-                &LintPolicy::default()
-            ),
-            Some(brink_ir::Severity::Warning)
-        );
-    }
-
-    #[test]
-    fn effective_severity_e063_is_error_under_strict() {
-        assert_eq!(
-            effective_severity(
-                DiagnosticCode::E063,
-                TypePolicy::Strict,
-                &LintPolicy::default()
-            ),
-            Some(brink_ir::Severity::Error)
-        );
-    }
-
-    #[test]
-    fn effective_severity_other_codes_are_policy_independent() {
-        // A code with no strict-conditional carve-out keeps its default
-        // severity regardless of policy — only E063 is ever conditioned.
-        for policy in [TypePolicy::Gradual, TypePolicy::Strict] {
+    fn e063_is_an_error_whatever_the_lints_say() {
+        for level in [LintLevel::Allow, LintLevel::Warn, LintLevel::Info] {
+            let lints = LintPolicy {
+                overrides: BTreeMap::from([("E063".to_owned(), level)]),
+                deny_warnings: false,
+            };
             assert_eq!(
-                effective_severity(DiagnosticCode::E065, policy, &LintPolicy::default()),
-                Some(DiagnosticCode::E065.severity())
-            );
-            assert_eq!(
-                effective_severity(DiagnosticCode::E022, policy, &LintPolicy::default()),
-                Some(DiagnosticCode::E022.severity())
+                effective_severity(DiagnosticCode::E063, &lints),
+                Some(brink_ir::Severity::Error)
             );
         }
     }
@@ -3977,22 +3941,14 @@ mod tests {
 
     #[test]
     fn absent_lints_table_is_byte_identical_to_default_severity() {
-        // Every non-E063 code, under both policies, with an empty
-        // `LintPolicy`: must match `DiagnosticCode::severity()` exactly —
-        // the "absent table = today's behavior" acceptance criterion.
-        for policy in [TypePolicy::Gradual, TypePolicy::Strict] {
-            for code in [
-                DiagnosticCode::E014,
-                DiagnosticCode::E022,
-                DiagnosticCode::E025,
-                DiagnosticCode::E037,
-            ] {
-                assert_eq!(
-                    effective_severity(code, policy, &LintPolicy::default()),
-                    Some(code.severity()),
-                    "code {code:?} under {policy:?} must be unaffected by an empty LintPolicy"
-                );
-            }
+        // An empty `LintPolicy` must match `DiagnosticCode::severity()`
+        // exactly.
+        for code in DiagnosticCode::ALL {
+            assert_eq!(
+                effective_severity(*code, &LintPolicy::default()),
+                Some(code.severity()),
+                "{code:?}"
+            );
         }
     }
 
@@ -4005,7 +3961,7 @@ mod tests {
             deny_warnings: false,
         };
         assert_eq!(
-            effective_severity(DiagnosticCode::E014, TypePolicy::Gradual, &lints),
+            effective_severity(DiagnosticCode::E014, &lints),
             Some(brink_ir::Severity::Error)
         );
     }
@@ -4020,10 +3976,7 @@ mod tests {
             overrides: BTreeMap::from([("E014".to_owned(), LintLevel::Allow)]),
             deny_warnings: false,
         };
-        assert_eq!(
-            effective_severity(DiagnosticCode::E014, TypePolicy::Gradual, &lints),
-            None
-        );
+        assert_eq!(effective_severity(DiagnosticCode::E014, &lints), None);
     }
 
     // ── effective_severity: [lints] info/hint tier (issue #1162) ────
@@ -4035,7 +3988,7 @@ mod tests {
             deny_warnings: false,
         };
         assert_eq!(
-            effective_severity(DiagnosticCode::E014, TypePolicy::Gradual, &lints),
+            effective_severity(DiagnosticCode::E014, &lints),
             Some(brink_ir::Severity::Info)
         );
     }
@@ -4047,7 +4000,7 @@ mod tests {
             deny_warnings: false,
         };
         assert_eq!(
-            effective_severity(DiagnosticCode::E014, TypePolicy::Gradual, &lints),
+            effective_severity(DiagnosticCode::E014, &lints),
             Some(brink_ir::Severity::Hint)
         );
     }
@@ -4062,7 +4015,7 @@ mod tests {
             deny_warnings: true,
         };
         assert_eq!(
-            effective_severity(DiagnosticCode::E014, TypePolicy::Gradual, &lints_info),
+            effective_severity(DiagnosticCode::E014, &lints_info),
             Some(brink_ir::Severity::Info)
         );
         let lints_hint = LintPolicy {
@@ -4070,7 +4023,7 @@ mod tests {
             deny_warnings: true,
         };
         assert_eq!(
-            effective_severity(DiagnosticCode::E014, TypePolicy::Gradual, &lints_hint),
+            effective_severity(DiagnosticCode::E014, &lints_hint),
             Some(brink_ir::Severity::Hint)
         );
     }
@@ -4085,7 +4038,7 @@ mod tests {
             deny_warnings: false,
         };
         assert_eq!(
-            effective_severity(DiagnosticCode::E025, TypePolicy::Gradual, &lints),
+            effective_severity(DiagnosticCode::E025, &lints),
             Some(brink_ir::Severity::Error)
         );
     }
@@ -4097,11 +4050,11 @@ mod tests {
             deny_warnings: true,
         };
         assert_eq!(
-            effective_severity(DiagnosticCode::E014, TypePolicy::Gradual, &lints),
+            effective_severity(DiagnosticCode::E014, &lints),
             Some(brink_ir::Severity::Error)
         );
         assert_eq!(
-            effective_severity(DiagnosticCode::E022, TypePolicy::Gradual, &lints),
+            effective_severity(DiagnosticCode::E022, &lints),
             Some(brink_ir::Severity::Error)
         );
     }
@@ -4116,10 +4069,7 @@ mod tests {
             overrides: BTreeMap::from([("E014".to_owned(), LintLevel::Allow)]),
             deny_warnings: true,
         };
-        assert_eq!(
-            effective_severity(DiagnosticCode::E014, TypePolicy::Gradual, &lints),
-            None
-        );
+        assert_eq!(effective_severity(DiagnosticCode::E014, &lints), None);
     }
 
     #[test]
@@ -4133,7 +4083,7 @@ mod tests {
             deny_warnings: false,
         };
         assert_eq!(
-            effective_severity(DiagnosticCode::E025, TypePolicy::Gradual, &lints),
+            effective_severity(DiagnosticCode::E025, &lints),
             Some(brink_ir::Severity::Error)
         );
     }
@@ -4145,7 +4095,7 @@ mod tests {
             deny_warnings: false,
         };
         assert_eq!(
-            effective_severity(DiagnosticCode::E014, TypePolicy::Gradual, &lints),
+            effective_severity(DiagnosticCode::E014, &lints),
             Some(brink_ir::Severity::Error)
         );
     }
@@ -4164,7 +4114,7 @@ mod tests {
             deny_warnings: true,
         };
         assert_eq!(
-            effective_severity(DiagnosticCode::E014, TypePolicy::Gradual, &lints),
+            effective_severity(DiagnosticCode::E014, &lints),
             Some(brink_ir::Severity::Error)
         );
     }
@@ -4186,11 +4136,7 @@ mod tests {
             "E157 is the off/info-by-default lint issue #1674 rules for"
         );
         assert_eq!(
-            effective_severity(
-                DiagnosticCode::E157,
-                TypePolicy::Gradual,
-                &LintPolicy::default()
-            ),
+            effective_severity(DiagnosticCode::E157, &LintPolicy::default()),
             Some(brink_ir::Severity::Info)
         );
     }
@@ -4205,7 +4151,7 @@ mod tests {
             deny_warnings: true,
         };
         assert_eq!(
-            effective_severity(DiagnosticCode::E157, TypePolicy::Gradual, &lints),
+            effective_severity(DiagnosticCode::E157, &lints),
             Some(brink_ir::Severity::Info)
         );
     }
@@ -4217,7 +4163,7 @@ mod tests {
             deny_warnings: false,
         };
         assert_eq!(
-            effective_severity(DiagnosticCode::E157, TypePolicy::Gradual, &lints),
+            effective_severity(DiagnosticCode::E157, &lints),
             Some(brink_ir::Severity::Warning)
         );
     }
@@ -4229,7 +4175,7 @@ mod tests {
             deny_warnings: true,
         };
         assert_eq!(
-            effective_severity(DiagnosticCode::E157, TypePolicy::Gradual, &lints),
+            effective_severity(DiagnosticCode::E157, &lints),
             Some(brink_ir::Severity::Error)
         );
     }
@@ -4241,7 +4187,7 @@ mod tests {
             deny_warnings: false,
         };
         assert_eq!(
-            effective_severity(DiagnosticCode::E157, TypePolicy::Gradual, &lints),
+            effective_severity(DiagnosticCode::E157, &lints),
             Some(brink_ir::Severity::Error)
         );
     }
@@ -4253,7 +4199,7 @@ mod tests {
             deny_warnings: true,
         };
         assert_eq!(
-            effective_severity(DiagnosticCode::E157, TypePolicy::Gradual, &lints),
+            effective_severity(DiagnosticCode::E157, &lints),
             Some(brink_ir::Severity::Hint),
             "an explicit Hint downgrade must stay immune to deny-warnings too"
         );
@@ -4270,7 +4216,7 @@ mod tests {
             deny_warnings: true,
         };
         assert_eq!(
-            effective_severity(DiagnosticCode::E157, TypePolicy::Gradual, &lints),
+            effective_severity(DiagnosticCode::E157, &lints),
             None,
             "an Info-base code set to allow is suppressed, not left at Info"
         );
@@ -4293,11 +4239,7 @@ mod tests {
             "the compat-deny tier keeps inklecate's own rejection as the default"
         );
         assert_eq!(
-            effective_severity(
-                DiagnosticCode::E194,
-                TypePolicy::Gradual,
-                &LintPolicy::default()
-            ),
+            effective_severity(DiagnosticCode::E194, &LintPolicy::default()),
             Some(brink_ir::Severity::Error)
         );
     }
@@ -4309,7 +4251,7 @@ mod tests {
             deny_warnings: false,
         };
         assert_eq!(
-            effective_severity(DiagnosticCode::E194, TypePolicy::Gradual, &lints),
+            effective_severity(DiagnosticCode::E194, &lints),
             Some(brink_ir::Severity::Warning)
         );
     }
@@ -4324,7 +4266,7 @@ mod tests {
             deny_warnings: false,
         };
         assert_eq!(
-            effective_severity(DiagnosticCode::E194, TypePolicy::Gradual, &lints),
+            effective_severity(DiagnosticCode::E194, &lints),
             None,
             "allow must suppress a compat-deny code entirely"
         );
@@ -4337,7 +4279,7 @@ mod tests {
             deny_warnings: true,
         };
         assert_eq!(
-            effective_severity(DiagnosticCode::E194, TypePolicy::Gradual, &lints),
+            effective_severity(DiagnosticCode::E194, &lints),
             Some(brink_ir::Severity::Error)
         );
     }
@@ -4352,7 +4294,7 @@ mod tests {
             deny_warnings: true,
         };
         assert_eq!(
-            effective_severity(DiagnosticCode::E194, TypePolicy::Gradual, &lints),
+            effective_severity(DiagnosticCode::E194, &lints),
             Some(brink_ir::Severity::Error)
         );
     }

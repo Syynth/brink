@@ -1447,10 +1447,9 @@ pub(crate) fn has_errors_query(db: &dyn salsa::Database, project: ProjectInput) 
         })
         .collect();
     let opts = project.analysis_options(db);
-    let types = opts.type_policy();
     let diagnostics = analysis_diagnostics_query(db, project);
     let (errors, _warnings) =
-        super::partition_diagnostics(&inputs, diagnostics, disable_all, types, &opts.lints);
+        super::partition_diagnostics(&inputs, diagnostics, disable_all, &opts.lints);
     !errors.is_empty()
 }
 
@@ -1505,14 +1504,13 @@ pub(crate) fn has_errors_in_closure_query(db: &dyn salsa::Database, project: Pro
         })
         .collect();
     let opts = project.analysis_options(db);
-    let types = opts.type_policy();
     let diagnostics: Vec<Diagnostic> = analysis_diagnostics_query(db, project)
         .iter()
         .filter(|d| closure.contains(&d.file))
         .cloned()
         .collect();
     let (errors, _warnings) =
-        super::partition_diagnostics(&inputs, &diagnostics, disable_all, types, &opts.lints);
+        super::partition_diagnostics(&inputs, &diagnostics, disable_all, &opts.lints);
     !errors.is_empty()
 }
 

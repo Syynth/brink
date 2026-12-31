@@ -134,9 +134,7 @@ So a `Safe` fixer's diagnostic must be one compilation survives — in
 practice `Warning` or `Info` severity, or a code a project has turned
 down. Every code on §9's Safe list already is. The four **migrated**
 fixers are the counterexample that makes the rule concrete: E025, E063,
-E080 and E081 all block compilation (E063's base severity is
-`types`-policy-dependent, and the policy under which it fires at all,
-`types = "strict"`, is the one that makes it an error), so all four record
+E080 and E081 all block compilation, so all four record
 `NoPreImage` and could not declare `Safe` even if someone wanted them to.
 They already declare `Suggested`; this is the mechanical confirmation.
 The fixtures and their recorded verdicts live in `tests/fix/` — see that

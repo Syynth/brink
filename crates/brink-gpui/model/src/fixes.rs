@@ -122,7 +122,7 @@ fn policy(session: &IdeSession) -> FixPolicy {
 
 /// The safe fixes of the diagnostics that the Problems panel shows.
 fn safe_fixes(session: &IdeSession) -> Select {
-    let hidden = hidden_codes(session.type_policy(), session.lint_policy());
+    let hidden = hidden_codes(session.lint_policy());
     Select::all()
         .excluding_codes(hidden)
         .with_tiers(vec![Applicability::Safe])
@@ -148,11 +148,10 @@ fn visible_diagnostics(session: &IdeSession, file: FileId) -> Vec<brink_ir::Diag
         Some(sup) => brink_ir::suppressions::apply_suppressions(file, source, raw.to_vec(), sup),
         None => raw.to_vec(),
     };
-    let types = session.type_policy();
     let lints = session.lint_policy();
     unsuppressed
         .into_iter()
-        .filter(|d| brink_analyzer::effective_severity(d.code, types, lints).is_some())
+        .filter(|d| brink_analyzer::effective_severity(d.code, lints).is_some())
         .collect()
 }
 

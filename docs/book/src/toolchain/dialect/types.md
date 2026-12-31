@@ -235,10 +235,9 @@ the type inferred from usage (`int`)":
 -> DONE
 ```
 
-Under `types = gradual`, `E063` stays a warning — advisory seasoning.
-Under `types = strict` it is promoted to a hard error: a signature that
-lies about its body is exactly the kind of latent bug strict mode exists to
-catch.
+`E063` is an error, and it's only reported under strict types: a signature
+that lies about its body is exactly the kind of latent bug strict mode exists
+to catch.
 
 `E063` isn't only about the param/return firewall above. The same code
 fires for a `VAR`/`CONST`/`~ temp` declaration initializer that disagrees
@@ -538,7 +537,7 @@ can't, and each edge has its own answer:
 | Code | Fires when | Policy |
 |---|---|---|
 | `E061` | annotation names an unrecognized type | both |
-| `E063` | annotated type disagrees with the type inferred from usage, or a `VAR`/`CONST`/`~ temp` declaration initializer or a plain assignment disagrees with its target's already-known declared type, or (native surface) a UFCS-desugared call's receiver or written argument disagrees with the desugared function's declared param type | warning under gradual, error under strict |
+| `E063` | annotated type disagrees with the type inferred from usage, or a `VAR`/`CONST`/`~ temp` declaration initializer or a plain assignment disagrees with its target's already-known declared type, or (native surface) a UFCS-desugared call's receiver or written argument disagrees with the desugared function's declared param type | error, reported only under strict |
 | `E064` | `types = strict` without `dialect = brink` | config |
 | `E065` | a type escapes strict inference as `Unknown` | strict |
 | `E066` | a type is `Conflicted` — its uses disagree | strict |

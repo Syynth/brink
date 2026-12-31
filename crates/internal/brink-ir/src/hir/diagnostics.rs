@@ -276,8 +276,8 @@ pub enum DiagnosticCode {
     /// longer emitted by any pass.
     E062,
     /// A param/return/`VAR` type annotation disagrees with the type
-    /// TM-1's body inference would otherwise derive. Advisory only in this
-    /// slice (gradual policy) — strict-mode severity is TM-3's call.
+    /// TM-1's body inference would otherwise derive. Only the strict typing
+    /// checks report it.
     E063,
 
     // ── TM-3 strict typed-mode policy (docs/typed-mode-spec.md §1/§9-3) ──
@@ -1546,8 +1546,7 @@ pub enum DiagnosticCode {
     /// lambda's own written per-param/return annotation now always governs
     /// that slot's resulting type, and this diagnostic fires the moment the
     /// body-derived type (when it resolves to anything concrete) disagrees
-    /// with it — deliberately **not** gradual/advisory like `E063`, since
-    /// the annotation is the ruled source of truth for a lambda's own
+    /// with it, since the annotation is the ruled source of truth for a lambda's own
     /// signature, not a hint to double-check later.
     ///
     /// `#1910`'s own fix is unchanged for the *unannotated* case — a
@@ -2927,7 +2926,6 @@ impl DiagnosticCode {
             | Self::E038
             | Self::E043
             | Self::E054
-            | Self::E063
             | Self::E092
             | Self::E095
             | Self::E106

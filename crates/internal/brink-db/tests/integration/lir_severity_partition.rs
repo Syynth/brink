@@ -12,9 +12,7 @@
 //! brink-ir layer tests cannot pin it.
 //!
 //! PR #656's review then re-threaded the same partition through
-//! `brink_analyzer::effective_severity` (E063 policy-dependence), covered
-//! e2e by `tm3_strict_policy.rs` — these tests pin the policy-independent
-//! half at the layer the original bug lived in.
+//! `brink_analyzer::effective_severity`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

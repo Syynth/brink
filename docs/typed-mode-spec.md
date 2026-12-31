@@ -210,9 +210,8 @@ two, on purpose:
 - **`fn`/`flow`** (unchanged): the annotation is the *fallback* firewall —
   it fires only when the body itself leaves a slot `Unknown`, exactly as
   ruled above. A body that disagrees with the annotation still exports its
-  own concrete/`Conflicted` derivation, and the disagreement is only ever
-  the gradual, `[lints]`-configurable advisory `E063`
-  (`annotations::mismatches`) — TM-3's call, not a hard failure.
+  own concrete/`Conflicted` derivation, and the disagreement is `E063`
+  (`annotations::mismatches`), an error that only strict types report.
 - **A lambda's own written param/return annotation** (this ruling): the
   annotation *replaces* the body-derived type at that slot, full stop. A
   body-derived type that disagrees (when it resolves to anything concrete —
@@ -220,8 +219,7 @@ two, on purpose:
   `report_if_mismatched` uses) is recorded as an eager, `Error`-severity
   `E174` (`infer::body::InferPass::infer_lambda`, reported by
   `strict::check_lambda_annotation_mismatches`), raised at the lambda's own
-  declaration — never deferred to wherever the lambda is later called, and
-  never downgradable the way `E063` is.
+  declaration — never deferred to wherever the lambda is later called.
 
 The two are ruled to differ because a lambda is typically small and
 locally scoped, and more likely annotated specifically to pin down what its

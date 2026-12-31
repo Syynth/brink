@@ -927,8 +927,7 @@ impl EditorSession {
             // `AnalysisOptions` `compile` above ran under. `None` is
             // `[lints] allow`: the diagnostic is suppressed and never
             // reaches the editor (#3173).
-            let severity =
-                brink_analyzer::effective_severity(d.code, options.type_policy(), &options.lints)?;
+            let severity = brink_analyzer::effective_severity(d.code, &options.lints)?;
             Some(DiagnosticJs {
                 message: d.message.clone(),
                 start,
@@ -6601,16 +6600,9 @@ mod tests {
         );
     }
 
-    /// #1367: `compile_project`'s diagnostic JSON must render the *effective*
-    /// severity, not the raw `DiagnosticCode::severity()` default. `E063`
-    /// (annotation-vs-inference mismatch, `Warning` by default per
-    /// `DiagnosticCode::severity()`) is only ever wired into production
-    /// under `types = strict` (`annotations::mismatches` is called solely
-    /// from `strict::check`), where the #640-round ruling promotes it to
-    /// `Error`. Before this fix, the `to_js` closure called the raw default
-    /// and would have shown `"Warning"` even here.
+    /// `compile_project` reports a wrong annotation as an error.
     #[test]
-    fn compile_project_severity_reflects_strict_types_e063_promotion() {
+    fn compile_project_reports_e063_as_an_error() {
         let source = "=== heal(hp: string) ===\n{hp > 1:\n  ok\n}\n-> DONE\n";
 
         let mut strict = EditorSession::new();
@@ -6625,8 +6617,7 @@ mod tests {
         assert_eq!(
             strict_severity,
             Some(serde_json::json!("Error")),
-            "types = strict: E063 must promote to Error, not stay at the raw \
-             Warning default: {strict_result}"
+            "{strict_result}"
         );
     }
 

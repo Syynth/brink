@@ -464,7 +464,7 @@ impl Project {
     /// rather than printing a suppressed diagnostic (#3173).
     pub(super) fn diag_entry(&self, d: &Diagnostic) -> Option<DiagEntry> {
         let opts = self.driver.db().analysis_options();
-        let severity = brink_driver::effective_severity(d.code, opts.type_policy(), &opts.lints)?;
+        let severity = brink_driver::effective_severity(d.code, &opts.lints)?;
         Some(DiagEntry {
             severity: severity_str(severity).to_string(),
             code: d.code.as_str().to_string(),
@@ -589,7 +589,6 @@ impl Project {
         // `Info`/`Hint` still lands in `new_report.warnings` and must not
         // be rendered as a literal `"warning"`.
         let new_opts = driver.db().analysis_options();
-        let new_types = new_opts.type_policy();
 
         let mut introduced = Vec::new();
         for d in new_diags {
@@ -608,8 +607,7 @@ impl Project {
                 let (line, col) = LineIndex::new(src).line_col(d.range.start());
                 // Suppressed by `[lints] allow` — not an introduced
                 // diagnostic (#3173).
-                let Some(severity) =
-                    brink_driver::effective_severity(d.code, new_types, &new_opts.lints)
+                let Some(severity) = brink_driver::effective_severity(d.code, &new_opts.lints)
                 else {
                     continue;
                 };

@@ -2854,20 +2854,8 @@ pub(crate) fn lir_lowering_query(db: &dyn salsa::Database, project: ProjectInput
         })
         .collect();
 
-    // TM-4c (`docs/typed-mode-spec.md` §6): the project's `types` policy
-    // gates static-offset record field ops, and also partitions lowering
-    // diagnostics by effective severity below. Read through the narrow
-    // [`type_policy_query`] projection, never the raw `AnalysisOptions`
-    // input field — see its doc comment (issue #806).
-    //
-    // [`brink-ir`'s local `TypeMode` mirror](brink_ir::lir::TypeMode) is now
-    // decided once, inside [`lir_prelude_decls_query`]'s own
-    // `type_policy_query` read — this function no longer needs its own copy
-    // (issue #839 / FG-4e removed the direct `build_prelude` call that used
-    // to consume it here).
-    let types = type_policy_query(db, project);
-    // [`lint_policy_query`]'s sibling narrow projection (issue #1160) —
-    // same cutoff rationale as `type_policy_query` above.
+    // Partitions the lowering diagnostics below. A narrow projection (issue
+    // #1160), never the raw `AnalysisOptions` input field.
     let lints = lint_policy_query(db, project);
 
     // Whole-project prelude (issue #839 / FG-4e): declarations + struct
@@ -2945,7 +2933,7 @@ pub(crate) fn lir_lowering_query(db: &dyn salsa::Database, project: ProjectInput
     let mut lir_errors: Vec<Diagnostic> = Vec::new();
     let mut lir_warnings: Vec<Diagnostic> = Vec::new();
     for d in lir_diagnostics {
-        match brink_analyzer::effective_severity(d.code, types, &lints) {
+        match brink_analyzer::effective_severity(d.code, &lints) {
             None => {}
             Some(Severity::Error) => lir_errors.push(d),
             Some(_) => lir_warnings.push(d),
@@ -3006,9 +2994,8 @@ pub(crate) fn lir_query(db: &dyn salsa::Database, project: ProjectInput) -> LirP
         })
         .collect();
     let opts = project.analysis_options(db);
-    let types = opts.type_policy();
     let (mut errors, mut warnings) =
-        partition_diagnostics(&inputs, diagnostics, disable_all, types, &opts.lints);
+        partition_diagnostics(&inputs, diagnostics, disable_all, &opts.lints);
 
     // FG-4a (issue #791, PR #753 seam finding #3): the gate deciding
     // whether to attempt (potentially expensive) LIR lowering reads the
@@ -3092,9 +3079,8 @@ pub(crate) fn lir_in_closure_query(db: &dyn salsa::Database, project: ProjectInp
         })
         .collect();
     let opts = project.analysis_options(db);
-    let types = opts.type_policy();
     let (mut errors, mut warnings) =
-        partition_diagnostics(&inputs, &diagnostics, disable_all, types, &opts.lints);
+        partition_diagnostics(&inputs, &diagnostics, disable_all, &opts.lints);
 
     if has_errors_in_closure_query(db, project) {
         return LirProduct {
@@ -3369,16 +3355,8 @@ static NO_SUPPRESSIONS: Suppressions = Suppressions {
 /// (compiler mode skips analysis diagnostics entirely); pass `false` for LSP
 /// mode where analysis diagnostics are always included.
 ///
-/// `types`: the project's TM-3 `types` policy — every diagnostic is
-/// partitioned by [`brink_analyzer::effective_severity`], not the raw
-/// [`DiagnosticCode::severity`] default, so `E063` (annotation-vs-inference
-/// mismatch) partitions as an error under `types = strict` and a warning
-/// under `types = gradual` (the #640-round ruling) no matter which of this
-/// function's two callers ([`lir_query`] or `brink-driver`'s
-/// `collect_diagnostics`) is asking.
-///
-/// `lints`: the project's resolved `[lints]` policy (issue #1160), the other
-/// input [`brink_analyzer::effective_severity`] partitions by — per-code
+/// `lints`: the project's resolved `[lints]` policy (issue #1160), which
+/// [`brink_analyzer::effective_severity`] partitions by — per-code
 /// `deny`/`warn`/`allow`/`info`/`hint` overrides (issue #1162 added the
 /// latter two) plus `deny-warnings`.
 #[must_use]
@@ -3386,7 +3364,6 @@ pub fn partition_diagnostics(
     files: &[FileDiagnostics<'_>],
     analysis_diagnostics: &[Diagnostic],
     disable_all: bool,
-    types: brink_analyzer::TypePolicy,
     lints: &brink_analyzer::LintPolicy,
 ) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
     let mut errors = Vec::new();
@@ -3395,7 +3372,7 @@ pub fn partition_diagnostics(
     let mut partition = |d: Diagnostic| {
         // `None` is `[lints] allow` — dropped, not demoted to a warning
         // (#3173).
-        match brink_analyzer::effective_severity(d.code, types, lints) {
+        match brink_analyzer::effective_severity(d.code, lints) {
             None => {}
             Some(Severity::Error) => errors.push(d),
             Some(_) => warnings.push(d),

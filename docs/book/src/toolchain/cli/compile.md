@@ -49,6 +49,6 @@ brink compile story.ink -D E014
 # Fail the compile on ANY diagnostic that would otherwise be a warning
 brink compile story.ink -D warnings
 
-# ...but keep E063 as a warning even under -D warnings
-brink compile story.ink -D warnings --allow E063
+# ...but keep E014 as a warning even under -D warnings
+brink compile story.ink -D warnings --allow E014
 ```
