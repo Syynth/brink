@@ -183,6 +183,11 @@ or the `plan` CI check fails).
    cargo publish -p <crate>
    ```
    Publish in dependency order if you are adding several at once.
+
+   If the new crate uses something its workspace siblings haven't released yet
+   (code split out of an existing crate always does), add `--no-verify`. That
+   first version doesn't build for anyone who downloads it, but it creates the
+   crate, and the next release publishes the whole set at a new version.
 7. **Add it to the Trusted Publishing config** on crates.io (crate settings →
    Trusted Publishing) so subsequent releases can use OIDC.
 8. If it ships a binary you want distributed, it's picked up by dist
