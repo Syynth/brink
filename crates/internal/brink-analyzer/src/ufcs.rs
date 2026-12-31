@@ -308,16 +308,6 @@ pub enum UfcsVerdict {
         receiver: Ty,
         /// The prelude function's name, as written.
         name: String,
-        /// Issue #1919: statically-checkable argument-domain mismatches
-        /// between the desugared call `name(recv, args)` and the verb's
-        /// own container-projected domain (the receiver's element/key/
-        /// value type — a prelude verb has no [`DefinitionId`] and so no
-        /// declared param list to compare against), computed
-        /// unconditionally alongside this verdict — see
-        /// [`UfcsVisitor::check_ufcs_prelude_arg_types`]'s own doc.
-        /// Reported only by strict mode ([`check_strict`], `E063`), the
-        /// same code [`Self::FreeFnDesugar`]'s own `arg_mismatches` uses.
-        arg_mismatches: Vec<UfcsArgMismatch>,
     },
 }
 
@@ -468,29 +458,6 @@ pub fn resolve(
 
 /// The **strict-mode-only** diagnostics that fall out of the verdict table:
 ///
-/// - Issue #1540 (second symptom): a typed check keyed on an intrinsic's
-///   receiver must see the UFCS spelling of that intrinsic too.
-///
-///   `infer::body::infer_call` deliberately branches away for a
-///   multi-segment callee *before* `infer_intrinsic` runs (a UFCS receiver
-///   is not the thing being called, so classifying it as a
-///   call-through-a-value would be a false `E066` on every legal method
-///   call — see that function's own note). Issue #1909 later gave that
-///   branch a result type for the *free-function* desugar
-///   (`infer::body::InferPass::infer_ufcs_free_fn_result`), but
-///   deliberately not for a prelude verb, precisely because routing one
-///   through `infer_intrinsic` would record the `array_remove_calls` fact
-///   below a second time and double-report this very `E149`. The
-///   consequence stands: `arr.remove(0)` records none of the facts
-///   `remove(arr, 0)` records, so
-///   every intrinsic-receiver diagnostic silently stopped at the free-call
-///   spelling. This pass is where the UFCS spelling gets them back: the
-///   verdict table already carries the receiver's resolved `Ty` next to the
-///   verb's name, which is exactly the `(receiver type, verb)` pair those
-///   checks key on — no second inference, and no `TypePolicy` threaded into
-///   [`resolve`] (which stays policy-independent, as LIR lowering and the
-///   IDE need it to be).
-///
 /// - Issue #1881: a `FreeFnDesugar`/`FreeFnAutoRef` verdict's own
 ///   `arg_mismatches` (computed unconditionally alongside the verdict by
 ///   [`UfcsVisitor::try_free_fn_desugar`]) — the UFCS sibling of
@@ -502,14 +469,8 @@ pub fn resolve(
 ///   those two passes — the resolved free-function *target*'s signature is
 ///   only ever available here, where this pass has already resolved it.
 ///
-/// - Issue #1919: a `PreludeDesugar` verdict's own `arg_mismatches`
-///   ([`UfcsVisitor::check_ufcs_prelude_arg_types`]) — the prelude sibling
-///   of the `FreeFnDesugar` bullet above, for the collection verbs whose
-///   domain is a plain container projection (`xs.push(v)`, `m.get(k)`, and
-///   the rest of that family). `remove`'s array leg stays the hand-written
-///   `E149` check just below rather than folding into this fact: the two
-///   are disjoint diagnostic families keyed on the same `(receiver, name)`
-///   pair, not a double-report risk.
+/// - A `PreludeDesugar` verdict has none: `infer::builtins` checks what a
+///   built-in function is given, in both spellings (issue #3885).
 ///
 /// - Issue #1918: a `FieldCall` verdict's own `arity_mismatch`/
 ///   `arg_mismatches` ([`UfcsVisitor::check_field_call_args`]) — left
@@ -553,48 +514,19 @@ pub fn check_strict(
 
 /// One verdict's strict-mode diagnostics, if it has any.
 ///
-/// `E149` (issue #1540) — `remove` went map-only in issue #1484 with no
-/// compatibility shim, so an array receiver means the site wants
-/// `remove_at`. The free-call spelling of this exact check lives in
-/// `strict::check_array_remove_calls`, reading the fact
-/// `infer::body`'s `remove` arm records; the two spellings must agree, so
-/// the receiver test here (`Ty::Array`) is deliberately the same one.
-///
-/// `E063` (issue #1881, widened to `PreludeDesugar` by issue #1919, and to
-/// `FieldCall` by issue #1918) — every recorded [`UfcsArgMismatch`] on a
-/// `FreeFnDesugar`/`FreeFnAutoRef`/`PreludeDesugar`/`FieldCall` verdict,
+/// `E063` (issue #1881, widened to `FieldCall` by issue #1918) — every
+/// recorded [`UfcsArgMismatch`] on a
+/// `FreeFnDesugar`/`FreeFnAutoRef`/`FieldCall` verdict,
 /// reported the same way `strict::check_direct_call_args` reports
 /// `DirectCallArgMismatch` — plus, for `FieldCall` alone, its own
 /// [`UfcsArityMismatch`] (that verdict has no receiver-prepending desugar to
 /// fold an arity fact into `UfcsArgMismatch`'s index-`0` slot the way the
-/// other three verdicts do), phrased identically to
+/// other two verdicts do), phrased identically to
 /// `strict::check_value_calls`'s own `ValueCallKind::ArityMismatch` — the
 /// T1c "call through a value" domain this verdict structurally is.
-///
-/// Every future collection-typed check that keys on `(receiver type, verb)`
-/// belongs in this match rather than in a parallel walk — that is the point
-/// of routing through the verdict table at all.
 fn strict_verdict_diagnostics(key: NodeKey, verdict: &UfcsVerdict) -> Vec<Diagnostic> {
     match verdict {
-        UfcsVerdict::PreludeDesugar {
-            receiver,
-            name,
-            arg_mismatches,
-        } => {
-            let mut out: Vec<Diagnostic> = arg_mismatches
-                .iter()
-                .map(|mismatch| ufcs_arg_mismatch_diagnostic(key, name, mismatch))
-                .collect();
-            if let ("remove", Ty::Array(_)) = (name.as_str(), receiver) {
-                out.push(Diagnostic {
-                    file: key.file,
-                    range: TextRange::new(key.range.0.into(), key.range.1.into()),
-                    message: DiagnosticCode::E149.title().to_owned(),
-                    code: DiagnosticCode::E149,
-                });
-            }
-            out
-        }
+        UfcsVerdict::PreludeDesugar { .. } => Vec::new(),
         UfcsVerdict::FreeFnDesugar {
             name,
             arg_mismatches,
@@ -987,19 +919,9 @@ impl UfcsVisitor<'_> {
             if crate::resolve::is_t1b_stdlib_name(&method.text)
                 || crate::resolve::is_builtin_function(&method.text)
             {
-                // Issue #1919: the prelude sibling of the `arg_mismatches`
-                // computed below for the free-fn desugar — see
-                // `check_ufcs_prelude_arg_types`'s own doc for why this is
-                // safe to compute here (D1's field-access-wins check has
-                // already run by the time this verdict is reached) and why
-                // it cannot double-report `E149` (a disjoint diagnostic
-                // family from the domain mismatches this checks).
-                let arg_mismatches =
-                    self.check_ufcs_prelude_arg_types(path.range, &receiver.ty, &method.text);
                 let verdict = UfcsVerdict::PreludeDesugar {
                     receiver: receiver.ty.clone(),
                     name: method.text.clone(),
-                    arg_mismatches,
                 };
                 self.table
                     .insert(NodeKey::new(self.file, path.range), verdict);
@@ -1084,11 +1006,7 @@ impl UfcsVisitor<'_> {
     /// `Conflicted`) with one simplification: unlike a direct call's
     /// argument, nothing in `infer::body`'s own walk ever `observe`s a
     /// UFCS receiver or written argument against `target`'s declared param
-    /// type — the multi-segment branch in `infer_call` runs no `observe`
-    /// call at all (issue #1909's `infer_ufcs_free_fn_result` gave that
-    /// branch a *result type*, deliberately read-only in the receiver and
-    /// silent on the arguments, exactly so this stays true). So there
-    /// is no `arg_is_observed_local`-style double-report risk against
+    /// type. So there is no `arg_is_observed_local`-style double-report risk against
     /// `E066` to guard against here, unlike `DirectCallArgMismatch`'s own
     /// exclusion.
     ///
@@ -1169,84 +1087,6 @@ impl UfcsVisitor<'_> {
                 mismatches.push(UfcsArgMismatch {
                     index: i + 1,
                     expected: param_ty.clone(),
-                    found: arg_ty.clone(),
-                });
-            }
-        }
-        mismatches
-    }
-
-    /// Issue #1919: `PreludeDesugar`'s own argument-domain check — the T1b/
-    /// NS-A1 stdlib-verb sibling of [`Self::check_ufcs_arg_types`] (issue
-    /// #1881, `FreeFnDesugar`/`FreeFnAutoRef`). A prelude verb has no
-    /// [`DefinitionId`] and no declared parameter list
-    /// ([`UfcsVerdict::PreludeDesugar`]'s own doc) — its "signature" instead
-    /// lives as `infer::body::InferPass::infer_intrinsic`'s own per-verb
-    /// domain rules, keyed off the receiver's *inferred container type*
-    /// (an array's element type, a map's key/value types).
-    ///
-    /// This mirrors that domain knowledge declaratively, for the verbs
-    /// whose domain is a plain container projection, rather than calling
-    /// `infer_intrinsic` itself: that method needs a live `Expr` for its
-    /// receiver-write arms (`push`/`insert`/… call
-    /// `record_write(args.first())`, resolving an `Expr::Path` back through
-    /// the `ResolutionMap` — keyed at the *whole call's* own range, so a
-    /// synthetic receiver-only `Expr` would resolve to nothing there) and
-    /// mutates the body-inference walk's own `self.locals`/
-    /// `self.array_remove_calls` state, neither of which this post-hoc,
-    /// already-fully-resolved verdict pass has access to (see
-    /// `check_strict`'s own module doc for why the `E149` half stays a
-    /// hand-written twin rather than an `infer_intrinsic` call, for the
-    /// same reason).
-    ///
-    /// Unlike [`infer::body::InferPass::infer_ufcs_free_fn_result`]
-    /// (issue #1909), which has to decline a `Ty::Struct` receiver because
-    /// D1's field-access-wins rule has not run yet at body-inference time,
-    /// this check runs no such risk: [`Self::resolve_call`] always tries
-    /// [`Self::try_field_call`] (D1) before [`Self::try_free_fn_desugar`]
-    /// (D3/D4), so a `PreludeDesugar` verdict is only ever constructed once
-    /// field access has already lost.
-    ///
-    /// `remove`'s *array* leg is deliberately excluded from the domain
-    /// table below: that shape is `E149` (issue #1540), already reported
-    /// unconditionally for this exact verdict by
-    /// [`strict_verdict_diagnostics`] — a disjoint diagnostic family from
-    /// the domain mismatches this method reports, so there is no risk of
-    /// double-reporting between the two.
-    fn check_ufcs_prelude_arg_types(
-        &self,
-        range: TextRange,
-        receiver: &Ty,
-        name: &str,
-    ) -> Vec<UfcsArgMismatch> {
-        let expected: Vec<Ty> = match (name, receiver) {
-            ("push" | "heap_push" | "index_of" | "contains", Ty::Array(elem)) => {
-                vec![(**elem).clone()]
-            }
-            ("contains" | "get" | "remove", Ty::Map(k, _)) => vec![(**k).clone()],
-            ("contains_value", Ty::Map(_, v)) => vec![(**v).clone()],
-            ("insert", Ty::Map(k, v)) => vec![(**k).clone(), (**v).clone()],
-            _ => return Vec::new(),
-        };
-        let empty: Vec<Ty> = Vec::new();
-        let written: &[Ty] = self
-            .body
-            .body()
-            .and_then(|b| b.ufcs_call_args.iter().find(|f| f.range == range))
-            .map_or(empty.as_slice(), |f| f.args.as_slice());
-
-        let mut mismatches = Vec::new();
-        for (i, expected_ty) in expected.iter().enumerate() {
-            let Some(arg_ty) = written.get(i) else {
-                continue;
-            };
-            if arg_ty.is_unresolved() {
-                continue;
-            }
-            if !assignable(expected_ty, arg_ty) {
-                mismatches.push(UfcsArgMismatch {
-                    index: i + 1,
-                    expected: expected_ty.clone(),
                     found: arg_ty.clone(),
                 });
             }

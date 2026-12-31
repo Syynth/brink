@@ -32,11 +32,12 @@ use brink_ir::{
 };
 use rowan::TextRange;
 
+use super::builtins::{self, Wants};
 use super::effects::FnArgOrigins;
 use super::operators;
-use super::ty::{FnRow, TowerTy, Ty, assignable, coalesce, ref_assignable, unify, unify_all};
+use super::ty::{FnRow, Ty, assignable, coalesce, ref_assignable, unify, unify_all};
 use super::{
-    DirectCallArgMismatch, FieldAssignMismatch, IndexMismatch, InferredSig,
+    BuiltinMismatch, DirectCallArgMismatch, FieldAssignMismatch, IndexMismatch, InferredSig,
     LambdaAnnotationMismatch, LambdaEscapeSlot, OperatorMismatch, OperatorProblem, TempSlot,
     TypedAssignMismatch, UfcsCallArgs, UnknownFieldRead, ValueCallFact, ValueCallKind, range_key,
 };
@@ -230,6 +231,7 @@ pub(super) struct BodyResult {
     pub index_mismatches: Vec<IndexMismatch>,
     /// See [`super::OperatorMismatch`].
     pub operator_mismatches: Vec<OperatorMismatch>,
+    pub builtin_mismatches: Vec<BuiltinMismatch>,
     /// Issue #1994: see [`super::LambdaAnnotationMismatch`]. Recorded
     /// unconditionally by every `infer_lambda` call this body walk reaches
     /// (including nested lambdas); reported only by strict mode, as
@@ -325,6 +327,7 @@ fn new_pass<'a, 'b>(
         unknown_field_reads: Vec::new(),
         index_mismatches: Vec::new(),
         operator_mismatches: Vec::new(),
+        builtin_mismatches: Vec::new(),
         temp_init_shapes: BTreeMap::new(),
         reassigned_temps: BTreeSet::new(),
         pending_inferred_field_assign_mismatches: Vec::new(),
@@ -463,6 +466,7 @@ pub(super) fn infer_def_body(def: &super::Def<'_>, ctx: &BodyCtx<'_>) -> BodyRes
         field_assign_mismatches: pass.field_assign_mismatches,
         index_mismatches: pass.index_mismatches,
         operator_mismatches: pass.operator_mismatches,
+        builtin_mismatches: pass.builtin_mismatches,
         unknown_field_reads: pass
             .unknown_field_reads
             .into_iter()
@@ -544,34 +548,21 @@ fn fill_written(
     }
 }
 
-/// What ink's own functions return (issue #3773).
-///
-/// `SEED_RANDOM` returns nothing. The list that `LIST_FROM_INT` returns is
-/// named by a string, so its type isn't known here.
-fn ink_function_type(name: &str, args: &[Ty]) -> Ty {
-    match name {
-        "TURNS" | "TURNS_SINCE" | "READ_COUNT" | "CHOICE_COUNT" | "RANDOM" | "INT"
-        | "LIST_COUNT" | "LIST_VALUE" => Ty::Int,
-        "FLOAT" | "POW" => Ty::Float,
-        // These don't convert: `FLOOR(2.5)` is the float 2.
-        "FLOOR" | "CEILING" => match args {
-            [ty @ (Ty::Int | Ty::Float)] => ty.clone(),
-            [Ty::Bool] => Ty::Int,
-            _ => Ty::Unknown,
-        },
-        "MIN" | "MAX" => match args {
-            [Ty::Int, Ty::Int] => Ty::Int,
-            [Ty::Int | Ty::Float, Ty::Int | Ty::Float] => Ty::Float,
-            _ => Ty::Unknown,
-        },
-        "LIST_MIN" | "LIST_MAX" | "LIST_ALL" | "LIST_INVERT" | "LIST_RANGE" | "LIST_RANDOM" => {
-            match args.first() {
-                Some(ty @ Ty::List(_)) => ty.clone(),
-                _ => Ty::Unknown,
-            }
+/// The type of `arg`, but with only the parameter types that are written on it
+/// if it is a lambda. What its body shows about the others depends on what it
+/// is going to be called with.
+fn only_written_params(arg: &Expr, ty: &Ty) -> Ty {
+    let (Expr::Lambda(lambda), Ty::Fn(params, ret, row)) = (arg, ty) else {
+        return ty.clone();
+    };
+    let params = lambda.params.iter().zip(params).map(|(param, ty)| {
+        if param.annotation.is_some() {
+            ty.clone()
+        } else {
+            Ty::Unknown
         }
-        _ => Ty::Unknown,
-    }
+    });
+    Ty::Fn(params.collect(), ret.clone(), row.clone())
 }
 
 /// A temp that the current frame declares: `~ temp`, `let`, `for`, `if … as`.
@@ -645,6 +636,7 @@ struct InferPass<'a, 'b> {
     index_mismatches: Vec<IndexMismatch>,
     /// See [`BodyResult::operator_mismatches`].
     operator_mismatches: Vec<OperatorMismatch>,
+    builtin_mismatches: Vec<BuiltinMismatch>,
     /// Issue #2906: an unannotated `~ temp name = expr` local's own
     /// initializer-inferred shape — recorded only when `expr`'s
     /// own inferred type is a concrete `Ty::Struct(_)` (mirrors
@@ -2539,137 +2531,127 @@ impl InferPass<'_, '_> {
         result.unwrap_or(joined)
     }
 
-    /// Issue #1909: the **result type** of a UFCS-shaped call
-    /// (`recv.name(args)`) that desugars to a free function
-    /// (`name(recv, args)`), plus the call-graph edge that desugar implies.
+    /// The type of `receiver.name(args)`, where `path` is `receiver.name` and
+    /// its first segment is the variable `head`.
     ///
-    /// `brink_analyzer::ufcs` owns the *verdict* — which of D1's four
-    /// outcomes a UFCS site is — but it runs strictly **after** inference
-    /// (it is type-directed: [`ufcs::resolve`] takes the finished
-    /// [`InferenceResult`] to type receivers with), so it can never be the
-    /// thing that hands this pass a result type. Before this, every UFCS
-    /// call expression therefore typed `Ty::Unknown`, and that `Unknown`
-    /// propagated: `fn f() { let n = 21; return n.double(); }` reported
-    /// `E065` on `f`'s *return type* while the byte-equivalent
-    /// `return double(n);` was clean, and an `Unknown` result reaching a
-    /// call position is what [`Self::check_value_call`]'s own `Unknown` arm
-    /// turns into a further diagnostic downstream (the #1895 precedent).
+    /// [`crate::ufcs`] decides what such a call means, but it needs the types
+    /// that this pass finds, so it comes later. It takes the first of these
+    /// that exists, and so does this:
     ///
-    /// This re-derives only the one outcome it can reach without any of
-    /// that pass's inputs, and refuses (staying `Unknown`, exactly as
-    /// before) everywhere else:
+    /// 1. A field of the receiver, which holds a function. It isn't passed the
+    ///    receiver.
+    /// 2. A function of the story, called as `name(receiver, args)`. This pass
+    ///    doesn't know the file's imports, so if there are several it leaves
+    ///    the type unknown.
+    /// 3. A built-in function, called in the same way.
     ///
-    /// - **The desugar target** is looked up with
-    ///   [`resolve::lookup_unique_by_name`], the scope-free subset of the
-    ///   [`resolve::lookup_by_name`] call `ufcs::try_free_fn_desugar` makes
-    ///   — a [`BodyCtx`] carries no file imports, so an *ambiguous*
-    ///   cross-module name is declined rather than guessed at.
-    /// - **The arity must already agree** (`params.len() == arg_count + 1`,
-    ///   counting the receiver as the first argument, the same convention
-    ///   the desugar's own `E031` uses). A wrong-arity call is a hard error
-    ///   one pass later; typing it would be typing a program that does not
-    ///   compile.
-    /// - **A `Ty::Struct` receiver's *result type* is declined outright.**
-    ///   D1 says field access *wins* over a same-named free function, and
-    ///   this pass does not decide it.
-    ///   Declining keeps the *result type* from ever contradicting the
-    ///   verdict `ufcs` will reach; a struct receiver's `FieldCall` result
-    ///   type stays `Unknown` (tracked separately), it does not silently
-    ///   become the free function's. This says nothing about the call-graph
-    ///   **edge**, which is already recorded above by the time this gate
-    ///   runs — see "Why the edge is recorded before the receiver is even
-    ///   typed" below. A struct receiver whose shape declares an `Fn`-typed
-    ///   field of the called name still gets an edge to a same-named,
-    ///   matching-arity free function that D1 never actually invokes. That
-    ///   is a deliberate over-approximation, not a bug: the recorded call
-    ///   graph is always a *superset* of the real one, so a spurious edge
-    ///   can at worst pull two unrelated defs into the same SCC or union an
-    ///   unrelated effect row — never miss a real call.
-    /// - A **prelude verb** (`m.len()`, `UfcsVerdict::PreludeDesugar`) has
-    ///   no index symbol, so it never resolves here and keeps typing
-    ///   `Unknown`. Typing it means running [`Self::infer_intrinsic`] on
-    ///   the desugared argument list, whose arms `observe` operands and
-    ///   record `array_remove_calls` — the latter would double-report
-    ///   `E149` against `ufcs::strict_verdict_diagnostics`' own copy. That
-    ///   is issue #1540's second symptom, deliberately left alone here.
-    /// - A **projected receiver** (`party.members.heal(5)`) is declined too:
-    ///   only a single-segment receiver is typed (issue #1929).
-    ///
-    /// ## Why the edge is recorded before the receiver is even typed
-    ///
-    /// [`Self::record_call_edge`] is a *structural* fact, and the three
-    /// per-def entry points that harvest structural facts
-    /// ([`super::call_edges`], [`super::referenced_globals`],
-    /// [`super::def_effect_atoms`] — `brink-db`'s fine-grained salsa
-    /// queries) all run this walk with an **empty globals map** and discard
-    /// every computed type. Gating the edge on the receiver's type would
-    /// make a `VAR`-receiver call an edge in `infer_project`'s monolithic
-    /// walk and *not* an edge in the composed one, so the two would infer
-    /// different signatures. Everything above the receiver gate reads only
-    /// the symbol index, so the edge is identical in both. (The result type
-    /// below is free to read `ctx.globals`: it is discarded by exactly
-    /// those three callers, and `solve_scc` — the one caller whose types
-    /// survive — always gets a real globals map.)
-    fn infer_ufcs_free_fn_result(
+    /// The queries that collect calls and effects run without the types of
+    /// globals ([`super::call_edges`], [`super::def_effect_atoms`]), so here
+    /// the receiver's type may be unknown when it is known later. The call of a
+    /// function is therefore recorded even if a field turns out to win: one too
+    /// many does no harm.
+    fn infer_method_call(
         &mut self,
         path: &HirPath,
-        receiver_def: DefinitionId,
-        arg_count: usize,
+        head: DefinitionId,
+        args: &[Expr],
+        arg_tys: Vec<Ty>,
     ) -> Ty {
-        let Some((method, receiver_segs)) = path.segments.split_last() else {
+        let Some((method, receiver)) = path.segments.split_last() else {
             return Ty::Unknown;
         };
-        let Some(target) = crate::resolve::lookup_unique_by_name(
+        // What `ufcs` compares with the parameters of a function or a field.
+        let read_tys = args.iter().zip(&arg_tys);
+        self.ufcs_call_args.push(UfcsCallArgs {
+            range: path.range,
+            args: read_tys
+                .map(|(arg, ty)| self.or_own_annotation(arg, ty.clone()))
+                .collect(),
+        });
+
+        let head_ty = match self.ty_of_def(path, head) {
+            Ty::Unknown => self.annotated.get(&head).cloned().unwrap_or(Ty::Unknown),
+            ty => ty,
+        };
+        // A field that doesn't exist is reported by `ufcs`.
+        let fields = receiver.get(1..).unwrap_or_default();
+        let receiver_ty = self
+            .ctx
+            .field_types()
+            .walk(head_ty, fields)
+            .unwrap_or(Ty::Unknown);
+        let kinds = [SymbolKind::Knot, SymbolKind::External];
+        let target = crate::resolve::lookup_unique_by_name(
             self.ctx.index,
             &method.text,
-            &[SymbolKind::Knot, SymbolKind::External],
+            &kinds,
             self.ctx.referrer_module,
-        ) else {
-            return Ty::Unknown;
-        };
-        let Some(info) = self.ctx.index.symbols.get(&target) else {
-            return Ty::Unknown;
-        };
-        if info.params.len() != arg_count + 1 {
-            return Ty::Unknown;
+        );
+        // Too many or too few arguments are an `E031`.
+        let takes = target.and_then(|target| self.ctx.index.symbols.get(&target));
+        let fits = takes.is_some_and(|info| info.params.len() == args.len() + 1);
+        if let Some(target) = target
+            && fits
+        {
+            self.record_call_edge(target);
         }
-        self.record_call_edge(target);
 
-        if receiver_segs.len() != 1 {
+        let field = match &receiver_ty {
+            Ty::Struct(_) => self
+                .ctx
+                .field_types()
+                .walk(receiver_ty.clone(), std::slice::from_ref(method))
+                .ok(),
+            _ => None,
+        };
+        let is_builtin = crate::resolve::is_t1b_stdlib_name(&method.text)
+            || crate::resolve::is_builtin_function(&method.text);
+        let functions = self.ctx.index.by_name.get(&method.text);
+        let several = target.is_none()
+            && functions.into_iter().flatten().any(|id| {
+                self.ctx.index.symbols.get(id).is_some_and(|info| {
+                    let module = info.module.as_deref();
+                    kinds.contains(&info.kind)
+                        && !module.is_some_and(brink_ir::is_reserved_root_module)
+                })
+            });
+        // Only a field is left if there is no such function.
+        if field.is_some() || (target.is_none() && !several && !is_builtin) {
+            self.pending_value_calls.push(ValueCallOrigin::Unknown);
+            self.effect_faults = true;
+            self.effect_faults_refined = true;
+            return match field {
+                Some(Ty::Fn(_, ret, _)) => *ret,
+                _ => Ty::Unknown,
+            };
+        }
+        if several || (target.is_some() && !fits) {
             return Ty::Unknown;
         }
-        let receiver_ty = self.ufcs_receiver_ty(receiver_def);
-        if receiver_ty.is_unresolved() || matches!(receiver_ty, Ty::Struct(_)) {
+
+        // `path.range` is what the variable is recorded under.
+        let receiver = Expr::Path(HirPath {
+            segments: receiver.to_vec(),
+            range: path.range,
+            crosses_module_wall: false,
+            bare_function: path.bare_function,
+        });
+        let args: Vec<Expr> = std::iter::once(receiver)
+            .chain(args.iter().cloned())
+            .collect();
+        let Some(target) = target else {
+            let arg_tys: Vec<Ty> = std::iter::once(receiver_ty).chain(arg_tys).collect();
+            return self.infer_intrinsic(&method.text, path.range, &args, &arg_tys);
+        };
+        self.record_ref_param_writes(target, &args);
+        self.record_call_arg_fn_origins(target, &args);
+        if receiver_ty.is_unresolved() {
             return Ty::Unknown;
         }
         self.ctx
             .known_sigs
             .get(&target)
             .map_or(Ty::Unknown, |sig| sig.return_ty.clone())
-    }
-
-    /// The UFCS receiver's own type, **read-only** — the deliberate
-    /// counterpart to [`Self::ty_of_def`], which additionally records a
-    /// `VAR`/`CONST` read into `referenced_globals`.
-    ///
-    /// A receiver is only inspected here to decide whether D1's
-    /// field-access-wins rule could possibly apply (see
-    /// [`Self::infer_ufcs_free_fn_result`]); it is not a *reference* this
-    /// pass newly discovered, and recording one would change
-    /// [`super::EffectAtoms::reads`] for every UFCS call on a global — an
-    /// effect-row change that has nothing to do with typing the call's
-    /// result.
-    fn ufcs_receiver_ty(&self, def: DefinitionId) -> Ty {
-        let Some(info) = self.ctx.index.symbols.get(&def) else {
-            return Ty::Unknown;
-        };
-        match info.kind {
-            SymbolKind::Param | SymbolKind::Temp => self.local_ty(def),
-            SymbolKind::Variable | SymbolKind::Constant => {
-                self.ctx.globals.get(&def).cloned().unwrap_or(Ty::Unknown)
-            }
-            _ => Ty::Unknown,
-        }
     }
 
     fn infer_call(&mut self, path: &HirPath, args: &[Expr]) -> Ty {
@@ -2697,38 +2679,8 @@ impl InferPass<'_, '_> {
                 None => def.tag() == brink_format::DefinitionTag::LocalVar,
             };
             if is_value_callee {
-                // B3a (issue #1482): a *multi-segment* callee path whose
-                // resolution landed on a value is a UFCS-shaped call
-                // (`g.greet(3)`) — the resolver records the receiver as the
-                // target, the trailing segment being a field name or a free
-                // function's name. The receiver is not itself the thing
-                // being called, so classifying it as a T1c call-through-a-
-                // value would report the receiver's own (non-`Fn`) type as
-                // "not callable" — a false `E066` on every legal method
-                // call. `brink-analyzer::ufcs` owns this site's *checking*
-                // — but not, since issue #1909, the call's own **result
-                // type**: see [`Self::infer_ufcs_free_fn_result`].
                 if path.segments.len() > 1 {
-                    // Issue #1881: this pass cannot check anything against
-                    // a UFCS receiver directly (see the comment above), but
-                    // `arg_tys` — every *written* argument's type — was
-                    // already computed above regardless, as a side effect
-                    // of walking each argument expression. That is exactly
-                    // the raw data `brink_analyzer::ufcs`'s own resolution
-                    // pass is missing to complete its own check (it has the
-                    // resolved free-function target and the target's
-                    // declared param types; it has no expression-type
-                    // inference of its own to type these arguments with).
-                    // Record it unconditionally here — the same "recorded
-                    // regardless of policy, reported only by strict mode"
-                    // posture `direct_call_arg_mismatches` follows — for
-                    // `ufcs::UfcsVisitor` to read back via this def's own
-                    // `BodyTypes`.
-                    self.ufcs_call_args.push(UfcsCallArgs {
-                        range: path.range,
-                        args: arg_tys.clone(),
-                    });
-                    return self.infer_ufcs_free_fn_result(path, def, args.len());
+                    return self.infer_method_call(path, def, args, arg_tys);
                 }
                 return self.infer_value_call(path, def, args, &arg_tys);
             }
@@ -2750,35 +2702,7 @@ impl InferPass<'_, '_> {
         // (shadow-fallback, matching `brink_analyzer::resolve::
         // is_t1b_stdlib_name` — a real def always wins the resolve() above).
         if let [seg] = path.segments.as_slice() {
-            // Issue #1168 (review correction, w65): NOT every intrinsic arm
-            // only inspects `arg_tys` to shape its own result — `contains`,
-            // `push`/`heap_push`, `insert`, `remove`, `index_of`, `get`, and
-            // `contains_value` all call `self.observe(<sibling arg>, <type
-            // derived from arg_tys[0]>)`, writing evidence into
-            // `self.locals` for a *second* argument. Passing an
-            // annotation-shadowed `arg_tys` into `infer_intrinsic`
-            // uniformly would make one param's annotation become body
-            // *evidence* for a sibling param — exactly the seeding
-            // `infer_def_body`'s "overlay, never replace" design exists to
-            // avoid, and would silently discard the sibling's own
-            // annotation or manufacture a spurious `E066` if the sibling is
-            // later compared against something else.
-            //
-            // So `arg_tys` (below) stays the original, evidence-only
-            // vector — every observe-bearing arm keeps matching on it
-            // unchanged. `read_tys` is a *separate* fallback-shadowed copy,
-            // threaded through only for arms that shape their own return
-            // type from a value that is purely read, never joined against a
-            // second operand (`some(x)` → `Option[typeof x]`; `get(m, k)`'s
-            // *return type* — its `observe(key_arg, k)` call still matches
-            // on the unshadowed `arg_tys`, so `m`'s annotation alone can
-            // never seed `k`'s inference).
-            let read_tys: Vec<Ty> = args
-                .iter()
-                .zip(arg_tys.iter())
-                .map(|(a, ty)| self.or_own_annotation(a, ty.clone()))
-                .collect();
-            return self.infer_intrinsic(&seg.text, path.range, args, &arg_tys, &read_tys);
+            return self.infer_intrinsic(&seg.text, path.range, args, &arg_tys);
         }
         Ty::Unknown
     }
@@ -2859,6 +2783,7 @@ impl InferPass<'_, '_> {
             unknown_field_reads: _,
             index_mismatches: _,
             operator_mismatches: _,
+            builtin_mismatches: _,
             // Drained once per whole-body walk by
             // `resolve_pending_field_assign_mismatches` — see its own doc.
             pending_inferred_field_assign_mismatches: _,
@@ -3543,49 +3468,31 @@ impl InferPass<'_, '_> {
         });
     }
 
-    /// Stdlib intrinsic typing rules (typed-mode-spec §2's "facility
-    /// doctrine" list): `len`/`keys`/`values`/`contains`/`push`/`insert`/
-    /// `remove`, plus the TM-3-completion pure conversion intrinsics
-    /// `int`/`float`/`string` (§4, issue #659), plus the T1c-2/T1c-3 explicit
-    /// call forms `call`/`bind` (§3/§4, issue #733 — wiring their typing
-    /// rules into the checker after they shipped `Unknown`-typed in #730).
-    /// These names have no `DefinitionId` of their own (they resolve
-    /// specially, not through the symbol index — see
-    /// `brink_ir::lir::lower::expr::is_t1b_stdlib_name`), so the rules live
-    /// here as a direct match rather than "attached" to a resolved def.
+    /// The type of a call to a built-in function, after checking what is passed
+    /// to it: see [`builtins`], which also says what each one gives. A
+    /// built-in has no `DefinitionId`
+    /// (`brink_ir::lir::lower::expr::is_t1b_stdlib_name`).
     ///
-    /// `range` is the intrinsic name's own source range (`call`/`bind`'s
-    /// token, matching the `E031` arity diagnostic's anchor in
-    /// `lir::lower::expr::lower_t1b_stdlib_call`) — used as the `call`/`bind`
-    /// forms' `ValueCallFact` diagnostic site, since their callee is an
-    /// arbitrary expression (`args[0]`), not a resolvable `Path` the way a
-    /// direct call's callee always is.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm per stdlib intrinsic — the NS-A1 Option verbs grew the table past 100"
-    )]
+    /// `args` starts with the receiver of a method call. `range` is the
+    /// callee's name, and `arg_tys` only what the body has shown so far:
+    /// what is written on one variable must not become evidence about another
+    /// (issue #1168).
     fn infer_intrinsic(
         &mut self,
         name: &str,
         range: TextRange,
         args: &[Expr],
         arg_tys: &[Ty],
-        read_tys: &[Ty],
     ) -> Ty {
         // NS-A2 fault dimension (issue #1108, from #1097) + NS-A6 RNG-cell
         // writes (issue #1112, "every draw is an ordinary write"): both
         // harvested from the ONE shared intrinsic effect table
         // (`super::intrinsics`, issue #1128) — `await_purity` consults the
-        // same table for an unresolved call directly in an `await`
-        // condition, so there is no second membership list to drift. See
-        // that module's doc for the full per-verb audit (which ops fault,
-        // which draw, and the deliberate exclusions: `string`/`some`/`seed`
-        // total, nullary `float()` draw-only, `call`/`bind` marked at
-        // `check_value_call`/`check_bind_value`). The RNG entry is what
-        // makes the ruled free consequences fall out of existing machinery:
-        // pure-gated wake conditions exclude draw-bearing callees (E105),
-        // and `@[effects(pure)]` asserts rng-freedom (E103 exceedance names
-        // the cell as `rng`).
+        // same table for calls sitting directly in an `await` condition.
+        // The per-op fault/draw audits live on that module; the
+        // `call`/`bind` forms are absent from it — their dispatch-fault
+        // marking lives at the shared
+        // `check_value_call`/`check_bind_value` sites.
         let fx = super::intrinsics::intrinsic_effects(name, args.len());
         if fx.faults {
             self.effect_faults = true;
@@ -3596,580 +3503,122 @@ impl InferPass<'_, '_> {
                 self.effect_faults_refined = true;
             }
         }
-        if fx.rng_write {
+        // `int` of a range is a draw (NS-A5, `docs/stdlib-spec.md` §7), and
+        // of anything else a conversion. A range whose type isn't known
+        // escapes this; under strict types it has to be known (`E117`).
+        let draws = name == "int" && matches!(arg_tys.first(), Some(Ty::Range { .. }));
+        if fx.rng_write || draws {
             self.effect_writes.insert(DefinitionId::RNG_CELL);
         }
-        match name {
-            "len" => Ty::Int,
-            // `int(x)` is ONE value-directed verb (NS-A5,
-            // `docs/stdlib-spec.md` §7): over a range it is `rand::int` —
-            // one uniform draw, a write to the RNG cell — and over
-            // everything else the TM-3 conversion intrinsic (#659). Both
-            // legs return `Ty::Int`, so only the *effect row* is
-            // type-directed: the draw leg's RNG write is recorded exactly
-            // when the argument's inferred type is a range. (A gradual
-            // `Unknown`-typed argument that turns out to hold a range at
-            // runtime escapes this static harvest — the standard gradual
-            // posture, F8: refinement machinery is strict-mode's; under
-            // `types = strict` the argument must be `NonEmptyRange`
-            // [E117, `range_refinement`], so the harvest is sound there.)
-            "int" => {
-                if matches!(arg_tys.first(), Some(Ty::Range { .. })) {
-                    self.effect_writes.insert(DefinitionId::RNG_CELL);
-                }
-                Ty::Int
-            }
-            "keys" => match read_tys.first() {
-                Some(Ty::Map(k, _)) => Ty::Array(k.clone()),
-                _ => Ty::Unknown,
-            },
-            "values" => match read_tys.first() {
-                Some(Ty::Map(_, v)) => Ty::Array(v.clone()),
-                _ => Ty::Unknown,
-            },
-            "contains" => {
-                if let Some(needle) = args.get(1) {
-                    match arg_tys.first() {
-                        Some(Ty::Array(elem)) => self.observe(needle, elem),
-                        Some(Ty::Map(k, _)) => self.observe(needle, k),
-                        _ => {}
-                    }
-                }
-                Ty::Bool
-            }
-            // `push`/`insert`/`remove` (T1b stdlib slice 1 mutators,
-            // docs/t1b-surface-spec.md §5) all write back through their
-            // lvalue first argument at the call site — the same
-            // codegen-observed `writeback_lvalue_container_chain` RMW
-            // (`brink-ir::lir::lower::blocks::try_lower_mutator_stmt`) a
-            // plain indexed assignment uses. Issue #880 (the #870
-            // ground-truth harness's first catch, after #866's ref-param
-            // class): `effects()`'s atom walk had no case for a mutator
-            // *call* at all, so the write to the container's root cell was
-            // silently missing from the row even though the bytecode really
-            // performs it. Recorded here, at the call site, the same place
-            // `record_ref_param_writes` records a `ref` parameter's write —
-            // "the intrinsics' effect behavior is declared at introduction
-            // per the facility doctrine" (this IS their row). `record_write`
-            // unwraps the lvalue (a bare path or an arbitrarily nested
-            // index chain, `is_lvalue_expr`'s domain) down to its root
-            // itself, so a chained lvalue (`push(grid[y], v)`) still
-            // attributes the write to `grid`, not to some cell named by the
-            // index expression.
-            // NS-A7's `heap_push(ref a, x)` types exactly like `push`: a
-            // receiver write with the element observing the array's
-            // element type (the min-heap placement is the runtime op's).
-            "push" | "heap_push" => {
-                if let (Some(Ty::Array(elem)), Some(item)) = (arg_tys.first(), args.get(1)) {
-                    self.observe(item, elem);
-                }
-                if let Some(container) = args.first() {
-                    self.record_write(container);
-                }
-                Ty::Unknown
-            }
-            "insert" => {
-                if let (Some(Ty::Map(k, v)), Some(key_arg), Some(val_arg)) =
-                    (arg_tys.first(), args.get(1), args.get(2))
-                {
-                    self.observe(key_arg, k);
-                    self.observe(val_arg, v);
-                }
-                if let Some(container) = args.first() {
-                    self.record_write(container);
-                }
-                Ty::Unknown
-            }
-            // `remove` (issue #1484, decision log "Quick-docket closures"
-            // 2026-07-26): map-only now — identity-based, idempotent-total
-            // removal (map keys; flags values once flags land). The
-            // array-index leg this used to also narrow (observing the
-            // second argument against the *element* type, which was wrong
-            // for an index argument anyway — a latent bug this split
-            // fixes) moved to `remove_at` below.
-            "remove" => {
-                if let (Some(Ty::Map(k, _)), Some(item)) = (arg_tys.first(), args.get(1)) {
-                    self.observe(item, k);
-                }
-                // Issue #1532: the pre-#1484 array-index leg has no
-                // compatibility shim — a statically-known `Ty::Array`
-                // receiver here is an un-migrated `remove(a, i)` call site
-                // that means `remove_at(a, i)`. Recorded as a fact (see
-                // `BodyResult::array_remove_calls`'s doc), not raised
-                // directly: this pass is advisory-only, reported by strict
-                // mode (`strict::check_array_remove_calls`, `E149`).
-                if matches!(arg_tys.first(), Some(Ty::Array(_))) {
-                    self.array_remove_calls.push(range);
-                }
-                if let Some(container) = args.first() {
-                    self.record_write(container);
-                }
-                Ty::Unknown
-            }
-            // TM-3 completion (docs/typed-mode-spec.md §4, maintainer ruling
-            // 2026-07-13, issue #659): pure conversion intrinsics. Each has a
-            // fixed return type independent of the argument's own type — the
-            // permissive multi-type domain (float/string/bool/int for
-            // `int`/`float`; everything for `string`) is a runtime/strict-
-            // domain-check concern (`conversions::check`), not a constraint
-            // this unification-style inference can express by joining the
-            // argument's type into anything, so no `self.observe` call here
-            // (unlike `push`/`insert`/`remove` above, which do narrow their
-            // container's element type). `int`'s arm lives above, merged
-            // with `len` (both fixed `Ty::Int`, per clippy).
-            // (`dot` — NS-A8 — shares this fixed-`Ty::Float` return: the
-            // multi-kind vec2/3/4 domain is a runtime concern, so no
-            // `observe` narrowing, exactly like the conversions here.)
-            "float" | "dot" => Ty::Float,
-            // `string` and `char_at(s, i)` (T1b stdlib slice 1 completion,
-            // issue #857) both return a fixed `Ty::String` independent of
-            // the argument — merged into one arm per clippy's
-            // `match_same_arms`, same as `len`/`int` above. `char_at`'s
-            // domain check (`s` is a `String`, `i` is an `Int`, `i` in
-            // range) is entirely a runtime/gradual-mode concern (the
-            // `CharAt` VM op) — no `self.observe` narrowing, since this
-            // facility's typing rule is only the return type, declared at
-            // introduction per the doctrine.
-            "string" | "char_at" => Ty::String,
-            // ── NS-A1 Option verbs (issue #1107, `docs/stdlib-spec.md`
-            // §§3-5 + §1.4). Absence-shaped returns are `Option[…]` — the
-            // element narrows from the container's known type where the
-            // checker has one, staying `Option[Unknown]` otherwise (the
-            // verb's Option-ness is unconditional; only the element is
-            // gradual). Runtime domain checks (non-array container,
-            // unorderable elements) stay at the ops, same split as
-            // `char_at` above. ─────────────────────────────────────────
-            //
-            // `find(s, sub)` → `Option[int]` (§3, martyr #1). Both
-            // arguments are strings by signature — observed so a strict
-            // project gets the narrowing.
-            "find" => {
-                if let Some(s) = args.first() {
-                    self.observe(s, &Ty::String);
-                }
-                if let Some(sub) = args.get(1) {
-                    self.observe(sub, &Ty::String);
-                }
-                Ty::Option(Box::new(Ty::Int))
-            }
-            // `index_of(a, x)` → `Option[int]` (§4, martyr #2); the needle
-            // narrows against the element type like `contains`.
-            "index_of" => {
-                if let (Some(Ty::Array(elem)), Some(needle)) = (arg_tys.first(), args.get(1)) {
-                    self.observe(needle, elem);
-                }
-                Ty::Option(Box::new(Ty::Int))
-            }
-            // `first`/`last` → `Option[T]` over `[T]` (§4).
-            // NS-A7's `heap_peek(a)` types exactly like `first`: a pure
-            // `Option[T]` read (empty → `none`).
-            "first" | "last" | "heap_peek" => match read_tys.first() {
-                Some(Ty::Array(elem)) => Ty::Option(elem.clone()),
-                _ => Ty::Option(Box::new(Ty::Unknown)),
-            },
-            // `min`/`max`: two call shapes since NS-A8 — the one-arg NS-A1
-            // array extremum (`Option[T]`) and the two-arg tower
-            // componentwise form (same-kind vectors → that kind).
-            "min" | "max" => {
-                if args.len() == 2 {
-                    match (read_tys.first(), read_tys.get(1)) {
-                        (Some(Ty::Tower(a)), Some(Ty::Tower(b))) if a == b => Ty::Tower(*a),
-                        _ => Ty::Unknown,
-                    }
-                } else {
-                    match read_tys.first() {
-                        Some(Ty::Array(elem)) => Ty::Option(elem.clone()),
-                        _ => Ty::Option(Box::new(Ty::Unknown)),
-                    }
-                }
-            }
-            // `pop(ref a)` → `Option[T]` (§4): the one A1 verb that is both
-            // mutator and expression — records the receiver write exactly
-            // like `push`/`insert`/`remove` above (the #880 lesson: the
-            // intrinsics' effect behavior is declared at introduction).
-            // NS-A7's `heap_pop(ref a)` shares the shape (mutator AND
-            // expression, receiver write + `Option[T]` return).
-            "pop" | "heap_pop" => {
-                let ret = match read_tys.first() {
-                    Some(Ty::Array(elem)) => Ty::Option(elem.clone()),
-                    _ => Ty::Option(Box::new(Ty::Unknown)),
-                };
-                if let Some(container) = args.first() {
-                    self.record_write(container);
-                }
-                ret
-            }
-            // `get(m, k)` → `Option[V]` (§5, martyr #3); the key narrows
-            // against the map's key type — from `arg_tys` (evidence-only:
-            // issue #1168's review correction, see `infer_call`'s comment
-            // — `m`'s annotation must never become `k`'s evidence). The
-            // return type's own map shape comes from `read_tys`, so `m`'s
-            // own annotation still resolves `get(m, k)`'s result when `m`
-            // is otherwise unevidenced (the confirmed #1168 repro).
-            "get" => {
-                if let (Some(Ty::Map(k, _)), Some(key_arg)) = (arg_tys.first(), args.get(1)) {
-                    self.observe(key_arg, k);
-                }
-                match read_tys.first() {
-                    Some(Ty::Map(_, v)) => Ty::Option(v.clone()),
-                    _ => Ty::Option(Box::new(Ty::Unknown)),
-                }
-            }
-            // `contains_value(m, v)` → bool (§5); the needle narrows
-            // against the map's value type.
-            "contains_value" => {
-                if let (Some(Ty::Map(_, v)), Some(needle)) = (arg_tys.first(), args.get(1)) {
-                    self.observe(needle, v);
-                }
-                Ty::Bool
-            }
-            // `clear(ref m)` (§5), `shuffle(ref a)` (§7, NS-A6), `sort(ref
-            // a)` (§4b, NS-A4 — the F0 imperative twin of `sorted`), and
-            // `remove_at(a, i)` (issue #1484, joining the `_at`
-            // faulting-index family with `char_at`): statement-only
-            // in-place mutators — a receiver write, no value (the `push`
-            // shape, #880: the intrinsics' effect behavior is declared at
-            // introduction). `remove_at`'s `i` is an index, not an element
-            // — like `insert`'s array leg (also index-typed), it isn't
-            // narrowed against the array's element type; the runtime op's
-            // own domain check (`i` must be an `Int`) is the wrong-type
-            // backstop, matching `char_at`'s posture. Arms merged per
-            // clippy match_same_arms (the #694 `len | int` precedent);
-            // `sort`'s mode-dependent NaN behavior is entirely the runtime
-            // op's (rows stay mode-independent — the conservative faults
-            // bit rides the intrinsic table).
-            "clear" | "shuffle" | "sort" | "remove_at" => {
-                if let Some(container) = args.first() {
-                    self.record_write(container);
-                }
-                Ty::Unknown
-            }
-            // `some(x)` → `Option[typeof x]` (§1.4) — the constructor is
-            // where a bare element type becomes optional. `x` is read here,
-            // never joined against a second operand, so this is the one
-            // arm where `read_tys` (issue #1168's annotation fallback) is
-            // safe unconditionally: there is no sibling to seed.
-            "some" => Ty::Option(Box::new(read_tys.first().cloned().unwrap_or(Ty::Unknown))),
-            // ── NS-A8 numeric tower (issue #1114,
-            // `docs/tower-mini-spec.md`). Constructors return their kind;
-            // numeric lanes observe `float` (int lanes coerce through the
-            // one directional numeric join); matrix columns observe their
-            // column vector kind. Verbs type per the ruled §2b table;
-            // runtime domain checks (wrong operand kind) stay at
-            // `tower_ops`, the same split as every intrinsic above.
-            // (`dot` — fixed `Ty::Float`, multi-kind vec domain, so no
-            // `observe` narrowing — is merged into the `float` arm above
-            // per clippy match_same_arms.) ─────────────────────────────
-            "vec2" | "vec3" | "vec4" | "quat" => {
-                for lane in args {
-                    self.observe(lane, &Ty::Float);
-                }
-                match name {
-                    "vec2" => Ty::Tower(TowerTy::Vec2),
-                    "vec3" => Ty::Tower(TowerTy::Vec3),
-                    "vec4" => Ty::Tower(TowerTy::Vec4),
-                    _ => Ty::Tower(TowerTy::Quat),
-                }
-            }
-            "mat2" | "mat3" | "mat4" => {
-                let (col, ret) = match name {
-                    "mat2" => (TowerTy::Vec2, TowerTy::Mat2),
-                    "mat3" => (TowerTy::Vec3, TowerTy::Mat3),
-                    _ => (TowerTy::Vec4, TowerTy::Mat4),
-                };
-                for c in args {
-                    self.observe(c, &Ty::Tower(col));
-                }
-                Ty::Tower(ret)
-            }
-            // `cross(a, b)` → vec3 (vec3-only by signature — observed).
-            "cross" => {
-                for v in args {
-                    self.observe(v, &Ty::Tower(TowerTy::Vec3));
-                }
-                Ty::Tower(TowerTy::Vec3)
-            }
-            // `clamp(x, lo, hi)` — three same-kind vectors, componentwise.
-            "clamp" => match (read_tys.first(), read_tys.get(1), read_tys.get(2)) {
-                (Some(Ty::Tower(x)), Some(Ty::Tower(lo)), Some(Ty::Tower(hi)))
-                    if x == lo && x == hi =>
-                {
-                    Ty::Tower(*x)
-                }
-                _ => Ty::Unknown,
-            },
-            // `lerp(a, b, t)` — same-kind vectors/quats with scalar `t`.
-            "lerp" => {
-                if let Some(t) = args.get(2) {
-                    self.observe(t, &Ty::Float);
-                }
-                match (read_tys.first(), read_tys.get(1)) {
-                    (Some(Ty::Tower(a)), Some(Ty::Tower(b))) if a == b => Ty::Tower(*a),
-                    _ => Ty::Unknown,
-                }
-            }
-            // ── NS-A7 collections+ (issue #1113, `docs/stdlib-spec.md`
-            // §8). Effect harvest (the `roll` RNG write, the conservative
-            // faults bits, the F29 discharge rules) rides the intrinsic
-            // table above; these arms carry only the typing rules. The
-            // E120 construction gate lives at the LIR lowering (the
-            // recognition site owns the shape errors); runtime domain
-            // checks stay at the ops. ─────────────────────────────────────
-            //
-            // `weighted(w1, v1, …)` → `Weighted[T]`: weights observe
-            // `int`; the value element is the join of the odd-position
-            // argument types (the array-literal shape).
-            "weighted" => {
-                let mut vals = Vec::with_capacity(args.len() / 2);
-                for (i, arg) in args.iter().enumerate() {
-                    if i % 2 == 0 {
-                        self.observe(arg, &Ty::Int);
-                    } else {
-                        vals.push(arg_tys.get(i).cloned().unwrap_or(Ty::Unknown));
-                    }
-                }
-                Ty::Weighted(Box::new(unify_all(vals)))
-            }
-            // `roll(w)` → `T` — total over any existing table (§8).
-            "roll" => match read_tys.first() {
-                Some(Ty::Weighted(elem)) => (**elem).clone(),
-                _ => Ty::Unknown,
-            },
-            // `heap_push`/`heap_pop`/`heap_peek` share the `push`/`pop`/
-            // `first` arms below (merged per clippy match_same_arms —
-            // identical typing shapes: element observation + receiver
-            // write / `Option[T]` absence returns).
-
-            // ── NS-A6 rand verbs (issue #1112, `docs/stdlib-spec.md`
-            // §7). Effect harvest (the RNG-cell write) is above, before
-            // the match; these arms carry only the typing rules. Runtime
-            // domain checks (non-numeric `p`, non-array/subset container)
-            // stay at the ops, same split as the NS-A1 verbs. ───────────
-            //
-            // `chance(p)` → bool. `p` is numeric (int coerces to float per
-            // the ink-heritage promotion), so no `observe` narrowing — the
-            // multi-type domain is a runtime concern, exactly like the
-            // conversion intrinsics' arms above.
-            "chance" => Ty::Bool,
-            // NS-A5: `non_empty(r)` → `Option[NonEmptyRange]` — the
-            // inhabited-range validator (S2 ruled 2026-07-19,
-            // parse-don't-validate): the `some` payload carries the
-            // checker-minted refinement evidence; the runtime value is the
-            // SAME range (the refinement is a view, F7). Pure — no draw,
-            // no RNG write; faults only on a wrong-typed argument.
-            "non_empty" => Ty::Option(Box::new(Ty::Range { non_empty: true })),
-            // `pick(coll)` → `Option[T]`: element from a known array,
-            // subset-of-the-same-list from a flags subset.
-            "pick" => match read_tys.first() {
-                Some(Ty::Array(elem)) => Ty::Option(elem.clone()),
-                Some(Ty::List(origin)) => Ty::Option(Box::new(Ty::List(origin.clone()))),
-                // NS-A5: `pick(range)` → `Option[int]` — empty → `none`
-                // (dynamic-content absence; contrast `int(range)`, whose
-                // emptiness is the E117/fault refinement).
-                Some(Ty::Range { .. }) => Ty::Option(Box::new(Ty::Int)),
-                _ => Ty::Option(Box::new(Ty::Unknown)),
-            },
-            // `shuffled(a)` → a new array of the same element type.
-            // NS-A4: `sorted(a)` shares the exact shape (arms merged per
-            // clippy match_same_arms) — the §4b doctrine order needs no
-            // comparator, and the mode-dependent NaN behavior is entirely
-            // the runtime op's (rows stay mode-independent: the `faults`
-            // bit from the intrinsic table is the conservative union).
-            "shuffled" | "sorted" => match read_tys.first() {
-                Some(Ty::Array(elem)) => Ty::Array(elem.clone()),
-                _ => Ty::Unknown,
-            },
-            // NS-A4: the comparator pair, merged with `filter`'s fn-value
-            // verb (issue #1679) — both push a value-call hint from
-            // `args[1]` and share `filter`'s "array in, array of the same
-            // element type out" shape (clippy `match_same_arms`: the
-            // bodies were byte-identical, so one arm serves both). The
-            // comparator is a function value the *verb* will call — the
-            // one other place (besides `call(f)`/`f(args)`) a real
-            // callee's effects escape the static call graph, so its row
-            // composes through the same pending-value-call machinery
-            // (`⊕cmp`/`⊕f`, F14): a provable single origin pulls that
-            // def's row in transitively; anything else degrades to the
-            // pessimal opaque floor. Dispatch faults (non-function
-            // comparator/callback, non-int/non-bool return, detected
-            // inconsistency) ride the intrinsic table's faults bit. The
-            // pure·silent contract itself is E119 (`comparator_contract`),
-            // exceedance-only.
-            "sorted_by" | "filter" => {
-                if let Some(cmp) = args.get(1) {
-                    let hint = self.value_call_origin(cmp);
-                    self.pending_value_calls.push(hint);
-                }
-                match read_tys.first() {
-                    Some(Ty::Array(elem)) => Ty::Array(elem.clone()),
-                    _ => Ty::Unknown,
-                }
-            }
-            // The fn-value verb layer (issue #1679, `docs/stdlib-spec.md`
-            // §4): the pure trio. Like the NS-A4 comparator pair, the
-            // callback is a function value the *verb* invokes, so its row
-            // composes through the same pending-value-call machinery
-            // (`⊕f`); the pure·silent contract itself is E119
-            // (`crate::comparator_contract`), exceedance-only.
-            //
-            // Result typing reads the callback's own `Ty::Fn` return where
-            // one is known, and degrades to `Unknown` otherwise — never a
-            // guess: `Ty::Fn` is the only evidence there is, this arm itself
-            // never walks the callback body. Since #1910, an inline
-            // `|x| …` lambda literal's own `Ty::Fn` is no longer
-            // annotation-only, though: `infer_lambda` already read that
-            // callback's body-derived return back (mono-HM narrowing) by
-            // the time `arg_tys` reaches this arm, so `map`'s own result
-            // can come from an unannotated callback's body just as well as
-            // from an annotated target reached through an inline `#fn(…)`
-            // literal — this arm's own job stays "read the ret field",
-            // just over a `Ty::Fn` that now carries more real information.
-            // `map_each` (§4, issue #1679 slice 2) shares `map`'s exact
-            // typing shape — the effectful/pure split is a runtime-contract
-            // difference, not a typing one — merged per clippy
-            // `match_same_arms` (the #694 `len | int` precedent).
-            "map" | "map_each" => {
-                if let Some(f) = args.get(1) {
-                    let hint = self.value_call_origin(f);
-                    self.pending_value_calls.push(hint);
-                }
-                match (read_tys.first(), read_tys.get(1)) {
-                    (Some(Ty::Array(_)), Some(Ty::Fn(_, ret, _))) => Ty::Array(ret.clone()),
-                    _ => Ty::Unknown,
-                }
-            }
-            // `fold(a, init, f)` → the accumulator type. `f`'s return is
-            // the accumulator by signature, so prefer it when known and
-            // fall back to `init`'s inferred type (which the mono-HM pass
-            // usually has even when the callback is opaque).
-            //
-            // #1910: "known" means concretely known, not merely *present* —
-            // an inline lambda whose own body places no constraint on its
-            // params (`|a, b| a + b` with both params otherwise
-            // unconstrained) still types as `Ty::Fn(_, Ty::Unknown, _)`, and
-            // that `Unknown` used to win over `init`'s already-concrete type
-            // unconditionally, discarding real evidence the accumulator
-            // slot had. `Ty::Conflicted` is left out of this guard
-            // deliberately: unlike `Unknown` it is genuine information (the
-            // callback body really did observe two disagreeing types), so it
-            // must propagate rather than being masked by falling back to
-            // `init`.
-            "fold" => {
-                if let Some(f) = args.get(2) {
-                    let hint = self.value_call_origin(f);
-                    self.pending_value_calls.push(hint);
-                }
-                match read_tys.get(2) {
-                    Some(Ty::Fn(_, ret, _)) if !ret.is_unknown() => (**ret).clone(),
-                    _ => read_tys.get(1).cloned().unwrap_or(Ty::Unknown),
-                }
-            }
-            // `filter_map(a, f)` → `[U]` where `f: fn(T): Option[U]` (§4,
-            // issue #1679 slice 2) — the Option-mapper, dropping `none`.
-            // Same shape as `map`: read the callback's `Ty::Fn` return, and
-            // unwrap one layer of `Option` when it's known; degrade to
-            // `Unknown` otherwise (never a guess: this arm itself never
-            // walks the callback body, only reads its `Ty::Fn`'s declared
-            // return shape — see `map`'s own arm comment above for why,
-            // since #1910, that shape is no longer annotation-only for an
-            // inline lambda literal).
-            "filter_map" => {
-                if let Some(f) = args.get(1) {
-                    let hint = self.value_call_origin(f);
-                    self.pending_value_calls.push(hint);
-                }
-                match (read_tys.first(), read_tys.get(1)) {
-                    (Some(Ty::Array(_)), Some(Ty::Fn(_, ret, _))) => match ret.as_ref() {
-                        Ty::Option(inner) => Ty::Array(inner.clone()),
-                        _ => Ty::Unknown,
-                    },
-                    _ => Ty::Unknown,
-                }
-            }
-            // `each(a, f)` — the ruled effectful spelling (§4, issue #1679
-            // slice 2) — `f: fn(T)` runs per element for its side effects,
-            // no result (`Unknown`, the `sort`/`clear` statement-shaped-verb
-            // posture — #880). `map_each` is typed above, merged into
-            // `map`'s arm (same result shape, different runtime contract).
-            // Neither is E119-gated (`crate::comparator_contract`'s module
-            // doc), but the callback's row still composes through the same
-            // `pending_value_calls` machinery as the pure quartet — being
-            // effectful widens what the callback may legally do, not
-            // whether its own effects matter to the caller's row.
-            "each" => {
-                if let Some(f) = args.get(1) {
-                    let hint = self.value_call_origin(f);
-                    self.pending_value_calls.push(hint);
-                }
-                Ty::Unknown
-            }
-            "sort_by" => {
-                if let Some(cmp) = args.get(1) {
-                    let hint = self.value_call_origin(cmp);
-                    self.pending_value_calls.push(hint);
-                }
-                if let Some(container) = args.first() {
-                    self.record_write(container);
-                }
-                Ty::Unknown
-            }
-            // `seed(n)`: statement-only; `n` is an int by signature —
-            // observed so a strict project gets the narrowing (the
-            // gradual runtime stays lenient: the frozen `SeedRandom` op
-            // coerces non-ints to 0).
-            "seed" => {
-                if let Some(n) = args.first() {
-                    self.observe(n, &Ty::Int);
-                }
-                Ty::Unknown
-            }
-            // T1c (docs/t1c-spec.md §3/§4, issue #733): the explicit call
-            // forms. `f` (args[0]) is the callee — a value, not a
-            // statically-named target — so its type comes from the
-            // already-inferred `arg_tys[0]`, with the same boundary-
-            // annotation fallback direct calls get (`annotated_callee_ty`).
-            // An empty `args` (missing callee) is a lowering-owned `E031`
-            // arity error (`lir::lower::expr::lower_t1b_stdlib_call`); typing
-            // just degrades to `Unknown` rather than duplicating that check.
-            "call" | "bind" if args.is_empty() => Ty::Unknown,
-            "call" => {
+        let read_tys: Vec<Ty> = args
+            .iter()
+            .zip(arg_tys)
+            .map(|(arg, ty)| self.settled_type(arg, ty.clone()))
+            .collect();
+        self.check_builtin_args(name, range, args, arg_tys, &read_tys);
+        match (name, args) {
+            // Without a callee, the call is an `E031` when it is lowered.
+            ("call" | "bind", []) => return Ty::Unknown,
+            // T1c (docs/t1c-spec.md §3/§4, issue #733): the callee is a value.
+            // `call(f, …)` calls it, and `bind(f, …)` fills in its first
+            // parameters, which leaves a function of the others.
+            ("call" | "bind", [callee, rest @ ..]) => {
                 let mut callee_ty = arg_tys[0].clone();
                 if callee_ty.is_unknown()
-                    && let Expr::Path(p) = &args[0]
+                    && let Expr::Path(p) = callee
                     && let Some(ann) = self.annotated_callee_ty(p)
                 {
                     callee_ty = ann;
                 }
-                let callee = brink_ir::display_expr(&args[0]);
-                // T2 §8 (issue #872): `call(f, …)`'s `f` is an arbitrary
-                // expression, not a resolvable `Path` the way a direct
-                // call's callee always is — `value_call_origin` covers both
-                // the inline-literal and bare-local shapes.
-                let narrow_hint = self.value_call_origin(&args[0]);
-                self.check_value_call(
+                let shown = brink_ir::display_expr(callee);
+                let rest_tys = &arg_tys[1..];
+                if name == "bind" {
+                    return self.check_bind_value(range, &shown, callee_ty, rest, rest_tys);
+                }
+                let narrow_hint = self.value_call_origin(callee);
+                return self.check_value_call(
                     range,
-                    &callee,
+                    &shown,
                     callee_ty,
-                    &args[1..],
-                    &arg_tys[1..],
+                    rest,
+                    rest_tys,
                     narrow_hint,
-                )
+                );
             }
-            // `bind(f, args…)` — spec §3's "consume the head of the param
-            // row" rule; the result is a new `fn(remaining…): R` value, not
-            // `R` itself (see `check_bind_value`).
-            "bind" => {
-                let mut callee_ty = arg_tys[0].clone();
-                if callee_ty.is_unknown()
-                    && let Expr::Path(p) = &args[0]
-                    && let Some(ann) = self.annotated_callee_ty(p)
-                {
-                    callee_ty = ann;
-                }
-                let callee = brink_ir::display_expr(&args[0]);
-                self.check_bind_value(range, &callee, callee_ty, &args[1..], &arg_tys[1..])
+            // These change their first argument, which is a write to the
+            // variable it is in (issue #880).
+            (
+                "push" | "heap_push" | "insert" | "remove" | "remove_at" | "pop" | "heap_pop"
+                | "clear" | "shuffle" | "sort" | "sort_by",
+                [container, ..],
+            ) => self.record_write(container),
+            _ => {}
+        }
+        // Issue #1532: `remove(a, i)` on an array was split off as
+        // `remove_at` (issue #1484).
+        if name == "remove" && matches!(read_tys.first(), Some(Ty::Array(_))) {
+            self.array_remove_calls.push(range);
+        }
+        // The built-in calls the function it is given, so that function's
+        // effects are this body's too (issue #1679).
+        let callback = match name {
+            "map" | "map_each" | "each" | "filter" | "filter_map" | "sort_by" | "sorted_by" => {
+                args.get(1)
             }
-            _ => ink_function_type(name, read_tys),
+            "fold" => args.get(2),
+            _ => None,
+        };
+        if let Some(callback) = callback {
+            let hint = self.value_call_origin(callback);
+            self.pending_value_calls.push(hint);
+        }
+        builtins::gives(name, &read_tys)
+    }
+
+    /// Compare each argument of a built-in function with what it has to be,
+    /// and let it say what a local passed there is.
+    fn check_builtin_args(
+        &mut self,
+        name: &str,
+        range: TextRange,
+        args: &[Expr],
+        arg_tys: &[Ty],
+        read_tys: &[Ty],
+    ) {
+        let wants = builtins::wants(name, read_tys);
+        let shown = builtins::wants(name, arg_tys);
+        for (index, ((arg, found), wants)) in args.iter().zip(read_tys).zip(wants).enumerate() {
+            // What the body has shown that the argument is.
+            let ty = match shown.get(index) {
+                Some(Wants::Type(ty)) if !ty.is_unresolved() => Some(ty),
+                _ => None,
+            };
+            // An `E120` whatever the type policy.
+            if name == "weighted" && matches!(arg, Expr::Float(_) | Expr::Bool(_) | Expr::String(_))
+            {
+                continue;
+            }
+            let inferred = self.is_inferred_param(arg);
+            let written = only_written_params(arg, found);
+            // A parameter whose uses disagree is an `E066` about all of them,
+            // which `observe` leads to.
+            let is_observed = inferred && ty.is_some();
+            if !is_observed && !wants.accepts(&written) {
+                self.builtin_mismatches.push(BuiltinMismatch {
+                    range,
+                    name: name.to_owned(),
+                    index,
+                    wants: wants.describe(),
+                    found: wants.fill_in(found),
+                });
+                continue;
+            }
+            let Some(ty) = ty else { continue };
+            if self.own_annotation(arg).is_some() {
+                self.confirm_written_type(arg, found);
+            } else if inferred || found.is_unknown() {
+                self.observe(arg, ty);
+            }
         }
     }
 
@@ -4698,6 +4147,7 @@ mod tests {
             unknown_field_reads: Vec::new(),
             index_mismatches: Vec::new(),
             operator_mismatches: Vec::new(),
+            builtin_mismatches: Vec::new(),
             temp_init_shapes: BTreeMap::new(),
             reassigned_temps: BTreeSet::new(),
             pending_inferred_field_assign_mismatches: Vec::new(),

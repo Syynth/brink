@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use brink_compiler::{AnalysisOptions, CompileError, CompileOutput, Dialect, TypePolicy};
 use brink_format::Value;
 
-fn ink(source: &str, types: TypePolicy) -> Result<CompileOutput, CompileError> {
+pub(crate) fn ink(source: &str, types: TypePolicy) -> Result<CompileOutput, CompileError> {
     let options = AnalysisOptions {
         dialect: Dialect::Brink,
         types: Some(types),
@@ -19,7 +19,7 @@ fn ink(source: &str, types: TypePolicy) -> Result<CompileOutput, CompileError> {
     brink_compiler::compile_with_options("main.ink", |_| Ok(source.to_owned()), options)
 }
 
-fn brink(source: &str) -> Result<CompileOutput, CompileError> {
+pub(crate) fn brink(source: &str) -> Result<CompileOutput, CompileError> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
 
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -33,7 +33,9 @@ fn brink(source: &str) -> Result<CompileOutput, CompileError> {
 }
 
 /// Each error's code and text, and where it is.
-fn errors(result: Result<CompileOutput, CompileError>) -> Vec<(&'static str, String, usize)> {
+pub(crate) fn errors(
+    result: Result<CompileOutput, CompileError>,
+) -> Vec<(&'static str, String, usize)> {
     match result {
         Ok(_) => Vec::new(),
         Err(CompileError::Diagnostics(diags)) => diags
@@ -45,7 +47,7 @@ fn errors(result: Result<CompileOutput, CompileError>) -> Vec<(&'static str, Str
     }
 }
 
-fn story(output: &CompileOutput) -> brink_runtime::Story<brink_runtime::DotNetRng> {
+pub(crate) fn story(output: &CompileOutput) -> brink_runtime::Story<brink_runtime::DotNetRng> {
     let (program, tables) = brink_runtime::link(&output.data).expect("links");
     brink_runtime::Story::new(Arc::new(program), tables)
 }

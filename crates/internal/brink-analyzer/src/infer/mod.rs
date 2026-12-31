@@ -50,6 +50,7 @@
 //! the existing paths).
 
 mod body;
+mod builtins;
 mod effects;
 mod graph;
 mod intrinsics;
@@ -207,6 +208,9 @@ pub struct BodyTypes {
     /// Operators that can't work on the types they are given. Recorded
     /// unconditionally; reported only by strict mode.
     pub operator_mismatches: Vec<OperatorMismatch>,
+    /// Arguments that a built-in function can't use. Recorded
+    /// unconditionally; reported only by strict mode.
+    pub builtin_mismatches: Vec<BuiltinMismatch>,
     /// Issue #1994 (RULED 2026-08-01, closing #1932): a lambda's own
     /// written param/return annotation disagreeing with its body-derived
     /// type — see [`LambdaAnnotationMismatch`]'s own doc for why this is a
@@ -326,6 +330,32 @@ impl OperatorMismatch {
     }
 }
 
+/// `len(3)` or `xs.push("a")`: an argument that a built-in function can't use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuiltinMismatch {
+    /// The function's name, or `xs.push` in a method call.
+    pub range: TextRange,
+    pub name: String,
+    /// The receiver of a method call is argument 0.
+    pub index: usize,
+    /// What the argument has to be, in words.
+    pub wants: String,
+    pub found: Ty,
+}
+
+impl BuiltinMismatch {
+    #[must_use]
+    pub fn message(&self) -> String {
+        format!(
+            "argument {} of call to `{}` has type `{}` but has to be {}",
+            self.index + 1,
+            self.name,
+            self.found.display(),
+            self.wants,
+        )
+    }
+}
+
 /// One UFCS-desugared call site's (`recv.name(args)` → `name(recv, args)`)
 /// *written*-argument types (issue #1881) — the receiver itself is not
 /// included here (its type is already known directly to
@@ -340,12 +370,9 @@ impl OperatorMismatch {
 /// by the *target*), without a second expression-type inference pass over
 /// the same body.
 ///
-/// Issue #1909 gave `body::InferPass` a *narrow* target lookup of its own
-/// (`infer_ufcs_free_fn_result`, enough to type the call's **result**), but
-/// it deliberately declines the ambiguous, struct-receiver, projected-
-/// receiver and prelude cases this fact's consumer resolves properly — so
-/// the split stays: the result type is inference's, the argument-type
-/// *check* remains `ufcs`'s, fed by this fact.
+/// `body::InferPass::infer_method_call` finds the target too, for the type and
+/// the effects of the call. Comparing the arguments of an author's function is
+/// `ufcs`'s, fed by this fact.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UfcsCallArgs {
     /// The callee `Path`'s own source range (`recv.name`'s whole span) —
@@ -1395,6 +1422,7 @@ fn solve_one_batch(
                     unknown_field_reads: result.unknown_field_reads,
                     index_mismatches: result.index_mismatches,
                     operator_mismatches: result.operator_mismatches,
+                    builtin_mismatches: result.builtin_mismatches,
                     lambda_annotation_mismatches: result.lambda_annotation_mismatches,
                     ufcs_call_args: result.ufcs_call_args,
                     lambda_escapes: result.lambda_escapes,
@@ -2211,23 +2239,10 @@ mod tests {
         assert_eq!(sig.params, vec![Ty::Unknown]);
     }
 
-    /// Issue #1532 (#1501 review finding 3): the #1484 `remove`/`remove_at`
-    /// split's advertised latent fix — the array leg no longer narrows its
-    /// *index* argument against the array's *element* type (wrong for an
-    /// index; the pre-split shared `remove` code did this) — shipped with
-    /// no regression test. `arr` is a `temp` — a `VAR` would work equally
-    /// well since issue #1540 gave globals a full-fidelity `Sig::value_ty`,
-    /// but the `temp` spelling is what this test was written against — so
-    /// its `Ty::Array(String)`
-    /// element type is genuinely in hand at the call site. If `remove_at`'s
-    /// index arm regressed to narrowing against it, `i` would come out
-    /// `Ty::String` here instead of staying `Unknown` (`i` is otherwise
-    /// unused — `unused_param_is_unknown_and_legal`'s baseline). Mirrors
-    /// `insert`'s array leg, which is also index-typed and was never
-    /// narrowed (`infer::body`'s `"insert"` arm only narrows the map k/v
-    /// pair).
+    /// Issue #1532: the index of `remove_at` has nothing to do with what the
+    /// array holds. It is an `int`.
     #[test]
-    fn remove_at_index_arg_does_not_narrow_against_the_array_element_type() {
+    fn remove_at_takes_an_int_whatever_the_array_holds() {
         let (hir, index, res) = build(
             "=== function drop_at(i) ===\n~ {\n    temp arr = #[\"a\", \"b\", \"c\"]\n    remove_at(arr, i)\n}\n~ return 0\n",
         );
@@ -2248,7 +2263,7 @@ mod tests {
         let sig = sig_of(&result, &index, "drop_at");
         assert_eq!(
             sig.params,
-            vec![Ty::Unknown],
+            vec![Ty::Int],
             "remove_at's index argument must not narrow against the array's element type"
         );
     }

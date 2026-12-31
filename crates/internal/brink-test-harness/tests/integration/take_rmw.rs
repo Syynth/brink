@@ -225,7 +225,7 @@ fn fault_during_flat_index_compound_assignment_leaves_root_unchanged() {
 #[test]
 fn fault_during_push_leaves_root_unchanged() {
     let source = "VAR arr = 0\n~ {\n    arr = 5\n    push(arr, 99)\n}\n{arr}\n-> END\n";
-    let mut story = compile(source);
+    let mut story = compile_with_types(source, TypePolicy::Gradual);
     let err = run_to_completion_or_fault(&mut story).expect_err("pushing onto an int faults");
     assert!(
         matches!(err, RuntimeError::NotIndexable("int")),

@@ -501,6 +501,11 @@ fn body_types_heap(b: &BodyTypes) -> usize {
             .iter()
             .map(operator_mismatch_heap)
             .sum::<usize>()
+        + vec_heap(&b.builtin_mismatches)
+        + b.builtin_mismatches
+            .iter()
+            .map(|m| string_heap(&m.name) + string_heap(&m.wants) + ty_heap(&m.found))
+            .sum::<usize>()
         + vec_heap(&b.lambda_annotation_mismatches)
         + b.lambda_annotation_mismatches
             .iter()
@@ -837,6 +842,7 @@ mod tests {
                 unknown_field_reads: Vec::new(),
                 index_mismatches: Vec::new(),
                 operator_mismatches: Vec::new(),
+                builtin_mismatches: Vec::new(),
                 lambda_annotation_mismatches: Vec::new(),
                 ufcs_call_args: Vec::new(),
                 array_remove_calls: Vec::new(),
