@@ -5,6 +5,7 @@
 //! binary per crate". A file here that this list does not declare never
 //! compiles; `scripts/check-integration-tests.mjs` fails on one.
 
+mod checks_per_rule_set;
 mod fg1_dependency_edges;
 mod fg2_scc_dependency_edges;
 mod fg3_dependency_edges;
