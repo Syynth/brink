@@ -6644,3 +6644,11 @@
 - **SCOPE:** moderate
 - **WHAT:** **(1)** (#3853) A variable of a block, a loop or a lambda hides one outside only from its declaration to the end of its block. Elsewhere in the function the name means the outer one, also when that is a global: after `var hp = 7`, `let hp = hp + 1;` reads the global. An outer `let` or parameter already worked like this. An ink `~ temp` outside any block still covers its knot. **(2)** (#3877) If nothing outside has the name, that is `E082`, or `E158` for a lambda that uses its own name. Analysis reports both now, so the editor shows them while typing, and what follows from the mistake (`E065`) isn't reported. **(3)** (#3881) Under strict types, a field of a value that isn't a struct is `E185`. A value of unknown type is left alone.
 - **WHY:** Maintainer approval of the plan. (1) refused programs that are fine. (2) told the author to write a type when the mistake was elsewhere. (3) compiled and then stopped the story.
+
+## A `let` has the type of the annotated variable it copies
+- **WHEN:** 2026-12-31
+- **PROJECT:** brink
+- **SYSTEM:** brink-analyzer (type inference), both surfaces; #3878
+- **SCOPE:** moderate
+- **WHAT:** After `let y = v;`, `y` has the type that `v` is annotated with. This replaces the part of the #1912 ruling that left such a copy without a type. `v` is still checked against its own annotation (`E063`), and a wrong use of `y` is an error. Other uses of an annotated parameter, such as `a + b`, are unchanged.
+- **WHY:** Maintainer ruling. `.brink` files are always strictly typed, so `let y = v` was refused until the author wrote the type a second time, although it was plain from `v`. Some wrong uses of `y` were also not reported.

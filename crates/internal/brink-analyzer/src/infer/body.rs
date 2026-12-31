@@ -412,9 +412,9 @@ pub(super) fn infer_def_body(def: &super::Def<'_>, ctx: &BodyCtx<'_>) -> BodyRes
     // that `pass.annotated` has by now.
     //
     // Only where there is no entry at all, rather than an `Unknown` one: in
-    // ink a `~ temp` with a parameter's name is that same variable, and an
-    // unascribed temp doesn't get an annotation (RULED #1912,
-    // docs/typed-mode-spec.md §2).
+    // ink a `~ temp` with a parameter's name is that same variable, and
+    // sharing the name doesn't give it the annotation
+    // (docs/typed-mode-spec.md §2).
     for (id, ty) in &annotated {
         pass.locals.entry(*id).or_insert_with(|| ty.clone());
     }
@@ -1243,7 +1243,15 @@ impl InferPass<'_, '_> {
             return Ty::Unknown;
         };
         let Expr::Lambda(l) = value else {
-            return self.infer_expr(value);
+            let ty = self.infer_expr(value);
+            // A copy has the type that the variable is annotated with
+            // (issue #3878). The variable itself keeps only what the body
+            // shows, so `E063` still checks its annotation.
+            return if t.annotation.is_none() {
+                self.or_own_annotation(value, ty)
+            } else {
+                ty
+            };
         };
         let declared = t
             .annotation

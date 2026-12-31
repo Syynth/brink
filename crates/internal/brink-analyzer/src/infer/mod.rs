@@ -3224,22 +3224,20 @@ mod tests {
         assert_eq!(sig.params, vec![Ty::Int]);
     }
 
-    /// Review correction (w65, changeset wording): only an ANNOTATED param
-    /// or an ASCRIBED temp reaches `self.annotated` (`infer_def_body`'s
-    /// `annotated` map + `register_ascription`) — an unascribed temp
-    /// merely *copying* an annotated param's value does not inherit that
-    /// annotation transitively. `v` here has no `: T` ascription of its
-    /// own, so `some(v)` still infers `Option[Unknown]`, pinning the
-    /// boundary the `.changeset/issue-1168-option-return-inference.md`
-    /// wording now names explicitly ("annotated param / ascribed temp",
-    /// not any "param/temp passed straight through").
+    /// Issue #3878: a temp without an annotation that copies an annotated
+    /// param or temp has that type, and so does a copy of the copy.
     #[test]
-    fn unascribed_temp_copy_of_an_annotated_param_does_not_inherit_the_annotation() {
-        let (hir, index, res) =
-            build("=== function f(x: int) ===\n~ temp v = x\n~ return some(v)\n");
-        let result = infer_project(&[(FileId(0), &hir)], &index, &res, None, &BTreeMap::new());
-        let sig = sig_of(&result, &index, "f");
-        assert_eq!(sig.return_ty, Ty::Option(Box::new(Ty::Unknown)));
+    fn a_copy_of_an_annotated_local_has_its_type() {
+        for source in [
+            "=== function f(x: int) ===\n~ temp v = x\n~ return some(v)\n",
+            "=== function f(x: int) ===\n~ temp v = x\n~ temp w = v\n~ return some(w)\n",
+            "=== function f(x) ===\n~ temp v: int = x\n~ temp w = v\n~ return some(w)\n",
+        ] {
+            let (hir, index, res) = build(source);
+            let result = infer_project(&[(FileId(0), &hir)], &index, &res, None, &BTreeMap::new());
+            let sig = sig_of(&result, &index, "f");
+            assert_eq!(sig.return_ty, Ty::Option(Box::new(Ty::Int)), "{source}");
+        }
     }
 
     /// Review correction (w65): `contains`'s `self.observe(needle, elem)`

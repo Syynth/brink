@@ -138,10 +138,10 @@ fn mistakes_with_a_lambdas_own_variable() {
     }
 }
 
-/// A variable that copies a parameter doesn't get the parameter's type (ruled
-/// in #1912), but it does have the type that is written on it.
+/// A variable that copies a parameter has the parameter's type (#3878), or the
+/// type that is written on the variable.
 #[test]
-fn a_copy_of_a_parameter_has_the_type_that_is_written_on_it() {
+fn a_copy_of_a_parameter_has_its_type() {
     let function = |copy: &str| {
         run_with(
             &format!("fn q(x: int): int {{\n  {copy}\n  return y.dbl();\n}}"),
@@ -154,14 +154,10 @@ fn a_copy_of_a_parameter_has_the_type_that_is_written_on_it() {
         ))
     };
 
-    assert_eq!(function("let y: int = x;").as_deref(), Ok("10"));
-    assert_eq!(lambda("let y: int = x;").as_deref(), Ok("10"));
-    let unknown = Err(vec![
-        ("E065".to_owned(), "y".to_owned()),
-        ("E142".to_owned(), "y.dbl".to_owned()),
-    ]);
-    assert_eq!(function("let y = x;"), unknown);
-    assert_eq!(lambda("let y = x;"), unknown);
+    for copy in ["let y: int = x;", "let y = x;"] {
+        assert_eq!(function(copy).as_deref(), Ok("10"), "{copy}");
+        assert_eq!(lambda(copy).as_deref(), Ok("10"), "{copy}");
+    }
 }
 
 /// One's written type isn't the other's.
