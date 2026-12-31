@@ -102,7 +102,8 @@
 //!    they were judgment call 5 in the B0.6 report but shipped as their
 //!    own ruled slice rather than staying deferred alongside the rest. The
 //!    file-level `@[was("old::path")]` *module* rename record is now wired
-//!    too (issue #1286, [`module`]) — see judgment call #7.
+//!    too (issue #1286, [`module`]) — see judgment call #7 — and so is a
+//!    declaration's own `@[was(old_name)]` (issue #3869, [`annotation`]).
 //! 6. **`import name;`'s semantics** (B0.5's own Finding #3 explicitly left
 //!    this to B0.6): lowered as the *qualified* form of ink's `Import`
 //!    (`module` = the whole `::`-joined path, `items` empty, `bare: false`
@@ -123,7 +124,7 @@
 //!    [`module`]) so a moved file's old `DefinitionId`s still resolve. Such a
 //!    file therefore carries `Some(ModuleDecl { name: "", was: Some(…) })` —
 //!    the name is deliberately empty (see [`module`]'s doc); a file with no
-//!    `@[was]` still carries `None`. A nested `module name { … }` *block* is
+//!    such record still carries `None`. A nested `module name { … }` *block* is
 //!    a different concept (charter §13.2's declared sub-modules) — see
 //!    judgment call #4.
 

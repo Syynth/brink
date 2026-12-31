@@ -246,7 +246,13 @@ nodes:
   frontend-agnostic exceedance pass (`E103`/`E108`/`E109`) that judges
   ink assertions. `@[was("old::module::path")]` is the **file-level**
   module-rename record (§5 of `modules-spec`, issues #1286/#1355) and is
-  recognized only as a direct child of the file. `@[allow(…)]` is
+  recognized only as a direct child of the file. `@[was(old_name)]`, with a
+  bare name, is the rename record of the declaration below it (issue #3869):
+  a `var`, `const`, `flags`, `extern`, `fn` or `flow`, where a `flow` may be
+  inside another. Both can stand above the first declaration of a file. No
+  name, more than one, or something else than a name is `E132`; the
+  declaration's current name is `E095`; of two records the first counts, and
+  the second is `E048`. `@[allow(…)]` is
   source-level diagnostic suppression — §5d.
 
   `@[element(args = "…", block)]` (issue #1719, #2004) declares the
@@ -341,9 +347,8 @@ claimed line is matched, its captures bind the handler's parameters by
 name, and the line is rewritten in place to exactly one call on the
 handler. The `!name` sigil dispatch rewrite the `args` spelling exists to
 drive (matching a content line, binding captures, lowering to a call) is
-**not** wired yet, nor is a per-*declaration* `@[was(old_name)]` rename:
-both are ruled features awaiting their own slices, not annotation names
-this channel may guess at.
+**not** wired yet: it is a ruled feature awaiting its own slice, not an
+annotation name this channel may guess at.
 
 ### 5d. `@[allow(Exxx, …)]` — source-level suppression (issue #1161)
 
