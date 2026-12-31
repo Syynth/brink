@@ -8,7 +8,7 @@
 
 use brink_syntax::SyntaxNode;
 
-use crate::line_index::LineIndex;
+use brink_ir::LineIndex;
 
 /// Trivia facts for one source line.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

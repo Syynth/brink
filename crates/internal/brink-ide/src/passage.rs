@@ -15,7 +15,7 @@
 //! the emitted-side classification has to see it.
 
 use brink_ir::hir::HirFile;
-use brink_ir::hir::line_context::{LineContext, LineElement};
+use brink_source_info::line_context::{LineContext, LineElement};
 use serde::Serialize;
 
 /// Where a passage line came from in the weave.
@@ -242,7 +242,7 @@ Nothing here.
         let (hir, _, _) = brink_ir::hir::lower(brink_ir::FileId(0), &parsed.tree());
         let projection = crate::hir_projection::project_hir_structural(&hir, src);
         let contexts =
-            brink_ir::hir::line_context::line_contexts(src, &parsed.syntax(), &projection);
+            brink_source_info::line_context::line_contexts(src, &parsed.syntax(), &projection);
         passage_lines(&hir, src, &contexts, path).map(|v| {
             v.into_iter()
                 .map(

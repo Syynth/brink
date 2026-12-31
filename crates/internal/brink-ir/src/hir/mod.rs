@@ -5,17 +5,14 @@
 //! stay as trees, choices and conditionals keep their branch structure, diverts
 //! are semantic nodes — with weave nesting resolved and syntactic sugar stripped.
 
-mod classify;
 pub mod construct;
 mod diagnostic_explanations;
 mod diagnostics;
 pub(crate) mod doc_block;
 pub mod emit_native;
-mod explain;
 pub mod frame_shape;
 mod ink_provenance;
 mod integer;
-pub mod line_context;
 pub mod lower;
 pub mod lower_native;
 mod normalize;
@@ -26,13 +23,8 @@ mod stamp;
 mod types;
 pub mod visit;
 
-pub use classify::{
-    ClassifiedCapture, ClassifiedMatch, LineClassification, classify_line,
-    nearest_element_candidate,
-};
 pub use construct::{ConstructForm, ConstructTarget};
 pub use diagnostics::*;
-pub use explain::{ExplainMatchCache, LineExplanation, explain_match, explain_match_node};
 pub use frame_shape::{AwaitFrameShape, ContinuationSite, compute_frame_shapes};
 pub use ink_provenance::{InkProvenanceResolver, ink_provenance};
 pub use lower::{

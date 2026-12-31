@@ -1,7 +1,7 @@
 //! Dialect-classified lines — the studio's cue / parenthetical / dialogue
 //! styling, as plain data the UI can paint without holding a session.
 //!
-//! `brink-ir`'s [`LineContext`](brink_ir::hir::line_context::LineContext)
+//! `brink-ir`'s [`LineContext`](brink_source_info::line_context::LineContext)
 //! carries a `dialect` facet on every line a registered `[dialogue]`
 //! dialect classified. The web studio turns that into a `brink-<kind>`
 //! class per line and lets `editor.css` say what a cue looks like; this
@@ -14,7 +14,7 @@
 
 use brink_ide::session::IdeSession;
 use brink_ir::FileId;
-use brink_ir::hir::line_context::LineContext;
+use brink_source_info::line_context::LineContext;
 
 /// One dialect-classified line: its extent, the kind that classified it,
 /// and the sigil spans the web studio hides outright (`@`, `:<>`).
@@ -170,7 +170,7 @@ mod rebase_tests {
 
 #[cfg(test)]
 mod tests {
-    use brink_ir::hir::line_context::{DialectLineInfo, LineContext};
+    use brink_source_info::line_context::{DialectLineInfo, LineContext};
 
     fn cue(kind: &str, hidden: Vec<(u32, u32)>) -> LineContext {
         LineContext {

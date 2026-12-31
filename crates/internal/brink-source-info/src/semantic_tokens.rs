@@ -5,12 +5,12 @@
 
 use std::collections::BTreeMap;
 
-use crate::SymbolKind;
+use brink_ir::SymbolKind;
 use brink_syntax::{SyntaxKind, SyntaxNode};
 use rowan::TextRange;
 
-use crate::hir::projection::range_key;
-use crate::line_index::LineIndex;
+use brink_ir::LineIndex;
+use brink_ir::hir::projection::range_key;
 
 // ── Token type names (indices into this array) ──────────────────────
 

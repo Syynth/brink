@@ -760,6 +760,7 @@ dependencies = [
  "brink-format",
  "brink-ir",
  "brink-project-config",
+ "brink-source-info",
  "brink-source-tree",
  "brink-syntax",
  "brink-syntax-native",
@@ -832,6 +833,7 @@ dependencies = [
  "brink-intl",
  "brink-ir",
  "brink-project-config",
+ "brink-source-info",
  "brink-syntax",
  "gpui-component",
  "gpui-fps",
@@ -867,6 +869,7 @@ dependencies = [
  "brink-project-config",
  "brink-prose",
  "brink-runtime",
+ "brink-source-info",
  "brink-syntax",
  "brink-syntax-native",
  "gpui-pre",
@@ -884,7 +887,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "brink-gpui-model",
- "brink-ir",
+ "brink-source-info",
  "gpui-base",
  "gpui-component",
  "gpui-kit-assets",
@@ -904,6 +907,7 @@ dependencies = [
  "brink-format",
  "brink-ir",
  "brink-project-config",
+ "brink-source-info",
  "brink-syntax",
  "brink-syntax-native",
  "regex",
@@ -972,6 +976,18 @@ dependencies = [
  "glam",
  "serde",
  "thiserror 2.0.20",
+]
+
+[[package]]
+name = "brink-source-info"
+version = "0.0.17"
+dependencies = [
+ "brink-ir",
+ "brink-syntax",
+ "brink-syntax-native",
+ "regex",
+ "rowan",
+ "serde",
 ]
 
 [[package]]

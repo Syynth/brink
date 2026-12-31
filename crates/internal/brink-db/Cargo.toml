@@ -13,6 +13,7 @@ description = "Incremental project database for inkle's ink narrative scripting 
 brink-syntax = { workspace = true }
 brink-syntax-native = { workspace = true }
 brink-ir = { workspace = true }
+brink-source-info = { workspace = true }
 # brink-db owns ALL query APIs (scripting-substrate spec §3): it is the one
 # crate that knows salsa exists. That pulls the analyzer and the inkb backend
 # up into its dependency set so the layer-2/3 queries can be defined here.

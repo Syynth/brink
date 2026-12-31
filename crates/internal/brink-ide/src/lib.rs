@@ -23,15 +23,15 @@ pub mod folding;
 pub mod formatting;
 pub mod hir_projection;
 /// Re-export shim (#3064 B3): the line-context core moved to
-/// `brink_ir::hir::line_context` so `brink-db`'s per-segment queries can
+/// `brink_source_info::line_context` so `brink-db`'s per-segment queries can
 /// call it; every existing `brink_ide::line_context::…` path keeps
 /// working through this module.
 pub mod line_context {
-    pub use brink_ir::hir::line_context::*;
+    pub use brink_source_info::line_context::*;
 }
 /// Re-export shim (#3064 B3) — see [`line_context`].
 pub mod trivia {
-    pub use brink_ir::trivia::*;
+    pub use brink_source_info::trivia::*;
 }
 pub mod hover;
 pub mod import_block;

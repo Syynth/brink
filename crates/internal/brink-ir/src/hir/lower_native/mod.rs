@@ -156,21 +156,9 @@ use crate::{
 
 mod import;
 
-// Issue #2351: `hir::classify`'s node-aware entry points need to select the
-// SAME sub-node `try_claim` matches against, for the SAME reason `try_claim`
-// itself does — a copy of `candidate`'s match arms would re-diverge, which
-// is exactly the bug #2351 exists to close. Crate-internal only
-// (`pub(crate)`): no external consumer of `brink-ir` selects a claim
-// candidate itself.
-pub(crate) use element::candidate;
-// Issue #2351 review finding: `classify_node_compiled` needs the same
-// "does this node carry a trailing tag extension" answer `try_claim`'s own
-// attach-mode decline (`element.rs`'s `is_attach && !extra_tags.is_empty()`
-// gate) is built on, without re-deriving `element_extras`'s per-kind child
-// selection (and without triggering its diagnostic side effects — see
-// `has_trailing_tags`'s own doc). `pub(crate)` for the same reason
-// `candidate` is: crate-internal only.
-pub(crate) use element::has_trailing_tags;
+// Public for `brink-source-info`, which has to answer both of these the same
+// way `try_claim` does (#2351).
+pub use element::{candidate, has_trailing_tags};
 
 /// Lower a complete native source file to HIR.
 ///

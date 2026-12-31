@@ -37,6 +37,7 @@ brink-runtime = { workspace = true, features = ["debug-hooks"] }
 brink-syntax = { workspace = true }
 brink-analyzer = { workspace = true }
 brink-ir = { workspace = true }
+brink-source-info = { workspace = true }
 # `SyntaxNode` (issue #2351): `explain_match.rs` walks the native parse
 # tree `brink-db`'s `parse_native` already hands back, to find the exact
 # claim-candidate node `hir::lower_native::element::candidate` would select

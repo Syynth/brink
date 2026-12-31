@@ -1328,7 +1328,7 @@ fn raw_element_tags(node: &SyntaxNode) -> Vec<ast::Tag> {
 
 /// Whether `node` carries at least one trailing tag in the position
 /// [`element_extras`] would recover tags from — issue #2351's review
-/// finding: `hir::classify::classify_node_compiled` needs this exact
+/// finding: `brink-source-info`'s `classify_node_compiled` needs this exact
 /// answer to mirror [`try_claim`]'s own attach-mode decline (`if is_attach
 /// && !extra_tags.is_empty() { return None; }`, above) for a caller that
 /// never runs `try_claim` itself and must not trigger `element_extras`'s
@@ -1337,7 +1337,7 @@ fn raw_element_tags(node: &SyntaxNode) -> Vec<ast::Tag> {
 /// `element_extras` itself uses, so the two can never disagree on which
 /// nodes have tags at all.
 #[must_use]
-pub(crate) fn has_trailing_tags(node: &SyntaxNode) -> bool {
+pub fn has_trailing_tags(node: &SyntaxNode) -> bool {
     !raw_element_tags(node).is_empty()
 }
 
@@ -1744,15 +1744,14 @@ pub(super) fn try_dispatch(
 /// `PARENTHETICAL` as "ends the run" regardless of whether any of them is
 /// itself claimable, so nothing there changes.
 ///
-/// `pub(crate)` (issue #2351): this is the ONE place the sub-node selection
-/// rules above are written down. `crate::hir::classify`'s node-aware
+/// Public (issue #2351): this is the ONE place the sub-node selection
+/// rules above are written down. `brink-source-info`'s node-aware
 /// entry points (`classify_node_compiled`, `nearest_element_candidate`)
-/// call this exact function — via `super::candidate` in
-/// `hir::lower_native::mod`'s crate-visible re-export — rather than
+/// call this exact function rather than
 /// re-deriving the selection against the raw line text, which is
 /// precisely the divergence #2351 exists to close: a copy would
 /// re-diverge from this one the next time a `candidate` arm changes.
-pub(crate) fn candidate(node: &SyntaxNode) -> Option<(ElementKind, SyntaxNode)> {
+pub fn candidate(node: &SyntaxNode) -> Option<(ElementKind, SyntaxNode)> {
     match node.kind() {
         N::CONTENT_LINE => {
             let mut children = node.children();

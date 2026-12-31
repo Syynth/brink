@@ -580,7 +580,7 @@ fn radio(chan: string, text: content) {
   has no `element_matches`/`ClassifiedMatch` reference); that piece stays
   unbuilt, tracked at #2006's "Hover shows the handler body" row.
   **The explain-match query is built**
-  (issue #2113, shipped by PR #2309): `brink_ir::explain_match`/
+  (issue #2113, shipped by PR #2309): `brink_source_info::explain_match`/
   `ExplainMatchCache` compose #2112's classification walk and #2111's
   projection into is/isn't-matched + what bound (patterns attempted on a
   miss, other matches shadowed on a hit), reading this record rather

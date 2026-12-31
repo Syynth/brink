@@ -98,7 +98,7 @@ Split by *does the next frame need it*, not by *is it slow*.
 1. `brink_syntax::segment_file(source)` — lex-only, splits into one segment
    per top-level knot/stitch (#3084, `docs/per-knot-incremental-lowering-spec.md`).
 2. Reparse and classify **only the edited segment**, via
-   `brink_ir::semantic_tokens::tokens_with_kinds(source, &root, &kinds)`.
+   `brink_source_info::semantic_tokens::tokens_with_kinds(source, &root, &kinds)`.
 3. Paint.
 
 Measured (`incr` bench):

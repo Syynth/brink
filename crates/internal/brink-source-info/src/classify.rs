@@ -7,7 +7,7 @@
 //! # Ruled semantics (2026-08-02, do not re-derive)
 //!
 //! Unlike the compiler's own claiming walk
-//! ([`crate::hir::lower_native::element::try_claim`], which stops at the
+//! ([`brink_ir::hir::lower_native::element::try_claim`], which stops at the
 //! first handler whose pattern matches — it is rewriting the line into one
 //! call, so it only ever needs the winner), this walk tries **every**
 //! entry in `projection.entries` against the line, in the projection's own
@@ -51,9 +51,9 @@
 //!   inputs, exactly as before.
 //! - **No line-kind detection, still, in `classify_line`/
 //!   `classify_line_compiled` themselves.** Whether a line is a scene
-//!   heading, a cue, plain content, etc. ([`crate::ElementKind`]) is a
+//!   heading, a cue, plain content, etc. ([`brink_ir::ElementKind`]) is a
 //!   structural fact about the line's own syntax shape, computed once
-//!   already by [`crate::hir::lower_native::element::candidate`] at
+//!   already by [`brink_ir::hir::lower_native::element::candidate`] at
 //!   compile time — a full-CST classification (parenthetical is
 //!   chain-gated: it only exists directly after a live cue, so a *single
 //!   line of bare text* cannot answer it correctly in isolation). **#2113
@@ -61,7 +61,7 @@
 //!   [`crate::ExplainMatchCache`]'s own module doc for the reasoning.
 //!   `classify_node_compiled`/[`nearest_element_candidate`] (issue #2351,
 //!   below) are the traced follow-up for a caller that DOES hold a parsed
-//!   node: they still don't return an [`crate::ElementKind`] of their own
+//!   node: they still don't return an [`brink_ir::ElementKind`] of their own
 //!   (that composition stays #2310's job, one layer up, reading the
 //!   compiler's own compiled record), but they DO select the same
 //!   sub-node `candidate` would, so the winner they report agrees with
@@ -75,7 +75,7 @@ use brink_syntax_native::SyntaxNode;
 use regex::Regex;
 use rowan::{TextRange, TextSize};
 
-use super::types::{
+use brink_ir::{
     ConventionAttachSchema, ConventionMode, ConventionsProjection, ElementDisposition, Name,
 };
 
@@ -92,7 +92,7 @@ use super::types::{
 // finding names: the TS-side `ResolvedDialect` is "the only place regex
 // compilation happens; classifying a line never re-compiles."
 
-/// One [`crate::ConventionProjectionEntry`], with its pattern already
+/// One [`brink_ir::ConventionProjectionEntry`], with its pattern already
 /// compiled. Exists only for [`compile_entries`]/[`classify_line_compiled`]
 /// — a caller with a single line to classify against a projection it will
 /// never reuse should keep calling [`classify_line`], not build one of
@@ -114,7 +114,7 @@ pub(crate) struct CompiledEntry {
 /// [`classify_line`]'s own doc gives: every entry
 /// [`ConventionsProjection::from_decls`] can produce was already compiled
 /// successfully once, upstream, to exist as a
-/// [`crate::ClaimHandlerDecl`] at all.
+/// [`brink_ir::ClaimHandlerDecl`] at all.
 #[must_use]
 pub(crate) fn compile_entries(projection: &ConventionsProjection) -> Vec<CompiledEntry> {
     projection
@@ -215,7 +215,7 @@ pub(crate) fn classify_line_compiled(
 // ─── Node-aware classification (issue #2351) ─────────────────────────
 //
 // `classify_line`/`classify_line_compiled` above match a pattern against
-// the WHOLE line text handed to them. `crate::hir::lower_native::element`'s
+// the WHOLE line text handed to them. `brink_ir::hir::lower_native::element`'s
 // own `candidate`/`try_claim` — the compiler's real claiming path — never
 // does that: it selects a SUB-NODE first (a `CUE`'s `CUE_NAME` alone, a
 // `PARENTHETICAL`'s inner `TEXT` alone, a `SCENE_HEADING`'s `SCENE_TITLE`
@@ -229,7 +229,7 @@ pub(crate) fn classify_line_compiled(
 // copies of the same selection rules in sync by hand.
 
 /// Classify the CST node `node` — one of the five shapes
-/// [`crate::hir::lower_native::element::candidate`] recognizes (`CUE`,
+/// [`brink_ir::hir::lower_native::element::candidate`] recognizes (`CUE`,
 /// `COMPACT_CUE`, `PARENTHETICAL`, `SCENE_HEADING`, or a wholly-literal
 /// `CONTENT_LINE`) — against an already-[`compile_entries`]-compiled
 /// pattern set, matching the exact sub-node text `candidate`/`try_claim`
@@ -253,7 +253,7 @@ pub(crate) fn classify_node_compiled(
     node: &SyntaxNode,
 ) -> Option<LineClassification> {
     let node_start = node.text_range().start();
-    let (_kind, text_node) = super::lower_native::candidate(node)?;
+    let (_kind, text_node) = brink_ir::hir::lower_native::candidate(node)?;
     // `text_node` is always a descendant of `node` (one of its children, or
     // a child's child for `SCENE_HEADING`), so its start never precedes
     // `node`'s own — this subtraction never underflows.
@@ -274,7 +274,7 @@ pub(crate) fn classify_node_compiled(
     // so the two gates can never drift apart.
     if let Some(winner) = &classification.matched
         && winner.attach.is_some()
-        && super::lower_native::has_trailing_tags(node)
+        && brink_ir::hir::lower_native::has_trailing_tags(node)
     {
         return Some(LineClassification::default());
     }
@@ -283,7 +283,7 @@ pub(crate) fn classify_node_compiled(
 
 /// The innermost node in `node`'s own ancestor chain (`node` itself,
 /// first) that is one of the five CST shapes
-/// [`crate::hir::lower_native::element::candidate`] recognizes as a claim
+/// [`brink_ir::hir::lower_native::element::candidate`] recognizes as a claim
 /// candidate — issue #2351. Lets a caller that only holds a token/offset
 /// derived starting point (e.g. `root.token_at_offset(offset)` then
 /// `.parent()`) find the right node to hand to
@@ -298,12 +298,12 @@ pub(crate) fn classify_node_compiled(
 #[must_use]
 pub fn nearest_element_candidate(node: &SyntaxNode) -> Option<SyntaxNode> {
     std::iter::successors(Some(node.clone()), SyntaxNode::parent)
-        .find(|n| super::lower_native::candidate(n).is_some())
+        .find(|n| brink_ir::hir::lower_native::candidate(n).is_some())
 }
 
 /// One named capture a matched pattern bound, as a span into the **real
 /// source** the caller handed this walk — never a copied string alone
-/// (mirrors [`crate::ElementCapture`]'s own no-invisible-expansion
+/// (mirrors [`brink_ir::ElementCapture`]'s own no-invisible-expansion
 /// guarantee, for this interactive walk rather than the compiler's
 /// lowering-time record). Doubles as an editor decoration range, per the
 /// classification-metadata requirement (`docs/decision-log.md`,
@@ -328,10 +328,10 @@ pub struct ClassifiedMatch {
     /// The matched handler's own name, carrying its declaration-site range
     /// — the "fn + source location" half of the classification-metadata
     /// requirement, read straight off
-    /// [`crate::ConventionProjectionEntry::name`].
+    /// [`brink_ir::ConventionProjectionEntry::name`].
     pub handler: Name,
     /// The claiming precedence this entry was tried at
-    /// ([`crate::ConventionProjectionEntry::order`]) — `matched.order` is
+    /// ([`brink_ir::ConventionProjectionEntry::order`]) — `matched.order` is
     /// always the lowest among every hit this walk recorded for the line;
     /// every `shadowed` entry's `order` is strictly greater.
     pub order: i64,
@@ -342,7 +342,7 @@ pub struct ClassifiedMatch {
     /// field.
     pub disposition: ElementDisposition,
     /// The `attach = StructName` clause's resolution outcome, read straight
-    /// off [`crate::ConventionProjectionEntry::attach`] — `None` for a
+    /// off [`brink_ir::ConventionProjectionEntry::attach`] — `None` for a
     /// handler that only ever emits text. Carried through unchanged, the
     /// same way `mode`/`disposition` are: this walk composes the
     /// projection's own declarative data, it never re-resolves it (see this
@@ -387,8 +387,8 @@ impl LineClassification {
 /// `base` is the absolute source offset `text`'s own start sits at, so
 /// every [`ClassifiedCapture::range`] this returns points at real source —
 /// the same `base`-plus-local-offset composition
-/// [`crate::hir::lower_native::element::try_claim`] uses for
-/// [`crate::ElementCapture::range`]. A caller classifying an in-memory
+/// [`brink_ir::hir::lower_native::element::try_claim`] uses for
+/// [`brink_ir::ElementCapture::range`]. A caller classifying an in-memory
 /// line with no real source position yet (e.g. scratch text) may pass
 /// [`TextSize::from`]`(0)` and treat the resulting ranges as
 /// text-relative.
@@ -397,7 +397,7 @@ impl LineClassification {
 /// match or propagated as an error: every entry
 /// [`ConventionsProjection::from_decls`] can produce was already compiled
 /// successfully once, upstream, to exist as a
-/// [`crate::ClaimHandlerDecl`] at all (`collect`'s own
+/// [`brink_ir::ClaimHandlerDecl`] at all (`collect`'s own
 /// `regex::Regex::new(...).ok()?` gate) — recompiling here can only fail
 /// if that invariant is somehow violated, and silently declining a
 /// hypothetically-broken entry is safer than panicking on a line an
@@ -406,7 +406,7 @@ impl LineClassification {
 /// # Trim contract
 ///
 /// `text` is trimmed before any pattern is tried, exactly the convention
-/// [`crate::hir::lower_native::element::try_claim`] and the TS editor's own
+/// [`brink_ir::hir::lower_native::element::try_claim`] and the TS editor's own
 /// classifier (`packages/ink-editor/src/dialect.ts`) both use: `base` is
 /// advanced by the leading-whitespace byte count so every returned range
 /// still lands on real source, and a whitespace-only `text` short-circuits
@@ -467,7 +467,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::{ClaimHandlerDecl, ConventionAttachField};
+    use brink_ir::{ClaimHandlerDecl, ConventionAttachField};
 
     fn name(text: &str) -> Name {
         Name {
@@ -633,7 +633,7 @@ mod tests {
             "Cue".to_string(),
             vec![ConventionAttachField {
                 name: "who".to_string(),
-                ty: crate::SchemaTypeShape::Named("string".to_string()),
+                ty: brink_ir::SchemaTypeShape::Named("string".to_string()),
             }],
         );
         let p = ConventionsProjection::from_decls(&[decl_with_attach], &[], &structs);
@@ -645,7 +645,7 @@ mod tests {
                 name: "Cue".to_string(),
                 fields: vec![ConventionAttachField {
                     name: "who".to_string(),
-                    ty: crate::SchemaTypeShape::Named("string".to_string()),
+                    ty: brink_ir::SchemaTypeShape::Named("string".to_string()),
                 }],
             })
         );
@@ -788,12 +788,13 @@ flow main() {
     /// record, `try_claim`'s output) alongside the root [`SyntaxNode`] the
     /// same parse produced — so a test can find the exact node `try_claim`
     /// saw for each claimed line.
-    fn lower_src(src: &str) -> (crate::HirFile, SyntaxNode) {
+    fn lower_src(src: &str) -> (brink_ir::HirFile, SyntaxNode) {
         use brink_syntax_native::ast::AstNode as _;
 
         let parse = brink_syntax_native::parse(src);
         let tree = parse.tree();
-        let (hir, _manifest, diags) = crate::hir::lower_native::lower(crate::FileId(0), &tree);
+        let (hir, _manifest, diags) =
+            brink_ir::hir::lower_native::lower(brink_ir::FileId(0), &tree);
         assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
         (hir, tree.syntax().clone())
     }
@@ -804,7 +805,7 @@ flow main() {
     /// from `HirFile::claim_handlers`/`HirFile::dispatch_handlers` — none of
     /// the fixture's handlers declares `attach`, so an empty struct map is
     /// enough.
-    fn projection_from(hir: &crate::HirFile) -> ConventionsProjection {
+    fn projection_from(hir: &brink_ir::HirFile) -> ConventionsProjection {
         ConventionsProjection::from_decls(
             &hir.claim_handlers,
             &hir.dispatch_handlers,
@@ -823,7 +824,7 @@ flow main() {
     fn assert_agrees_with_compiled(
         root: &SyntaxNode,
         compiled: &[CompiledEntry],
-        elm: &crate::ElementMatch,
+        elm: &brink_ir::ElementMatch,
     ) {
         let token = root
             .token_at_offset(elm.line.start())
@@ -903,10 +904,10 @@ flow main() {
         assert_eq!(
             kinds,
             vec![
-                crate::ElementKind::SceneHeading,
-                crate::ElementKind::Cue,
-                crate::ElementKind::Parenthetical,
-                crate::ElementKind::Cue,
+                brink_ir::ElementKind::SceneHeading,
+                brink_ir::ElementKind::Cue,
+                brink_ir::ElementKind::Parenthetical,
+                brink_ir::ElementKind::Cue,
             ],
             "the fixture must exercise all four named shapes, in this order — a smaller \
              set here would silently weaken the agreement check below"
@@ -936,7 +937,7 @@ flow main() {
             let end = usize::from(elm.line.end());
             let raw = classify_line_compiled(&compiled, elm.line.start(), &src[start..end]);
             match elm.kind {
-                crate::ElementKind::Cue | crate::ElementKind::Parenthetical => {
+                brink_ir::ElementKind::Cue | brink_ir::ElementKind::Parenthetical => {
                     assert!(
                         raw.matched.is_none(),
                         "the raw whole-line walk must still miss a real {:?} line \
@@ -945,7 +946,7 @@ flow main() {
                         raw.matched
                     );
                 }
-                crate::ElementKind::SceneHeading => {
+                brink_ir::ElementKind::SceneHeading => {
                     let raw_winner = raw
                         .matched
                         .as_ref()

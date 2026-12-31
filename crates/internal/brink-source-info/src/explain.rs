@@ -28,16 +28,16 @@
 //! # `ElementKind` composition — deliberately deferred
 //!
 //! #2112's own review comment (PR #2257, "wave w133 true-up") named this as
-//! this issue's to resolve: whether to compose [`crate::ElementKind`] (the
+//! this issue's to resolve: whether to compose [`brink_ir::ElementKind`] (the
 //! "matched kind" column — scene heading / cue / parenthetical / content
 //! line) alongside this module's output, since [`ConventionProjectionEntry`]
 //! carries no `kind` field.
 //!
 //! **This module does not compose it, and that is a decision, not an
-//! oversight.** [`crate::hir::lower_native::element::candidate`] — the one
-//! function that computes [`crate::ElementKind`] — reads a **parsed CST
+//! oversight.** [`brink_ir::hir::lower_native::element::candidate`] — the one
+//! function that computes [`brink_ir::ElementKind`] — reads a **parsed CST
 //! node**, not a bare string, and one variant is chain-gated on more than
-//! the line itself: a [`crate::ElementKind::Parenthetical`] only parses as
+//! the line itself: a [`brink_ir::ElementKind::Parenthetical`] only parses as
 //! `PARENTHETICAL` directly after a *live cue* (`at_parenthetical` in
 //! `brink-syntax-native`). This module's own entry points take `text: &str`
 //! with no surrounding-line context — the same shape [`crate::classify_line`]
@@ -66,7 +66,7 @@
 //! **Delivered by issue #2310**, one layer up: `brink-web`'s
 //! `editor::explain_match` module is exactly that caller — it holds the
 //! active document's `FileId` and reads `kind` off
-//! [`ElementMatch`](crate::ElementMatch) for the winning line via
+//! [`ElementMatch`](brink_ir::ElementMatch) for the winning line via
 //! `ProjectDb::hir`, a salsa query recomputed off the current revision (the
 //! same revision this module's own live walk reads its line text from) —
 //! never a stored snapshot that could lag an edit. It declines (reports no
@@ -100,7 +100,7 @@
 //!
 //! [`ExplainMatchCache`] is the memoized query the ruled cost compensation
 //! calls for: cached per `(line text, projection)`, with the projection's
-//! compiled pattern set (`brink_ir::hir::classify::compile_entries`) cached
+//! compiled pattern set (`crate::classify::compile_entries`) cached
 //! alongside it so a **repeat** classification of the same line skips both
 //! the walk and the compile, while even a **first** classification of a new
 //! line still skips the compile (the w133 perf finding's own target). See
@@ -115,8 +115,8 @@ use super::classify::{
     ClassifiedCapture, ClassifiedMatch, CompiledEntry, classify_line_compiled,
     classify_node_compiled, compile_entries,
 };
-use super::types::ConventionProjectionEntry;
-use crate::ConventionsProjection;
+use brink_ir::ConventionProjectionEntry;
+use brink_ir::ConventionsProjection;
 
 /// One line's full explain-match record — the caller-facing composition
 /// this module exists to build. See this module's own doc for why every
@@ -205,11 +205,11 @@ fn explain_match_compiled(
 }
 
 /// Explain the CST node `node` — one of the five claim-candidate shapes
-/// [`crate::hir::lower_native::element::candidate`] recognizes (`CUE`,
+/// [`brink_ir::hir::lower_native::element::candidate`] recognizes (`CUE`,
 /// `COMPACT_CUE`, `PARENTHETICAL`, `SCENE_HEADING`, or a wholly-literal
 /// `CONTENT_LINE`) — matching the exact sub-node text `candidate`/
 /// `try_claim` extract for that shape, the same way
-/// [`crate::hir::classify::classify_node_compiled`] does (issue #2351).
+/// [`crate::classify::classify_node_compiled`] does (issue #2351).
 /// Pure and uncached, `node`'s own [`compile_entries`] counterpart to
 /// [`explain_match`] — see [`ExplainMatchCache`] for the memoized entry
 /// point.
@@ -466,7 +466,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::{ClaimHandlerDecl, ConventionAttachField, Name};
+    use brink_ir::{ClaimHandlerDecl, ConventionAttachField, Name};
 
     fn name(text: &str) -> Name {
         Name {
@@ -700,17 +700,18 @@ mod tests {
     /// `HirFile` alongside the root [`SyntaxNode`] the same parse produced
     /// — mirrors `classify::tests::lower_src`, this module's own layer of
     /// the same fixture-building need.
-    fn lower_src(src: &str) -> (crate::HirFile, SyntaxNode) {
+    fn lower_src(src: &str) -> (brink_ir::HirFile, SyntaxNode) {
         use brink_syntax_native::ast::AstNode as _;
 
         let parse = brink_syntax_native::parse(src);
         let tree = parse.tree();
-        let (hir, _manifest, diags) = crate::hir::lower_native::lower(crate::FileId(0), &tree);
+        let (hir, _manifest, diags) =
+            brink_ir::hir::lower_native::lower(brink_ir::FileId(0), &tree);
         assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
         (hir, tree.syntax().clone())
     }
 
-    fn projection_from(hir: &crate::HirFile) -> ConventionsProjection {
+    fn projection_from(hir: &brink_ir::HirFile) -> ConventionsProjection {
         ConventionsProjection::from_decls(
             &hir.claim_handlers,
             &hir.dispatch_handlers,
@@ -721,7 +722,7 @@ mod tests {
     /// Find the exact node `try_claim` claimed for `elm`, via
     /// [`crate::nearest_element_candidate`] starting from the token at the
     /// claimed line's own start.
-    fn node_for(root: &SyntaxNode, elm: &crate::ElementMatch) -> SyntaxNode {
+    fn node_for(root: &SyntaxNode, elm: &brink_ir::ElementMatch) -> SyntaxNode {
         let token = root
             .token_at_offset(elm.line.start())
             .right_biased()
@@ -760,7 +761,7 @@ flow main() {
         let cue_match = hir
             .element_matches
             .iter()
-            .find(|m| m.kind == crate::ElementKind::Cue)
+            .find(|m| m.kind == brink_ir::ElementKind::Cue)
             .expect("the @VENDOR line must be claimed");
         let node = node_for(&root, cue_match);
 
@@ -806,7 +807,7 @@ flow main() {
         let cue_match = hir
             .element_matches
             .iter()
-            .find(|m| m.kind == crate::ElementKind::Cue)
+            .find(|m| m.kind == brink_ir::ElementKind::Cue)
             .expect("the @VENDOR line must be claimed");
         let node = node_for(&root, cue_match);
         let node_start = node.text_range().start();
@@ -832,7 +833,7 @@ flow main() {
         let cue_match = hir
             .element_matches
             .iter()
-            .find(|m| m.kind == crate::ElementKind::Cue)
+            .find(|m| m.kind == brink_ir::ElementKind::Cue)
             .expect("the @VENDOR line must be claimed");
         let node = node_for(&root, cue_match);
         let node_start = node.text_range().start();

@@ -375,7 +375,7 @@ impl ProjectDb {
     pub fn line_contexts(
         &self,
         id: FileId,
-    ) -> Option<Arc<Vec<brink_ir::hir::line_context::LineContext>>> {
+    ) -> Option<Arc<Vec<brink_source_info::line_context::LineContext>>> {
         let file = *self.files.get(&id)?;
         Some(Arc::clone(
             &crate::queries::line_contexts_query(&self.salsa, self.project, file).0,
@@ -389,7 +389,7 @@ impl ProjectDb {
     pub fn semantic_tokens(
         &self,
         id: FileId,
-    ) -> Option<Arc<Vec<brink_ir::semantic_tokens::RawToken>>> {
+    ) -> Option<Arc<Vec<brink_source_info::semantic_tokens::RawToken>>> {
         let file = *self.files.get(&id)?;
         Some(Arc::clone(
             &crate::queries::semantic_tokens_query(&self.salsa, self.project, file).0,
@@ -440,7 +440,7 @@ impl ProjectDb {
         &self,
         id: FileId,
         key: &str,
-    ) -> Option<Vec<brink_ir::hir::line_context::LineContext>> {
+    ) -> Option<Vec<brink_source_info::line_context::LineContext>> {
         let (file, owned, i) = self.segment_by_key(id, key)?;
         Some(crate::queries::segments::segment_line_contexts_slice(
             &self.salsa,
@@ -459,7 +459,7 @@ impl ProjectDb {
         &self,
         id: FileId,
         key: &str,
-    ) -> Option<Vec<brink_ir::semantic_tokens::RawToken>> {
+    ) -> Option<Vec<brink_source_info::semantic_tokens::RawToken>> {
         let (file, owned, i) = self.segment_by_key(id, key)?;
         Some(crate::queries::segments::segment_semantic_tokens_slice(
             &self.salsa,
@@ -478,7 +478,7 @@ impl ProjectDb {
         &self,
         id: FileId,
         key: &str,
-    ) -> Option<Vec<brink_ir::semantic_tokens::RawToken>> {
+    ) -> Option<Vec<brink_source_info::semantic_tokens::RawToken>> {
         let (file, owned, i) = self.segment_by_key(id, key)?;
         Some(
             crate::queries::segments::segment_semantic_tokens_slice_with(

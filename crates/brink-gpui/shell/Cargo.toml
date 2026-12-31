@@ -23,4 +23,4 @@ brink-gpui-model.workspace = true
 
 [dev-dependencies]
 # `theme.rs` pins that every token type brink emits has a colour.
-brink-ir.workspace = true
+brink-source-info.workspace = true

@@ -619,7 +619,7 @@ impl IdeSession {
     pub fn line_contexts(
         &self,
         file: FileId,
-    ) -> Option<Arc<Vec<brink_ir::hir::line_context::LineContext>>> {
+    ) -> Option<Arc<Vec<brink_source_info::line_context::LineContext>>> {
         self.db.line_contexts(file)
     }
 
@@ -628,7 +628,7 @@ impl IdeSession {
     pub fn semantic_tokens(
         &self,
         file: FileId,
-    ) -> Option<Arc<Vec<brink_ir::semantic_tokens::RawToken>>> {
+    ) -> Option<Arc<Vec<brink_source_info::semantic_tokens::RawToken>>> {
         self.db.semantic_tokens(file)
     }
 
@@ -642,7 +642,7 @@ impl IdeSession {
         &self,
         file: FileId,
         key: &str,
-    ) -> Option<Vec<brink_ir::hir::line_context::LineContext>> {
+    ) -> Option<Vec<brink_source_info::line_context::LineContext>> {
         self.db.segment_line_contexts_slice(file, key)
     }
 
@@ -653,7 +653,7 @@ impl IdeSession {
         &self,
         file: FileId,
         key: &str,
-    ) -> Option<Vec<brink_ir::semantic_tokens::RawToken>> {
+    ) -> Option<Vec<brink_source_info::semantic_tokens::RawToken>> {
         self.db.segment_semantic_tokens_slice_fast(file, key)
     }
 
@@ -662,7 +662,7 @@ impl IdeSession {
         &self,
         file: FileId,
         key: &str,
-    ) -> Option<Vec<brink_ir::semantic_tokens::RawToken>> {
+    ) -> Option<Vec<brink_source_info::semantic_tokens::RawToken>> {
         self.db.segment_semantic_tokens_slice(file, key)
     }
 

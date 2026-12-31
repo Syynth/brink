@@ -2368,6 +2368,7 @@ dependencies = [
  "brink-format",
  "brink-ir",
  "brink-project-config",
+ "brink-source-info",
  "brink-source-tree",
  "brink-syntax",
  "brink-syntax-native",
@@ -2462,6 +2463,7 @@ dependencies = [
  "brink-ir",
  "brink-project-config",
  "brink-runtime",
+ "brink-source-info",
  "brink-syntax",
  "brink-syntax-native",
  "insta",
@@ -2589,6 +2591,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "brink-source-info"
+version = "0.0.17"
+dependencies = [
+ "brink-ir",
+ "brink-syntax",
+ "brink-syntax-native",
+ "regex",
+ "rowan",
+ "serde",
+]
+
+[[package]]
 name = "brink-source-tree"
 version = "0.0.17"
 
@@ -2654,6 +2668,7 @@ dependencies = [
  "brink-ir",
  "brink-project-config",
  "brink-runtime",
+ "brink-source-info",
  "brink-source-tree",
  "brink-syntax",
  "brink-syntax-native",

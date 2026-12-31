@@ -108,7 +108,7 @@ pub struct EditorSession {
     /// 3/6) — kept on the session so it survives across keystrokes, per the
     /// ruled cost compensation (`(line text, projection revision)`
     /// memoization). See `explain_match.rs`'s own doc.
-    explain_cache: brink_ir::ExplainMatchCache,
+    explain_cache: brink_source_info::ExplainMatchCache,
     /// The directory of the most recently DISCOVERED `brink.toml` (session
     /// path convention), so `dialogue = "path.json"` resolves relative to
     /// the file that named it. `None` after `apply_project_config` (host-
@@ -172,7 +172,7 @@ impl EditorSession {
             types_explicit: false,
             lint_overrides: BTreeMap::new(),
             deny_warnings_override: None,
-            explain_cache: brink_ir::ExplainMatchCache::new(),
+            explain_cache: brink_source_info::ExplainMatchCache::new(),
             config_dir: None,
             last_config_warnings: BTreeSet::new(),
             current_config_warnings: Vec::new(),
