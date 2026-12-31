@@ -298,45 +298,45 @@ fn a_mixed_project_checks_each_file_by_its_own_rules() {
 /// the same three.
 const ONE_LANGUAGE: &str = "
 extensions (m.ink) | E051 | E051 | E051 E064 | - | - | - |
-extensions (m.brink) | - | E137 | - | - | E137 | - |
+extensions (m.brink) | - | - | - | - | - | - |
 annotations (m.ink) | E051x2 | E051x2 | E051x2 E064 | E061 E065 | E061 | E061 E065 |
-annotations (m.brink) | E061 | E061 E137 | E061 E065 | E061 E065 | E061 E137 | E061 E065 |
+annotations (m.brink) | E061 E065 | E061 E065 | E061 E065 | E061 E065 | E061 E065 | E061 E065 |
 literals: field twice (m.ink) | E051x3 | E051x3 | E051x3 E064 | E084 | E084 | E084 |
-literals: field twice (m.brink) | E084 | E084 E137 | E084 | E084 | E084 E137 | E084 |
+literals: field twice (m.brink) | E084 | E084 | E084 | E084 | E084 | E084 |
 literals: key type (m.ink) | E051 | E051 | E051 E064 | E106 | E106 | E106 |
-literals: key type (m.brink) | E106 | E106 E137 | E106 | E106 | E106 E137 | E106 |
+literals: key type (m.brink) | E106 | E106 | E106 | E106 | E106 | E106 |
 literals: key twice (m.ink) | E051 | E051 | E051 E064 | E138 | E138 | E138 |
-literals: key twice (m.brink) | E138 | E137 E138 | E138 | E138 | E137 E138 | E138 |
+literals: key twice (m.brink) | E138 | E138 | E138 | E138 | E138 | E138 |
 literals: struct name (m.ink) | E051 | E051 | E051 E064 | E188 | E188 | E188 |
-literals: struct name (m.brink) | E188 | E137 E188 | E188 | E188 | E137 E188 | E188 |
+literals: struct name (m.brink) | E188 | E188 | E188 | E188 | E188 | E188 |
 function values: target (m.ink) | E051 | E051 | E051 E064 | E065 E079 | E079 | E065 E079 |
 function values: count (m.ink) | E051x3 | E051x3 | E051x3 E064 | E081 | E081 | E081 |
 ref: temp (m.ink) | E051x2 | E051x2 | E051x2 E064 | E080 | E080 | E080 |
 ref: position (m.ink) | E051 | E051 | E051 E064 | E065 E097 | E097 | E065 E097 |
-bare function names (m.brink) | E080 | E080 E137 | E065 E080 | E065 E080 | E080 E137 | E065 E080 |
+bare function names (m.brink) | E065 E080 | E065 E080 | E065 E080 | E065 E080 | E065 E080 | E065 E080 |
 reserved names (m.ink) | - | - | E064 | E113 | E113 | E113 |
-reserved names (m.brink) | - | E137 | - | E113 | E113 E137 | E113 |
+reserved names (m.brink) | E113 | E113 | E113 | E113 | E113 | E113 |
 effects: unknown name (m.ink) | E051x2 | E051x2 | E051x2 E064 | E102 | E102 | E102 |
-effects: unknown name (m.brink) | - | E137 | - | E102 | E102 E137 | E102 |
+effects: unknown name (m.brink) | E102 | E102 | E102 | E102 | E102 | E102 |
 effects: exceeded (m.ink) | E051x2 | E051x2 | E051x2 E064 | E103 | E103 | E103 |
-effects: exceeded (m.brink) | - | E137 | - | E103 | E103 E137 | E103 |
+effects: exceeded (m.brink) | E103 | E103 | E103 | E103 | E103 | E103 |
 effects: silent (m.ink) | E051 | E051 | E051 E064 | E108 | E108 | E108 |
-effects: silent (m.brink) | - | E137 | - | E108 | E108 E137 | E108 |
+effects: silent (m.brink) | E108 | E108 | E108 | E108 | E108 | E108 |
 effects: total (m.ink) | E051x4 | E051x4 | E051x4 E064 | E109 | E109 | E109 |
-effects: total (m.brink) | - | E137 | - | E109 | E109 E137 | E109 |
+effects: total (m.brink) | E109 | E109 | E109 | E109 | E109 | E109 |
 effects: await (m.ink) | E051x2 | E051x2 | E051x2 E064 | E105 | E105 | E105 |
-effects: await (m.brink) | - | E137 | - | E105 | E105 E137 | E105 |
+effects: await (m.brink) | E105 | E105 | E105 | E105 | E105 | E105 |
 effects: callback (m.ink) | E051x5 | E051x5 | E051x5 E064 | E119 | E119 | E119 |
-effects: callback (m.brink) | - | E137 | - | E119 | E119 E137 | E119 |
+effects: callback (m.brink) | E119 | E119 | E119 | E119 | E119 | E119 |
 strict types (m.ink) | - | - | E064 | E065x2 | - | E065x2 |
-strict types (m.brink) | - | E137 | E065x2 | E065x2 | E137 | E065x2 |
+strict types (m.brink) | E065x2 | E065x2 | E065x2 | E065x2 | E065x2 | E065x2 |
 one name in two modules (ink) | E022 E051x2 | E022 E051x2 | E022 E051x2 E064 | - | - | - |
-one name in two modules (brink) | - | E137x2 | - | - | E137x2 | - |
+one name in two modules (brink) | - | - | - | - | - | - |
 ";
 
 /// Same columns as [`ONE_LANGUAGE`].
 const MIXED: &str = "
 ink alone | - | - | E064 | - | - | - |
-brink alone | - | E137x2 | E065x2 | E065x2 E103 | E103 E137x2 | E065x2 E103 |
-both | - | E137x2 | E064 E065x2 | E065x2 E103 | E103 E137x2 | E065x2 E103 |
+brink alone | E065x2 E103 | E065x2 E103 | E065x2 E103 | E065x2 E103 | E065x2 E103 | E065x2 E103 |
+both | E065x2 E103 | E065x2 E103 | E064 E065x2 E103 | E065x2 E103 | E065x2 E103 | E065x2 E103 |
 ";

@@ -24,7 +24,7 @@
 //!   Not a sample — the measurement below (a few seconds) is cheap enough
 //!   that the full set ran, so there was no reason to truncate it.
 //! - **The full `tests/tier1-native/` corpus** (26 cases via a directory
-//!   sweep, mirroring `tier1_native_strict.rs`'s own `case_names()`): the
+//!   sweep): the
 //!   exact category #2197 already hit, and the one place stdlib-mount
 //!   collisions are actually possible (see below).
 //! - **Deliberately excluded**: `tier1-brink`, `tier1-brink-respell`,

@@ -178,9 +178,7 @@ pub fn has_empty_source(case_dir: &Path) -> bool {
 
 /// Every immediate subdirectory of `root` (e.g. `tests/tier1-native/`),
 /// sorted — walked rather than listed, so a newly-added corpus case is
-/// swept automatically by every caller (`tier1_native_strict.rs`'s strict
-/// sweep and the #2223 parallel gate's native sweep) with no `known`-list to
-/// drift. Returns an empty `Vec` if `root` cannot be read; callers that
+/// swept automatically by every caller with no `known`-list to drift. Returns an empty `Vec` if `root` cannot be read; callers that
 /// expect a nonempty corpus already assert a floor on the result, so an
 /// unreadable root fails loudly there instead of panicking here.
 pub fn native_case_names(root: &Path) -> Vec<String> {
@@ -555,25 +553,6 @@ pub fn run_native_transcript_via_environment(brink_path: &Path) -> Result<String
 /// with real diagnostics at any stage is not silently treated as
 /// "compiles to nothing".
 ///
-/// **Coverage delta, not just a correctness delta (issue #1472 review):**
-/// the corrected configuration is strictly *more permissive* than the old
-/// hardcode, not merely different. `per_file_diagnostics`' brink-only block
-/// (`dialect == Dialect::Brink`) — annotation content checks (E061),
-/// `#fn` creation-site checks (E079/E080/E081), `ref` lvalue-path checks
-/// (E080/E097), and protocol reserved-name checks (E113) — no longer runs
-/// at all, since `dialect` now stays at its real native default
-/// (`StrictInk`) instead of the old hardcoded `Brink`. Likewise
-/// `whole_project_diagnostics`' brink-only block (effects exceedance,
-/// the FS-2 `await`-purity gate E105, the NS-A4 comparator-contract gate
-/// E119) stops running. And `resolve_type_policy` — which has no
-/// `is_native` input of its own — now resolves `types` to `Gradual`
-/// (`StrictInk`'s default) instead of the old accidental `Strict` (a
-/// side effect of hardcoding `Dialect::Brink`), so E063/E065/E066 no
-/// longer fire either. A fixture that "still passes unchanged" through
-/// this arm is therefore not evidence those checks still ran and found
-/// nothing — it is evidence they no longer run at all. See issue #1472's
-/// tracking comment for the follow-up to give native projects real
-/// coverage here.
 pub fn compile_and_explore_from_brink_native(
     src: &str,
     config: &ExploreConfig,
@@ -742,72 +721,28 @@ pub fn explore_from_brink_native_at(
 
 #[cfg(test)]
 mod native_analyzer_arm_tests {
-    //! Pins the fix for issue #1472:
-    //! [`compile_and_explore_from_brink_native`] must run the real native
-    //! analyzer configuration (`dialect` defaulted to `StrictInk`,
-    //! `is_native = true`), not the old hardcoded `Dialect::Brink` +
-    //! `is_native = false` combination no real compile ever produces.
-    //!
-    //! `is_native = true` itself (`per_file_diagnostics`' construction-
-    //! literal checks — E084/E106/E138 — gated on `dialect ==
-    //! Dialect::Brink || is_native`) is already pinned by the existing
-    //! `crates/internal/brink-test-harness/tests/integration/b5_construction_e2e.rs::
-    //! a_duplicate_map_key_refuses_the_compile` e2e test: byte-identical
-    //! fixture and assertion to what would otherwise duplicate here, via
-    //! the same `explore_from_brink_native` entry point. No copy of it
-    //! lives in this module.
-    //!
-    //! - [`the_harness_no_longer_forces_the_brink_dialect`] pins the other
-    //!   half — `dialect` staying off `Brink`: `protocols::check_reserved_names`
-    //!   (E113) only runs `if dialect == Dialect::Brink`, an ink-only-dialect
-    //!   check unrelated to `is_native`. The old hardcode ran it against
-    //!   every native fixture and would reject an ordinary native function
-    //!   named `next` — a name with no special meaning under the *harness's*
-    //!   dialect configuration. If a future change silently restored
-    //!   `Dialect::Brink`, this test would fail.
-    //!
-    //!   **This is a configuration pin, not a normative statement that
-    //!   `next` is safe to use as a function name on the native surface**
-    //!   (issue #1472 review): `docs/stdlib-spec.md` §9.6 F6 (RULED
-    //!   2026-07-19) reserves `display`/`compare`/`next` with no dialect
-    //!   qualification — E113 simply does not *reach* the native surface
-    //!   today, because `check_reserved_names` is wired brink-only
-    //!   (`crates/internal/brink-analyzer/src/lib.rs`'s brink-only block).
-    //!   That is the same class of dialect-vs-`is_native` gap #1464/#1470
-    //!   fixed for E084/E106/E138 — open here, not fixed by this PR. See
-    //!   issue #1472's tracking comment.
     use super::compile_and_explore_from_brink_native;
     use crate::explorer::ExploreConfig;
 
-    fn config() -> ExploreConfig {
-        ExploreConfig::default()
-    }
-
+    /// Issue #1472: the harness must run the checks a `.brink` file gets in a
+    /// real compile. One example of a check that every setting used to be able
+    /// to turn off: strict types (`E065`), effects (`E103`) and reserved names
+    /// (`E113`).
     #[test]
-    fn the_harness_no_longer_forces_the_brink_dialect() {
-        // `next` is a protocol-reserved method name under
-        // `docs/stdlib-spec.md` §9.6 F6, with no dialect qualification —
-        // but `check_reserved_names` (E113) is wired to run only `if
-        // dialect == Dialect::Brink` (open gap, not asserted correct here;
-        // see the module doc above). This test pins that the harness no
-        // longer hardcodes `Dialect::Brink`, which is what let the old
-        // configuration spuriously reject this fixture.
-        let src = "\
-fn next() {
-  return 1;
-}
-
-flow main() {
-  Value is {next()}.
-}
-";
-        let (_data, episodes) = compile_and_explore_from_brink_native(src, &config()).expect(
-            "an ordinary native function named `next` must compile cleanly \
-             under the harness's real native dialect default",
-        );
-        let episode = episodes.first().expect("one episode");
-        let text: String = episode.steps.iter().map(|s| s.text.as_str()).collect();
-        assert_eq!(text, "Value is 1.\n");
+    fn the_harness_runs_the_native_checks() {
+        for (source, code) in [
+            ("fn f(x) {\n  return x;\n}\n", "E065"),
+            (
+                "var gold = 0\n@[effects(pure)]\nfn f() {\n  return gold;\n}\n",
+                "E103",
+            ),
+            ("fn next() {\n  return 1;\n}\n", "E113"),
+        ] {
+            let source = format!("{source}\nflow main() {{\n  Hi.\n}}\n");
+            let err = compile_and_explore_from_brink_native(&source, &ExploreConfig::default())
+                .expect_err("the fixture breaks a rule");
+            assert!(err.contains(code), "expected {code}, got: {err}");
+        }
     }
 }
 

@@ -56,7 +56,6 @@ pub const CATEGORIES: &[(&str, &str)] = &[
     ("E054", "Names & shadowing"),
     ("E188", "Names & shadowing"),
     // Annotations, inference, key domains.
-    ("E063", "Types"),
     ("E106", "Types"),
     ("E152", "Types"),
     // Module boundaries and what crosses them.

@@ -98,7 +98,7 @@ use std::sync::Arc;
 
 use brink_analyzer::{
     AnalysisOptions, CallGraph, Checks, HarvestIndex, HarvestNames, ImportScope, InferenceResult,
-    ResolutionsByFile, RuleSet, SccGraph, Sig, TypePolicy,
+    ResolutionsByFile, RuleSet, SccGraph, Sig, StrictTypes,
 };
 use brink_format::{
     CallAtom, CapabilityParam, DefinitionId, DirectEffects, EffectRowEntry, NameId, StoryData,
@@ -279,8 +279,8 @@ impl Default for BrinkDatabase {
                 .ingredient::<diagnostics_query>()
                 // FG-4a (issue #791): the `has_errors` boolean projection
                 // (PR #753's seam finding #3) and the LIR-lowering split it
-                // gates — see `lir_query`'s doc comment. type_policy_query
-                // (issue #806) is the matching narrow `.types` projection so
+                // gates — see `lir_query`'s doc comment. type_mode_query
+                // (issue #806) is the matching narrow typing projection so
                 // an unrelated AnalysisOptions edit can't re-execute the
                 // `no_eq` lowering memo.
                 .ingredient::<has_errors_query>()
@@ -289,7 +289,7 @@ impl Default for BrinkDatabase {
                 // instead of the whole-project `has_errors_query`/`lir_query`
                 // above — see `has_errors_in_closure_query`'s doc comment.
                 .ingredient::<has_errors_in_closure_query>()
-                .ingredient::<type_policy_query>()
+                .ingredient::<type_mode_query>()
                 // The `.lints` sibling projection (issue #1160) — see
                 // `lint_policy_query`'s doc comment.
                 .ingredient::<lint_policy_query>()
@@ -2302,7 +2302,7 @@ impl PartialEq for LirProduct {
 /// FG-4a — PR #753's seam finding #3), gated on [`has_errors_query`]'s
 /// narrow boolean instead of the full [`analysis_diagnostics_query`] vector.
 /// Reads only [`resolutions_index_query`], every file's [`lowered_query`]
-/// HIR, [`include_graph_query`], and the narrow [`type_policy_query`]
+/// HIR, [`include_graph_query`], and the narrow [`type_mode_query`]
 /// projection — never the raw analysis diagnostics, and never the raw
 /// `AnalysisOptions` input field (issue #806) — so a diagnostics edit that
 /// changes *content* without flipping [`has_errors_query`]'s verdict, and an
@@ -2520,10 +2520,7 @@ pub(crate) fn lir_prelude_decls_query(
     db: &dyn salsa::Database,
     project: ProjectInput,
 ) -> PreludeDeclsResult {
-    let type_mode = match type_policy_query(db, project) {
-        TypePolicy::Strict => brink_ir::lir::TypeMode::Strict,
-        TypePolicy::Gradual => brink_ir::lir::TypeMode::Gradual,
-    };
+    let type_mode = type_mode_query(db, project);
     if project.entry(db).is_none() {
         return PreludeDeclsResult {
             decls: Arc::new(brink_ir::lir::PreludeDecls::empty(type_mode)),
@@ -2647,7 +2644,7 @@ impl PartialEq for ChunkLoweringCtxResult {
 /// This query's dependency set is exactly the subset of
 /// [`lir_knot_chunk_query`]'s dependencies it took over
 /// ([`resolutions_index_query`], [`struct_shape_data_query`],
-/// [`type_policy_query`], and the files' `path` fields), so no chunk memo
+/// [`type_mode_query`], and the files' `path` fields), so no chunk memo
 /// gains or loses an invalidation edge: anything that re-executes this
 /// re-executed every chunk before.
 #[salsa::tracked(returns(clone), no_eq)]
@@ -2657,13 +2654,10 @@ pub(crate) fn chunk_lowering_ctx_query(
 ) -> ChunkLoweringCtxResult {
     let resolved = resolutions_index_query(db, project);
     let shape_data = struct_shape_data_query(db, project);
-    // Narrow `.types` projection (issue #806/#809) — not the raw
+    // A narrow projection (issue #806/#809) — not the raw
     // `AnalysisOptions` field — so an unrelated options edit doesn't
     // re-execute this memo (and through it, every knot chunk).
-    let type_mode = match type_policy_query(db, project) {
-        TypePolicy::Strict => brink_ir::lir::TypeMode::Strict,
-        TypePolicy::Gradual => brink_ir::lir::TypeMode::Gradual,
-    };
+    let type_mode = type_mode_query(db, project);
     // #1696: root-relative, not raw — see `normalized_stamped_query`'s doc.
     let ink_root = project.ink_root(db).as_deref();
     let file_paths: LookupMap<FileId, String> = project
@@ -2742,35 +2736,36 @@ pub(crate) fn lir_knot_chunk_query(
     }
 }
 
-/// The project's TM-3 `types` policy as its own narrow projection query
-/// (issue #806 / PR #809, mirroring [`has_errors_query`]'s pattern): a raw
-/// `project.analysis_options(db).types` field read inside
-/// [`lir_lowering_query`] would register a dependency on the *whole*
-/// `AnalysisOptions` input field, so any options edit — registering a host
-/// manifest, toggling `semantic_type_check`, even re-setting the identical
-/// value — would force the `no_eq` lowering memo to fully re-execute and
-/// allocate a fresh `Arc<Program>`. `TypePolicy`'s derived `Eq` is the
-/// cheapest possible cutoff: an options edit that doesn't change `.types`
-/// re-executes only this trivial projection, backdates it, and leaves
-/// [`lir_lowering_query`] (and its `Arc<Program>` pointer) fully validated —
-/// see `fg4a_dependency_edges.rs`. Behavior-neutral by construction: the
-/// same field, read one query-hop later.
+/// Whether codegen can rely on strict typing: struct fields then get a fixed
+/// offset instead of a lookup by name.
 ///
-/// FG-4d (issue #830) also routes the per-knot chunk memos' `.types` read
-/// through this projection, so an `AnalysisOptions` edit that leaves `.types`
-/// unchanged keeps every knot chunk `Arc` pointer-identical.
+/// Containers from every compiled file share the same struct data, so this is
+/// strict only when the strict checks run on all of them.
 ///
-/// Since the #1127 default flip this projects the *resolved* policy
-/// (`AnalysisOptions::type_policy()` — explicit `types` or the dialect-keyed
-/// default), so the cutoff argument is unchanged: same narrow `TypePolicy`
-/// value, resolved one query-hop later.
+/// Its own query so that an edit which doesn't change the answer leaves the
+/// lowering memos valid (issue #806, `fg4a_dependency_edges.rs`). Reading
+/// `project.analysis_options(db)` in [`lir_lowering_query`] or the knot chunks
+/// would re-run them on every options edit.
 #[salsa::tracked(returns(clone))]
-pub(crate) fn type_policy_query(db: &dyn salsa::Database, project: ProjectInput) -> TypePolicy {
-    project.analysis_options(db).type_policy()
+pub(crate) fn type_mode_query(
+    db: &dyn salsa::Database,
+    project: ProjectInput,
+) -> brink_ir::lir::TypeMode {
+    let compiled = compilation_closure_files(db, project);
+    let strict = project
+        .files(db)
+        .iter()
+        .filter(|f| compiled.contains(&f.file_id(db)))
+        .all(|f| file_checks(db, project, *f).strict_types == StrictTypes::On);
+    if strict {
+        brink_ir::lir::TypeMode::Strict
+    } else {
+        brink_ir::lir::TypeMode::Gradual
+    }
 }
 
 /// The project's resolved `[lints]` policy (issue #1160) as its own narrow
-/// projection query — [`type_policy_query`]'s sibling, same cutoff argument:
+/// projection query — [`type_mode_query`]'s sibling, same cutoff argument:
 /// [`lir_lowering_query`]'s severity partition needs `AnalysisOptions.lints`,
 /// but reading it through `project.analysis_options(db)` directly would
 /// register a dependency on the *whole* input field, so an unrelated options
@@ -2787,7 +2782,7 @@ pub(crate) fn lint_policy_query(
 
 /// The project's D6 `emit_debug_info` flag (`docs/debugger-spec.md` §2,
 /// issue #3184) as its own narrow projection query —
-/// [`type_policy_query`]/[`lint_policy_query`]'s sibling, same cutoff
+/// [`type_mode_query`]/[`lint_policy_query`]'s sibling, same cutoff
 /// argument: [`story_data_query`] needs `AnalysisOptions.emit_debug_info` to
 /// pick its `EmitOptions`, but reading it through `project.analysis_options(db)`
 /// directly would register a dependency on the *whole* `AnalysisOptions`
@@ -2858,20 +2853,8 @@ pub(crate) fn lir_lowering_query(db: &dyn salsa::Database, project: ProjectInput
         })
         .collect();
 
-    // TM-4c (`docs/typed-mode-spec.md` §6): the project's `types` policy
-    // gates static-offset record field ops, and also partitions lowering
-    // diagnostics by effective severity below. Read through the narrow
-    // [`type_policy_query`] projection, never the raw `AnalysisOptions`
-    // input field — see its doc comment (issue #806).
-    //
-    // [`brink-ir`'s local `TypeMode` mirror](brink_ir::lir::TypeMode) is now
-    // decided once, inside [`lir_prelude_decls_query`]'s own
-    // `type_policy_query` read — this function no longer needs its own copy
-    // (issue #839 / FG-4e removed the direct `build_prelude` call that used
-    // to consume it here).
-    let types = type_policy_query(db, project);
-    // [`lint_policy_query`]'s sibling narrow projection (issue #1160) —
-    // same cutoff rationale as `type_policy_query` above.
+    // Partitions the lowering diagnostics below. A narrow projection (issue
+    // #1160), never the raw `AnalysisOptions` input field.
     let lints = lint_policy_query(db, project);
 
     // Whole-project prelude (issue #839 / FG-4e): declarations + struct
@@ -2949,7 +2932,7 @@ pub(crate) fn lir_lowering_query(db: &dyn salsa::Database, project: ProjectInput
     let mut lir_errors: Vec<Diagnostic> = Vec::new();
     let mut lir_warnings: Vec<Diagnostic> = Vec::new();
     for d in lir_diagnostics {
-        match brink_analyzer::effective_severity(d.code, types, &lints) {
+        match brink_analyzer::effective_severity(d.code, &lints) {
             None => {}
             Some(Severity::Error) => lir_errors.push(d),
             Some(_) => lir_warnings.push(d),
@@ -3010,9 +2993,8 @@ pub(crate) fn lir_query(db: &dyn salsa::Database, project: ProjectInput) -> LirP
         })
         .collect();
     let opts = project.analysis_options(db);
-    let types = opts.type_policy();
     let (mut errors, mut warnings) =
-        partition_diagnostics(&inputs, diagnostics, disable_all, types, &opts.lints);
+        partition_diagnostics(&inputs, diagnostics, disable_all, &opts.lints);
 
     // FG-4a (issue #791, PR #753 seam finding #3): the gate deciding
     // whether to attempt (potentially expensive) LIR lowering reads the
@@ -3096,9 +3078,8 @@ pub(crate) fn lir_in_closure_query(db: &dyn salsa::Database, project: ProjectInp
         })
         .collect();
     let opts = project.analysis_options(db);
-    let types = opts.type_policy();
     let (mut errors, mut warnings) =
-        partition_diagnostics(&inputs, &diagnostics, disable_all, types, &opts.lints);
+        partition_diagnostics(&inputs, &diagnostics, disable_all, &opts.lints);
 
     if has_errors_in_closure_query(db, project) {
         return LirProduct {
@@ -3279,7 +3260,7 @@ pub(crate) fn story_data_query(db: &dyn salsa::Database, project: ProjectInput) 
     // fallback that reproduces `emit`'s own behavior, never a parallel
     // code path. Read via `debug_info_policy_query`, not
     // `project.analysis_options(db).emit_debug_info` directly — the same
-    // narrow-projection cutoff `type_policy_query`/`lint_policy_query` exist
+    // narrow-projection cutoff `type_mode_query`/`lint_policy_query` exist
     // for (their own docs above): a raw field read here would register a
     // dependency on the whole `AnalysisOptions` input, forcing this query to
     // fully re-execute (and allocate a fresh `Arc<StoryData>`) on any
@@ -3373,16 +3354,8 @@ static NO_SUPPRESSIONS: Suppressions = Suppressions {
 /// (compiler mode skips analysis diagnostics entirely); pass `false` for LSP
 /// mode where analysis diagnostics are always included.
 ///
-/// `types`: the project's TM-3 `types` policy — every diagnostic is
-/// partitioned by [`brink_analyzer::effective_severity`], not the raw
-/// [`DiagnosticCode::severity`] default, so `E063` (annotation-vs-inference
-/// mismatch) partitions as an error under `types = strict` and a warning
-/// under `types = gradual` (the #640-round ruling) no matter which of this
-/// function's two callers ([`lir_query`] or `brink-driver`'s
-/// `collect_diagnostics`) is asking.
-///
-/// `lints`: the project's resolved `[lints]` policy (issue #1160), the other
-/// input [`brink_analyzer::effective_severity`] partitions by — per-code
+/// `lints`: the project's resolved `[lints]` policy (issue #1160), which
+/// [`brink_analyzer::effective_severity`] partitions by — per-code
 /// `deny`/`warn`/`allow`/`info`/`hint` overrides (issue #1162 added the
 /// latter two) plus `deny-warnings`.
 #[must_use]
@@ -3390,7 +3363,6 @@ pub fn partition_diagnostics(
     files: &[FileDiagnostics<'_>],
     analysis_diagnostics: &[Diagnostic],
     disable_all: bool,
-    types: brink_analyzer::TypePolicy,
     lints: &brink_analyzer::LintPolicy,
 ) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
     let mut errors = Vec::new();
@@ -3399,7 +3371,7 @@ pub fn partition_diagnostics(
     let mut partition = |d: Diagnostic| {
         // `None` is `[lints] allow` — dropped, not demoted to a warning
         // (#3173).
-        match brink_analyzer::effective_severity(d.code, types, lints) {
+        match brink_analyzer::effective_severity(d.code, lints) {
             None => {}
             Some(Severity::Error) => errors.push(d),
             Some(_) => warnings.push(d),

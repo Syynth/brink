@@ -36,7 +36,7 @@ enum LoadOrCompileError {
 /// [`compile_fragment`], looks the path up) and its rendered
 /// severity against `options` — the [`brink_analyzer::AnalysisOptions`]
 /// [`compile_over_tree`] actually resolved the compile under, so a
-/// `[lints]`-re-leveled or `types = strict`-promoted code renders at the same
+/// `[lints]`-re-leveled code renders at the same
 /// effective severity it was gated on, not the code's raw default (issue
 /// #1367).
 fn compile_result_json<'a>(
@@ -100,7 +100,7 @@ fn diagnostics_to_js<'a>(
             let index = indexes
                 .entry(&d.path)
                 .or_insert_with(|| Utf16Index::new(source_of(&d.path)));
-            diagnostic_to_js(d, index, options.type_policy(), &options.lints)
+            diagnostic_to_js(d, index, &options.lints)
         })
         .collect()
 }

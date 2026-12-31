@@ -84,7 +84,6 @@ mod take_rmw;
 mod thread_frame_growth_3561;
 mod tier1_brink;
 mod tier1_native;
-mod tier1_native_strict;
 mod tier4_generated;
 mod trace_corpus_selfcheck;
 mod trace_mutation_study;

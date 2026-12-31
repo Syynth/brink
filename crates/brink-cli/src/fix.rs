@@ -89,7 +89,7 @@ fn run_inner(opts: &FixOpts) -> Result<ExitCode, String> {
     let config = discover_fix_project_config(&opts.path)?.unwrap_or_default();
     let policy = build_policy(&config, opts.suggested.as_deref())?;
     let mut session = project.ide_session();
-    let hidden = hidden_codes(session.type_policy(), session.lint_policy());
+    let hidden = hidden_codes(session.lint_policy());
     let select = build_select(&opts.code)?.excluding_codes(hidden);
 
     // Snapshot every file's pre-fix source, so the diff/write path only

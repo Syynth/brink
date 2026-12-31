@@ -13,8 +13,8 @@ brink compile <INPUT> [--output <OUTPUT>] [--dialect <strict-ink|brink>] [--type
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--output <FILE>` / `-o` | stdout | Output file path. Format inferred from extension. |
-| `--dialect <DIALECT>` | `strict-ink` (or a discovered [`brink.toml`](../project-config.md)) | `strict-ink` rejects [brink-dialect extension syntax](../dialect/index.md) (`~ { … }` blocks, `#[…]`/`#{…}` literals, indexing) with a targeted diagnostic; `brink` accepts it. Mount-time only — never embedded in the compiled output. |
-| `--types <POLICY>` | `gradual` (or a discovered [`brink.toml`](../project-config.md)) | `gradual` is today's behavior; `strict` requires `--dialect brink` and makes `Unknown`/`Conflicted`-escaping inference a compile error. Mount-time only. |
+| `--dialect <DIALECT>` | `strict-ink` (or a discovered [`brink.toml`](../project-config.md)) | For `.ink` files. `strict-ink` rejects [brink-dialect extension syntax](../dialect/index.md) (`~ { … }` blocks, `#[…]`/`#{…}` literals, indexing) with a targeted diagnostic; `brink` accepts it. Mount-time only — never embedded in the compiled output. |
+| `--types <POLICY>` | `strict` with `--dialect brink`, otherwise `gradual` (or a discovered [`brink.toml`](../project-config.md)) | How `.ink` files are typed. `strict` requires `--dialect brink` and makes `Unknown`/`Conflicted`-escaping inference a compile error. A `.brink` file is always strict, whatever this says. Mount-time only. |
 | `--deny <CODE>` / `-D <CODE>` | — (repeatable) | Promote diagnostic `CODE` to a hard compile error. Only codes whose *default* severity is not `Error` are overridable — see [Lint severity](../project-config.md#lint-severity). The special code `warnings` (`-D warnings`, mirroring `rustc`) is `deny-warnings`: promote every otherwise-`Warning` diagnostic to `Error`. |
 | `--warn <CODE>` | — (repeatable) | Force `CODE` to `Warning`, still promotable by `-D warnings`/a project's `deny-warnings`. |
 | `--allow <CODE>` | — (repeatable) | Force `CODE` to stay `Warning` even under `-D warnings`/`deny-warnings`. |
@@ -49,6 +49,6 @@ brink compile story.ink -D E014
 # Fail the compile on ANY diagnostic that would otherwise be a warning
 brink compile story.ink -D warnings
 
-# ...but keep E063 as a warning even under -D warnings
-brink compile story.ink -D warnings --allow E063
+# ...but keep E014 as a warning even under -D warnings
+brink compile story.ink -D warnings --allow E014
 ```

@@ -34,14 +34,13 @@ fn is_even(x) {
   return x % 2 == 0;
 }
 
-fn add(acc, x) {
+fn add(acc: int, x: int): int {
   return acc + x;
 }
 
 // The reference crosses a call boundary and is invoked through a plain
-// (unannotated) parameter — the fn value survives being passed like any
-// other value.
-fn apply(g, v) {
+// parameter — the fn value survives being passed like any other value.
+fn apply(g: fn(int): int, v: int) {
   return g(v);
 }
 
@@ -63,7 +62,7 @@ fn shadowed() {
 // Named references and lambda literals are the same kind of value and mix
 // freely in one expression.
 fn mixed() {
-  return fold(map([1, 2, 3], double), 0, |acc, x| acc + x);
+  return fold(map([1, 2, 3], double), 0, |acc: int, x: int| acc + x);
 }
 
 flow main() {

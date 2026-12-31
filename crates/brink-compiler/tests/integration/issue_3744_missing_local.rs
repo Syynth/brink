@@ -18,7 +18,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use brink_compiler::{AnalysisOptions, CompileError, DiagnosticCode, Dialect, TypePolicy};
+use brink_compiler::{AnalysisOptions, CompileError, DiagnosticCode, Dialect};
 use brink_runtime::{DotNetRng, Step, Story};
 
 const NATIVE_PRELUDE: &str = "\
@@ -36,11 +36,7 @@ fn total(b: Bag): int {
 
 /// Compile one file. A `.brink` entry is found by walking a real directory,
 /// so both surfaces go through one.
-fn compile(
-    entry: &str,
-    source: &str,
-    types: Option<TypePolicy>,
-) -> Result<brink_compiler::CompileOutput, CompileError> {
+fn compile(entry: &str, source: &str) -> Result<brink_compiler::CompileOutput, CompileError> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
         "brink-issue-3744-{}-{}",
@@ -51,40 +47,33 @@ fn compile(
     let path = dir.join(entry);
     std::fs::write(&path, source).expect("write the fixture");
     // Only `.ink` has to ask for brink's additions, and asking also turns on
-    // strict types.
+    // strict types. `.brink` always has both.
     let mut options = AnalysisOptions::default();
-    if entry == "main.ink" || types == Some(TypePolicy::Strict) {
+    if entry == "main.ink" {
         options.dialect = Dialect::Brink;
     }
-    options.types = types;
     let result = brink_compiler::compile_path_with_options(&path, options);
     std::fs::remove_dir_all(&dir).expect("remove the fixture directory");
     result
 }
 
+/// `body` can start with the type that `t` returns and `::`. Only a program that
+/// should compile needs it.
 fn native(body: &str) -> String {
-    format!("{NATIVE_PRELUDE}fn t() {{\n{body}\n}}\nflow main() {{\n  Out: {{t()}} -> END\n}}\n")
+    let (ret, body) = match body.split_once("::") {
+        Some((ret, body)) => (format!(": {ret}"), body),
+        None => (String::new(), body),
+    };
+    format!(
+        "{NATIVE_PRELUDE}fn t(){ret} {{\n{body}\n}}\nflow main() {{\n  Out: {{t()}} -> END\n}}\n"
+    )
 }
 
-/// Every error `source` is refused with, as `(code, message)`. They are the
-/// same with strict types: the mistake leaves values without a type, and that
-/// is no error of its own (#3877).
+/// Every error `source` is refused with, as `(code, message)`. Types are strict
+/// here, but a value that has no type because of the mistake is no error of its
+/// own (#3877).
 fn errors(entry: &str, source: &str) -> Vec<(DiagnosticCode, String)> {
-    let found = errors_with(entry, source, None);
-    assert_eq!(
-        found,
-        errors_with(entry, source, Some(TypePolicy::Strict)),
-        "with strict types, for:\n{source}"
-    );
-    found
-}
-
-fn errors_with(
-    entry: &str,
-    source: &str,
-    types: Option<TypePolicy>,
-) -> Vec<(DiagnosticCode, String)> {
-    let result = compile(entry, source, types);
+    let result = compile(entry, source);
     assert!(result.is_err(), "expected a compile error for:\n{source}");
     let err = result.expect_err("just asserted above");
     assert!(
@@ -116,7 +105,7 @@ fn assert_one_error(label: &str, body: &str, code: DiagnosticCode, name: &str) -
 
 fn play_native(label: &str, body: &str) -> String {
     let source = native(body);
-    let result = compile("main.brink", &source, None);
+    let result = compile("main.brink", &source);
     assert!(result.is_ok(), "{label}: {:?}", result.err());
     let data = result.expect("just asserted above").data;
     let (program, line_tables) = brink_runtime::link(&data).expect("links");
@@ -308,11 +297,12 @@ fn an_uncapturable_local_is_reported_once() {
 /// `body` runs with `v`, `s`, `xs`, `p` and `add` captured from `let`s, then
 /// again with the same names captured from an enclosing function's
 /// parameters. Lowering answered the two kinds of miss differently.
-fn assert_capture(label: &str, lambda: &str, expected: &str) {
-    let values = "7, \"hi\", [1, 2], Bag { n: 3, items: [4, 5] }, |a, b| a + b";
+fn assert_capture(label: &str, lambda: &str, ret: &str, expected: &str) {
+    let lambda = lambda.replacen("|x: int|", &format!("|x: int|: {ret}"), 1);
+    let values = "7, \"hi\", [1, 2], Bag { n: 3, items: [4, 5] }, |a: int, b: int|: int a + b";
     let from_lets = format!(
-        "let v = 7;\nlet s = \"hi\";\nlet xs = [1, 2];\n\
-         let p = Bag {{ n: 3, items: [4, 5] }};\nlet add = |a, b| a + b;\n\
+        "{ret}::let v = 7;\nlet s = \"hi\";\nlet xs = [1, 2];\n\
+         let p = Bag {{ n: 3, items: [4, 5] }};\nlet add = |a: int, b: int|: int a + b;\n\
          let f = {lambda};\nreturn f(1);"
     );
     assert_eq!(
@@ -321,8 +311,8 @@ fn assert_capture(label: &str, lambda: &str, expected: &str) {
         "{label}, captured from `let`s"
     );
     let from_params = format!(
-        "return inner({values});\n}}\n\
-         fn inner(v: int, s: string, xs: Array<int>, p: Bag, add: fn(int, int): int) {{\n\
+        "{ret}::return inner({values});\n}}\n\
+         fn inner(v: int, s: string, xs: Array<int>, p: Bag, add: fn(int, int): int): {ret} {{\n\
          let f = {lambda};\nreturn f(1);"
     );
     assert_eq!(
@@ -334,62 +324,95 @@ fn assert_capture(label: &str, lambda: &str, expected: &str) {
 
 #[test]
 fn every_capture_shape_runs() {
-    for (label, lambda, expected) in [
-        ("bare read", "|x| v", "7"),
-        ("operand", "|x| x + v", "8"),
-        ("negation", "|x| -v", "-7"),
-        ("interpolation", "|x| \"{v}-{s}\"", "7-hi"),
-        ("array literal", "|x| [x, v]", "[1, 7]"),
+    for (label, lambda, ret, expected) in [
+        ("bare read", "|x: int| v", "int", "7"),
+        ("operand", "|x: int| x + v", "int", "8"),
+        ("negation", "|x: int| -v", "int", "-7"),
+        ("interpolation", "|x: int| \"{v}-{s}\"", "string", "7-hi"),
+        ("array literal", "|x: int| [x, v]", "Array<int>", "[1, 7]"),
         (
             "struct literal",
-            "|x| { let b = Bag { n: v, items: [x] }; b.n }",
+            "|x: int| { let b = Bag { n: v, items: [x] }; b.n }",
+            "int",
             "7",
         ),
-        ("field read", "|x| p.n", "3"),
-        ("call argument", "|x| add(x, v)", "8"),
-        ("callee", "|x| add(x, x)", "2"),
-        ("method receiver", "|x| p.total()", "3"),
-        ("let initializer", "|x| { let y = v; y + x }", "8"),
+        ("field read", "|x: int| p.n", "int", "3"),
+        ("call argument", "|x: int| add(x, v)", "int", "8"),
+        ("callee", "|x: int| add(x, x)", "int", "2"),
+        ("method receiver", "|x: int| p.total()", "int", "3"),
+        (
+            "let initializer",
+            "|x: int| { let y: int = v; y + x }",
+            "int",
+            "8",
+        ),
         (
             "if condition",
-            "|x| { if v > 3 { return 1; } return 0; }",
+            "|x: int| { if v > 3 { return 1; } return 0; }",
+            "int",
             "1",
         ),
-        ("if body", "|x| { if x > 0 { return v; } return 0; }", "7"),
+        (
+            "if body",
+            "|x: int| { if x > 0 { return v; } return 0; }",
+            "int",
+            "7",
+        ),
         (
             "else body",
-            "|x| { if x > 5 { return 0; } else { return v; } }",
+            "|x: int| { if x > 5 { return 0; } else { return v; } }",
+            "int",
             "7",
         ),
         (
             "else-if condition",
-            "|x| { if x > 5 { return 0; } else if v > 3 { return 2; } return 1; }",
+            "|x: int| { if x > 5 { return 0; } else if v > 3 { return 2; } return 1; }",
+            "int",
             "2",
         ),
         (
             "while condition",
-            "|x| { let i = 0; while i < v { i = i + 1; } i }",
+            "|x: int| { let i = 0; while i < v { i = i + 1; } i }",
+            "int",
             "7",
         ),
         (
             "while body",
-            "|x| { let i = 0; while i < 1 { i = i + v; } i }",
+            "|x: int| { let i = 0; while i < 1 { i = i + v; } i }",
+            "int",
             "7",
         ),
         (
             "for iterable",
-            "|x| { let t = 0; for y in xs { t = t + y; } t }",
+            "|x: int| { let t = 0; for y in xs { t = t + y; } t }",
+            "int",
             "3",
         ),
         (
             "for body",
-            "|x| { let t = 0; for y in xs { t = t + v; } t }",
+            "|x: int| { let t = 0; for y in xs { t = t + v; } t }",
+            "int",
             "14",
         ),
-        ("assigned value", "|x| { let y = 0; y = v; y }", "7"),
-        ("nested lambda", "|x| { let g = |y| y + v; g(x) }", "8"),
-        ("shadowed after a read", "|x| { let v = v + 1; v }", "8"),
+        (
+            "assigned value",
+            "|x: int| { let y: int = 0; y = v; y }",
+            "int",
+            "7",
+        ),
+        (
+            "nested lambda",
+            "|x: int| { let g = |y: int|: int y + v; g(x) }",
+            "int",
+            "8",
+        ),
+        (
+            "shadowed after a read",
+            "|x: int| { let v: int = v + 1; v }",
+            "int",
+            "8",
+        ),
     ] {
-        assert_capture(label, lambda, expected);
+        assert_capture(label, lambda, ret, expected);
     }
 }

@@ -1004,7 +1004,6 @@ fn analyze(session: &mut IdeSession, config: &ConfigState, revision: u64) -> Ana
         }
     }
 
-    let types = session.type_policy();
     let lints = session.lint_policy().clone();
     let mut diagnostics: BTreeMap<String, Vec<Diagnostic>> = BTreeMap::new();
     for id in session.db().file_ids() {
@@ -1033,7 +1032,7 @@ fn analyze(session: &mut IdeSession, config: &ConfigState, revision: u64) -> Ana
         let found: Vec<Diagnostic> = raw
             .iter()
             .filter_map(|d| {
-                let severity = brink_analyzer::effective_severity(d.code, types, &lints)?;
+                let severity = brink_analyzer::effective_severity(d.code, &lints)?;
                 Some(Diagnostic {
                     start: d.range.start().into(),
                     end: d.range.end().into(),

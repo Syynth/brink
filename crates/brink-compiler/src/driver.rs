@@ -25,13 +25,12 @@ use crate::{CompileError, CompileOutput, ResolvedDiagnostic};
 fn resolve_diagnostics(driver: &Driver, diags: Vec<Diagnostic>) -> Vec<ResolvedDiagnostic> {
     let db = driver.db();
     let opts = db.analysis_options();
-    let types = opts.type_policy();
     diags
         .into_iter()
         // A `[lints] allow` code is suppressed, so it never becomes a
         // resolved diagnostic at all (#3173).
         .filter_map(|d| {
-            let severity = brink_driver::effective_severity(d.code, types, &opts.lints)?;
+            let severity = brink_driver::effective_severity(d.code, &opts.lints)?;
             Some((d, severity))
         })
         .map(|(d, severity)| ResolvedDiagnostic {

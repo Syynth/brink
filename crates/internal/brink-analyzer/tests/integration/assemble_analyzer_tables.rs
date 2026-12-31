@@ -48,7 +48,7 @@ struct Guest {
   name: string
 }
 
-fn greet(g, loudness) {
+fn greet(g: Guest, loudness: int): int {
   return loudness;
 }
 
@@ -58,7 +58,7 @@ flow main() {
   -> END
 }
 
-fn shout() {
+fn shout(): int {
   let g = Guest { name: \"ada\" };
   return g.greet(3);
 }

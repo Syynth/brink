@@ -115,13 +115,7 @@ pub fn gate(session: &IdeSession, edits: &[FileEdit]) -> Vec<IntroducedDiagnosti
 
     let (new_analysis, new_db) = session.analyze_overlay(&overlay);
     let options = session.analysis_options();
-    introduced_diagnostics(
-        analysis,
-        &new_analysis,
-        &new_db,
-        options.type_policy(),
-        &options.lints,
-    )
+    introduced_diagnostics(analysis, &new_analysis, &new_db, &options.lints)
 }
 
 /// The overlay-based gate for ops whose primary edit is a whole-file source
@@ -172,13 +166,7 @@ pub fn gate_with_source(
 
     let (new_analysis, new_db) = session.analyze_overlay(&overlay);
     let options = session.analysis_options();
-    introduced_diagnostics(
-        analysis,
-        &new_analysis,
-        &new_db,
-        options.type_policy(),
-        &options.lints,
-    )
+    introduced_diagnostics(analysis, &new_analysis, &new_db, &options.lints)
 }
 
 /// Diff `new_analysis` against the baseline `analysis`, returning the
@@ -186,8 +174,7 @@ pub fn gate_with_source(
 /// as a multiset keyed by `(code, message)` so duplicate messages are counted.
 /// Locations resolve through `new_db` (the overlay db owns the new `FileId`s).
 ///
-/// `types` is the session's resolved TM-3 policy and `lints` its resolved
-/// `[lints]` policy (both from [`IdeSession::analysis_options`]) — `severity`
+/// `lints` is the session's resolved `[lints]` policy (from [`IdeSession::analysis_options`]) — `severity`
 /// renders the [`brink_analyzer::effective_severity`] (issue #1367), not the
 /// raw [`DiagnosticCode::severity`] default. Every caller passes
 /// `IdeSession::analysis_options().lints`, which since #1366 reflects
@@ -205,7 +192,6 @@ pub(crate) fn introduced_diagnostics(
     analysis: &AnalysisResult,
     new_analysis: &AnalysisResult,
     new_db: &brink_db::ProjectDb,
-    types: brink_analyzer::TypePolicy,
     lints: &brink_analyzer::LintPolicy,
 ) -> Vec<IntroducedDiagnostic> {
     let mut baseline: BTreeMap<(&str, &str), i32> = BTreeMap::new();
@@ -226,7 +212,7 @@ pub(crate) fn introduced_diagnostics(
         }
         // Suppressed by `[lints] allow` — not an introduced diagnostic,
         // because it is not a diagnostic (#3173).
-        let Some(severity) = brink_analyzer::effective_severity(d.code, types, lints) else {
+        let Some(severity) = brink_analyzer::effective_severity(d.code, lints) else {
             continue;
         };
         let path = new_db.file_path(d.file).unwrap_or_default().to_owned();
@@ -247,7 +233,6 @@ pub(crate) fn introduced_diagnostics(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brink_analyzer::TypePolicy;
     use brink_ir::{Diagnostic, SymbolIndex};
     use rowan::{TextRange, TextSize};
     use std::sync::Arc;
@@ -269,46 +254,29 @@ mod tests {
     }
 
     /// #1367: `introduced_diagnostics` must render the *effective* severity,
-    /// not the raw `DiagnosticCode::severity()` default. `E063` (annotation-
-    /// vs-inference mismatch) is `Warning` by default but `Error` under
-    /// `types = strict` (`brink-analyzer::strict`'s #640-round ruling) — the
-    /// one TM-3 carve-out `effective_severity` applies regardless of
-    /// `[lints]`, exercised directly here (calling the function under test
-    /// with an explicit `LintPolicy::default()`) rather than through a full
-    /// `IdeSession`.
+    /// not the raw `DiagnosticCode::severity()` default.
     #[test]
     fn reports_effective_severity_not_raw_default() {
-        assert_eq!(
-            DiagnosticCode::E063.severity(),
-            Severity::Warning,
-            "precondition: E063's raw default is Warning"
-        );
-
         let baseline = empty_analysis();
         let new_analysis = analysis_with(vec![Diagnostic {
             file: FileId(0),
             range: TextRange::new(TextSize::from(0), TextSize::from(1)),
-            message: "type annotation disagrees with inferred type".to_owned(),
-            code: DiagnosticCode::E063,
+            message: "unreachable content".to_owned(),
+            code: DiagnosticCode::E014,
         }]);
         let db = brink_db::ProjectDb::new();
-        let lints = brink_analyzer::LintPolicy::default();
-
-        let gradual =
-            introduced_diagnostics(&baseline, &new_analysis, &db, TypePolicy::Gradual, &lints);
+        let severity = |lints| {
+            let introduced = introduced_diagnostics(&baseline, &new_analysis, &db, &lints);
+            introduced.first().map(|d| d.severity)
+        };
         assert_eq!(
-            gradual.first().map(|d| d.severity),
-            Some(Severity::Warning),
-            "types = gradual: E063 stays at its raw Warning default"
+            severity(brink_analyzer::LintPolicy::default()),
+            Some(Severity::Warning)
         );
-
-        let strict =
-            introduced_diagnostics(&baseline, &new_analysis, &db, TypePolicy::Strict, &lints);
-        assert_eq!(
-            strict.first().map(|d| d.severity),
-            Some(Severity::Error),
-            "types = strict: E063 must promote to Error via effective_severity, \
-             not stay at the raw Warning default"
-        );
+        let denied = brink_analyzer::LintPolicy {
+            deny_warnings: true,
+            ..brink_analyzer::LintPolicy::default()
+        };
+        assert_eq!(severity(denied), Some(Severity::Error));
     }
 }

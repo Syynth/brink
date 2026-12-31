@@ -42,15 +42,8 @@
 //! program — `compile_path` auto-detects the `.brink` extension and
 //! routes through the native pipeline with default `AnalysisOptions`.
 //!
-//! **`TypePolicy` is not neutral here** (issue #1882): the default options
-//! above resolve to `TypePolicy::Gradual`, under which
-//! `brink_analyzer::strict_diagnostics` returns nothing — so none of the
-//! TM-3 strict pass runs against these fixtures, even though a real
-//! `.brink` project with `dialect = "brink"` compiles under `Strict`. That
-//! is deliberate for *this* file (a typing question must never fail a
-//! transcript golden), and `tier1_native_strict.rs` is the sibling that
-//! sweeps the same corpus under `types = strict` against a classified
-//! baseline of findings. Adding a case here automatically adds it there.
+//! A `.brink` file is always strictly typed, so a case here must also be
+//! clean under the strict checks: any error fails its compile.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -216,11 +209,7 @@ fn annotations_effects() {
 /// any unrecognized name, so this fixture could not compile at all).
 /// `interior` gained a second claimed heading (`INT. OLD MILL`) so this
 /// fixture proves a `content`-typed param survives *two* distinct claim
-/// dispatches with different captured text, not just one. `content`'s own
-/// binding to a genuine captured `FragmentRef` (rather than today's plain
-/// string argument) is issue #1839's dispatch-mechanism scope, not
-/// delivered here — see that issue and the compile-level sibling test
-/// immediately below for what this slice does and does not prove.
+/// dispatches with different captured text, not just one.
 #[test]
 fn annotations_element() {
     assert_case("annotations-element");
@@ -234,14 +223,7 @@ fn annotations_element() {
 /// inspects `line_tables` to pin that reachability directly, independent of
 /// transcript equality.
 ///
-/// Note this is **not** a regression test for `content`-typed params
-/// specifically: `hir::lower_native::element::try_claim` binds every
-/// capture as a plain `Expr::String` literal regardless of the receiving
-/// param's declared type (issue #1846 only made `content` a resolvable
-/// `Ty`, it did not change how captures are bound), so both assertions
-/// below hold identically whether `radio`/`interior`'s params are typed
-/// `content` or left untyped. What this pins is StoryData/line-table
-/// reachability for a claim-dispatched fixture in general:
+/// Three things are pinned:
 ///
 /// - an ordinary, unclaimed content line that sits alongside the claimed
 ///   headings (`"The stalls are shuttered."`) still reaches its own
@@ -252,13 +234,8 @@ fn annotations_element() {
 ///   display-position fragment-composition machinery
 ///   (`brink-codegen-inkb::content::emit_slot_expr`) is untouched.
 ///
-/// What this does **not** prove: that the captured span itself (`"MARKET
-/// SQUARE"`, `"OLD MILL"`) becomes its own line-table entry — today
-/// `try_claim`'s plain-`Expr::String` binding means a `content`-typed
-/// capture is not yet translation-resident the way the capture contract
-/// ultimately requires. Closing that gap needs a captured-run-to-
-/// `FragmentRef` binding, issue #1838's dispatch-mechanism scope, not
-/// delivered here.
+/// - a capture passed to a `content` param is a line of its own, so it can
+///   be translated (issue #1912).
 #[test]
 fn annotations_element_reaches_story_data() {
     let path = corpus_dir().join("annotations-element").join("story.brink");
@@ -279,6 +256,12 @@ fn annotations_element_reaches_story_data() {
         "the display-position call composing a claim handler's return \
          value must still carry its slot info: {all_lines}"
     );
+    for captured in ["MARKET SQUARE", "OLD MILL", "All units report in."] {
+        assert!(
+            all_lines.contains(&format!("Plain({captured:?})")),
+            "the captured text {captured:?} must be a line of its own: {all_lines}"
+        );
+    }
 }
 
 /// Block capture (issue #1839, `docs/decision-log.md` 2026-08-01

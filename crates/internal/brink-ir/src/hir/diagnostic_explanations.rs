@@ -152,7 +152,7 @@ Both producers are wired inside `strict::check`, which `strict_diagnostics` (`cr
 
 `resolve_type_policy` (`strict.rs`) is why an unset `types` under `Dialect::Brink` defaults to `Strict` while the same unset `types` under `Dialect::StrictInk` defaults to `Gradual` — "brink dialect" and "strict typing" read as independent axes but a bare `dialect = brink` project is running `Strict` by default unless `types = gradual` is set explicitly. `StrictInk` can never reach `Strict` at all: `types = strict` under `dialect = strict-ink` is a project-level config error, `E064`, reported instead of running `strict::check` (TM-2's annotation syntax is brink-extension syntax, so strict typing requires the brink dialect).
 
-`effective_severity` (`strict.rs`) additionally hard-codes E063 to `Severity::Error` whenever `types == Strict` — but since both producers on this page already require `types == Strict` to run at all, in practice every E063 diagnostic either of them reports is `Error`; `DiagnosticCode::E063`'s own declared base severity (`Warning`) never actually surfaces for these two producers as currently wired."#,
+It is always an `Error`."#,
     ),
     (
         DiagnosticCode::E074,
@@ -211,6 +211,10 @@ declaration-flips-default (`docs/modules-spec.md` §4): a declared module
 defaults `Public`. An explicit `#@private`/`#@public` override that names
 exactly that default changes nothing — the effective visibility is the same
 either way — so it warns rather than silently doing nothing.",
+    ),
+    (
+        DiagnosticCode::E137,
+        r"This code no longer fires. A `.brink` file is always strictly typed, whatever `types` says.",
     ),
     (
         DiagnosticCode::E156,
@@ -356,7 +360,7 @@ Each higher-`order` handler is reported **at most once**, against the first (low
     ),
     (
         DiagnosticCode::E171,
-        r#"`hir::lower_native::element::try_claim` rewrites a claimed prose line into exactly one call, and every argument of that call comes from a named capture. The rewrite binds each capture as a plain `Expr::String` literal, **unconditionally** — regardless of what type the receiving parameter declares:
+        r#"`hir::lower_native::element::try_claim` rewrites a claimed prose line into exactly one call, and every argument of that call comes from a named capture. A capture is text, so it can be passed as a `string` or as `content`, and as nothing else:
 
 ```brink,fires(E171)
 @[convention(claims = "^Take (?<n>\\d+)$", order = 10)]
@@ -365,7 +369,7 @@ fn take(n: int) {
 }
 ```
 
-`n` is declared `int`, but `try_claim` always passes it as a string. Left unchecked, this is **silent today** — nothing checks a direct call's arguments against the callee's declared parameter types yet. That generic check (`E063` for this shape) is exactly what open issue #1864 asks to build; until it lands, a mismatched claiming handler like the one above compiles with zero diagnostics and just receives the wrong value at runtime.
+`n` is declared `int`, and a capture is never converted to a number.
 
 Numeric capture coercion is `docs/prose-dialect-spec.md` §3.5b's own **Deferred** list — the underlying gap is ruled-deferred, not itself a defect.
 
@@ -373,11 +377,9 @@ Numeric capture coercion is `docs/prose-dialect-spec.md` §3.5b's own **Deferred
 
 An **untyped** parameter (no `: type` annotation) is unaffected — it takes whatever the rewrite gives it, exactly as before this check existed.
 
-### Why `content` is exempt
+### `string` and `content`
 
-`content` might look like the same case as `int` — a capture can no more produce a `FragmentRef` than it can produce an integer, and binding a `content`-typed parameter to an actual captured value is the *same* Deferred list's own item, separate from numeric coercion (`docs/prose-dialect-spec.md` §3.5b, issue #1846/#1838/#1839). But `content` is exempted because it is the spec-ruled capture annotation form (§3.5b, issue #1846/#1839): the spec's own worked example (`fn radio(chan: string, text: content)`) and the `tests/tier1-native/annotations-element` golden fixture both declare a captured `content` parameter today, and both compile clean. Flagging it here would turn an already-shipped, spec-ruled pattern into a fresh hard error for no compiler-observable reason.
-
-Every *other* declared type (`int`, `float`, `bool`, a struct name, a generic, a `fn` type) has no such precedent and no such rescue — those are this diagnostic's actual target."#,
+A `string` parameter gets the captured text as a string. A `content` parameter gets it as a content value, which is a line of its own in the line table and can be translated. Use `content` for text that a reader sees."#,
     ),
     (
         DiagnosticCode::E172,
@@ -418,13 +420,13 @@ Attribute *values* are still never checked — this code is about presence, not 
         DiagnosticCode::E174,
         r#"Ruled 2026-08-01 (issue #1994, closing #1932): for a lambda specifically, a written annotation **governs** that slot's resulting type — it is not merely a fallback consulted when the body-derived type comes back `Unknown`. If the body's own independent derivation resolves to something concrete and it disagrees with the annotation, that is an error raised immediately at the lambda's own declaration, not a deferred surprise at whatever calls the lambda later.
 
-This is deliberately different from a top-level `fn`/`flow`, where a written annotation is only the `Unknown`-fallback overlay and a disagreement is reported as the gradual/advisory `E063` (`docs/typed-mode-spec.md` §2's "annotation = firewall" precedence rule, and its lambda counterpart recorded alongside it). The two are ruled to differ on purpose: a lambda is typically small and locally scoped, and is more likely annotated specifically to pin down what its body should mean — so a wrong body should not be able to silently override a correct annotation the way it can for a `fn`.
+This is deliberately different from a top-level `fn`/`flow`, where a written annotation is only the `Unknown`-fallback overlay and a disagreement is reported as `E063` (`docs/typed-mode-spec.md` §2's "annotation = firewall" precedence rule, and its lambda counterpart recorded alongside it). The two are ruled to differ on purpose: a lambda is typically small and locally scoped, and is more likely annotated specifically to pin down what its body should mean — so a wrong body should not be able to silently override a correct annotation the way it can for a `fn`.
 
 A parameter without a type of its own takes it from the variable that the lambda is declared as (issue #3846). In `let f: fn(string): int = |x| x * 2;`, `x` is a `string`, so this is the same error, reported at `x`.
 
 Any other unannotated param or return is unaffected: it still exports whatever its body derives, exactly as before (issue #1910).
 
-This check runs only under `types = strict` (`docs/typed-mode-spec.md`), the same policy gate every other TM-3 type-mismatch diagnostic uses. Unlike `E063`, it is `Error` by default, not `Warning` — it is not `[lints]`-downgradable the way the advisory codes are."#,
+This check runs only under `types = strict` (`docs/typed-mode-spec.md`), the same policy gate every other TM-3 type-mismatch diagnostic uses. Like them, it is an `Error`, and `[lints]` can't change that."#,
     ),
     (
         DiagnosticCode::E175,

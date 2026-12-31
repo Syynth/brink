@@ -348,7 +348,6 @@ mod tests {
             baseline,
             &new_analysis,
             &new_db,
-            options.type_policy(),
             &options.lints,
         );
         assert!(

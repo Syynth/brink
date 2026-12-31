@@ -46,14 +46,8 @@ pub fn collect_diagnostics(
         .collect();
 
     let opts = db.analysis_options();
-    let types = opts.type_policy();
-    let (errors, warnings) = partition_diagnostics(
-        &inputs,
-        &analysis.diagnostics,
-        disable_all,
-        types,
-        &opts.lints,
-    );
+    let (errors, warnings) =
+        partition_diagnostics(&inputs, &analysis.diagnostics, disable_all, &opts.lints);
     DiagnosticReport { errors, warnings }
 }
 

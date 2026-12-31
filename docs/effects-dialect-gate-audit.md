@@ -1,6 +1,8 @@
 # Effects/comparator diagnostic family: dialect-gate audit (issue #2099)
 
-**Status: NOT RULED.** This document is a measurement, not a decision — it
+**Status: ruled and done.** `.brink` files always get these checks
+(`docs/frontend-split-plan.md`, step 2). What follows is the measurement from
+before that, kept for the record. It was not a decision — it
 answers issue #2099's ask #1 ("enumerate every diagnostic … gated on
 `AnalysisOptions.dialect == Dialect::Brink` with no native fallback") and lays
 out the two options #2099 itself poses for ask #2, without choosing between

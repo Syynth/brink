@@ -96,25 +96,6 @@ fn codes(diags: &[Diagnostic]) -> Vec<DiagnosticCode> {
     v
 }
 
-/// `E137` (B0.9 native strict-only, issue #1342) used to have no pure-path
-/// call site: `brink_analyzer::finish_analysis` never called
-/// `required_error`, only `per_file_diagnostics_query` did, so an
-/// author typing in a native file under an explicit `types = gradual` never
-/// saw it until they compiled. #1358 wired `is_native` through, and
-/// `finish_analysis` now reaches the same check live typing's db does.
-#[test]
-fn e137_reaches_both_the_db_and_live_typing() {
-    for dialect in [Dialect::StrictInk, Dialect::Brink] {
-        let live = live_surface("main.brink", NATIVE_DUP_FIELD, dialect)
-            .expect("session produced an analysis");
-        assert!(
-            has(&live, DiagnosticCode::E137),
-            "fixture must provoke E137 under {dialect:?}; saw {:?}",
-            codes(&live)
-        );
-    }
-}
-
 /// `E084` (struct construction-literal duplicate field) is gated on
 /// `dialect == Brink || is_native` inside `brink_analyzer::per_file_diagnostics`.
 /// Before #1358 the pure path always supplied `is_native = false`, so under
@@ -422,20 +403,18 @@ fn options_reach_the_db_without_a_post_edit_setter() {
     let mut session = IdeSession::new();
     session.set_language_dialect(Dialect::Brink);
     session.set_type_policy(TypePolicy::Gradual);
-    session.update_and_analyze("main.brink", NATIVE_DUP_FIELD.to_owned());
+    session.update_and_analyze(
+        "main.ink",
+        "=== function f(x: int, y): int ===\n~ return x\n".to_owned(),
+    );
 
     assert_eq!(
         session.db().analysis_options(),
         &session.analysis_options(),
         "#2885: update_and_analyze must sync the session's options into its db"
     );
-    // And the options-gated diagnostic surface reflects them: E137 needs
-    // the explicit `types = gradual` set above, with no post-edit setter.
+    // The diagnostics reflect them too: under the default options this file is
+    // `E051`, and with only the dialect set, `y` is `E065`.
     let live = session.analysis().expect("analysis").diagnostics.clone();
-    assert!(
-        has(&live, DiagnosticCode::E137),
-        "the explicit-gradual strict-only gate must fire from the pre-edit \
-         options alone; saw {:?}",
-        codes(&live)
-    );
+    assert_eq!(codes(&live), []);
 }

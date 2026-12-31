@@ -1192,20 +1192,10 @@ fn compile_native(
     result
 }
 
-/// `types = strict` explicit (native's own default resolves to `Gradual`
-/// today — B0.10's dialect-keyed strict-only wiring has not landed, see
-/// `brink-analyzer::checks_for`). `E064` is only for `.ink`.
-fn native_strict_options() -> AnalysisOptions {
-    AnalysisOptions {
-        types: Some(TypePolicy::Strict),
-        ..AnalysisOptions::default()
-    }
-}
-
 #[test]
 fn e066_coalesce_non_option_left_hand_side() {
     let source = "flow main() {\n  {5 or 9}\n  -> END\n}\n";
-    let err = compile_native("left-not-option", source, native_strict_options())
+    let err = compile_native("left-not-option", source, AnalysisOptions::default())
         .map(|_| ())
         .expect_err("a concrete-typed left-hand side must fail under types = strict");
     let diags = errors_of(err);
@@ -1218,7 +1208,7 @@ fn e066_coalesce_non_option_left_hand_side() {
 #[test]
 fn e066_coalesce_mismatched_fallback_type() {
     let source = "flow main() {\n  {some(1) or \"text\"}\n  -> END\n}\n";
-    let err = compile_native("mismatch", source, native_strict_options())
+    let err = compile_native("mismatch", source, AnalysisOptions::default())
         .map(|_| ())
         .expect_err("an int-element Option coalesced against a string fallback must fail");
     let diags = errors_of(err);
@@ -1238,7 +1228,7 @@ fn e066_coalesce_mismatched_fallback_type() {
 #[test]
 fn e066_coalesce_mismatch_at_a_later_chain_step() {
     let source = "flow main() {\n  {some(1) or none or \"text\"}\n  -> END\n}\n";
-    let err = compile_native("chain-mismatch", source, native_strict_options())
+    let err = compile_native("chain-mismatch", source, AnalysisOptions::default())
         .map(|_| ())
         .expect_err("a string fallback on an int-element Option chain must fail");
     let diags = errors_of(err);
@@ -1256,7 +1246,7 @@ fn a_well_typed_coalescing_chain_still_compiles_under_strict() {
         "fn maybe() {\n  return some(7);\n}\n",
         "flow main() {\n  {some(1) or maybe() or 99}\n  -> END\n}\n",
     );
-    let result = compile_native("chain-ok", source, native_strict_options());
+    let result = compile_native("chain-ok", source, AnalysisOptions::default());
     assert!(
         result.is_ok(),
         "a well-typed chain must compile: {:?}",
@@ -1290,7 +1280,7 @@ fn e066_native_string_plus_eq_int_concat_compiles_clean() {
         "}\n",
         "flow main() {\n  {concat_temp()}\n  -> END\n}\n",
     );
-    let result = compile_native("plus-eq-string-int", source, native_strict_options());
+    let result = compile_native("plus-eq-string-int", source, AnalysisOptions::default());
     assert!(
         result.is_ok(),
         "native `string += int` must compile clean under strict, matching infix `+`: {:?}",
@@ -1323,7 +1313,8 @@ fn e140_as_binding_over_a_boolean_composition() {
     for (suffix, op) in [("as-composed-and", "&&"), ("as-composed-or", "||")] {
         let source =
             format!("flow main() ~{{\n  if true {op} some(1) as n {{\n    return n;\n  }}\n}}\n");
-        let Err(err) = compile_native(suffix, &source, native_strict_options()).map(|_| ()) else {
+        let Err(err) = compile_native(suffix, &source, AnalysisOptions::default()).map(|_| ())
+        else {
             panic!("`as` over a `{op}` composition must fail");
         };
         let diags = errors_of(err);
@@ -1348,7 +1339,7 @@ fn e146_choice_guard_as_binding_no_longer_diagnoses_not_yet_supported() {
   -> END
 }
 ";
-    let output = compile_native("as-guard", source, native_strict_options())
+    let output = compile_native("as-guard", source, AnalysisOptions::default())
         .unwrap_or_else(|err| panic!("guard-`as` must compile cleanly now: {err:?}"));
     assert!(
         output
@@ -1374,7 +1365,7 @@ fn e145_as_binding_over_a_boolean_composition_in_a_choice_guard() {
   -> END
 }
 ";
-    let err = compile_native("as-guard-composed", source, native_strict_options())
+    let err = compile_native("as-guard-composed", source, AnalysisOptions::default())
         .map(|_| ())
         .expect_err("guard-`as` over a `&&` composition must fail");
     let diags = errors_of(err);
@@ -1398,7 +1389,7 @@ fn e147_as_binding_on_a_non_option_condition_in_a_choice_guard() {
   -> END
 }
 ";
-    let err = compile_native("as-guard-not-option", source, native_strict_options())
+    let err = compile_native("as-guard-not-option", source, AnalysisOptions::default())
         .map(|_| ())
         .expect_err("`as` over an int guard condition must fail under types = strict");
     let diags = errors_of(err);
@@ -1426,7 +1417,7 @@ fn e148_write_to_a_choice_guard_as_binding_in_the_choice_body() {
   -> END
 }
 ";
-    let err = compile_native("as-guard-imm-assign", source, native_strict_options())
+    let err = compile_native("as-guard-imm-assign", source, AnalysisOptions::default())
         .map(|_| ())
         .expect_err("writing to a choice guard's `as` binding must fail");
     let diags = errors_of(err);
@@ -1446,7 +1437,7 @@ fn e142_as_binding_on_a_non_option_condition() {
   -> END
 }
 ";
-    let err = compile_native("as-not-option", source, native_strict_options())
+    let err = compile_native("as-not-option", source, AnalysisOptions::default())
         .map(|_| ())
         .expect_err("`as` over an int condition must fail under types = strict");
     let diags = errors_of(err);
@@ -1486,7 +1477,7 @@ fn e143_as_binding_is_immutable() {
             "fn bump(ref x) {{\n  x = x + 1;\n}}\n\nflow main() ~{{\n  if some(1) as n {{\n    \
              {write}\n  }}\n}}\n"
         );
-        let err = compile_native(suffix, &source, native_strict_options())
+        let err = compile_native(suffix, &source, AnalysisOptions::default())
             .map(|_| ())
             .unwrap_err();
         let diags = errors_of(err);
@@ -1516,7 +1507,7 @@ flow main() ~{
   }
 }
 ";
-    let err = compile_native("as-imm-ufcs-projection", source, native_strict_options())
+    let err = compile_native("as-imm-ufcs-projection", source, AnalysisOptions::default())
         .map(|_| ())
         .unwrap_err();
     let diags = errors_of(err);
@@ -1554,7 +1545,7 @@ flow main() ~{
   }
 }
 ";
-    let err = compile_native("as-imm-field-write", source, native_strict_options())
+    let err = compile_native("as-imm-field-write", source, AnalysisOptions::default())
         .map(|_| ())
         .expect_err("writing to an as-binding's struct field must fail");
     let diags = errors_of(err);
@@ -1585,7 +1576,7 @@ flow main() ~{
   }
 }
 ";
-    let err = compile_native("as-imm-field-mutator", source, native_strict_options())
+    let err = compile_native("as-imm-field-mutator", source, AnalysisOptions::default())
         .map(|_| ())
         .expect_err("mutating an as-binding's struct field must fail");
     let diags = errors_of(err);
@@ -1619,7 +1610,7 @@ flow main() ~{
   push(b.items, 4);
 }
 ";
-    compile_native("not-as-imm-field-write", source, native_strict_options())
+    compile_native("not-as-imm-field-write", source, AnalysisOptions::default())
         .expect("an ordinary let-rooted Temp field write/mutator must still compile");
 }
 
@@ -1765,7 +1756,7 @@ fn e187_does_not_fire_for_a_local_shadowing_a_const_name() {
 fn e187_const_write_native_surface() {
     let source = "const SPEED = 5\n\nflow main() {\n  ~ { SPEED = 10; }\n  Speed is now \
                   {SPEED}.\n  -> DONE\n}\n";
-    let err = compile_native("const-write-native", source, native_strict_options())
+    let err = compile_native("const-write-native", source, AnalysisOptions::default())
         .map(|_| ())
         .expect_err("writing to a native `const` must fail");
     let diags = errors_of(err);
@@ -1884,7 +1875,7 @@ fn remove_on_a_map_unaffected_by_e149() {
 fn e149_ufcs_remove_on_a_statically_known_array() {
     let source = "fn main() {\n  let m = Map { \"a\": 1 };\n  let ks = keys(m);\n  ks.remove(0);\n  \
                   return 1;\n}\n";
-    let err = compile_native("ufcs-remove", source, native_strict_options())
+    let err = compile_native("ufcs-remove", source, AnalysisOptions::default())
         .map(|_| ())
         .unwrap_err();
     let diags = errors_of(err);
@@ -1896,7 +1887,7 @@ fn e149_ufcs_remove_on_a_statically_known_array() {
 #[test]
 fn ufcs_remove_on_a_map_unaffected_by_e149() {
     let source = "fn main() {\n  let m = Map { \"a\": 1 };\n  m.remove(\"a\");\n  return 1;\n}\n";
-    let out = compile_native("ufcs-remove-map", source, native_strict_options())
+    let out = compile_native("ufcs-remove-map", source, AnalysisOptions::default())
         .unwrap_or_else(|e| panic!("`m.remove(k)` on a map must compile clean: {e:?}"));
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
 }
@@ -1907,7 +1898,7 @@ fn ufcs_remove_on_a_map_unaffected_by_e149() {
 fn ufcs_remove_at_on_an_array_is_the_clean_migration_target() {
     let source = "fn main() {\n  let m = Map { \"a\": 1 };\n  let ks = keys(m);\n  \
                   ks.remove_at(0);\n  return 1;\n}\n";
-    let out = compile_native("ufcs-remove-at", source, native_strict_options())
+    let out = compile_native("ufcs-remove-at", source, AnalysisOptions::default())
         .unwrap_or_else(|e| panic!("`ks.remove_at(i)` must compile clean: {e:?}"));
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
 }
@@ -1953,7 +1944,7 @@ fn e063_ufcs_receiver_type_disagrees_with_target_first_param() {
     let err = compile_native(
         "ufcs-arg-mismatch-receiver",
         source,
-        native_strict_options(),
+        AnalysisOptions::default(),
     )
     .map(|_| ())
     .unwrap_err();
@@ -1974,9 +1965,13 @@ fn e063_ufcs_receiver_type_disagrees_with_target_first_param() {
 fn e063_ufcs_written_argument_disagrees_with_target_param() {
     let source = "fn combine(base: int, extra: int): int {\n  return base;\n}\n\n\
                   fn main(): int {\n  let x = 5;\n  x.combine(\"bad\");\n  return 1;\n}\n";
-    let err = compile_native("ufcs-arg-mismatch-written", source, native_strict_options())
-        .map(|_| ())
-        .unwrap_err();
+    let err = compile_native(
+        "ufcs-arg-mismatch-written",
+        source,
+        AnalysisOptions::default(),
+    )
+    .map(|_| ())
+    .unwrap_err();
     let diags = errors_of(err);
     assert_eq!(
         diags.iter().map(|d| d.code).collect::<Vec<_>>(),
@@ -2007,7 +2002,7 @@ fn e063_ufcs_auto_ref_receiver_type_disagrees_with_target_first_param() {
     let err = compile_native(
         "ufcs-arg-mismatch-auto-ref",
         source,
-        native_strict_options(),
+        AnalysisOptions::default(),
     )
     .map(|_| ())
     .unwrap_err();
@@ -2030,8 +2025,12 @@ fn e063_ufcs_auto_ref_receiver_type_disagrees_with_target_first_param() {
 fn ufcs_auto_ref_receiver_type_matching_target_param_is_unaffected() {
     let source = "fn heal(ref hp: int) {\n  hp = hp + 1;\n}\n\nfn main(): int {\n  let h = 5;\n  \
                   h.heal();\n  return 1;\n}\n";
-    let out = compile_native("ufcs-arg-match-auto-ref", source, native_strict_options())
-        .unwrap_or_else(|e| panic!("a type-matching auto-ref receiver must compile clean: {e:?}"));
+    let out = compile_native(
+        "ufcs-arg-match-auto-ref",
+        source,
+        AnalysisOptions::default(),
+    )
+    .unwrap_or_else(|e| panic!("a type-matching auto-ref receiver must compile clean: {e:?}"));
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
 }
 
@@ -2043,7 +2042,7 @@ fn ufcs_auto_ref_receiver_type_matching_target_param_is_unaffected() {
 fn ufcs_call_with_matching_arg_types_is_unaffected_by_e063() {
     let source = "fn combine(base: int, extra: int): int {\n  return base;\n}\n\n\
                   fn main(): int {\n  let x = 5;\n  x.combine(9);\n  return 1;\n}\n";
-    let out = compile_native("ufcs-arg-match-written", source, native_strict_options())
+    let out = compile_native("ufcs-arg-match-written", source, AnalysisOptions::default())
         .unwrap_or_else(|e| panic!("a type-matching UFCS call must compile clean: {e:?}"));
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
 }
@@ -2052,10 +2051,7 @@ fn ufcs_call_with_matching_arg_types_is_unaffected_by_e063() {
 // `ufcs::check_strict`, but the block-level free-call spelling in
 // `e149_inert_under_gradual_types` above can use ink syntax, where gradual
 // is a valid policy), this check is UFCS-only by construction and UFCS is
-// native-only; native compiles are strict-only
-// (`strict::required_error`'s "Typing posture ruled" doc,
-// 2026-07-19), so there is no native `types = gradual` compile to write a
-// fixture against. `strict::check`'s own caller-side gate (unchanged by
+// native-only, and `.brink` files are always strictly typed. `strict::check`'s own caller-side gate (unchanged by
 // this fix) is what keeps every strict-only code, `E063` included, from
 // ever firing under gradual in the first place.
 
@@ -2080,9 +2076,13 @@ fn ufcs_call_with_matching_arg_types_is_unaffected_by_e063() {
 fn e063_ufcs_prelude_map_get_key_type_mismatch() {
     let source = "fn main(): int {\n  let m = Map { \"a\": 1 };\n  let k = 5;\n  m.get(k);\n  \
                   return 1;\n}\n";
-    let err = compile_native("ufcs-prelude-get-mismatch", source, native_strict_options())
-        .map(|_| ())
-        .unwrap_err();
+    let err = compile_native(
+        "ufcs-prelude-get-mismatch",
+        source,
+        AnalysisOptions::default(),
+    )
+    .map(|_| ())
+    .unwrap_err();
     let diags = errors_of(err);
     assert_eq!(
         diags.iter().map(|d| d.code).collect::<Vec<_>>(),
@@ -2097,7 +2097,7 @@ fn e063_ufcs_prelude_map_get_key_type_mismatch() {
 #[test]
 fn ufcs_prelude_map_get_matching_key_type_is_unaffected_by_e063() {
     let source = "fn main(): int {\n  let m = Map { \"a\": 1 };\n  m.get(\"a\");\n  return 1;\n}\n";
-    let out = compile_native("ufcs-prelude-get-match", source, native_strict_options())
+    let out = compile_native("ufcs-prelude-get-match", source, AnalysisOptions::default())
         .unwrap_or_else(|e| panic!("a type-matching prelude UFCS call must compile clean: {e:?}"));
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
 }
@@ -2113,7 +2113,7 @@ fn e063_ufcs_prelude_array_push_item_type_mismatch() {
     let err = compile_native(
         "ufcs-prelude-push-mismatch",
         source,
-        native_strict_options(),
+        AnalysisOptions::default(),
     )
     .map(|_| ())
     .unwrap_err();
@@ -2132,8 +2132,12 @@ fn e063_ufcs_prelude_array_push_item_type_mismatch() {
 fn ufcs_prelude_array_push_matching_item_type_is_unaffected_by_e063() {
     let source = "fn main(): int {\n  let m = Map { \"a\": 1 };\n  let ks = keys(m);\n  \
                   ks.push(\"b\");\n  return 1;\n}\n";
-    let out = compile_native("ufcs-prelude-push-match", source, native_strict_options())
-        .unwrap_or_else(|e| panic!("a type-matching prelude UFCS call must compile clean: {e:?}"));
+    let out = compile_native(
+        "ufcs-prelude-push-match",
+        source,
+        AnalysisOptions::default(),
+    )
+    .unwrap_or_else(|e| panic!("a type-matching prelude UFCS call must compile clean: {e:?}"));
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
 }
 
@@ -2147,7 +2151,7 @@ fn e063_ufcs_prelude_map_insert_key_type_mismatch() {
     let err = compile_native(
         "ufcs-prelude-insert-mismatch",
         source,
-        native_strict_options(),
+        AnalysisOptions::default(),
     )
     .map(|_| ())
     .unwrap_err();
@@ -2170,7 +2174,7 @@ fn e063_ufcs_prelude_map_remove_key_type_mismatch() {
     let err = compile_native(
         "ufcs-prelude-remove-mismatch",
         source,
-        native_strict_options(),
+        AnalysisOptions::default(),
     )
     .map(|_| ())
     .unwrap_err();
@@ -2201,7 +2205,7 @@ fn e063_ufcs_prelude_map_remove_key_type_mismatch() {
 #[test]
 fn e150_value_returning_flow_falling_through() {
     let source = "flow main() {\n  Hi.\n}\n\nflow gate(): int {\n  Onward.\n}\n";
-    let err = compile_native("e150", source, native_strict_options())
+    let err = compile_native("e150", source, AnalysisOptions::default())
         .map(|_| ())
         .expect_err("a declared-return-value flow that falls through must fail");
     let diags = errors_of(err);
@@ -2229,12 +2233,14 @@ fn e150_value_returning_flow_falling_through() {
 #[test]
 fn e150_value_returning_flow_reached_only_through_a_fallthrough_stitch_compiles_clean() {
     let source = "flow main() {\n  Hi.\n}\n\nflow gate(): int {\n  flow compute() ~{\n    return 5;\n  }\n}\n";
-    let out = compile_native("e150-stitch-fallthrough", source, native_strict_options())
-        .unwrap_or_else(|e| {
-            panic!(
-                "a value return reached only via a fall-through stitch must compile clean: {e:?}"
-            )
-        });
+    let out = compile_native(
+        "e150-stitch-fallthrough",
+        source,
+        AnalysisOptions::default(),
+    )
+    .unwrap_or_else(|e| {
+        panic!("a value return reached only via a fall-through stitch must compile clean: {e:?}")
+    });
     assert!(
         out.warnings.iter().all(|d| d.code != DiagnosticCode::E150),
         "expected no E150, got: {:?}",
@@ -2855,7 +2861,7 @@ fn e065_ufcs_call_result_types_like_the_direct_call_spelling() {
     let source = "fn double(x) {\n  return x * 2;\n}\n\nfn direct_call() {\n  \
                   let n = 21;\n  return double(n);\n}\n\nfn ufcs_call() {\n  \
                   let n = 21;\n  return n.double();\n}\n";
-    let out = compile_native("ufcs-result-ty", source, native_strict_options())
+    let out = compile_native("ufcs-result-ty", source, AnalysisOptions::default())
         .unwrap_or_else(|e| panic!("both call spellings must infer cleanly: {e:?}"));
     assert!(
         out.warnings.iter().all(|d| d.code != DiagnosticCode::E065),
@@ -2873,8 +2879,12 @@ fn e065_ufcs_call_result_types_like_the_direct_call_spelling() {
 fn e065_ufcs_auto_ref_call_result_types_like_the_direct_call_spelling() {
     let source = "fn bump(ref n: int, amount: int): int {\n  n = n + amount;\n  return n;\n}\n\n\
                   fn ufcs_auto_ref() {\n  let n = 21;\n  return n.bump(1);\n}\n";
-    let out = compile_native("ufcs-result-ty-auto-ref", source, native_strict_options())
-        .unwrap_or_else(|e| panic!("the auto-ref desugar must infer cleanly too: {e:?}"));
+    let out = compile_native(
+        "ufcs-result-ty-auto-ref",
+        source,
+        AnalysisOptions::default(),
+    )
+    .unwrap_or_else(|e| panic!("the auto-ref desugar must infer cleanly too: {e:?}"));
     assert!(
         out.warnings.iter().all(|d| d.code != DiagnosticCode::E065),
         "the auto-ref UFCS spelling must carry `bump`'s own return type: {:?}",
@@ -2889,7 +2899,7 @@ fn e065_ufcs_auto_ref_call_result_types_like_the_direct_call_spelling() {
 fn e065_still_escapes_when_the_ufcs_target_returns_nothing() {
     let source = "fn touch(x: int) {\n  hp = x;\n}\n\nvar hp: int = 0\n\nfn caller() {\n  \
                   let n = 21;\n  return n.touch();\n}\n";
-    let err = compile_native("ufcs-result-ty-void", source, native_strict_options())
+    let err = compile_native("ufcs-result-ty-void", source, AnalysisOptions::default())
         .map(|_| ())
         .expect_err("a void desugar target leaves the caller's return type Unknown");
     let diags = errors_of(err);
@@ -2906,7 +2916,7 @@ fn e065_still_escapes_when_the_ufcs_target_returns_nothing() {
 fn ufcs_result_ty_is_not_derived_for_a_wrong_arity_desugar() {
     let source = "fn double(x: int): int {\n  return x * 2;\n}\n\nfn caller() {\n  \
                   let n = 21;\n  return n.double(7);\n}\n";
-    let err = compile_native("ufcs-result-ty-arity", source, native_strict_options())
+    let err = compile_native("ufcs-result-ty-arity", source, AnalysisOptions::default())
         .map(|_| ())
         .expect_err("`n.double(7)` desugars to a 2-argument call to a 1-param function");
     let diags = errors_of(err);

@@ -114,13 +114,7 @@ fn introduced(
     let entry = entry.map(|entry| moved.get(entry).map_or(entry, String::as_str));
     let (analysis, db) = session.analyze_projection(projection, entry);
     let options = session.analysis_options();
-    introduced_diagnostics(
-        baseline,
-        &analysis,
-        &db,
-        options.type_policy(),
-        &options.lints,
-    )
+    introduced_diagnostics(baseline, &analysis, &db, &options.lints)
 }
 
 /// The exact range of an `INCLUDE`'s path, resolved against the file's parse

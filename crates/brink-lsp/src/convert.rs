@@ -99,8 +99,7 @@ fn is_unnecessary(code: brink_ir::DiagnosticCode) -> bool {
     )
 }
 
-/// `types`/`lints` are the resolved [`brink_analyzer::TypePolicy`]/
-/// [`brink_analyzer::LintPolicy`] the diagnostic was produced under —
+/// `lints` is the project's resolved [`brink_analyzer::LintPolicy`] —
 /// `severity` publishes [`brink_analyzer::effective_severity`], not the raw
 /// [`brink_ir::DiagnosticCode::severity`] default, so a `[lints]` re-leveled
 /// code shows at its overridden severity in the client (issue #1367).
@@ -112,10 +111,9 @@ fn is_unnecessary(code: brink_ir::DiagnosticCode) -> bool {
 pub fn diagnostic_to_lsp(
     diag: &brink_ir::Diagnostic,
     idx: &LineIndex,
-    types: brink_analyzer::TypePolicy,
     lints: &brink_analyzer::LintPolicy,
 ) -> Option<lsp_types::Diagnostic> {
-    let severity = brink_analyzer::effective_severity(diag.code, types, lints)?;
+    let severity = brink_analyzer::effective_severity(diag.code, lints)?;
     Some(lsp_types::Diagnostic {
         range: to_lsp_range(diag.range, idx),
         severity: Some(severity_to_lsp(severity)),
@@ -244,13 +242,8 @@ mod tests {
             code: brink_ir::DiagnosticCode::E014,
         };
         let idx = LineIndex::new("x");
-        let lsp = diagnostic_to_lsp(
-            &diag,
-            &idx,
-            brink_analyzer::TypePolicy::Gradual,
-            &brink_analyzer::LintPolicy::default(),
-        )
-        .expect("not suppressed by an empty LintPolicy");
+        let lsp = diagnostic_to_lsp(&diag, &idx, &brink_analyzer::LintPolicy::default())
+            .expect("not suppressed by an empty LintPolicy");
         assert_eq!(lsp.severity, Some(lsp_types::DiagnosticSeverity::WARNING));
     }
 
@@ -271,8 +264,8 @@ mod tests {
         lints
             .overrides
             .insert("E014".to_owned(), brink_analyzer::LintLevel::Deny);
-        let lsp = diagnostic_to_lsp(&diag, &idx, brink_analyzer::TypePolicy::Gradual, &lints)
-            .expect("not suppressed by an empty LintPolicy");
+        let lsp =
+            diagnostic_to_lsp(&diag, &idx, &lints).expect("not suppressed by an empty LintPolicy");
         assert_eq!(lsp.severity, Some(lsp_types::DiagnosticSeverity::ERROR));
     }
 
@@ -292,8 +285,8 @@ mod tests {
         lints
             .overrides
             .insert("E014".to_owned(), brink_analyzer::LintLevel::Hint);
-        let lsp = diagnostic_to_lsp(&diag, &idx, brink_analyzer::TypePolicy::Gradual, &lints)
-            .expect("not suppressed by an empty LintPolicy");
+        let lsp =
+            diagnostic_to_lsp(&diag, &idx, &lints).expect("not suppressed by an empty LintPolicy");
         assert_eq!(lsp.severity, Some(lsp_types::DiagnosticSeverity::HINT));
     }
 
@@ -309,13 +302,8 @@ mod tests {
             code: brink_ir::DiagnosticCode::E033,
         };
         let idx = LineIndex::new("x");
-        let lsp = diagnostic_to_lsp(
-            &diag,
-            &idx,
-            brink_analyzer::TypePolicy::Gradual,
-            &brink_analyzer::LintPolicy::default(),
-        )
-        .expect("not suppressed by an empty LintPolicy");
+        let lsp = diagnostic_to_lsp(&diag, &idx, &brink_analyzer::LintPolicy::default())
+            .expect("not suppressed by an empty LintPolicy");
         assert_eq!(lsp.tags, Some(vec![lsp_types::DiagnosticTag::UNNECESSARY]));
     }
 
@@ -333,13 +321,8 @@ mod tests {
             code: brink_ir::DiagnosticCode::E095,
         };
         let idx = LineIndex::new("x");
-        let lsp = diagnostic_to_lsp(
-            &diag,
-            &idx,
-            brink_analyzer::TypePolicy::Gradual,
-            &brink_analyzer::LintPolicy::default(),
-        )
-        .expect("not suppressed by an empty LintPolicy");
+        let lsp = diagnostic_to_lsp(&diag, &idx, &brink_analyzer::LintPolicy::default())
+            .expect("not suppressed by an empty LintPolicy");
         assert_eq!(lsp.tags, Some(vec![lsp_types::DiagnosticTag::UNNECESSARY]));
     }
 
@@ -361,13 +344,8 @@ mod tests {
             code: brink_ir::DiagnosticCode::E092,
         };
         let idx = LineIndex::new("x");
-        let lsp = diagnostic_to_lsp(
-            &diag,
-            &idx,
-            brink_analyzer::TypePolicy::Gradual,
-            &brink_analyzer::LintPolicy::default(),
-        )
-        .expect("not suppressed by an empty LintPolicy");
+        let lsp = diagnostic_to_lsp(&diag, &idx, &brink_analyzer::LintPolicy::default())
+            .expect("not suppressed by an empty LintPolicy");
         assert_eq!(lsp.tags, None);
     }
 
@@ -385,13 +363,8 @@ mod tests {
             code: brink_ir::DiagnosticCode::E014,
         };
         let idx = LineIndex::new("x");
-        let lsp = diagnostic_to_lsp(
-            &diag,
-            &idx,
-            brink_analyzer::TypePolicy::Gradual,
-            &brink_analyzer::LintPolicy::default(),
-        )
-        .expect("not suppressed by an empty LintPolicy");
+        let lsp = diagnostic_to_lsp(&diag, &idx, &brink_analyzer::LintPolicy::default())
+            .expect("not suppressed by an empty LintPolicy");
         assert_eq!(lsp.tags, None);
     }
 
@@ -409,13 +382,8 @@ mod tests {
             code: brink_ir::DiagnosticCode::E131,
         };
         let idx = LineIndex::new("x");
-        let lsp = diagnostic_to_lsp(
-            &diag,
-            &idx,
-            brink_analyzer::TypePolicy::Gradual,
-            &brink_analyzer::LintPolicy::default(),
-        )
-        .expect("not suppressed by an empty LintPolicy");
+        let lsp = diagnostic_to_lsp(&diag, &idx, &brink_analyzer::LintPolicy::default())
+            .expect("not suppressed by an empty LintPolicy");
         assert_eq!(lsp.tags, None);
     }
 }

@@ -70,10 +70,9 @@
 //! result type in as the next step's left-hand type, so every step is
 //! judged — the issue's "an ill-typed chain never reaches lowering".
 //!
-//! Strict-mode-only: under `types = gradual` (including native's
-//! un-overridden default — B0.10's dialect-keyed strict-only wiring has not
-//! landed, `strict.rs`'s own `required_error` doc) this module is
-//! never invoked, and the runtime `TypeError` fault
+//! Only the strict checks call this. They always run on `.brink`, the one
+//! language with `or`-coalescing. For a left-hand side they can't classify,
+//! the runtime `TypeError` fault
 //! (`brink_runtime::value_ops::coalesce_unwrap_some`, backing
 //! `Opcode::CoalesceSome` — issue #1471 replaced the binary `Coalesce`
 //! opcode this originally named with a short-circuiting branch) is the sole

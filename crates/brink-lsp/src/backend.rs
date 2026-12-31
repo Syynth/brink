@@ -565,25 +565,8 @@ impl Backend {
         }
     }
 
-    /// The registered T1b compiler dialect (defaults to `StrictInk`, poisoned-
-    /// lock-safe via `map_or_else` — never panics on a poisoned mutex).
-    fn dialect(&self) -> Dialect {
-        self.language
-            .dialect
-            .lock()
-            .map_or_else(|_| Dialect::default(), |g| *g)
-    }
-
-    /// The effective TM-3 `types` policy: an explicit client/file value if
-    /// one was ever registered, else the dialect-keyed default (mirrors
-    /// `IdeSession::type_policy`, poisoned-lock-safe like [`Self::dialect`]).
-    fn type_policy(&self) -> TypePolicy {
-        let explicit = self.language.types.lock().map_or(None, |g| *g);
-        brink_analyzer::resolve_type_policy(self.dialect(), explicit)
-    }
-
     /// The resolved `[lints]` policy from the last-loaded `brink.toml`
-    /// (poisoned-lock-safe like [`Self::dialect`]; `LintPolicy::default()` —
+    /// (never panics on a poisoned lock; `LintPolicy::default()` —
     /// a no-op — until a project file with a `[lints]` table is discovered).
     fn lints(&self) -> LintPolicy {
         self.language
@@ -784,7 +767,6 @@ impl Backend {
     /// sent directly, so the anti-downgrade rule prevents a delayed per-file
     /// send from clobbering a fuller analysis set already on screen.
     async fn publish_perfile_diagnostics(&self, path: &str, version: Option<i32>) {
-        let types = self.type_policy();
         let lints = self.lints();
         let (file_id, generation, lsp_diags) = {
             let db = lock_db(&self.db);
@@ -811,7 +793,7 @@ impl Backend {
                 .iter()
                 // `filter_map`: a `[lints] allow` code is not published
                 // (#3173).
-                .filter_map(|d| convert::diagnostic_to_lsp(d, &idx, types, &lints))
+                .filter_map(|d| convert::diagnostic_to_lsp(d, &idx, &lints))
                 .collect();
 
             // Undeclared-rename detection (issue #1672 part 2,
@@ -2840,7 +2822,6 @@ impl LanguageServer for Backend {
         // it) in `context.only`; a routine lightbulb-menu request carries no
         // `only` at all and gets the cheap per-cursor fixes only.
         let want_fix_all = wants_kind(params.context.only.as_deref(), FIX_ALL_BRINK_KIND.as_str());
-        let types = self.type_policy();
         let lints = self.lints();
         let policy = self.fix_policy();
 
@@ -2864,9 +2845,9 @@ impl LanguageServer for Backend {
             // they are pulled while the lock is held and their edits resolved
             // to a `WorkspaceEdit` here — a `Fix` carries its own edits, so
             // there is nothing left to `code_action_resolve`.
-            let mut actions = fix_code_actions(db, file_id, offset, types, &lints, &policy);
+            let mut actions = fix_code_actions(db, file_id, offset, &lints, &policy);
             if want_fix_all {
-                let select = Select::all().excluding_codes(hidden_codes(types, &lints));
+                let select = Select::all().excluding_codes(hidden_codes(&lints));
                 actions.extend(fix_all_action(db, &select, &policy));
             }
             (source, db.is_native(file_id), actions)
@@ -3416,9 +3397,7 @@ fn collect_multiproject_diags(
                 // Suppressed by `[lints] allow` — never enters the publish
                 // set, and so never gets a project annotation either
                 // (#3173).
-                let Some(mut lsp_diag) =
-                    convert::diagnostic_to_lsp(d, idx, opts.type_policy(), &opts.lints)
-                else {
+                let Some(mut lsp_diag) = convert::diagnostic_to_lsp(d, idx, &opts.lints) else {
                     continue;
                 };
                 if let Some(root_path) = file_path_map.get(root)
@@ -3522,9 +3501,7 @@ async fn publish_all_diagnostics(
                     .iter()
                     // `filter_map`: a `[lints] allow` code is not published
                     // (#3173).
-                    .filter_map(|d| {
-                        convert::diagnostic_to_lsp(d, &idx, opts.type_policy(), &opts.lints)
-                    })
+                    .filter_map(|d| convert::diagnostic_to_lsp(d, &idx, &opts.lints))
                     .collect();
 
                 let roots = projects
@@ -3576,7 +3553,7 @@ async fn publish_all_diagnostics(
         let mut lsp_diags: Vec<tower_lsp::lsp_types::Diagnostic> = filtered
             .iter()
             // `filter_map`: a `[lints] allow` code is not published (#3173).
-            .filter_map(|d| convert::diagnostic_to_lsp(d, &idx, opts.type_policy(), &opts.lints))
+            .filter_map(|d| convert::diagnostic_to_lsp(d, &idx, &opts.lints))
             .collect();
         if let Some(new_manifest) = manifests.get(file_id) {
             lsp_diags.extend(rename_suspicion_diags(
@@ -3726,7 +3703,6 @@ fn fix_code_actions(
     db: &brink_db::ProjectDb,
     file_id: brink_ir::FileId,
     offset: u32,
-    types: TypePolicy,
     lints: &LintPolicy,
     policy: &FixPolicy,
 ) -> Vec<tower_lsp::lsp_types::CodeActionOrCommand> {
@@ -3793,7 +3769,7 @@ fn fix_code_actions(
             // A `[lints] allow`-suppressed diagnostic is never published to
             // the client (#3173) — a quickfix action must not claim to
             // discharge one the Problems panel never showed.
-            let Some(lsp_diag) = convert::diagnostic_to_lsp(d, &doc_idx, types, lints) else {
+            let Some(lsp_diag) = convert::diagnostic_to_lsp(d, &doc_idx, lints) else {
                 continue;
             };
 

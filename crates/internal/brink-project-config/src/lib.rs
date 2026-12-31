@@ -124,12 +124,6 @@
 //!                      # pre-#2331 behavior.
 //! ```
 //!
-//! (`E014` — a plainly `Warning`-by-default code — is used here rather than
-//! `E063`: `E063`'s own *base* severity is `types`-policy-dependent (`Error`
-//! under `types = strict`, see `brink_analyzer::effective_severity`'s doc
-//! comment), so it makes a confusing flagship example — under `types =
-//! strict` a `[lints]` entry for it is never even consulted.)
-//!
 //! Every key is optional; an empty or absent `[project]`/`[lints]` table is
 //! valid and contributes nothing (`ProjectConfig::default()`).
 //!

@@ -13,7 +13,8 @@
 //!   (`EmitError::Unsupported` — springs, and the other shapes its module
 //!   doc lists) is a *skip*, counted and reported, never a failure: the
 //!   refusal is the emitter's honest "no faithful spelling", not a
-//!   divergence. A story it accepts must then compile and trace equal.
+//!   divergence. A story it accepts must then trace equal, once its functions
+//!   have the types that `.brink` needs and ink doesn't write.
 //!
 //! Both are per-PR properties (`cargo test -p brink-gen`), sized like the
 //! smoke suite; `PROPTEST_CASES` raises the count. Each comparison compiles
@@ -32,7 +33,8 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use brink_gen::{Profile, arb_story_with, print_ink};
+use brink_gen::model::signatures;
+use brink_gen::{Profile, Ty, arb_story_with, print_ink};
 use brink_respell::RespellError;
 use brink_test_harness::corpus::compile_source_to_inkb;
 use brink_test_harness::trace::{TraceConfig, differential, line_identity_diff};
@@ -137,10 +139,48 @@ fn fmt_preserves_trace_and_identity(story: &brink_gen::Story) -> Result<(), Test
     Ok(())
 }
 
+/// Write each function's types into the respelled source. `.brink` is always
+/// strictly typed and ink has no types to carry over, so an author has to do
+/// this wherever a function's body doesn't show them.
+fn annotate_functions(native: &str, story: &brink_gen::Story) -> String {
+    let name = |ty: Ty| match ty {
+        Ty::Int => "int".to_owned(),
+        Ty::Bool => "bool".to_owned(),
+        Ty::Str => "string".to_owned(),
+        Ty::List(i) => story.lists[i].name.clone(),
+    };
+    let mut out = native.to_owned();
+    for (f, sig) in story.functions.iter().zip(signatures(story).unwrap()) {
+        let param = |typed: bool| {
+            let params: Vec<String> = f
+                .params
+                .iter()
+                .map(|p| {
+                    let by_ref = if p.by_ref { "ref " } else { "" };
+                    let ty = if typed {
+                        format!(": {}", name(p.ty))
+                    } else {
+                        String::new()
+                    };
+                    format!("{by_ref}{}{ty}", p.name)
+                })
+                .collect();
+            format!("fn {}({})", f.name, params.join(", "))
+        };
+        let untyped = param(false);
+        assert!(out.contains(&untyped), "no `{untyped}` in:\n{native}");
+        let ret = sig
+            .ret
+            .map_or(String::new(), |ty| format!(": {}", name(ty)));
+        out = out.replacen(&untyped, &format!("{}{ret}", param(true)), 1);
+    }
+    out
+}
+
 fn respell_preserves_trace(story: &brink_gen::Story) -> Result<RespellOutcome, TestCaseError> {
     let src = print_ink(story);
     let native = match brink_respell::respell_ink_source(&src) {
-        Ok(native) => native,
+        Ok(native) => annotate_functions(&native, story),
         Err(RespellError::Emit(e)) => {
             // The emitter's honest refusal — reported, not a failure.
             return Ok(RespellOutcome::Refused(e.to_string()));

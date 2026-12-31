@@ -276,8 +276,8 @@ pub enum DiagnosticCode {
     /// longer emitted by any pass.
     E062,
     /// A param/return/`VAR` type annotation disagrees with the type
-    /// TM-1's body inference would otherwise derive. Advisory only in this
-    /// slice (gradual policy) — strict-mode severity is TM-3's call.
+    /// TM-1's body inference would otherwise derive. Only the strict typing
+    /// checks report it.
     E063,
 
     // ── TM-3 strict typed-mode policy (docs/typed-mode-spec.md §1/§9-3) ──
@@ -953,13 +953,9 @@ pub enum DiagnosticCode {
     /// from, so any other value means a weave-fold concept leaked in from
     /// somewhere it shouldn't have.
     E136,
-    /// The B0.9 native strict-only enforcement point (docs/b0-sequencing.md
-    /// §B0.9, decision-log 2026-07-19 "Typing posture ruled"): a native
-    /// `.brink` file was compiled with an explicit `types = gradual` knob.
-    /// Gradual typing does not exist on the native surface — `types` is not
-    /// a project knob there the way it is for the transitional brink
-    /// dialect, so an explicit `gradual` setting reaching a `.brink` compile
-    /// is refused, loudly, rather than silently accepted.
+    /// RETIRED: reported `types = gradual` on a native `.brink` file. `types`
+    /// is a setting for `.ink`, and `.brink` files ignore it. Code kept
+    /// reserved, not reused.
     E137,
 
     // ── B5: the construction initializer (issue #1464, #1103 RULED
@@ -1458,27 +1454,11 @@ pub enum DiagnosticCode {
     /// `string` nor absent nor `content` — `int`, `float`, `bool`, a
     /// struct name, a generic, or a `fn` type.
     ///
-    /// Filed from adversarial review of PR #1845 (issue #1849, itself
-    /// closing part of #1838): `hir::lower_native::element::try_claim`
-    /// binds **every** matched capture as a plain `Expr::String` literal,
-    /// unconditionally, regardless of the receiving parameter's declared
-    /// type — so `@[convention(claims = "^Take (?<n>\\d+)$", order = N)] fn
-    /// take(n: int)` could never actually receive an `int`. Numeric capture
-    /// coercion is `docs/prose-dialect-spec.md` §3.5b's own Deferred list
-    /// — the underlying gap is ruled-deferred, not itself a bug — but
-    /// leaving the mismatch silent is: without this check it was, and
-    /// remains, silent — nothing checks a direct call's arguments against
-    /// the callee's declared parameter types yet. That generic check
-    /// (`E063` for this shape) is exactly what open issue #1864 asks to
-    /// build.
-    ///
-    /// `content` is deliberately **not** in this code's target set even
-    /// though a capture can no more produce a `FragmentRef` than an `int`
-    /// — it already has an established, ruled, and tested story of its
-    /// own (the spec's own `fn radio(chan: string, text: content)`
-    /// example, and the `tier1-native/annotations-element` golden
-    /// fixture, both compile clean today); see `hir::lower_native::
-    /// annotation::is_satisfiable_by_a_string_capture`'s own doc for why.
+    /// A capture is text: `hir::lower_native::element::capture_arg` passes it
+    /// as a content value or a string, and never converts it to anything
+    /// else. So `@[convention(claims = "^Take (?<n>\\d+)$", order = N)] fn
+    /// take(n: int)` could never receive an `int`. Numeric capture coercion
+    /// is on `docs/prose-dialect-spec.md` §3.5b's Deferred list.
     ///
     /// Reported at the declaration — the same static-defect-in-the-
     /// declaration posture `E160`/`E166`/`E167` already take — pointing
@@ -1560,8 +1540,7 @@ pub enum DiagnosticCode {
     /// lambda's own written per-param/return annotation now always governs
     /// that slot's resulting type, and this diagnostic fires the moment the
     /// body-derived type (when it resolves to anything concrete) disagrees
-    /// with it — deliberately **not** gradual/advisory like `E063`, since
-    /// the annotation is the ruled source of truth for a lambda's own
+    /// with it, since the annotation is the ruled source of truth for a lambda's own
     /// signature, not a hint to double-check later.
     ///
     /// `#1910`'s own fix is unchanged for the *unannotated* case — a
@@ -2788,7 +2767,7 @@ impl DiagnosticCode {
             }
             Self::E135 => "native accept-list: thread-start outside choice-point splice position",
             Self::E136 => "native accept-list: choice set carries a non-neutral weave-fold value",
-            Self::E137 => "native .brink compile requires types = strict",
+            Self::E137 => "retired — `types` no longer applies to `.brink` files",
             Self::E138 => "map construction literal supplies a duplicate key",
             Self::E139 => "construction literal entries do not match the target type's form",
             Self::E140 => "method-call syntax matched a field that is not callable",
@@ -2941,7 +2920,6 @@ impl DiagnosticCode {
             | Self::E038
             | Self::E043
             | Self::E054
-            | Self::E063
             | Self::E092
             | Self::E095
             | Self::E106

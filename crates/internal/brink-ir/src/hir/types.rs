@@ -582,6 +582,9 @@ pub struct ClaimHandlerDecl {
     /// rewritten call uses. Guaranteed by `E160`/`E167` to be exactly the
     /// pattern's named-capture set.
     pub params: Vec<String>,
+    /// The names in `params` declared `content`. A capture bound to one is
+    /// passed as a content value rather than a string.
+    pub content_params: Vec<String>,
     /// The claiming pattern's regex source (uncompiled — `regex::Regex`
     /// has no `Eq`, which this struct's derive needs).
     pub pattern: String,
@@ -3299,6 +3302,7 @@ mod conventions_projection_tests {
             name: name(name_text),
             annotation: TextRange::default(),
             params: Vec::new(),
+            content_params: Vec::new(),
             pattern: format!("^{name_text}$"),
             block,
             order,

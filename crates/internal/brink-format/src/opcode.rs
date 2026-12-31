@@ -1737,13 +1737,11 @@ pub enum Opcode {
     /// ## The runtime check *is* the semantics for an unpinned `lhs`
     ///
     /// That second case is the gradual-mode posture, and it is deliberate:
-    /// when the left-hand type is unknown (brink dialect, `types =
-    /// gradual` — the un-overridden native default), **the check this op
+    /// when the left-hand type is unknown, **the check this op
     /// performs is the operator's semantics**, not a fallback for a missing
     /// one. An `OptionVal` coalesces; a plain value raises the `TypeError`
     /// fault (`brink_runtime::value_ops::coalesce_unwrap_some`) — the same
-    /// class as every other gradual runtime check. Strict/native never
-    /// reaches this path with an unpinned `lhs`, and the analyzer records
+    /// class as every other gradual runtime check. The analyzer records
     /// exactly this case as `CoalesceShape::RuntimeCheck`, on which codegen
     /// emits no `MakeSome`: with `rhs` possibly never evaluated there is no
     /// value to read a shape off, so the unwrapped collapse form is the one

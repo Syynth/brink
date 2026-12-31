@@ -135,7 +135,7 @@ impl EditorSession {
     /// See [`brink_ide::fix::hidden_codes`].
     pub(super) fn suppressed_codes(&self) -> Vec<DiagnosticCode> {
         let options = self.session.analysis_options();
-        brink_ide::fix::hidden_codes(options.type_policy(), &options.lints)
+        brink_ide::fix::hidden_codes(&options.lints)
     }
 
     /// Turn a caller's `FixSelectJs` into a [`Select`] plus the policy to

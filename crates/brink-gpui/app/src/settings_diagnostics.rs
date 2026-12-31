@@ -735,9 +735,9 @@ mod tests {
         assert!(ink.ink && !ink.native);
         let none = Surfaces::of_files(&[]);
         assert!(none.ink && none.native, "an empty project hides nothing");
-        let e063 = info(brink_ir::hir::DiagnosticCode::E063);
-        assert!(e063.overridable);
-        assert!(ink.can_configure(&e063));
+        let e014 = info(brink_ir::hir::DiagnosticCode::E014);
+        assert!(e014.overridable);
+        assert!(ink.can_configure(&e014));
         let native_only: Vec<DiagnosticInfo> = registry()
             .into_iter()
             .filter(|r| r.overridable && r.native_only)

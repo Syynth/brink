@@ -2,7 +2,7 @@
 //! same-named definitions through the REAL production compile path.
 //!
 //! Every other native fixture this crate runs (`tier1_native.rs`,
-//! `tier1_native_strict.rs`, `corpus_report`'s native section) compiles
+//! `corpus_report`'s native section) compiles
 //! through `brink_compiler::compile_path`, whose own doc says plainly:
 //! "Bypasses `Environment` entirely, so a real consumer should use
 //! `brink_environment::compile(&Environment)` instead." The stdlib mount

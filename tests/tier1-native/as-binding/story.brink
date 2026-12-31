@@ -7,7 +7,7 @@ fn present() {
 
 fn absent() {
   if none as n {
-    return n;
+    return n + 1;
   }
   return -7;
 }

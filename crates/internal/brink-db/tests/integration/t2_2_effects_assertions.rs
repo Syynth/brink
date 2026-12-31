@@ -508,12 +508,9 @@ fn user_var_named_rng_shadows_the_cell_name_in_clauses() {
 // the channel reaches a user through the real salsa pipeline, not just the
 // HIR unit tests in `brink-ir`.
 
-/// `.brink` files route through `lower_native`; the fixtures below need
-/// exactly the same `Dialect::Brink` posture `analyze` already sets (which
-/// also resolves `types` to `Strict`, native's requirement — `E137`).
+/// `.brink` files route through `lower_native`, and always get these checks.
 fn analyze_native(source: &str) -> Vec<brink_ir::Diagnostic> {
     let mut db = ProjectDb::new();
-    db.set_analysis_options(brink_opts());
     db.set_file("main.brink", source.to_owned());
     db.analysis().diagnostics.clone()
 }

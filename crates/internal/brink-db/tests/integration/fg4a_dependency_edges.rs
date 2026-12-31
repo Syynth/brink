@@ -199,7 +199,6 @@ fn has_errors_matches_manual_partition_diagnostics() {
             &files,
             &db.analysis().diagnostics,
             disable_all,
-            db.analysis_options().type_policy(),
             &db.analysis_options().lints,
         );
         assert_eq!(
@@ -241,7 +240,7 @@ fn clean_program_fixture() -> ProjectDb {
 /// stored allocation when the memo is fully validated without re-execution.
 ///
 /// Two levers, both of which broke pointer identity before the `.types`
-/// read was routed through the narrow `type_policy_query` projection (a raw
+/// read was routed through the narrow `type_mode_query` projection (a raw
 /// `project.analysis_options(db).types` field read depends on the whole
 /// `AnalysisOptions` input field, and a salsa input write always bumps the
 /// field revision — even a value-identical one):

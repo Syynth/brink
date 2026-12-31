@@ -912,9 +912,6 @@ pub fn per_file_diagnostics(
     // unless the source has a span and the host manifest declares a markup
     // vocabulary. Freeform is the default (§4.2).
     out.extend(markup_check::check(&[(file, hir)], host_manifest));
-    if checks.strict_types == StrictTypes::Required {
-        out.push(strict::required_error(file));
-    }
     out
 }
 
@@ -2126,54 +2123,33 @@ EXTERNAL add_state(who)
         );
     }
 
-    /// The B0.9 strict-only gate (`E137`): explicit `types = gradual` is not
-    /// a policy native source can be compiled under. `brink-db`'s
-    /// `per_file_diagnostics_query` has always run it; the pure path could
-    /// not express it at all before #1358.
+    /// `dialect` and `types` are settings for `.ink`. Whatever they say, a
+    /// native file is strictly typed (`E065`) and nothing complains about the
+    /// setting.
     #[test]
-    fn composed_native_cannot_be_gradually_typed() {
-        let (hir, manifest) = lower_one("=== start ===\nHello.\n-> DONE\n");
-        let opts = AnalysisOptions {
-            types: Some(TypePolicy::Gradual),
-            ..AnalysisOptions::default()
-        };
-        let result = analyze_composed(
-            &[(FileId(0), &hir, &manifest)],
-            &ModuleMap::new(),
-            &opts,
-            RuleSet::Native,
-        );
-        assert!(
-            result
-                .diagnostics
-                .iter()
-                .any(|d| d.code == brink_ir::DiagnosticCode::E137),
-            "explicit `types = gradual` is a native config error: {:?}",
-            result.diagnostics
-        );
-    }
-
-    #[test]
-    fn composed_strict_ink_can_be_gradually_typed() {
-        let (hir, manifest) = lower_one("=== start ===\nHello.\n-> DONE\n");
-        let opts = AnalysisOptions {
-            types: Some(TypePolicy::Gradual),
-            ..AnalysisOptions::default()
-        };
-        let result = analyze_composed(
-            &[(FileId(0), &hir, &manifest)],
-            &ModuleMap::new(),
-            &opts,
-            RuleSet::StrictInk,
-        );
-        assert!(
-            !result
-                .diagnostics
-                .iter()
-                .any(|d| d.code == brink_ir::DiagnosticCode::E137),
-            "`E137` is native-only: {:?}",
-            result.diagnostics
-        );
+    fn composed_native_ignores_the_ink_settings() {
+        let (hir, manifest) = lower_one("=== function f(x) ===\n~ return x\n");
+        for dialect in [Dialect::StrictInk, Dialect::Brink] {
+            for types in [None, Some(TypePolicy::Gradual), Some(TypePolicy::Strict)] {
+                let opts = AnalysisOptions {
+                    dialect,
+                    types,
+                    ..AnalysisOptions::default()
+                };
+                let result = analyze_composed(
+                    &[(FileId(0), &hir, &manifest)],
+                    &ModuleMap::new(),
+                    &opts,
+                    RuleSet::Native,
+                );
+                let codes: Vec<_> = result.diagnostics.iter().map(|d| d.code).collect();
+                assert_eq!(
+                    codes,
+                    [brink_ir::DiagnosticCode::E065; 2],
+                    "dialect = {dialect:?}, types = {types:?}"
+                );
+            }
+        }
     }
 
     /// The module-blind convenience wrapper stays the ink path, byte for
