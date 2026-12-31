@@ -44,7 +44,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use brink_analyzer::{AnalysisResult, ExternalCheckSeverity, SymbolMeta, TypePolicy};
+use brink_analyzer::{AnalysisResult, Checks, ExternalCheckSeverity, StrictTypes, SymbolMeta};
 use brink_format::DefinitionId;
 use brink_ir::{
     Diagnostic, DocBlock, FileId, HirFile, ResolutionMap, SymbolIndex, SymbolKind, SymbolManifest,
@@ -53,7 +53,7 @@ use brink_ir::{
 use crate::determinism::LookupSet;
 
 use super::{
-    DefKey, ProjectInput, SourceFile, effects_query, file_import_scope_query,
+    DefKey, ProjectInput, SourceFile, effects_query, file_checks, file_import_scope_query,
     inference_index_query, is_source_file, lowered_query, module_map_query, raw_lowered_query,
     resolution_index_query, resolve_query, symbol_index_query, type_inference_query,
 };
@@ -125,21 +125,7 @@ pub(crate) fn resolutions_index_query(
 /// validated (same `Arc`/pointer), not re-executed.
 /// `Arc`-wrapped for the same pointer-identity reason as [`ResolvedProject`].
 ///
-/// Also the B0.9 native strict-only enforcement point
-/// ([`brink_analyzer::native_strict_only_error`], issue #1342): this is the
-/// narrowest seam that has both a file's own [`super::Language`]
-/// classification (`super::file_language`) and `AnalysisOptions` access —
-/// `super::lower_native_file` has neither (issue #1179's finding), so the
-/// check cannot live there. Reading `opts.types` here doesn't widen this
-/// query's dependency edge: `opts` (the whole `AnalysisOptions`) is already
-/// read for `dialect`/`host_manifest` above.
-///
-/// Same seam decouples the T1b dialect gate from native files (issue #1348):
-/// `dialect` is an ink-only axis (docs/t1b-surface-spec.md §1), orthogonal to
-/// this file's [`super::Language`] classification, so
-/// `brink_analyzer::per_file_diagnostics`'s `is_native` flag — computed here,
-/// once, and reused for both calls below — skips the gate for a native file
-/// exactly the way `native_strict_only_error` above is native-conditional.
+/// [`super::file_checks`] decides which of the optional ones this file gets.
 ///
 /// `lru = 4096`: per-file runaway-guard ceiling (issue #647).
 ///
@@ -162,7 +148,6 @@ pub(crate) fn per_file_diagnostics_query(
     let (file_resolutions, _diags) = resolve_query(db, project, file);
     let index = resolution_index_query(db, project);
     let opts = project.analysis_options(db);
-    let is_native = super::file_language(file.path(db)) == super::Language::Native;
     // Issue #2272 (review finding: share, don't re-derive): the same
     // **declared-module** `ImportScope` `resolve_query` builds for this file
     // via `file_import_scope_query` — the literal same tracked query, not a
@@ -177,22 +162,15 @@ pub(crate) fn per_file_diagnostics_query(
     // *effective* dependency on its range-bearing module diagnostics — see
     // that query's own doc for why that distinction matters for cutoff.
     let scope = file_import_scope_query(db, project, file);
-    let mut diagnostics = brink_analyzer::per_file_diagnostics(
+    Arc::new(brink_analyzer::per_file_diagnostics(
         file_id,
         hir,
         file_resolutions,
         index,
-        opts.dialect,
-        is_native,
+        file_checks(db, project, file),
         opts.host_manifest.as_ref(),
         scope,
-    );
-    if is_native {
-        diagnostics.extend(brink_analyzer::native_strict_only_error(
-            file_id, opts.types,
-        ));
-    }
-    Arc::new(diagnostics)
+    ))
 }
 
 /// Aggregated per-file diagnostic contributors across the whole project
@@ -349,10 +327,7 @@ pub(crate) fn call_site_diagnostics_query(
 }
 
 /// One file's `#@effects(…)` exceedance diagnostics (T2-2,
-/// docs/effects-spec.md §10, issue #861). Brink-only, same TM-2
-/// content-check precedent [`per_file_diagnostics_query`]'s doc cites: under
-/// `strict-ink` the directive is already rejected whole by `dialect_gate`'s
-/// `E051`, so checking its declared names here would be noise.
+/// docs/effects-spec.md §10, issue #861).
 ///
 /// Reads only the def ids [`brink_analyzer::effects_assertion_defs`] finds
 /// in *this file's* HIR (a structural scan — no inference triggered by the
@@ -375,7 +350,7 @@ pub(crate) fn effects_assertion_diagnostics_query(
     project: ProjectInput,
     file: SourceFile,
 ) -> Arc<Vec<Diagnostic>> {
-    if project.analysis_options(db).dialect != brink_analyzer::Dialect::Brink {
+    if !file_checks(db, project, file).effects {
         return Arc::new(Vec::new());
     }
     let file_id = file.file_id(db);
@@ -403,7 +378,7 @@ pub(crate) fn effects_assertion_diagnostics_query(
 }
 
 /// One file's FS-2 `await`-condition purity diagnostics (E105,
-/// docs/flow-suspension-spec.md §3/§5, issue #928). Brink-only + lazy, the
+/// docs/flow-suspension-spec.md §3/§5, issue #928). Lazy, the
 /// same posture as [`effects_assertion_diagnostics_query`]: a file with no
 /// `await` never fetches a single per-def effect row, so an await-free project
 /// stays effect-inference-free.
@@ -421,7 +396,7 @@ pub(crate) fn await_purity_diagnostics_query(
     project: ProjectInput,
     file: SourceFile,
 ) -> Arc<Vec<Diagnostic>> {
-    if project.analysis_options(db).dialect != brink_analyzer::Dialect::Brink {
+    if !file_checks(db, project, file).effects {
         return Arc::new(Vec::new());
     }
     let file_id = file.file_id(db);
@@ -531,7 +506,7 @@ fn expected_conventions_module(db: &dyn salsa::Database, project: ProjectInput) 
 /// **A file mounted under a reserved peer root is exempt entirely**
 /// (`std::…`, `brink_ir::symbols::is_reserved_root_module`, issue #2251) —
 /// found while implementing the unset-key case above: `brink-environment`
-/// unconditionally mounts `std::conventions::screenplay` into every
+/// mounts `std::conventions::screenplay` into every
 /// compiled project's file set (issue #2080) regardless of whether that
 /// project's own `brink.toml` ever names it, so with no exemption every
 /// project with *no* `conventions` key configured would suddenly fail to
@@ -963,8 +938,8 @@ pub(crate) fn conventions_projection_query(
 /// trio `map`/`filter`/`fold` by issue #1679, §4): `sort_by`/`sorted_by`/
 /// `map`/`filter`/`fold` calls whose callback's row — named either by an
 /// inline `#fn(target)` literal (ink/brink) or, since issue #1887, a
-/// native bare-name reference — provably exceeds pure·silent. Brink-only
-/// + lazy, the exact
+/// native bare-name reference — provably exceeds pure·silent. Lazy,
+/// the exact
 /// [`await_purity_diagnostics_query`] shape: a file with no such site never
 /// fetches a single per-def effect row, so a callback-free project stays
 /// effect-inference-free.
@@ -976,7 +951,7 @@ pub(crate) fn comparator_contract_diagnostics_query(
     project: ProjectInput,
     file: SourceFile,
 ) -> Arc<Vec<Diagnostic>> {
-    if project.analysis_options(db).dialect != brink_analyzer::Dialect::Brink {
+    if !file_checks(db, project, file).effects {
         return Arc::new(Vec::new());
     }
     let file_id = file.file_id(db);
@@ -1064,48 +1039,35 @@ pub(crate) fn whole_project_diagnostics_query(
         brink_analyzer::module_diagnostics(&hir_refs, &resolved.index, &resolved.resolutions);
 
     // TM-3 strict typed-mode pass (docs/typed-mode-spec.md §9-step-3),
-    // second in diagnostic order. Under `types = strict` + `dialect =
-    // brink`, reuse the already-memoized, FG-narrowed
-    // `type_inference_query` instead of letting the analyzer recompute
-    // inference from scratch via `infer_project` — the "inference finally
-    // has a consumer" seam the per-def/per-SCC decomposition (FG-2, FG-2.1)
-    // exists for. Gradual mode (the default) skips this block entirely.
-    if opts.type_policy() == TypePolicy::Strict {
-        let strict_inference = (opts.dialect == brink_analyzer::Dialect::Brink)
-            .then(|| type_inference_query(db, project).as_ref());
-        // `strict_inference` is always `Some` here whenever `dialect =
-        // brink` (the only case `strict_diagnostics`'s own fallback would
-        // otherwise run `infer_project`), so `inline_docs_query` is read
-        // for uniformity with the pure path's signature (issue #805) —
-        // `type_inference_query` -> `solve_scc_query` already reads the
-        // same memo for the actual `EXTERNAL`-signature seeding.
-        let inline_docs = inline_docs_query(db, project);
-        // `is_native` (issue #1348): `dialect` is an ink-only axis — a
-        // native project has no dialect to be wrong about, so the ink-only
-        // `E064` config error must never fire for one.
-        //
-        // `project_is_all_native`, NOT the entry-derived
-        // `project_is_native` (option A landing, 2026-08-24): an editor
-        // session analyzes with no compile entry set, where the
-        // entry-derived predicate answers `false` and the ink-arm `E064`
-        // fires on an all-native session — the latent divergence
-        // `native_rule_selection.rs`'s non-vacuity guards exposed the
-        // moment the editor started reading this query. All-native is also
-        // the classification the retired off-db road used (#1358, with the
-        // #2318 non-source carve-out), and the correct one for a mixed
-        // project under `types = strict` regardless of entry: any ink
-        // member file genuinely needs `dialect = brink` for strict's
-        // annotation syntax.
-        diagnostics.extend(brink_analyzer::strict_diagnostics(
-            &hir_refs,
-            &resolved.index,
-            &resolved.resolutions,
-            opts,
-            super::project_is_all_native(db, project),
-            strict_inference,
-            inline_docs,
-        ));
-    }
+    // second in diagnostic order. It reuses the already-memoized,
+    // FG-narrowed `type_inference_query` instead of letting the analyzer
+    // recompute inference from scratch via `infer_project` — the "inference
+    // finally has a consumer" seam the per-def/per-SCC decomposition (FG-2,
+    // FG-2.1) exists for. A project with no strictly typed file never asks.
+    let strict_inputs: Vec<(FileId, &HirFile, Checks)> = project
+        .files(db)
+        .iter()
+        .filter(|f| is_source_file(f.path(db)))
+        .map(|f| {
+            (
+                f.file_id(db),
+                &lowered_query(db, project, *f).hir,
+                file_checks(db, project, *f),
+            )
+        })
+        .collect();
+    let strict_inference = strict_inputs
+        .iter()
+        .any(|(_, _, checks)| checks.strict_types == StrictTypes::On)
+        .then(|| type_inference_query(db, project).as_ref());
+    diagnostics.extend(brink_analyzer::strict_diagnostics(
+        &strict_inputs,
+        &resolved.index,
+        &resolved.resolutions,
+        opts,
+        strict_inference,
+        inline_docs_query(db, project),
+    ));
 
     // Externals + callables (index-driven, memoized without HIR deps), then
     // per-file value metas (file order), then per-file call-site checks
@@ -1299,7 +1261,7 @@ pub(crate) fn ufcs_resolution_query(
 ///
 /// Deliberately **not** gated on the `types` policy: the recorded shapes are
 /// a typing *record*, not a strict-mode check. Native's un-overridden
-/// default is gradual (`brink-analyzer::strict::native_strict_only_error`'s
+/// default is gradual (`brink-analyzer::strict::required_error`'s
 /// own doc), and a gradual chain whose operands *are* statically pinned
 /// still deserves the right code shape; only genuinely unpinned steps come
 /// back as `CoalesceShape::RuntimeCheck`.
@@ -1586,28 +1548,6 @@ pub(crate) struct MemberSet<'db> {
     pub members: Vec<FileId>,
 }
 
-/// Whether every recognized source file in `members` is native — the
-/// member-set view of [`super::project_is_all_native`] (#1358 semantics,
-/// #2318 non-source carve-out).
-fn members_all_native(db: &dyn salsa::Database, project: ProjectInput, members: &[FileId]) -> bool {
-    let mut any = false;
-    for file in project.files(db) {
-        let id = file.file_id(db);
-        if members.binary_search(&id).is_err() {
-            continue;
-        }
-        let path = file.path(db);
-        if !is_source_file(path) {
-            continue;
-        }
-        match super::file_language(path) {
-            super::Language::Native => any = true,
-            super::Language::Ink => return false,
-        }
-    }
-    any
-}
-
 #[salsa::tracked(returns(ref))]
 pub(crate) fn subset_analysis_query<'db>(
     db: &'db dyn salsa::Database,
@@ -1617,30 +1557,30 @@ pub(crate) fn subset_analysis_query<'db>(
     let members = set.members(db);
     let opts = project.analysis_options(db);
     let (module_map, module_diags) = module_map_query(db, project);
-    let is_native = members_all_native(db, project, members);
 
     // Member inputs in db file order (deterministic — the same order the
     // retired `analysis_inputs_for` road produced), source files only.
-    let lowered: Vec<(FileId, &Arc<super::LoweredFile>)> = project
+    let lowered: Vec<(SourceFile, &Arc<super::LoweredFile>)> = project
         .files(db)
         .iter()
         .filter(|f| is_source_file(f.path(db)))
         .filter(|f| members.binary_search(&f.file_id(db)).is_ok())
-        .map(|f| (f.file_id(db), lowered_query(db, project, *f)))
+        .map(|f| (*f, lowered_query(db, project, *f)))
         .collect();
-    let files: Vec<(FileId, &brink_ir::HirFile, &brink_ir::SymbolManifest)> = lowered
+    let files: Vec<(FileId, &HirFile, &SymbolManifest, Checks)> = lowered
         .iter()
-        .map(|(id, l)| (*id, &l.hir, &l.manifest))
+        .map(|(f, l)| {
+            let checks = file_checks(db, project, *f);
+            (f.file_id(db), &l.hir, &l.manifest, checks)
+        })
         .collect();
 
-    let manifest_inputs: Vec<(FileId, &brink_ir::SymbolManifest)> =
-        files.iter().map(|&(id, _hir, m)| (id, m)).collect();
-    let (index, mut diagnostics) = brink_analyzer::symbol_index_with_modules(
-        &manifest_inputs,
-        module_map,
-        opts.dialect,
-        is_native,
-    );
+    let manifest_inputs: Vec<(FileId, &SymbolManifest, Checks)> = files
+        .iter()
+        .map(|&(id, _hir, m, checks)| (id, m, checks))
+        .collect();
+    let (index, mut diagnostics) =
+        brink_analyzer::symbol_index_with_modules(&manifest_inputs, module_map);
 
     // The map's db-only diagnostics half, member-filtered — what the LSP's
     // retired `fold_module_diagnostics` and the editor's retired
@@ -1654,7 +1594,7 @@ pub(crate) fn subset_analysis_query<'db>(
 
     let mut resolutions = brink_ir::ResolutionMap::new();
     let mut scopes: BTreeMap<FileId, brink_analyzer::ImportScope> = BTreeMap::new();
-    for &(file_id, hir, manifest) in &files {
+    for &(file_id, hir, manifest, _) in &files {
         let declared_module = match module_map.get(&file_id) {
             Some(resolved) => resolved.declared.then(|| resolved.name.clone()),
             None => hir.module.as_ref().map(|m| m.name.clone()),
@@ -1663,8 +1603,8 @@ pub(crate) fn subset_analysis_query<'db>(
         let story = super::include_graph_query(db, project).joined_with(file_id);
         let root_temps = files
             .iter()
-            .filter(|&&(other, ..)| !is_native && other != file_id && story.contains(&other))
-            .flat_map(|(_, hir, _)| brink_ir::lir::root_temp_names(&hir.root_content))
+            .filter(|&&(other, ..)| !hir.native && other != file_id && story.contains(&other))
+            .flat_map(|(_, hir, ..)| brink_ir::lir::root_temp_names(&hir.root_content))
             .collect();
         let (file_map, file_diags) =
             brink_analyzer::resolve_with_root_temps(file_id, manifest, &index, &scope, &root_temps);
@@ -1674,21 +1614,12 @@ pub(crate) fn subset_analysis_query<'db>(
     }
 
     let hir_files: Vec<(FileId, &brink_ir::HirFile)> =
-        files.iter().map(|&(id, hir, _)| (id, hir)).collect();
+        files.iter().map(|&(id, hir, ..)| (id, hir)).collect();
     diagnostics.extend(brink_analyzer::conventions_confinement_diagnostics(
         &hir_files,
         module_map,
         opts.conventions.as_deref(),
     ));
 
-    brink_analyzer::finish_analysis(
-        &files,
-        index,
-        resolutions,
-        diagnostics,
-        opts,
-        is_native,
-        None,
-        &scopes,
-    )
+    brink_analyzer::finish_analysis(&files, index, resolutions, diagnostics, opts, None, &scopes)
 }

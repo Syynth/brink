@@ -5,6 +5,7 @@
 //! binary per crate". A file here that this list does not declare never
 //! compiles; `scripts/check-integration-tests.mjs` fails on one.
 
+mod checks_per_rule_set;
 mod fg1_dependency_edges;
 mod fg2_scc_dependency_edges;
 mod fg3_dependency_edges;
@@ -32,6 +33,7 @@ mod issue_460_shared_chunk_ctx;
 mod issue_786_external_handle_check;
 mod issue_805_external_scalar_inline_return_check;
 mod issue_815_unreachable_file_narrowing;
+mod library_files;
 mod lir_severity_partition;
 mod local_signature;
 mod native_project_grouping;

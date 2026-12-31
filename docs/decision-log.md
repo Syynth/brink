@@ -6594,3 +6594,45 @@
 - **SCOPE:** moderate
 - **WHAT:** (#3869) `@[was(old_name)]` above a `var`, `const`, `flags`, `extern`, `fn` or `flow` in a `.brink` file records what it was called, as `#@was(old_name)` does in ink, so older saves and translations still find it. A bare name means the declaration below, and a string or a `::` path still means the file. Rename writes the record in both languages, keeps an existing one, and removes it when the declaration gets its recorded name back. The alias table now has an entry for every combination of old names, and for a renamed list's variable and items.
 - **WHY:** Maintainer ruling. Without it, renaming a `var` or `flow` lost what saves held for it, with no way to say so. A second rename keeps the first record because the oldest saves are the ones that can't be migrated in another way.
+
+## `.brink` files always get strict types, whatever `brink.toml` leaves out
+- **WHEN:** 2026-12-31
+- **PROJECT:** brink
+- **SYSTEM:** brink-analyzer (`resolve_type_policy`), brink-db; native surface
+- **SCOPE:** moderate
+- **WHAT:** (#3847) A `.brink` file is checked with strict types even if its project sets neither `dialect` nor `types`. `dialect` is a setting for `.ink` and has no say in it. This confirms "Typing posture ruled" (2026-07-19), which the code doesn't follow yet: the default comes from `dialect`, which is `strict-ink` when nothing is set. `types` has no say in it either: see "`types` is a setting for `.ink`" below, which corrects this entry. It used to say that `types = gradual` stays an error on a `.brink` file, which was never ruled.
+- **NOT DECIDED HERE:** whether the effect checks (#2099) and the reserved names (#2155) are always on for `.brink` too. (`E061`, also in #2155, already is.)
+- **WHY:** Maintainer ruling. **What it breaks, measured the same day:** 7 of the 29 stories in `tests/tier1-native` stop compiling under `types = strict` (31 errors: 26 `E065`, 4 `E063`, 1 `E067`), so they change with the fix.
+
+## Shared compiler passes can't know which language they are looking at
+- **WHEN:** 2026-12-31
+- **PROJECT:** brink
+- **SYSTEM:** brink-analyzer, brink-ir (LIR lowering), brink-codegen-inkb; #3859
+- **SCOPE:** architectural
+- **WHAT:** After HIR, a shared pass may take options but may not ask whether a file is ink or native, or what its `dialect` is. The compiler enforces this: the information isn't passed to them. An exception needs a maintainer ruling. The frontends, the per-language check of what is allowed, and the code that assembles a project's files still know the language.
+- **NOT DECIDED HERE:** the steps to get there, and how the rule applies to `brink-ide` (#3860).
+- **WHY:** Maintainer ruling. The goal is layers that are easy to maintain, where a shared thing changes once. Today each check carries its own condition, and the ones that forgot `.brink` skip it without a word (#2099).
+
+## The two frontends move out of `brink-ir`; effect and reserved-name checks are always on for `.brink`
+- **WHEN:** 2026-12-31
+- **PROJECT:** brink
+- **SYSTEM:** brink-ir, brink-analyzer, brink-db; #3859, #3861, #2099, #2155
+- **SCOPE:** architectural
+- **WHAT:** (1) The plan in `docs/frontend-split-plan.md` is approved, with its four new published crates: `brink-frontend-ink`, `brink-frontend-native`, `brink-source-info` and `brink-lints`. (2) A `.brink` file always gets the effect checks (`E102`, `E103`, `E105`, `E108`, `E109`, `E119`) and the reserved-name check (`E113`), whatever `dialect` says, as with strict types. This is step 2 of the plan.
+- **WHY:** Maintainer ruling. Crate boundaries are what lets the compiler enforce that shared passes can't know the language. The checks were off for `.brink` only because they looked at `dialect`, which is a setting for `.ink`.
+
+## An ink-only project doesn't get the `.brink` standard library
+- **WHEN:** 2026-12-31
+- **PROJECT:** brink
+- **SYSTEM:** brink-environment, brink-web, brink-lsp, brink-cli, brink-gpui; #3865, #2330
+- **SCOPE:** moderate
+- **WHAT:** The `std/` sources are not mounted into a project that only has `.ink` files. This narrows "Stdlib mounts into `Environment`'s manifest at the producer" (#2080), which mounts them into every project. `ProjectDb::set_library` decides it for every host with its own database, as the author's files come and go; `Project::load` decides it for `brink compile`. One `.brink` file of the author's is enough.
+- **WHY:** Maintainer ruling. An ink file can't use anything in the library, but its names can still collide with the author's.
+
+## `types` is a setting for `.ink`; `.brink` files ignore it
+- **WHEN:** 2026-12-31
+- **PROJECT:** brink
+- **SYSTEM:** brink-analyzer (`checks_for`), brink.toml; native surface; #3867
+- **SCOPE:** moderate
+- **WHAT:** `types` works like `dialect`: it has no effect on a `.brink` file, which is always strictly typed. `E137`, the error for `types = "gradual"` on a `.brink` file, is removed. Nothing is reported in its place for now. Longer term, `brink.toml` gets one warning when it sets `dialect` or `types` and the project has no `.ink` files (#3872). The code change is part of step 2 of `docs/frontend-split-plan.md`.
+- **WHY:** Maintainer ruling. It follows "Typing posture ruled" (2026-07-19): strict typing is "not a project knob" on the native surface. `types` is one setting for the whole project, so with the error, a project with both languages couldn't choose gradual typing for its `.ink` files.

@@ -63,7 +63,7 @@ fn native_session() -> IdeSession {
 }
 
 /// The same inputs the session just analyzed, re-composed from the
-/// analyzer's PIECE functions with `is_native = false` — the ink arm. The
+/// analyzer's PIECE functions with the rules for `.ink`. The
 /// non-vacuity guard described in this module's doc. Since option A total
 /// (2026-08-24) deleted the `analyze_with_modules` monolith, forcing the
 /// ink arm over native inputs is unrepresentable through the db (nativeness
@@ -87,9 +87,10 @@ fn ink_arm_from_db(session: &IdeSession, db: &brink_db::ProjectDb) -> AnalysisRe
     let modules = db.module_map();
     let inputs = db.analysis_inputs();
     let refs: Vec<_> = inputs.iter().map(|(id, hir, m)| (*id, hir, m)).collect();
-    let manifest_inputs: Vec<_> = refs.iter().map(|&(id, _hir, m)| (id, m)).collect();
+    let checks = brink_analyzer::checks_for(brink_analyzer::RuleSet::for_ink(opts.dialect), &opts);
+    let manifest_inputs: Vec<_> = refs.iter().map(|&(id, _hir, m)| (id, m, checks)).collect();
     let (index, mut diagnostics) =
-        brink_analyzer::symbol_index_with_modules(&manifest_inputs, modules, opts.dialect, false);
+        brink_analyzer::symbol_index_with_modules(&manifest_inputs, modules);
     let mut resolutions = brink_ir::ResolutionMap::new();
     let mut scopes = std::collections::BTreeMap::new();
     for &(file_id, hir, manifest) in &refs {
@@ -103,16 +104,11 @@ fn ink_arm_from_db(session: &IdeSession, db: &brink_db::ProjectDb) -> AnalysisRe
         diagnostics.extend(file_diags);
         scopes.insert(file_id, scope);
     }
-    brink_analyzer::finish_analysis(
-        &refs,
-        index,
-        resolutions,
-        diagnostics,
-        &opts,
-        false,
-        None,
-        &scopes,
-    )
+    let refs: Vec<_> = refs
+        .iter()
+        .map(|&(id, hir, m)| (id, hir, m, checks))
+        .collect();
+    brink_analyzer::finish_analysis(&refs, index, resolutions, diagnostics, &opts, None, &scopes)
 }
 
 #[test]

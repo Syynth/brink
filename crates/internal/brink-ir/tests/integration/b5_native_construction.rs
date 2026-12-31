@@ -232,10 +232,8 @@ fn every_registry_entry_dispatches_to_a_distinct_hir_shape() {
 // ── Cascade ruling (A): duplicate map keys are a compile error ──────
 
 /// Reached the way a user reaches it: a real `.brink` file through
-/// `brink_analyzer::per_file_diagnostics` with `is_native = true`. The
-/// `dialect` axis is left at its default (`StrictInk`) on purpose — that
-/// is what a native project carries unless it opts in, and the error must
-/// still fire (see `per_file_diagnostics`' own comment on this wiring).
+/// `brink_analyzer::per_file_diagnostics`. `dialect` is left at its default
+/// on purpose: it is a setting for `.ink`, and the error must fire anyway.
 fn native_diagnostics(src: &str) -> Vec<Diagnostic> {
     let (hir, manifest, lower_diags) = lower_fixture(src);
     assert!(lower_diags.is_empty(), "lowering: {lower_diags:?}");
@@ -246,8 +244,10 @@ fn native_diagnostics(src: &str) -> Vec<Diagnostic> {
         &hir,
         &analysis.resolutions,
         &analysis.index,
-        brink_analyzer::Dialect::default(),
-        true,
+        brink_analyzer::checks_for(
+            brink_analyzer::RuleSet::Native,
+            &brink_analyzer::AnalysisOptions::default(),
+        ),
         None,
         &brink_analyzer::ImportScope::default(),
     )

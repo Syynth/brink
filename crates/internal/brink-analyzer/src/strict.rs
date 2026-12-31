@@ -1,15 +1,10 @@
 //! TM-3 strict typed-mode policy (docs/typed-mode-spec.md §1/§4/§5/§9-step-3).
 //!
-//! `types = strict` is a project-level config option, orthogonal to (but
-//! gated by) the T1b dialect (`docs/t1b-surface-spec.md` §1): strict typing
-//! requires the brink dialect, since its annotation syntax (TM-2, spec §3)
-//! is brink-extension syntax. Three jobs live here:
+//! `types = strict` is a project-level config option. Which files it applies to
+//! is decided by [`crate::checks_for`], not here. Three jobs live here:
 //!
-//! - [`config_error`]: `types = strict` + `dialect = strict-ink` is a
-//!   project-level config error (`E064`), reported once and skipping every
-//!   other strict-mode check (there is nothing more useful to say about a
-//!   project whose dialect already rejects the annotation syntax strict mode
-//!   needs).
+//! - [`unavailable_error`] and [`required_error`]: the setting asks for
+//!   something a file can't have (`E064`, `E137`).
 //! - [`check`]: the inference-driven strict diagnostics — Unknown-escape
 //!   (`E065`) and Conflicted-escape (`E066`) over every inferable def's
 //!   signature and body-local slots (spec §1: "Unknown escaping inference is
@@ -258,22 +253,13 @@ pub fn effective_severity(
     )
 }
 
-/// `types = strict` + `dialect != brink` is a project-level config error —
-/// there is no single offending span, so this reports once, attached to the
-/// first file in the project (mirroring how a whole-project condition with
-/// no natural per-construct site has to pick *some* file to carry it).
-/// `None` when the project has no files at all (nothing to attach to) or the
-/// dialect is already `brink` (no error).
+/// `types = strict` on a file that can't have it: brink's type annotations are
+/// an addition to ink, and strict ink doesn't allow those. The whole project
+/// has one setting and there is nothing in the source to point at, so the
+/// caller reports this once, on the first such file.
 #[must_use]
-pub fn config_error(
-    dialect: crate::Dialect,
-    first_file: Option<FileId>,
-) -> Option<brink_ir::Diagnostic> {
-    if dialect == crate::Dialect::Brink {
-        return None;
-    }
-    let file = first_file?;
-    Some(brink_ir::Diagnostic {
+pub fn unavailable_error(file: FileId) -> brink_ir::Diagnostic {
+    brink_ir::Diagnostic {
         file,
         range: TextRange::new(0.into(), 0.into()),
         message: "types = strict requires dialect = brink — strict typing's annotation syntax \
@@ -281,42 +267,16 @@ pub fn config_error(
                    `dialect = brink` or drop back to `types = gradual`"
             .to_owned(),
         code: brink_ir::DiagnosticCode::E064,
-    })
+    }
 }
 
-/// The B0.9 native strict-only enforcement point (`docs/b0-sequencing.md`
-/// §B0.9's "the strict-only ruling's enforcement point", issue #1342;
-/// decision-log 2026-07-19 "Typing posture ruled": "the native surface is
-/// strict-only — `types = strict` is a property of the dialect, not a
-/// project knob; gradual typing does not exist on the native surface").
-///
-/// The inverse of [`config_error`] above in spirit — both are project-level
-/// `types` config errors with no single offending span — but a different
-/// axis: [`config_error`] rejects `types = strict` under the wrong
-/// **dialect** (an ink-only concept); this rejects an explicit `types =
-/// gradual` **knob** reaching a native (`.brink`) file, which has no
-/// dialect at all (`Language::Native` is a separate, path-derived
-/// classification — see `brink-db`'s `file_language` doc). Deliberately
-/// keyed on the *explicit* `AnalysisOptions::types` field, never the
-/// dialect-defaulted [`AnalysisOptions::type_policy`] result: a native
-/// project that never touches the `types` knob resolves through the
-/// ink-shaped `resolve_type_policy` default (which native's B0.10 dialect
-/// wiring has not yet overridden) and must not be penalized for a default
-/// it never chose — only a caller (CLI flag, `brink.toml`, editor/API call)
-/// that explicitly dials `types = gradual` for a native file hits this.
-///
-/// `None` when `explicit_types` isn't `Some(TypePolicy::Gradual)` (unset, or
-/// explicitly `Strict`) — the only two cases a native compile passes this
-/// gate.
+/// `types = gradual` on a file that must be strictly typed (issue #1342,
+/// decision log 2026-07-19 "Typing posture ruled"). Only an explicit setting
+/// gets this. A project that never sets `types` hasn't asked for anything the
+/// file can't do.
 #[must_use]
-pub fn native_strict_only_error(
-    file: FileId,
-    explicit_types: Option<TypePolicy>,
-) -> Option<brink_ir::Diagnostic> {
-    if explicit_types != Some(TypePolicy::Gradual) {
-        return None;
-    }
-    Some(brink_ir::Diagnostic {
+pub fn required_error(file: FileId) -> brink_ir::Diagnostic {
+    brink_ir::Diagnostic {
         file,
         range: TextRange::new(0.into(), 0.into()),
         message: "native `.brink` compiles are strict-only — `types = gradual` is not a valid \
@@ -325,14 +285,14 @@ pub fn native_strict_only_error(
                    set `types = strict` explicitly"
             .to_owned(),
         code: brink_ir::DiagnosticCode::E137,
-    })
+    }
 }
 
 /// The strict-mode diagnostics that need a full `InferenceResult`:
 /// Unknown-escape (`E065`), Conflicted-escape (`E066`), void-assignment
 /// (`E067`), and — the inherited #640-round ruling — auto-wiring
 /// `annotations::mismatches` (`E063`) into production. Callers only reach
-/// this once [`config_error`] has confirmed `dialect = brink`.
+/// this for a project with strictly typed files.
 ///
 /// `resolutions`: the project's full resolution map — the void-assignment
 /// pass needs it to resolve a call-site's `Path` back to the def it targets
@@ -1950,7 +1910,7 @@ mod tests {
 
     #[test]
     fn resolve_strict_ink_explicit_strict_wins() {
-        // The E064 config error is downstream (config_error); resolution
+        // The E064 config error is downstream (`unavailable_error`); resolution
         // itself honors the explicit request.
         assert_eq!(
             resolve_type_policy(crate::Dialect::StrictInk, Some(TypePolicy::Strict)),
@@ -1967,128 +1927,28 @@ mod tests {
         (hir, (*index).clone(), (*resolutions).clone())
     }
 
+    /// [`crate::strict_diagnostics`] on one file under extended ink's rules.
+    fn extended_ink_diagnostics(
+        hir: &HirFile,
+        index: &SymbolIndex,
+        res: &ResolutionMap,
+        opts: &crate::AnalysisOptions,
+    ) -> Vec<Diagnostic> {
+        let checks = crate::checks_for(crate::RuleSet::ExtendedInk, opts);
+        crate::strict_diagnostics(
+            &[(FileId(0), hir, checks)],
+            index,
+            res,
+            opts,
+            None,
+            &BTreeMap::new(),
+        )
+    }
+
     fn codes(diags: &[Diagnostic]) -> Vec<DiagnosticCode> {
         let mut v: Vec<DiagnosticCode> = diags.iter().map(|d| d.code).collect();
         v.sort_by_key(|c| c.as_str());
         v
-    }
-
-    // ── config_error ────────────────────────────────────────────────
-
-    #[test]
-    fn config_error_fires_for_strict_ink_dialect() {
-        let diag = config_error(crate::Dialect::StrictInk, Some(FileId(0)));
-        assert!(diag.is_some());
-        assert_eq!(diag.expect("checked above").code, DiagnosticCode::E064);
-    }
-
-    #[test]
-    fn config_error_is_none_for_brink_dialect() {
-        assert!(config_error(crate::Dialect::Brink, Some(FileId(0))).is_none());
-    }
-
-    #[test]
-    fn config_error_is_none_with_no_files() {
-        assert!(config_error(crate::Dialect::StrictInk, None).is_none());
-    }
-
-    // ── strict_diagnostics: is_native decouples E064 (issue #1348) ────
-    //
-    // `dialect` is an ink-only axis (docs/t1b-surface-spec.md §1) — a native
-    // `.brink` project has no dialect to be wrong about, so `config_error`
-    // must never fire for one, regardless of `opts.dialect`'s value (a
-    // native compile never sets it, and the default `StrictInk` is what used
-    // to trip `E064` the instant `types = strict` was requested).
-
-    #[test]
-    fn strict_diagnostics_is_native_true_never_fires_config_error() {
-        // `dialect` left at its `StrictInk` default — the exact combination
-        // that fires `E064` for an ink project — plus `types = strict`, the
-        // B0.9 native strict-only posture (issue #1342).
-        let (hir, index, res) = build("=== main ===\nHello.\n-> DONE\n");
-        let opts = crate::AnalysisOptions {
-            types: Some(TypePolicy::Strict),
-            ..Default::default()
-        };
-        let diags = crate::strict_diagnostics(
-            &[(FileId(0), &hir)],
-            &index,
-            &res,
-            &opts,
-            true,
-            None,
-            &BTreeMap::new(),
-        );
-        assert!(
-            !diags.iter().any(|d| d.code == DiagnosticCode::E064),
-            "native must never see the ink-only dialect config error: {diags:?}"
-        );
-    }
-
-    #[test]
-    fn strict_diagnostics_is_native_true_still_runs_inference_checks() {
-        // Skipping `config_error` must not skip the rest of strict mode —
-        // an otherwise-escaping param must still `E065` for a native project.
-        let (hir, index, res) = build("=== noop(x) ===\nHello.\n-> DONE\n");
-        let opts = crate::AnalysisOptions {
-            types: Some(TypePolicy::Strict),
-            ..Default::default()
-        };
-        let diags = crate::strict_diagnostics(
-            &[(FileId(0), &hir)],
-            &index,
-            &res,
-            &opts,
-            true,
-            None,
-            &BTreeMap::new(),
-        );
-        assert_eq!(diags.len(), 1, "{diags:?}");
-        assert_eq!(diags[0].code, DiagnosticCode::E065);
-    }
-
-    #[test]
-    fn strict_diagnostics_is_native_false_unaffected_still_fires_config_error() {
-        // The `is_native = false` (ink) path is byte-identical to before
-        // this parameter existed — same `StrictInk` + `types = strict`
-        // combination as the test above, still an `E064` config error.
-        let (hir, index, res) = build("=== main ===\nHello.\n-> DONE\n");
-        let opts = crate::AnalysisOptions {
-            types: Some(TypePolicy::Strict),
-            ..Default::default()
-        };
-        let diags = crate::strict_diagnostics(
-            &[(FileId(0), &hir)],
-            &index,
-            &res,
-            &opts,
-            false,
-            None,
-            &BTreeMap::new(),
-        );
-        assert_eq!(diags.len(), 1, "{diags:?}");
-        assert_eq!(diags[0].code, DiagnosticCode::E064);
-    }
-
-    // ── native_strict_only_error (B0.9, issue #1342) ────────────────
-
-    #[test]
-    fn native_strict_only_fires_for_explicit_gradual() {
-        let diag = native_strict_only_error(FileId(0), Some(TypePolicy::Gradual));
-        assert!(diag.is_some());
-        assert_eq!(diag.expect("checked above").code, DiagnosticCode::E137);
-    }
-
-    #[test]
-    fn native_strict_only_is_none_for_explicit_strict() {
-        assert!(native_strict_only_error(FileId(0), Some(TypePolicy::Strict)).is_none());
-    }
-
-    #[test]
-    fn native_strict_only_is_none_for_unset_types() {
-        // No explicit knob turned — the dialect-defaulted resolution (not
-        // this gate's concern, see the function doc) governs instead.
-        assert!(native_strict_only_error(FileId(0), None).is_none());
     }
 
     // ── check(): Unknown-escape ────────────────────────────────────
@@ -3620,15 +3480,7 @@ mod tests {
             types: Some(TypePolicy::Gradual),
             ..Default::default()
         };
-        let diags = crate::strict_diagnostics(
-            &[(FileId(0), &hir)],
-            &index,
-            &res,
-            &opts,
-            false,
-            None,
-            &BTreeMap::new(),
-        );
+        let diags = extended_ink_diagnostics(&hir, &index, &res, &opts);
         assert!(
             diags.is_empty(),
             "gradual mode must never run the strict handle-kind check: {diags:?}"
@@ -3716,14 +3568,11 @@ mod tests {
     #[test]
     fn manifest_typed_external_param_is_clean_under_strict() {
         let (hir, index, res) = build(EXT_SRC);
-        let diags = crate::strict_diagnostics(
-            &[(FileId(0), &hir)],
+        let diags = extended_ink_diagnostics(
+            &hir,
             &index,
             &res,
             &strict_opts(Some(get_thing_manifest("thing_id"))),
-            false,
-            None,
-            &BTreeMap::new(),
         );
         assert!(
             diags.is_empty(),
@@ -3734,14 +3583,11 @@ mod tests {
     #[test]
     fn unresolvable_external_param_escapes_at_its_own_decl_span() {
         let (hir, index, res) = build(EXT_SRC);
-        let diags = crate::strict_diagnostics(
-            &[(FileId(0), &hir)],
+        let diags = extended_ink_diagnostics(
+            &hir,
             &index,
             &res,
             &strict_opts(Some(get_thing_manifest(""))),
-            false,
-            None,
-            &BTreeMap::new(),
         );
         let escape = diags
             .iter()
@@ -3765,15 +3611,7 @@ mod tests {
     #[test]
     fn unregistered_external_declaration_stays_unchecked_under_strict() {
         let (hir, index, res) = build(EXT_SRC);
-        let diags = crate::strict_diagnostics(
-            &[(FileId(0), &hir)],
-            &index,
-            &res,
-            &strict_opts(None),
-            false,
-            None,
-            &BTreeMap::new(),
-        );
+        let diags = extended_ink_diagnostics(&hir, &index, &res, &strict_opts(None));
         assert!(
             diags.is_empty(),
             "an unregistered external's params must stay unchecked: {diags:?}"
@@ -3785,15 +3623,7 @@ mod tests {
         let (hir, index, res) = build(EXT_SRC);
         let mut opts = strict_opts(Some(get_thing_manifest("")));
         opts.types = Some(TypePolicy::Gradual);
-        let diags = crate::strict_diagnostics(
-            &[(FileId(0), &hir)],
-            &index,
-            &res,
-            &opts,
-            false,
-            None,
-            &BTreeMap::new(),
-        );
+        let diags = extended_ink_diagnostics(&hir, &index, &res, &opts);
         assert!(
             diags.is_empty(),
             "gradual mode never escape-checks external declarations: {diags:?}"
@@ -3937,15 +3767,8 @@ mod tests {
         // a void external and never returns explicitly.
         let (hir, index, res) =
             build("EXTERNAL notify()\n=== function wrap_notify() ===\n~ notify()\n");
-        let diags = crate::strict_diagnostics(
-            &[(FileId(0), &hir)],
-            &index,
-            &res,
-            &strict_opts(Some(notify_manifest())),
-            false,
-            None,
-            &BTreeMap::new(),
-        );
+        let diags =
+            extended_ink_diagnostics(&hir, &index, &res, &strict_opts(Some(notify_manifest())));
         assert!(
             diags.is_empty(),
             "a void-external wrapper with no explicit return must infer void, not \
@@ -3978,15 +3801,8 @@ mod tests {
             "a real return path must still infer its own concrete type, unaffected by the \
              sibling void-external call"
         );
-        let diags = crate::strict_diagnostics(
-            &[(FileId(0), &hir)],
-            &index,
-            &res,
-            &strict_opts(Some(notify_manifest())),
-            false,
-            None,
-            &BTreeMap::new(),
-        );
+        let diags =
+            extended_ink_diagnostics(&hir, &index, &res, &strict_opts(Some(notify_manifest())));
         assert!(diags.is_empty(), "{diags:?}");
     }
 

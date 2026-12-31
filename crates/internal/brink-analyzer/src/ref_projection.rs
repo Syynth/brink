@@ -282,8 +282,9 @@ fn decompose(expr: &Expr) -> Option<(&Path, Vec<Segment<'_>>)> {
 // ─── E098 (strict-mode segment-shape check) ───────────────────────────
 
 /// Strict-mode-only: every `ref lvalue-path` projection's segments checked
-/// against the root's statically-known shape (see [`declared_var_shapes`]). Callers only reach this once `strict::config_error` has
-/// confirmed `types = strict` + `dialect = brink` (mirrors
+/// against the root's statically-known shape (see [`declared_var_shapes`]).
+/// Callers only run this for a
+/// project with strictly typed files (mirrors
 /// `structs::check`'s own entry condition) — wired into `strict::check`.
 #[must_use]
 pub fn check_strict(

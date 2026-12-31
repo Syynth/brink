@@ -750,10 +750,9 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
         let apply_fix_doc =
             refusal_message("apply_fix_doc", &session.apply_fix_doc(UNKNOWN_DOC, "{}"));
 
-        // The read-only-mount fence (#2621). `EditorSession::new()` mounts the
-        // stdlib, so its first key is read-only in a session nobody shadowed —
-        // the same route `is_read_only_true_for_mount_...` uses.
-        let mut mounted = session_with(&[("main.ink", MAIN)]);
+        // The read-only-mount fence (#2621). A session with a `.brink` file has
+        // the stdlib, whose files are read-only.
+        let mut mounted = session_with(&[("main.ink", MAIN), ("native.brink", "")]);
         let std_key = brink_environment::stdlib_sources()[0].0;
         let std_doc = mounted.open_document(std_key);
         assert!(
@@ -929,7 +928,7 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
 
         // `rename_file`'s read-only fence, driven off the real stdlib mount
         // rather than a test seam.
-        let mounted = session_with(&[("main.ink", MAIN)]);
+        let mounted = session_with(&[("main.ink", MAIN), ("native.brink", "")]);
         let std_key = brink_environment::stdlib_sources()[0].0;
 
         let mut active = session_with(&[("main.ink", TWO_KNOTS)]);

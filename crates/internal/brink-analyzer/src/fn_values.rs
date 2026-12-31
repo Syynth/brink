@@ -40,10 +40,9 @@
 //! Dialect-level, not type-policy-level: these obligations hold under
 //! `types = gradual` too.
 //!
-//! [`check_native_bare_refs`] is gated differently — on `hir.native`, not
-//! `dialect` — because the bare-name spelling is a property of the *surface*
-//! (native vs. ink), not a dialect extension: a `.brink` file compiled under
-//! the default `strict-ink` dialect still needs this check. Of the three
+//! [`check_native_bare_refs`] has its own switch
+//! ([`crate::Checks::bare_function_names`]), because writing a function's bare
+//! name only makes a function value in `.brink`. Of the three
 //! obligations above, only E080 survives the bare-name translation (see
 //! that function's own doc for why E079/E081 are unreachable there).
 

@@ -93,7 +93,12 @@ fn diagnostics_for(market_src: &str, main_src: &str) -> Vec<brink_ir::Diagnostic
         dialect: Dialect::Brink,
         ..AnalysisOptions::default()
     };
-    let result = analysis_fixture::analyze_with_map(&files, &module_map(), &opts, true);
+    let result = analysis_fixture::analyze_with_map(
+        &files,
+        &module_map(),
+        &opts,
+        brink_analyzer::RuleSet::Native,
+    );
     result.diagnostics
 }
 
