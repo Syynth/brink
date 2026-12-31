@@ -280,13 +280,16 @@ pub fn rename(
     // stamping it would introduce a fresh `E051` on every rename, i.e. this
     // "safe" rename would no longer be safe. Only stamp under `Brink`.
     //
+    // And only in ink files: `.brink` has no such record for a declaration
+    // (issue #3854). Its `@[was(…)]` is for a file that moves.
+    //
     // `old_name` is read straight out of the pre-edit source at `decl_range`
     // rather than from `SymbolInfo::name` — that field is the *canonical/
     // qualified* name (`hub.market`, `Colors.Red`), but `decl_range` is
     // exactly the bare name token's own span (edit 1 above replaces only
     // that span), and `#@was` always records the bare old name (stitch.rs's
     // own doc comment: "takes the bare old stitch name").
-    if db.analysis_options().dialect == brink_analyzer::Dialect::Brink {
+    if db.analysis_options().dialect == brink_analyzer::Dialect::Brink && !db.is_native(decl_file) {
         let old_name = db.source(decl_file).and_then(|src| {
             src.get(usize::from(decl_range.start())..usize::from(decl_range.end()))
         });
@@ -1556,6 +1559,32 @@ fn main() {
         s.set_language_dialect(brink_analyzer::Dialect::Brink);
         let id = s.update_and_analyze("t.ink", src.to_string());
         (s, id)
+    }
+
+    /// Issue #3854: a `.brink` file has no such record for a declaration, and
+    /// the line broke it. `@[was(…)]` is there for a file that moves.
+    #[test]
+    fn renaming_in_a_native_file_only_changes_the_name() {
+        for source in [
+            "var hp = 7\nflow main() {\n  {hp}\n  -> END\n}\n",
+            "const hp = 7\nflow main() {\n  {hp}\n  -> END\n}\n",
+            "fn hp(): int {\n  return 7;\n}\nflow main() {\n  {hp()}\n  -> END\n}\n",
+            "flow hp() {\n  Hi.\n  -> END\n}\nflow main() {\n  -> hp\n}\n",
+            "flow main() {\n  -> hp\n  flow hp() {\n    Hi.\n    -> END\n  }\n}\n",
+        ] {
+            let mut session = IdeSession::new();
+            session.set_language_dialect(brink_analyzer::Dialect::Brink);
+            let file = session.update_and_analyze("main.brink", source.to_owned());
+            let at = source.find("hp").expect("a declaration or a use");
+            let at = TextSize::from(u32::try_from(at).expect("a short source"));
+
+            let result = rename_safe(&session, file, at, "health").expect("rename");
+            assert_eq!(
+                result.new_source.as_deref(),
+                Some(&*source.replace("hp", "health"))
+            );
+            assert!(result.safe, "{:?}, {source}", result.introduced);
+        }
     }
 
     #[test]
