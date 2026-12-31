@@ -33,7 +33,7 @@ This pass runs two stages per file:
 - Error recovery via `ERROR` nodes — parser never panics, always produces output
 - ~230 `SyntaxKind` variants (tokens + nodes)
 - Typed AST layer with 140+ zero-cost newtype wrappers over CST nodes
-- Pratt expression parser with 10 precedence levels
+- Pratt expression parser with ink's own precedence levels (`2 * 7 / 2` is `2 * (7 / 2)`, #3888)
 - String interpolation with nesting depth tracking
 
 Covers all ink constructs: knots, stitches, choices, gathers, diverts, tunnels, threads, variables, lists, externals, inline logic, sequences, tags, content extensions markup.

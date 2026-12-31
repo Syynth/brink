@@ -866,6 +866,14 @@ fn same_line_divert<'a>(
             let target = emit_divert_target(&d.target, context)?;
             Some((format!("-> {target}"), rest))
         }
+        // ink's `text -> a -> b`. `.brink` has no line with two targets, and
+        // on two lines the text would end its line even if `a` prints nothing.
+        [Stmt::TunnelCall(_), Stmt::Divert(_), ..] => {
+            return Err(unsupported(
+                "text before a tunnel call and a divert on one line",
+                context,
+            ));
+        }
         [Stmt::TunnelCall(t), rest @ ..] if t.targets.len() == 1 => {
             let target = emit_divert_target(&t.targets[0], context)?;
             Some((format!("-> {target} ->"), rest))

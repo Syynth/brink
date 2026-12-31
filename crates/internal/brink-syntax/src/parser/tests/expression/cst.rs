@@ -860,25 +860,225 @@ fn prec_add_over_cmp() {
     );
 }
 
-/// `a ^ b ^ c` → right-associative: `a ^ (b ^ c)`.
+// ink's own levels, which aren't the usual ones (#3888).
+
+/// `a or b and c` → one level, so `(a or b) and c`.
 #[test]
-fn assoc_intersect_right() {
+fn ink_and_or_share_a_level() {
+    assert_equivalent(
+        parse("~ x = a or b and c\n"),
+        cst!(SOURCE_FILE {
+                   LOGIC_LINE {
+                       ASSIGNMENT [EQ] {
+                           PATH
+                           INFIX_EXPR [KW_AND] {
+        INFIX_EXPR [KW_OR] {
+        PATH
+        PATH
+        }
+        PATH
+        }
+                       }
+                   }
+               }),
+    );
+}
+
+/// `a == b < c` → one level, so `(a == b) < c`.
+#[test]
+fn ink_eq_and_cmp_share_a_level() {
+    assert_equivalent(
+        parse("~ x = a == b < c\n"),
+        cst!(SOURCE_FILE {
+                   LOGIC_LINE {
+                       ASSIGNMENT [EQ] {
+                           PATH
+                           INFIX_EXPR [LT] {
+        INFIX_EXPR [EQ_EQ] {
+        PATH
+        PATH
+        }
+        PATH
+        }
+                       }
+                   }
+               }),
+    );
+}
+
+/// `a + b - c` → `a + (b - c)`, which differs for lists.
+#[test]
+fn ink_minus_over_plus() {
+    assert_equivalent(
+        parse("~ x = a + b - c\n"),
+        cst!(SOURCE_FILE {
+                   LOGIC_LINE {
+                       ASSIGNMENT [EQ] {
+                           PATH
+                           INFIX_EXPR [PLUS] {
+        PATH
+        INFIX_EXPR [MINUS] {
+        PATH
+        PATH
+        }
+        }
+                       }
+                   }
+               }),
+    );
+}
+
+/// `a - b + c` → `(a - b) + c`.
+#[test]
+fn ink_minus_then_plus() {
+    assert_equivalent(
+        parse("~ x = a - b + c\n"),
+        cst!(SOURCE_FILE {
+                   LOGIC_LINE {
+                       ASSIGNMENT [EQ] {
+                           PATH
+                           INFIX_EXPR [PLUS] {
+        INFIX_EXPR [MINUS] {
+        PATH
+        PATH
+        }
+        PATH
+        }
+                       }
+                   }
+               }),
+    );
+}
+
+/// `a * b / c` → `a * (b / c)`, which differs for whole numbers.
+#[test]
+fn ink_div_over_mul() {
+    assert_equivalent(
+        parse("~ x = a * b / c\n"),
+        cst!(SOURCE_FILE {
+                   LOGIC_LINE {
+                       ASSIGNMENT [EQ] {
+                           PATH
+                           INFIX_EXPR [STAR] {
+        PATH
+        INFIX_EXPR [SLASH] {
+        PATH
+        PATH
+        }
+        }
+                       }
+                   }
+               }),
+    );
+}
+
+/// `a / b % c` → `a / (b % c)`.
+#[test]
+fn ink_mod_over_div() {
+    assert_equivalent(
+        parse("~ x = a / b % c\n"),
+        cst!(SOURCE_FILE {
+                   LOGIC_LINE {
+                       ASSIGNMENT [EQ] {
+                           PATH
+                           INFIX_EXPR [SLASH] {
+        PATH
+        INFIX_EXPR [PERCENT] {
+        PATH
+        PATH
+        }
+        }
+                       }
+                   }
+               }),
+    );
+}
+
+/// `a / b mod c` → `a / (b mod c)`.
+#[test]
+fn ink_mod_word_over_div() {
+    assert_equivalent(
+        parse("~ x = a / b mod c\n"),
+        cst!(SOURCE_FILE {
+                   LOGIC_LINE {
+                       ASSIGNMENT [EQ] {
+                           PATH
+                           INFIX_EXPR [SLASH] {
+        PATH
+        INFIX_EXPR [KW_MOD] {
+        PATH
+        PATH
+        }
+        }
+                       }
+                   }
+               }),
+    );
+}
+
+/// `a ^ b + c` → `a ^ (b + c)`.
+#[test]
+fn ink_plus_over_intersect() {
+    assert_equivalent(
+        parse("~ x = a ^ b + c\n"),
+        cst!(SOURCE_FILE {
+                   LOGIC_LINE {
+                       ASSIGNMENT [EQ] {
+                           PATH
+                           INFIX_EXPR [CARET] {
+        PATH
+        INFIX_EXPR [PLUS] {
+        PATH
+        PATH
+        }
+        }
+                       }
+                   }
+               }),
+    );
+}
+
+/// `a ^ b ? c` → one level, so `(a ^ b) ? c`.
+#[test]
+fn ink_intersect_and_has_share_a_level() {
+    assert_equivalent(
+        parse("~ x = a ^ b ? c\n"),
+        cst!(SOURCE_FILE {
+                   LOGIC_LINE {
+                       ASSIGNMENT [EQ] {
+                           PATH
+                           INFIX_EXPR [QUESTION] {
+        INFIX_EXPR [CARET] {
+        PATH
+        PATH
+        }
+        PATH
+        }
+                       }
+                   }
+               }),
+    );
+}
+
+/// `a ^ b ^ c` → left-associative, like all of ink's: `(a ^ b) ^ c`.
+#[test]
+fn assoc_intersect_left() {
     assert_equivalent(
         parse("~ x = a ^ b ^ c\n"),
         cst!(SOURCE_FILE {
-            LOGIC_LINE {
-                ASSIGNMENT [EQ] {
-                    PATH
-                    INFIX_EXPR [CARET] {
-                        PATH
-                        INFIX_EXPR [CARET] {
-                            PATH
-                            PATH
-                        }
-                    }
-                }
-            }
-        }),
+                   LOGIC_LINE {
+                       ASSIGNMENT [EQ] {
+                           PATH
+                           INFIX_EXPR [CARET] {
+        INFIX_EXPR [CARET] {
+        PATH
+        PATH
+        }
+        PATH
+        }
+                       }
+                   }
+               }),
     );
 }
 
