@@ -10,6 +10,7 @@ mod annotations;
 mod anonymous_stateful;
 mod await_purity;
 mod body_scope;
+mod checks;
 mod coalesce;
 mod comparator_contract;
 mod compat_deny;
@@ -59,6 +60,7 @@ pub use await_purity::{
 pub use brink_ir::FileId;
 pub use brink_ir::ResolutionMap;
 pub use brink_project_config::ProjectConfig;
+pub use checks::{Checks, RuleSet, StrictTypes, checks_for};
 pub use coalesce::{
     CoalesceChain, CoalesceShape, CoalesceStep, CoalesceTable, project_has_coalesce,
     to_lir_lookup as coalesce_lir_lookup,
@@ -103,10 +105,7 @@ pub use protocols::{
 };
 pub use resolve::ImportScope;
 pub use signature::{Sig, local_signature, signature};
-pub use strict::{
-    LintLevel, LintPolicy, TypePolicy, effective_severity, native_strict_only_error,
-    resolve_type_policy,
-};
+pub use strict::{LintLevel, LintPolicy, TypePolicy, effective_severity, resolve_type_policy};
 pub use structs::{ShapeInfo, ShapeTable, declared_shapes};
 pub use ufcs::{
     NodeKey, SideTable, UfcsArgMismatch, UfcsTable, UfcsVerdict, project_has_ufcs_call,
@@ -685,24 +684,14 @@ pub fn symbol_index(files: &[(FileId, &SymbolManifest)]) -> (Arc<SymbolIndex>, V
 /// `symbol_index_query` builds the [`ModuleMap`] from file stems,
 /// `#@module` declarations, and the INCLUDE graph, then calls this.
 ///
-/// `dialect` gates the M-2c cross-declared-module duplicate escalation
-/// (issue #784): see [`manifest::merge_manifests_with_modules`].
-///
-/// `is_native` (issue #1562 review finding) widens that same gate past the
-/// ink-only `dialect` axis for a native `.brink` project, exactly as
-/// [`strict_diagnostics`]'s own `is_native` widens `E064`'s dialect check —
-/// see [`manifest::merge_manifests_with_modules`]'s doc. Callers with no
-/// `Language` classification of their own pass `false`, unchanged from
-/// before this parameter existed.
+/// Two files may declare the same name in different modules when
+/// [`Checks::names_per_module`] is on for both.
 #[must_use]
 pub fn symbol_index_with_modules(
-    files: &[(FileId, &SymbolManifest)],
+    files: &[(FileId, &SymbolManifest, Checks)],
     modules: &ModuleMap,
-    dialect: Dialect,
-    is_native: bool,
 ) -> (Arc<SymbolIndex>, Vec<Diagnostic>) {
-    let (index, diagnostics) =
-        manifest::merge_manifests_with_modules(files, modules, dialect, is_native);
+    let (index, diagnostics) = manifest::merge_manifests_with_modules(files, modules);
     (Arc::new(index), diagnostics)
 }
 
@@ -743,7 +732,7 @@ pub fn resolve_with_root_temps(
 /// `subset_analysis_query`) — every IDE/LSP/editor/compile path routes
 /// there. This wrapper exists for unit tests that lower a fixture by hand
 /// and want the analyzer's own composition over it, module-blind and on
-/// the ink arm; it deliberately has NO `ModuleMap`/`is_native` parameters
+/// `.ink` rules; it deliberately has NO `ModuleMap` or `RuleSet` parameter
 /// — the two degrees of freedom the retired `analyze_with_modules`
 /// monolith let callers hold wrong (the #1347/#1526/#1553/#1358
 /// divergence class) no longer exist to be misheld.
@@ -752,7 +741,7 @@ pub fn analyze(files: &[(FileId, &HirFile, &SymbolManifest)]) -> AnalysisResult 
 }
 
 /// [`analyze`] with explicit tooling options — same test-fixture status and
-/// same deliberately absent module/nativeness parameters (see [`analyze`]).
+/// same deliberately absent module/rule-set parameters (see [`analyze`]).
 ///
 /// **Module-blind** (issue #1526): with no [`ModuleMap`] there is nothing to
 /// qualify identity by, so every symbol hashes by bare name (`module: None`)
@@ -764,14 +753,12 @@ pub fn analyze_with_options(
     opts: &AnalysisOptions,
 ) -> AnalysisResult {
     let modules = ModuleMap::new();
-    let manifest_inputs: Vec<(FileId, &SymbolManifest)> = files
+    let checks = checks_for(RuleSet::for_ink(opts.dialect), opts);
+    let manifest_inputs: Vec<(FileId, &SymbolManifest, Checks)> = files
         .iter()
-        .map(|&(id, _hir, manifest)| (id, manifest))
+        .map(|&(id, _hir, manifest)| (id, manifest, checks))
         .collect();
-    // Ink arm throughout (no `Language` classification exists at this layer
-    // — issues #1348/#1562); native-arm behavior is exclusively brink-db's.
-    let (index, mut diagnostics) =
-        symbol_index_with_modules(&manifest_inputs, &modules, opts.dialect, false);
+    let (index, mut diagnostics) = symbol_index_with_modules(&manifest_inputs, &modules);
     let mut resolutions = ResolutionMap::new();
     let mut scopes: BTreeMap<FileId, ImportScope> = BTreeMap::new();
     for &(file_id, hir, manifest) in files {
@@ -787,16 +774,11 @@ pub fn analyze_with_options(
         &modules,
         opts.conventions.as_deref(),
     ));
-    finish_analysis(
-        files,
-        index,
-        resolutions,
-        diagnostics,
-        opts,
-        false,
-        None,
-        &scopes,
-    )
+    let files: Vec<_> = files
+        .iter()
+        .map(|&(id, hir, manifest)| (id, hir, manifest, checks))
+        .collect();
+    finish_analysis(&files, index, resolutions, diagnostics, opts, None, &scopes)
 }
 
 /// Per-file diagnostic contributors (issue #632 / FG-3,
@@ -825,18 +807,7 @@ pub fn analyze_with_options(
 /// wraps: a body edit in file Y leaves file X's per-file contributor memo
 /// untouched (pinned by `fg3_dependency_edges.rs`).
 ///
-/// `is_native`: the T1b dialect gate (`dialect_gate::check`, issue #1348) is
-/// an ink-only axis — a native `.brink` file has no "dialect" concept at all
-/// (its own grammar *is* the superset grammar the gate exists to police, so
-/// every construct it recognizes is ordinary native syntax, never "brink
-/// extension" syntax to reject). `true` skips the gate entirely, regardless
-/// of `dialect`'s value; every other per-file contributor is unaffected —
-/// this caller-supplied flag never widens what `per_file_diagnostics` itself
-/// needs to know (it stays as agnostic to `Language` as `dialect` already
-/// was), it only tells this one contributor whether it applies. Callers with
-/// no `Language` classification of their own (the pure `analyze_with_options`
-/// path, via [`finish_analysis`]) always pass `false`, unchanged from before
-/// this parameter existed.
+/// `checks` says which of the optional ones this file gets.
 ///
 /// `scope` (issue #2272): this file's own **declared-module** [`ImportScope`]
 /// — the exact scope [`resolve`] already resolves this file's references
@@ -850,26 +821,19 @@ pub fn analyze_with_options(
 /// diverge (issue #2272's own root cause: a per-file-local re-derivation
 /// disagreed with the real declared-module identity for a std/native file).
 #[must_use]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each parameter is an independently-necessary per-file input (issue #2272 added \
-              `scope`, the file's own declared-module ImportScope) — bundling them would just \
-              move the count into a struct with no consumer of its own"
-)]
 pub fn per_file_diagnostics(
     file: FileId,
     hir: &HirFile,
     file_resolutions: &ResolutionMap,
     index: &SymbolIndex,
-    dialect: Dialect,
-    is_native: bool,
+    checks: Checks,
     host_manifest: Option<&HostManifest>,
     scope: &ImportScope,
 ) -> Vec<Diagnostic> {
     let files = [(file, hir)];
     let mut out = validate::validate(&files);
-    if !is_native {
-        out.extend(dialect_gate::check(&files, file_resolutions, dialect));
+    if checks.reject_extensions {
+        out.extend(dialect_gate::check(&files, file_resolutions));
     }
     // NS-A1 E107 (bare-`none`-needs-context, docs/stdlib-spec.md §1.4) —
     // dialect-INDEPENDENT, unlike the brink-only block below: the rule is
@@ -886,7 +850,7 @@ pub fn per_file_diagnostics(
     // construction: a temp lives in one knot's call frame, and a knot's
     // body lives in exactly one file.
     let locals = temp_dominance::LocalRefs::new(file, file_resolutions);
-    out.extend(temp_dominance::check(file, hir, &locals, is_native));
+    out.extend(temp_dominance::check(file, hir, &locals, hir.native));
     out.extend(divert_value::check(
         file,
         hir,
@@ -899,87 +863,37 @@ pub fn per_file_diagnostics(
     // `E193`'s former shape 4; same dialect/surface independence and
     // per-file locality argument as above.
     out.extend(compat_deny::knot_temp_from_stitch::check(
-        file, hir, &locals, is_native,
+        file, hir, &locals, hir.native,
     ));
-    // Annotation *content* checks (E061) run for `.brink`, and for `.ink`
-    // under the brink dialect: under `strict-ink` the annotation is already
-    // rejected whole by `dialect_gate` (E051), and critiquing the inside of
-    // rejected syntax is noise (maintainer ruling 2026-07-13).
-    if dialect == Dialect::Brink || is_native {
+    // Under strict ink an annotation is already rejected whole (E051), and
+    // critiquing the inside of rejected syntax is noise (maintainer ruling
+    // 2026-07-13). The literals below are the same.
+    if checks.annotations {
         out.extend(annotations::check(file, hir, index, host_manifest, scope));
     }
-    if dialect == Dialect::Brink {
-        // T1c `#fn` creation-site checks (E079/E080/E081) follow the same
-        // brink-only rule: under `strict-ink` the literal is already
-        // rejected whole (E051). Per-file by the same argument as
-        // `dialect_gate`: the resolution records consulted always carry
-        // this file's own id.
+    if checks.function_values {
+        // `#fn` (T1c) and `ref lvalue-path` (T1e-1, docs/t1e-spec.md §2/§6).
+        // Per-file by the same argument as `dialect_gate`: the resolution
+        // records consulted always carry this file's own id.
         out.extend(fn_values::check(&files, file_resolutions, index));
-        // T1e-1 `ref lvalue-path` creation-site checks (E080 durable root,
-        // E097 standalone position, docs/t1e-spec.md §2/§6, issue #831) —
-        // same brink-only rule, same per-file argument as `fn_values`'s own
-        // comment just above (a reference's resolution record always
-        // carries the file the reference itself lives in).
         out.extend(ref_projection::check(&files, file_resolutions, index));
-        // NS-A3 protocol-registry name reservation (E113, F6 ruled
-        // 2026-07-19, docs/stdlib-spec.md §9.6): `display`/`compare`/`next`
-        // are reserved method names under the brink dialect — an author
-        // declaration is a hard error, not an E035 warning. Brink-only:
-        // under strict-ink there is no protocol registry and vanilla ink
-        // identifiers stay untouched (the oracle corpus is out of reach by
-        // construction).
+    }
+    if checks.reserved_names {
+        // NS-A3 protocol-registry names (F6 ruled 2026-07-19,
+        // docs/stdlib-spec.md §9.6): declaring `display`/`compare`/`next` is
+        // a hard error, not an E035 warning.
         out.extend(protocols::check_reserved_names(&files));
     }
-    // The three construction-literal checks below are wired WIDER than the
-    // brink-only block above on purpose (B5, issue #1464, #1103 cascade
-    // ruling (A), docs/stdlib-spec.md §9.6): `TypeName { … }` construction
-    // reaches `StructLiteral`/`MapLiteral` through the native surface
-    // (`Map { k: v }`, `Point { x: 1 }`) regardless of the (ink-only)
-    // `dialect` axis a native project happens to carry — a `.brink` file
-    // compiled under the default `strict-ink` dialect must still get these
-    // errors. Under `strict-ink` *ink* the literal sigils (`#{…}`) are
-    // already rejected whole by `dialect_gate` (E051), so nothing new fires
-    // there.
-    if dialect == Dialect::Brink || is_native {
-        // Struct construction-literal duplicate-field check (E084, issue
-        // #675) — unlike `structs::check`'s missing/extra/mistyped trio
-        // this runs under *both* `types` policies (see `structs`' module
-        // doc): a repeated field name is a structural mistake detectable
-        // from the literal alone, with no shape resolution or
-        // whole-project inference needed.
+    if checks.literals {
+        // These run whether or not the file is strictly typed: each is a
+        // mistake visible in the literal or declaration itself, with no shape
+        // resolution or inference needed.
         out.extend(structs::check_duplicates(&files));
-        // Declared-STRUCT-name-collides-with-a-reserved-type-name warning
-        // (E188, issue #1865) — same policy-independence argument as
-        // `check_duplicates` just above: a struct's own name colliding
-        // with a builtin/tower type name is a structural fact about the
-        // declaration itself, detectable with no shape resolution or
-        // whole-project inference, so it needs no `types` policy gate
-        // either. Wired at the same `dialect == Brink || is_native` gate
-        // as every other STRUCT-declaration-shaped check in this block —
-        // `STRUCT` is unreachable under `strict-ink` in the first place
-        // (already `E051`-rejected whole by `dialect_gate`), so a second
-        // diagnostic there would be the same "critiquing rejected syntax"
-        // noise the TM-2 annotation-content precedent already rules out.
         out.extend(annotations::check_reserved_type_names(&files));
-        // Map-literal key-domain warning (E106, issue #598,
-        // docs/t1b-surface-spec.md §3) — same policy-independence
-        // `structs::check_duplicates` documents: a statically-visible
-        // non-key-domain literal key is a structural authoring mistake
-        // detectable from the literal alone, no shape resolution or
-        // whole-project inference needed.
         out.extend(map_keys::check(&files));
-        // Map-literal duplicate-key error (E138, B5 issue #1464, #1103
-        // cascade ruling (A)).
         out.extend(map_keys::check_duplicate_keys(&files));
     }
-    // Native bare-name fn values (issue #1862): the `.brink` half of the
-    // T1c creation-site discipline. Keyed off `is_native` alone rather than
-    // the block above's `dialect == Brink || is_native`, because the rule
-    // it enforces only exists on the native surface — see
-    // [`fn_values::check_native_bare_refs`]'s own doc. (`check` above stays
-    // where it is: `#fn` is the brink-*dialect* spelling and is not
-    // reachable from `.brink` source at all.)
-    if is_native {
+    if checks.bare_function_names {
         out.extend(fn_values::check_native_bare_refs(
             &files,
             file_resolutions,
@@ -987,15 +901,13 @@ pub fn per_file_diagnostics(
         ));
     }
     // Inline-markup vocabulary checks (E164/E165, issue #1733,
-    // docs/prose-dialect-spec.md §4.2). Wired *outside* every dialect
-    // branch above on purpose: markup spans are a native-grammar
-    // construct, so the ink-only `dialect` axis has nothing to say about
-    // them, and the pass is inert for ink source by construction (no
-    // `ContentPart::Span` can exist there). Inert for native source too
-    // unless the host manifest actually declares a markup vocabulary —
-    // freeform is the default (§4.2), and `markup_check::check` returns
-    // before touching the HIR when nothing is declared.
+    // docs/prose-dialect-spec.md §4.2). No switch: the pass does nothing
+    // unless the source has a span and the host manifest declares a markup
+    // vocabulary. Freeform is the default (§4.2).
     out.extend(markup_check::check(&[(file, hir)], host_manifest));
+    if checks.strict_types == StrictTypes::Required {
+        out.push(strict::required_error(file));
+    }
     out
 }
 
@@ -1157,22 +1069,14 @@ pub fn module_diagnostics(
 /// external-check family's inputs. Returns empty under `types = gradual` —
 /// byte-identical, forever.
 ///
-/// `types = strict` requires `dialect = brink` — a config error (`E064`)
-/// otherwise, reported alone (nothing else strict-specific runs against a
-/// project whose dialect already rejects the annotation syntax strict mode
-/// needs). Under `dialect = brink`, runs inference (reusing
-/// `strict_inference` when the caller already computed one — see
-/// [`whole_project_diagnostics`]'s doc) and wires in Unknown/Conflicted-
-/// escape (`E065`/`E066`) plus `E063` mismatches.
+/// [`Checks::strict_types`] decides this per file. The passes read the whole
+/// project, because a type can come from a declaration in another file, and
+/// then only what they say about strictly typed files is reported. Inference
+/// is run here unless the caller passes `strict_inference` — see
+/// [`whole_project_diagnostics`]'s doc.
 ///
-/// `is_native` (issue #1348): `E064` is [`strict::config_error`]'s dialect
-/// check, and `dialect` is an ink-only axis — a native `.brink` project has
-/// no dialect to be wrong about, so `true` skips the `config_error` call
-/// entirely and always proceeds straight to the inference-driven checks
-/// below (never a config error for native, regardless of `opts.dialect`).
-/// Same "caller-supplied, never widens this function's own knowledge" shape
-/// as [`per_file_diagnostics`]'s own `is_native` — the pure path (via
-/// [`whole_project_diagnostics`]) always passes `false`.
+/// Asking for strict types where a file can't have them is one mistake in the
+/// project's settings, so `E064` is reported once, on the first such file.
 ///
 /// `inline_docs` (issue #805): forwarded to [`infer::infer_project`]'s own
 /// `EXTERNAL`-signature seeding when `strict_inference` isn't already
@@ -1185,59 +1089,63 @@ pub fn module_diagnostics(
 /// production one.
 #[must_use]
 pub fn strict_diagnostics(
-    files: &[(FileId, &HirFile)],
+    files: &[(FileId, &HirFile, Checks)],
     index: &SymbolIndex,
     resolutions: &ResolutionMap,
     opts: &AnalysisOptions,
-    is_native: bool,
     strict_inference: Option<&InferenceResult>,
     inline_docs: &BTreeMap<(SymbolKind, String), DocBlock>,
 ) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
-    if opts.type_policy() == TypePolicy::Strict {
-        let config_err = if is_native {
-            None
-        } else {
-            strict::config_error(opts.dialect, files.first().map(|&(f, _)| f))
-        };
-        if let Some(diag) = config_err {
-            diagnostics.push(diag);
-        } else {
-            let owned_inference;
-            let inference = if let Some(inf) = strict_inference {
-                inf
-            } else {
-                owned_inference = infer::infer_project(
-                    files,
-                    index,
-                    resolutions,
-                    opts.host_manifest.as_ref(),
-                    inline_docs,
-                );
-                &owned_inference
-            };
-            diagnostics.extend(strict::check(
-                files,
-                index,
-                inference,
-                resolutions,
-                opts.host_manifest.as_ref(),
-            ));
-            // Issue #1004: escape-check each registered `EXTERNAL`
-            // declaration's own param types against the manifest/inline-doc
-            // signatures. `strict::check` above only walks `hir.knots`, so a
-            // manifest-typed external param would otherwise never be verified
-            // — resolved types stay clean, an unresolvable `ManifestParam.ty`
-            // reports `E065` at the external's own declaration span. Seeded
-            // from the same `collect_external_sigs` resolution that feeds
-            // call-site argument checking; runs on this shared
-            // `strict_diagnostics` seam so the pure `analyze_with_options`
-            // path and `brink-db`'s query path get byte-identical output.
-            let external_sigs =
-                infer::collect_external_sigs(index, opts.host_manifest.as_ref(), inline_docs);
-            diagnostics.extend(strict::check_external_escapes(index, &external_sigs));
-        }
+    if let Some(&(file, ..)) = files
+        .iter()
+        .find(|(_, _, checks)| checks.strict_types == StrictTypes::Unavailable)
+    {
+        diagnostics.push(strict::unavailable_error(file));
     }
+
+    let strict_files: BTreeSet<FileId> = files
+        .iter()
+        .filter(|(_, _, checks)| checks.strict_types == StrictTypes::On)
+        .map(|&(file, ..)| file)
+        .collect();
+    if strict_files.is_empty() {
+        return diagnostics;
+    }
+
+    let files: Vec<(FileId, &HirFile)> = files.iter().map(|&(id, hir, _)| (id, hir)).collect();
+    let owned_inference;
+    let inference = if let Some(inf) = strict_inference {
+        inf
+    } else {
+        owned_inference = infer::infer_project(
+            &files,
+            index,
+            resolutions,
+            opts.host_manifest.as_ref(),
+            inline_docs,
+        );
+        &owned_inference
+    };
+    let mut found = strict::check(
+        &files,
+        index,
+        inference,
+        resolutions,
+        opts.host_manifest.as_ref(),
+    );
+    // Issue #1004: escape-check each registered `EXTERNAL` declaration's own
+    // param types against the manifest/inline-doc signatures. `strict::check`
+    // above only walks `hir.knots`, so a manifest-typed external param would
+    // otherwise never be verified — resolved types stay clean, an
+    // unresolvable `ManifestParam.ty` reports `E065` at the external's own
+    // declaration span. Seeded from the same `collect_external_sigs`
+    // resolution that feeds call-site argument checking.
+    let external_sigs =
+        infer::collect_external_sigs(index, opts.host_manifest.as_ref(), inline_docs);
+    found.extend(strict::check_external_escapes(index, &external_sigs));
+
+    diagnostics.extend(found.into_iter().filter(|d| strict_files.contains(&d.file)));
     diagnostics
 }
 
@@ -1259,36 +1167,21 @@ pub fn strict_diagnostics(
 /// per-SCC-memoized `type_inference_query` here so strict mode's
 /// warm-reanalyze cost is the incremental one the FG spine exists for, not a
 /// from-scratch whole-project solve on every keystroke. Ignored entirely
-/// under `types = gradual` or when the dialect makes strict mode a config
-/// error. The `types = strict` + wrong-dialect config error (`E064`) is
-/// computed exactly once, inside [`strict_diagnostics`] (issue #632's
-/// TM-3-interaction fence).
-///
-/// `is_native` (issue #1358): every file is native (`.brink`) source, so the
-/// ink-only `E064` config error is skipped — forwarded verbatim to
-/// [`strict_diagnostics`], whose own `is_native` doc has the reasoning
-/// (issue #1348). `brink-db`'s `whole_project_diagnostics_query` passes its
-/// own `project_is_native` answer at the same seam, but that answer is
-/// entry-anchored — it reads `false` whenever the db has no entry set — so
-/// it does not automatically agree with a caller-computed `is_native` for a
-/// db that never calls `set_entry` (e.g. `IdeSession`'s editor/LSP analysis
-/// path, as opposed to `IdeSession::compile`). Callers of this function are
-/// responsible for supplying an `is_native` that actually matches their file
-/// set.
+/// when no file is strictly typed.
 #[must_use]
 pub fn whole_project_diagnostics(
-    files: &[(FileId, &HirFile, &SymbolManifest)],
+    files: &[(FileId, &HirFile, &SymbolManifest, Checks)],
     index: &SymbolIndex,
     resolutions: &ResolutionMap,
     opts: &AnalysisOptions,
-    is_native: bool,
     strict_inference: Option<&InferenceResult>,
 ) -> (Vec<Diagnostic>, BTreeMap<DefinitionId, SymbolMeta>) {
     let manifest_inputs: Vec<(FileId, &SymbolManifest)> = files
         .iter()
-        .map(|&(id, _hir, manifest)| (id, manifest))
+        .map(|&(id, _hir, manifest, _)| (id, manifest))
         .collect();
-    let hir_inputs: Vec<(FileId, &HirFile)> = files.iter().map(|&(id, hir, _)| (id, hir)).collect();
+    let hir_inputs: Vec<(FileId, &HirFile)> =
+        files.iter().map(|&(id, hir, ..)| (id, hir)).collect();
 
     // Computed once, up front (moved ahead of `strict_diagnostics`, issue
     // #805): both the TM-3 strict pass's `EXTERNAL`-signature seeding and
@@ -1302,12 +1195,15 @@ pub fn whole_project_diagnostics(
 
     // TM-3 strict typed-mode policy. Gradual mode returns empty here —
     // byte-identical, forever.
+    let strict_inputs: Vec<(FileId, &HirFile, Checks)> = files
+        .iter()
+        .map(|&(id, hir, _, checks)| (id, hir, checks))
+        .collect();
     diagnostics.extend(strict_diagnostics(
-        &hir_inputs,
+        &strict_inputs,
         index,
         resolutions,
         opts,
-        is_native,
         strict_inference,
         &inline_docs,
     ));
@@ -1324,7 +1220,7 @@ pub fn whole_project_diagnostics(
 
     // VAR/CONST initializer info + LIST docs (presentational, no
     // diagnostics), merged in file order.
-    for &(file_id, hir, _) in files {
+    for &(file_id, hir, ..) in files {
         symbol_meta.extend(file_value_meta(file_id, hir, index, &inline_docs));
     }
 
@@ -1332,42 +1228,44 @@ pub fn whole_project_diagnostics(
     // in file order. Externals only — knot/stitch metadata is
     // presentational, not binding.
     if opts.external_check != ExternalCheckSeverity::Off {
-        for &(file_id, hir, _) in files {
+        for &(file_id, hir, ..) in files {
             diagnostics.extend(file_call_site_diagnostics(file_id, hir, &cs_metas));
         }
     }
 
     // T2-2 `#@effects(…)` exceedance check (docs/effects-spec.md §10, issue
-    // #861) — brink-only, same TM-2 "content checks skip strict-ink"
-    // precedent `per_file_diagnostics` documents (the directive is already
-    // rejected whole by `dialect_gate`'s `E051` under strict-ink). Only pays
-    // for `effects_project`'s whole-project inference when at least one
+    // #861). Only pays for `effects_project`'s whole-project inference when at least one
     // assertion actually exists anywhere in the project — an unannotated
     // project stays effects-inference-free, matching T2-1's advisory-only
     // posture.
     //
     // The FS-2 `await`-condition purity gate (E105,
     // docs/flow-suspension-spec.md §3/§5, issue #928) rides the same
-    // whole-project effect table and the same brink-only + laziness posture:
+    // whole-project effect table and the same laziness:
     // it needs `effects_project`'s rows to judge a condition's transitive
     // effect, so both passes share one inference when *either* an `#@effects`
     // assertion or an `await` appears anywhere in the project.
     // The NS-A4 comparator-contract gate (E119, docs/stdlib-spec.md §4b,
     // issue #1110 — extended to the fn-value verb trio `map`/`filter`/
     // `fold` by issue #1679, §4) rides the same whole-project effect table
-    // with the same brink-only + laziness posture: a project with no
+    // with the same laziness: a project with no
     // `sort_by`/`sorted_by`/`map`/`filter`/`fold` site whose callback is an
     // inline `#fn` literal or (issue #1887) a native bare-name reference
     // never triggers effect inference for it.
-    let needs_effects = hir_inputs.iter().any(|&(_, hir)| {
+    let effects_files: Vec<(FileId, &HirFile)> = files
+        .iter()
+        .filter(|(_, _, _, checks)| checks.effects)
+        .map(|&(id, hir, ..)| (id, hir))
+        .collect();
+    let needs_effects = effects_files.iter().any(|&(_, hir)| {
         hir_has_effects_assertion(hir)
             || await_purity::hir_has_await(hir)
             || comparator_contract::hir_has_comparator_site(hir)
     });
-    if opts.dialect == Dialect::Brink && needs_effects {
+    if needs_effects {
         let rows =
             infer::effects_project(&hir_inputs, index, resolutions, opts.host_manifest.as_ref());
-        for &(file_id, hir) in &hir_inputs {
+        for &(file_id, hir) in &effects_files {
             // Import-scoped resolution (issue #881, the T2 follow-up to
             // M-2d/#790): the assertion's own `reads`/`writes`/`calls` clause
             // names must resolve through this file's own declared module +
@@ -1407,7 +1305,7 @@ pub fn whole_project_diagnostics(
     // merged externals table by this point (value metas merged above, but
     // `no_world_reads` only reads externals' `kind`, which
     // `external_meta_diagnostics` alone already populated).
-    for &(file_id, hir, _) in files {
+    for &(file_id, hir, ..) in files {
         diagnostics.extend(no_world_reads::check(
             file_id,
             hir,
@@ -1493,12 +1391,11 @@ pub fn ufcs_resolution(
 /// Unlike [`ufcs_resolution`] (whose diagnostics run unconditionally inside
 /// [`whole_project_diagnostics`]), the `E066` diagnostics this function
 /// also returns are **strict-mode-only by convention, not by construction**:
-/// production code reaches them only from `strict::check`, after
-/// `strict::config_error` has confirmed `types = strict` + `dialect =
-/// brink` (see `coalesce::resolve`'s own doc for that entry condition), but
+/// production code reaches them only from `strict::check`, which runs for
+/// strictly typed files only (see `coalesce::resolve`'s own doc), but
 /// this function itself performs no such gate — it walks every file
 /// unconditionally. A caller that surfaces its `Vec<Diagnostic>` without
-/// re-checking `type_policy`/`dialect` itself would emit strict-only
+/// checking [`Checks::strict_types`] itself would emit strict-only
 /// `E066` under `types = gradual`.
 #[must_use]
 pub fn coalesce_types(
@@ -1649,46 +1546,28 @@ fn hir_has_effects_assertion(hir: &HirFile) -> bool {
 /// identical to the monolithic one by construction (pinned by
 /// `query_equivalence.rs`).
 ///
-/// `is_native`: every file in `files` is native (`.brink`) source — see
-/// [`analyze_with_modules`]'s own `is_native` doc for the full list of arms
-/// it selects (issue #1358). Forwarded to [`per_file_diagnostics`] and
-/// [`whole_project_diagnostics`], and it is what makes the B0.9 strict-only
-/// gate ([`native_strict_only_error`], `E137`) reachable from this path at
-/// all. The analyzer has no file paths of its own, so this is a caller-
-/// supplied classification: a caller with a `ProjectDb` reads it from there,
-/// and one without passes `false` (the ink arm, byte-identical to this
-/// function before the parameter existed).
-///
 /// `strict_inference`: see [`whole_project_diagnostics`]'s doc — forwarded
 /// unchanged.
 ///
 /// `scopes` (issue #2272): the same per-file declared-module [`ImportScope`]
-/// map [`analyze_with_modules`]'s own resolution loop just built while
+/// map `analyze_with_modules`'s own resolution loop just built while
 /// calling [`resolve`] — reused here rather than re-derived, so
 /// `per_file_diagnostics`'s referrer-scoped checks agree with `resolve`'s
 /// own resolution on identical scope. A file missing from the map (not
-/// possible from [`analyze_with_modules`]'s only call site, which inserts
+/// possible from `brink-db`'s call site, which inserts
 /// one entry per file in `files`) falls back to [`ImportScope::default`] —
 /// the pre-#2272, map-free behavior — rather than panicking.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each parameter is an independently-necessary layer-2 input this function \
-              assembles into the final AnalysisResult (issue #2272 added `scopes`, mirroring \
-              `per_file_diagnostics`'s own new `scope` parameter) — bundling them would just \
-              move the count into a struct with no consumer of its own"
-)]
 pub fn finish_analysis(
-    files: &[(FileId, &HirFile, &SymbolManifest)],
+    files: &[(FileId, &HirFile, &SymbolManifest, Checks)],
     index: Arc<SymbolIndex>,
     resolutions: ResolutionMap,
     mut diagnostics: Vec<Diagnostic>,
     opts: &AnalysisOptions,
-    is_native: bool,
     strict_inference: Option<&infer::InferenceResult>,
     scopes: &BTreeMap<FileId, ImportScope>,
 ) -> AnalysisResult {
     let default_scope = ImportScope::default();
-    for &(file_id, hir, _manifest) in files {
+    for &(file_id, hir, _manifest, checks) in files {
         let file_resolutions: ResolutionMap = resolutions
             .iter()
             .filter(|r| r.file == file_id)
@@ -1700,28 +1579,14 @@ pub fn finish_analysis(
             hir,
             &file_resolutions,
             &index,
-            opts.dialect,
-            is_native,
+            checks,
             opts.host_manifest.as_ref(),
             scope,
         ));
-        if is_native {
-            // The B0.9 native strict-only gate, in the same per-file
-            // position `brink-db`'s `per_file_diagnostics_query` runs it
-            // (right after the per-file contributors for that file), so the
-            // composed and monolithic paths stay order-identical.
-            diagnostics.extend(native_strict_only_error(file_id, opts.types));
-        }
     }
 
-    let (whole_diagnostics, symbol_meta) = whole_project_diagnostics(
-        files,
-        &index,
-        &resolutions,
-        opts,
-        is_native,
-        strict_inference,
-    );
+    let (whole_diagnostics, symbol_meta) =
+        whole_project_diagnostics(files, &index, &resolutions, opts, strict_inference);
     diagnostics.extend(whole_diagnostics);
 
     AnalysisResult {
@@ -1779,11 +1644,12 @@ mod tests {
 
     use super::{
         AnalysisOptions, Dialect, FileId, ImportScope, LintLevel, LintPolicy, ModuleMap,
-        ProjectConfig, SemanticTypeDiagnosticSeverity, TypePolicy, analyze, analyze_with_options,
-        per_file_diagnostics, resolve, symbol_index, validate_conventions_preset,
+        ProjectConfig, RuleSet, SemanticTypeDiagnosticSeverity, TypePolicy, analyze,
+        analyze_with_options, checks_for, per_file_diagnostics, resolve, symbol_index,
+        validate_conventions_preset,
     };
 
-    /// The piece composition with an explicit `is_native` flag — the #1358
+    /// The piece composition for a rule set — the #1358
     /// pins below used to exercise the `analyze_with_modules` monolith's
     /// flag threading; the monolith retired with option A total
     /// (2026-08-24), and the flag now lives only on the pieces, so the pins
@@ -1792,11 +1658,11 @@ mod tests {
         files: &[(FileId, &super::HirFile, &super::SymbolManifest)],
         modules: &ModuleMap,
         opts: &AnalysisOptions,
-        is_native: bool,
+        rules: RuleSet,
     ) -> super::AnalysisResult {
-        let manifest_inputs: Vec<_> = files.iter().map(|&(id, _hir, m)| (id, m)).collect();
-        let (index, mut diagnostics) =
-            super::symbol_index_with_modules(&manifest_inputs, modules, opts.dialect, is_native);
+        let checks = checks_for(rules, opts);
+        let manifest_inputs: Vec<_> = files.iter().map(|&(id, _hir, m)| (id, m, checks)).collect();
+        let (index, mut diagnostics) = super::symbol_index_with_modules(&manifest_inputs, modules);
         let mut resolutions = brink_ir::ResolutionMap::new();
         let mut scopes = std::collections::BTreeMap::new();
         for &(file_id, hir, manifest) in files {
@@ -1810,16 +1676,11 @@ mod tests {
             diagnostics.extend(file_diags);
             scopes.insert(file_id, scope);
         }
-        super::finish_analysis(
-            files,
-            index,
-            resolutions,
-            diagnostics,
-            opts,
-            is_native,
-            None,
-            &scopes,
-        )
+        let files: Vec<_> = files
+            .iter()
+            .map(|&(id, hir, m)| (id, hir, m, checks))
+            .collect();
+        super::finish_analysis(&files, index, resolutions, diagnostics, opts, None, &scopes)
     }
 
     /// ink with an `EXTERNAL` whose param is typed with a host semantic type
@@ -2108,15 +1969,15 @@ EXTERNAL add_state(who)
         assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
     }
 
-    // ── per_file_diagnostics: is_native decouples the T1b dialect gate
+    // ── per_file_diagnostics: `.brink` files skip the extension gate
     //    (issue #1348) ────────────────────────────────────────────────
 
     #[test]
-    fn per_file_diagnostics_is_native_true_skips_the_dialect_gate() {
+    fn per_file_diagnostics_skips_the_extension_gate_for_native() {
         // Postfix indexing is ordinary syntax in the native grammar, but a
         // brink-extension construct the T1b gate flags (`E051`) under ink's
-        // default `StrictInk` dialect. Under `is_native = true` the gate must
-        // never run, regardless of `dialect`.
+        // default `StrictInk` dialect. The gate must never run on `.brink`,
+        // whatever `dialect` says.
         let (hir, manifest) = lower_one("~ x = a[0]\n");
         let (index, _diags) = symbol_index(&[(FileId(0), &manifest)]);
         let (resolutions, _diags) = resolve(FileId(0), &manifest, &index, &ImportScope::default());
@@ -2125,8 +1986,7 @@ EXTERNAL add_state(who)
             &hir,
             &resolutions,
             &index,
-            Dialect::StrictInk,
-            true,
+            checks_for(RuleSet::Native, &AnalysisOptions::default()),
             None,
             &ImportScope::default(),
         );
@@ -2139,10 +1999,7 @@ EXTERNAL add_state(who)
     }
 
     #[test]
-    fn per_file_diagnostics_is_native_false_unaffected_still_flags_extension_syntax() {
-        // The `is_native = false` (ink) path is byte-identical to before
-        // this parameter existed — same source, same `StrictInk` default,
-        // still an `E051` extension-syntax diagnostic.
+    fn per_file_diagnostics_runs_the_extension_gate_for_strict_ink() {
         let (hir, manifest) = lower_one("~ x = a[0]\n");
         let (index, _diags) = symbol_index(&[(FileId(0), &manifest)]);
         let (resolutions, _diags) = resolve(FileId(0), &manifest, &index, &ImportScope::default());
@@ -2151,8 +2008,7 @@ EXTERNAL add_state(who)
             &hir,
             &resolutions,
             &index,
-            Dialect::StrictInk,
-            false,
+            checks_for(RuleSet::StrictInk, &AnalysisOptions::default()),
             None,
             &ImportScope::default(),
         );
@@ -2164,22 +2020,21 @@ EXTERNAL add_state(who)
         );
     }
 
-    // ── analyze_with_modules: is_native reaches the per-file and
-    //    whole-project arms too (issue #1358) ──────────────────────────
+    // ── The rule set reaches the per-file and whole-project passes too
+    //    (issue #1358) ──────────────────────────
 
     /// The composed pure path — not just the `per_file_diagnostics` seam
     /// directly — must skip the ink-only T1b gate for native source.
-    /// Before #1358 `analyze_with_modules`'s `is_native` reached only the
-    /// symbol index, so this `E051` leaked into every editor surface that
-    /// analyzes off-db.
+    /// Before #1358 the choice reached only the symbol index, so this `E051`
+    /// leaked into every editor surface that analyzes off-db.
     #[test]
-    fn composed_is_native_true_skips_the_dialect_gate() {
+    fn composed_native_skips_the_extension_gate() {
         let (hir, manifest) = lower_one("~ x = a[0]\n");
         let result = analyze_composed(
             &[(FileId(0), &hir, &manifest)],
             &ModuleMap::new(),
             &AnalysisOptions::default(),
-            true,
+            RuleSet::Native,
         );
         assert!(
             !result
@@ -2192,13 +2047,13 @@ EXTERNAL add_state(who)
     }
 
     #[test]
-    fn composed_is_native_false_unaffected_still_flags_extension_syntax() {
+    fn composed_strict_ink_runs_the_extension_gate() {
         let (hir, manifest) = lower_one("~ x = a[0]\n");
         let result = analyze_composed(
             &[(FileId(0), &hir, &manifest)],
             &ModuleMap::new(),
             &AnalysisOptions::default(),
-            false,
+            RuleSet::StrictInk,
         );
         assert!(
             result
@@ -2215,7 +2070,7 @@ EXTERNAL add_state(who)
     /// has no dialect opinion), so before #1358 dialing `types = strict` on
     /// the pure path produced this spurious project-level error.
     #[test]
-    fn composed_is_native_true_skips_the_ink_only_config_error() {
+    fn composed_native_can_be_strictly_typed() {
         let (hir, manifest) = lower_one("=== start ===\nHello.\n-> DONE\n");
         let opts = AnalysisOptions {
             types: Some(TypePolicy::Strict),
@@ -2225,7 +2080,7 @@ EXTERNAL add_state(who)
             &[(FileId(0), &hir, &manifest)],
             &ModuleMap::new(),
             &opts,
-            true,
+            RuleSet::Native,
         );
         assert!(
             !result
@@ -2238,7 +2093,7 @@ EXTERNAL add_state(who)
     }
 
     #[test]
-    fn composed_is_native_false_unaffected_still_fires_config_error() {
+    fn composed_strict_ink_cannot_be_strictly_typed() {
         let (hir, manifest) = lower_one("=== start ===\nHello.\n-> DONE\n");
         let opts = AnalysisOptions {
             types: Some(TypePolicy::Strict),
@@ -2248,7 +2103,7 @@ EXTERNAL add_state(who)
             &[(FileId(0), &hir, &manifest)],
             &ModuleMap::new(),
             &opts,
-            false,
+            RuleSet::StrictInk,
         );
         assert!(
             result
@@ -2265,7 +2120,7 @@ EXTERNAL add_state(who)
     /// `per_file_diagnostics_query` has always run it; the pure path could
     /// not express it at all before #1358.
     #[test]
-    fn composed_is_native_true_reports_the_native_strict_only_error() {
+    fn composed_native_cannot_be_gradually_typed() {
         let (hir, manifest) = lower_one("=== start ===\nHello.\n-> DONE\n");
         let opts = AnalysisOptions {
             types: Some(TypePolicy::Gradual),
@@ -2275,7 +2130,7 @@ EXTERNAL add_state(who)
             &[(FileId(0), &hir, &manifest)],
             &ModuleMap::new(),
             &opts,
-            true,
+            RuleSet::Native,
         );
         assert!(
             result
@@ -2288,7 +2143,7 @@ EXTERNAL add_state(who)
     }
 
     #[test]
-    fn composed_is_native_false_never_reports_the_native_strict_only_error() {
+    fn composed_strict_ink_can_be_gradually_typed() {
         let (hir, manifest) = lower_one("=== start ===\nHello.\n-> DONE\n");
         let opts = AnalysisOptions {
             types: Some(TypePolicy::Gradual),
@@ -2298,7 +2153,7 @@ EXTERNAL add_state(who)
             &[(FileId(0), &hir, &manifest)],
             &ModuleMap::new(),
             &opts,
-            false,
+            RuleSet::StrictInk,
         );
         assert!(
             !result

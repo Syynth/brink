@@ -6612,3 +6612,11 @@
 - **SCOPE:** architectural
 - **WHAT:** (1) The plan in `docs/frontend-split-plan.md` is approved, with its four new published crates: `brink-frontend-ink`, `brink-frontend-native`, `brink-source-info` and `brink-lints`. (2) A `.brink` file always gets the effect checks (`E102`, `E103`, `E105`, `E108`, `E109`, `E119`) and the reserved-name check (`E113`), whatever `dialect` says, as with strict types. This is step 2 of the plan.
 - **WHY:** Maintainer ruling. Crate boundaries are what lets the compiler enforce that shared passes can't know the language. The checks were off for `.brink` only because they looked at `dialect`, which is a setting for `.ink`.
+
+## An ink-only project doesn't get the `.brink` standard library
+- **WHEN:** 2026-12-31
+- **PROJECT:** brink
+- **SYSTEM:** brink-environment, brink-web, brink-lsp, brink-cli, brink-gpui; #3865, #2330
+- **SCOPE:** moderate
+- **WHAT:** The `std/` sources are not mounted into a project that only has `.ink` files. This narrows "Stdlib mounts into `Environment`'s manifest at the producer" (#2080), which mounts them into every project. #3865 tracks the work.
+- **WHY:** Maintainer ruling. An ink file can't use anything in the library, but its names can still collide with the author's.

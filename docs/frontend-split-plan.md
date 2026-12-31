@@ -66,6 +66,11 @@ of them.
 
 ### 1. One place decides which checks run
 
+*Done.* `checks_for` in `brink-analyzer` turns a rule set and the settings into
+`Checks`, and `file_checks` in `brink-db` picks the rule set from a file's path.
+`checks_for` stays next to `AnalysisOptions` until step 5 moves both, because the
+analyzer's own tests need it too and a second copy would drift.
+
 The analyzer gets a `Checks` struct with a switch per group of checks. A function
 in `brink-db` fills it for each file. `Checks` has no defaults, so a new switch
 doesn't compile until every rule set gives it a value.
@@ -88,14 +93,16 @@ with both languages changes: today one `.ink` file switches whole-project checks
 to the ink rules for every file. `brink compile` only looks at the files its
 entry needs, so it isn't affected.
 
-*Proof:* first a test that records every diagnostic for the ink and native test
-stories under each `dialect` and `types` setting. It must not change in this step.
+*Proof:* `checks_per_rule_set.rs` in `brink-db` records what one example per group
+reports under each `dialect` and `types` setting. The test stories alone aren't
+enough: they never report 11 of the codes in this table. For the stories and the
+examples in `docs/`, every diagnostic was compared before and after by hand.
 
 ### 2. Turn on what is ruled for `.brink`
 
 Strict types always (#3847), plus the effect checks (#2099) and reserved names
-(#2155) if they are ruled. `#fn` can't be written in `.brink`, so that switch goes
-off. The "only if" cells in the table become "on" or "off".
+(#2155), all ruled. `#fn` and `ref` arguments can't be written in `.brink`, so that
+switch goes off. The "only if" cells in the table become "on" or "off".
 
 *Behaviour:* changes. 7 of the 29 stories in `tests/tier1-native` stop compiling
 and are fixed in the same PR. Turning on all of them breaks the same 7.

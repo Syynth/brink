@@ -77,14 +77,14 @@ fn main() {
 
     // An honest minimal native pipeline, hand-assembled here because this
     // test seeds `whole_project_diagnostics` with the same `InferenceResult`
-    // it goes on to hand `ufcs_resolution`, instead of the composed
-    // `analyze_with_modules(…, is_native = true)` call that
+    // it goes on to hand `ufcs_resolution`, instead of the composition that
     // `brink-test-harness::corpus::compile_and_explore_from_brink_native`
-    // makes, which computes its own. Every pass is given
-    // `is_native = true`: `brink_analyzer::analyze`'s pure path passes
-    // `is_native = false` (see that function's own doc), which would
-    // misclassify this fixture as ink-syntax-under-strict-dialect and reject
-    // the `STRUCT`/construction-literal brink extensions with E051.
+    // makes, which computes its own. `brink_analyzer::analyze` uses the
+    // rules for `.ink`, which would reject this fixture's `struct` (E051).
+    let checks = brink_analyzer::checks_for(
+        brink_analyzer::RuleSet::Native,
+        &brink_analyzer::AnalysisOptions::default(),
+    );
     let (index, mut diagnostics) = brink_analyzer::symbol_index(&[(file_id, &manifest)]);
     let scope =
         brink_analyzer::ImportScope::new(hir.module.as_ref().map(|m| m.name.clone()), &hir.imports);
@@ -98,8 +98,7 @@ fn main() {
         &hir,
         &resolutions,
         &index,
-        brink_analyzer::Dialect::StrictInk,
-        true,
+        checks,
         None,
         &brink_analyzer::ImportScope::default(),
     ));
@@ -110,15 +109,12 @@ fn main() {
     let inference =
         brink_analyzer::infer_project(&hir_inputs, &index, &resolutions, None, &inline_docs);
 
-    let files_for_meta = vec![(file_id, &hir, &manifest)];
+    let files_for_meta = vec![(file_id, &hir, &manifest, checks)];
     let (whole_diagnostics, _symbol_meta) = brink_analyzer::whole_project_diagnostics(
         &files_for_meta,
         &index,
         &resolutions,
         &brink_analyzer::AnalysisOptions::default(),
-        // `is_native` (issue #1358): this fixture is real `.brink` source,
-        // so the ink-only `E064` axis must not apply to it.
-        true,
         Some(&inference),
     );
     diagnostics.extend(whole_diagnostics);

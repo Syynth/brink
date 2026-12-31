@@ -45,8 +45,8 @@ use crate::structs::{self, MistypeCtx};
 use rowan::TextRange;
 
 /// Strict-mode-only range-refinement checks over every `int(r)` call in the
-/// project. Callers only reach this once `strict::config_error` has
-/// confirmed `types = strict` + `dialect = brink` (mirrors
+/// project. Callers only run this for a
+/// project with strictly typed files (mirrors
 /// `conversions::check`'s entry condition — same wiring point,
 /// `strict::check`).
 #[must_use]

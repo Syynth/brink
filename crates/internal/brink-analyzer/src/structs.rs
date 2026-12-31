@@ -6,9 +6,8 @@
 //! under `types = gradual` a project never runs [`check`] at all (mirrors
 //! `strict::check`'s own gating), deferring entirely to the runtime fault
 //! PR #664 already built (`RecordGetDyn`'s missing-field fault). Wired into
-//! `strict::check` alongside E065/E066/E067, behind the same
-//! `TypePolicy::Strict` + `dialect = brink` guard `strict::config_error`
-//! already enforces.
+//! `strict::check` alongside E065/E066/E067, so it runs for strictly typed
+//! files only.
 //!
 //! Three checks, each naming the offending field, all strict-only per the
 //! spec's own wording ("missing/extra fields at construction: compile error
@@ -44,14 +43,7 @@
 //! name more than once is flagged under both `types = gradual` and
 //! `types = strict` — it doesn't need the shape to resolve, so it's wired
 //! into `per_file_diagnostics` unconditionally within a file (no
-//! `TypePolicy` gate) rather than behind `strict::config_error` the way
-//! [`check`] is. Its `dialect`/`is_native` gating is wider than `check`'s
-//! own brink-only block, though: B5 (issue #1464, #1103 cascade ruling
-//! (A)) made `TypeName { … }` construction reach `StructLiteral` from the
-//! native surface (`Point { x: 1 }`) as well as the brink dialect's own
-//! `#{…}` spelling, so the caller runs this under `dialect = Brink ||
-//! is_native` — same reasoning `map_keys::check_duplicate_keys`'s own doc
-//! gives for `E138`.
+//! `TypePolicy` gate), under [`crate::Checks::literals`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -333,8 +325,8 @@ impl<'a> ProjectFieldTypes<'a> {
 }
 
 /// Strict-mode construction checks over every struct literal in the
-/// project. Callers only reach this once `strict::config_error` has
-/// confirmed `types = strict` + `dialect = brink` (mirrors
+/// project. Callers only run this for a
+/// project with strictly typed files (mirrors
 /// `strict::check`'s own entry condition).
 ///
 /// `inference`/`resolutions` (issue #670): the same whole-project
@@ -390,9 +382,8 @@ pub fn check(
 /// `strict::check_typed_assign_mismatches` reports for a *bare* assignment
 /// target (issue #1877); this is that check's dotted sibling, split into
 /// its own issue (#1900) because the root's declared type is not the
-/// field's, so the bare-name comparison doesn't apply as-is. Callers only
-/// reach this once `strict::config_error` has confirmed `types = strict` +
-/// `dialect = brink` (mirrors [`check`]'s own entry condition).
+/// field's, so the bare-name comparison doesn't apply as-is. Callers only run this for a
+/// project with strictly typed files (mirrors [`check`]'s own entry condition).
 ///
 /// Walks `inference.bodies` directly (keyed by `DefinitionId`, itself
 /// `Ord`) rather than re-deriving a per-file `def_ids` list the way
@@ -797,10 +788,7 @@ impl HirVisitor for ConstructionVisitor<'_> {
 /// resolve (a repeated field name is detectable from the literal's own
 /// field list alone) and runs under *both* `types` policies: a duplicate
 /// field is a structural authoring mistake, not a type-checking concern.
-/// Callers wire this in under `dialect = Brink || is_native` (wider than
-/// every other TM-4c construction-literal check, matching `E138`'s own
-/// wiring — see the module doc) rather than gating it behind
-/// `strict::config_error` the way [`check`] is.
+/// [`crate::Checks::literals`] turns it on.
 #[must_use]
 pub fn check_duplicates(files: &[(FileId, &HirFile)]) -> Vec<Diagnostic> {
     let mut out = Vec::new();
@@ -1955,11 +1943,16 @@ mod tests {
             },
         );
 
+        let checks = crate::checks_for(
+            crate::RuleSet::ExtendedInk,
+            &crate::AnalysisOptions::default(),
+        );
         let (index, diag) = crate::symbol_index_with_modules(
-            &[(project_file, &project_manifest), (std_file, &std_manifest)],
+            &[
+                (project_file, &project_manifest, checks),
+                (std_file, &std_manifest, checks),
+            ],
             &modules,
-            crate::Dialect::Brink,
-            false,
         );
         assert!(
             diag.is_empty(),

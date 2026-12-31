@@ -27,9 +27,7 @@
 //! Resolving `conventions` against real project/module identity is
 //! `brink-db`'s job (`native_module_path`, `root_relative_key`,
 //! `module_map_query`) — this crate stays dependency-free of that path
-//! machinery, matching every other project-identity-gated check
-//! (`native_strict_only_error`'s `is_native` flag is the precedent this
-//! follows). [`conventions_module_diagnostics`]/
+//! machinery. [`conventions_module_diagnostics`]/
 //! [`conventions_unconfigured_diagnostics`] themselves stay pure and
 //! caller-fed exactly this way: the caller computes `is_conventions_module`
 //! once per file and hands it in alongside the raw pointer string (for the

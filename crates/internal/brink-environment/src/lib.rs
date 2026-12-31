@@ -1752,9 +1752,8 @@ mod tests {
     /// `stdlib_mount_is_manifest_only_for_an_ink_entry`'s own doc just
     /// above), so std's `Cue` sits in the index even though it never
     /// itself joins an ink entry's LIR closure. Neither struct declares a
-    /// `#@module`, and this project is not all-native
-    /// (`project_is_all_native`), so M-2d cross-declared-module coexistence
-    /// never even applies (`manifest::is_cross_declared_module_collision`) —
+    /// `#@module`, and `story.ink` has no other module to be in, so M-2d
+    /// cross-declared-module coexistence never even applies (`manifest::is_cross_declared_module_collision`) —
     /// `insert_symbol` treats the pair as a true intra-module duplicate
     /// (`E023`).
     ///

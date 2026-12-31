@@ -1075,7 +1075,7 @@ fn compile_path_native_walks_up_to_brink_toml() {
 // hard error (`E137`), never silently accepted. A bare `.brink` compile
 // with no explicit `types` (the two tests above, `AnalysisOptions::default()`)
 // is unaffected — the gate only fires on an explicit `gradual` choice, see
-// `brink_analyzer::native_strict_only_error`'s doc.
+// `brink_analyzer::strict::required_error`'s doc.
 
 /// `types = gradual` explicitly requested for a native entry is refused
 /// with `E137`, not silently compiled.

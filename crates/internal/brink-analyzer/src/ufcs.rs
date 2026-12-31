@@ -525,8 +525,7 @@ pub fn resolve(
 ///
 /// Strict-mode-only **by convention, not by construction**, exactly like
 /// `coalesce::resolve`'s `E066` half: production reaches this only from
-/// `strict::check`, after `strict::config_error` has confirmed
-/// `types = strict` + `dialect = brink`. A caller that surfaces these
+/// `strict::check`, for a project with strictly typed files. A caller that surfaces these
 /// without that gate would emit strict-only codes under `types = gradual`.
 ///
 /// Gated on [`project_has_ufcs_call`] internally so a project with no

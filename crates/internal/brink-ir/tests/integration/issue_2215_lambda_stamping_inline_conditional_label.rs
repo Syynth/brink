@@ -165,7 +165,12 @@ fn analyze_and_stamp(files: Vec<(FileId, HirFile, SymbolManifest)>) -> Vec<HirFi
         dialect: Dialect::Brink,
         ..AnalysisOptions::default()
     };
-    let result = analysis_fixture::analyze_with_map(&inputs, &module_map(&file_ids), &opts, true);
+    let result = analysis_fixture::analyze_with_map(
+        &inputs,
+        &module_map(&file_ids),
+        &opts,
+        brink_analyzer::RuleSet::Native,
+    );
 
     let file_paths: HashMap<FileId, String> = HashMap::new();
     let mut slice: Vec<(FileId, HirFile)> = files
@@ -244,7 +249,7 @@ fn inline_conditional_labeled_choice_keeps_self_identity_when_a_coexisting_modul
             &inputs,
             &module_map(&[FILE_A, FILE_B]),
             &opts,
-            true,
+            brink_analyzer::RuleSet::Native,
         );
         assert_eq!(
             result.index.by_name.get("start.dup").map(Vec::len),

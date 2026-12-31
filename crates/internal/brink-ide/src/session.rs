@@ -358,7 +358,7 @@ impl IdeSession {
     /// CLI's `--types strict`. `TypePolicy::Strict` requires
     /// `language_dialect() == Dialect::Brink`, or `analyze` reports a single
     /// project-level `E064` config-error diagnostic instead of running the
-    /// normal passes (see `brink_analyzer::strict::config_error`) — same
+    /// normal passes (see `brink_analyzer::strict::unavailable_error`) — same
     /// caller responsibility as `set_language_dialect`.
     pub fn set_type_policy(&mut self, types: TypePolicy) {
         self.type_policy = Some(types);

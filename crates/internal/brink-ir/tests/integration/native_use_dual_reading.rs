@@ -171,7 +171,12 @@ fn use_naming_a_module_licenses_qualified_access_to_its_exports() {
         dialect: Dialect::Brink,
         ..AnalysisOptions::default()
     };
-    let result = analysis_fixture::analyze_with_map(&inputs, &module_map(), &opts, true);
+    let result = analysis_fixture::analyze_with_map(
+        &inputs,
+        &module_map(),
+        &opts,
+        brink_analyzer::RuleSet::Native,
+    );
 
     let offenders: Vec<_> = result
         .diagnostics
@@ -225,7 +230,12 @@ fn use_naming_a_module_does_not_license_bare_access_to_its_exports() {
         dialect: Dialect::Brink,
         ..AnalysisOptions::default()
     };
-    let result = analysis_fixture::analyze_with_map(&inputs, &module_map(), &opts, true);
+    let result = analysis_fixture::analyze_with_map(
+        &inputs,
+        &module_map(),
+        &opts,
+        brink_analyzer::RuleSet::Native,
+    );
 
     let e024: Vec<_> = result
         .diagnostics
@@ -258,7 +268,12 @@ fn use_naming_neither_an_item_nor_a_module_now_diagnoses() {
         dialect: Dialect::Brink,
         ..AnalysisOptions::default()
     };
-    let result = analysis_fixture::analyze_with_map(&inputs, &module_map(), &opts, true);
+    let result = analysis_fixture::analyze_with_map(
+        &inputs,
+        &module_map(),
+        &opts,
+        brink_analyzer::RuleSet::Native,
+    );
 
     let e088: Vec<_> = result
         .diagnostics
@@ -305,7 +320,7 @@ fn parent_importing_its_own_declared_child_submodule_licenses_with_no_e090() {
         &inputs,
         &module_map_with_main(MAIN_MODULE),
         &opts,
-        true,
+        brink_analyzer::RuleSet::Native,
     );
 
     assert!(
@@ -360,7 +375,12 @@ fn aliased_trailing_segment_resolving_to_a_module_diagnoses_e129() {
         dialect: Dialect::Brink,
         ..AnalysisOptions::default()
     };
-    let result = analysis_fixture::analyze_with_map(&inputs, &module_map(), &opts, true);
+    let result = analysis_fixture::analyze_with_map(
+        &inputs,
+        &module_map(),
+        &opts,
+        brink_analyzer::RuleSet::Native,
+    );
 
     let e129: Vec<_> = result
         .diagnostics

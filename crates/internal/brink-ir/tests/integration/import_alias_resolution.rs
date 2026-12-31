@@ -137,8 +137,12 @@ fn analyze(
         dialect: Dialect::Brink,
         ..AnalysisOptions::default()
     };
-    let result =
-        analysis_fixture::analyze_with_map(&inputs, &module_map(importer_module), &opts, true);
+    let result = analysis_fixture::analyze_with_map(
+        &inputs,
+        &module_map(importer_module),
+        &opts,
+        brink_analyzer::RuleSet::Native,
+    );
 
     let mut targets: Vec<(rowan::TextRange, Option<String>)> = result
         .resolutions
@@ -235,8 +239,12 @@ fn a_file_that_never_imported_the_module_gets_neither_alias_nor_bare_access() {
         dialect: Dialect::Brink,
         ..AnalysisOptions::default()
     };
-    let result =
-        analysis_fixture::analyze_with_map(&inputs, &module_map("story::town"), &opts, true);
+    let result = analysis_fixture::analyze_with_map(
+        &inputs,
+        &module_map("story::town"),
+        &opts,
+        brink_analyzer::RuleSet::Native,
+    );
 
     assert!(
         result

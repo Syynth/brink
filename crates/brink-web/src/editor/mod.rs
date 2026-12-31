@@ -6775,8 +6775,8 @@ mod tests {
         );
     }
 
-    // ── Issue #2318: `brink.toml` sharing a session must not disqualify
-    // `is_all_native` on the COMPILE road ───────────────────────────────
+    // ── Issue #2318: `brink.toml` sharing a session must not change
+    // the checks on the COMPILE road ───────────────────────────────────
     //
     // `crates/internal/brink-ide/tests/integration/issue_2318_std_collision_survives_config_document.rs`
     // already pins this fix on the ANALYSIS road (`IdeSession::snapshot` ->
@@ -6785,9 +6785,8 @@ mod tests {
     // debounced-compile lint -> `document-sessions.ts:828` ->
     // `project-session.ts:218`'s `session.compileProject(entry)` ->
     // `EditorSession::compile_project` -> `IdeSession::compile` ->
-    // `brink-db`'s `symbol_index_query`, which reads
-    // `project_is_all_native` (`crates/internal/brink-db/src/queries/mod.rs`).
-    // Both roads read the same fixed predicate, so this pins the road that
+    // `brink-db`'s `symbol_index_query`. Both roads now ask `brink-db`'s
+    // `file_checks`, so this pins the road that
     // otherwise has zero coverage — the exact fixture from
     // `packages/brink-studio/src/main.tsx`'s `?fixture=native` (`brink.toml`,
     // `conventions.brink`, `story.brink`, `market/barter.brink`), loaded

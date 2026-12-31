@@ -1932,12 +1932,12 @@ mod tests {
                 was: None,
             },
         );
-        let (index, _diag) = crate::symbol_index_with_modules(
-            &[(FileId(0), &manifest)],
-            &modules,
-            crate::Dialect::Brink,
-            false,
+        let checks = crate::checks_for(
+            crate::RuleSet::ExtendedInk,
+            &crate::AnalysisOptions::default(),
         );
+        let (index, _diag) =
+            crate::symbol_index_with_modules(&[(FileId(0), &manifest, checks)], &modules);
         let scope = crate::ImportScope::new(Some(module_name.to_string()), &hir.imports);
         let (resolutions, _diag) = crate::resolve(FileId(0), &manifest, &index, &scope);
         (hir, (*index).clone(), (*resolutions).clone())

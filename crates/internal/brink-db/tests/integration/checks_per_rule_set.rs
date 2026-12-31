@@ -255,6 +255,16 @@ const TWO_MODULES: [(&str, [(&str, &str); 2]); 2] = [
     ),
 ];
 
+/// A `.brink` file that breaks a rule of each whole-project check: types,
+/// effects, and (with its neighbour) one name in two modules.
+const MIXED_BRINK: [(&str, &str); 2] = [
+    (
+        "a.brink",
+        "var gold = 0\n\nfn f(x) {\n  return x;\n}\n\n@[effects(pure)]\nfn g(): int {\n  return gold;\n}\n",
+    ),
+    ("b.brink", "fn f(x: int): int {\n  return x;\n}\n"),
+];
+
 #[test]
 fn each_rule_set_runs_its_own_checks() {
     let mut table = String::new();
@@ -270,6 +280,18 @@ fn each_rule_set_runs_its_own_checks() {
         .unwrap();
     }
     assert_eq!(table.trim_end(), ONE_LANGUAGE.trim(), "\n{table}");
+}
+
+/// The same, for a project with files in both languages.
+#[test]
+fn a_mixed_project_checks_each_file_by_its_own_rules() {
+    let ink = ("m.ink", "=== k ===\nHi.\n-> END\n");
+    let mut table = String::new();
+    writeln!(table, "ink alone |{}", row(&[ink])).unwrap();
+    writeln!(table, "brink alone |{}", row(&MIXED_BRINK)).unwrap();
+    let both = [ink, MIXED_BRINK[0], MIXED_BRINK[1]];
+    writeln!(table, "both |{}", row(&both)).unwrap();
+    assert_eq!(table.trim_end(), MIXED.trim(), "\n{table}");
 }
 
 /// Columns: strict-ink with `types` unset, gradual and strict, then brink with
@@ -310,4 +332,11 @@ strict types (m.ink) | - | - | E064 | E065x2 | - | E065x2 |
 strict types (m.brink) | - | E137 | E065x2 | E065x2 | E137 | E065x2 |
 one name in two modules (ink) | E022 E051x2 | E022 E051x2 | E022 E051x2 E064 | - | - | - |
 one name in two modules (brink) | - | E137x2 | - | - | E137x2 | - |
+";
+
+/// Same columns as [`ONE_LANGUAGE`].
+const MIXED: &str = "
+ink alone | - | - | E064 | - | - | - |
+brink alone | - | E137x2 | E065x2 | E065x2 E103 | E103 E137x2 | E065x2 E103 |
+both | - | E137x2 | E064 E065x2 | E065x2 E103 | E103 E137x2 | E065x2 E103 |
 ";

@@ -2,7 +2,7 @@
 //! other non-`.ink`/`.brink` extension such as `.txt`) must never be parsed
 //! as ink, join the project symbol index, or contribute diagnostics (issue
 //! #2329 — the general follow-up to #2318/#2327, which only stopped these
-//! files from voting on `is_all_native` nativity but left them lowering
+//! files from changing which checks the source files get but left them lowering
 //! through the ink frontend and joining every whole-project query surface).
 //!
 //! Each non-source document below is deliberately planted with content that
@@ -15,13 +15,10 @@
 //! a blocklist of a few named extensions (a review finding on this issue's
 //! first attempt: a blocklist of only `toml`/`md`/`json` left `.txt` still
 //! reaching the ink frontend) — see
-//! `a_non_blocklisted_extension_is_still_excluded_from_source` below. And
-//! `project_is_all_native`'s nativity vote must keep reading a strict
-//! `.ink`/`.brink` allowlist of its own (`has_recognized_source_extension`),
-//! not `is_source_file` — see
-//! `project_is_all_native_ignores_unrecognized_extensions` below.
+//! `a_non_blocklisted_extension_is_still_excluded_from_source` below.
 
 use brink_db::ProjectDb;
+use brink_ir::DiagnosticCode;
 
 /// `brink.toml` shape is irrelevant to this test (the db never parses TOML);
 /// what matters is that it is NOT `.ink`/`.brink`, so per `is_source_file`
@@ -133,28 +130,24 @@ fn a_non_blocklisted_extension_is_still_excluded_from_source() {
     );
 }
 
-/// Regression coverage for the review finding that a bare blocklist swap
-/// silently broke `project_is_all_native`: a native project sharing its
-/// session with a tracked file that has neither a `.brink` nor an `.ink`
-/// extension (here, an extension-less file and a `.txt` file) must still
-/// read as fully native — exactly the `brink.toml`-coexistence guarantee
-/// issue #2318 established, now proven for extensions `is_source_file`
-/// itself does not recognize as source.
+/// Files that aren't source don't change which checks the source files get
+/// (issue #2318). Two `.brink` files may declare the same name, because each
+/// is its own module, and a `.txt` or extension-less neighbour used to turn
+/// that off for the whole project.
 #[test]
-fn project_is_all_native_ignores_unrecognized_extensions() {
-    const NATIVE_STORY: &str = "flow main() {\n  Hi. -> END\n}\n";
-
+fn non_source_documents_do_not_change_the_checks() {
     let mut db = ProjectDb::new();
-    db.set_file("main.brink", NATIVE_STORY.to_owned());
+    db.set_file("main.brink", "flow main() {\n  Hi. -> END\n}\n".to_owned());
+    db.set_file("a.brink", "fn f() {\n  return;\n}\n".to_owned());
+    db.set_file("b.brink", "fn f() {\n  return;\n}\n".to_owned());
     db.set_file("notes.txt", NOTES_TXT.to_owned());
     db.set_file("NOTES", "no extension at all".to_owned());
     db.set_entry("main.brink");
 
+    let diagnostics = &db.analysis().diagnostics;
     assert!(
-        db.is_all_native(),
-        "a `.txt` file or an extension-less file sharing the session with a \
-         native `.brink` module must not disqualify `is_all_native` — \
-         neither is a recognized `.ink`/`.brink` source file"
+        diagnostics.iter().all(|d| d.code != DiagnosticCode::E022),
+        "{diagnostics:?}"
     );
 }
 

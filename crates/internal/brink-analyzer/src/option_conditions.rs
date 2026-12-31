@@ -84,9 +84,8 @@ use crate::infer::{InferenceResult, Ty};
 use crate::structs::{self, MistypeCtx};
 
 /// Strict-mode-only condition-position Option checks over every truthiness
-/// condition in the project. Callers only reach this once
-/// `strict::config_error` has confirmed `types = strict` + `dialect =
-/// brink` (mirrors `conversions::check`'s entry condition).
+/// condition in the project. Callers only run this for a
+/// project with strictly typed files (mirrors `conversions::check`'s entry condition).
 #[must_use]
 pub(crate) fn check(
     files: &[(FileId, &HirFile)],
