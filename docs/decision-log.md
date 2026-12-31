@@ -6595,3 +6595,12 @@
 - **WHAT:** (#3847) A `.brink` file is checked with strict types even if its project sets neither `dialect` nor `types`. `dialect` is a setting for `.ink` and has no say in it. This confirms "Typing posture ruled" (2026-07-19), which the code doesn't follow yet: the default comes from `dialect`, which is `strict-ink` when nothing is set. `types = gradual` for a `.brink` file stays an error (`E137`).
 - **NOT DECIDED HERE:** whether the effect checks (#2099), the reserved names and `E061` (#2155) are always on for `.brink` too.
 - **WHY:** Maintainer ruling. **What it breaks, measured the same day:** 7 of the 29 stories in `tests/tier1-native` stop compiling under `types = strict` (31 errors: 26 `E065`, 4 `E063`, 1 `E067`), so they change with the fix.
+
+## Shared compiler passes can't know which language they are looking at
+- **WHEN:** 2026-12-31
+- **PROJECT:** brink
+- **SYSTEM:** brink-analyzer, brink-ir (LIR lowering), brink-codegen-inkb; #3859
+- **SCOPE:** architectural
+- **WHAT:** After HIR, a shared pass may take options but may not ask whether a file is ink or native, or what its `dialect` is. The compiler enforces this: the information isn't passed to them. An exception needs a maintainer ruling. The frontends, the per-language check of what is allowed, and the code that assembles a project's files still know the language.
+- **NOT DECIDED HERE:** the steps to get there, and how the rule applies to `brink-ide` (#3860).
+- **WHY:** Maintainer ruling. The goal is layers that are easy to maintain, where a shared thing changes once. Today each check carries its own condition, and the ones that forgot `.brink` skip it without a word (#2099).

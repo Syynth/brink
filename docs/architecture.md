@@ -159,8 +159,8 @@ The rule that `brink-runtime` depends only on `brink-format` does hold.
 
 ## 5. Open questions
 
-1. **Surface:** should everything after HIR be unaware of it, or may it ask one
-   official question such as "which rules apply to this file"? (#3859)
+1. **Surface:** ruled on 2026-12-31: shared passes after HIR can't know it (see
+   the decision log). Open: the steps to get there. (#3859)
 2. **Formatter:** is `brink-fmt` one crate with a formatter per surface and
    shared settings, or two crates? (#1730)
 3. **Editors and the compiler:** should `brink-ide` stop depending on
