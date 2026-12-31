@@ -2578,7 +2578,6 @@ dependencies = [
 name = "brink-runtime"
 version = "0.0.17"
 dependencies = [
- "brink-analyzer",
  "brink-compiler",
  "brink-format",
  "divan",
