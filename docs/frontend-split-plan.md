@@ -112,7 +112,7 @@ and are fixed in the same PR. Turning on all of them breaks the same 7.
 
 ### 3. The frontend records what a bare function name means
 
-`hir::Path` gets a field that says what the name means if it turns out to be a
+*Done.* `hir::Path` has a field that says what the name means if it turns out to be a
 function: its value (native) or its visit count (ink). `crosses_module_wall` on
 the same type is the precedent. Inference, signatures, the comparator check,
 `fn_values` and LIR lowering read the field and stop asking for the language.

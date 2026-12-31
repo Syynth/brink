@@ -429,6 +429,7 @@ fn entry_root_content(knots: &[Knot]) -> crate::Block {
                 segments: vec![main.name.clone()],
                 range: main.name.range,
                 crosses_module_wall: false,
+                bare_function: crate::BareFunction::Value,
             }),
             args: Vec::new(),
         },

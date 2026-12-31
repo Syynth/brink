@@ -67,7 +67,6 @@ pub fn collect_globals(
                     file: file_id,
                     const_values: &const_values,
                     shapes,
-                    native: hir_file.native,
                     decl_range: cst.ptr.text_range(),
                 };
                 let default = eval_decl_default(&cst.value, env, names, lambda_ctx, diagnostics);
@@ -105,7 +104,6 @@ pub fn collect_globals(
                     file: file_id,
                     const_values: &const_values,
                     shapes,
-                    native: hir_file.native,
                     decl_range: var.ptr.text_range(),
                 };
                 let default = eval_decl_default(&var.value, env, names, lambda_ctx, diagnostics);
@@ -151,7 +149,6 @@ fn eval_decl_default(
         eval_const_lambda(
             l,
             env.file,
-            env.native,
             env.index,
             env.resolutions,
             names,
@@ -257,14 +254,9 @@ pub struct GlobalLambdaCtx<'a> {
 /// future change ever gives file scope a real temp/param frame, that test
 /// starts failing loudly instead of a capture silently smuggling
 /// `#@local` state out through a fn value.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "mirrors GlobalLambdaCtx's own field count; a context struct already absorbed the growth"
-)]
 fn eval_const_lambda(
     l: &hir::LambdaExpr,
     file: FileId,
-    native: bool,
     index: &SymbolIndex,
     resolutions: &ResolutionLookup,
     names: &mut NameTable,
@@ -275,7 +267,6 @@ fn eval_const_lambda(
     let mut next_block_slot = 0u16;
     let mut ctx = super::make_ctx(
         file,
-        native,
         resolutions,
         index,
         &empty_temps,
@@ -625,16 +616,6 @@ pub struct ConstEvalEnv<'a> {
     /// The project's struct shapes — a construction literal default needs
     /// its shape's id and declaration field order (issue #1530).
     pub shapes: &'a ShapeTable,
-    /// Whether the file the default being folded belongs to is the native
-    /// (`.brink`) frontend — [`hir::HirFile::native`]. Mirrors the gate
-    /// `lir::lower::expr::lower_path` applies to a bare function name in
-    /// expression position (issue #1862): a native declaration initializer
-    /// (`var f = double;`) must fold a bare reference to a function
-    /// definition to [`lir::ConstValue::FnRef`], the same value the `#fn`
-    /// literal arm below already produces, not the generic
-    /// [`lir::ConstValue::DivertTarget`] every other symbol kind falls
-    /// through to.
-    pub native: bool,
     /// The whole declaration, for a diagnostic about an expression with no
     /// range of its own (a literal has none).
     pub decl_range: TextRange,
@@ -655,7 +636,6 @@ pub fn eval_const_expr(
         resolutions,
         file,
         const_values,
-        native,
         ..
     } = env;
     match expr {
@@ -684,9 +664,7 @@ pub fn eval_const_expr(
             }
             result
         }
-        hir::Expr::Path(path) => {
-            fold_path_ref(path, file, resolutions, index, const_values, native)
-        }
+        hir::Expr::Path(path) => fold_path_ref(path, file, resolutions, index, const_values),
         hir::Expr::DivertTarget(path) => {
             if let Some(id) = resolutions.resolve(file, path.range) {
                 lir::ConstValue::DivertTarget(id)
@@ -757,7 +735,6 @@ fn fold_path_ref(
     resolutions: &ResolutionLookup,
     index: &SymbolIndex,
     const_values: &LookupMap<DefinitionId, lir::ConstValue>,
-    native: bool,
 ) -> lir::ConstValue {
     let Some(id) = resolutions.resolve(file, path.range) else {
         return lir::ConstValue::Null;
@@ -765,7 +742,7 @@ fn fold_path_ref(
     let Some(info) = index.symbols.get(&id) else {
         return lir::ConstValue::Null;
     };
-    if native && info.is_function_definition() {
+    if path.is_function_value(info) {
         return lir::ConstValue::FnRef(id);
     }
     match info.kind {

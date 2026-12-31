@@ -192,7 +192,6 @@ fn lift(
             file: ctx.file,
             // A lifted lambda body is still the enclosing file's source —
             // it inherits the frontend that produced it.
-            native: ctx.native,
             resolutions: ctx.resolutions,
             index: ctx.index,
             temps: &temps,
@@ -765,7 +764,6 @@ mod tests {
         let (mut next_slot, mut diagnostics, mut lifted) = (2, Vec::new(), Vec::new());
         let mut ctx = make_ctx(
             FILE,
-            true,
             &resolutions,
             &index,
             &temps,

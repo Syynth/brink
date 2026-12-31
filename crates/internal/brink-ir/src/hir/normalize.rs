@@ -455,6 +455,7 @@ fn synthetic_read(text: String) -> Expr {
         }],
         range: rowan::TextRange::default(),
         crosses_module_wall: false,
+        bare_function: crate::BareFunction::VisitCount,
     })
 }
 
@@ -1642,6 +1643,7 @@ mod tests {
                 }],
                 range: rowan::TextRange::default(),
                 crosses_module_wall: false,
+                bare_function: crate::BareFunction::VisitCount,
             },
             Vec::new(),
         )
@@ -1655,6 +1657,7 @@ mod tests {
             }],
             range: rowan::TextRange::default(),
             crosses_module_wall: false,
+            bare_function: crate::BareFunction::VisitCount,
         })
     }
 

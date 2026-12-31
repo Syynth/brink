@@ -33,6 +33,7 @@ impl LowerExpr for ast::FunctionCall {
             segments: vec![make_name(name_text.clone(), ident_range)],
             range: ident_range,
             crosses_module_wall: false,
+            bare_function: crate::BareFunction::VisitCount,
         };
         let args: Vec<Expr> = self.arg_list().map_or_default(|al| {
             al.args()

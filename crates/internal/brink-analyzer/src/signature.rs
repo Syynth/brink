@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use brink_format::DefinitionId;
 use brink_ir::hir::{Expr, HirFile};
-use brink_ir::{FileId, HostManifest, ParamInfo, SymbolIndex, SymbolKind};
+use brink_ir::{BareFunction, FileId, HostManifest, ParamInfo, SymbolIndex, SymbolKind};
 
 use crate::annotations::resolve as resolve_annotation;
 use crate::external_check::{InferredType, infer_literal_type};
@@ -233,10 +233,6 @@ pub(crate) fn literal_ty(expr: &Expr, index: &SymbolIndex) -> Option<Ty> {
 /// value behind [`Sig::value_ty`] (issue #1540). Resolution order is the
 /// TM-2 firewall's: an explicit annotation wins outright, then the
 /// initializer literal, then a lambda or another fn-value initializer.
-///
-/// `native` is the declaring file's frontend flag ([`HirFile::native`]) —
-/// the one gate the native bare-name spelling needs (issue #1895); see
-/// [`declared_fn_type`].
 fn declared_value_ty(
     value: &Expr,
     annotation: Option<&brink_ir::TypeExpr>,
@@ -244,14 +240,13 @@ fn declared_value_ty(
     files: &[(FileId, &HirFile)],
     names: &crate::annotations::TypeNames,
     manifest: Option<&HostManifest>,
-    native: bool,
 ) -> Option<Ty> {
     if let Some(ty) = annotation.and_then(|ann| resolve_annotation(ann, names)) {
         return Some(ty);
     }
     literal_ty(value, index)
         .or_else(|| written_lambda_type(value, names))
-        .or_else(|| declared_fn_type(value, index, files, manifest, native))
+        .or_else(|| declared_fn_type(value, index, files, manifest))
 }
 
 /// The type that is written on a lambda initializer (issue #3846):
@@ -292,8 +287,8 @@ fn written_lambda_type(value: &Expr, names: &crate::annotations::TypeNames) -> O
 /// **Two spellings, one type** (`docs/t1c-spec.md` §2a). Issue #1895 closed
 /// the declaration-initializer half of the native bare-name rule: lowering
 /// has always minted the fn value here (`lir::lower::decls::fold_path_ref`
-/// → `ConstValue::FnRef`, gated on `native && is_function_definition`) and
-/// `fn_values::check_native_bare_refs` has always walked decl initializers
+/// → `ConstValue::FnRef`, gated on `Path::is_function_value`) and
+/// `fn_values::check_bare_refs` has always walked decl initializers
 /// for `E080`, but typing had no native arm at all — so `Sig::value_ty`
 /// stayed `None`, the global never reached `infer::collect_globals`,
 /// `ty_of_def` answered `Ty::Unknown`, and a later `f(3)` misfired `E065`
@@ -312,7 +307,6 @@ fn declared_fn_type(
     index: &SymbolIndex,
     files: &[(FileId, &HirFile)],
     manifest: Option<&HostManifest>,
-    native: bool,
 ) -> Option<Ty> {
     // Targets are always a single, statically-named function knot — never
     // a stitch (T1c-1's own note: "every stitch target rejects until
@@ -325,10 +319,10 @@ fn declared_fn_type(
     // Unknown-escape fallback, not a new failure mode.
     let (target_path, bound_args) = match value {
         Expr::FnLiteral(fl) => (&fl.target, fl.args.len()),
-        // Issue #1895: the sigil-free native spelling. Zero bound args,
-        // and only on the native surface — in ink the same bare name is a
-        // knot's visit count, never a fn value (§2a, "Ink is unchanged").
-        Expr::Path(path) if native => (path, 0),
+        // Issue #1895: the sigil-free native spelling, with zero bound args.
+        // There is no resolved target yet to ask `Path::is_function_value`
+        // about: the lookup below finds it.
+        Expr::Path(path) if path.bare_function == BareFunction::Value => (path, 0),
         _ => return None,
     };
     let target_name = target_path
@@ -527,7 +521,6 @@ pub fn signature(
                         files,
                         &names(),
                         manifest,
-                        hir.native,
                     );
                 }
             }
@@ -548,7 +541,6 @@ pub fn signature(
                         files,
                         &names(),
                         manifest,
-                        hir.native,
                     );
                 }
             }

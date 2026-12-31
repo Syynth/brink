@@ -770,7 +770,7 @@ fn lower_path(path: &hir::Path, ctx: &mut LowerCtx<'_>) -> lir::Expr {
         // ink function knots are visit-counted like any other. A local of
         // the same name still wins — `temp_slot` is consulted at the top of
         // this function, before any resolution.
-        if ctx.native && info.is_function_definition() {
+        if path.is_function_value(info) {
             return lir::ExprKind::MakeFnValue {
                 target: info.id,
                 bound: Vec::new(),
@@ -1211,6 +1211,7 @@ pub(super) fn ufcs_receiver_path(path: &hir::Path) -> hir::Path {
         segments: receiver_segs.to_vec(),
         range: path.range,
         crosses_module_wall: path.crosses_module_wall,
+        bare_function: path.bare_function,
     }
 }
 

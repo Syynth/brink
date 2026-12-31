@@ -901,11 +901,7 @@ pub fn per_file_diagnostics(
         out.extend(map_keys::check_duplicate_keys(&files));
     }
     if checks.bare_function_names {
-        out.extend(fn_values::check_native_bare_refs(
-            &files,
-            file_resolutions,
-            index,
-        ));
+        out.extend(fn_values::check_bare_refs(&files, file_resolutions, index));
     }
     // Inline-markup vocabulary checks (E164/E165, issue #1733,
     // docs/prose-dialect-spec.md §4.2). No switch: the pass does nothing
