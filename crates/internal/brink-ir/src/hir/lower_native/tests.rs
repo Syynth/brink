@@ -3328,13 +3328,8 @@ fn a_claiming_handler_param_with_no_capture_diagnoses_e167() {
 
 // ─── Typed captured params on a claiming handler (issue #1849) ─────
 //
-// `try_claim` (`hir::lower_native::element`) binds every capture as a
-// plain `Expr::String` literal regardless of the receiving parameter's
-// declared type — numeric capture coercion does not exist. These tests
-// prove the resulting mismatch is now a targeted, declaration-pointed
-// diagnostic (`E171`) rather than silence (the pre-#1849 state). Direct-call
-// argument type-checking (`E063` for this shape) does not exist yet — that
-// is what open issue #1864 asks to build.
+// A capture is text, so it can be passed as a `string` or as `content` and
+// as nothing else. Numeric capture coercion does not exist.
 
 #[test]
 fn a_claiming_handler_numeric_typed_param_diagnoses_e171() {
@@ -3383,13 +3378,6 @@ fn a_claiming_handler_untyped_param_does_not_diagnose_e171() {
 
 #[test]
 fn a_claiming_handler_content_typed_param_does_not_diagnose_e171() {
-    // `content` is deliberately exempt (see `is_satisfiable_by_a_string_
-    // capture`'s own doc): it is the spec-ruled capture annotation form
-    // (§3.5b, issue #1846/#1839) — the spec's own ruled `radio`/`interior`
-    // examples and the `tier1-native/annotations-element` golden fixture
-    // both declare a captured `content` param and compile clean today.
-    // Flagging it here would break that already-shipped, ruled pattern
-    // for no compiler-observable reason.
     let (hir, _m, diags) = lower_src(
         "@[convention(claims = \"^INT\\\\. (?<place>.+)$\", order = 190)]\nfn interior(place: content) {\n  return \"-- inside {place} --\";\n}\n",
     );
@@ -3398,6 +3386,52 @@ fn a_claiming_handler_content_typed_param_does_not_diagnose_e171() {
         "a content-typed captured param must not raise E171: {diags:?}"
     );
     assert!(hir.knots[0].convention_annotation.is_some());
+}
+
+/// The arguments of the call the only claimed or dispatched line in `src`
+/// became.
+fn rewritten_call_args(src: &str) -> Vec<Expr> {
+    let (hir, _m, diags) = lower_src(src);
+    assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
+    let main = hir.knots.iter().find(|k| k.name.text == "main");
+    let stmts = &main.expect("main should be lowered").body.stmts;
+    let call = stmts.iter().find_map(|s| match s {
+        Stmt::Content(c) => match c.parts.as_slice() {
+            [ContentPart::Interpolation(Expr::Call(_, args))] => Some(args.clone()),
+            _ => None,
+        },
+        _ => None,
+    });
+    call.expect("the line should have become a call")
+}
+
+/// A capture goes to a `content` param as a content value and to any other
+/// param as a string, whether the line is claimed or dispatched by name.
+#[test]
+fn a_capture_for_a_content_param_is_a_content_value() {
+    for src in [
+        "@[convention(claims = \"^(?<who>[A-Z]+): (?<text>.+)$\", order = 10)]\nfn say(who: string, text: content) {\n  return text;\n}\nflow main() {\n  ANA: Good night.\n  -> END\n}\n",
+        "@[element(args = \"^(?<who>[A-Z]+): (?<text>.+)$\")]\nfn say(who: string, text: content) {\n  return text;\n}\nflow main() {\n  !say ANA: Good night.\n  -> END\n}\n",
+    ] {
+        let args = rewritten_call_args(src);
+        let [Expr::String(who), Expr::Fragment(text)] = args.as_slice() else {
+            panic!("expected a string and a content value: {args:?}");
+        };
+        assert_eq!(who.parts, [crate::StringPart::Literal("ANA".to_string())]);
+        let [Stmt::Content(text)] = text.as_slice() else {
+            panic!("expected one line of content: {text:?}");
+        };
+        assert_eq!(text.parts, [ContentPart::Text("Good night.".to_string())]);
+        // It points at the captured words, not at the whole line.
+        let range = text
+            .ptr
+            .expect("captured content has a source position")
+            .range;
+        assert_eq!(
+            &src[usize::from(range.start())..usize::from(range.end())],
+            "Good night."
+        );
+    }
 }
 
 #[test]

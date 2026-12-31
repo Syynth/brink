@@ -76,48 +76,10 @@ fn corpus_dir() -> PathBuf {
 /// sweep; #1911 is FIXED — see Group D — and no `BASELINE` row references
 /// it any more).
 ///
-/// **Group A — `content`-typed parameters (`annotations-element`), tracked
-/// by issue #1912.** This is the fixture issue #1864 named when it filed the
-/// flattening problem, and the shape #1882 predicted would fire the moment
-/// strict ran here.
-///
-/// - The two `interior` rows are a **true positive against the compiler**:
-///   `hir::lower_native::element::try_claim` binds a claimed heading's
-///   captured run as a plain `Expr::String` regardless of the receiving
-///   parameter's declared type (`tier1_native.rs`'s `annotations_element`
-///   doc says so in as many words), so the compiler synthesizes a call
-///   whose argument type contradicts the handler signature it is calling.
-///   Closing it is issue #1839's captured-run-to-`FragmentRef` scope.
-/// - The two `radio` rows are the same mismatch, from two different call
-///   sites: one written by hand (`radio(call_sign, "come in")`), one
-///   synthesized by `!name` sigil dispatch (issue #2004,
-///   `hir::lower_native::element::try_dispatch`, added when the fixture
-///   grew a `!radio TAC-2: …` line) — `try_dispatch` binds every capture
-///   as a plain `Expr::String` too, the exact same posture `try_claim`
-///   already has, so it is the identical root cause, not a new one.
-///   Whether `string` should widen to `content` at all is the open half
-///   of that question.
-/// - `radio`'s **return type** escaping as `Unknown` was a **checker gap**,
-///   and is **FIXED** — its row is gone. `radio`'s body is `return text;`
-///   where `text: content`, so the return type is exactly the annotated
-///   parameter type, yet handing a parameter straight back out yielded
-///   `Unknown` (reduced: `fn passthru(t: content) { return t; }` reported
-///   the same, while `fn passthru(t: content): content { return t; }` was
-///   clean). Fixed in `infer::body::InferPass::infer_return`, which now
-///   runs the returned value through `or_own_annotation` — #1168's
-///   read-site annotation fallback, whose whole contract is "safe at read
-///   sites that don't themselves produce counter-evidence", and a `return`
-///   value is joined into `return_ty` without ever being `observe`d back.
-///   The gap was never `content`-specific: `int`, `bool` and every other
-///   resolvable annotation lost the same way (`strict::tests::
-///   native_returning_an_annotated_param_is_not_content_specific`).
-///
-///   Note what did **not** move: the three `E063` rows above are unchanged.
-///   Fixing the return-type read could in principle have made the
-///   synthesized-argument half fire *more* (a now-correctly-typed slot
-///   visibly rejecting a synthesized `string`); it did not, because those
-///   rows were already firing off `interior`/`radio`'s own *parameter*
-///   annotations, which the T1c signature overlay already resolved.
+/// **Group A — `content`-typed parameters (`annotations-element`), issue
+/// #1912, FIXED.** A capture bound to a `content` parameter used to be passed
+/// as a string, so the compiler's own call broke the handler's signature. It
+/// is now passed as a content value.
 ///
 /// **Group B — UFCS method-call results (`ufcs`, and `lambda-verbs`'s
 /// `ufcs_through_capture`), tracked by issue #1909.**
@@ -249,36 +211,6 @@ fn corpus_dir() -> PathBuf {
 /// `let f = |k| p.x + k;` could be typed. A field read now has the field's
 /// declared type, and the function has no strict finding left.
 const BASELINE: &[(&str, &str, &str)] = &[
-    // Group A
-    (
-        "annotations-element",
-        "E063",
-        "argument 1 of call to `interior` has type `string` but its known type expects `content`",
-    ),
-    (
-        "annotations-element",
-        "E063",
-        "argument 1 of call to `interior` has type `string` but its known type expects `content`",
-    ),
-    (
-        "annotations-element",
-        "E063",
-        "argument 2 of call to `radio` has type `string` but its known type expects `content`",
-    ),
-    // The `!radio` dispatch call site (issue #2004) — same message as the
-    // hand-written call above, same root cause (see the module doc's
-    // Group A).
-    (
-        "annotations-element",
-        "E063",
-        "argument 2 of call to `radio` has type `string` but its known type expects `content`",
-    ),
-    // `radio`'s **return type** row is GONE — issue #1912's checker-gap
-    // half, FIXED: `infer::body::InferPass::infer_return` now runs the
-    // returned value through `or_own_annotation`, so `return text` with
-    // `text: content` exports `content` instead of `Unknown`. The three
-    // `E063` rows above are the *other* half of #1912 and are untouched by
-    // it — see the module doc's Group A.
     // Group E (array-literal)
     (
         "array-literal",

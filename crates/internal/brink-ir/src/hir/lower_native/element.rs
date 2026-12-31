@@ -193,6 +193,9 @@ struct ClaimHandler {
     /// rewritten call uses. Guaranteed by `E160`/`E167` to be exactly the
     /// pattern's named-capture set.
     params: Vec<String>,
+    /// The names in `params` declared `content`: [`capture_arg`] passes
+    /// these a content value instead of a string.
+    content_params: Vec<String>,
     /// The compiled claiming pattern.
     pattern: regex::Regex,
     /// Range of the `@[convention(claims = "…", order = N)]` line itself
@@ -258,6 +261,8 @@ struct DispatchHandler {
     /// a line whose captures don't cover every param, exactly like
     /// [`try_claim`] does for the same missing-argument reason.
     params: Vec<String>,
+    /// See [`ClaimHandler::content_params`].
+    content_params: Vec<String>,
     /// The compiled `args = "…"` pattern, matched against the dispatched
     /// line's remainder (the text after the `!name ` prefix), not the
     /// whole line.
@@ -350,6 +355,7 @@ impl Elements {
                 name: h.name.clone(),
                 annotation: h.annotation,
                 params: h.params.clone(),
+                content_params: h.content_params.clone(),
                 pattern: h.pattern.as_str().to_string(),
                 block: h.block,
                 order: h.order,
@@ -471,6 +477,11 @@ pub(super) fn collect(
             return_type.as_ref(),
             &mut scratch,
         );
+        let content_params: Vec<String> = params
+            .iter()
+            .filter(|p| super::annotation::is_content_typed(p))
+            .map(|p| p.name.text.clone())
+            .collect();
         let param_names: Vec<String> = params.into_iter().map(|p| p.name.text).collect();
 
         if let Some(convention) = convention
@@ -479,6 +490,7 @@ pub(super) fn collect(
             handlers.push(ClaimHandler {
                 name: name.clone(),
                 params: param_names.clone(),
+                content_params: content_params.clone(),
                 pattern,
                 annotation: convention.range,
                 decl: Some(node.text_range()),
@@ -499,6 +511,7 @@ pub(super) fn collect(
             dispatch.entry(dispatch_name).or_insert(DispatchHandler {
                 name,
                 params: param_names,
+                content_params,
                 pattern,
                 annotation: element.range,
                 block: element.block,
@@ -524,6 +537,7 @@ pub(super) fn collect(
             handlers.push(ClaimHandler {
                 name: candidate.name.clone(),
                 params: candidate.params.clone(),
+                content_params: candidate.content_params.clone(),
                 pattern,
                 annotation: candidate.annotation,
                 decl: None,
@@ -979,14 +993,11 @@ pub(super) fn try_claim(
     // this file" (see `ClaimHandler::decl`'s own doc) — copied out now for
     // the same borrow-lifetime reason as `is_attach` above.
     let is_injected = handler.decl.is_none();
+    let content_params = handler.content_params.clone();
 
     let mut call_args: Vec<Expr> = captures
         .iter()
-        .map(|c| {
-            Expr::String(StringExpr {
-                parts: vec![StringPart::Literal(c.text.clone())],
-            })
-        })
+        .map(|c| capture_arg(file_id, node, c, &content_params))
         .collect();
 
     // Issue #2079, RULED 2026-08-06 "Compact cue desugars to cue + content
@@ -1164,6 +1175,35 @@ pub(super) fn try_claim(
         stmts.extend(dialogue_stmts);
     }
     Some((stmts, consumed))
+}
+
+/// The argument a rewritten call passes for one named capture.
+///
+/// A parameter declared `content` gets a content value, so the captured text
+/// is a line of its own in the line table and can be translated
+/// (`docs/prose-dialect-spec.md` §3.5b's capture contract). Every other
+/// parameter gets the text as a string.
+fn capture_arg(
+    file_id: FileId,
+    node: &SyntaxNode,
+    capture: &ElementCapture,
+    content_params: &[String],
+) -> Expr {
+    if !content_params.contains(&capture.name) {
+        return Expr::String(StringExpr {
+            parts: vec![StringPart::Literal(capture.text.clone())],
+        });
+    }
+    if capture.text.is_empty() {
+        return Expr::Fragment(Vec::new());
+    }
+    let mut ptr = native_provenance(file_id, NodeClass::Content, node);
+    ptr.range = capture.range;
+    Expr::Fragment(vec![Stmt::Content(Content {
+        ptr: Some(ptr),
+        parts: vec![ContentPart::Text(capture.text.clone())],
+        tags: Vec::new(),
+    })])
 }
 
 /// [`try_claim`]'s attach-mode (issue #2108) rewrite: `call` becomes a
@@ -1570,14 +1610,11 @@ pub(super) fn try_dispatch(
     // mutably.
     let handler_name = handler.name.clone();
     let handler_annotation = handler.annotation;
+    let content_params = handler.content_params.clone();
 
     let mut call_args: Vec<Expr> = captures
         .iter()
-        .map(|c| {
-            Expr::String(StringExpr {
-                parts: vec![StringPart::Literal(c.text.clone())],
-            })
-        })
+        .map(|c| capture_arg(file_id, node, c, &content_params))
         .collect();
 
     let mut consumed = 0;

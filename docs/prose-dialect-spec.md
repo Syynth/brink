@@ -437,9 +437,7 @@ fn radio(chan: string, text: content) {
   path, **translation-resident and measurable**; prose-bodied
   handlers (`>{ }`) are once-translated parameterized templates. A
   `@[convention(claims = "…", order = N)]` handler's captured param declaring a numeric/struct/
-  generic/`fn` type (anything a plain string capture could never
-  satisfy, `content` excepted — see `E171`'s own doc for why `content`
-  stays exempt) is now a targeted diagnostic (`E171`, issue #1849) at
+  generic/`fn` type (anything other than `string` and `content`) is now a targeted diagnostic (`E171`, issue #1849) at
   the declaration, naming the deferred-coercion reason, rather than
   silence — the pre-#1849 state. The generic form of this mismatch
   (an ordinary direct call's arguments checked against the callee's
@@ -598,17 +596,6 @@ fn radio(chan: string, text: content) {
   itself, and binding a non-`string` capture to a real typed value,
   remain unbuilt); context injection (handlers
   reading attachment data); `Option` params for optional captures;
-  binding an ORDINARY (non-`block`) `content`-typed param to a genuine
-  captured `FragmentRef` — `try_claim`/`try_dispatch` still bind every
-  named-capture-group value as a plain `Expr::String` literal regardless
-  of the receiving parameter's declared type (the ruled `fn radio(chan:
-  string, text: content)` example's `text` param binds this way), so a
-  `string` literal is accepted where `content` is declared and the
-  captured span is not yet translation-resident through *this* path —
-  **the `block` clause's own trailing receiver is the one exception,
-  landed by issue #1839** (see the `block` capture bullet above): this
-  narrower, ordinary-capture gap is issue #1912's own remaining scope,
-  not #1839's;
   the ruled duplicate-dispatch-name error and the ruled targeted
   unmatched-remainder diagnostic (issue #2004 dispatches the plain case
   but leaves both of these as an interim first-declared-wins and a

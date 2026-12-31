@@ -1460,27 +1460,11 @@ pub enum DiagnosticCode {
     /// `string` nor absent nor `content` — `int`, `float`, `bool`, a
     /// struct name, a generic, or a `fn` type.
     ///
-    /// Filed from adversarial review of PR #1845 (issue #1849, itself
-    /// closing part of #1838): `hir::lower_native::element::try_claim`
-    /// binds **every** matched capture as a plain `Expr::String` literal,
-    /// unconditionally, regardless of the receiving parameter's declared
-    /// type — so `@[convention(claims = "^Take (?<n>\\d+)$", order = N)] fn
-    /// take(n: int)` could never actually receive an `int`. Numeric capture
-    /// coercion is `docs/prose-dialect-spec.md` §3.5b's own Deferred list
-    /// — the underlying gap is ruled-deferred, not itself a bug — but
-    /// leaving the mismatch silent is: without this check it was, and
-    /// remains, silent — nothing checks a direct call's arguments against
-    /// the callee's declared parameter types yet. That generic check
-    /// (`E063` for this shape) is exactly what open issue #1864 asks to
-    /// build.
-    ///
-    /// `content` is deliberately **not** in this code's target set even
-    /// though a capture can no more produce a `FragmentRef` than an `int`
-    /// — it already has an established, ruled, and tested story of its
-    /// own (the spec's own `fn radio(chan: string, text: content)`
-    /// example, and the `tier1-native/annotations-element` golden
-    /// fixture, both compile clean today); see `hir::lower_native::
-    /// annotation::is_satisfiable_by_a_string_capture`'s own doc for why.
+    /// A capture is text: `hir::lower_native::element::capture_arg` passes it
+    /// as a content value or a string, and never converts it to anything
+    /// else. So `@[convention(claims = "^Take (?<n>\\d+)$", order = N)] fn
+    /// take(n: int)` could never receive an `int`. Numeric capture coercion
+    /// is on `docs/prose-dialect-spec.md` §3.5b's Deferred list.
     ///
     /// Reported at the declaration — the same static-defect-in-the-
     /// declaration posture `E160`/`E166`/`E167` already take — pointing

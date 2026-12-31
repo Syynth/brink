@@ -82,6 +82,31 @@ fn a_handler_in_the_conventions_module_claims_a_line_in_another_file() {
     assert_no_error_diagnostics(&diags);
 }
 
+/// A handler from another file gets its `content` captures as content too
+/// (issue #1912). Passing a string would be a type error under strict types.
+#[test]
+fn a_content_capture_in_another_file_passes_strict_types() {
+    let mut db = ProjectDb::new();
+    db.set_analysis_options(AnalysisOptions {
+        dialect: brink_analyzer::Dialect::Brink,
+        ..opts_with_conventions("conventions.brink")
+    });
+    db.set_file(
+        "conventions.brink",
+        "@[convention(claims = \"^INT\\\\. (?<place>.+)$\", order = 10)]\n\
+         fn interior(place: content) {\n  return place;\n}\n"
+            .to_owned(),
+    );
+    let story_id = db.set_file(
+        "story.brink",
+        "flow main() {\n  INT. OLD MILL\n  It creaks.\n}\n".to_owned(),
+    );
+
+    let hir = db.hir(story_id).expect("story.brink should lower");
+    assert_eq!(hir.element_matches.len(), 1, "{:?}", hir.element_matches);
+    assert_eq!(db.analysis().diagnostics, []);
+}
+
 /// Reach is WHOLE-PROJECT, not scoped to the conventions module's `IMPORT`
 /// closure (the #2167 framing the ruling explicitly says not to read as the
 /// spec here) — a file with no `use`/`IMPORT` relationship to the

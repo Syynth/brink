@@ -352,7 +352,7 @@ Each higher-`order` handler is reported **at most once**, against the first (low
     ),
     (
         DiagnosticCode::E171,
-        r#"`hir::lower_native::element::try_claim` rewrites a claimed prose line into exactly one call, and every argument of that call comes from a named capture. The rewrite binds each capture as a plain `Expr::String` literal, **unconditionally** — regardless of what type the receiving parameter declares:
+        r#"`hir::lower_native::element::try_claim` rewrites a claimed prose line into exactly one call, and every argument of that call comes from a named capture. A capture is text, so it can be passed as a `string` or as `content`, and as nothing else:
 
 ```brink,fires(E171)
 @[convention(claims = "^Take (?<n>\\d+)$", order = 10)]
@@ -361,7 +361,7 @@ fn take(n: int) {
 }
 ```
 
-`n` is declared `int`, but `try_claim` always passes it as a string. Left unchecked, this is **silent today** — nothing checks a direct call's arguments against the callee's declared parameter types yet. That generic check (`E063` for this shape) is exactly what open issue #1864 asks to build; until it lands, a mismatched claiming handler like the one above compiles with zero diagnostics and just receives the wrong value at runtime.
+`n` is declared `int`, and a capture is never converted to a number.
 
 Numeric capture coercion is `docs/prose-dialect-spec.md` §3.5b's own **Deferred** list — the underlying gap is ruled-deferred, not itself a defect.
 
@@ -369,11 +369,9 @@ Numeric capture coercion is `docs/prose-dialect-spec.md` §3.5b's own **Deferred
 
 An **untyped** parameter (no `: type` annotation) is unaffected — it takes whatever the rewrite gives it, exactly as before this check existed.
 
-### Why `content` is exempt
+### `string` and `content`
 
-`content` might look like the same case as `int` — a capture can no more produce a `FragmentRef` than it can produce an integer, and binding a `content`-typed parameter to an actual captured value is the *same* Deferred list's own item, separate from numeric coercion (`docs/prose-dialect-spec.md` §3.5b, issue #1846/#1838/#1839). But `content` is exempted because it is the spec-ruled capture annotation form (§3.5b, issue #1846/#1839): the spec's own worked example (`fn radio(chan: string, text: content)`) and the `tests/tier1-native/annotations-element` golden fixture both declare a captured `content` parameter today, and both compile clean. Flagging it here would turn an already-shipped, spec-ruled pattern into a fresh hard error for no compiler-observable reason.
-
-Every *other* declared type (`int`, `float`, `bool`, a struct name, a generic, a `fn` type) has no such precedent and no such rescue — those are this diagnostic's actual target."#,
+A `string` parameter gets the captured text as a string. A `content` parameter gets it as a content value, which is a line of its own in the line table and can be translated. Use `content` for text that a reader sees."#,
     ),
     (
         DiagnosticCode::E172,

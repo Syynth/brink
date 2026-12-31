@@ -5,6 +5,11 @@ fn radio(chan: string, text: content) {
   return text;
 }
 
+// Prose written in a `>{ }` body is content, so it can be passed to `radio`.
+fn summons() >{
+  come in
+}
+
 @[convention(claims = "^INT\\. (?<place>.+)$", order = 10)]
 fn interior(place: content) {
   return "-- inside {place} --";
@@ -12,7 +17,7 @@ fn interior(place: content) {
 
 @[element(args = "^ready$")]
 flow main() {
-  Feed: {radio(call_sign, "come in")}.
+  Feed: {radio(call_sign, summons())}.
   !radio TAC-2: All units report in.
   @[element(args = "^ready$", name = "walkie")]
   flow tally() {

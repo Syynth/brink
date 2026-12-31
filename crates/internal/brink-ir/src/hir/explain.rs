@@ -480,6 +480,7 @@ mod tests {
             name: name(name_text),
             annotation: TextRange::default(),
             params: Vec::new(),
+            content_params: Vec::new(),
             pattern: pattern.to_string(),
             block: false,
             order,
