@@ -1249,11 +1249,11 @@ fn signature_help(
     let analysis = session.analysis()?;
     let source = session.source(id)?;
     let offset = clamp_offset(source, offset);
-    let info = brink_ide::signature::signature_help_with_dialect(
+    let info = brink_ide::signature::signature_help_with_builtins(
         analysis,
         source,
         offset as usize,
-        session.language_dialect(),
+        session.db().rules(id)?,
     )?;
     Some(Signature {
         label: info.label,
@@ -1301,8 +1301,8 @@ fn completions(
     offset: u32,
 ) -> Option<Vec<Completion>> {
     use brink_ide::{
-        CompletionContext, cursor_scope, detect_completion_context, include_path_completions,
-        ref_arg_root_prefix, stdlib_completions, visible_symbols,
+        CompletionContext, completion_position, include_path_completions, ref_arg_root_prefix,
+        stdlib_completions, visible_symbols,
     };
 
     let id = session.file_id(path)?;
@@ -1310,36 +1310,31 @@ fn completions(
     let source = session.source(id)?;
     let offset = clamp_offset(source, offset) as usize;
 
-    let mut ctx = detect_completion_context(source, offset);
+    let (ctx, scope) = completion_position(session.db(), id, offset)?;
     // An `INCLUDE` path completes the files it can name, each replacing the
-    // whole path typed so far (#3731). The native surface has no `INCLUDE`,
-    // so there the line is ordinary text.
+    // whole path typed so far (#3731).
     if let CompletionContext::IncludePath { start } = ctx {
-        if !session.is_native(id) {
-            let files = session
-                .db()
-                .file_ids()
-                .filter(|&file| !session.is_mounted_std(file))
-                .filter_map(|file| session.file_path(file));
-            let main = session.db().main_path(id).unwrap_or(path);
-            let range =
-                u32::try_from(start).unwrap_or(u32::MAX)..u32::try_from(offset).unwrap_or(u32::MAX);
-            return Some(
-                include_path_completions(path, main, source, start, offset, files)
-                    .into_iter()
-                    .map(|file| Completion {
-                        label: file.clone(),
-                        kind: CompletionKind::File,
-                        detail: None,
-                        replace: Some((file, range.clone())),
-                        extra_edits: Vec::new(),
-                    })
-                    .collect(),
-            );
-        }
-        ctx = CompletionContext::General;
+        let files = session
+            .db()
+            .file_ids()
+            .filter(|&file| !session.is_mounted_std(file))
+            .filter_map(|file| session.file_path(file));
+        let main = session.db().main_path(id).unwrap_or(path);
+        let range =
+            u32::try_from(start).unwrap_or(u32::MAX)..u32::try_from(offset).unwrap_or(u32::MAX);
+        return Some(
+            include_path_completions(path, main, source, start, offset, files)
+                .into_iter()
+                .map(|file| Completion {
+                    label: file.clone(),
+                    kind: CompletionKind::File,
+                    detail: None,
+                    replace: Some((file, range.clone())),
+                    extra_edits: Vec::new(),
+                })
+                .collect(),
+        );
     }
-    let scope = cursor_scope(source, offset);
     let ref_root = ref_arg_root_prefix(source, offset);
     let mut items = Vec::new();
 
@@ -1416,7 +1411,7 @@ fn completions(
         let candidate = (near(info.file), from(info));
         offer(&mut ranked, typed, &info.name, kind, candidate);
     }
-    for f in stdlib_completions(&ctx, session.language_dialect()) {
+    for f in stdlib_completions(&ctx, session.db().rules(id)?) {
         offer(
             &mut ranked,
             typed,

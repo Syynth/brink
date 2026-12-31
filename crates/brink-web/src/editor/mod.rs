@@ -3225,6 +3225,152 @@ mod tests {
         assert_eq!(renamed["safe"], true, "{renamed}");
     }
 
+    /// Issue #3853: the block's `hp` hides the global only after its `let`.
+    #[test]
+    fn a_global_is_found_beside_a_block_variable_with_its_name() {
+        let main = "var hp = 7\nflow main() {\n  {q(5)}\n  -> END\n}\nfn q(x: int): int {\n  if x > 2 {\n    let hp = hp + 1;\n    return hp;\n  }\n  return hp;\n}\n";
+        let mut s = EditorSession::new();
+        s.update_file("main.brink", main);
+        assert!(s.set_active_file("main.brink"));
+
+        let last = u32::try_from(main.rfind("hp").expect("present")).expect("short");
+        let definition = json(&s.goto_definition(last));
+        assert_eq!(definition["start"], 4, "{definition}");
+
+        let renamed = json(&s.rename_symbol_at("main.brink", last, "health"));
+        let expected = format!(
+            "@[was(hp)]\n{}",
+            main.replace("var hp", "var health")
+                .replace("hp + 1", "health + 1")
+                .replace("  return hp;\n}\n", "  return health;\n}\n")
+        );
+        assert_eq!(renamed["new_source"], *expected, "{renamed}");
+        assert_eq!(renamed["safe"], true, "{renamed}");
+    }
+
+    /// Issue #3877: the editor names the mistake, and not only a value without
+    /// a type that follows from it.
+    #[test]
+    fn a_local_used_where_it_is_not_visible_is_an_error_while_typing() {
+        for (body, code) in [
+            ("let a = w;\n  let w = 9;\n  return a;", "E082"),
+            ("let f = |x| f(x - 1);\n  return f(1);", "E158"),
+        ] {
+            let mut s = EditorSession::new();
+            s.set_language_dialect("brink");
+            s.update_file(
+                "main.brink",
+                &format!("flow main() {{\n  {{q()}}\n  -> END\n}}\nfn q() {{\n  {body}\n}}\n"),
+            );
+            let db = s.session.db();
+            let file = db.file_id("main.brink").expect("the file is there");
+            let found = db.diagnostics(file).expect("it has diagnostics");
+            let codes: Vec<_> = found.iter().map(|d| d.code.as_str()).collect();
+            assert_eq!(codes, [code], "{found:?}");
+        }
+    }
+
+    /// What completion offers at the `|` in a file, with no settings.
+    fn offered(path: &str, source: &str) -> Vec<String> {
+        let at = source.find('|').expect("a caret");
+        let mut s = EditorSession::new();
+        s.update_file(path, &source.replacen('|', "", 1));
+        assert!(s.set_active_file(path));
+        let items = json(&s.completions(u32::try_from(at).expect("short")));
+        let items = items.as_array().expect("array").iter();
+        items
+            .map(|i| i["name"].as_str().expect("a name").to_owned())
+            .collect()
+    }
+
+    /// Issue #3852.
+    #[test]
+    fn completions_offer_the_locals_of_a_brink_function() {
+        for (source, wanted, unwanted) in [
+            (
+                "fn q(x: int): int {\n  let count = 1;\n  return cou|;\n}\nfn other(y: int): int {\n  let far = 1;\n  return far;\n}\n",
+                vec!["x", "count", "q"],
+                vec!["y", "far"],
+            ),
+            // While it is being typed, the statement isn't finished.
+            (
+                "fn q(x: int): int {\n  let count = 1;\n  let y = |\n}\n",
+                vec!["x", "count"],
+                vec![],
+            ),
+            (
+                "flow camp(who: string) {\n  Hi, {w|}.\n  flow fire(wood: int) {\n    {wood}\n    -> END\n  }\n}\n",
+                vec!["who"],
+                vec!["wood"],
+            ),
+            (
+                "flow camp(who: string) {\n  flow fire(wood: int) {\n    {w|}\n    -> END\n  }\n}\n",
+                vec!["wood", "who"],
+                vec![],
+            ),
+        ] {
+            let names = offered("main.brink", source);
+            for name in wanted {
+                assert!(
+                    names.iter().any(|n| n == name),
+                    "{name}: {names:?}\n{source}"
+                );
+            }
+            for name in unwanted {
+                assert!(
+                    !names.iter().any(|n| n == name),
+                    "{name}: {names:?}\n{source}"
+                );
+            }
+        }
+    }
+
+    /// Issue #3857: `dialect` is a setting for `.ink`.
+    #[test]
+    fn a_brink_file_always_has_the_built_in_functions() {
+        for (path, source, has_them) in [
+            ("main.brink", "flow main() {\n  {le|}\n  -> END\n}\n", true),
+            ("main.brink", "fn q(): int {\n  return le|;\n}\n", true),
+            (
+                "main.brink",
+                "flow main() {\n  ~{\n    le|\n  }\n  -> END\n}\n",
+                true,
+            ),
+            ("main.brink", "flow main() {\n  le|\n  -> END\n}\n", false),
+            ("main.ink", "{le|}\n-> END\n", false),
+        ] {
+            let names = offered(path, source);
+            assert_eq!(
+                names.iter().any(|n| n == "len"),
+                has_them,
+                "{names:?}\n{source}"
+            );
+        }
+
+        let source = "fn q(): int {\n  return len(\"abc\");\n}\n";
+        let mut s = EditorSession::new();
+        s.update_file("main.brink", source);
+        assert!(s.set_active_file("main.brink"));
+        let at = source.find("\"abc").expect("the argument");
+        let help = json(&s.signature_help(u32::try_from(at).expect("short")));
+        assert!(
+            help["label"]
+                .as_str()
+                .is_some_and(|l| l.starts_with("len(")),
+            "{help}"
+        );
+    }
+
+    /// A function is what a `~` line mostly calls.
+    #[test]
+    fn a_logic_line_offers_functions_and_lists() {
+        let source = "LIST Items = sword\n~ |\n=== function heal(x) ===\n~ return x\n";
+        let names = offered("main.ink", source);
+        for name in ["heal", "Items", "Items.sword"] {
+            assert!(names.iter().any(|n| n == name), "{name}: {names:?}");
+        }
+    }
+
     /// Issue #3869.
     #[test]
     fn rename_symbol_at_records_the_old_name_in_a_brink_file() {
@@ -4539,7 +4685,7 @@ mod tests {
 
     #[test]
     fn signature_help_is_dialect_aware_for_stdlib_mutators() {
-        // #600: `signature_help` must call `signature_help_with_dialect` —
+        // #600: `signature_help` must call `signature_help_with_builtins` —
         // the lvalue-mutator rendering (`push(a: lvalue, v)`,
         // docs/t1b-surface-spec.md §5) only surfaces once brink dialect is
         // set, and never under the StrictInk default.

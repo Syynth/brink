@@ -46,7 +46,8 @@ fn compile(entry: &str, source: &str) -> Result<brink_compiler::CompileOutput, C
     std::fs::create_dir_all(&dir).expect("create the fixture directory");
     let path = dir.join(entry);
     std::fs::write(&path, source).expect("write the fixture");
-    // Only `.ink` has to ask for the brink dialect.
+    // Only `.ink` has to ask for brink's additions, and asking also turns on
+    // strict types. `.brink` always has both.
     let mut options = AnalysisOptions::default();
     if entry == "main.ink" {
         options.dialect = Dialect::Brink;
@@ -56,16 +57,21 @@ fn compile(entry: &str, source: &str) -> Result<brink_compiler::CompileOutput, C
     result
 }
 
-/// `t` returns an `int`, unless `body` starts with another type and `::`.
+/// `body` can start with the type that `t` returns and `::`. Only a program that
+/// should compile needs it.
 fn native(body: &str) -> String {
-    let (ret, body) = body.split_once("::").unwrap_or(("int", body));
-    let ret = format!(": {ret}");
+    let (ret, body) = match body.split_once("::") {
+        Some((ret, body)) => (format!(": {ret}"), body),
+        None => (String::new(), body),
+    };
     format!(
         "{NATIVE_PRELUDE}fn t(){ret} {{\n{body}\n}}\nflow main() {{\n  Out: {{t()}} -> END\n}}\n"
     )
 }
 
-/// Every error `source` is refused with, as `(code, message)`.
+/// Every error `source` is refused with, as `(code, message)`. Types are strict
+/// here, but a value that has no type because of the mistake is no error of its
+/// own (#3877).
 fn errors(entry: &str, source: &str) -> Vec<(DiagnosticCode, String)> {
     let result = compile(entry, source);
     assert!(result.is_err(), "expected a compile error for:\n{source}");
@@ -123,24 +129,16 @@ const BAG: &str = "let p = Bag { n: 1, items: [1] };";
 fn a_native_local_used_before_its_let_is_e082() {
     let early_p = |statement: &str| format!("{statement}\n{BAG}\nreturn p.n;");
     let cases = [
-        (
-            "read",
-            "let a: int = w;\nlet w = 9;\nreturn a;".to_owned(),
-            "w",
-        ),
-        (
-            "own initializer",
-            "let w: int = w;\nreturn w;".to_owned(),
-            "w",
-        ),
+        ("read", "let a = w;\nlet w = 9;\nreturn a;".to_owned(), "w"),
+        ("own initializer", "let w = w;\nreturn w;".to_owned(), "w"),
         (
             "interpolation",
-            "string::let a = \"v{w}\";\nlet w = 9;\nreturn a;".to_owned(),
+            "let a = \"v{w}\";\nlet w = 9;\nreturn a;".to_owned(),
             "w",
         ),
         (
             "nested block",
-            "if true {\nlet a: int = w;\nlet w = 2;\nreturn a;\n}\nreturn 0;".to_owned(),
+            "if true {\nlet a = w;\nlet w = 2;\nreturn a;\n}\nreturn 0;".to_owned(),
             "w",
         ),
         (
@@ -155,14 +153,14 @@ fn a_native_local_used_before_its_let_is_e082() {
         ),
         (
             "mutator",
-            "Array<int>::push(w, 1);\nlet w = [9];\nreturn w;".to_owned(),
+            "push(w, 1);\nlet w = [9];\nreturn w;".to_owned(),
             "w",
         ),
-        ("field read", early_p("let a: int = p.n;"), "p"),
+        ("field read", early_p("let a = p.n;"), "p"),
         ("field write", early_p("p.n = 5;"), "p"),
         ("field mutator", early_p("push(p.items, 5);"), "p"),
         ("field ref argument", early_p("p.n.bump();"), "p"),
-        ("method receiver", early_p("let a: int = p.total();"), "p"),
+        ("method receiver", early_p("let a = p.total();"), "p"),
     ];
     for (label, body, name) in cases {
         let message = assert_one_error(label, &body, DiagnosticCode::E082, name);
@@ -176,7 +174,7 @@ fn a_native_local_used_before_its_let_is_e082() {
 #[test]
 fn an_ink_block_temp_used_before_its_declaration_is_e082() {
     let cases = [
-        ("read", "~ {\n  temp a: int = w\n  temp w = 9\n  g = a\n}"),
+        ("read", "~ {\n  temp a = w\n  temp w = 9\n  g = a\n}"),
         ("assignment", "~ {\n  w = 3\n  temp w = 9\n  g = w\n}"),
         ("ref argument", "~ {\n  bump(w)\n  temp w = 9\n  g = w\n}"),
     ];
@@ -195,17 +193,36 @@ fn an_ink_block_temp_used_before_its_declaration_is_e082() {
     }
 }
 
+/// The example from #3877, and other values that have no type because of the
+/// mistake.
+#[test]
+fn a_value_without_a_type_is_not_a_second_error() {
+    let assert = |body: &str, code| assert_one_error(body, body, code, "w");
+    for body in [
+        "let a = w;\nlet b = [a];\nlet w = 9;\nreturn b;",
+        "if true { let w = \"s\"; }\nlet a = w;\nreturn a + 1;",
+        "if true { let w = 1; }\nw = \"s\";\nreturn 1;",
+        "let a = w(1);\nlet w = |x: int| x;\nreturn a;",
+    ] {
+        assert(body, DiagnosticCode::E082);
+    }
+    assert(
+        "let w = |x| {\nif x <= 0 { return 0; }\nreturn w(x - 1) + 1;\n};\nreturn w(3);",
+        DiagnosticCode::E158,
+    );
+}
+
 #[test]
 fn a_local_a_lambda_declares_later_in_its_own_body_is_e082() {
     for (label, body, name) in [
         (
             "read",
-            "let f: fn(int): int = |x: int|: int { let a: int = w; let w = 9; a };\nreturn f(1);",
+            "let f = |x| { let a = w; let w = 9; a };\nreturn f(1);",
             "w",
         ),
         (
             "field read",
-            "let f: fn(int): int = |x: int|: int { let a: int = p.n; let p = Bag { n: 1, items: [1] }; a };\nreturn f(1);",
+            "let f = |x| { let a = p.n; let p = Bag { n: 1, items: [1] }; a };\nreturn f(1);",
             "p",
         ),
     ] {
@@ -231,10 +248,10 @@ fn a_lambdas_own_local_used_outside_it_is_e082() {
             "m",
         ),
         ("write", "let f = |q| q + 1;\nq = 3;\nreturn f(1);", "q"),
-        ("call", "let f = |q: fn(int): int| q(1);\nreturn q(1);", "q"),
+        ("call", "let f = |q| q + 1;\nreturn q(1);", "q"),
         (
             "nested",
-            "let f: fn(int): int = |x: int|: int { let g = |q: int| q; g(x) + q };\nreturn f(1);",
+            "let f = |x| { let g = |q| q; g(x) + q };\nreturn f(1);",
             "q",
         ),
     ] {
@@ -248,34 +265,26 @@ fn a_lambdas_own_local_used_outside_it_is_e082() {
 #[test]
 fn an_uncapturable_local_is_reported_once() {
     for (label, body, name) in [
-        (
-            "self read",
-            "let f: fn(int): int = |x: int|: int { let g: fn(int): int = f; x };\nreturn f(1);",
-            "f",
-        ),
-        (
-            "self call",
-            "let f: fn(int): int = |x: int|: int f(x);\nreturn f(1);",
-            "f",
-        ),
+        ("self read", "let f = |x| f;\nreturn f(1);", "f"),
+        ("self call", "let f = |x| f(x);\nreturn f(1);", "f"),
         (
             "read twice",
-            "let f: fn(int): int = |x: int|: int w + w;\nlet w = 1;\nreturn f(1);",
+            "let f = |x| w + w;\nlet w = 1;\nreturn f(1);",
             "w",
         ),
         (
             "nested lambda",
-            "let f: fn(int): int = |x: int|: int { let g: fn(int): int = |y: int|: int y + w; g(x) };\nlet w = 1;\nreturn f(1);",
+            "let f = |x| { let g = |y| y + w; g(x) };\nlet w = 1;\nreturn f(1);",
             "w",
         ),
         (
             "sibling parameter",
-            "let f = |q| q + 1;\nlet h: fn(int): int = |x: int|: int q + x;\nreturn h(1);",
+            "let f = |q| q + 1;\nlet h = |x| q + x;\nreturn h(1);",
             "q",
         ),
         (
             "interpolation",
-            "string::let f = |x: int| \"v{w}\";\nlet w = 1;\nreturn f(1);",
+            "let f = |x| \"v{w}\";\nlet w = 1;\nreturn f(1);",
             "w",
         ),
     ] {

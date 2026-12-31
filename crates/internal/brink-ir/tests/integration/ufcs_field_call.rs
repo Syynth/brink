@@ -100,6 +100,7 @@ fn main() {
     diagnostics.extend(brink_analyzer::per_file_diagnostics(
         file_id,
         &hir,
+        &manifest,
         &resolutions,
         &index,
         checks,

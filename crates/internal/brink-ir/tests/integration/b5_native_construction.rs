@@ -242,6 +242,7 @@ fn native_diagnostics(src: &str) -> Vec<Diagnostic> {
     brink_analyzer::per_file_diagnostics(
         FileId(0),
         &hir,
+        &manifest,
         &analysis.resolutions,
         &analysis.index,
         brink_analyzer::checks_for(

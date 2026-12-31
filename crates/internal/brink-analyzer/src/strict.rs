@@ -253,6 +253,10 @@ pub fn unavailable_error(file: FileId) -> brink_ir::Diagnostic {
     }
 }
 
+/// The knots and stitches of each file that use a block's variable where it
+/// isn't visible: [`crate::hidden_locals::scopes`].
+pub(crate) type HiddenLocals = BTreeMap<FileId, BTreeSet<(Option<String>, Option<String>)>>;
+
 /// The strict-mode diagnostics that need a full `InferenceResult`:
 /// Unknown-escape (`E065`), Conflicted-escape (`E066`), void-assignment
 /// (`E067`), and — the inherited #640-round ruling — auto-wiring
@@ -269,14 +273,15 @@ pub fn unavailable_error(file: FileId) -> brink_ir::Diagnostic {
 /// to [`check_escapes`] and `annotations::mismatches`. `None` degrades to an
 /// empty handle-kind set, same posture as every other manifest-driven check.
 #[must_use]
-pub fn check(
+pub(crate) fn check(
     files: &[(FileId, &HirFile)],
     index: &SymbolIndex,
     inference: &InferenceResult,
     resolutions: &ResolutionMap,
     manifest: Option<&brink_ir::HostManifest>,
+    hidden_locals: &HiddenLocals,
 ) -> Vec<brink_ir::Diagnostic> {
-    let mut out = check_escapes(files, index, inference, manifest);
+    let mut out = check_escapes(files, index, inference, manifest, hidden_locals);
     out.extend(annotations::mismatches(files, index, inference, manifest));
     out.extend(check_void_assignments(files, index, resolutions, inference));
     // T1c (docs/t1c-spec.md §4/§8): calls through function values are
@@ -407,24 +412,39 @@ fn check_escapes(
     index: &SymbolIndex,
     inference: &InferenceResult,
     manifest: Option<&brink_ir::HostManifest>,
+    hidden_locals: &HiddenLocals,
 ) -> Vec<brink_ir::Diagnostic> {
     let names = annotations::TypeNames::new(index, manifest);
     let mut out = Vec::new();
     let mut root_temps = root_temps(files, inference);
     for &(file, hir) in files {
+        // Whether a mistake in this body leaves something without a type. The
+        // mistake has its own error: a field that doesn't exist (`E185`), or a
+        // local where it isn't visible (`E082`, `E158`).
+        let knock_on = |id: DefinitionId, knot: Option<&str>, stitch: Option<&str>| {
+            inference
+                .bodies
+                .get(&id)
+                .is_some_and(|body| !body.unknown_field_reads.is_empty())
+                || hidden_locals.get(&file).is_some_and(|scopes| {
+                    scopes.contains(&(knot.map(str::to_owned), stitch.map(str::to_owned)))
+                })
+        };
         // Content before the first knot has temps but no params or return.
         let root = crate::infer::root_content_def_id(file);
         if let Some(body_types) = inference.bodies.get(&root)
             && let Some(temps) = root_temps.remove(&file)
         {
             let start = TextRange::default();
-            check_slots(file, None, start, temps, body_types, &mut out);
+            let knock_on = knock_on(root, None, None);
+            check_slots(file, None, start, temps, body_types, knock_on, &mut out);
         }
         // Only what is inside these lambdas. The declarations themselves are
         // globals, which don't have to have a known type.
         let lambdas = crate::infer::declared_lambdas_def_id(file);
         if let Some(body_types) = inference.bodies.get(&lambdas) {
-            check_lambda_slots(file, None, body_types, &mut out);
+            let knock_on = knock_on(lambdas, None, None);
+            check_lambda_slots(file, None, body_types, knock_on, &mut out);
         }
         for knot in &hir.knots {
             let kind = knot.symbol_kind();
@@ -448,6 +468,7 @@ fn check_escapes(
                     &names,
                     inference,
                     body_has_value_return,
+                    knock_on(id, Some(&knot.name.text), None),
                     &mut out,
                 );
             }
@@ -480,6 +501,7 @@ fn check_escapes(
                         &names,
                         inference,
                         body_has_value_return,
+                        knock_on(id, Some(&knot.name.text), Some(&stitch.name.text)),
                         &mut out,
                     );
                 }
@@ -628,6 +650,9 @@ fn check_def(
     // directly, since the signature it's checking is per-def and is never
     // merged over stitches.
     body_has_value_return: bool,
+    // A mistake in the body, reported on its own, leaves something in it
+    // without a type.
+    knock_on: bool,
     out: &mut Vec<brink_ir::Diagnostic>,
 ) {
     let Some(sig) = inference.signatures.get(&id) else {
@@ -636,9 +661,6 @@ fn check_def(
     let Some(body_types) = inference.bodies.get(&id) else {
         return;
     };
-    // A read of a field that doesn't exist has no type, so neither does
-    // anything it flows into. `E185` already reports the read.
-    let knock_on = !body_types.unknown_field_reads.is_empty();
 
     // Params: an explicit, resolvable annotation supplies the concrete type
     // — TM-2's firewall — and exempts the slot from Unknown-escape *only*.
@@ -747,6 +769,7 @@ fn check_def(
         name_range,
         temps(body_types),
         body_types,
+        knock_on,
         out,
     );
 }
@@ -830,11 +853,11 @@ fn check_slots(
     name_range: TextRange,
     mut temps: Vec<(&crate::infer::TempSlot, Ty)>,
     body_types: &crate::infer::BodyTypes,
+    knock_on: bool,
     out: &mut Vec<brink_ir::Diagnostic>,
 ) {
     // The order of their ids means nothing.
     temps.sort_by_key(|(temp, _)| temp.declaration.map(TextRange::start));
-    let knock_on = !body_types.unknown_field_reads.is_empty();
 
     // An explicit ascription (`~ temp x: T = ...`) exempts the slot the same
     // way a param annotation does (Unknown-escape only, per above).
@@ -850,7 +873,7 @@ fn check_slots(
         );
     }
 
-    check_lambda_slots(file, def_label, body_types, out);
+    check_lambda_slots(file, def_label, body_types, knock_on, out);
 }
 
 /// The lambda part of [`check_slots`].
@@ -858,9 +881,9 @@ fn check_lambda_slots(
     file: FileId,
     def_label: Option<&str>,
     body_types: &crate::infer::BodyTypes,
+    knock_on: bool,
     out: &mut Vec<brink_ir::Diagnostic>,
 ) {
-    let knock_on = !body_types.unknown_field_reads.is_empty();
     // Issue #1770: give every lambda literal anywhere in this body the same
     // Unknown-escape (`E065`) / Conflicted-escape (`E066`) treatment the
     // params/temps loops give `def_label` itself. Each
@@ -1830,6 +1853,24 @@ mod tests {
     use super::*;
     use brink_ir::{Diagnostic, DiagnosticCode, ResolutionMap, hir::lower};
 
+    /// [`super::check`] for sources that use every local where it is visible.
+    fn check(
+        files: &[(FileId, &HirFile)],
+        index: &SymbolIndex,
+        inference: &InferenceResult,
+        resolutions: &ResolutionMap,
+        manifest: Option<&brink_ir::HostManifest>,
+    ) -> Vec<Diagnostic> {
+        super::check(
+            files,
+            index,
+            inference,
+            resolutions,
+            manifest,
+            &HiddenLocals::new(),
+        )
+    }
+
     // ── resolve_type_policy: one test per (dialect × explicit/implicit)
     //    cell (issue #1127, ruled 2026-07-19) ──────────────────────────────
 
@@ -1901,7 +1942,7 @@ mod tests {
     ) -> Vec<Diagnostic> {
         let checks = crate::checks_for(crate::RuleSet::ExtendedInk, opts);
         crate::strict_diagnostics(
-            &[(FileId(0), hir, checks)],
+            &[(FileId(0), hir, &brink_ir::SymbolManifest::default(), checks)],
             index,
             res,
             opts,

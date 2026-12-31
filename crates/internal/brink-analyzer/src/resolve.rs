@@ -590,7 +590,7 @@ fn lookup_divert(
     }
 
     // 7. Divert parameter in scope (`=== knot(-> x) ===` then `-> x`)
-    lookup_local_in_scope(locals, path, uref)
+    lookup_local_in_scope(locals, path, uref).or_else(|| lookup_hidden_local(locals, path, uref))
 }
 
 /// Is `info` reachable *only* through a **qualified-module** import
@@ -963,7 +963,9 @@ fn lookup_variable(
         }
     }
 
-    VarResult::NotFound
+    // 12. Nothing else has this name, so it means a local that isn't visible here.
+    let head = path.split('.').next().unwrap_or(path);
+    lookup_hidden_local(locals, head, uref).map_or(VarResult::NotFound, VarResult::Found)
 }
 
 /// Resolve a call-path reference (`RefKind::Function`).
@@ -1206,6 +1208,36 @@ fn resolve_function(
         return;
     }
 
+    if let Some(id) = lookup_callee_value(index, scope, locals, uref) {
+        map.push(ResolvedRef {
+            file: file_id,
+            range: uref.range,
+            target: id,
+        });
+        return;
+    }
+
+    diagnostics.push(unresolved_diag(
+        index,
+        scope,
+        file_id,
+        uref.range,
+        path,
+        DiagnosticCode::E025,
+        &[SymbolKind::Knot],
+    ));
+}
+
+/// The value that a callee names when no function has its name: the receiver of
+/// a method call, or a local that isn't visible there.
+fn lookup_callee_value(
+    index: &SymbolIndex,
+    scope: &ImportScope,
+    locals: &[LocalSymbol],
+    uref: &brink_ir::UnresolvedRef,
+) -> Option<DefinitionId> {
+    let path = &uref.path;
+
     // B3a UFCS-shaped callee (issue #1482, D1–D5 RULED 2026-07-26): every
     // static dotted-path interpretation above has failed, but the path's
     // *head* segment alone names a value in scope — this is method-call
@@ -1237,32 +1269,19 @@ fn resolve_function(
     // resolving to its head value.
     if uref.arg_count.is_some()
         && let Some((head, _rest)) = path.split_once('.')
-        && let Some(id) = lookup_local_in_scope(locals, head, uref).or_else(|| {
-            lookup_by_name(
-                index,
-                scope,
-                head,
-                &[SymbolKind::Variable, SymbolKind::Constant],
-            )
-        })
     {
-        map.push(ResolvedRef {
-            file: file_id,
-            range: uref.range,
-            target: id,
-        });
-        return;
+        return lookup_local_in_scope(locals, head, uref)
+            .or_else(|| {
+                lookup_by_name(
+                    index,
+                    scope,
+                    head,
+                    &[SymbolKind::Variable, SymbolKind::Constant],
+                )
+            })
+            .or_else(|| lookup_hidden_local(locals, head, uref));
     }
-
-    diagnostics.push(unresolved_diag(
-        index,
-        scope,
-        file_id,
-        uref.range,
-        path,
-        DiagnosticCode::E025,
-        &[SymbolKind::Knot],
-    ));
+    lookup_hidden_local(locals, path, uref)
 }
 
 /// Check that the number of arguments at the call site matches the target's parameter count.
@@ -1446,31 +1465,53 @@ fn resolve_type_ref(
 /// same knot, and either same stitch or a knot-level param (stitch=None) which
 /// is visible in all stitches.
 ///
-/// `uref` says which variable of a block, a loop or a lambda is meant, if one
-/// is visible. The others with that name are skipped then (issue #3851).
+/// A variable of a block, a loop or a lambda matches only where it is visible,
+/// which `uref` knows (issue #3851). Elsewhere the name can still mean
+/// something further out, such as a global (issue #3853). See
+/// [`lookup_hidden_local`] for a use that means nothing else.
 fn lookup_local_in_scope(
     locals: &[LocalSymbol],
     bare_name: &str,
     uref: &brink_ir::UnresolvedRef,
 ) -> Option<DefinitionId> {
-    let scope = &uref.scope;
-    // A knot-level local (stitch=None) is visible in all stitches. A
-    // stitch-level local is only visible in that stitch.
-    let mut visible = locals.iter().filter(|local| {
-        local.name == bare_name
-            && local.scope.knot == scope.knot
-            && (local.scope.stitch.is_none() || local.scope.stitch == scope.stitch)
-    });
+    let mut in_scope = locals_in_scope(locals, bare_name, &uref.scope);
     if let Some(binding) = uref.block_binding {
-        return visible
-            .find(|local| local.scope.stitch == scope.stitch && local.binding == binding)
+        return in_scope
+            .find(|local| local.scope.stitch == uref.scope.stitch && local.binding == binding)
             .map(local_definition_id);
     }
-    // Outside its block, a block's variable has no value. A use there still
-    // means it if there is nothing else, so that lowering can say so (`E082`).
-    visible
-        .max_by_key(|local| (local.binding == 0, local.range.start()))
+    in_scope
+        .filter(|local| local.binding == 0)
+        .max_by_key(|local| local.range.start())
         .map(local_definition_id)
+}
+
+/// The variable of a block, a loop or a lambda called `bare_name`, for a `uref`
+/// where none is visible. Using it there is a mistake, so this is only for a
+/// name that means nothing else.
+fn lookup_hidden_local(
+    locals: &[LocalSymbol],
+    bare_name: &str,
+    uref: &brink_ir::UnresolvedRef,
+) -> Option<DefinitionId> {
+    locals_in_scope(locals, bare_name, &uref.scope)
+        .filter(|local| local.binding != 0)
+        .max_by_key(|local| local.range.start())
+        .map(local_definition_id)
+}
+
+/// The locals called `name` in the knot or stitch of `scope`. A knot's own are
+/// visible in its stitches. A stitch's are visible only there.
+fn locals_in_scope<'l>(
+    locals: &'l [LocalSymbol],
+    name: &'l str,
+    scope: &'l brink_ir::Scope,
+) -> impl Iterator<Item = &'l LocalSymbol> {
+    locals.iter().filter(move |local| {
+        local.name == name
+            && local.scope.knot == scope.knot
+            && (local.scope.stitch.is_none() || local.scope.stitch == scope.stitch)
+    })
 }
 
 /// Ink built-in functions that are resolved at LIR lowering, not by the

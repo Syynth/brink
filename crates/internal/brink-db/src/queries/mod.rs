@@ -995,11 +995,15 @@ pub(crate) fn file_checks(
     file: SourceFile,
 ) -> Checks {
     let opts = project.analysis_options(db);
-    let rules = match file_language(file.path(db)) {
+    brink_analyzer::checks_for(file_rules(file.path(db), opts), opts)
+}
+
+/// Which set of rules the file at `path` follows.
+pub(crate) fn file_rules(path: &str, opts: &AnalysisOptions) -> RuleSet {
+    match file_language(path) {
         Language::Ink => RuleSet::for_ink(opts.dialect),
         Language::Native => RuleSet::Native,
-    };
-    brink_analyzer::checks_for(rules, opts)
+    }
 }
 
 // ─── Layer 2: project-wide names ─────────────────────────────────────
@@ -1363,8 +1367,8 @@ pub(crate) fn resolutions_by_file_query(
     file: SourceFile,
 ) -> ResolutionsByFile {
     let (resolutions, _diags) = resolve_query(db, project, file);
-    let locals = &lowered_query(db, project, file).manifest.locals;
-    ResolutionsByFile::new(resolutions, &[(file.file_id(db), locals)])
+    let manifest = &lowered_query(db, project, file).manifest;
+    ResolutionsByFile::new(resolutions, &[(file.file_id(db), manifest)])
 }
 
 /// Interned key for [`signature_query`] and [`local_signature_query`].

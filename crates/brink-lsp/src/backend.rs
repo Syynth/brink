@@ -32,8 +32,7 @@ use tower_lsp::lsp_types::{
 use tower_lsp::{Client, LanguageServer};
 
 use brink_ide::{
-    CompletionContext, cursor_scope, detect_completion_context, include_path_completions,
-    ref_arg_root_prefix, visible_symbols,
+    CompletionContext, include_path_completions, ref_arg_root_prefix, visible_symbols,
 };
 
 use crate::backend::adapters::{
@@ -566,17 +565,8 @@ impl Backend {
         }
     }
 
-    /// The registered T1b compiler dialect (defaults to `StrictInk`, poisoned-
-    /// lock-safe via `map_or_else` — never panics on a poisoned mutex).
-    fn dialect(&self) -> Dialect {
-        self.language
-            .dialect
-            .lock()
-            .map_or_else(|_| Dialect::default(), |g| *g)
-    }
-
     /// The resolved `[lints]` policy from the last-loaded `brink.toml`
-    /// (poisoned-lock-safe like [`Self::dialect`]; `LintPolicy::default()` —
+    /// (never panics on a poisoned lock; `LintPolicy::default()` —
     /// a no-op — until a project file with a `[lints]` table is discovered).
     fn lints(&self) -> LintPolicy {
         self.language
@@ -1142,6 +1132,22 @@ impl Backend {
     /// Take a consistent snapshot without running analysis.
     /// Reads the latest analysis result from the watch channel, scoped to the
     /// project that contains the given file.
+    /// Ask the project that `path` belongs to about that file.
+    fn with_file<T>(
+        &self,
+        path: &str,
+        ask: impl FnOnce(&brink_db::ProjectDb, brink_ir::FileId) -> T,
+    ) -> Option<T> {
+        let projects = lock_db(&self.db);
+        let db = projects.project_for_path(path)?;
+        Some(ask(db, db.file_id(path)?))
+    }
+
+    /// Which set of rules the file at `path` follows.
+    fn rules(&self, path: &str) -> Option<brink_analyzer::RuleSet> {
+        self.with_file(path, brink_db::ProjectDb::rules).flatten()
+    }
+
     fn navigation_snapshot(&self, path: &str) -> Option<NavigationSnapshot> {
         let projects = self.analysis_rx.borrow().clone()?;
         let db = lock_db(&self.db);
@@ -2339,11 +2345,14 @@ impl LanguageServer for Backend {
         let offset = idx.offset(pos.line, pos.character);
         let byte_offset: usize = offset.into();
 
-        let Some(sig) = brink_ide::signature::signature_help_with_dialect(
+        let Some(rules) = self.rules(&path) else {
+            return Ok(None);
+        };
+        let Some(sig) = brink_ide::signature::signature_help_with_builtins(
             &snap.analysis,
             &snap.source,
             byte_offset,
-            self.dialect(),
+            rules,
         ) else {
             return Ok(None);
         };
@@ -2391,8 +2400,14 @@ impl LanguageServer for Backend {
         let idx = LineIndex::new(&snap.source);
         let byte_offset: usize = idx.offset(pos.line, pos.character).into();
 
-        let mut ctx = detect_completion_context(&snap.source, byte_offset);
-        let cursor_scope = cursor_scope(&snap.source, byte_offset);
+        let Some((ctx, cursor_scope)) = self
+            .with_file(&path, |db, file| {
+                brink_ide::completion_position(db, file, byte_offset)
+            })
+            .flatten()
+        else {
+            return Ok(None);
+        };
 
         let mut items: Vec<CompletionItem> = Vec::new();
 
@@ -2405,61 +2420,35 @@ impl LanguageServer for Backend {
         // `resolution_index_query` exists for the symbol index (see that
         // query's own doc).
         //
-        // `detect_completion_context` is dialect-agnostic (review finding on
-        // #2134, minor): it classifies purely from source text, so a plain
-        // ink prose line that happens to start with `@` (e.g. `@midnight the
-        // clock…`) is misread as the same `CueName` position, even though
-        // ink's grammar has no cue syntax at all
-        // (`cue_names_are_never_harvested_from_the_ink_frontend`,
-        // `brink-analyzer`) — an ink file's harvest contribution is always
-        // empty, project-wide harvest from *other* native files
-        // notwithstanding. Gate on the file's own language (native `.brink`
-        // vs ink), not on whether the harvest happens to be empty right now:
-        // a native file with zero declared cues anywhere in the project is
-        // still a genuine (if currently empty) cue position and must keep
-        // returning no items rather than falling back to ordinary symbols —
-        // exactly what `cue_name_completion_offers_nothing_but_harvested_cues`
-        // pins. Only an ink file — which can never mean a cue, regardless of
-        // harvest state — downgrades `ctx` to `General` here.
+        // A project without any cue yet offers nothing, rather than falling
+        // back to ordinary symbols.
         if matches!(ctx, CompletionContext::CueName) {
-            if is_native_path(&path) {
-                let projects = lock_db(&self.db);
-                let names = projects
-                    .project_for_path(&path)
-                    .map(brink_db::ProjectDb::harvest_completion_names);
-                drop(projects);
-                if let Some(names) = names {
-                    for cue in &names.cues {
-                        items.push(CompletionItem {
-                            label: cue.clone(),
-                            kind: Some(CompletionItemKind::CONSTANT),
-                            detail: Some("cue".to_owned()),
-                            ..Default::default()
-                        });
-                    }
-                }
-                return Ok(Some(CompletionResponse::Array(items)));
+            let names = self
+                .with_file(&path, |db, _| db.harvest_completion_names())
+                .unwrap_or_default();
+            for cue in &names.cues {
+                items.push(CompletionItem {
+                    label: cue.clone(),
+                    kind: Some(CompletionItemKind::CONSTANT),
+                    detail: Some("cue".to_owned()),
+                    ..Default::default()
+                });
             }
-            ctx = CompletionContext::General;
+            return Ok(Some(CompletionResponse::Array(items)));
         }
 
         // An `INCLUDE` path completes the files it can name (#3731), each an
         // edit over the whole path typed so far: clients replace only the
         // word at the caret otherwise, and a path's `/` and `.` split it.
-        // The native surface has no `INCLUDE`.
         if let CompletionContext::IncludePath { start } = ctx {
-            if !is_native_path(&path) {
-                let (files, main) = {
-                    let db = lock_db(&self.db);
-                    let main = db.main_path(&path).unwrap_or(&path).to_owned();
-                    (db.author_files_for_path(&path), main)
-                };
-                let source = &snap.source;
-                let items =
-                    include_completion_items(&path, &main, source, start, byte_offset, &files);
-                return Ok(Some(CompletionResponse::Array(items)));
-            }
-            ctx = CompletionContext::General;
+            let (files, main) = {
+                let db = lock_db(&self.db);
+                let main = db.main_path(&path).unwrap_or(&path).to_owned();
+                (db.author_files_for_path(&path), main)
+            };
+            let source = &snap.source;
+            let items = include_completion_items(&path, &main, source, start, byte_offset, &files);
+            return Ok(Some(CompletionResponse::Array(items)));
         }
 
         // For dotted paths, show only children of the specified knot.
@@ -2498,12 +2487,14 @@ impl LanguageServer for Backend {
             items.push(make_completion_item(info, None));
         }
 
-        // Stdlib slice 1 completion (docs/t1b-surface-spec.md §5, #589) —
-        // brink dialect only ("never offered in StrictInk"); an
+        // Stdlib slice 1 completion (docs/t1b-surface-spec.md §5, #589),
+        // except in strict ink; an
         // author-defined symbol of the same name is already offered above
         // (shadowing, per §5), so this only adds names.
-        for f in brink_ide::stdlib_completions(&ctx, self.dialect()) {
-            items.push(make_stdlib_completion_item(f));
+        if let Some(rules) = self.rules(&path) {
+            for f in brink_ide::stdlib_completions(&ctx, rules) {
+                items.push(make_stdlib_completion_item(f));
+            }
         }
 
         // Add synthetic DONE/END for divert context.

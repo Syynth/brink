@@ -1489,19 +1489,19 @@ impl InferPass<'_, '_> {
 
     /// Issue #2906: seed [`Self::temp_init_shapes`]'s fallback for an
     /// unannotated `~ temp name = expr` whose initializer resolved to a
-    /// concrete `Ty::Struct(name)` — the initializer-derived counterpart of
+    /// known type — the initializer-derived counterpart of
     /// [`Self::declare_temp`]'s ascription.
     ///
     /// A no-op (indeed, an explicit clear) whenever `t` carries its own
     /// ascription: that temp's shape already flows through `self.annotated`,
     /// checked first by `check_declared_field_assign_target`, so there is
     /// nothing for this fallback to usefully hold. Also clears (rather than
-    /// leaving stale) whenever `ty` is not `Ty::Struct(_)` — every branch
+    /// leaving stale) whenever `ty` isn't known — every branch
     /// re-keys `temp_init_shapes` for this variable unconditionally, so a
     /// same-named redeclaration in ink (`~ temp p = …` appearing twice in the same
     /// scope) always reflects only its own, freshest initializer shape.
     fn register_temp_init_shape(&mut self, t: &brink_ir::TempDecl, id: DefinitionId, ty: &Ty) {
-        if t.annotation.is_none() && matches!(ty, Ty::Struct(_)) {
+        if t.annotation.is_none() && !ty.is_unresolved() {
             self.temp_init_shapes.insert(id, ty.clone());
         } else {
             self.temp_init_shapes.remove(&id);
@@ -2316,8 +2316,8 @@ impl InferPass<'_, '_> {
     }
 
     /// The type of reading `fields` in turn from a value of type `head`.
-    /// `Unknown` when the struct or the field isn't known; a field the struct
-    /// is known not to have is also recorded. `inferred_temp` is the head
+    /// `Unknown` when a type or the field isn't known; a field that a known type
+    /// doesn't have is also recorded. `inferred_temp` is the head
     /// when it is an unannotated temp: see [`Self::unknown_field_reads`].
     fn read_fields(
         &mut self,
@@ -2331,7 +2331,7 @@ impl InferPass<'_, '_> {
         };
         let read = UnknownFieldRead {
             range: missing.field.range,
-            shape: missing.shape,
+            on: missing.on,
             field: missing.field.text.clone(),
         };
         self.unknown_field_reads.push((read, inferred_temp));

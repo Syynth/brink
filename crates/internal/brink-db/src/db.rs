@@ -768,6 +768,13 @@ impl ProjectDb {
         })
     }
 
+    /// Which set of rules a file follows. `None` for a file that isn't here.
+    pub fn rules(&self, id: FileId) -> Option<brink_analyzer::RuleSet> {
+        let opts = self.analysis_options();
+        self.file_path(id)
+            .map(|path| crate::queries::file_rules(path, opts))
+    }
+
     /// The root of the single native project: the file whose **path** sorts
     /// first (`FileId` breaking a tie that paths cannot actually produce).
     /// `None` when the db holds no native file.

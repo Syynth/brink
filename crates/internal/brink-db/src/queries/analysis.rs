@@ -144,7 +144,7 @@ pub(crate) fn per_file_diagnostics_query(
         return Arc::new(Vec::new());
     }
     let file_id = file.file_id(db);
-    let hir = &lowered_query(db, project, file).hir;
+    let lowered = lowered_query(db, project, file);
     let (file_resolutions, _diags) = resolve_query(db, project, file);
     let index = resolution_index_query(db, project);
     let opts = project.analysis_options(db);
@@ -164,7 +164,8 @@ pub(crate) fn per_file_diagnostics_query(
     let scope = file_import_scope_query(db, project, file);
     Arc::new(brink_analyzer::per_file_diagnostics(
         file_id,
-        hir,
+        &lowered.hir,
+        &lowered.manifest,
         file_resolutions,
         index,
         file_checks(db, project, file),
@@ -1044,21 +1045,15 @@ pub(crate) fn whole_project_diagnostics_query(
     // recompute inference from scratch via `infer_project` — the "inference
     // finally has a consumer" seam the per-def/per-SCC decomposition (FG-2,
     // FG-2.1) exists for. A project with no strictly typed file never asks.
-    let strict_inputs: Vec<(FileId, &HirFile, Checks)> = project
-        .files(db)
-        .iter()
-        .filter(|f| is_source_file(f.path(db)))
-        .map(|f| {
-            (
-                f.file_id(db),
-                &lowered_query(db, project, *f).hir,
-                file_checks(db, project, *f),
-            )
-        })
-        .collect();
+    let mut strict_inputs = Vec::new();
+    for_each_source_file(db, project, |file| {
+        let lowered = lowered_query(db, project, file);
+        let checks = file_checks(db, project, file);
+        strict_inputs.push((file.file_id(db), &lowered.hir, &lowered.manifest, checks));
+    });
     let strict_inference = strict_inputs
         .iter()
-        .any(|(_, _, checks)| checks.strict_types == StrictTypes::On)
+        .any(|(.., checks)| checks.strict_types == StrictTypes::On)
         .then(|| type_inference_query(db, project).as_ref());
     diagnostics.extend(brink_analyzer::strict_diagnostics(
         &strict_inputs,

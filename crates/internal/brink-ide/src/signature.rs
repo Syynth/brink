@@ -87,9 +87,8 @@ pub fn signature_help(
 
 /// Like [`signature_help`], but additionally recognizes a call to a T1b
 /// stdlib slice 1 function (docs/t1b-surface-spec.md §5) when no analyzer
-/// symbol resolves the name — gated to [`brink_analyzer::Dialect::Brink`]
-/// only, mirroring [`crate::completion::stdlib_completions`]'s "never
-/// offered in `StrictInk`" rule. An author-defined symbol of the same name
+/// symbol resolves the name — except in strict ink, mirroring
+/// [`crate::completion::stdlib_completions`]. An author-defined symbol of the same name
 /// always wins (checked first, via the same lookup [`signature_help`] uses),
 /// matching §5's shadow-with-warning rule.
 ///
@@ -97,16 +96,16 @@ pub fn signature_help(
 /// lvalue-mutator rule), producing e.g. `push(a: lvalue, v)` for `push` —
 /// the exact shape docs/t1b-surface-spec.md §5 and the issue text call out.
 #[must_use]
-pub fn signature_help_with_dialect(
+pub fn signature_help_with_builtins(
     analysis: &AnalysisResult,
     source: &str,
     byte_offset: usize,
-    dialect: brink_analyzer::Dialect,
+    rules: brink_analyzer::RuleSet,
 ) -> Option<SignatureInfo> {
     if let Some(sig) = signature_help(analysis, source, byte_offset) {
         return Some(sig);
     }
-    if dialect != brink_analyzer::Dialect::Brink {
+    if rules == brink_analyzer::RuleSet::StrictInk {
         return None;
     }
     let (func_name, active_param) = find_call_context(source, byte_offset)?;
@@ -238,7 +237,7 @@ pub fn argument_value_completions(
 mod tests {
     use crate::session::IdeSession;
 
-    use super::{signature_help, signature_help_with_dialect};
+    use super::{signature_help, signature_help_with_builtins};
 
     #[test]
     fn signature_help_shows_inline_types() {
@@ -605,9 +604,13 @@ mod tests {
         let analysis = session.analysis().expect("analysis");
 
         let offset = src.find("push(").expect("call present") + "push(".len();
-        let sig =
-            signature_help_with_dialect(analysis, src, offset, brink_analyzer::Dialect::Brink)
-                .expect("stdlib signature help");
+        let sig = signature_help_with_builtins(
+            analysis,
+            src,
+            offset,
+            brink_analyzer::RuleSet::ExtendedInk,
+        )
+        .expect("stdlib signature help");
         assert_eq!(sig.label, "push(a: lvalue, v)");
         assert_eq!(sig.parameters[0].label, "a: lvalue");
         assert_eq!(sig.parameters[1].label, "v");
@@ -622,9 +625,13 @@ mod tests {
         let analysis = session.analysis().expect("analysis");
 
         let offset = src.find("\"k\"").expect("second arg present");
-        let sig =
-            signature_help_with_dialect(analysis, src, offset, brink_analyzer::Dialect::Brink)
-                .expect("stdlib signature help");
+        let sig = signature_help_with_builtins(
+            analysis,
+            src,
+            offset,
+            brink_analyzer::RuleSet::ExtendedInk,
+        )
+        .expect("stdlib signature help");
         assert_eq!(sig.label, "insert(x: lvalue, k_or_i, v)");
         assert_eq!(sig.active_parameter, 1);
     }
@@ -638,7 +645,7 @@ mod tests {
 
         let offset = src.find("push(").expect("call present") + "push(".len();
         assert!(
-            signature_help_with_dialect(analysis, src, offset, brink_analyzer::Dialect::StrictInk)
+            signature_help_with_builtins(analysis, src, offset, brink_analyzer::RuleSet::StrictInk)
                 .is_none(),
             "strict-ink must never see stdlib signature help"
         );
@@ -661,9 +668,13 @@ mod tests {
         let analysis = session.analysis().expect("analysis");
 
         let offset = src.rfind("push(1, 2)").expect("call present") + "push(".len();
-        let sig =
-            signature_help_with_dialect(analysis, src, offset, brink_analyzer::Dialect::Brink)
-                .expect("signature help");
+        let sig = signature_help_with_builtins(
+            analysis,
+            src,
+            offset,
+            brink_analyzer::RuleSet::ExtendedInk,
+        )
+        .expect("signature help");
         assert_eq!(
             sig.label, "push(a, v)",
             "the user's own push, not the stdlib mutator"
