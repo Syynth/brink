@@ -66,8 +66,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use brink_analyzer::{LintLevel, LintPolicy};
 use brink_compiler::{AnalysisOptions, DiagnosticCode, Dialect, TypePolicy};
+use brink_compiler::{LintLevel, LintPolicy};
 use brink_ir::host_manifest::{
     BaseType, Constraint, HostManifest, ManifestExternal, ManifestParam, SemanticTypeDef, TypeRef,
 };
@@ -320,7 +320,7 @@ fn e014_bare_tilde_logic_line_warns() {
 
 /// #1162: a `[lints] E014 = "hint"` policy must reach `CompileOutput::
 /// warnings` with `ResolvedDiagnostic::severity == Severity::Hint` — the CLI
-/// renderer's actual input, not just `brink_analyzer::effective_severity`
+/// renderer's actual input, not just `brink_compiler::effective_severity`
 /// called in isolation. Must stay non-blocking exactly like the `Warning`
 /// it's demoted from (`compile` still returns `Ok`).
 #[test]

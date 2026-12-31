@@ -530,7 +530,7 @@ mod tests {
     use crate::fix::fixes_at;
     use crate::session::IdeSession;
 
-    fn session_with(dialect: brink_analyzer::Dialect, path: &str, src: &str) -> IdeSession {
+    fn session_with(dialect: brink_db::Dialect, path: &str, src: &str) -> IdeSession {
         let mut session = IdeSession::new();
         session.set_language_dialect(dialect);
         session.update_source(path, src.to_string());
@@ -562,7 +562,7 @@ mod tests {
         // so the Safe trim keeps `"Bob"` and removes the leading `"Al"`.
         let src =
             format!("{GREET}=== main ===\n~ temp r = greet(\"Al\", \"Bob\")\n{{r}}\n-> DONE\n");
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", &src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", &src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("greet(\"Al\"").expect("cursor site")).expect("fits");
         let cx = FixCx::new(session.db());
@@ -589,7 +589,7 @@ mod tests {
         let side_effecting = format!(
             "{GREET}=== function sideEffect() ===\n~ return \"z\"\n\n=== main ===\n~ temp r = greet(sideEffect(), \"Bob\")\n{{r}}\n-> DONE\n"
         );
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", &side_effecting);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", &side_effecting);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(
             side_effecting
@@ -605,7 +605,7 @@ mod tests {
     fn e031_reanalysis_clears_the_diagnostic() {
         let src =
             format!("{GREET}=== main ===\n~ temp r = greet(\"Al\", \"Bob\")\n{{r}}\n-> DONE\n");
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", &src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", &src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("greet(\"Al\"").expect("cursor site")).expect("fits");
         let cx = FixCx::new(session.db());
@@ -613,7 +613,7 @@ mod tests {
         assert_eq!(fixes.len(), 1);
         let patched = applied(&src, &fixes[0]);
 
-        let after = session_with(brink_analyzer::Dialect::Brink, "test.ink", &patched);
+        let after = session_with(brink_db::Dialect::Brink, "test.ink", &patched);
         let file = after.file_id("test.ink").expect("file id");
         let diags = after.db().diagnostics(file).expect("diagnostics");
         assert!(
@@ -625,7 +625,7 @@ mod tests {
     #[test]
     fn e031_no_offer_when_arity_matches() {
         let src = format!("{GREET}=== main ===\n~ temp r = greet(\"Al\")\n-> DONE\n");
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", &src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", &src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("greet(\"Al\")").expect("cursor site")).expect("fits");
         let cx = FixCx::new(session.db());
@@ -639,7 +639,7 @@ mod tests {
     #[test]
     fn e176_ink_drops_the_leading_excess_argument() {
         let src = format!("{ACCUSE}=== main ===\n-> accuse(\"Hastings\", \"Poirot\")\n");
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", &src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", &src);
         let file = session.file_id("test.ink").expect("file id");
         let off =
             u32::try_from(src.find("accuse(\"Hastings\"").expect("cursor site")).expect("fits");
@@ -664,7 +664,7 @@ mod tests {
         let src = format!(
             "{ACCUSE}=== function sideEffect() ===\n~ return \"z\"\n\n=== main ===\n-> accuse(sideEffect(), \"Poirot\")\n"
         );
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", &src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", &src);
         let file = session.file_id("test.ink").expect("file id");
         let off =
             u32::try_from(src.find("accuse(sideEffect()").expect("cursor site")).expect("fits");
@@ -675,7 +675,7 @@ mod tests {
     #[test]
     fn e176_reanalysis_clears_the_diagnostic() {
         let src = format!("{ACCUSE}=== main ===\n-> accuse(\"Hastings\", \"Poirot\")\n");
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", &src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", &src);
         let file = session.file_id("test.ink").expect("file id");
         let off =
             u32::try_from(src.find("accuse(\"Hastings\"").expect("cursor site")).expect("fits");
@@ -684,7 +684,7 @@ mod tests {
         assert_eq!(fixes.len(), 1);
         let patched = applied(&src, &fixes[0]);
 
-        let after = session_with(brink_analyzer::Dialect::Brink, "test.ink", &patched);
+        let after = session_with(brink_db::Dialect::Brink, "test.ink", &patched);
         let file = after.file_id("test.ink").expect("file id");
         let diags = after.db().diagnostics(file).expect("diagnostics");
         assert!(
@@ -696,7 +696,7 @@ mod tests {
     #[test]
     fn e176_no_offer_when_arity_matches() {
         let src = format!("{ACCUSE}=== main ===\n-> accuse(\"Hastings\")\n");
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", &src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", &src);
         let file = session.file_id("test.ink").expect("file id");
         let off =
             u32::try_from(src.find("accuse(\"Hastings\")").expect("cursor site")).expect("fits");
@@ -709,7 +709,7 @@ mod tests {
     #[test]
     fn e031_native_drops_the_leading_excess_arguments() {
         let src = "fn greet(name) >{\n  return \"Hi \" + name\n}\n\nflow main() {\n  ~ let r = greet(\"Al\", \"Bob\")\n  {r}\n  -> END\n}\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.brink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.brink", src);
         let file = session.file_id("test.brink").expect("file id");
         let off = u32::try_from(src.find("greet(\"Al\"").expect("cursor site")).expect("fits");
         let cx = FixCx::new(session.db());
@@ -731,7 +731,7 @@ mod tests {
     #[test]
     fn e176_native_drops_the_leading_excess_argument() {
         let src = "flow accuse(who) {\n  I accuse {who}!\n}\n\nflow main() {\n  -> accuse(\"Hastings\", \"Poirot\")\n}\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.brink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.brink", src);
         let file = session.file_id("test.brink").expect("file id");
         let off =
             u32::try_from(src.find("accuse(\"Hastings\"").expect("cursor site")).expect("fits");
@@ -765,7 +765,7 @@ mod tests {
         // program's actual one, so no fix may be offered here.
         let src =
             format!("{GREET}=== main ===\n~ temp r = 1 + greet(\"Al\", \"Bob\")\n{{r}}\n-> DONE\n");
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", &src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", &src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("greet(\"Al\"").expect("cursor site")).expect("fits");
         let cx = FixCx::new(session.db());
@@ -777,7 +777,7 @@ mod tests {
         // Native counterpart — proves `native_call_is_isolated` guards the
         // same shape (`~ let r = 1 + greet(...)`), not just ink's.
         let src = "fn greet(name) >{\n  return \"Hi \" + name\n}\n\nflow main() {\n  ~ let r = 1 + greet(\"Al\", \"Bob\")\n  {r}\n  -> END\n}\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.brink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.brink", src);
         let file = session.file_id("test.brink").expect("file id");
         let off = u32::try_from(src.find("greet(\"Al\"").expect("cursor site")).expect("fits");
         let cx = FixCx::new(session.db());
@@ -795,7 +795,7 @@ mod tests {
         // trim (`heal(hp, 5)`) would make arg0 bind `h` for real and
         // `{hp}` become `15`. No fix may be offered here.
         let src = "VAR hp = 10\n=== function heal(ref h, amt) ===\n~ h = h + amt\n~ return h\n\n=== main ===\n~ temp r = heal(hp, hp, 5)\n{hp}\n-> DONE\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("heal(hp, hp").expect("cursor site")).expect("fits");
         let cx = FixCx::new(session.db());
@@ -812,7 +812,7 @@ mod tests {
         // target over-supplied with one argument trims to a bare `()`,
         // and the result must still parse and clear the diagnostic.
         let src = format!("{SHOUT}=== main ===\n~ temp r = shout(\"extra\")\n{{r}}\n-> DONE\n");
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", &src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", &src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("shout(\"extra\")").expect("cursor site")).expect("fits");
         let cx = FixCx::new(session.db());
@@ -824,7 +824,7 @@ mod tests {
             format!("{SHOUT}=== main ===\n~ temp r = shout()\n{{r}}\n-> DONE\n")
         );
 
-        let after = session_with(brink_analyzer::Dialect::Brink, "test.ink", &patched);
+        let after = session_with(brink_db::Dialect::Brink, "test.ink", &patched);
         let after_file = after.file_id("test.ink").expect("file id");
         let parse = brink_syntax::parse(&patched);
         assert!(
@@ -842,7 +842,7 @@ mod tests {
     #[test]
     fn e031_native_zero_params_drops_every_argument() {
         let src = "fn shout() >{\n  return \"Yo!\"\n}\n\nflow main() {\n  ~ let r = shout(\"extra\")\n  {r}\n  -> END\n}\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.brink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.brink", src);
         let file = session.file_id("test.brink").expect("file id");
         let off = u32::try_from(src.find("shout(\"extra\")").expect("cursor site")).expect("fits");
         let cx = FixCx::new(session.db());
@@ -854,7 +854,7 @@ mod tests {
             "fn shout() >{\n  return \"Yo!\"\n}\n\nflow main() {\n  ~ let r = shout()\n  {r}\n  -> END\n}\n"
         );
 
-        let after = session_with(brink_analyzer::Dialect::Brink, "test.brink", &patched);
+        let after = session_with(brink_db::Dialect::Brink, "test.brink", &patched);
         let after_file = after.file_id("test.brink").expect("file id");
         let parse = brink_syntax_native::parse(&patched);
         assert!(
@@ -874,7 +874,7 @@ mod tests {
         // A weave `Label` (`- (lbl)`) declares no params at all — the
         // `E176` shape of the same `expected == 0` arm.
         let src = "=== target ===\n= stitch\n- (lbl)\nHello\n-> DONE\n\n=== main ===\n-> target.stitch.lbl(\"extra\")\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("target.stitch.lbl").expect("cursor site")).expect("fits");
         let cx = FixCx::new(session.db());
@@ -891,7 +891,7 @@ mod tests {
             "=== target ===\n= stitch\n- (lbl)\nHello\n-> DONE\n\n=== main ===\n-> target.stitch.lbl()\n"
         );
 
-        let after = session_with(brink_analyzer::Dialect::Brink, "test.ink", &patched);
+        let after = session_with(brink_db::Dialect::Brink, "test.ink", &patched);
         let after_file = after.file_id("test.ink").expect("file id");
         let parse = brink_syntax::parse(&patched);
         assert!(
@@ -913,7 +913,7 @@ mod tests {
         // `ink_divert_args` handles `ThreadStart` (`<- knot(args)`) as well
         // as a plain divert — previously untested.
         let src = format!("{ACCUSE}=== main ===\n<- accuse(\"Hastings\", \"Poirot\")\n");
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", &src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", &src);
         let file = session.file_id("test.ink").expect("file id");
         let off =
             u32::try_from(src.find("accuse(\"Hastings\"").expect("cursor site")).expect("fits");
@@ -937,7 +937,7 @@ mod tests {
         // `native_divert_args` handles `Splice` (native's `<- knot(args)`
         // inside a `{? … }` choice point) — previously untested.
         let src = "flow options(a, b) {\n  {a} {b}\n}\n\nflow main() {\n  {?\n    <- options(\"gold\", 2, 3)\n  }\n}\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.brink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.brink", src);
         let file = session.file_id("test.brink").expect("file id");
         let off = u32::try_from(src.find("options(\"gold\"").expect("cursor site")).expect("fits");
         let cx = FixCx::new(session.db());
@@ -962,7 +962,7 @@ mod tests {
         // untested as its own shape.
         let src =
             format!("{ACCUSE}=== main ===\n-> accuse(\"Hastings\", \"Poirot\") ->\n-> DONE\n");
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", &src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", &src);
         let file = session.file_id("test.ink").expect("file id");
         let off =
             u32::try_from(src.find("accuse(\"Hastings\"").expect("cursor site")).expect("fits");
@@ -989,7 +989,7 @@ mod tests {
         // was wrong, and `brink play` on `before`/`after` (both print `3`)
         // for the empirical proof behind it.
         let src = "-> a ->\n=== a ===\n->-> b(5, 3)\n=== b(x) ===\n{x}\n-> END\n";
-        let session = session_with(brink_analyzer::Dialect::Brink, "test.ink", src);
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("b(5, 3)").expect("cursor site")).expect("fits");
         let cx = FixCx::new(session.db());

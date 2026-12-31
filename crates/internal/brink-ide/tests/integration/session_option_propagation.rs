@@ -11,7 +11,7 @@
 //! the declared dialect, typed-mode policy, `[lints]` table and host manifest
 //! were silently absent on exactly the surface the editor renders from.
 
-use brink_analyzer::{Dialect, TypePolicy};
+use brink_db::{Dialect, TypePolicy};
 use brink_ide::session::IdeSession;
 use brink_ir::DiagnosticCode;
 

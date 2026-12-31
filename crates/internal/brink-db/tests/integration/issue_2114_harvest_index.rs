@@ -9,7 +9,7 @@
 //! the whole project, and that this holds with zero conventions module and
 //! zero host manifest registered (the "harvest by default" half of §5).
 
-use brink_analyzer::AnalysisOptions;
+use brink_db::AnalysisOptions;
 use brink_db::ProjectDb;
 use brink_ir::{HostManifest, ManifestSpanAttr, ManifestSpanKind};
 

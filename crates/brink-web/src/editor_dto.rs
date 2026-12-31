@@ -708,21 +708,21 @@ pub(crate) fn inlay_hint_kind_str(kind: &brink_ide::inlay_hints::InlayHintKind) 
 /// (#3871). The file path comes from the resolved diagnostic itself, so an
 /// included file's error lands on the right tab.
 ///
-/// `lints` is the project's resolved [`brink_analyzer::LintPolicy`] — `severity` renders the
-/// [`brink_analyzer::effective_severity`] (issue #1367: a `[lints]`
+/// `lints` is the project's resolved [`brink_db::LintPolicy`] — `severity` renders the
+/// [`brink_db::effective_severity`] (issue #1367: a `[lints]`
 /// re-leveled code must display at its overridden severity, not the raw
 /// [`brink_ir::DiagnosticCode::severity`] default).
 pub(crate) fn diagnostic_to_js(
     d: &brink_compiler::ResolvedDiagnostic,
     index: &Utf16Index<'_>,
-    lints: &brink_analyzer::LintPolicy,
+    lints: &brink_db::LintPolicy,
 ) -> Option<DiagnosticJs> {
     // `None` when `[lints]` sets the code to `allow` — the diagnostic is
     // suppressed and must not reach the editor at all (#3173). Returning
     // `Option` rather than formatting whatever `effective_severity` gives
     // back: `format!("{:?}", …)` of an `Option` would have put the literal
     // string `Some(Warning)` on the wire.
-    let severity = brink_analyzer::effective_severity(d.code, lints)?;
+    let severity = brink_db::effective_severity(d.code, lints)?;
     Some(DiagnosticJs {
         message: d.message.clone(),
         start: index.byte_to_utf16(d.range.start().into()),
@@ -758,18 +758,15 @@ mod diagnostic_to_js_tests {
     #[test]
     fn diagnostic_to_js_respects_lints_override() {
         let d = diag(brink_ir::DiagnosticCode::E014);
-        let no_override = diagnostic_to_js(
-            &d,
-            &Utf16Index::new("x"),
-            &brink_analyzer::LintPolicy::default(),
-        )
-        .expect("not suppressed by these lints");
+        let no_override =
+            diagnostic_to_js(&d, &Utf16Index::new("x"), &brink_db::LintPolicy::default())
+                .expect("not suppressed by these lints");
         assert_eq!(no_override.severity, "Warning");
 
-        let mut lints = brink_analyzer::LintPolicy::default();
+        let mut lints = brink_db::LintPolicy::default();
         lints
             .overrides
-            .insert("E014".to_owned(), brink_analyzer::LintLevel::Deny);
+            .insert("E014".to_owned(), brink_db::LintLevel::Deny);
         let overridden = diagnostic_to_js(&d, &Utf16Index::new("x"), &lints)
             .expect("not suppressed by these lints");
         assert_eq!(overridden.severity, "Error");
@@ -784,18 +781,15 @@ mod diagnostic_to_js_tests {
     #[test]
     fn diagnostic_to_js_suppresses_a_compat_deny_code_set_to_allow() {
         let d = diag(brink_ir::DiagnosticCode::E194);
-        let no_override = diagnostic_to_js(
-            &d,
-            &Utf16Index::new("x"),
-            &brink_analyzer::LintPolicy::default(),
-        )
-        .expect("Error by default — not suppressed with no [lints] entry");
+        let no_override =
+            diagnostic_to_js(&d, &Utf16Index::new("x"), &brink_db::LintPolicy::default())
+                .expect("Error by default — not suppressed with no [lints] entry");
         assert_eq!(no_override.severity, "Error");
 
-        let mut lints = brink_analyzer::LintPolicy::default();
+        let mut lints = brink_db::LintPolicy::default();
         lints
             .overrides
-            .insert("E194".to_owned(), brink_analyzer::LintLevel::Allow);
+            .insert("E194".to_owned(), brink_db::LintLevel::Allow);
         assert!(
             diagnostic_to_js(&d, &Utf16Index::new("x"), &lints).is_none(),
             "an Error-default compat-deny code set to allow must vanish from the Problems panel, \
@@ -812,18 +806,18 @@ mod diagnostic_to_js_tests {
     fn diagnostic_to_js_renders_info_and_hint_tiers() {
         let d = diag(brink_ir::DiagnosticCode::E014);
 
-        let mut info_lints = brink_analyzer::LintPolicy::default();
+        let mut info_lints = brink_db::LintPolicy::default();
         info_lints
             .overrides
-            .insert("E014".to_owned(), brink_analyzer::LintLevel::Info);
+            .insert("E014".to_owned(), brink_db::LintLevel::Info);
         let info = diagnostic_to_js(&d, &Utf16Index::new("x"), &info_lints)
             .expect("not suppressed by these lints");
         assert_eq!(info.severity, "Info");
 
-        let mut hint_lints = brink_analyzer::LintPolicy::default();
+        let mut hint_lints = brink_db::LintPolicy::default();
         hint_lints
             .overrides
-            .insert("E014".to_owned(), brink_analyzer::LintLevel::Hint);
+            .insert("E014".to_owned(), brink_db::LintLevel::Hint);
         let hint = diagnostic_to_js(&d, &Utf16Index::new("x"), &hint_lints)
             .expect("not suppressed by these lints");
         assert_eq!(hint.severity, "Hint");

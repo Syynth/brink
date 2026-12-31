@@ -6,8 +6,9 @@
 
 use std::sync::Arc;
 
-use brink_analyzer::{AnalysisOptions, Dialect, Ty, TypePolicy, declared_lambdas_def_id};
+use brink_analyzer::{Ty, declared_lambdas_def_id};
 use brink_db::ProjectDb;
+use brink_db::{AnalysisOptions, Dialect, TypePolicy};
 use brink_ir::{DiagnosticCode, FileId};
 
 fn project(source: &str) -> (ProjectDb, FileId) {

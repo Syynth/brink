@@ -360,9 +360,9 @@ mod tests {
     /// A `ProjectDb` under the analysis posture the native harness uses.
     fn native_db() -> ProjectDb {
         let mut db = ProjectDb::new();
-        db.set_analysis_options(brink_analyzer::AnalysisOptions {
-            dialect: brink_analyzer::Dialect::Brink,
-            ..brink_analyzer::AnalysisOptions::default()
+        db.set_analysis_options(brink_db::AnalysisOptions {
+            dialect: brink_db::Dialect::Brink,
+            ..brink_db::AnalysisOptions::default()
         });
         db
     }

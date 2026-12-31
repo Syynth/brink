@@ -1339,7 +1339,7 @@ fn start(
     // options carry `AnalysisOptions`'s release default, and this compile
     // reads those — so it is asked for here, at the one call that runs a
     // story, rather than read from `IdeSession::emit_debug_info`.
-    let options = brink_analyzer::AnalysisOptions {
+    let options = brink_db::AnalysisOptions {
         emit_debug_info: true,
         ..session.db().analysis_options().clone()
     };

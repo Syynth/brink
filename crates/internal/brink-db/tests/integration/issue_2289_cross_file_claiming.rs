@@ -13,7 +13,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_analyzer::AnalysisOptions;
+use brink_db::AnalysisOptions;
 use brink_db::ProjectDb;
 use brink_ir::{Diagnostic, DiagnosticCode, ElementKind, Severity};
 
@@ -88,7 +88,7 @@ fn a_handler_in_the_conventions_module_claims_a_line_in_another_file() {
 fn a_content_capture_in_another_file_passes_strict_types() {
     let mut db = ProjectDb::new();
     db.set_analysis_options(AnalysisOptions {
-        dialect: brink_analyzer::Dialect::Brink,
+        dialect: brink_db::Dialect::Brink,
         ..opts_with_conventions("conventions.brink")
     });
     db.set_file(

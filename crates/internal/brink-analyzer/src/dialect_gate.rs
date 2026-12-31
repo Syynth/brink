@@ -4,7 +4,7 @@
 //! `~ { … }` blocks, `#[…]`/`#{…}` sigil literals, postfix indexing — and
 //! `brink-ir` always lowers it to HIR (shared, dialect-agnostic prefix of the
 //! pipeline). Whether those constructs are *allowed* is decided here, after
-//! HIR lowering, using the caller's declared [`Dialect`]:
+//! HIR lowering, when the caller asks for it ([`crate::Checks::reject_extensions`]):
 //!
 //! - `StrictInk` (the default): every extension construct is a targeted
 //!   error at its exact span — "brink extension" (`E051`). This is the
@@ -43,13 +43,6 @@ use brink_ir::{
 
 use crate::determinism::LookupSet;
 
-// `Dialect` is defined in `brink-project-config` — it is a project-policy
-// type, more primitive than the analyzer that consumes it, and keeping it
-// there is what lets that crate publish without depending on this one
-// (#1234). Re-exported here so every existing `brink_analyzer::Dialect` /
-// `dialect_gate::Dialect` path keeps working unchanged.
-pub use brink_project_config::Dialect;
-
 /// Walk every file's HIR and emit an `E051` diagnostic for each brink
 /// extension construct found: a `~ { … }` block, a `#[…]`/`#{…}` sigil
 /// literal, postfix indexing, or an unresolved call to a T1b stdlib slice 1
@@ -58,7 +51,7 @@ pub use brink_project_config::Dialect;
 /// condition, a string interpolation, …).
 ///
 /// `resolutions` is the project's already-computed resolution result
-/// (`brink_analyzer::resolve`/`analyze_with_options` runs resolution before
+/// (`brink_analyzer::resolve`/`analyze_with` runs resolution before
 /// this gate) — needed only for the stdlib-call check, which can't tell
 /// "the builtin" from "an author's own function of the same name" from
 /// syntax alone.

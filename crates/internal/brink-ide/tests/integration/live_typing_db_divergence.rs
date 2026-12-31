@@ -23,7 +23,7 @@
 //!    order), and `options_reach_the_db_without_a_post_edit_setter` pins
 //!    the closure directly.
 
-use brink_analyzer::{Dialect, TypePolicy};
+use brink_db::{Dialect, TypePolicy};
 use brink_ide::session::IdeSession;
 use brink_ir::{Diagnostic, DiagnosticCode};
 

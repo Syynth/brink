@@ -445,7 +445,7 @@ The **Tier 1 + closed Tier 2 MVP** is implemented. What shipped:
   mismatch, E042 closed-domain (enum/range) violation. Literals-only — no false
   positives on dynamic values.
 - **Severity flag** (`ExternalCheckSeverity { Error (default), Off }`) plumbed
-  through `analyze_with_options`, `IdeSession::set_external_check`,
+  through `AnalysisOptions`, `IdeSession::set_external_check`,
   `EditorSession::set_external_check`, and `brink-compiler::compile_with_options`
   (the "compiler flag" — gated behind the `test-util` feature since #2168;
   production callers go through `brink_environment::compile` instead). `Off`
@@ -491,7 +491,7 @@ The **Tier 1 + closed Tier 2 MVP** is implemented. What shipped:
 
 **Resolved forks:** (1) metadata lives in side-tables (`SymbolManifest.
 external_docs` per-file; `AnalysisResult.external_meta` merged) — `SymbolInfo`
-stays lean; (2) the manifest is an explicit `analyze_with_options(files, opts)`
+stays lean; (2) the manifest is an explicit `AnalysisOptions`
 argument (non-breaking: `analyze(files)` delegates with defaults), not a
 `ProjectDb` input.
 

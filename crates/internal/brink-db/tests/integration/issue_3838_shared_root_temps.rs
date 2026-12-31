@@ -5,8 +5,8 @@
 
 use std::sync::Arc;
 
-use brink_analyzer::{AnalysisOptions, Dialect, TypePolicy};
 use brink_db::ProjectDb;
+use brink_db::{AnalysisOptions, Dialect, TypePolicy};
 
 fn project(files: &[(&str, &str)]) -> ProjectDb {
     let mut db = ProjectDb::new();

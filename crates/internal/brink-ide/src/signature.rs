@@ -100,12 +100,12 @@ pub fn signature_help_with_builtins(
     analysis: &AnalysisResult,
     source: &str,
     byte_offset: usize,
-    rules: brink_analyzer::RuleSet,
+    rules: brink_db::RuleSet,
 ) -> Option<SignatureInfo> {
     if let Some(sig) = signature_help(analysis, source, byte_offset) {
         return Some(sig);
     }
-    if rules == brink_analyzer::RuleSet::StrictInk {
+    if rules == brink_db::RuleSet::StrictInk {
         return None;
     }
     let (func_name, active_param) = find_call_context(source, byte_offset)?;
@@ -604,13 +604,9 @@ mod tests {
         let analysis = session.analysis().expect("analysis");
 
         let offset = src.find("push(").expect("call present") + "push(".len();
-        let sig = signature_help_with_builtins(
-            analysis,
-            src,
-            offset,
-            brink_analyzer::RuleSet::ExtendedInk,
-        )
-        .expect("stdlib signature help");
+        let sig =
+            signature_help_with_builtins(analysis, src, offset, brink_db::RuleSet::ExtendedInk)
+                .expect("stdlib signature help");
         assert_eq!(sig.label, "push(a: lvalue, v)");
         assert_eq!(sig.parameters[0].label, "a: lvalue");
         assert_eq!(sig.parameters[1].label, "v");
@@ -625,13 +621,9 @@ mod tests {
         let analysis = session.analysis().expect("analysis");
 
         let offset = src.find("\"k\"").expect("second arg present");
-        let sig = signature_help_with_builtins(
-            analysis,
-            src,
-            offset,
-            brink_analyzer::RuleSet::ExtendedInk,
-        )
-        .expect("stdlib signature help");
+        let sig =
+            signature_help_with_builtins(analysis, src, offset, brink_db::RuleSet::ExtendedInk)
+                .expect("stdlib signature help");
         assert_eq!(sig.label, "insert(x: lvalue, k_or_i, v)");
         assert_eq!(sig.active_parameter, 1);
     }
@@ -645,7 +637,7 @@ mod tests {
 
         let offset = src.find("push(").expect("call present") + "push(".len();
         assert!(
-            signature_help_with_builtins(analysis, src, offset, brink_analyzer::RuleSet::StrictInk)
+            signature_help_with_builtins(analysis, src, offset, brink_db::RuleSet::StrictInk)
                 .is_none(),
             "strict-ink must never see stdlib signature help"
         );
@@ -668,13 +660,9 @@ mod tests {
         let analysis = session.analysis().expect("analysis");
 
         let offset = src.rfind("push(1, 2)").expect("call present") + "push(".len();
-        let sig = signature_help_with_builtins(
-            analysis,
-            src,
-            offset,
-            brink_analyzer::RuleSet::ExtendedInk,
-        )
-        .expect("signature help");
+        let sig =
+            signature_help_with_builtins(analysis, src, offset, brink_db::RuleSet::ExtendedInk)
+                .expect("signature help");
         assert_eq!(
             sig.label, "push(a, v)",
             "the user's own push, not the stdlib mutator"

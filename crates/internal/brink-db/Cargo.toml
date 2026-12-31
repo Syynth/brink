@@ -19,16 +19,17 @@ brink-ir = { workspace = true }
 brink-analyzer = { workspace = true }
 brink-codegen-inkb = { workspace = true }
 brink-format = { workspace = true }
+brink-project-config = { workspace = true }
 brink-source-tree = { workspace = true }
 rowan.workspace = true
 salsa.workspace = true
+serde.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
 # The dialect-parity gate builds a DialogueDialect from its pure-JSON
 # config form (#3064 B3) — test-only.
-serde.workspace = true
 serde_json.workspace = true
 
 [features]

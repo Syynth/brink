@@ -28,7 +28,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_analyzer::{AnalysisResult, TypePolicy};
+use brink_analyzer::AnalysisResult;
+use brink_db::TypePolicy;
 use brink_ide::session::IdeSession;
 use brink_ir::DiagnosticCode;
 
@@ -84,7 +85,7 @@ fn ink_arm_from_db(session: &IdeSession, db: &brink_db::ProjectDb) -> AnalysisRe
     let modules = db.module_map();
     let inputs = db.analysis_inputs();
     let refs: Vec<_> = inputs.iter().map(|(id, hir, m)| (*id, hir, m)).collect();
-    let checks = brink_analyzer::checks_for(brink_analyzer::RuleSet::for_ink(opts.dialect), &opts);
+    let checks = brink_db::checks_for(brink_db::RuleSet::for_ink(opts.dialect), &opts);
     let manifest_inputs: Vec<_> = refs.iter().map(|&(id, _hir, m)| (id, m, checks)).collect();
     let (index, mut diagnostics) =
         brink_analyzer::symbol_index_with_modules(&manifest_inputs, modules);
@@ -105,7 +106,15 @@ fn ink_arm_from_db(session: &IdeSession, db: &brink_db::ProjectDb) -> AnalysisRe
         .iter()
         .map(|&(id, hir, m)| (id, hir, m, checks))
         .collect();
-    brink_analyzer::finish_analysis(&refs, index, resolutions, diagnostics, &opts, None, &scopes)
+    brink_analyzer::finish_analysis(
+        &refs,
+        index,
+        resolutions,
+        diagnostics,
+        opts.host_checks(),
+        None,
+        &scopes,
+    )
 }
 
 #[test]

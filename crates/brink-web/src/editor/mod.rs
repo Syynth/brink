@@ -84,7 +84,7 @@ pub struct EditorSession {
     /// plain value, not an `Option<&_>`/reference. Since #611 it is also
     /// forwarded to `IdeSession::set_language_dialect`, so it gates the
     /// background analysis pass's `E051` diagnostic too.
-    dialect: brink_analyzer::Dialect,
+    dialect: brink_db::Dialect,
     /// Whether `set_language_dialect` has been called explicitly on this
     /// session (#1005). `apply_project_config` skips `dialect` when true —
     /// explicit API calls always override a discovered `brink.toml`'s
@@ -99,7 +99,7 @@ pub struct EditorSession {
     /// the same code in `file_lint_policy` — applied via
     /// `reapply_lint_overrides` under the #1005 explicit-over-file-over-default
     /// precedence rule.
-    lint_overrides: BTreeMap<String, brink_analyzer::LintLevel>,
+    lint_overrides: BTreeMap<String, brink_db::LintLevel>,
     /// Explicit `deny-warnings` override (issue #1417), parallel to
     /// `lint_overrides`. `None` means unset — `file_lint_policy.deny_warnings`
     /// (or `false`, absent a file) applies.
@@ -167,7 +167,7 @@ impl EditorSession {
             docs: BTreeMap::new(),
             next_doc_id: 1,
             fold_runs_enabled: false,
-            dialect: brink_analyzer::Dialect::StrictInk,
+            dialect: brink_db::Dialect::StrictInk,
             dialect_explicit: false,
             types_explicit: false,
             lint_overrides: BTreeMap::new(),
@@ -319,8 +319,8 @@ impl EditorSession {
     /// (like `set_external_check`/`set_semantic_type_check`).
     pub fn set_language_dialect(&mut self, value: &str) {
         self.dialect = match value {
-            "brink" => brink_analyzer::Dialect::Brink,
-            _ => brink_analyzer::Dialect::StrictInk,
+            "brink" => brink_db::Dialect::Brink,
+            _ => brink_db::Dialect::StrictInk,
         };
         self.dialect_explicit = true;
         self.session.set_language_dialect(self.dialect);
@@ -352,8 +352,8 @@ impl EditorSession {
     /// points — behavior no wasm consumer could previously reach at all.
     pub fn set_type_policy(&mut self, value: &str) {
         let types = match value {
-            "strict" => brink_analyzer::TypePolicy::Strict,
-            "gradual" => brink_analyzer::TypePolicy::Gradual,
+            "strict" => brink_db::TypePolicy::Strict,
+            "gradual" => brink_db::TypePolicy::Gradual,
             // Unrecognized: behave like unset — keep the dialect-keyed
             // default (and any earlier explicit choice) in effect.
             _ => return,
@@ -396,19 +396,19 @@ impl EditorSession {
         for (code, level) in raw {
             match level.as_str() {
                 "deny" => {
-                    overrides.insert(code, brink_analyzer::LintLevel::Deny);
+                    overrides.insert(code, brink_db::LintLevel::Deny);
                 }
                 "warn" => {
-                    overrides.insert(code, brink_analyzer::LintLevel::Warn);
+                    overrides.insert(code, brink_db::LintLevel::Warn);
                 }
                 "allow" => {
-                    overrides.insert(code, brink_analyzer::LintLevel::Allow);
+                    overrides.insert(code, brink_db::LintLevel::Allow);
                 }
                 "info" => {
-                    overrides.insert(code, brink_analyzer::LintLevel::Info);
+                    overrides.insert(code, brink_db::LintLevel::Info);
                 }
                 "hint" => {
-                    overrides.insert(code, brink_analyzer::LintLevel::Hint);
+                    overrides.insert(code, brink_db::LintLevel::Hint);
                 }
                 other => warnings.push(format!(
                     "[lints] `{code}` has unrecognized level `{other}` (expected \"allow\" | \"warn\" | \"deny\" | \"info\" | \"hint\"); ignored"
@@ -927,7 +927,7 @@ impl EditorSession {
             // `AnalysisOptions` `compile` above ran under. `None` is
             // `[lints] allow`: the diagnostic is suppressed and never
             // reaches the editor (#3173).
-            let severity = brink_analyzer::effective_severity(d.code, &options.lints)?;
+            let severity = brink_db::effective_severity(d.code, &options.lints)?;
             Some(DiagnosticJs {
                 message: d.message.clone(),
                 start,
@@ -1129,9 +1129,9 @@ impl EditorSession {
     /// resolved policy actually changed (mirrors `apply_parsed_config`'s
     /// own no-redundant-reanalyze guard). Returns the override warnings.
     fn reapply_lint_overrides(&mut self) -> Vec<String> {
-        let mut options = brink_analyzer::AnalysisOptions {
+        let mut options = brink_db::AnalysisOptions {
             lints: self.session.file_lint_policy().clone(),
-            ..brink_analyzer::AnalysisOptions::default()
+            ..brink_db::AnalysisOptions::default()
         };
         let warnings =
             options.apply_lint_overrides(&self.lint_overrides, self.deny_warnings_override);
@@ -5535,7 +5535,7 @@ mod tests {
     /// `[project] conventions` pointer that names no real file in the
     /// project (a typo'd/moved/deleted target) must reach the wasm caller
     /// as a real `E169` diagnostic — not silently vanish. Before this fix,
-    /// `brink_analyzer::conventions_confinement_diagnostics`'s "does not
+    /// `brink-db`'s conventions check's "does not
     /// match any file" arm was a bare `tracing::warn!` and returned zero
     /// diagnostics; `brink-web`'s wasm build has no `tracing` subscriber
     /// at all, so that warning reached NOTHING an embedder could observe —
@@ -5676,7 +5676,7 @@ mod tests {
             .discover_project_config("book/chapters/main.ink")
             .expect("walks up from the nested entry to find brink.toml");
         assert_eq!(warnings, "[]");
-        assert_eq!(s.dialect, brink_analyzer::Dialect::Brink);
+        assert_eq!(s.dialect, brink_db::Dialect::Brink);
     }
 
     #[test]
@@ -6080,7 +6080,7 @@ mod tests {
         );
         assert_eq!(
             s.dialect,
-            brink_analyzer::Dialect::StrictInk,
+            brink_db::Dialect::StrictInk,
             "the discovered-but-missed brink.toml's dialect = brink must NOT apply"
         );
     }

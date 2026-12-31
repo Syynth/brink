@@ -17,7 +17,7 @@
 //! **All three intersect the Problems panel's own severity resolution.**
 //! `ProjectDb::diagnostics` is the RAW per-file list; the panel renders
 //! `compile_project`, which drops every diagnostic
-//! `brink_analyzer::effective_severity` answers `None` for — a `[lints]`
+//! `brink_db::effective_severity` answers `None` for — a `[lints]`
 //! `"allow"` code (#3173). [`suppressed_codes`](EditorSession::suppressed_codes)
 //! withdraws exactly those codes from the [`Select`] every one of the three
 //! queries below runs, so a code an author turned off is never offered,
@@ -122,7 +122,7 @@ impl EditorSession {
     }
 
     /// Every diagnostic code this project's `[lints]` table suppresses
-    /// outright — the codes `brink_analyzer::effective_severity` answers
+    /// outright — the codes `brink_db::effective_severity` answers
     /// `None` for (issue #3173's `"allow"` level).
     ///
     /// This is the intersection issue #3459 names. `db.diagnostics` is the

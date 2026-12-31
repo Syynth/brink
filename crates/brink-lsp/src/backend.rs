@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use brink_analyzer::{AnalysisOptions, AnalysisResult, Dialect, LintLevel, LintPolicy, TypePolicy};
+use brink_analyzer::AnalysisResult;
+use brink_db::{AnalysisOptions, Dialect, LintLevel, LintPolicy, TypePolicy};
 use brink_ide::fix::{FixPolicy, Select, hidden_codes};
 use brink_syntax::ast::AstNode;
 use tokio::sync::{Notify, watch};
@@ -1144,7 +1145,7 @@ impl Backend {
     }
 
     /// Which set of rules the file at `path` follows.
-    fn rules(&self, path: &str) -> Option<brink_analyzer::RuleSet> {
+    fn rules(&self, path: &str) -> Option<brink_db::RuleSet> {
         self.with_file(path, brink_db::ProjectDb::rules).flatten()
     }
 
@@ -1410,7 +1411,7 @@ fn toml_span_to_lsp_range(
 /// and has no warning-level variant, unlike `brink_ir::Diagnostic` (whose
 /// severity is code-dependent and must go through
 /// [`convert::severity_to_lsp`] with
-/// [`brink_analyzer::effective_severity`], see
+/// [`brink_db::effective_severity`], see
 /// [`convert::diagnostic_to_lsp`]). This still routes through
 /// `convert::severity_to_lsp` rather than naming the `tower_lsp` variant
 /// directly, so the mapping stays centralized in one place (#1163).
@@ -3943,7 +3944,7 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
-    use brink_analyzer::Dialect;
+    use brink_db::Dialect;
     use rowan::{TextRange, TextSize};
 
     use super::{

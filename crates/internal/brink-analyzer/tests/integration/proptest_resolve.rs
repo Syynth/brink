@@ -984,17 +984,14 @@ LIST a = pop, other
     );
     let (hir, manifest, _lowering_diags) = brink_ir::lower(FileId(0), &parsed.tree());
     let files = vec![(FileId(0), &hir, &manifest)];
-    let opts = brink_analyzer::AnalysisOptions {
-        dialect: brink_analyzer::Dialect::Brink,
-        // Pin `Gradual` explicitly rather than taking `Dialect::Brink`'s
-        // own default (`Strict`, per `resolve_type_policy`) — this
-        // fixture's `~ temp f = #fn(pop)` never reads `f`, and TM-3 strict
-        // inference's Unknown-escape check (`E065`) would fire on that,
-        // which is noise unrelated to what this test is about.
-        types: Some(brink_analyzer::TypePolicy::Gradual),
-        ..brink_analyzer::AnalysisOptions::default()
-    };
-    let result = brink_analyzer::analyze_with_options(&files, &opts);
+    // Pin `Gradual` explicitly rather than taking `Dialect::Brink`'s
+    // own default (`Strict`, per `resolve_type_policy`) — this
+    // fixture's `~ temp f = #fn(pop)` never reads `f`, and TM-3 strict
+    // inference's Unknown-escape check (`E065`) would fire on that,
+    // which is noise unrelated to what this test is about.
+    let checks = brink_analyzer::test_support::GRADUAL_EXTENDED_INK;
+    let result =
+        brink_analyzer::analyze_with(&files, checks, brink_analyzer::HostChecks::default());
 
     let unresolved: Vec<_> = result
         .diagnostics

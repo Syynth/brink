@@ -13,7 +13,7 @@
 //! true` — the one deliberate exception to "a hard error can never be
 //! downgraded by `[lints]`" (issue #1160). See
 //! `brink_ir::hir::DiagnosticCode::is_compat_deny` for the predicate that
-//! marks membership, and `brink_analyzer::strict::effective_severity` for
+//! marks membership, and `brink_db::effective_severity` for
 //! where that predicate changes the resolution order.
 
 pub mod knot_temp_from_stitch;

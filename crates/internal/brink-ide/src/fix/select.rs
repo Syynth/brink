@@ -16,7 +16,7 @@
 //! `Select::at_offset` is the cursor-menu selection the
 //! [`fixes_at`](super::fixes_at) pull already implements.
 
-use brink_analyzer::LintPolicy;
+use brink_db::LintPolicy;
 use brink_db::ProjectDb;
 use brink_ir::{Diagnostic, DiagnosticCode, FileId};
 use rowan::{TextRange, TextSize};
@@ -30,7 +30,7 @@ use super::Applicability;
 pub fn hidden_codes(lints: &LintPolicy) -> Vec<DiagnosticCode> {
     let codes = DiagnosticCode::ALL.iter().copied();
     codes
-        .filter(|code| brink_analyzer::effective_severity(*code, lints).is_none())
+        .filter(|code| brink_db::effective_severity(*code, lints).is_none())
         .collect()
 }
 
@@ -43,7 +43,7 @@ pub struct Select {
     ///
     /// This is the seam a caller uses to withdraw a code that its own
     /// diagnostic surface does not show. `[lints] E014 = "allow"` suppresses
-    /// a diagnostic outright (`brink_analyzer::effective_severity` returns
+    /// a diagnostic outright (`brink_db::effective_severity` returns
     /// `None`), and a batch must never offer, count or apply a fix for a
     /// problem the author cannot see (issue #3459) — the suppressed set is a
     /// *subtraction*, so it applies to an unrestricted selection too, which

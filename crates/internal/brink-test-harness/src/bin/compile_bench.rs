@@ -97,8 +97,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use brink_analyzer::{AnalysisOptions, Dialect, TypePolicy};
 use brink_db::ProjectDb;
+use brink_db::{AnalysisOptions, Dialect, TypePolicy};
 use brink_driver::Driver;
 use brink_ir::FileId;
 

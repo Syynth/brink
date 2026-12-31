@@ -777,7 +777,7 @@ pub(crate) fn collect_globals(
 /// silently treated as an untyped call) read the identical `(params, return)`
 /// signatures from here. The strict-escape reader lives on the shared
 /// [`crate::strict_diagnostics`] seam, so the analysis path
-/// (`analyze_with_options`) and the compile path (`brink-db`'s
+/// (`analyze_with`) and the compile path (`brink-db`'s
 /// `whole_project_diagnostics_query`) get byte-identical external escapes
 /// from one helper — never a second, drift-prone re-resolution.
 ///
@@ -1965,10 +1965,7 @@ mod tests {
                 was: None,
             },
         );
-        let checks = crate::checks_for(
-            crate::RuleSet::ExtendedInk,
-            &crate::AnalysisOptions::default(),
-        );
+        let checks = crate::test_support::EXTENDED_INK;
         let (index, _diag) =
             crate::symbol_index_with_modules(&[(FileId(0), &manifest, checks)], &modules);
         let scope = crate::ImportScope::new(Some(module_name.to_string()), &hir.imports);

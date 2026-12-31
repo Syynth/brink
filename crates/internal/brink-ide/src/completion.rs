@@ -1,4 +1,4 @@
-use brink_analyzer::RuleSet;
+use brink_db::RuleSet;
 use brink_ir::SymbolKind;
 
 /// What kind of completion context the cursor is in.
