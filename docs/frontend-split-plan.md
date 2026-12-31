@@ -103,6 +103,8 @@ examples in `docs/`, every diagnostic was compared before and after by hand.
 Strict types always (#3847), plus the effect checks (#2099) and reserved names
 (#2155), all ruled. `#fn` and `ref` arguments can't be written in `.brink`, so that
 switch goes off. The "only if" cells in the table become "on" or "off".
+`types` stops applying to `.brink` files, like `dialect`, so `E137` is removed
+(#3867).
 
 *Behaviour:* changes. 7 of the 29 stories in `tests/tier1-native` stop compiling
 and are fixed in the same PR. Turning on all of them breaks the same 7.

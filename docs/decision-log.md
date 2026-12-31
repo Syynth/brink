@@ -6592,7 +6592,7 @@
 - **PROJECT:** brink
 - **SYSTEM:** brink-analyzer (`resolve_type_policy`), brink-db; native surface
 - **SCOPE:** moderate
-- **WHAT:** (#3847) A `.brink` file is checked with strict types even if its project sets neither `dialect` nor `types`. `dialect` is a setting for `.ink` and has no say in it. This confirms "Typing posture ruled" (2026-07-19), which the code doesn't follow yet: the default comes from `dialect`, which is `strict-ink` when nothing is set. `types = gradual` for a `.brink` file stays an error (`E137`).
+- **WHAT:** (#3847) A `.brink` file is checked with strict types even if its project sets neither `dialect` nor `types`. `dialect` is a setting for `.ink` and has no say in it. This confirms "Typing posture ruled" (2026-07-19), which the code doesn't follow yet: the default comes from `dialect`, which is `strict-ink` when nothing is set. `types` has no say in it either: see "`types` is a setting for `.ink`" below, which corrects this entry. It used to say that `types = gradual` stays an error on a `.brink` file, which was never ruled.
 - **NOT DECIDED HERE:** whether the effect checks (#2099) and the reserved names (#2155) are always on for `.brink` too. (`E061`, also in #2155, already is.)
 - **WHY:** Maintainer ruling. **What it breaks, measured the same day:** 7 of the 29 stories in `tests/tier1-native` stop compiling under `types = strict` (31 errors: 26 `E065`, 4 `E063`, 1 `E067`), so they change with the fix.
 
@@ -6620,3 +6620,11 @@
 - **SCOPE:** moderate
 - **WHAT:** The `std/` sources are not mounted into a project that only has `.ink` files. This narrows "Stdlib mounts into `Environment`'s manifest at the producer" (#2080), which mounts them into every project. `ProjectDb::set_library` decides it for every host with its own database, as the author's files come and go; `Project::load` decides it for `brink compile`. One `.brink` file of the author's is enough.
 - **WHY:** Maintainer ruling. An ink file can't use anything in the library, but its names can still collide with the author's.
+
+## `types` is a setting for `.ink`; `.brink` files ignore it
+- **WHEN:** 2026-12-31
+- **PROJECT:** brink
+- **SYSTEM:** brink-analyzer (`checks_for`), brink.toml; native surface; #3867
+- **SCOPE:** moderate
+- **WHAT:** `types` works like `dialect`: it has no effect on a `.brink` file, which is always strictly typed. `E137`, the error for `types = "gradual"` on a `.brink` file, is removed. Nothing is reported in its place for now. Longer term, `brink.toml` gets one warning when it sets `dialect` or `types` and the project has no `.ink` files (#3872). The code change is part of step 2 of `docs/frontend-split-plan.md`.
+- **WHY:** Maintainer ruling. It follows "Typing posture ruled" (2026-07-19): strict typing is "not a project knob" on the native surface. `types` is one setting for the whole project, so with the error, a project with both languages couldn't choose gradual typing for its `.ink` files.
