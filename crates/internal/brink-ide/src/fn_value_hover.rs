@@ -310,7 +310,7 @@ mod tests {
         let analysis = session.analysis().expect("analysis");
         let hir = session.hir(file_id).expect("hir");
         let pos = u32::try_from(src.find(needle).expect("needle present")).expect("offset");
-        let info = find_def_at_offset(analysis, file_id, TextSize::from(pos))?;
+        let info = find_def_at_offset(session.db(), analysis, file_id, TextSize::from(pos))?;
         fn_value_slot_signature(analysis, hir, info)
     }
 
@@ -332,7 +332,7 @@ mod tests {
         let analysis = session.analysis().expect("analysis");
         let hir = session.hir(file_id).expect("hir");
         let pos = u32::try_from(last_src.find(needle).expect("needle present")).expect("offset");
-        let info = find_def_at_offset(analysis, file_id, TextSize::from(pos))?;
+        let info = find_def_at_offset(session.db(), analysis, file_id, TextSize::from(pos))?;
         fn_value_slot_signature(analysis, hir, info)
     }
 

@@ -11,22 +11,19 @@ pub struct LocationResult {
     pub range: TextRange,
 }
 
-/// Find the definition for the symbol at `offset`.
-///
-/// Tries, in order: resolved references, declaration sites, then local
-/// variables (params/temps) by identifier text.
-pub fn find_def_at_offset(
-    analysis: &AnalysisResult,
+/// Find the definition for the symbol at `offset`: from a reference to it, or
+/// from a place that declares it.
+pub fn find_def_at_offset<'a>(
+    db: &ProjectDb,
+    analysis: &'a AnalysisResult,
     file_id: FileId,
     offset: rowan::TextSize,
-) -> Option<&SymbolInfo> {
-    // 1. Resolved reference at this position
+) -> Option<&'a SymbolInfo> {
     let def_id = analysis
         .resolutions
         .iter()
         .find(|r| r.file == file_id && (r.range.contains(offset) || r.range.start() == offset))
         .map(|r| r.target)
-        // 2. Declaration site at this position
         .or_else(|| {
             analysis
                 .index
@@ -37,9 +34,96 @@ pub fn find_def_at_offset(
                         && (info.range.contains(offset) || info.range.start() == offset)
                 })
                 .map(|info| info.id)
-        });
+        })
+        .or_else(|| local_declared_at(db, file_id, offset).map(|(id, _)| id));
 
     def_id.and_then(|id| analysis.index.symbols.get(&id))
+}
+
+/// The parameter or temp that is declared at `offset`, and the range of its
+/// name there.
+///
+/// In ink, two `~ temp x` in one knot are one variable, but its
+/// [`SymbolInfo`] only has the range of the last one (issue #3851).
+pub(crate) fn local_declared_at(
+    db: &ProjectDb,
+    file: FileId,
+    offset: rowan::TextSize,
+) -> Option<(DefinitionId, TextRange)> {
+    let locals = &db.manifest(file)?.locals;
+    let local = locals.iter().find(|local| {
+        local.range.contains(offset) || (local.range.start() == offset && !local.range.is_empty())
+    })?;
+    Some((brink_analyzer::local_definition_id(local), local.range))
+}
+
+/// A symbol as `file` sees it: every place that declares it, and which files
+/// can use it.
+///
+/// Only a parameter or a temp needs more than its [`SymbolInfo`]. Its id has
+/// no file in it, so files that have nothing to do with each other can have
+/// one with the same id, of which the index only keeps the last. Also, ink
+/// allows two `~ temp x` for one variable.
+pub(crate) struct Declared {
+    /// In file order. Not empty, unless the analysis is out of date.
+    pub places: Vec<LocationResult>,
+    /// `None`: any file.
+    files: Option<Vec<FileId>>,
+}
+
+impl Declared {
+    pub fn new(db: &ProjectDb, info: &SymbolInfo, file: FileId) -> Self {
+        if !is_local(info.kind) {
+            return Self {
+                places: vec![LocationResult {
+                    file: info.file,
+                    range: info.range,
+                }],
+                files: None,
+            };
+        }
+        let declares = |file: FileId| {
+            db.manifest(file)
+                .into_iter()
+                .flat_map(|manifest| &manifest.locals)
+                .filter(|local| {
+                    local.name == info.name && brink_analyzer::local_definition_id(local) == info.id
+                })
+        };
+        // A `~ temp` in the root content is the only one that other files can
+        // see (#3838).
+        let in_root_content = info.scope.as_ref().is_none_or(|scope| scope.knot.is_none())
+            && declares(file).all(|local| local.binding == 0);
+        let files = if in_root_content {
+            db.root_frame_files(file)
+        } else {
+            vec![file]
+        };
+        let places = files
+            .iter()
+            .flat_map(|&file| {
+                declares(file).map(move |local| LocationResult {
+                    file,
+                    range: local.range,
+                })
+            })
+            .collect();
+        Self {
+            places,
+            files: Some(files),
+        }
+    }
+
+    /// Can `file` use the symbol?
+    pub fn visible_in(&self, file: FileId) -> bool {
+        self.files
+            .as_ref()
+            .is_none_or(|files| files.contains(&file))
+    }
+}
+
+pub(crate) fn is_local(kind: SymbolKind) -> bool {
+    matches!(kind, SymbolKind::Param | SymbolKind::Temp)
 }
 
 /// Compute goto-definition for the symbol at `offset`.
@@ -72,11 +156,22 @@ pub fn goto_definition(
         return Some(loc);
     }
 
-    let info = find_def_at_offset(analysis, file_id, offset)?;
-    Some(LocationResult {
-        file: info.file,
-        range: info.range,
-    })
+    // A variable that is declared twice: this declaration, not the last one.
+    if let Some((_, range)) = local_declared_at(db, file_id, offset) {
+        return Some(LocationResult {
+            file: file_id,
+            range,
+        });
+    }
+
+    let info = find_def_at_offset(db, analysis, file_id, offset)?;
+    let mut places = Declared::new(db, info, file_id).places;
+    // Of several places, the last one in this file.
+    let place = places
+        .iter()
+        .rposition(|place| place.file == file_id)
+        .or(places.len().checked_sub(1))?;
+    Some(places.swap_remove(place))
 }
 
 /// The file an `INCLUDE` statement under `offset` names, as a jump to its
@@ -285,37 +380,22 @@ pub fn find_references_with_kinds(
             (analysis_id, target, info.kind)
         }
         None => {
-            let def_id = analysis
-                .resolutions
-                .iter()
-                .find(|r| {
-                    r.file == file_id && (r.range.contains(offset) || r.range.start() == offset)
-                })
-                .map(|r| r.target)
-                .or_else(|| {
-                    analysis
-                        .index
-                        .symbols
-                        .values()
-                        .find(|info| {
-                            info.file == file_id
-                                && (info.range.contains(offset) || info.range.start() == offset)
-                        })
-                        .map(|info| info.id)
-                });
-            let Some(def_id) = def_id else {
+            let Some(info) = find_def_at_offset(db, analysis, file_id, offset) else {
                 return Vec::new();
             };
-            let Some(info) = analysis.index.symbols.get(&def_id) else {
-                return Vec::new();
+            // A local has the same id in both.
+            let db_def_id = if is_local(info.kind) {
+                Some(info.id)
+            } else {
+                db_identity_of(db, info.file, info.range)
             };
-            let Some(db_def_id) = db_identity_of(db, info.file, info.range) else {
+            let Some(db_def_id) = db_def_id else {
                 // Correlation failed: returning only the plain references
                 // below (via `analysis_def_id`) would silently omit any
                 // UFCS call site desugaring to this same free function.
                 return Vec::new();
             };
-            (def_id, db_def_id, info.kind)
+            (info.id, db_def_id, info.kind)
         }
     };
 
@@ -324,13 +404,18 @@ pub fn find_references_with_kinds(
     let mut write_ranges: std::collections::BTreeMap<FileId, Vec<TextRange>> =
         std::collections::BTreeMap::new();
 
+    let Some(info) = analysis.index.symbols.get(&analysis_def_id) else {
+        return Vec::new();
+    };
+    let declared = Declared::new(db, info, file_id);
+
     // Include the definition itself if requested
-    if include_declaration && let Some(info) = analysis.index.symbols.get(&analysis_def_id) {
-        locations.push(ReferenceWithKind {
-            file: info.file,
-            range: info.range,
+    if include_declaration {
+        locations.extend(declared.places.iter().map(|place| ReferenceWithKind {
+            file: place.file,
+            range: place.range,
             kind: ReferenceKind::Decl,
-        });
+        }));
     }
 
     // Collect all reference sites that resolve to this definition.
@@ -368,7 +453,7 @@ pub fn find_references_with_kinds(
     // prose line. `ufcs_hover::is_synthesized_element_ref` excludes it, the
     // same exclusion `rename`/`prepare_rename` apply.
     for resolved in &analysis.resolutions {
-        if resolved.target == analysis_def_id {
+        if resolved.target == analysis_def_id && declared.visible_in(resolved.file) {
             let hir = db.hir(resolved.file);
             if hir.is_some_and(|h| crate::ufcs_hover::is_synthesized_element_ref(h, resolved.range))
             {

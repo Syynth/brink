@@ -111,7 +111,7 @@ pub fn hover(
     }
 
     let mut links: Vec<HoverLink> = Vec::new();
-    let content = if let Some(info) = find_def_at_offset(analysis, file_id, offset) {
+    let content = if let Some(info) = find_def_at_offset(db, analysis, file_id, offset) {
         let ctx = SectionCtx {
             analysis,
             db,

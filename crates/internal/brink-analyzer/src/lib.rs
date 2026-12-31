@@ -93,7 +93,7 @@ pub use infer::{
     inferable_defs_from_index, ref_assignable, referenced_globals, root_content_def_id, scc_graph,
     solve_scc, solve_scc_effects, unify, unify_all,
 };
-pub use manifest::{ModuleMap, ResolvedModule};
+pub use manifest::{ModuleMap, ResolvedModule, local_definition_id};
 pub use native_admission::validate_native_accept_list;
 pub use native_choice_dead_end::check as check_native_choice_dead_end;
 pub use no_world_reads::check as no_world_reads_diagnostics;

@@ -1,6 +1,8 @@
+use std::fmt::Write as _;
+
 use brink_format::{DefinitionId, DefinitionTag, IdHasher};
 use brink_ir::{
-    Diagnostic, DiagnosticCode, FileId, LocalSymbol, Scope, SymbolIndex, SymbolInfo, SymbolKind,
+    Diagnostic, DiagnosticCode, FileId, LocalSymbol, SymbolIndex, SymbolInfo, SymbolKind,
     SymbolManifest, Visibility, VisibilityMark,
 };
 use std::collections::BTreeMap;
@@ -463,7 +465,7 @@ fn insert_symbol(
 }
 
 fn insert_local(index: &mut SymbolIndex, file: FileId, local: &LocalSymbol) {
-    let id = local_definition_id(&local.scope, &local.name, local.kind);
+    let id = local_definition_id(local);
 
     index.symbols.insert(
         id,
@@ -514,12 +516,14 @@ fn hash_qualified_name(module: Option<&str>, name: &str, tag: DefinitionTag) -> 
 
 /// Compute the `DefinitionId` for a scoped local (param/temp).
 ///
-/// Scope-qualifies the hash so identically-named locals in different
-/// containers get distinct ids: `knot.stitch.name`, `knot.name`, or bare
-/// `name` for an unscoped local. Shared between [`insert_local`] (project-wide
-/// merge, still used by `symbol_index`/hover/completion) and the per-file
-/// local lookup in `resolve.rs` (issue #517) so both derive the identical id
-/// for the same declaration.
+/// Scope-qualifies the hash so identically-named locals in different containers
+/// get distinct ids: `knot.stitch.name`, `knot.name`, or bare `name` for an
+/// unscoped local. The variable of a block, a loop or a lambda also has its
+/// [`LocalSymbol::binding`] in there (issue #3851). Shared between
+/// [`insert_local`] (project-wide merge, still used by
+/// `symbol_index`/hover/completion) and the per-file local lookup in
+/// `resolve.rs` (issue #517) so both derive the identical id for the same
+/// declaration.
 ///
 /// Not file-qualified: two files that (pathologically) declare the same
 /// scope-qualified local name still collide on one `DefinitionId` in the
@@ -527,14 +531,20 @@ fn hash_qualified_name(module: Option<&str>, name: &str, tag: DefinitionTag) -> 
 /// consumer, e.g. hover, can only show one). Per-file resolution
 /// (`resolve_file`) no longer goes through the merged index for locals, so
 /// the collision cannot leak into resolution correctness.
-pub(crate) fn local_definition_id(scope: &Scope, name: &str, kind: SymbolKind) -> DefinitionId {
-    let tag = kind.definition_tag();
+#[must_use]
+pub fn local_definition_id(local: &LocalSymbol) -> DefinitionId {
+    let LocalSymbol { scope, name, .. } = local;
+    let tag = local.kind.definition_tag();
     let scope_prefix = match (&scope.knot, &scope.stitch) {
         (Some(k), Some(s)) => format!("{k}.{s}."),
         (Some(k), None) => format!("{k}."),
         _ => String::new(),
     };
-    let qualified = format!("{scope_prefix}{name}");
+    let mut qualified = format!("{scope_prefix}{name}");
+    if local.binding > 0 {
+        // No name has a `#` in it.
+        let _ = write!(qualified, "#{}", local.binding);
+    }
     let hash = hash_name(&qualified, tag);
     DefinitionId::new(tag, hash)
 }

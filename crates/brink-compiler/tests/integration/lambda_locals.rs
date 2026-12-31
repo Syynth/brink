@@ -131,7 +131,7 @@ fn mistakes_with_a_lambdas_own_variable() {
             "E141",
             "p.items.nope",
         ),
-        ("{ let o = first([1]); if o { return 1; } 0 }", "E116", "o "),
+        ("{ let o = first([1]); if o { return 1; } 0 }", "E116", "o"),
     ] {
         let got = run(&format!("let f = |x: int|: int {lambda};\n  return f(5);"));
         assert_eq!(got, error(code, at), "{lambda}");

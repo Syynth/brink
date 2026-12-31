@@ -3291,6 +3291,42 @@ mod tests {
         );
     }
 
+    /// Issue #3851: a block has its own `count`. Rename leaves the other one
+    /// alone.
+    #[test]
+    fn rename_symbol_at_keeps_variables_with_the_same_name_apart() {
+        let main = "flow main() {\n  {q(5)}\n  -> END\n}\nfn q(x: int): int {\n  let count = 1;\n  if x > 2 {\n    let count = 2;\n    count = 3;\n  }\n  return count;\n}\n";
+        let mut s = EditorSession::new();
+        s.set_language_dialect("brink");
+        s.update_file("main.brink", main);
+
+        let inner = u32::try_from(main.find("count = 3").expect("present")).expect("short");
+        let renamed = json(&s.rename_symbol_at("main.brink", inner, "n"));
+        let expected = main.replace("let count = 2;\n    count = 3;", "let n = 2;\n    n = 3;");
+        assert_eq!(renamed["new_source"], *expected, "{renamed}");
+        assert_eq!(renamed["safe"], true, "{renamed}");
+    }
+
+    /// Issue #3851: `count` is three variables here, but one name to type.
+    #[test]
+    fn completions_offer_a_name_once() {
+        let main = "-> k\n=== k ===\n~ temp count = 1\n~ {\n  temp count = 2\n}\n~ {\n  temp count = 3\n}\n{cou}\n-> END\n";
+        let mut s = EditorSession::new();
+        s.set_language_dialect("brink");
+        s.update_file("main.ink", main);
+        assert!(s.set_active_file("main.ink"));
+
+        let end = u32::try_from(main.find("{cou").expect("present") + 4).expect("short");
+        let items = json(&s.completions(end));
+        let names: Vec<_> = items
+            .as_array()
+            .expect("array")
+            .iter()
+            .filter(|i| i["name"] == "count")
+            .collect();
+        assert_eq!(names.len(), 1, "{names:?}");
+    }
+
     #[test]
     fn auto_import_apply_include_doc_rebases_open_fragment_view() {
         // Regression (#312 F): the fragment-view auto-import path. A raw

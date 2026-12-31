@@ -6,6 +6,8 @@
 //! without pre-building every accessor a later lowering pass might want
 //! (that's additive, not a re-architecture, when it's actually needed).
 
+use rowan::TextRange;
+
 use crate::SyntaxKind::{
     self, DOC_COMMENT_INNER, DOC_COMMENT_OUTER, HASH, IDENT, INTEGER, L_PAREN, MINUS,
 };
@@ -753,6 +755,22 @@ impl ModuleDecl {
 }
 
 impl Path {
+    /// From the first segment to the last. The node's own range can also have
+    /// the spaces and comments around the path (issue #3851), so compare a
+    /// lowered path's range with this one.
+    pub fn range(&self) -> TextRange {
+        let mut tokens = self
+            .syntax
+            .descendants_with_tokens()
+            .filter_map(rowan::NodeOrToken::into_token)
+            .filter(|token| !token.kind().is_trivia())
+            .map(|token| token.text_range());
+        let Some(first) = tokens.next() else {
+            return self.syntax.text_range();
+        };
+        tokens.last().map_or(first, |last| first.cover(last))
+    }
+
     /// Every `PATH_SEGMENT`'s `IDENT`, in order.
     pub fn segments(&self) -> impl Iterator<Item = SyntaxToken> {
         support::children::<PathSegment>(&self.syntax)

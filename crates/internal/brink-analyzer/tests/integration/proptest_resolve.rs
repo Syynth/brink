@@ -239,6 +239,7 @@ fn arb_manifest() -> impl Strategy<Value = SymbolManifest> {
                         scope: scope.clone(),
                         arg_count: None,
                         module_qualified: false,
+                        block_binding: None,
                     });
                     ref_offset += path.len() as u32 + 100;
                 }
@@ -426,6 +427,7 @@ fn is_generator_unreachable_reserved_name_respects_declared_list_item() {
         scope: Scope::default(),
         arg_count: None,
         module_qualified: false,
+        block_binding: None,
     });
 
     assert!(
@@ -772,6 +774,7 @@ proptest! {
             scope: Scope::default(),
             arg_count: None,
             module_qualified: false,
+            block_binding: None,
         });
 
         let hir = empty_hir();

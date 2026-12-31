@@ -490,6 +490,15 @@ impl ProjectDb {
         crate::queries::compilation_closure_files(&self.salsa, self.project)
     }
 
+    /// The files whose root content shares a frame with `id`'s, itself
+    /// included. A `~ temp` in the root content of one is visible in the
+    /// others' (#3838). Always just `id` for a `.brink` file.
+    pub fn root_frame_files(&self, id: FileId) -> Vec<FileId> {
+        self.files.get(&id).map_or_else(Vec::new, |file| {
+            crate::queries::root_frame_files(&self.salsa, self.project, *file)
+        })
+    }
+
     /// Get the parse tree for a file.
     pub fn parse(&self, id: FileId) -> Option<&Parse> {
         let file = self.files.get(&id)?;

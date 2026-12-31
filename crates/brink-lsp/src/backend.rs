@@ -33,7 +33,7 @@ use tower_lsp::{Client, LanguageServer};
 
 use brink_ide::{
     CompletionContext, cursor_scope, detect_completion_context, include_path_completions,
-    is_visible_in_context, ref_arg_root_prefix,
+    ref_arg_root_prefix, visible_symbols,
 };
 
 use crate::backend::adapters::{
@@ -2496,10 +2496,7 @@ impl LanguageServer for Backend {
         // scoping: root position only, not `.`/`[` path continuations).
         let ref_root = ref_arg_root_prefix(&snap.source, byte_offset);
 
-        for info in snap.analysis.index.symbols.values() {
-            if !is_visible_in_context(&ctx, info, &cursor_scope) {
-                continue;
-            }
+        for info in visible_symbols(&snap.analysis.index, &ctx, &cursor_scope) {
             if ref_root.is_some() && info.kind != brink_ir::SymbolKind::Variable {
                 continue;
             }

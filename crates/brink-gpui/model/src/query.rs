@@ -1302,7 +1302,7 @@ fn completions(
 ) -> Option<Vec<Completion>> {
     use brink_ide::{
         CompletionContext, cursor_scope, detect_completion_context, include_path_completions,
-        is_visible_in_context, ref_arg_root_prefix, stdlib_completions,
+        ref_arg_root_prefix, stdlib_completions, visible_symbols,
     };
 
     let id = session.file_id(path)?;
@@ -1406,10 +1406,7 @@ fn completions(
         return Some(items);
     }
 
-    for info in analysis.index.symbols.values() {
-        if !is_visible_in_context(&ctx, info, &scope) {
-            continue;
-        }
+    for info in visible_symbols(&analysis.index, &ctx, &scope) {
         // A `ref` argument can only take a variable, so nothing else is a
         // legal completion there however visible it is.
         if ref_root.is_some() && info.kind != SymbolKind::Variable {

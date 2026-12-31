@@ -251,8 +251,29 @@ pub fn cursor_scope(source: &str, byte_offset: usize) -> CursorScope {
     result
 }
 
+/// The symbols to offer, in no particular order.
+///
+/// Several blocks of a function can each have a variable with the same name.
+/// Such a name is offered once (issue #3851).
+#[must_use]
+pub fn visible_symbols<'a>(
+    index: &'a brink_ir::SymbolIndex,
+    ctx: &CompletionContext,
+    scope: &CursorScope,
+) -> Vec<&'a brink_ir::SymbolInfo> {
+    let (mut locals, mut visible): (Vec<_>, Vec<_>) = index
+        .symbols
+        .values()
+        .filter(|info| is_visible_in_context(ctx, info, scope))
+        .partition(|info| matches!(info.kind, SymbolKind::Param | SymbolKind::Temp));
+    locals.sort_by_key(|info| (&info.name, info.range.start(), info.id));
+    locals.dedup_by_key(|info| &info.name);
+    visible.extend(locals);
+    visible
+}
+
 /// Check whether a symbol should be shown in the given completion context.
-pub fn is_visible_in_context(
+fn is_visible_in_context(
     ctx: &CompletionContext,
     info: &brink_ir::SymbolInfo,
     scope: &CursorScope,

@@ -26,6 +26,6 @@ fn the_part_that_is_known_still_counts() {
         ("var a = Map { \"x\": [] }", "Map { \"x\": 1 }"),
     ] {
         let got = run_with(declaration, &format!("a = {value};\n  return 1;"));
-        assert_eq!(got, error("E063", "a "), "{declaration}");
+        assert_eq!(got, error("E063", "a"), "{declaration}");
     }
 }

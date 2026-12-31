@@ -79,6 +79,12 @@ pub struct LocalSymbol {
     /// no annotation grammar at all (a `for`-loop binding, an `as` binding)
     /// as well as an unannotated param/temp.
     pub annotation: Option<TypeExpr>,
+    /// Which of the variables with this name in this scope it is. 0 is the one
+    /// that lives as long as the scope does. A name has only one of those,
+    /// however often it is declared: in ink, two `~ temp x` in a knot share
+    /// their value, and so do a parameter `x` and a `~ temp x`. What a block,
+    /// a loop or a lambda declares is a new variable each time, from 1.
+    pub binding: u32,
 }
 
 /// An unresolved reference that needs cross-file resolution.
@@ -100,6 +106,9 @@ pub struct UnresolvedRef {
     /// (`resolve::lookup_qualified_divert`). Always `false` for every other
     /// `RefKind` — module-qualified access is a divert-only concern today.
     pub module_qualified: bool,
+    /// The [`LocalSymbol::binding`] of the variable that this name means here,
+    /// if a block, a loop or a lambda declares one that is visible.
+    pub block_binding: Option<u32>,
 }
 
 /// What kind of reference this is, for diagnostic context.

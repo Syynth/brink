@@ -387,7 +387,7 @@ impl Project {
                     .ok_or_else(|| format!("no symbol at {at}"));
             }
 
-            find_def_at_offset(&self.analysis, file_id, offset)
+            find_def_at_offset(db, &self.analysis, file_id, offset)
                 .cloned()
                 .ok_or_else(|| format!("no symbol at {at}"))
         } else if let Some(name) = &addr.symbol {
