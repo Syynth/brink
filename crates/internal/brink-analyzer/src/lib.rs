@@ -103,7 +103,7 @@ pub use protocols::{
     is_reserved_protocol_name, iterate_element_ty, iterate_val_ty,
 };
 pub use resolve::ImportScope;
-pub use signature::{Sig, local_signature, signature};
+pub use signature::{FileLookup, Sig, local_signature, signature, signature_in};
 pub use structs::{ShapeInfo, ShapeTable, declared_shapes};
 pub use ufcs::{
     NodeKey, SideTable, UfcsArgMismatch, UfcsTable, UfcsVerdict, project_has_ufcs_call,

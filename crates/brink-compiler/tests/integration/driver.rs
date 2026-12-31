@@ -2169,8 +2169,8 @@ fn native_bare_name_shadowed_by_a_same_named_list_item_is_not_typed_as_a_fn_valu
         "flags Palette = double, other\n\
          fn double(x: int): int {\n\
          \x20 return x * 2;\n}\n\
-         fn total(n: int): int {\n\
-         \x20 return n + 1;\n}\n\
+         fn total(n: List<Palette>): int {\n\
+         \x20 return 1;\n}\n\
          var alias = double\n\
          flow main() {\n  Val: {total(alias)} -> END\n}\n",
     )

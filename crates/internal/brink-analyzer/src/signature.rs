@@ -7,16 +7,20 @@
 //! and the `#@local` flow-private bit. No checking, no body analysis. The
 //! future type checker reads this as its firewall unit.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use brink_format::DefinitionId;
-use brink_ir::hir::{Expr, HirFile};
-use brink_ir::{BareFunction, FileId, HostManifest, ParamInfo, SymbolIndex, SymbolKind};
+use brink_ir::hir::{Expr, HirFile, Path, PrefixOp};
+use brink_ir::{
+    BareFunction, FileId, HostManifest, ParamInfo, SymbolIndex, SymbolInfo, SymbolKind, Visibility,
+};
 
 use crate::annotations::resolve as resolve_annotation;
-use crate::external_check::{InferredType, infer_literal_type};
-use crate::infer::Ty;
-use crate::resolve::{BareItemResult, lookup_by_name, lookup_list_item_bare};
+use crate::external_check::{InferredType, infer_literal_type, list_literal_name};
+use crate::infer::{Ty, operators, unify_all};
+use crate::resolve::{BareItemResult, ImportScope, lookup_by_name, lookup_list_item_bare};
 
 /// Per-declaration signature summary (phase-0 stub).
 ///
@@ -30,19 +34,8 @@ pub struct Sig {
     pub kind: SymbolKind,
     /// Declared parameters (knots, stitches, externals).
     pub params: Vec<ParamInfo>,
-    /// Type inferred from the initializer literal (VAR/CONST only), if the
-    /// initializer is one. TM-2 (docs/typed-mode-spec.md §3): when the
-    /// `VAR`/`CONST` also carries a `: type` annotation and that annotation
-    /// resolves to a representable [`InferredType`], the annotation
-    /// *replaces* this value — annotation wins over inference (the
-    /// firewall rule) — so every existing consumer of `value_type`
-    /// (notably `infer::collect_globals`) picks up the annotated type
-    /// automatically, with no seam change.
-    ///
-    /// [`local_signature`]'s `Param`/`Temp` locals populate this field too
-    /// (issue #530) — there it is never initializer-inferred (a local has
-    /// no initializer-literal path here), only the downcast of the local's
-    /// own TM-2 `: type` annotation, `None` when unannotated or unresolved.
+    /// [`Self::value_ty`] as an [`InferredType`], or `None` if that has no
+    /// such type (an array, a struct, a function).
     pub value_type: Option<InferredType>,
     /// A VAR/CONST's declaration-derived type at **full [`Ty`] fidelity**
     /// (issue #1540) — `None` for every other `signature`-produced symbol
@@ -104,10 +97,8 @@ pub struct Sig {
 }
 
 /// Downcast a resolved [`Ty`] to [`InferredType`] where the two universes
-/// overlap (`Ty`'s scalar leaves plus nominal `List<L>`) — the annotation-
-/// wins substitution for `Sig::value_type`, which predates TM-2 and only
-/// has room for `InferredType`'s narrower domain (hover + the `@brink-lang/web`
-/// program model read it; widening it would change that schema).
+/// overlap (`Ty`'s scalar leaves plus nominal `List<L>`), for
+/// [`Sig::value_type`].
 ///
 /// Every `Ty` outside that overlap — `Array<T>`, `Map<K, V>`, a nominal
 /// `STRUCT`, `fn(T…): R`, `Handle<K>`, `Option<T>`, `range`, `Weighted<T>`,
@@ -151,102 +142,139 @@ fn ty_to_inferred_type(ty: &Ty) -> Option<InferredType> {
     }
 }
 
-/// TM-2 firewall rule, shared by `VAR` and `CONST`: if `annotation` resolves
-/// to a representable [`InferredType`], it replaces `literal_type`; otherwise
-/// the literal-inferred type stands.
-fn value_type_with_annotation_override(
-    literal_type: Option<InferredType>,
-    annotation: Option<&brink_ir::TypeExpr>,
-    names: &crate::annotations::TypeNames,
-) -> Option<InferredType> {
-    annotation
-        .and_then(|ann| resolve_annotation(ann, names))
-        .and_then(|ty| ty_to_inferred_type(&ty))
-        .or(literal_type)
+/// The file with this id, if there is one. `brink-db` records which files a
+/// signature reads, so it is asked only for those that matter.
+pub type FileLookup<'a> = dyn Fn(FileId) -> Option<&'a HirFile> + 'a;
+
+/// What the first value of a `VAR` or `CONST` says about its type.
+///
+/// Nothing here uses inference, because a signature must not depend on a body.
+/// A first value is folded at compile time anyway, so it holds only literals,
+/// operators, list items, functions and other constants.
+///
+/// It gives what inference gives for the same expression in a body
+/// (`crate::infer::body`), so a global and a `temp` with the same value have
+/// the same type. A range isn't here: it is never folded.
+pub(crate) struct FirstValues<'a, 'f> {
+    index: &'a SymbolIndex,
+    file: &'a FileLookup<'f>,
+    manifest: Option<&'a HostManifest>,
+    /// The types of the constants met so far. One that is being worked out
+    /// has none, which ends `CONST A = B`, `CONST B = A`.
+    constants: RefCell<BTreeMap<DefinitionId, Option<Ty>>>,
 }
 
-/// A VAR/CONST initializer literal's type at full [`Ty`] fidelity (issue
-/// #1540) — the collection-aware sibling of
-/// [`infer_literal_type`](crate::external_check::infer_literal_type), which
-/// stops at [`InferredType`]'s scalar/`List<L>` domain.
-///
-/// Policy parity with `infer::body`'s own per-body literal arms is
-/// deliberate and load-bearing: this declaration-derived stub and the real
-/// HM inference must never disagree about what `#[1, 2, 3]` is, or a
-/// global and a `temp` holding the same literal would type differently.
-/// So the element/key/value joins go through the same
-/// [`unify_all`](crate::infer::unify_all) the body arms use (an empty or
-/// mixed literal lands on `Ty::Unknown`/`Ty::Conflicted` identically), and
-/// a construction literal's type is its written shape name, exactly as
-/// `Expr::StructLiteral`'s arm has it — construction *validity* is
-/// `crate::structs`' job, not this function's.
-///
-/// Nested elements recurse through this same function rather than through
-/// body inference: a declaration default is constant-folded, so the only
-/// element forms that can carry a type here are literals (a call/index/
-/// field access in that position is already `E077`).
-///
-/// Deliberately **not** handled: `Expr::Range`. A range literal never
-/// constant-folds into a declaration default at all (`brink-ir`'s
-/// `lir::lower::decls::is_const_foldable_decl_default` returns `false` for
-/// it), so typing one here would mint `NonEmptyRange` evidence — or its
-/// absence — for a declaration that cannot compile. Moot in practice: a
-/// `range` *annotation* has no grammar either
-/// ([`crate::annotations::resolve`] has no `"range"` arm), so
-/// `declared_value_ty`'s annotation branch can't produce `Ty::Range` any
-/// more than this literal branch can.
-///
-/// `pub(crate)` (issue #1877) so `strict::check_one_global_initializer` can
-/// independently type a VAR/CONST initializer literal and compare it
-/// against the declaration's own explicit annotation — the exact TM-2
-/// firewall comparison `declared_value_ty` below never makes, since there
-/// the annotation *replaces* this value outright rather than being checked
-/// against it.
-pub(crate) fn literal_ty(expr: &Expr, index: &SymbolIndex) -> Option<Ty> {
-    match expr {
-        Expr::ArrayLiteral(a) => Some(Ty::Array(Box::new(crate::infer::unify_all(
-            a.elements
-                .iter()
-                .map(|e| literal_ty(e, index).unwrap_or(Ty::Unknown)),
-        )))),
-        Expr::MapLiteral(m) => {
-            let keys = m
-                .entries
-                .iter()
-                .map(|(k, _)| literal_ty(k, index).unwrap_or(Ty::Unknown));
-            let vals: Vec<Ty> = m
-                .entries
-                .iter()
-                .map(|(_, v)| literal_ty(v, index).unwrap_or(Ty::Unknown))
-                .collect();
-            Some(Ty::Map(
-                Box::new(crate::infer::unify_all(keys)),
-                Box::new(crate::infer::unify_all(vals)),
-            ))
+impl<'a, 'f> FirstValues<'a, 'f> {
+    pub(crate) fn new(
+        index: &'a SymbolIndex,
+        file: &'a FileLookup<'f>,
+        manifest: Option<&'a HostManifest>,
+    ) -> Self {
+        Self {
+            index,
+            file,
+            manifest,
+            constants: RefCell::new(BTreeMap::new()),
         }
-        Expr::StructLiteral(sl) => Some(Ty::Struct(sl.shape.text.clone())),
-        _ => infer_literal_type(expr, index).map(Ty::from),
+    }
+
+    /// The type of `value`, which is the first value of `global` in `hir`.
+    pub(crate) fn ty(&self, value: &Expr, global: &SymbolInfo, hir: &HirFile) -> Option<Ty> {
+        // A `.brink` file is a module without saying so. Only the index has its
+        // name.
+        let scope = ImportScope::new(global.module.clone(), &hir.imports);
+        self.expr(value, global.module.as_deref(), &scope)
+    }
+
+    fn expr(&self, expr: &Expr, module: Option<&str>, scope: &ImportScope) -> Option<Ty> {
+        let ty = |e: &Expr| self.expr(e, module, scope);
+        let part = |e: &Expr| ty(e).unwrap_or(Ty::Unknown);
+        let known = |e: &Expr| ty(e).filter(operators::is_known);
+        match expr {
+            Expr::ArrayLiteral(a) => {
+                let elems = a.elements.iter().map(part);
+                Some(Ty::Array(Box::new(unify_all(elems))))
+            }
+            Expr::MapLiteral(m) => {
+                let keys = m.entries.iter().map(|(k, _)| part(k));
+                let vals = m.entries.iter().map(|(_, v)| part(v));
+                Some(Ty::Map(
+                    Box::new(unify_all(keys)),
+                    Box::new(unify_all(vals)),
+                ))
+            }
+            // Whether the fields are right is `crate::structs`' job.
+            Expr::StructLiteral(sl) => Some(Ty::Struct(sl.shape.text.clone())),
+            Expr::Path(path) => self.named(path, module, scope),
+            Expr::Prefix(PrefixOp::Not, _) => Some(Ty::Bool),
+            Expr::Prefix(PrefixOp::Negate, inner) => operators::negate(&known(inner)?),
+            Expr::Infix(ie) if ie.op.gives_bool() => Some(Ty::Bool),
+            Expr::Infix(ie) => operators::infix(ie.op, &known(&ie.lhs)?, &known(&ie.rhs)?),
+            _ => infer_literal_type(expr, self.index).map(Ty::from),
+        }
+    }
+
+    /// The type of a name: a constant or a list item, looked up in the same
+    /// order as `resolve::lookup_variable`.
+    fn named(&self, path: &Path, module: Option<&str>, scope: &ImportScope) -> Option<Ty> {
+        let segments: Vec<&str> = path.segments.iter().map(|s| s.text.as_str()).collect();
+        let name = segments.join(".");
+        let globals = [SymbolKind::Variable, SymbolKind::Constant];
+        if let Some(id) = lookup_by_name(self.index, scope, &name, &globals) {
+            let info = self.index.symbols.get(&id)?;
+            // A name that this file may not use is an `E087`, and that is enough.
+            if info.visibility == Visibility::Private
+                && info.module.is_some()
+                && info.module.as_deref() != module
+            {
+                return None;
+            }
+            return self.constant(id, info);
+        }
+        let item = std::slice::from_ref(path);
+        list_literal_name(item, self.index).map(Ty::List)
+    }
+
+    fn constant(&self, id: DefinitionId, info: &SymbolInfo) -> Option<Ty> {
+        if let Some(ty) = self.constants.borrow().get(&id) {
+            return ty.clone();
+        }
+        self.constants.borrow_mut().insert(id, None);
+        let hir = (self.file)(info.file)?;
+        // Another variable is an `E083`.
+        let decl = hir.constants.iter().find(|c| c.name.text == info.name)?;
+        let written = decl.annotation.as_ref();
+        let ty = written
+            .and_then(|te| {
+                let names = crate::annotations::TypeNames::new(self.index, self.manifest);
+                resolve_annotation(te, &names)
+            })
+            .or_else(|| self.ty(&decl.value, info, hir));
+        self.constants.borrow_mut().insert(id, ty.clone());
+        ty
     }
 }
 
 /// A VAR/CONST's declaration-derived type at full [`Ty`] fidelity — the
 /// value behind [`Sig::value_ty`] (issue #1540). Resolution order is the
 /// TM-2 firewall's: an explicit annotation wins outright, then the
-/// initializer literal, then a lambda or another fn-value initializer.
+/// initializer's own type, then a lambda or another fn-value initializer.
 fn declared_value_ty(
     value: &Expr,
     annotation: Option<&brink_ir::TypeExpr>,
     index: &SymbolIndex,
-    files: &[(FileId, &HirFile)],
+    (global, hir): (&SymbolInfo, &HirFile),
+    file: &FileLookup<'_>,
     names: &crate::annotations::TypeNames,
     manifest: Option<&HostManifest>,
 ) -> Option<Ty> {
     if let Some(ty) = annotation.and_then(|ann| resolve_annotation(ann, names)) {
         return Some(ty);
     }
-    literal_ty(value, index)
+    FirstValues::new(index, file, manifest)
+        .ty(value, global, hir)
         .or_else(|| written_lambda_type(value, names))
-        .or_else(|| declared_fn_type(value, index, files, manifest))
+        .or_else(|| declared_fn_type(value, index, file, manifest))
 }
 
 /// The type that is written on a lambda initializer (issue #3846):
@@ -305,7 +333,7 @@ fn written_lambda_type(value: &Expr, names: &crate::annotations::TypeNames) -> O
 fn declared_fn_type(
     value: &Expr,
     index: &SymbolIndex,
-    files: &[(FileId, &HirFile)],
+    file: &FileLookup<'_>,
     manifest: Option<&HostManifest>,
 ) -> Option<Ty> {
     // Targets are always a single, statically-named function knot — never
@@ -412,23 +440,13 @@ fn declared_fn_type(
     if target_info.detail.as_deref() != Some("function") {
         return None;
     }
-    // `signature()` is only ever handed a *narrowed* `files` slice by
-    // `brink-db`'s per-def `signature_query` (FG-2, single declaring file
-    // only — never a whole-project scan, by design). A cross-file `#fn`
-    // target's HIR simply isn't in that slice; calling `signature()`
-    // anyway would silently return a Sig with empty `param_annotations`
-    // (indistinguishable from "declares zero params"), fabricating a wrong
-    // arity instead of the honest "can't determine" `None`. The
-    // whole-project caller (`infer::collect_globals`, which always passes
-    // every file) never hits this guard.
-    if !files.iter().any(|&(id, _)| id == target_info.file) {
-        return None;
-    }
+    // Without the target's file, the signature below would have no parameters.
+    file(target_info.file)?;
     // Single-level recursion into the *target's* declaration-derived
     // signature only (never its body) — `#fn` targets are always knots, so
     // this never re-enters the `Variable`/`Constant` arms that call
     // `declared_fn_type` in the first place.
-    let target_sig = signature(target_def, index, files, manifest)?;
+    let target_sig = signature_in(target_def, index, file, manifest)?;
     let remaining: Vec<Ty> = target_sig
         .param_annotations
         .iter()
@@ -458,29 +476,31 @@ fn declared_fn_type(
 /// Compute the signature stub for one definition.
 ///
 /// Reads the declaration only: the indexed `SymbolInfo` plus the declaring
-/// file's HIR for the initializer expression and the `#@local` bit. Returns
-/// `None` for an unknown definition id.
+/// file's HIR for the initializer expression and the `#@local` bit. If a
+/// global starts with a constant or a function, it reads the declaration of
+/// that too. Returns `None` for an unknown definition id.
 #[must_use]
-#[expect(
-    clippy::too_many_lines,
-    reason = "each per-kind annotation-resolution branch below (Variable/Constant/ \
-              Knot/Stitch) threads the same TypeNames bundle (lists/structs/handles, \
-              TM-4b + T1d-2) through its own param/return/value-type resolution — \
-              a wide but flat shape, not a new structural concern worth splitting out"
-)]
 pub fn signature(
     def: DefinitionId,
     index: &SymbolIndex,
     files: &[(FileId, &HirFile)],
     manifest: Option<&HostManifest>,
 ) -> Option<Arc<Sig>> {
-    let info = index.symbols.get(&def)?;
-    let hir = files
-        .iter()
-        .find(|&&(id, _)| id == info.file)
-        .map(|&(_, hir)| hir);
+    let file = |id| files.iter().find(|&&(f, _)| f == id).map(|&(_, hir)| hir);
+    signature_in(def, index, &file, manifest)
+}
 
-    let mut value_type = None;
+/// [`signature`], for a caller that looks each file up when it is needed.
+#[must_use]
+pub fn signature_in(
+    def: DefinitionId,
+    index: &SymbolIndex,
+    file: &FileLookup<'_>,
+    manifest: Option<&HostManifest>,
+) -> Option<Arc<Sig>> {
+    let info = index.symbols.get(&def)?;
+    let hir = file(info.file);
+
     let mut value_ty = None;
     let mut is_local = false;
     let mut param_annotations = Vec::new();
@@ -504,12 +524,6 @@ pub fn signature(
             SymbolKind::Variable => {
                 if let Some(v) = hir.variables.iter().find(|v| v.name.text == info.name) {
                     is_local = v.is_local;
-                    // TM-2: annotation wins over the literal-inferred type.
-                    value_type = value_type_with_annotation_override(
-                        infer_literal_type(&v.value, index),
-                        v.annotation.as_ref(),
-                        &names(),
-                    );
                     // Issue #1540: the full-fidelity type every typed
                     // consumer reads — `Ty::Array`/`Map`/`Struct`/`Fn`/
                     // `Option`/`Range` have no `InferredType` home, so they
@@ -518,7 +532,8 @@ pub fn signature(
                         &v.value,
                         v.annotation.as_ref(),
                         index,
-                        files,
+                        (info, hir),
+                        file,
                         &names(),
                         manifest,
                     );
@@ -526,19 +541,13 @@ pub fn signature(
             }
             SymbolKind::Constant => {
                 if let Some(c) = hir.constants.iter().find(|c| c.name.text == info.name) {
-                    // TM-2: annotation wins over the literal-inferred type
-                    // (same firewall rule as VAR — see the `Variable` arm).
-                    value_type = value_type_with_annotation_override(
-                        infer_literal_type(&c.value, index),
-                        c.annotation.as_ref(),
-                        &names(),
-                    );
                     // Issue #1540 — see the `Variable` arm.
                     value_ty = declared_value_ty(
                         &c.value,
                         c.annotation.as_ref(),
                         index,
-                        files,
+                        (info, hir),
+                        file,
                         &names(),
                         manifest,
                     );
@@ -604,7 +613,7 @@ pub fn signature(
         name: info.name.clone(),
         kind: info.kind,
         params: info.params.clone(),
-        value_type,
+        value_type: value_ty.as_ref().and_then(ty_to_inferred_type),
         value_ty,
         is_local,
         param_annotations,

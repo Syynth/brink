@@ -207,3 +207,83 @@ fn gradual_types_are_not_checked() {
                   STRUCT P = #{n: int}\n";
     assert_eq!(errors(ink(source, TypePolicy::Gradual)), []);
 }
+
+/// Checks a program with `declarations` whose first line of text is `use_it`.
+fn global(declarations: &str, use_it: &str) -> Vec<&'static str> {
+    let native = declarations.starts_with("var") || declarations.starts_with("const");
+    let found = if native {
+        errors(brink(&format!(
+            "flags moods = sad, happy\nconst K = 3\nconst S = \"a\"\nstruct P {{ n: int }}\n\
+             {declarations}\nflow main() {{\n  {use_it}\n  -> END\n}}\n"
+        )))
+    } else {
+        errors(ink(
+            &format!(
+                "LIST moods = sad, happy\nLIST other = happy, bored\nCONST K = 3\nCONST S = \"a\"\n\
+                 {declarations}\n{use_it}\n-> END\n"
+            ),
+            TypePolicy::Strict,
+        ))
+    };
+    found.iter().map(|(code, ..)| *code).collect()
+}
+
+/// A name in a variable's first value is looked up (#3887).
+#[test]
+fn a_global_that_starts_with_a_name() {
+    let cases: [(&str, &str, &[&str]); 25] = [
+        ("VAR m = sad", "{m == 2: x}", &["E063"]),
+        ("VAR m = moods.sad", "{m == 2: x}", &["E063"]),
+        ("VAR m = sad", "{m == sad: x}", &[]),
+        ("VAR m = K", "{m == S: x}", &["E063"]),
+        ("VAR m = K + 1", "{m == S: x}", &["E063"]),
+        ("VAR m = -K", "{m == S: x}", &["E063"]),
+        ("CONST C = K\nVAR m = C", "{m == S: x}", &["E063"]),
+        ("VAR m = L\nCONST L = K", "{m == S: x}", &["E063"]),
+        ("VAR m = K", "{m == 2: x}", &[]),
+        ("VAR m = K", "~ m = 5", &[]),
+        ("VAR m = K", "~ m = S", &["E063"]),
+        ("VAR m: int = sad", "x", &["E063"]),
+        ("VAR m: int = S", "x", &["E063"]),
+        ("VAR m: int = K + 0.5", "x", &["E063"]),
+        ("VAR m: float = K", "x", &[]),
+        ("VAR m: List<moods> = sad", "x", &[]),
+        ("CONST m: int = S", "x", &["E063"]),
+        // A list item that two lists have.
+        ("VAR m = moods.happy", "{m == 2: x}", &["E063"]),
+        ("var m = sad", "{if m == 2: x}", &["E063"]),
+        ("var m = K", "{if m == S: x}", &["E063"]),
+        ("var m: int = S", "x", &["E063"]),
+        ("var m = [K]", "{if m == S: x}", &["E063"]),
+        ("var m: Array<string> = [K]", "x", &["E063"]),
+        ("var m = P { n: S }", "x", &["E071"]),
+        ("var m = P { n: K }", "x", &[]),
+    ];
+    let wrong: Vec<String> = cases
+        .iter()
+        .filter(|(decl, use_it, expected)| global(decl, use_it) != *expected)
+        .map(|(decl, use_it, expected)| {
+            let found = global(decl, use_it);
+            format!("{decl} / {use_it}: expected {expected:?}, found {found:?}")
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Two constants that start with each other have no type, and the compiler
+/// doesn't look for one forever.
+#[test]
+fn constants_that_start_with_each_other() {
+    let source = "CONST A = B\nCONST B = A\nVAR m = A\n{m}\n-> END\n";
+    let _ = errors(ink(source, TypePolicy::Strict));
+    // Each of these is used twice, which must not take 2^40 steps.
+    let constants: Vec<String> = (1..40)
+        .map(|n| format!("CONST C{n} = C{0} + C{0}", n - 1))
+        .collect();
+    let source = format!(
+        "CONST C0 = 1\n{}\nVAR m = C39\n{{m == \"a\": x}}\n-> END\n",
+        constants.join("\n")
+    );
+    let found = errors(ink(&source, TypePolicy::Strict));
+    assert_eq!(found.len(), 1, "{found:?}");
+}

@@ -1401,15 +1401,11 @@ pub(crate) struct DefKey<'db> {
 /// this query — see [`local_signature_query`] for the per-file path hover
 /// now uses instead (issue #530).
 ///
-/// **Declaring-file dependency only (issue #630 / FG-1 §2.1).**
-/// `brink_analyzer::signature` reads only the declaring file's HIR (looked
-/// up by `SymbolInfo.file`, known from the index) — this query used to build
-/// `hir_refs` over *every* project file before calling it, so salsa recorded
-/// a read-edge on every file's `lowered_query` regardless, and a body edit
-/// in any file re-ran every signature memo. Filtering `project.files(db)`
-/// down to the one matching `SourceFile` before calling `lowered_query`
-/// means the only per-file dependency recorded is the declaring file's own —
-/// a body edit elsewhere in the project no longer invalidates this memo.
+/// **It depends only on the files it reads (issue #630 / FG-1 §2.1).** That is
+/// the declaring file, and for a global that starts with a constant or a
+/// function, the file that declares it (#3887). `signature_in` asks for each
+/// file when it needs it, so a body edit in any other file doesn't run this
+/// again.
 ///
 /// **Manifest dependency (T1d-2b, issue #774, docs/t1d-spec.md §3).** Also
 /// reads `project.analysis_options(db).host_manifest` so `Handle<K>`
@@ -1432,16 +1428,12 @@ pub(crate) fn signature_query<'db>(
     def: DefKey<'db>,
 ) -> Option<Arc<Sig>> {
     let index = resolution_index_query(db, project);
-    let def_id = def.def(db);
-    let declaring_file = index.symbols.get(&def_id)?.file;
-    let hir_refs: Vec<(FileId, &HirFile)> = project
-        .files(db)
-        .iter()
-        .filter(|f| f.file_id(db) == declaring_file)
-        .map(|f| (f.file_id(db), &lowered_query(db, project, *f).hir))
-        .collect();
+    let file = |id| {
+        let file = project.files(db).iter().find(|f| f.file_id(db) == id)?;
+        Some(&lowered_query(db, project, *file).hir)
+    };
     let opts = project.analysis_options(db);
-    brink_analyzer::signature(def_id, index, &hir_refs, opts.host_manifest.as_ref())
+    brink_analyzer::signature_in(def.def(db), index, &file, opts.host_manifest.as_ref())
 }
 
 /// The per-file locals path [`signature_query`] itself cannot take (issue

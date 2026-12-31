@@ -1263,33 +1263,35 @@ fn check_lambda_annotation_mismatches(
 /// *replaces* [the initializer-inferred type]") means `Sig::value_ty` for an
 /// annotated VAR/CONST is the annotation alone — the initializer's own
 /// independently-inferred type is computed and then silently discarded,
-/// never compared against it. This is that comparison, reusing
-/// `signature::literal_ty` (the same collection-aware literal-typing
-/// `Sig::value_ty`'s own fallback branch already calls) rather than
-/// re-deriving it.
+/// never compared against it. This is that comparison, with the type that
+/// `Sig::value_ty` would have without the annotation
+/// (`signature::FirstValues`).
 ///
-/// Declaration-derived only, like the rest of `signature.rs`: a non-literal
-/// initializer (a call, an index, a reference to another global, `#fn(…)`)
-/// has no `literal_ty` here and is silently unchecked — the runtime
-/// type-mismatch fault (gradual) or a body-inference-driven check (were one
-/// to exist for globals — TM-3's module doc already notes cross-
-/// reassignment detection for globals is out of scope) is the backstop, not
-/// this stub.
+/// An `#fn(…)` or a function's name isn't compared.
 fn check_global_initializers(
     files: &[(FileId, &HirFile)],
     index: &SymbolIndex,
     manifest: Option<&brink_ir::HostManifest>,
 ) -> Vec<brink_ir::Diagnostic> {
     let names = annotations::TypeNames::new(index, manifest);
+    let file_with_id = |id| files.iter().find(|&&(f, _)| f == id).map(|&(_, hir)| hir);
+    let values = crate::signature::FirstValues::new(index, &file_with_id, manifest);
+    let first_value = |name: &str, value: &Expr, file: FileId, hir: &HirFile| {
+        let ids = index.by_name.get(name)?.iter();
+        let mut infos = ids.filter_map(|id| index.symbols.get(id));
+        let global = infos.find(|info| {
+            info.file == file && matches!(info.kind, SymbolKind::Variable | SymbolKind::Constant)
+        })?;
+        values.ty(value, global, hir)
+    };
     let mut out = Vec::new();
     for &(file, hir) in files {
         for v in &hir.variables {
             check_one_global_initializer(
                 &v.name.text,
-                &v.value,
+                first_value(&v.name.text, &v.value, file, hir),
                 v.annotation.as_ref(),
                 file,
-                index,
                 &names,
                 &mut out,
             );
@@ -1297,10 +1299,9 @@ fn check_global_initializers(
         for c in &hir.constants {
             check_one_global_initializer(
                 &c.name.text,
-                &c.value,
+                first_value(&c.name.text, &c.value, file, hir),
                 c.annotation.as_ref(),
                 file,
-                index,
                 &names,
                 &mut out,
             );
@@ -1311,10 +1312,9 @@ fn check_global_initializers(
 
 fn check_one_global_initializer(
     name: &str,
-    value: &Expr,
+    value: Option<Ty>,
     annotation: Option<&TypeExpr>,
     file: FileId,
-    index: &SymbolIndex,
     names: &annotations::TypeNames,
     out: &mut Vec<brink_ir::Diagnostic>,
 ) {
@@ -1322,7 +1322,7 @@ fn check_one_global_initializer(
     let Some(ann_ty) = annotations::resolve(te, names) else {
         return;
     };
-    let Some(lit_ty) = crate::signature::literal_ty(value, index) else {
+    let Some(lit_ty) = value else {
         return;
     };
     if lit_ty.is_unresolved() || crate::infer::assignable(&ann_ty, &lit_ty) {
