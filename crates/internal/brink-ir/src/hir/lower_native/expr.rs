@@ -182,7 +182,7 @@ fn diag(file: FileId, range: rowan::TextRange, code: DiagnosticCode) -> Diagnost
 
 /// Lower a dotted native `Path` node to the HIR `Path` shape.
 pub(super) fn lower_path(path: &ast::Path) -> Path {
-    let range = path.syntax().text_range();
+    let range = path.range();
     let segments: Vec<Name> = path
         .segments()
         .map(|t| Name {
@@ -370,9 +370,9 @@ fn lower_construct(file_id: FileId, node: &SyntaxNode, diags: &mut Vec<Diagnosti
                 Path {
                     segments: vec![Name {
                         text: "weighted".to_string(),
-                        range: type_path.syntax().text_range(),
+                        range: type_path.range(),
                     }],
-                    range: type_path.syntax().text_range(),
+                    range: type_path.range(),
                     crosses_module_wall: false,
                 },
                 args,
@@ -399,7 +399,7 @@ fn lower_construct(file_id: FileId, node: &SyntaxNode, diags: &mut Vec<Diagnosti
                 ptr: native_provenance(file_id, NodeClass::StructLiteral, node),
                 shape: Name {
                     text: segments.last().cloned().unwrap_or_default(),
-                    range: type_path.syntax().text_range(),
+                    range: type_path.range(),
                 },
                 fields,
             })

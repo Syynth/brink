@@ -197,7 +197,7 @@ pub fn argument_widgets_native(
             if let Some(callee) = call.callee()
                 && let Some(site) = collect(
                     &crate::color::native_path_name(&callee),
-                    callee.syntax().text_range(),
+                    callee.range(),
                     arg_spans_native(call.arg_list()),
                     open_paren_inside_native(&node),
                     analysis,
@@ -212,7 +212,7 @@ pub fn argument_widgets_native(
             let full = crate::color::native_path_name(&path_node);
             if let Some(site) = collect(
                 &full,
-                path_node.syntax().text_range(),
+                path_node.range(),
                 arg_spans_native(target.call_args()),
                 open_paren_inside_native(&node),
                 analysis,

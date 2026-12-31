@@ -43,7 +43,7 @@ fn mistakes_with_a_variables_lambda() {
     for (declarations, body, at) in [
         (d, "return d(\"a\");", "d"),
         (d, "return d(1, 2);", "d"),
-        (d, "d = |x: string|: int 2;\n  return d(5);", "d "),
+        (d, "d = |x: string|: int 2;\n  return d(5);", "d"),
         (
             "var d = |x: string|: int 1\nfn ap(f: fn(int): int): int {\n  return f(3);\n}",
             "return ap(d);",
@@ -93,9 +93,9 @@ fn mistakes_in_a_top_level_lambda() {
     for (lambda, code, at) in [
         ("{ dbl(\"a\") }", "E063", "dbl"),
         ("{ let b: int = \"a\"; 1 }", "E063", "b "),
-        ("{ g = \"a\"; 1 }", "E063", "g "),
+        ("{ g = \"a\"; 1 }", "E063", "g"),
         ("{ \"a\" }", "E174", "int"),
-        ("{ let o = first([1]); if o { return 1; } 0 }", "E116", "o "),
+        ("{ let o = first([1]); if o { return 1; } 0 }", "E116", "o"),
         ("{ let p = P { n: 1, items: [] }; p.zz }", "E185", "zz"),
         ("{ let b = []; 1 }", "E065", "b"),
         ("{ let h = |y| y; 1 }", "E065", "y"),

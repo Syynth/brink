@@ -471,7 +471,7 @@ fn native_call_args(source: &str, target_range: TextRange) -> Option<ArgsShape> 
     let call = root
         .descendants()
         .filter_map(CallExpr::cast)
-        .find(|c| c.callee().map(|p| p.syntax().text_range()) == Some(target_range))?;
+        .find(|c| c.callee().map(|p| p.range()) == Some(target_range))?;
     if !native_call_is_isolated(&call) {
         return None;
     }
@@ -500,13 +500,13 @@ fn native_divert_args(source: &str, target_range: TextRange) -> Option<ArgsShape
         .descendants()
         .filter_map(DivertTarget::cast)
         .find_map(|dt| {
-            (dt.path().map(|p| p.syntax().text_range()) == Some(target_range))
+            (dt.path().map(|p| p.range()) == Some(target_range))
                 .then(|| dt.call_args())
                 .flatten()
         })
         .or_else(|| {
             root.descendants().filter_map(Splice::cast).find_map(|s| {
-                (s.path().map(|p| p.syntax().text_range()) == Some(target_range))
+                (s.path().map(|p| p.range()) == Some(target_range))
                     .then(|| s.arg_list())
                     .flatten()
             })
