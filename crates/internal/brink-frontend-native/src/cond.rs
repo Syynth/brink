@@ -18,14 +18,14 @@ use brink_syntax_native::ast::{self, AstNode as _};
 use brink_syntax_native::{SyntaxNode, SyntaxToken};
 
 use brink_ir::hir::FileId;
-use brink_ir::hir::spacing::spring;
+use brink_ir::hir::spacing::{is_spacing, spring};
 use brink_ir::provenance::{KindToken, NodeClass, Provenance};
 use brink_ir::{
     Block, CondBranch, CondKind, Conditional, Content, ContentPart, Diagnostic, DiagnosticCode,
     Sequence, SequenceBranch, SequenceType, Stmt,
 };
 
-use super::body::{lower_block, lower_items};
+use super::body::{lower_block, lower_items, push_literal};
 use super::element::Elements;
 use super::expr::lower_expr;
 use super::provenance::native_provenance;
@@ -242,11 +242,20 @@ fn lower_arm_items(
         }
         _ => lower_items(file_id, &items, 0, elements, diags),
     };
-    if inline
-        && matches!(stmts.last(), Some(Stmt::EndOfLine))
-        && !arm_syntax.text().contains_char('\n')
-    {
-        stmts.pop();
+    if inline && !arm_syntax.text().contains_char('\n') {
+        if matches!(stmts.last(), Some(Stmt::EndOfLine)) {
+            stmts.pop();
+        }
+        if braced.is_none() {
+            let colon = || {
+                arm_syntax
+                    .children_with_tokens()
+                    .filter_map(rowan::NodeOrToken::into_token)
+                    .find(|token| token.kind() == N::COLON)
+            };
+            let end = items.last().map_or_else(colon, SyntaxNode::last_token);
+            keep_trailing_space(&mut stmts, end);
+        }
     }
     if braced.is_none() {
         keep_leading_space(&mut stmts, items.first());
@@ -287,12 +296,44 @@ fn keep_leading_space(stmts: &mut Vec<Stmt>, first: Option<&SyntaxNode>) {
                 .is_some_and(|before| before.kind() != N::NEWLINE)
         });
     match stmts.first_mut() {
-        Some(Stmt::Content(content)) if spaced && !content.parts.is_empty() => {
+        Some(Stmt::Content(content)) if spaced => {
             content.parts.insert(0, ContentPart::Spring);
         }
         Some(Stmt::Divert(_) | Stmt::TunnelCall(_)) if spaced => {
             stmts.insert(0, spring());
         }
+        _ => {}
+    }
+}
+
+/// The space at the end of a branch shows before other text, as in ink:
+/// `{if x:{n} }y` is `1 y` (#3930). Like there, it's part of the text. The one
+/// before `else` only separates the word.
+///
+/// `end` is the last token of the branch's last item, or what an empty branch
+/// comes after.
+fn keep_trailing_space(stmts: &mut Vec<Stmt>, end: Option<SyntaxToken>) {
+    let Some(end) = end else { return };
+    let is_space = |token: &SyntaxToken| token.kind() == N::WHITESPACE;
+    let next = end.next_token();
+    let spaced = end.text().ends_with(is_spacing) || next.as_ref().is_some_and(is_space);
+    let before_else = std::iter::successors(next, SyntaxToken::next_token)
+        .find(|token| !is_space(token))
+        .is_some_and(|token| token.kind() == N::KW_ELSE);
+    if !spaced || before_else {
+        return;
+    }
+    match stmts.last_mut() {
+        Some(Stmt::Content(content)) if content.tags.is_empty() => {
+            let has_space = matches!(
+                content.parts.last(),
+                Some(ContentPart::Text(text)) if text.ends_with(is_spacing)
+            );
+            if !has_space {
+                push_literal(&mut content.parts, " ");
+            }
+        }
+        None => stmts.push(spring()),
         _ => {}
     }
 }
@@ -375,18 +416,25 @@ fn lower_inline_alternation_branches(
     let mut branches = Vec::new();
     let mut current: Vec<SyntaxNode> = Vec::new();
     let mut past_marker = false;
+    // The last token of what the current branch has, or of what it comes after.
+    let mut end = None;
 
     for el in ab_syntax.children_with_tokens() {
         match el {
             rowan::NodeOrToken::Node(n) if n.kind() == N::ALTERNATION_MARKER => {
                 past_marker = true;
+                end = n.last_token();
             }
-            rowan::NodeOrToken::Node(n) if past_marker => current.push(n),
+            rowan::NodeOrToken::Node(n) if past_marker => {
+                end = n.last_token();
+                current.push(n);
+            }
             rowan::NodeOrToken::Token(t) if past_marker && t.kind() == N::PIPE => {
                 branches.push(finish_inline_branch(
                     file_id,
                     ab_syntax,
                     &current,
+                    end.replace(t),
                     elements,
                     diags,
                     is_block_level,
@@ -400,6 +448,7 @@ fn lower_inline_alternation_branches(
         file_id,
         ab_syntax,
         &current,
+        end,
         elements,
         diags,
         is_block_level,
@@ -433,6 +482,7 @@ fn finish_inline_branch(
     file_id: FileId,
     ab_syntax: &SyntaxNode,
     items: &[SyntaxNode],
+    end: Option<SyntaxToken>,
     elements: &mut Elements,
     diags: &mut Vec<Diagnostic>,
     is_block_level: bool,
@@ -444,6 +494,7 @@ fn finish_inline_branch(
     // boundary here.
     let mut stmts = super::body::lower_content_run(file_id, items, None, elements, diags, false);
     keep_leading_space(&mut stmts, items.first());
+    keep_trailing_space(&mut stmts, end);
     if is_block_level {
         stmts.insert(0, Stmt::EndOfLine);
     }

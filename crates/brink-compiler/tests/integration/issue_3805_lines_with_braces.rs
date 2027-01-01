@@ -486,6 +486,47 @@ fn an_else_if_keeps_its_place_in_the_line() {
     }
 }
 
+/// Issue #3930: and so does the space at its end. The one before `else` only
+/// separates the word.
+#[test]
+fn a_branch_keeps_its_trailing_space() {
+    for (line, twin, shown) in [
+        ("p{if n == 1:a }y", "p{n:a }y", &["pa y", "w"][..]),
+        ("p{if n == 1:{n} }y", "p{n:{n} }y", &["p1 y", "w"]),
+        ("p{if n == 1: {n} } y", "p{n: {n} } y", &["p 1 y", "w"]),
+        ("p{if n == 1:a {n} }y", "p{n:a {n} }y", &["pa 1 y", "w"]),
+        ("p{if n == 2:a else:b }y", "p{n == 2:a|b }y", &["pb y", "w"]),
+        ("p{if n == 1:a else:b}y", "p{n:a|b}y", &["pay", "w"]),
+        ("p{if n == 1:{n} else:b}y", "p{n:{n}|b}y", &["p1y", "w"]),
+        (
+            "p{if n == 2:a else if n == 1:b }y",
+            "p{n == 2:a|{n == 1:b }}y",
+            &["pb y", "w"],
+        ),
+        ("p{&{n} |b}y", "p{&{n} |b}y", &["p1 y", "w"]),
+        ("p{&a |b}y", "p{&a |b}y", &["pa y", "w"]),
+        ("p{if n == 1: }y", "p{n: }y", &["p y", "w"]),
+        ("p{& |b}y", "p{& |b}y", &["p y", "w"]),
+        ("p{if n == 1: # t}y", "p{n: # t}y", &["p y #t", "w"]),
+        ("p{if n == 1:{n} }", "p{n:{n} }", &["p1", "w"]),
+        ("p{if n == 1:{n} }\n  <>y", "p{n:{n} }\n<>y", &["p1 y", "w"]),
+        ("p{if n == 1:{n}<> }", "p{n:{n}<> }", &["p1 w"]),
+        (
+            "p{if n == 1:{n} }-> q ->",
+            "p{n:{n} }-> q ->",
+            &["p1 b", "w"],
+        ),
+        (
+            "{?\n  * go{if n == 1:{n} }y\n  }",
+            "* go{n:{n} }y",
+            &["<go1 y>", "go1 y", "w"],
+        ),
+    ] {
+        assert_eq!(ink(twin), shown, "{twin}");
+        assert_eq!(brink(line), shown, "{line}");
+    }
+}
+
 /// Over several lines, a branch's indentation isn't text.
 #[test]
 fn indentation_is_not_a_leading_space() {
