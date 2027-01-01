@@ -117,7 +117,7 @@ fn fail(msg: String) -> TestCaseError {
 
 fn fmt_preserves_trace_and_identity(story: &brink_gen::Story) -> Result<(), TestCaseError> {
     let src = print_ink(story);
-    let formatted = brink_fmt::format(&src, &brink_fmt::FormatConfig::default());
+    let formatted = brink_tools_ink::format(&src, "    ");
     let (p_data, p) = compile_source_to_inkb("fmt-p", "story.ink", &src)
         .map_err(|e| fail(format!("P failed to compile: {e}\n--- source ---\n{src}")))?;
     let (q_data, q) = compile_source_to_inkb("fmt-q", "story.ink", &formatted).map_err(|e| {

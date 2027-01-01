@@ -108,7 +108,8 @@ brink-compiler = { path = "crates/brink-compiler", version = "0.0.17" }
 brink-db = { path = "crates/internal/brink-db", version = "0.0.17" }
 brink-driver = { path = "crates/internal/brink-driver", version = "0.0.17" }
 brink-environment = { path = "crates/internal/brink-environment", version = "0.0.17" }
-brink-fmt = { path = "crates/internal/brink-fmt", version = "0.0.17" }
+brink-tools-ink = { path = "crates/internal/brink-tools-ink", version = "0.0.17" }
+brink-tools-native = { path = "crates/internal/brink-tools-native", version = "0.0.17" }
 # Unpublished (`publish = false` since 201000ee): no version, for the same
 # reason brink-test-harness and brink-opt carry none. release-plz bumps the
 # crate with the workspace version but does NOT rewrite a dep requirement

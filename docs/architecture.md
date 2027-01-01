@@ -51,7 +51,8 @@ flowchart TD
   end
   subgraph tools["Editor and language tools"]
     ide["brink-ide"]
-    fmt["brink-fmt<br/>ink only"]
+    ti["brink-tools-ink"]
+    tn["brink-tools-native"]
     intl["brink-intl"]
     prose["brink-prose"]
   end
@@ -86,7 +87,7 @@ flowchart TD
   gpui --> ide & intl & rt & prose
   bevy --> rt
   bevy -. optional .-> env
-  ide --> env & fmt
+  ide --> env & ti & tn
   env --> comp --> drv --> db
   db --> an & cg & cfg & si & fi
   si --> fn & syn
@@ -94,7 +95,8 @@ flowchart TD
   fn --> ir & synn
   an --> ir
   cg --> ir
-  fmt --> fi & cfg
+  ti --> fi
+  tn --> synn & ir
   ir --> fm
   cfg --> st
   rt --> fm
@@ -131,13 +133,13 @@ flowchart TD
 | `brink-runtime` | Playing a compiled story | no |
 | `brink-opt` | Making a compiled story cheaper to run | no |
 | `brink-db` | Cached queries over a project's files; the project's settings; picks the frontend and the checks for each file | decides it |
-| `brink-driver` | Finding files, collecting diagnostics | how files are found, with its own `is_native` |
+| `brink-driver` | Finding files, collecting diagnostics | how files are found, through file names |
 | `brink-compiler` | One compile from start to finish | how files are found |
 | `brink-environment` | Everything a compile reads, as one value; the standard library | through file names |
 | `brink-project-config` | Reading and editing `brink.toml` | holds `dialect` |
 | `brink-source-tree` | Listing and reading source files on any host | no |
 | `brink-ide` | Editor questions: hover, completion, rename, fixes, moving things | each function for itself |
-| `brink-fmt` | Formatting | ink only |
+| `brink-tools-ink`, `brink-tools-native` | The text side of the editor tools, so far formatting | each is one language |
 | `brink-intl`, `xliff2` | Translation files | no |
 | `brink-prose` | Spelling and grammar | no |
 | `brink-cli`, `brink-lsp`, `brink-web`, `brink-gpui` | Offering the above to people and programs | must check before some calls |
@@ -147,13 +149,12 @@ flowchart TD
 
 ## 4. Where the shape breaks down
 
-- **Which surface a file is gets decided in more than one place.** `brink-db`
-  decides which rules apply, but `brink-driver` and others look at file names
-  too. #3859; symptoms: #3857, #3870.
+- **The TypeScript packages look at file names themselves** to tell which surface
+  a file is. In Rust, only `brink_source_tree::Language` does. #3859
 - **`brink-ide` treats ink as the default.** Functions that parse text as ink
   accept `.brink` text too. #3860; symptoms: #3852, #3856.
-- **`brink-fmt` only knows ink**, and `brink fmt` runs it on `.brink` files
-  anyway. #3855 (stop the damage), #3858 and #1730 (a native formatter).
+- **The `.brink` formatter only indents.** Spacing inside lines and blank lines
+  are #1730.
 - **`bevy-brink` can load `.ink` source files but not `.brink`.** Its source
   loader registers only the `ink` extension.
 - **A documented rule doesn't hold.** The book's *Crate Layout* and
@@ -170,8 +171,8 @@ The rule that `brink-runtime` depends only on `brink-format` does hold.
 1. **Surface:** ruled on 2026-12-31: shared passes after HIR can't know it (see
    the decision log). It holds, and `scripts/check-layers.mjs` keeps
    it that way.
-2. **Formatter:** is `brink-fmt` one crate with a formatter per surface and
-   shared settings, or two crates? (#1730)
+2. **Formatter:** one in each tools crate, called through one function in
+   `brink-ide` ([`editor-tools-plan.md`](editor-tools-plan.md)).
 3. **Editors and the compiler:** should `brink-ide` stop depending on
    `brink-compiler` and codegen, or is the documented rule out of date?
 4. **Frontends:** separate crates, done as

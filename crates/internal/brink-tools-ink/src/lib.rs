@@ -1,6 +1,7 @@
-//! Source code formatter for inkle's ink narrative scripting language.
+//! The parts of the editor tools that read and write `.ink` text
+//! (`docs/editor-tools-plan.md`). So far that is the formatter.
 //!
-//! Parses the input with `brink_syntax::parse`, lowers to HIR for structural
+//! The formatter parses the input with `brink_syntax::parse`, lowers to HIR for structural
 //! nesting information, then walks the CST to classify each source line and
 //! reformats according to consistent rules. HIR provides the correct
 //! indentation depth for every source line.
@@ -17,61 +18,20 @@ mod classify;
 mod depth;
 mod render;
 
-// ── Public API ──────────────────────────────────────────────────────
+use brink_ir::source_tools::{FormatError, SourceTools};
 
-/// How to indent nested constructs.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum IndentStyle {
-    Tabs,
-    Spaces(u32),
-}
+/// The editor tools' text side for `.ink`.
+pub struct InkTools;
 
-/// Configuration for the formatter.
-#[derive(Debug, Clone)]
-pub struct FormatConfig {
-    pub indent: IndentStyle,
-}
-
-impl Default for FormatConfig {
-    /// The indent width comes from [`brink_project_config::DEFAULT_INDENT`],
-    /// never from a constant of this crate's own (ruled 2026-08-27,
-    /// "everything that indents reads the same setting").
-    ///
-    /// This crate used to default to two spaces while the editor's
-    /// `indentUnit` used four — the exact disagreement the ruling exists to
-    /// kill, and one an author could not diagnose, since a formatter writing
-    /// two spaces under guides drawn every four looks like a rendering
-    /// glitch rather than a config mismatch. Any component reintroducing its
-    /// own default recreates that bug.
-    fn default() -> Self {
-        Self {
-            indent: IndentStyle::Spaces(u32::from(brink_project_config::DEFAULT_INDENT)),
-        }
+impl SourceTools for InkTools {
+    fn format(&self, source: &str, indent: &str) -> Result<String, FormatError> {
+        Ok(format(source, indent))
     }
 }
 
-impl FormatConfig {
-    /// Build from a parsed `brink.toml`, applying [`Self::default`]'s width
-    /// when `[project] indent` is unset.
-    ///
-    /// The character is not configurable yet — `[project] indent` is a
-    /// SIZE, and tabs-vs-spaces is deliberately a separate question
-    /// (#3149's own body says so), so this always produces
-    /// [`IndentStyle::Spaces`].
-    #[must_use]
-    pub fn from_project_config(config: &brink_project_config::ProjectConfig) -> Self {
-        match config.indent {
-            Some(width) => Self {
-                indent: IndentStyle::Spaces(u32::from(width)),
-            },
-            None => Self::default(),
-        }
-    }
-}
-
-/// Format an entire ink source string. Returns the formatted source.
+/// Format an entire ink source string. `indent` is one level of indentation.
 #[must_use]
-pub fn format(source: &str, config: &FormatConfig) -> String {
+pub fn format(source: &str, indent: &str) -> String {
     let parse = brink_syntax::parse(source);
     let root = parse.syntax();
 
@@ -85,7 +45,7 @@ pub fn format(source: &str, config: &FormatConfig) -> String {
     let depth_map = depth::build_depth_map(source, &line_starts, &hir_file);
 
     let lines = classify::classify_lines(source, &root, parse.errors(), &depth_map);
-    render::render(source, &lines, config)
+    render::render(source, &lines, indent)
 }
 
 // ── Tests ───────────────────────────────────────────────────────────
@@ -96,67 +56,14 @@ mod tests {
     use super::*;
     use brink_syntax::syntax_kind::SyntaxKind;
 
-    /// Two-space indent, pinned rather than taken from
-    /// [`FormatConfig::default`].
-    ///
-    /// The tests below are about STRUCTURE — "a knot body is one level in",
-    /// "choice content is one level inside its choice" — and merely happen
-    /// to spell the width out in their expected strings. Reading the
-    /// default here would make all 17 of them restate it, so a ruling on
-    /// the default (2026-08-27 moved it from 2 to 4) would churn every one
-    /// of them while proving nothing about the default itself.
-    ///
-    /// The default has its own test instead:
-    /// `the_default_indent_comes_from_the_project_config`.
+    /// Two spaces, not the default width: these tests are about structure, and
+    /// shouldn't change when the default does.
     fn fmt(source: &str) -> String {
-        format(
-            source,
-            &FormatConfig {
-                indent: IndentStyle::Spaces(2),
-            },
-        )
-    }
-
-    #[test]
-    fn the_default_indent_comes_from_the_project_config() {
-        // Asserted against the SHIPPING constant, not a literal 4 — a test
-        // that restates the value cannot detect that value being wrong, it
-        // only proves this crate agrees with its own copy. Ruled
-        // 2026-08-27: there is one place the width comes from.
-        assert_eq!(
-            FormatConfig::default().indent,
-            IndentStyle::Spaces(u32::from(brink_project_config::DEFAULT_INDENT)),
-            "the formatter must not keep an indent default of its own"
-        );
-    }
-
-    #[test]
-    fn from_project_config_honours_an_explicit_indent() {
-        let (config, _) =
-            brink_project_config::parse_str("[project]\nindent = 8\n").expect("valid config");
-        assert_eq!(
-            FormatConfig::from_project_config(&config).indent,
-            IndentStyle::Spaces(8)
-        );
-    }
-
-    #[test]
-    fn from_project_config_falls_back_to_the_default_when_unset() {
-        let (config, _) = brink_project_config::parse_str("[project]\nentry = \"main.ink\"\n")
-            .expect("valid config");
-        assert_eq!(
-            FormatConfig::from_project_config(&config).indent,
-            FormatConfig::default().indent
-        );
+        format(source, "  ")
     }
 
     fn fmt_tabs(source: &str) -> String {
-        format(
-            source,
-            &FormatConfig {
-                indent: IndentStyle::Tabs,
-            },
-        )
+        format(source, "\t")
     }
 
     #[test]
@@ -1153,13 +1060,7 @@ STRUCT Point=#{x:int,y: float}
             .children()
             .find(|c| c.kind() == SyntaxKind::STRUCT_DECL)
             .expect("source must parse to a single STRUCT_DECL");
-        render::render_struct_decl(
-            &node,
-            "",
-            &FormatConfig {
-                indent: IndentStyle::Spaces(2),
-            },
-        )
+        render::render_struct_decl(&node, "", "  ")
     }
 
     #[test]

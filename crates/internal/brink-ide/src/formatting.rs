@@ -1,3 +1,16 @@
+use brink_ir::source_tools::FormatError;
+
+/// The file at `path`, whose text is `source`, laid out the standard way for
+/// its language. `indent` is the project's `[project] indent`.
+///
+/// # Errors
+///
+/// [`FormatError`] if the file can't be laid out without guessing. Callers leave
+/// it alone then.
+pub fn format(path: &str, source: &str, indent: Option<u8>) -> Result<String, FormatError> {
+    crate::language::source_tools(path).format(source, &brink_project_config::indent_unit(indent))
+}
+
 /// Format only a specific knot or stitch region, leaving the rest unchanged.
 ///
 /// Formats the whole document, then replaces only the lines corresponding to
@@ -49,8 +62,7 @@ pub fn format_region(source: &str, knot_name: &str, stitch_name: Option<&str>) -
     };
 
     // Format the whole file
-    let config = brink_fmt::FormatConfig::default();
-    let formatted = brink_fmt::format(source, &config);
+    let formatted = brink_tools_ink::format(source, &brink_project_config::indent_unit(None));
 
     // Splice: keep original before/after region, use formatted for the region.
     // Because formatting is line-based and preserves structure, the byte offsets

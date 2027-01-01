@@ -463,7 +463,7 @@ fn code_actions_decomposition() {
         let t0 = crate::perf::now_ms();
         std::hint::black_box(brink_syntax::parse(&src));
         let t1 = crate::perf::now_ms();
-        std::hint::black_box(brink_fmt::format(&src, &brink_fmt::FormatConfig::default()));
+        std::hint::black_box(brink_tools_ink::format(&src, "    "));
         let t2 = crate::perf::now_ms();
         std::hint::black_box(brink_ide::code_actions::code_actions(&src, src.len() / 2));
         whole_ms += crate::perf::now_ms() - t2;
@@ -487,7 +487,7 @@ fn code_actions_decomposition() {
     // byte offsets in both texts. That compares like with like only if
     // formatting preserves offsets, which is precisely what a formatter does
     // not promise. Record the drift so the claim is measured, not asserted.
-    let formatted = brink_fmt::format(&src, &brink_fmt::FormatConfig::default());
+    let formatted = brink_tools_ink::format(&src, "    ");
     #[expect(
         clippy::cast_possible_wrap,
         reason = "source sizes are far under i64::MAX"

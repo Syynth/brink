@@ -2562,7 +2562,7 @@ mod tests {
     }
 
     #[test]
-    fn format_answers_the_formatter_output_for_ink_and_none_for_native() {
+    fn format_answers_the_formatter_output_for_both_languages() {
         let messy = "=== start ===\n  Hello.\n* [Go]\n        Went.\n-> DONE\n";
         let tree = Tree::new(
             "format",
@@ -2585,7 +2585,7 @@ mod tests {
         // The same answer `brink fmt` gives, with the project's indent.
         assert_eq!(
             text,
-            brink_fmt::format(messy, &brink_fmt::FormatConfig::default())
+            brink_ide::format("main.ink", messy, None).expect("ink always formats")
         );
         // Formatting is idempotent, and an unchanged file answers None.
         session.update_source("main.ink", text.clone());
@@ -2598,16 +2598,15 @@ mod tests {
             ),
             QueryResult::Formatted(None)
         ));
-        // The ink formatter never touches a native file.
-        assert!(matches!(
-            answer(
-                &mut session,
-                &QueryKind::Format {
-                    path: "mod.brink".to_owned()
-                }
-            ),
-            QueryResult::Formatted(None)
-        ));
+        let QueryResult::Formatted(Some(text)) = answer(
+            &mut session,
+            &QueryKind::Format {
+                path: "mod.brink".to_owned(),
+            },
+        ) else {
+            panic!("messy brink must format");
+        };
+        assert_eq!(text, "flow main {\n    Hello.\n}\n");
     }
 
     #[test]

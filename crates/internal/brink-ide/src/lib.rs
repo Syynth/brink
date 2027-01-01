@@ -40,6 +40,7 @@ pub mod include_block;
 mod include_moves;
 mod inferred_types;
 pub mod inlay_hints;
+mod language;
 pub mod line_convert;
 pub mod navigation;
 pub mod passage;
@@ -76,7 +77,8 @@ pub use completion::{
 /// re-analyze). Empty when no host is attached.
 pub type HostValues = std::collections::HashMap<String, Vec<brink_ir::ValueItem>>;
 pub use brink_ir::LineIndex;
-pub use formatting::{format_region, sort_knots_in_source, sort_stitches_in_knot};
+pub use brink_ir::source_tools::FormatError;
+pub use formatting::{format, format_region, sort_knots_in_source, sort_stitches_in_knot};
 pub use text::{
     builtin_hover_text, diff_to_edits, doc_extended_start, find_call_context, stdlib_hover_text,
     word_at_offset, word_range_at_offset,

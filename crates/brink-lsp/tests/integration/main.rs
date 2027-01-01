@@ -3949,14 +3949,10 @@ fn native_document_code_action_never_offers_ink_only_knot_actions() {
     );
 }
 
-/// #2360 (formatting): `brink_fmt::format` is ink-only — it unconditionally
-/// ink-parses its input — so `textDocument/formatting` on a `.brink` document
-/// must decline (`null`) rather than return edits computed from a misparse.
-/// The fixture's indentation is deliberately shaped so the ink formatter
-/// WOULD rewrite it (verified red before the `is_native` gate in
-/// `Backend::formatting`: the pre-gate server answered with edits).
+/// A `.brink` document is formatted by its own rules, not read as ink (#2360),
+/// and its indent comes from the project, not from the client's `tabSize`.
 #[test]
-fn native_document_formatting_declines_instead_of_ink_formatting() {
+fn native_document_formatting_follows_its_brackets() {
     const MAX_MESSAGES: u64 = 2000;
 
     let root = unique_tmp_dir("native-formatting");
@@ -3965,7 +3961,7 @@ fn native_document_formatting_declines_instead_of_ink_formatting() {
     let src = "\
 flow main() {
       ~ let x = 1
-          ~ let y = 2
+    ~ let y = 2
 }
 ";
     let (mut child, mut stdin, mut stdout) = start_server_at(&root, Some("brink"));
@@ -3992,10 +3988,9 @@ flow main() {
     let _ = child.wait();
     std::fs::remove_dir_all(&root).unwrap();
 
-    assert!(
-        resp["result"].is_null(),
-        "formatting a .brink document must decline (null) until a native \
-         formatter path exists (#2360), got: {resp:?}"
+    assert_eq!(
+        resp["result"][0]["newText"], "flow main() {\n    ~ let x = 1\n    ~ let y = 2\n}\n",
+        "{resp:?}"
     );
 }
 

@@ -4412,28 +4412,27 @@ mod tests {
     }
 
     #[test]
-    fn native_format_document_is_gated_to_a_no_op() {
-        // #2291: `sort_knots_in_source` always calls `brink_syntax::parse`
-        // and reorders by ink `Knot` (`=== name ===`) nodes. Realistic
-        // native source has no such header, so this is already a silent
-        // no-op for `.brink` files without any gate — this fixture is the
-        // worst case, not realistic content: text that spells ink's own
-        // `=== ===` header syntax verbatim (confirmed by a throwaway probe
-        // against `brink_ide::sort_knots_in_source` directly: it genuinely
-        // reorders this exact text when parsed as ink). The gate's value is
-        // making that safety explicit rather than relying on native syntax
-        // coincidentally never colliding with ink's header spelling.
+    fn format_document_uses_the_files_own_language() {
         let mut s = EditorSession::new();
-        let src = "=== zeta ===\nprints stuff\n\n=== alpha ===\nprints other stuff\n";
-        s.update_file("main.brink", src);
-        assert!(s.set_active_file("main.brink"));
-
-        assert_eq!(
-            s.format_document(),
-            serde_json::to_string(src).expect("source serializes"),
-            "a native file's `format_document` must return the source \
-             unchanged, not ink's knot-reordered rewrite of it"
-        );
+        s.update_file("main.ink", "== zeta\nHi.\n== alpha\nHi.\n");
+        s.update_file("main.brink", "flow main() {\nHi.\n}\n");
+        s.update_file("broken.brink", "flow main() {\nHi.\n");
+        for (path, formatted) in [
+            // Knots stay in the order they were written (#2291).
+            (
+                "main.ink",
+                "=== zeta ===\n    Hi.\n\n=== alpha ===\n    Hi.\n",
+            ),
+            ("main.brink", "flow main() {\n    Hi.\n}\n"),
+            ("broken.brink", "flow main() {\nHi.\n"),
+        ] {
+            assert!(s.set_active_file(path));
+            assert_eq!(
+                s.format_document(),
+                serde_json::to_string(formatted).expect("text serializes"),
+                "{path}"
+            );
+        }
     }
 
     #[test]

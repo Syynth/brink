@@ -74,8 +74,8 @@ case. The TypeScript packages still look at file names themselves (#3859).
 
 *Behaviour:* `.BRINK` is compiled as `.brink` (#3870).
 
-**2. The two tools crates, and a `.brink` formatter.** `brink-fmt` becomes part of
-`brink-tools-ink`. The new formatter only changes indentation (#3858). The command
+**2. The two tools crates, and a `.brink` formatter.** *Done.* `brink-fmt` becomes
+part of `brink-tools-ink`. The new formatter only changes indentation (#3858). The command
 line and all three editors call one `format`, which covers both languages.
 
 *Behaviour:* `brink fmt` and the editors' format command work on `.brink`.
@@ -126,9 +126,9 @@ stop and rethink, rather than move the rest.
 
 ## To check along the way
 
-- **Saved games (step 2).** A lambda's internal name contains its position in the
-  file, so formatting can change it, as any edit above it already does. Find out
-  whether a saved game can hold that name before shipping the formatter.
+- **Saved games (step 2).** Answered: a saved game can hold a lambda's internal
+  name, which contains its position in the file. So formatting can make an old save
+  lose a lambda, as any other edit above it already does.
 - **Order (step 5).** Moving a stitch in ink can change the story, because a knot
   with no text of its own starts at its first stitch. Find out what order means
   for nested flows in `.brink` before offering reorder and sort there.

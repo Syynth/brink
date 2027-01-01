@@ -25,7 +25,7 @@ impl EditorSession {
         })
     }
 
-    /// Format a document handle's file (sort knots). Returns the formatted
+    /// Format a document handle's file. Returns the formatted
     /// source as a JSON string.
     pub fn format_document_doc(&self, doc: u32) -> String {
         let Some(d) = self.docs.get(&doc) else {
@@ -34,7 +34,7 @@ impl EditorSession {
         crate::perf::time("ide.formatDocument", || self.format_document_impl(&d.path))
     }
 
-    /// Format the document (sort knots). Returns the formatted source as a JSON string.
+    /// Format the document. Returns the formatted source as a JSON string.
     pub fn format_document(&self) -> String {
         crate::perf::time("ide.formatDocument", || {
             self.format_document_impl(&self.active_path)
@@ -120,19 +120,9 @@ impl EditorSession {
             return "\"\"".to_owned();
         };
 
-        // #2291: `sort_knots_in_source` unconditionally calls
-        // `brink_syntax::parse` and looks for ink `Knot` nodes (`=== name
-        // ===`) — a `.brink` file has no such header, so this is a no-op
-        // today (native has no `=== ===` for ink's parser to ever match
-        // >= 2 of), but it is still the always-ink-parse pattern
-        // `IdeSession::syntax_root`'s doc comment warns against, and no
-        // native knot-sort exists yet to route to instead. Gate explicitly
-        // rather than rely on the coincidental no-op.
-        if self.session.is_native(file_id) {
-            return serde_json::to_string(source).unwrap_or_default();
-        }
-
-        let formatted = brink_ide::sort_knots_in_source(source);
+        // A file that can't be formatted comes back as it is.
+        let formatted = brink_ide::format(path, source, self.session.project_settings().indent)
+            .unwrap_or_else(|_| source.to_owned());
         serde_json::to_string(&formatted).unwrap_or_default()
     }
 }

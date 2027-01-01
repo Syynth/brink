@@ -19,7 +19,8 @@ brink-source-info = { workspace = true }
 brink-analyzer = { workspace = true }
 brink-format = { workspace = true }
 brink-db = { workspace = true }
-brink-fmt = { workspace = true }
+brink-tools-ink = { workspace = true }
+brink-tools-native = { workspace = true }
 rowan.workspace = true
 serde.workspace = true
 # `dialect_config` (#3387): `brink.toml [dialogue]` resolves into a

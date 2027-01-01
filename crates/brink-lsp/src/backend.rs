@@ -38,8 +38,8 @@ use brink_ide::{
 };
 
 use crate::backend::adapters::{
-    diff_to_lsp_edits, domain_symbol_to_lsp, format_config_for_request, make_completion_item,
-    make_stdlib_completion_item, ranges_overlap,
+    diff_to_lsp_edits, domain_symbol_to_lsp, make_completion_item, make_stdlib_completion_item,
+    ranges_overlap,
 };
 use crate::backend::projects::{AnalysisSnapshot, NativeProjects};
 use crate::convert::{self, LineIndex};
@@ -146,7 +146,7 @@ pub struct LanguageOptions {
     host_manifest: Arc<Mutex<Option<brink_ir::HostManifest>>>,
     /// The project's formatter settings (#3149), or `None` before the first
     /// config load.
-    format: Arc<Mutex<Option<brink_fmt::FormatConfig>>>,
+    indent: Arc<Mutex<Option<u8>>>,
     /// The project's `[fix]` policy (#3489).
     fix: Arc<Mutex<FixPolicy>>,
 }
@@ -159,15 +159,15 @@ impl LanguageOptions {
             lints: Arc::new(Mutex::new(LintPolicy::default())),
             conventions: Arc::new(Mutex::new(None)),
             host_manifest: Arc::new(Mutex::new(None)),
-            format: Arc::new(Mutex::new(None)),
+            indent: Arc::new(Mutex::new(None)),
             fix: Arc::new(Mutex::new(FixPolicy::new())),
         }
     }
 
     /// Keep what a config load found that isn't an analysis option.
     fn store_config(&self, outcome: &ConfigLoadOutcome) {
-        if let Ok(mut guard) = self.format.lock() {
-            *guard = Some(outcome.format.clone());
+        if let Ok(mut guard) = self.indent.lock() {
+            *guard = outcome.indent;
         }
         if let Ok(mut guard) = self.fix.lock() {
             guard.clone_from(&outcome.fix);
@@ -583,12 +583,18 @@ impl Backend {
             .map(|p| p.to_string_lossy().into_owned())
     }
 
-    /// The project's resolved formatter settings (#3149), or `None` before
-    /// the initial config load has completed. A request never re-reads
+    /// The project's `[project] indent` (#3149), or `None` if it is unset or the
+    /// initial config load hasn't completed. A request never re-reads
     /// `brink.toml`, and an edit to `[project] indent` takes effect through the
     /// same reload as every other key.
-    fn project_format_config(&self) -> Option<brink_fmt::FormatConfig> {
-        self.language.format.lock().ok()?.clone()
+    ///
+    /// A client's `FormattingOptions::tab_size` is deliberately ignored: ruled
+    /// 2026-08-27, indentation comes from `[project] indent` in `brink.toml` and
+    /// nowhere else, so that the formatter, the editor and the indent guides
+    /// cannot disagree. A client sends `tabSize` on every request, whether the
+    /// user set it or not.
+    fn project_indent(&self) -> Option<u8> {
+        *self.language.indent.lock().ok()?
     }
 
     /// The project's `[fix]` policy.
@@ -1322,15 +1328,12 @@ impl ConfigOverrides {
 struct ConfigLoadOutcome {
     path: Option<PathBuf>,
     diagnostic: Option<tower_lsp::lsp_types::Diagnostic>,
-    /// The formatter settings this `brink.toml` resolves to (#3149).
+    /// This `brink.toml`'s `[project] indent` (#3149).
     ///
-    /// Carried here rather than in `AnalysisOptions` because indentation is
-    /// a FORMATTING concern and that struct is about analysis — but resolved
-    /// on the same pass, so the LSP never re-reads the file to answer a
-    /// format request. Defaults when no config was found or it set no
-    /// `indent`, which is the shared `DEFAULT_INDENT`, not a default of this
-    /// crate's own (ruled 2026-08-27).
-    format: brink_fmt::FormatConfig,
+    /// Carried here rather than in `AnalysisOptions` because indentation is a
+    /// formatting concern, but read on the same pass, so the server never
+    /// re-reads the file to answer a format request.
+    indent: Option<u8>,
     /// What this `brink.toml`'s `[fix]` table says about each code's fix
     /// (#3489).
     fix: FixPolicy,
@@ -1523,7 +1526,7 @@ fn resolve_language_options(
                             for warning in &warnings {
                                 tracing::warn!("[{}] {warning}", path.display());
                             }
-                            outcome.format = brink_fmt::FormatConfig::from_project_config(&config);
+                            outcome.indent = config.indent;
                             outcome.fix = FixPolicy::from_table(&config.fix, None);
                             let lint_warnings = options.apply_project_config(
                                 &config,
@@ -2956,12 +2959,6 @@ impl LanguageServer for Backend {
             let Some(file_id) = db.file_id(&path) else {
                 return Ok(None);
             };
-            // #2360: `brink_fmt::format` is ink-only (it unconditionally
-            // ink-parses), so formatting a native document would rewrite it
-            // from a misparse. Decline until a native formatter path exists.
-            if db.is_native(file_id) {
-                return Ok(None);
-            }
             db.source(file_id).map(String::from)
         };
 
@@ -2969,9 +2966,9 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
 
-        let config =
-            format_config_for_request(&params.options, self.project_format_config().as_ref());
-        let formatted = brink_fmt::format(&source, &config);
+        let Ok(formatted) = brink_ide::format(&path, &source, self.project_indent()) else {
+            return Ok(None);
+        };
 
         if formatted == source {
             return Ok(None);
@@ -2995,10 +2992,6 @@ impl LanguageServer for Backend {
             let Some(file_id) = db.file_id(&path) else {
                 return Ok(None);
             };
-            // #2360: same native gate as `formatting` above.
-            if db.is_native(file_id) {
-                return Ok(None);
-            }
             db.source(file_id).map(String::from)
         };
 
@@ -3006,9 +2999,9 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
 
-        let config =
-            format_config_for_request(&params.options, self.project_format_config().as_ref());
-        let formatted = brink_fmt::format(&source, &config);
+        let Ok(formatted) = brink_ide::format(&path, &source, self.project_indent()) else {
+            return Ok(None);
+        };
 
         if formatted == source {
             return Ok(None);

@@ -802,17 +802,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "brink-fmt"
-version = "0.0.17"
-dependencies = [
- "brink-frontend-ink",
- "brink-ir",
- "brink-project-config",
- "brink-syntax",
- "rowan",
-]
-
-[[package]]
 name = "brink-format"
 version = "0.0.17"
 dependencies = [
@@ -885,7 +874,6 @@ dependencies = [
  "brink-db",
  "brink-driver",
  "brink-environment",
- "brink-fmt",
  "brink-format",
  "brink-ide",
  "brink-intl",
@@ -927,7 +915,6 @@ dependencies = [
  "brink-analyzer",
  "brink-db",
  "brink-environment",
- "brink-fmt",
  "brink-format",
  "brink-frontend-ink",
  "brink-frontend-native",
@@ -936,6 +923,8 @@ dependencies = [
  "brink-source-info",
  "brink-syntax",
  "brink-syntax-native",
+ "brink-tools-ink",
+ "brink-tools-native",
  "regex",
  "rowan",
  "serde",
@@ -1029,6 +1018,25 @@ dependencies = [
 name = "brink-syntax-native"
 version = "0.0.17"
 dependencies = [
+ "rowan",
+]
+
+[[package]]
+name = "brink-tools-ink"
+version = "0.0.17"
+dependencies = [
+ "brink-frontend-ink",
+ "brink-ir",
+ "brink-syntax",
+ "rowan",
+]
+
+[[package]]
+name = "brink-tools-native"
+version = "0.0.17"
+dependencies = [
+ "brink-ir",
+ "brink-syntax-native",
  "rowan",
 ]
 

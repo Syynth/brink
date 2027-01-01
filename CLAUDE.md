@@ -280,7 +280,7 @@ cd packages/brink-desktop/src-tauri && cargo test
 | `brink-environment` | `crates/internal/brink-environment/` | The determinism boundary; `Project::load`, the mounted `std/` |
 | `brink-project-config` | `crates/internal/brink-project-config/` | `brink.toml` schema (`[project] entry`/`conventions`, `[lints]`) |
 | `brink-source-tree` | `crates/internal/brink-source-tree/` | Source-tree abstraction |
-| `brink-fmt` | `crates/internal/brink-fmt/` | Formatter |
+| `brink-tools-ink` / `brink-tools-native` | `crates/internal/` | The text side of the editor tools, one crate per language: formatters, and more to come (`docs/editor-tools-plan.md`) |
 | `brink-respell` | `crates/internal/brink-respell/` | ink → `.brink` re-emitter |
 | `brink-intl` / `xliff2` | `crates/internal/` | Localization: line tables, XLIFF |
 

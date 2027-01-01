@@ -29,7 +29,8 @@ brink is organized as a Cargo workspace with strict dependency rules. The centra
 | `brink-format` | `crates/internal/brink-format/` | Binary interface between compiler and runtime |
 | `brink-db` | `crates/internal/brink-db/` | Incremental project database, file discovery |
 | `brink-source-tree` | `crates/internal/brink-source-tree/` | `SourceTree` trait: host-agnostic seam for enumerating/reading `.brink` source files |
-| `brink-fmt` | `crates/internal/brink-fmt/` | `.ink` source formatter (powers `brink fmt`) |
+| `brink-tools-ink` | `crates/internal/brink-tools-ink/` | The parts of the editor tools that read and write `.ink` text: its formatter |
+| `brink-tools-native` | `crates/internal/brink-tools-native/` | The same for `.brink` |
 | `brink-intl` | `crates/internal/brink-intl/` | Internationalization tooling: line export, XLIFF round-trip, `.inkl` compile, ICU plurals |
 | `xliff2` | `crates/internal/xliff2/` | General-purpose XLIFF 2.0 read/write library |
 | `brink-ide` | `crates/internal/brink-ide/` | Protocol-agnostic IDE query library (shared by the LSP/web) |

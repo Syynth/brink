@@ -14,6 +14,7 @@ pub mod hir;
 pub mod host_manifest;
 pub mod lir;
 pub mod provenance;
+pub mod source_tools;
 pub mod suppressions;
 pub mod symbols;
 

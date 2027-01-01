@@ -90,8 +90,7 @@ pub fn code_actions(source: &str, cursor_byte_offset: usize) -> Vec<CodeAction> 
     // ── Cursor-scoped actions ───────────────────────────────────
     let cursor = rowan::TextSize::from(u32::try_from(cursor_byte_offset).unwrap_or(u32::MAX));
 
-    let config = brink_fmt::FormatConfig::default();
-    let formatted = brink_fmt::format(source, &config);
+    let formatted = brink_tools_ink::format(source, &brink_project_config::indent_unit(None));
 
     let knots: Vec<_> = tree.knots().collect();
     for (ki, knot) in knots.iter().enumerate() {
