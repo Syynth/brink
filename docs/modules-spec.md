@@ -136,19 +136,11 @@ resolution regardless of any `pub`/`#@public` marking, until an
 explicit `use std::…` import exists (#1582/#2167, not yet built) —
 this is a resolution-layer gate (`brink-analyzer::resolve::
 lookup_by_name_direct`), not a visibility default, and does not
-change once those marks are added. Issue #2216 unified the
-scope-free UFCS-receiver lookup (`resolve::lookup_unique_by_name`,
-which has no `ImportScope` to classify against) onto the same gate,
-so a std-mounted candidate is invisible there too, including as the
-sole match — for any referrer *outside* the std tree, the two
-lookups can no longer disagree about std visibility. A referrer
-*inside* the std tree is the one remaining asymmetry:
-`lookup_by_name_direct`'s `InScope` tier still resolves a
-std-mounted candidate for a file that is itself part of
-`std…` (so std's own internal references keep working), but
-`lookup_unique_by_name` has no scope to classify `InScope` under and
-excludes that same candidate unconditionally — stricter than
-`lookup_by_name` for exactly that referrer.
+change once those marks are added. A file that is itself part of
+`std…` still sees its own module's items (the `InScope` tier). The
+type checker looks a method call's function, a type annotation and a
+struct literal up in the same way, from the file they are written in
+(issues #2990, #3914): there is no second, scope-free lookup.
 
 **A referrer's `ImportScope` is derivable only from the resolved
 `ModuleMap`, never from `hir.module` alone (issue #2272's gate finding).**
@@ -199,10 +191,9 @@ silently falling through to the `story` branch for an unrecognized root.
 Issue #2251 generalized it: `brink_ir::RESERVED_ROOTS` is now the *set*
 of reserved peer-root names (`&["std"]` today), and `brink_ir::
 is_reserved_root_module` (renamed from `is_std_module`, since none of its
-three call sites — the `Candidacy::Other` exclusion in
-`brink-analyzer::resolve::lookup_by_name_direct` and
-`::lookup_unique_by_name`, and `brink-ir::lir::lower::decls::
-lookup_global`'s unscoped fallback — were ever std-*specific*; each
+call sites — the `Candidacy::Other` exclusion in
+`brink-analyzer::resolve::lookup_by_name_direct`, and
+`brink-ir::lir::lower::decls::lookup_global`'s unscoped fallback — were ever std-*specific*; each
 excludes "any reserved-root candidate this file doesn't itself belong
 to") checks membership against the whole set. A second mounted library
 becomes a one-line addition to `RESERVED_ROOTS`, not a new branch at any
@@ -257,9 +248,7 @@ and was deleted. The `lookup_global`/`lookup_by_name_direct` asymmetry this
 section describes is therefore now **closed** for this reference kind too
 — a std file referencing a *sibling* std struct in a type annotation, with
 no import, resolves via the `InScope` tier exactly like every other
-reference kind, where it previously could not. `resolve::
-lookup_unique_by_name`'s own analogous asymmetry (issue #2233, a
-`referrer_module` hint) remains the one unreconciled case in this family.
+reference kind, where it previously could not.
 
 **Closed by issue #2272.** The paragraph above used to end here, describing
 `annotations::check`'s `E061` "unrecognized type name" diagnostic
@@ -271,15 +260,13 @@ compounding the gap `resolve_type_ref` (issue #2249) left open by design
 `resolve_type_ref` itself stays silent on a miss). Issue #2272 closed it:
 `NameCheck::type_expr`'s bare-`Named` arm now routes through the identical
 `ImportScope`/`Candidacy`-aware `lookup_by_name` `resolve_type_ref` already
-uses (`SymbolKind::Struct` only) instead of consulting `names.structs`
-(still project-flat — unchanged consumer: `resolve`'s own `Ty::Struct`
-resolution and `structs::declared_shapes`'s field-type resolution both
-still want "declared anywhere"). "Declared" for `E061`'s bare-`Named` check
+uses (`SymbolKind::Struct` only), and since #3914 so does the annotation's
+own type. "Declared" for `E061`'s bare-`Named` check
 now means declared **and reachable from this referrer**, not merely
 declared somewhere in the project — when a name is declared in the project
 but out of scope, the diagnostic now names the module it lives in rather
 than staying silent or falling back to the generic "unrecognized type"
-message. `names.lists`/`names.handles` (the `List<L>`/`Handle<K>` arms)
+message. The names in `List<L>` and `Handle<K>`
 stay project-flat — `resolve_type_ref` never scopes those vocabularies
 either, so there is no referrer-scoping precedent for #2272 to mirror
 there.

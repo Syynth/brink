@@ -34,7 +34,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use brink_analyzer::{FnRow, Ty, unify, unify_all};
+use brink_analyzer::{FnRow, StructTy, Ty, unify, unify_all};
 use brink_format::{DefinitionId, DefinitionTag};
 use proptest::prelude::*;
 
@@ -69,7 +69,13 @@ fn arb_ty() -> impl Strategy<Value = Ty> {
         Just(Ty::String),
         Just(Ty::Divert),
         "[a-z]{1,4}".prop_map(Ty::List),
-        "[a-z]{1,4}".prop_map(Ty::Struct),
+        "[a-z]{1,4}".prop_map(|name| {
+            Ty::Struct(std::sync::Arc::new(StructTy {
+                def: None,
+                name,
+                module: None,
+            }))
+        }),
         "[a-z]{1,4}".prop_map(Ty::Handle),
         Just(Ty::Unknown),
         Just(Ty::Conflicted),

@@ -472,19 +472,22 @@ fn signature_var_struct_annotation_and_literal_both_reach_ty_struct() {
     let (hir, _manifest, result) = analyzed(annotated);
     let def = def_id(&result, SymbolKind::Variable, "p");
     let sig = signature(def, &result.index, &[(FileId(0), &hir)], None).expect("known def");
-    assert_eq!(
-        sig.value_ty,
-        Some(brink_analyzer::Ty::Struct("Point".to_string()))
-    );
+    assert_eq!(sig.value_ty, Some(point(&result)));
 
     let constructed = "STRUCT Point = #{x: float}\nVAR p = Point#{x: 1.0}\n";
     let (hir, _manifest, result) = analyzed(constructed);
     let def = def_id(&result, SymbolKind::Variable, "p");
     let sig = signature(def, &result.index, &[(FileId(0), &hir)], None).expect("known def");
-    assert_eq!(
-        sig.value_ty,
-        Some(brink_analyzer::Ty::Struct("Point".to_string()))
-    );
+    assert_eq!(sig.value_ty, Some(point(&result)));
+}
+
+/// The type of a `Point` value.
+fn point(result: &brink_analyzer::AnalysisResult) -> brink_analyzer::Ty {
+    brink_analyzer::Ty::Struct(std::sync::Arc::new(brink_analyzer::StructTy {
+        def: Some(def_id(result, SymbolKind::Struct, "Point")),
+        name: "Point".to_string(),
+        module: None,
+    }))
 }
 
 /// The scalar/`List<L>` domain is unchanged: `value_ty` agrees with what

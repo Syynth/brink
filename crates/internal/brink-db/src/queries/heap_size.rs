@@ -45,8 +45,8 @@ use std::sync::Arc;
 
 use brink_analyzer::{
     BodyTypes, DirectCallArgMismatch, FieldAssignMismatch, InferredSig, LambdaAnnotationMismatch,
-    LambdaEscapeSlot, OperatorMismatch, OperatorProblem, Sig, TempSlot, Ty, TypedAssignMismatch,
-    UfcsCallArgs, ValueCallFact,
+    LambdaEscapeSlot, OperatorMismatch, OperatorProblem, Sig, StructTy, TempSlot, Ty,
+    TypedAssignMismatch, UfcsCallArgs, ValueCallFact,
 };
 use brink_format::DefinitionId;
 use brink_ir::{
@@ -111,7 +111,10 @@ fn ty_heap(ty: &Ty) -> usize {
         | Ty::Tower(_)
         | Ty::Unknown
         | Ty::Conflicted => 0,
-        Ty::List(name) | Ty::Struct(name) | Ty::Handle(name) => string_heap(name),
+        Ty::List(name) | Ty::Handle(name) => string_heap(name),
+        Ty::Struct(shape) => {
+            size_of::<StructTy>() + string_heap(&shape.name) + shape.module.as_ref().map_or(0, string_heap)
+        }
         Ty::Array(inner) | Ty::Option(inner) | Ty::Weighted(inner) => {
             size_of::<Ty>() + ty_heap(inner)
         }
@@ -504,7 +507,7 @@ fn body_types_heap(b: &BodyTypes) -> usize {
         + vec_heap(&b.builtin_mismatches)
         + b.builtin_mismatches
             .iter()
-            .map(|m| string_heap(&m.name) + string_heap(&m.wants) + ty_heap(&m.found))
+            .map(|m| string_heap(&m.name) + string_heap(&m.wants) + string_heap(&m.found))
             .sum::<usize>()
         + b.expr_types
             .values()

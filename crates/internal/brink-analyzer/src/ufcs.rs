@@ -114,8 +114,8 @@ use rowan::TextRange;
 
 use crate::body_scope::BodyScope;
 use crate::infer::{InferenceResult, InferredSig, Ty, assignable, ref_assignable};
-use crate::resolve::ImportScope;
-use crate::structs::{ShapeTable, declared_shapes, walk_fields};
+use crate::resolve::{ImportScope, import_scopes};
+use crate::structs::{ShapeTable, declared_shapes};
 
 // ─── The side table (D2) ─────────────────────────────────────────────
 
@@ -432,16 +432,16 @@ pub fn resolve(
 ) -> (UfcsTable, Vec<Diagnostic>) {
     let shapes = declared_shapes(files, index, None);
     let globals = crate::infer::collect_globals(files, index, None);
+    let scopes = import_scopes(files, index);
     let mut table = UfcsTable::new();
     let mut diagnostics = Vec::new();
 
     for &(file, hir) in files {
         let resolution_by_range = resolution_index(resolutions, file);
-        let scope = ImportScope::new(hir.module.as_ref().map(|m| m.name.clone()), &hir.imports);
         let mut v = UfcsVisitor {
             file,
             index,
-            scope: &scope,
+            scope: &scopes[&file],
             shapes: &shapes,
             globals: &globals,
             signatures: &inference.signatures,
@@ -576,14 +576,13 @@ fn field_call_arg_mismatch_diagnostic(
     field: &str,
     mismatch: &UfcsArgMismatch,
 ) -> Diagnostic {
+    let (found, expected) = mismatch.found.display_apart(&mismatch.expected);
     Diagnostic {
         file: key.file,
         range: TextRange::new(key.range.0.into(), key.range.1.into()),
         message: format!(
-            "argument {} of call through `{field}` has type `{}` but its known type expects `{}`",
+            "argument {} of call through `{field}` has type `{found}` but its known type expects `{expected}`",
             mismatch.index + 1,
-            mismatch.found.display(),
-            mismatch.expected.display(),
         ),
         code: DiagnosticCode::E063,
     }
@@ -621,14 +620,13 @@ fn ufcs_arg_mismatch_diagnostic(
     name: &str,
     mismatch: &UfcsArgMismatch,
 ) -> Diagnostic {
+    let (found, expected) = mismatch.found.display_apart(&mismatch.expected);
     Diagnostic {
         file: key.file,
         range: TextRange::new(key.range.0.into(), key.range.1.into()),
         message: format!(
-            "argument {} of call to `{name}` has type `{}` but its known type expects `{}`",
+            "argument {} of call to `{name}` has type `{found}` but its known type expects `{expected}`",
             mismatch.index + 1,
-            mismatch.found.display(),
-            mismatch.expected.display(),
         ),
         code: DiagnosticCode::E063,
     }
@@ -841,12 +839,12 @@ impl UfcsVisitor<'_> {
     ) -> bool {
         let receiver_ty = &receiver.ty;
         let receiver_text = &receiver.text;
-        let Ty::Struct(shape_name) = receiver_ty else {
+        let Ty::Struct(shape) = receiver_ty else {
             return false;
         };
         let Some(field_ty) = self
             .shapes
-            .resolve(shape_name, self.scope, self.index)
+            .of(shape)
             .and_then(|shape| shape.field_ty(&method.text))
         else {
             return false;
@@ -870,10 +868,11 @@ impl UfcsVisitor<'_> {
                 .insert(NodeKey::new(self.file, path.range), verdict);
         } else {
             let message = format!(
-                "field `{field}` on `{shape_name}` is not callable (its type is `{found}`) — \
+                "field `{field}` on `{shape}` is not callable (its type is `{found}`) — \
                  field access wins over a free function of the same name, so this is never \
                  re-read as `{field}({receiver_text}, …)`",
                 field = method.text,
+                shape = shape.name,
                 found = field_ty.display(),
             );
             self.push(path.range, DiagnosticCode::E140, &message);
@@ -1295,10 +1294,7 @@ impl UfcsVisitor<'_> {
     /// conflicted type — the D3 case.
     fn receiver_ty(&self, head_def: DefinitionId, segments: &[brink_ir::Name]) -> Option<Ty> {
         let (_, rest) = segments.split_first()?;
-        let ty = walk_fields(self.head_ty(head_def)?, rest, |name| {
-            self.shapes.resolve(name, self.scope, self.index)
-        })
-        .ok()?;
+        let ty = self.shapes.walk(self.head_ty(head_def)?, rest).ok()?;
         (!ty.is_unknown() && ty != Ty::Conflicted).then_some(ty)
     }
 

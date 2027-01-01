@@ -57,7 +57,8 @@ pub fn check(
     resolutions: &ResolutionMap,
 ) -> Vec<Diagnostic> {
     let globals = crate::infer::collect_globals(files, index, None);
-    let field_types = structs::ProjectFieldTypes::new(files, index);
+    let shapes = structs::declared_shapes(files, index, None);
+    let scopes = crate::import_scopes(files, index);
     // The CONST fold table (the "CONST refs fold" leg of the F7 evidence
     // rule): every project CONST whose initializer folds to an int, keyed
     // by `(declaring file, name)` — the pair a resolved `DefinitionId`'s
@@ -79,7 +80,8 @@ pub fn check(
             globals: &globals,
             signatures: &inference.signatures,
             resolution_by_range: &resolution_by_range,
-            field_types: field_types.for_file(file),
+            shapes: &shapes,
+            import_scope: &scopes[&file],
             const_ints: &const_ints,
             scope: BodyScope::new(file, index, &inference.bodies),
             diagnostics: &mut out,
@@ -108,7 +110,8 @@ struct RefinementVisitor<'a> {
     globals: &'a BTreeMap<DefinitionId, Ty>,
     signatures: &'a BTreeMap<DefinitionId, InferredSig>,
     resolution_by_range: &'a BTreeMap<(u32, u32), DefinitionId>,
-    field_types: structs::FieldTypes<'a>,
+    shapes: &'a structs::ShapeTable,
+    import_scope: &'a crate::ImportScope,
     const_ints: &'a BTreeMap<(FileId, String), i64>,
     scope: BodyScope<'a>,
     diagnostics: &'a mut Vec<Diagnostic>,
@@ -163,7 +166,8 @@ impl HirVisitor for RefinementVisitor<'_> {
             globals: self.globals,
             signatures: self.signatures,
             resolution_by_range: self.resolution_by_range,
-            field_types: self.field_types,
+            shapes: self.shapes,
+            import_scope: self.import_scope,
             body: self.scope.body(),
         };
         let fold = self.fold_ctx();

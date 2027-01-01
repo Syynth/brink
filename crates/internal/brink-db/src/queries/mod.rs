@@ -164,7 +164,6 @@ pub(crate) struct BrinkDatabase {
 impl salsa::Database for BrinkDatabase {}
 
 impl Default for BrinkDatabase {
-    #[expect(clippy::too_many_lines, reason = "one line per query")]
     fn default() -> Self {
         let storage = salsa::Storage::builder();
         #[cfg(test)]
@@ -328,7 +327,6 @@ impl Default for BrinkDatabase {
                 .ingredient::<inference_index_query>()
                 .ingredient::<inferable_defs_query>()
                 .ingredient::<nameless_bodies_query>()
-                .ingredient::<index_names_query>()
                 .ingredient::<struct_shapes_query>()
                 .ingredient::<def_body_query>()
                 .ingredient::<referenced_globals_query>()
@@ -1205,6 +1203,16 @@ pub(crate) fn file_import_scope_query(
     ImportScope::new(file_module, &hir.imports)
 }
 
+/// [`file_import_scope_query`] as inference takes it, for the bodies in `file`.
+fn scopes_of(
+    db: &dyn salsa::Database,
+    project: ProjectInput,
+    file: SourceFile,
+) -> BTreeMap<FileId, ImportScope> {
+    let scope = file_import_scope_query(db, project, file);
+    BTreeMap::from([(file.file_id(db), scope.clone())])
+}
+
 /// Resolve one file's references against the project-wide names. Thin
 /// wrapper over [`brink_analyzer::resolve`], fed the decls-only cutoff
 /// projection for globals and this file's own `manifest.locals` for
@@ -1406,7 +1414,13 @@ pub(crate) fn local_signature_query<'db>(
     let index = resolution_index_query(db, project);
     let manifest = &lowered_query(db, project, file).manifest;
     let opts = project.analysis_options(db);
-    brink_analyzer::local_signature(def.def(db), manifest, index, opts.host_manifest.as_ref())
+    brink_analyzer::local_signature(
+        def.def(db),
+        manifest,
+        index,
+        file_import_scope_query(db, project, file),
+        opts.host_manifest.as_ref(),
+    )
 }
 
 // ─── Layer 2/3: type inference (TM-1, advisory-only) ──────────────────
@@ -1521,18 +1535,6 @@ fn body_file(db: &dyn salsa::Database, project: ProjectInput, def: DefinitionId)
     }
 }
 
-/// The declared list, struct and module names every per-def inference query
-/// below needs. Its only input is [`inference_index_query`], which those
-/// queries already read, so sharing it adds no invalidation. Each of them
-/// used to collect these names from the whole index itself (issue #3735).
-#[salsa::tracked(returns(ref))]
-pub(crate) fn index_names_query(
-    db: &dyn salsa::Database,
-    project: ProjectInput,
-) -> brink_analyzer::IndexNames {
-    brink_analyzer::IndexNames::from_index(inference_index_query(db, project))
-}
-
 /// Every declared struct's field types, which [`solve_scc_query`] types a
 /// field read with (issue #3763).
 ///
@@ -1642,7 +1644,7 @@ pub(crate) fn referenced_globals_query<'db>(
         &[(declaring_file, hir)],
         index,
         resolutions,
-        index_names_query(db, project),
+        &scopes_of(db, project, *file),
         None,
     ))
 }
@@ -1694,7 +1696,7 @@ pub(crate) fn call_edges_query<'db>(
         index,
         resolutions,
         inferable,
-        index_names_query(db, project),
+        &scopes_of(db, project, *file),
         None,
     ))
 }
@@ -1885,10 +1887,12 @@ pub(crate) fn solve_scc_query<'db>(
     // Narrowed resolutions (Ruling 2b): only this batch's own declaring
     // files' `resolve_query` results, deduplicated by file.
     let mut resolutions = ResolutionsByFile::default();
+    let mut scopes = BTreeMap::new();
     let member_files: BTreeSet<FileId> = member_bodies.values().map(|b| b.file).collect();
     for file_id in member_files {
         if let Some(file) = project.files(db).iter().find(|f| f.file_id(db) == file_id) {
             resolutions.extend(resolutions_by_file_query(db, project, *file));
+            scopes.extend(scopes_of(db, project, *file));
         }
     }
 
@@ -1902,7 +1906,7 @@ pub(crate) fn solve_scc_query<'db>(
         &globals,
         inferable,
         known_sigs,
-        index_names_query(db, project),
+        &scopes,
         struct_shapes_query(db, project),
         opts.host_manifest.as_ref(),
         inline_docs,
@@ -1967,7 +1971,7 @@ pub(crate) fn def_effect_atoms_query<'db>(
         index,
         resolutions,
         inferable,
-        index_names_query(db, project),
+        &scopes_of(db, project, *file),
         None,
     ))
 }
