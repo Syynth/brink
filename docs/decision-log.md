@@ -6693,6 +6693,22 @@
 - **WHAT:** Both release-plz jobs make a token from a GitHub App at the start of each run, with `actions/create-github-app-token`. The App is installed on this repo only, with write access to contents and pull requests. It replaces the `RELEASE_PLZ_TOKEN` personal access token.
 - **WHY:** The personal token expired every three months, and crate releases stopped until someone noticed: the last one expired in October 2026 and was replaced in January 2027. A personal token that never expires would also have worked, but if it leaked it would stay valid until someone revoked it.
 
+## Names that a file can see come first, whatever their kind
+- **WHEN:** 2027-01-01
+- **PROJECT:** brink
+- **SYSTEM:** brink-analyzer (`resolve.rs`, `signature.rs`); `.brink`, and `.ink` with modules
+- **SCOPE:** moderate
+- **WHAT:** **(1)** RULED (#1967): a name is looked up among the file's own definitions, then among the imported ones, and only then in the whole project, as every kind of definition it can be each time. The last round is for the errors about private and not imported names. A name of a built-in function comes before it. **(2)** RULED (#3917): an item is as public as its list, and importing a list also makes the short names of its items work. The file's own item comes before an imported one, and two imported ones are ambiguous. Importing a whole module (`use story::inn;`) still brings in no bare names (#2287). **(3)** A name that is imported with `as` keeps its original name too (#1590), but only where nothing else is imported as it.
+- **WHY:** The two rulings are the maintainer's. A kind used to come before visibility, so a private `const double` of an unrelated file hid the file's own `fn double`. The items of a `pub flags` couldn't be used in another file at all. (3) turned up on the way: with `use a::{Mood}` and `use b::{Mood as Other}`, `Mood` depended on the names of the files.
+
+## A list type is its declaration, not its name
+- **WHEN:** 2027-01-01
+- **PROJECT:** brink
+- **SYSTEM:** brink-analyzer (`infer/ty.rs`, strict types), brink-ir (`lir/lower`); `.brink`, and `.ink` with modules; #3915
+- **SCOPE:** moderate
+- **WHAT:** `Ty::List` holds the id of the declaration, as `Ty::Struct` does, so the `Mood` of two files are two types. The `Mood` in `List<Mood>` has to be one that the file can use: a private one is `E087`, one that isn't imported `E025`. In the compiled story a list value names the list that declares its items, and `Mood(2)` carries the list instead of its name.
+- **WHY:** The approved plan. One file's `Mood` was accepted as the other's, and `Mood(2)` gave an item of whichever `Mood` came first.
+
 ## ink's container layout is an option of lowering, used beside brink's own (#3538)
 - **WHEN:** 2027-01-01
 - **PROJECT:** brink

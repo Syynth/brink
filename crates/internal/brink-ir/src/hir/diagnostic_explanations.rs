@@ -61,6 +61,12 @@ yet, so there is no value to put in place of `{…}`. ink refuses it as well
 (`Constant strings cannot contain any logic`).",
     ),
     (
+        DiagnosticCode::E027,
+        "A list item can be written without its list, `calm` for `Mood.calm`. If two lists that the file can see have an item of that name, it has to say which one it means.
+
+The file's own lists come first, and then those that it imports, so an item of an unrelated file never makes a name ambiguous.",
+    ),
+    (
         DiagnosticCode::E031,
         r"`brink_analyzer::resolve::check_arity` compares an ordinary call site's
 supplied argument count against the resolved target's declared parameter

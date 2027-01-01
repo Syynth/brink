@@ -863,11 +863,9 @@ impl InferPass<'_, '_> {
                 self.referenced_globals.insert(def);
                 self.ctx.globals.get(&def).cloned().unwrap_or(Ty::Unknown)
             }
-            SymbolKind::List => Ty::List(info.name.clone()),
-            SymbolKind::ListItem => info
-                .name
-                .split_once('.')
-                .map_or(Ty::Unknown, |(list, _)| Ty::List(list.to_string())),
+            SymbolKind::List | SymbolKind::ListItem => {
+                Ty::of_list(self.ctx.index, info).unwrap_or(Ty::Unknown)
+            }
             // Knot/Stitch/External/Label referenced as a bare value.
             //
             // In **ink** that is a visit count, and no function-value type
@@ -2312,9 +2310,9 @@ impl InferPass<'_, '_> {
             if let Some(def) = self.resolve(item.range)
                 && let Some(info) = self.ctx.index.symbols.get(&def)
                 && info.kind == SymbolKind::ListItem
-                && let Some((list, _)) = info.name.split_once('.')
+                && let Some(list) = Ty::of_list(self.ctx.index, info)
             {
-                return Ty::List(list.to_string());
+                return list;
             }
         }
         Ty::Unknown
@@ -2677,8 +2675,9 @@ impl InferPass<'_, '_> {
             // `L(1)` is the item of `LIST L` whose value is 1.
             if let Some(info) = self.ctx.index.symbols.get(&def)
                 && info.kind == SymbolKind::List
+                && let Some(list) = Ty::of_list(self.ctx.index, info)
             {
-                return Ty::List(info.name.clone());
+                return list;
             }
             self.record_call_edge(def);
             self.record_ref_param_writes(def, args);

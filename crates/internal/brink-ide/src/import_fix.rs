@@ -79,14 +79,15 @@ impl Fixer for ImportFixer {
         else {
             return Vec::new();
         };
-        let line = source_tools(path).import(&module, &info.name);
-        let Some((offset, new_text)) = import_edit(source, hir, &module, &info.name, &line) else {
+        let name = info.import_name();
+        let line = source_tools(path).import(&module, name);
+        let Some((offset, new_text)) = import_edit(source, hir, &module, name, &line) else {
             return Vec::new();
         };
 
         vec![Fix {
             code: DiagnosticCode::E025,
-            title: format!("Import `{}` from `{module}`", info.name),
+            title: format!("Import `{name}` from `{module}`"),
             applicability: Applicability::Suggested,
             edits: vec![FileEdit {
                 file: file_id,
@@ -388,6 +389,25 @@ mod tests {
         let fixes = fixes_at(&cx, file, off);
         assert_eq!(fixes.len(), 1, "one add-import offer");
         assert_eq!(fixes[0].edits[0].new_text, "use quest::ambush;\n");
+    }
+
+    /// An item can't be imported, only its list.
+    #[test]
+    fn offers_the_list_of_an_item() {
+        let session = session_with(&[
+            ("inn.brink", "pub flags Mood = wild, calm\n"),
+            (
+                "main.brink",
+                "flow main() {\n  A {Mood.wild}\n  -> END\n}\n",
+            ),
+        ]);
+        let file = session.file_id("main.brink").expect("file id");
+        let src = session.source(file).expect("src");
+        let off = u32::try_from(src.find("Mood").expect("ref")).expect("fits");
+        let fixes = fixes_at(&FixCx::new(session.db()), file, off);
+        assert_eq!(fixes.len(), 1, "one add-import offer");
+        assert_eq!(fixes[0].title, "Import `Mood` from `story::inn`");
+        assert_eq!(fixes[0].edits[0].new_text, "use story::inn::Mood;\n");
     }
 
     #[test]

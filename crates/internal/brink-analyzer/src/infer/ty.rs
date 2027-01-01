@@ -28,17 +28,49 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use brink_format::DefinitionId;
+use brink_ir::{SymbolIndex, SymbolInfo};
 
-/// Which struct a [`Ty::Struct`] is. Two files can each declare a `Guest`, and
-/// those are two types, so `def` is what tells them apart. `name` and `module`
-/// are only for messages, and are the declaration's own: a struct that is
-/// imported as `Other` is still called `Guest`.
+/// Which struct a [`Ty::Struct`] is, or which list a [`Ty::List`] is of. Two
+/// files can each declare a `Guest`, and those are two types, so `def` is what
+/// tells them apart. `name` and `module` are only for messages, and are the
+/// declaration's own: a struct that is imported as `Other` is still called
+/// `Guest`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct StructTy {
+pub struct DeclaredTy {
     /// `None` for a struct literal whose name means nothing (`E068`).
     pub def: Option<DefinitionId>,
     pub name: String,
     pub module: Option<String>,
+}
+
+impl DeclaredTy {
+    /// The type that `info` declares.
+    pub(crate) fn of(info: &SymbolInfo) -> Arc<Self> {
+        Arc::new(Self {
+            def: Some(info.id),
+            name: info.name.clone(),
+            module: info.module.clone(),
+        })
+    }
+
+    /// One that no file declares.
+    #[cfg(test)]
+    pub(crate) fn undeclared(name: &str) -> Arc<Self> {
+        Arc::new(Self {
+            def: None,
+            name: name.to_owned(),
+            module: None,
+        })
+    }
+
+    /// The name, for a message that may have to tell it from another type with
+    /// the same one.
+    fn written(&self, modules: bool) -> String {
+        match &self.module {
+            Some(module) if modules => format!("{module}::{}", self.name),
+            _ => self.name.clone(),
+        }
+    }
 }
 
 /// A type in the checker's universe (typed-mode-spec §2).
@@ -66,16 +98,16 @@ pub enum Ty {
     Content,
     /// A divert target value (`-> knot` used as a value, not a jump).
     Divert,
-    /// A LIST value, nominal per the declaring `LIST` name (spec §2: "nominal
-    /// per LIST declaration").
-    List(String),
+    /// A LIST value, by the `LIST` that declares it (spec §2: "nominal per
+    /// LIST declaration").
+    List(Arc<DeclaredTy>),
     /// `#[...]` array sigil literal element type.
     Array(Box<Ty>),
     /// `#{...}` map sigil literal key/value types.
     Map(Box<Ty>, Box<Ty>),
     /// A struct value, by its declaration (docs/typed-mode-spec.md §6). The
     /// field types are in `structs::ShapeTable`.
-    Struct(Arc<StructTy>),
+    Struct(Arc<DeclaredTy>),
     /// A function value's type, `fn(T…): R` (T1c, docs/t1c-spec.md §4;
     /// typed-mode-spec §3 reserved the written form). The param row is
     /// **val-only by construction**: every `ref` param of the target is
@@ -328,14 +360,21 @@ impl Default for Ty {
 }
 
 impl Ty {
+    /// The type of a list, or of an item of one.
+    pub(crate) fn of_list(index: &SymbolIndex, info: &SymbolInfo) -> Option<Self> {
+        index
+            .list_of(info)
+            .map(|list| Self::List(DeclaredTy::of(list)))
+    }
+
     /// The type as the author would write it.
     #[must_use]
     pub fn display(&self) -> String {
         self.written(false)
     }
 
-    /// [`Self::display`] of two types that a message compares. Two structs with
-    /// the same name are written with their modules, `story::inn::Guest`.
+    /// [`Self::display`] of two types that a message compares. Two structs or
+    /// lists with the same name are written with their modules, `story::inn::Guest`.
     #[must_use]
     pub fn display_apart(&self, other: &Ty) -> (String, String) {
         let names = (self.display(), other.display());
@@ -354,13 +393,10 @@ impl Ty {
             Ty::String => "string".to_string(),
             Ty::Content => "content".to_string(),
             Ty::Divert => "divert".to_string(),
-            Ty::List(name) => format!("List<{name}>"),
+            Ty::List(list) => format!("List<{}>", list.written(modules)),
             Ty::Array(elem) => format!("Array<{}>", elem.written(modules)),
             Ty::Map(k, v) => format!("Map<{}, {}>", k.written(modules), v.written(modules)),
-            Ty::Struct(shape) => match &shape.module {
-                Some(module) if modules => format!("{module}::{}", shape.name),
-                _ => shape.name.clone(),
-            },
+            Ty::Struct(shape) => shape.written(modules),
             // The effect row is deliberately absent: `display` renders the
             // *written* type language (what an annotation can spell, what a
             // diagnostic quotes back), and there is no surface syntax for a
@@ -448,8 +484,8 @@ impl Ord for Ty {
             }
         }
         match (self, other) {
-            (Ty::List(a), Ty::List(b)) | (Ty::Handle(a), Ty::Handle(b)) => a.cmp(b),
-            (Ty::Struct(a), Ty::Struct(b)) => a.cmp(b),
+            (Ty::List(a), Ty::List(b)) | (Ty::Struct(a), Ty::Struct(b)) => a.cmp(b),
+            (Ty::Handle(a), Ty::Handle(b)) => a.cmp(b),
             (Ty::Array(a), Ty::Array(b))
             | (Ty::Option(a), Ty::Option(b))
             | (Ty::Weighted(a), Ty::Weighted(b)) => a.cmp(b),
@@ -848,8 +884,11 @@ mod tests {
     fn equal_types_join_to_themselves() {
         assert_eq!(unify(&Ty::String, &Ty::String), Ty::String);
         assert_eq!(
-            unify(&Ty::List("Weathers".into()), &Ty::List("Weathers".into())),
-            Ty::List("Weathers".into())
+            unify(
+                &Ty::List(DeclaredTy::undeclared("Weathers")),
+                &Ty::List(DeclaredTy::undeclared("Weathers"))
+            ),
+            Ty::List(DeclaredTy::undeclared("Weathers"))
         );
     }
 
@@ -1187,8 +1226,8 @@ mod tests {
             Ty::Bool,
             Ty::String,
             Ty::Divert,
-            Ty::List("Weathers".into()),
-            Ty::Struct(Arc::new(StructTy {
+            Ty::List(DeclaredTy::undeclared("Weathers")),
+            Ty::Struct(Arc::new(DeclaredTy {
                 def: None,
                 name: "Vec2".into(),
                 module: None,
