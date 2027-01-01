@@ -146,6 +146,7 @@ fn parse_instruction(pair: P<'_>) -> Result<Opcode, InktParseError> {
         )?)),
         "thread_start" => Ok(Opcode::ThreadStart),
         "thread_done" => Ok(Opcode::ThreadDone),
+        "thread_call_variable" => Ok(Opcode::ThreadCallVariable),
 
         // Output
         "emit_line" => {

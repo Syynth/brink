@@ -79,6 +79,7 @@ const CALL_VARIABLE: u8 = 0x55;
 const THREAD_CALL: u8 = 0x57;
 const THREAD_START: u8 = 0x58;
 const THREAD_DONE: u8 = 0x59;
+const THREAD_CALL_VARIABLE: u8 = 0x5A;
 
 // Output
 const EMIT_LINE: u8 = 0x60;
@@ -1363,6 +1364,9 @@ pub enum Opcode {
     ThreadCall(DefinitionId),
     ThreadStart,
     ThreadDone,
+    /// `<- x`: pop a divert target and fork the current thread into it. The
+    /// thread's arguments are below it on the stack, as for `ThreadCall`.
+    ThreadCallVariable,
 
     // ── Output ──────────────────────────────────────────────────────────
     EmitLine(u16, u8),
@@ -2124,6 +2128,7 @@ impl Opcode {
             }
             Self::ThreadStart => write_u8(buf, THREAD_START),
             Self::ThreadDone => write_u8(buf, THREAD_DONE),
+            Self::ThreadCallVariable => write_u8(buf, THREAD_CALL_VARIABLE),
 
             // Output
             Self::EmitLine(idx, slot_count) => {
@@ -2549,6 +2554,7 @@ impl Opcode {
             THREAD_CALL => Self::ThreadCall(read_def_id(buf, offset)?),
             THREAD_START => Self::ThreadStart,
             THREAD_DONE => Self::ThreadDone,
+            THREAD_CALL_VARIABLE => Self::ThreadCallVariable,
 
             // Output
             EMIT_LINE => {
@@ -3010,6 +3016,7 @@ mod tests {
         roundtrip(&Opcode::ThreadCall(test_id()));
         roundtrip(&Opcode::ThreadStart);
         roundtrip(&Opcode::ThreadDone);
+        roundtrip(&Opcode::ThreadCallVariable);
     }
 
     #[test]

@@ -746,6 +746,7 @@ fn write_opcode(w: &mut dyn fmt::Write, op: &Opcode) -> fmt::Result {
         Opcode::ThreadCall(id) => write!(w, "thread_call {id}"),
         Opcode::ThreadStart => write!(w, "thread_start"),
         Opcode::ThreadDone => write!(w, "thread_done"),
+        Opcode::ThreadCallVariable => write!(w, "thread_call_variable"),
 
         // Output
         Opcode::EmitLine(idx, slots) => write!(w, "emit_line {idx} {slots}"),

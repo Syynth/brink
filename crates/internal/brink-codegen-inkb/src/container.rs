@@ -109,11 +109,11 @@ impl ContainerEmitter<'_> {
                     }
                     lir::DivertTarget::Variable(id) => {
                         self.emit(Opcode::GetGlobal(*id));
-                        self.emit(Opcode::GotoVariable);
+                        self.emit(Opcode::ThreadCallVariable);
                     }
                     lir::DivertTarget::VariableTemp(slot, _) => {
                         self.emit(Opcode::GetTemp(*slot));
-                        self.emit(Opcode::GotoVariable);
+                        self.emit(Opcode::ThreadCallVariable);
                     }
                     lir::DivertTarget::Done => self.emit(Opcode::Done),
                     lir::DivertTarget::End => self.emit(Opcode::End),

@@ -731,6 +731,16 @@ fn step_impl<R: crate::rng::StoryRng>(
         Opcode::ThreadCall(id) => {
             thread_call(flow, program, context, stats, &program.resolve(id)?)?;
         }
+        Opcode::ThreadCallVariable => {
+            let Value::DivertTarget(id) = flow.pop_value()? else {
+                return Err(RuntimeError::TypeError(
+                    "thread_call_variable requires DivertTarget".into(),
+                ));
+            };
+            let target = program.resolve(id)?;
+            count_visit(program, context, &target);
+            start_thread(flow, program, stats, &target)?;
+        }
         Opcode::TunnelCallVariable => {
             let val = flow.pop_value()?;
             let Value::DivertTarget(id) = val else {
@@ -3383,6 +3393,16 @@ fn thread_call(
     target: &LinkedTarget,
 ) -> Result<(), RuntimeError> {
     count_divert(flow, program, context, target);
+    start_thread(flow, program, stats, target)
+}
+
+/// Fork the current thread into `target`, without counting any visits.
+fn start_thread(
+    flow: &mut Flow,
+    program: &Program,
+    stats: &mut Stats,
+    target: &LinkedTarget,
+) -> Result<(), RuntimeError> {
     let mut forked = flow.fork_thread();
     if forked.call_stack.is_empty() {
         return Err(RuntimeError::CallStackUnderflow);
