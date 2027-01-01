@@ -329,6 +329,22 @@ mod tests {
         }
     }
 
+    /// Ink only skips spaces and tabs around a line. Any other space is text,
+    /// such as the wide one that starts a paragraph in Japanese.
+    #[test]
+    fn other_unicode_spaces_are_text() {
+        for line in [
+            "\u{3000}A\n",
+            "A\u{a0}\n",
+            "A\n\u{a0}\nB\n",
+            "* \u{3000}Go\u{a0}\n",
+            "- \u{3000}A\u{a0}\n",
+        ] {
+            assert_eq!(fmt(line), line);
+        }
+        assert_eq!(fmt("  \u{3000}A \n"), "\u{3000}A\n");
+    }
+
     /// What is in a string is printed as it is written (#3908).
     #[test]
     fn logic_in_a_string_is_kept() {

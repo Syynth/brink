@@ -11,6 +11,7 @@ use rowan::{NodeOrToken, TextSize};
 
 use crate::classify::ClassifiedLine;
 use crate::classify::LineKind;
+use crate::classify::is_space;
 
 #[expect(clippy::too_many_lines)]
 pub(crate) fn render(source: &str, lines: &[ClassifiedLine], indent: &str) -> String {
@@ -98,7 +99,7 @@ pub(crate) fn render(source: &str, lines: &[ClassifiedLine], indent: &str) -> St
             LineKind::Content | LineKind::Tag | LineKind::Comment | LineKind::Other => {
                 let indent = indent.repeat(line.depth as usize);
                 out.push_str(&indent);
-                out.push_str(raw.trim_start());
+                out.push_str(raw.trim_start_matches(is_space));
                 out.push('\n');
             }
             LineKind::Declaration => {
@@ -327,7 +328,7 @@ fn format_stitch_header(raw: &str) -> String {
 
 /// Format a choice line: `{bullets} {rest}`
 fn format_choice(raw: &str, depth: u32) -> String {
-    let trimmed = raw.trim_start();
+    let trimmed = raw.trim_start_matches(is_space);
 
     let mut chars = trimmed.chars().peekable();
     let mut bullet_count = 0u32;
@@ -337,10 +338,10 @@ fn format_choice(raw: &str, depth: u32) -> String {
             bullet_char = c;
             bullet_count += 1;
             chars.next();
-        } else if c.is_whitespace() && bullet_count > 0 {
+        } else if is_space(c) && bullet_count > 0 {
             // Peek ahead: if the next non-whitespace is another bullet, skip.
             let rest: String = chars.clone().collect();
-            let next_non_ws = rest.trim_start().chars().next();
+            let next_non_ws = rest.trim_start_matches(is_space).chars().next();
             if next_non_ws == Some('*') || next_non_ws == Some('+') {
                 chars.next();
             } else {
@@ -356,7 +357,7 @@ fn format_choice(raw: &str, depth: u32) -> String {
     }
 
     let rest: String = chars.collect();
-    let rest = rest.trim_start();
+    let rest = rest.trim_start_matches(is_space);
 
     let bullets: String = std::iter::repeat_n(bullet_char, bullet_count as usize).collect();
 
@@ -369,7 +370,7 @@ fn format_choice(raw: &str, depth: u32) -> String {
 
 /// Format a gather line: `{dashes} {rest}`
 fn format_gather(raw: &str) -> String {
-    let trimmed = raw.trim_start();
+    let trimmed = raw.trim_start_matches(is_space);
 
     // The last dash of `-->k` belongs to the divert.
     let run = trimmed.len() - trimmed.trim_start_matches('-').len();
@@ -378,7 +379,7 @@ fn format_gather(raw: &str) -> String {
     } else {
         run
     };
-    let rest = trimmed[dash_count..].trim_start();
+    let rest = trimmed[dash_count..].trim_start_matches(is_space);
     let dashes = "-".repeat(dash_count.max(1));
 
     if rest.is_empty() {

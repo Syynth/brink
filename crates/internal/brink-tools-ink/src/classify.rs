@@ -79,6 +79,11 @@ pub(crate) struct ClassifiedLine {
     pub(crate) cst_node: Option<SyntaxNode>,
 }
 
+/// What ink skips around a line. Other Unicode spaces are text.
+pub(crate) fn is_space(c: char) -> bool {
+    matches!(c, ' ' | '\t')
+}
+
 /// Classify every line in the source by walking the CST, using HIR depth map.
 pub(crate) fn classify_lines(
     source: &str,
@@ -129,7 +134,7 @@ pub(crate) fn classify_lines(
     for line in &mut lines {
         if line.kind == LineKind::Blank {
             let text = &source[line.start..line.end];
-            if !text.trim().is_empty() {
+            if !text.trim_matches(is_space).is_empty() {
                 line.kind = LineKind::Other;
             }
         }
@@ -142,7 +147,7 @@ pub(crate) fn classify_lines(
 /// Two kinds of those are printed and have to stay (#3908): the ones after a
 /// choice's text or its `]`, and an escaped one (`\\ `).
 fn text_end(source: &str, root: &SyntaxNode, start: usize, end: usize) -> usize {
-    let trimmed = start + source[start..end].trim_end().len();
+    let trimmed = start + source[start..end].trim_end_matches(is_space).len();
     let printed = || {
         let last = root
             .token_at_offset(TextSize::try_from(end).ok()?)
