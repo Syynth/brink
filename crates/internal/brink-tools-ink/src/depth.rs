@@ -265,7 +265,7 @@ fn propagate_depth(source: &str, line_starts: &[usize], depth_map: &mut [u32]) {
             source.len()
         };
         let trimmed = source[line_start..line_end].trim();
-        trimmed.starts_with("===")
+        trimmed.starts_with("==")
             || trimmed.starts_with("VAR ")
             || trimmed.starts_with("CONST ")
             || trimmed.starts_with("LIST ")

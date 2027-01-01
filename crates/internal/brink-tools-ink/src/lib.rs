@@ -252,6 +252,14 @@ mod tests {
     }
 
     #[test]
+    fn a_line_before_a_knot_with_two_equals_signs_is_not_indented() {
+        assert_eq!(
+            fmt("<- knot\n== knot\nText\n-> DONE\n"),
+            "<- knot\n\n=== knot ===\n  Text\n  -> DONE\n"
+        );
+    }
+
+    #[test]
     fn blank_before_knot() {
         let input = "Hello\n=== knot ===\n";
         let result = fmt(input);
