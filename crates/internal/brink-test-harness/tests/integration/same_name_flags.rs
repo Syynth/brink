@@ -16,6 +16,10 @@ const INN: &str = "pub flags Mood = wild, calm, odd\n\
                    pub fn show(): string { return \"{h}{LIST_ALL(h)}\"; }\n\
                    pub fn rank(m: List<Mood>): int { return LIST_VALUE(m); }\n";
 
+const OWN: &str = "flags Mood = sad, calm\n\
+                   var g = Mood.sad\n\
+                   fn count(m: List<Mood>): int { return LIST_COUNT(m); }\n";
+
 /// `main.brink`: a `use` line for `names`, `declarations`, and `flow main`.
 fn main_with(names: &str, declarations: &str, body: &str) -> String {
     let uses = if names.is_empty() {
@@ -89,6 +93,128 @@ fn public_flags_that_are_not_imported_have_to_be() {
     fails(
         &main_with("{show}", "", "  A {Mood.odd} {wild}"),
         &[&error("Mood.odd"), &error("Mood.wild")],
+    );
+}
+
+#[test]
+fn another_file_does_not_make_an_item_ambiguous() {
+    plays(
+        &main_with("", OWN, "  A {calm} {sad} {g}"),
+        "A calm sad sad",
+    );
+    plays(
+        &main_with("{h, show}", OWN, "  A {LIST_ALL(calm)} {show()}"),
+        "A sad, calm wildwild, calm, odd",
+    );
+    // Its own `calm` wins over an imported one.
+    plays(
+        &main_with(
+            "{Mood, n}",
+            "flags Sea = calm, high\n",
+            "  A {LIST_ALL(calm)} {n}",
+        ),
+        "A calm, high calm",
+    );
+    // Two of its own don't have an order.
+    fails(
+        &main_with("", "flags Sea = calm\nflags Sky = calm\n", "  A {calm}"),
+        &[
+            "E027 ambiguous bare list item reference: `calm` — qualify with the list name (e.g., \
+             `ListName.calm`)",
+        ],
+    );
+}
+
+/// Two imported lists with a `calm` don't have an order either.
+#[test]
+fn two_imported_items_are_ambiguous() {
+    let main = "use story::inn::{Mood};\nuse story::sea::{Sea};\n\
+                flow main() {\n  A {ITEM}\n  -> END\n}\n";
+    let played = |item: &str| {
+        play(&[
+            ("main.brink", &main.replace("ITEM", item)),
+            ("inn.brink", INN),
+            ("sea.brink", "pub flags Sea = calm, high\n"),
+        ])
+    };
+    assert_eq!(
+        played("calm").errors,
+        [
+            "E027 ambiguous bare list item reference: `calm` — qualify with the list name (e.g., \
+             `ListName.calm`)"
+        ]
+    );
+    assert_eq!(played("Sea.calm").text.trim_end(), "A calm");
+    assert_eq!(played("high").text.trim_end(), "A high");
+}
+
+/// Of two files with a `Mood`, the imported one is meant.
+#[test]
+fn the_imported_flags_are_the_ones_of_their_file() {
+    for (inn, zoo) in [("inn", "zoo"), ("zoo", "inn")] {
+        let main = format!(
+            "use story::{inn}::{{Mood}};\nfn all(m: List<Mood>): string {{ \
+             return \"{{LIST_ALL(m)}}\"; }}\nvar v = calm\n\
+             flow main() {{\n  A {{all(Mood.calm)}} {{all(v)}}\n  -> END\n}}\n"
+        );
+        let played = play(&[
+            ("main.brink", &main),
+            (&format!("{inn}.brink"), INN),
+            (&format!("{zoo}.brink"), "pub flags Mood = calm, far\n"),
+        ]);
+        assert_eq!(played.errors, Vec::<String>::new(), "{main}");
+        assert_eq!(
+            played.text.trim_end(),
+            "A wild, calm, odd wild, calm, odd",
+            "{main}"
+        );
+    }
+}
+
+/// Importing the whole module doesn't make its short names work.
+#[test]
+fn a_module_import_does_not_bring_in_bare_items() {
+    for other in ["inn", "zoo"] {
+        let played = play_next_to(&main_with("", "", "  A {wild}"), other);
+        let error = &played.errors[0];
+        assert!(error.starts_with("E025 unresolved cross-module"), "{error}");
+        let main = format!("use story::{other};\n{}", main_with("", "", "  A {odd}"));
+        let played = play_next_to(&main, other);
+        assert_eq!(played.errors.len(), 1, "{:?}", played.errors);
+        assert!(played.errors[0].starts_with("E025"), "{:?}", played.errors);
+    }
+}
+
+#[test]
+fn a_name_that_the_file_can_see_comes_first() {
+    // The other file has a private `const double` and a private `var len`.
+    let own = "fn double(x: int): int { return x * 2; }\nvar alias = double\n\
+               fn twice(f: fn(int): int, x: int): int { return f(f(x)); }\n";
+    plays(
+        &main_with(
+            "{show}",
+            own,
+            "  A {double(2)} {alias(3)} {twice(double, 1)}",
+        ),
+        "A 4 6 4",
+    );
+    plays(
+        &main_with("{show}", "", "  A {len([1, 2])} {len([1])}"),
+        "A 2 1",
+    );
+    plays(
+        &main_with(
+            "{show}",
+            "flow double() {\n  D\n  -> END\n}\n",
+            "  A\n  -> double",
+        ),
+        "A\nD",
+    );
+    // `Mood` brings in its item `odd`.
+    let own = "fn odd(x: int): int { return x + 1; }\nvar alias = odd\n";
+    plays(
+        &main_with("{Mood, show}", own, "  A {alias(3)} {odd(4)} {Mood.odd}"),
+        "A 4 5 odd",
     );
 }
 

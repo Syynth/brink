@@ -30,6 +30,8 @@ use brink_ir::{
     SemanticTypeDef, SymbolIndex, SymbolInfo, SymbolKind, TypeRef,
 };
 
+use crate::resolve::{ImportScope, lookup_list_item};
+
 /// Severity policy for manifest-driven external checks. Configurable as a
 /// compiler/IDE flag; defaults to `Error` (a registered manifest is binding).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -350,104 +352,96 @@ pub fn infer_value_meta(
 ) -> BTreeMap<DefinitionId, SymbolMeta> {
     let mut metas: BTreeMap<DefinitionId, SymbolMeta> = BTreeMap::new();
 
-    for &(_file_id, hir) in files {
-        for v in &hir.variables {
-            add_value_meta(
-                &mut metas,
-                index,
-                inline_docs,
-                SymbolKind::Variable,
-                &v.name.text,
-                Some(&v.value),
-                false,
-            );
-        }
-        for c in &hir.constants {
-            add_value_meta(
-                &mut metas,
-                index,
-                inline_docs,
-                SymbolKind::Constant,
-                &c.name.text,
-                Some(&c.value),
-                true,
-            );
-        }
+    for &(file, hir) in files {
+        let declared = |kind, name: &brink_ir::Name| declaration(index, file, kind, &name.text);
+        let variables = hir.variables.iter().filter_map(|v| {
+            let info = declared(SymbolKind::Variable, &v.name)?;
+            Some((info, Some(&v.value)))
+        });
+        let constants = hir.constants.iter().filter_map(|c| {
+            let info = declared(SymbolKind::Constant, &c.name)?;
+            Some((info, Some(&c.value)))
+        });
         // Lists carry docs only — there is nothing to infer.
-        for l in &hir.lists {
-            add_value_meta(
-                &mut metas,
-                index,
-                inline_docs,
-                SymbolKind::List,
-                &l.name.text,
-                None,
-                false,
-            );
+        let lists = hir.lists.iter().filter_map(|l| {
+            let info = declared(SymbolKind::List, &l.name)?;
+            Some((info, None))
+        });
+        let values: Vec<_> = variables.chain(constants).chain(lists).collect();
+        // Every declaration of a file has the file's module.
+        let module = values.first().and_then(|(info, _)| info.module.clone());
+        let scope = ImportScope::new(module, &hir.imports);
+        for (info, init) in values {
+            let doc = inline_docs.get(&(info.kind, info.name.clone()));
+            let doc = doc.and_then(|d| d.doc.clone());
+            if let Some(meta) = value_meta(info, doc, init, index, &scope) {
+                metas.insert(info.id, meta);
+            }
         }
     }
     metas
 }
 
-/// Insert a [`SymbolMeta`] for one VAR/CONST/LIST declaration, if it has a
-/// doc or an inferable initializer.
-fn add_value_meta(
-    metas: &mut BTreeMap<DefinitionId, SymbolMeta>,
-    index: &SymbolIndex,
-    inline_docs: &BTreeMap<(SymbolKind, String), DocBlock>,
+/// The symbol that `file` declares as `name`.
+fn declaration<'a>(
+    index: &'a SymbolIndex,
+    file: FileId,
     kind: SymbolKind,
     name: &str,
+) -> Option<&'a SymbolInfo> {
+    let ids = index.by_name.get(name)?;
+    ids.iter()
+        .filter_map(|id| index.symbols.get(id))
+        .find(|info| info.kind == kind && info.file == file)
+}
+
+/// The [`SymbolMeta`] of a VAR/CONST/LIST declaration, if it has a doc or an
+/// inferable initializer.
+fn value_meta(
+    info: &SymbolInfo,
+    doc: Option<String>,
     init: Option<&Expr>,
-    show_value: bool,
-) {
-    let doc = inline_docs
-        .get(&(kind, name.to_string()))
-        .and_then(|d| d.doc.clone());
-    let ty = init.and_then(|e| infer_literal_type(e, index));
-    let value_text = if show_value {
-        init.and_then(literal_display)
-    } else {
-        None
-    };
-    if doc.is_none() && ty.is_none() && value_text.is_none() {
-        return;
-    }
-    let Some(id) = index.by_name.get(name).and_then(|ids| {
-        ids.iter()
-            .copied()
-            .find(|id| index.symbols.get(id).is_some_and(|s| s.kind == kind))
-    }) else {
-        return;
+    index: &SymbolIndex,
+    scope: &ImportScope,
+) -> Option<SymbolMeta> {
+    let ty = init.and_then(|e| infer_literal_type(e, index, scope));
+    let value_text = match info.kind {
+        SymbolKind::Constant => init.and_then(literal_display),
+        _ => None,
     };
     let value = (ty.is_some() || value_text.is_some()).then_some(ValueMeta { ty, value_text });
-    metas.insert(
-        id,
-        SymbolMeta {
-            doc,
-            kind: ExternalKind::Plain,
-            returns: None,
-            params: Vec::new(),
-            value,
-            group_widgets: Vec::new(),
-        },
-    );
+    if doc.is_none() && value.is_none() {
+        return None;
+    }
+    Some(SymbolMeta {
+        doc,
+        kind: ExternalKind::Plain,
+        returns: None,
+        params: Vec::new(),
+        value,
+        group_widgets: Vec::new(),
+    })
 }
 
 /// The [`InferredType`] of an initializer literal, or `None` for anything
 /// whose type isn't statically obvious (calls, references, arithmetic).
 ///
-/// `index` resolves a `ListLiteral`'s items to their declaring LIST (issue
-/// #628) — every other arm is purely syntactic and ignores it.
-pub(crate) fn infer_literal_type(expr: &Expr, index: &SymbolIndex) -> Option<InferredType> {
+/// `index` and the file's `scope` resolve a `ListLiteral`'s items to their
+/// declaring LIST (issue #628) — every other arm is purely syntactic.
+pub(crate) fn infer_literal_type(
+    expr: &Expr,
+    index: &SymbolIndex,
+    scope: &ImportScope,
+) -> Option<InferredType> {
     match expr {
         Expr::Int(_) => Some(InferredType::Int),
         Expr::Float(_) => Some(InferredType::Float),
         Expr::Bool(_) => Some(InferredType::Bool),
         Expr::String(_) => Some(InferredType::String),
         Expr::DivertTarget(_) => Some(InferredType::Divert),
-        Expr::ListLiteral(items) => list_literal_name(items, index).map(InferredType::List),
+        Expr::ListLiteral(items) => list_literal_name(items, index, scope).map(InferredType::List),
         Expr::Prefix(brink_ir::hir::PrefixOp::Negate, inner) => match inner.as_ref() {
-            Expr::Int(_) | Expr::Float(_) => infer_literal_type(inner, index),
+            Expr::Int(_) | Expr::Float(_) => infer_literal_type(inner, index, scope),
             _ => None,
         },
         _ => None,
@@ -468,51 +462,14 @@ pub(crate) fn infer_literal_type(expr: &Expr, index: &SymbolIndex) -> Option<Inf
 pub(crate) fn list_literal_name(
     items: &[brink_ir::hir::Path],
     index: &SymbolIndex,
+    scope: &ImportScope,
 ) -> Option<String> {
-    items
-        .iter()
-        .find_map(|item| resolve_list_item_name(item, index))
-}
-
-/// One list-literal item's declaring LIST name, resolved the same way
-/// `resolve::lookup_list_item_bare` (bare form) and the qualified-list-item
-/// branch of `resolve::lookup_by_name` (qualified form) do. List items are
-/// always project-global — never locally scoped — so no `ImportScope`/
-/// per-file resolution map is needed here, unlike general path resolution.
-fn resolve_list_item_name(item: &brink_ir::hir::Path, index: &SymbolIndex) -> Option<String> {
-    let segments: Vec<&str> = item.segments.iter().map(|s| s.text.as_str()).collect();
-    let is_list_item = |id: &DefinitionId| {
-        index
-            .symbols
-            .get(id)
-            .is_some_and(|info| info.kind == SymbolKind::ListItem)
-    };
-
-    if segments.len() > 1 {
-        // Qualified `ListName.ItemName` — an exact index hit is authoritative,
-        // same as `resolve::lookup_by_name`'s qualified-list-item branch.
-        let qualified = segments.join(".");
-        if index
-            .by_name
-            .get(qualified.as_str())
-            .is_some_and(|ids| ids.iter().any(is_list_item))
-        {
-            return qualified.split_once('.').map(|(list, _)| list.to_string());
-        }
-    }
-
-    // Bare — suffix-match over every declared list item; ambiguous (two-plus
-    // lists share this item name) or unresolved both fall through to `None`.
-    let bare = segments.last()?;
-    match crate::resolve::lookup_list_item_bare(index, bare) {
-        crate::resolve::BareItemResult::Unique(id) => index
-            .symbols
-            .get(&id)
-            .and_then(|info| info.name.split_once('.').map(|(list, _)| list.to_string())),
-        crate::resolve::BareItemResult::Ambiguous | crate::resolve::BareItemResult::NotFound => {
-            None
-        }
-    }
+    items.iter().find_map(|item| {
+        let segments: Vec<&str> = item.segments.iter().map(|s| s.text.as_str()).collect();
+        let id = lookup_list_item(index, scope, &segments.join("."))?;
+        let (list, _) = index.symbols.get(&id)?.name.split_once('.')?;
+        Some(list.to_owned())
+    })
 }
 
 /// Display text for a literal initializer (CONST hover), e.g. `0.5`,

@@ -789,7 +789,7 @@ pub(crate) fn classify_expr_ty(expr: &Expr, ctx: &MistypeCtx<'_>) -> Option<Ty> 
         Expr::Infix(ie) if ie.op.gives_bool() => Some(Ty::Bool),
         Expr::String(_) => Some(Ty::String),
         Expr::DivertTarget(_) => Some(Ty::Divert),
-        Expr::ListLiteral(_) => infer_literal_type(expr, ctx.index).map(Ty::from),
+        Expr::ListLiteral(_) => infer_literal_type(expr, ctx.index, ctx.import_scope).map(Ty::from),
         Expr::StructLiteral(sl) => {
             let names = annotations::TypeNames {
                 index: ctx.index,

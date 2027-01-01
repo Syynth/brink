@@ -67,7 +67,7 @@ use crate::manifest::local_definition_id;
 /// over-read of the 2026-07-27 ruling and was itself the reported bug: a
 /// `qualified` entry alone must never license a *bare* reference
 /// (`is_qualified_import_only`, enforced via the shared
-/// `lookup_bare_excluding_qualified_only` helper both `lookup_divert`'s
+/// [`Names::find_bare`] both `lookup_divert`'s
 /// `Knot`/`Stitch`/`Label`/`Variable`+`Constant` steps and
 /// `resolve_function`'s knot-as-tunnel-function step now go through —
 /// #2287 shipped only the `Knot`-in-a-divert case; #2298 closed the
@@ -229,7 +229,8 @@ pub fn import_scopes(
 }
 
 /// How a candidate definition relates to the referring file's import scope.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// An earlier one is a better match.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Candidacy {
     /// Bare-visible without an import: the legacy world (`module == None`) or
     /// a definition in the referrer's own declared module.
@@ -261,6 +262,64 @@ fn classify(scope: &ImportScope, info: &SymbolInfo) -> Candidacy {
             }
         }
     }
+}
+
+/// The names of a project, as one file looks them up.
+#[derive(Clone, Copy)]
+struct Names<'a> {
+    index: &'a SymbolIndex,
+    scope: &'a ImportScope,
+    reach: Reach,
+}
+
+/// Which names a lookup finds.
+///
+/// A reference is looked up as all the kinds it can be with `Own`, then with
+/// `Visible`, and only then with `All`. So a name that the file can see always
+/// comes first, whatever its kind (#1967): a private `const` in an unrelated
+/// file is never picked over the file's own function.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// Those of the file's own module, and of files without one.
+    Own,
+    /// Those that it imports by name too.
+    Visible,
+    /// Every name. One that the file can't see still has to be found, for the
+    /// error that says why it can't be used (`modules::check`).
+    All,
+}
+
+/// The first answer of `lookup` for the names that the file can see.
+fn visible<T>(
+    index: &SymbolIndex,
+    scope: &ImportScope,
+    lookup: impl Fn(Names<'_>) -> Option<T>,
+) -> Option<T> {
+    let reaches = [Reach::Own, Reach::Visible].into_iter();
+    reaches
+        .map(|reach| Names {
+            index,
+            scope,
+            reach,
+        })
+        .find_map(lookup)
+}
+
+/// The first answer of `lookup`, for the names that the file can see and then
+/// for all.
+fn visible_first<T>(
+    index: &SymbolIndex,
+    scope: &ImportScope,
+    lookup: impl Fn(Names<'_>) -> Option<T>,
+) -> Option<T> {
+    let reach = Reach::All;
+    visible(index, scope, &lookup).or_else(|| {
+        lookup(Names {
+            index,
+            scope,
+            reach,
+        })
+    })
 }
 
 /// Resolve all unresolved references across files.
@@ -389,7 +448,7 @@ fn resolve_divert(
     map: &mut ResolutionMap,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    if let Some(id) = lookup_divert(index, scope, locals, uref) {
+    if let Some(id) = visible_first(index, scope, |names| lookup_divert(names, locals, uref)) {
         map.push(ResolvedRef {
             file: file_id,
             range: uref.range,
@@ -473,8 +532,7 @@ fn check_divert_arity(
 }
 
 fn lookup_divert(
-    index: &SymbolIndex,
-    scope: &ImportScope,
+    names: Names<'_>,
     locals: &[LocalSymbol],
     uref: &brink_ir::UnresolvedRef,
 ) -> Option<DefinitionId> {
@@ -489,25 +547,18 @@ fn lookup_divert(
     // is exactly how issue #2287's bug (b) let `-> haggle` slip through
     // after the qualified form failed).
     if uref.module_qualified {
-        return lookup_qualified_divert(index, scope, path);
+        return lookup_qualified_divert(names.index, names.scope, path);
     }
 
     // Dotted path — try exact qualified lookup, then qualify with current knot
     if path.contains('.') {
-        if let Some(id) =
-            lookup_by_name(index, scope, path, &[SymbolKind::Stitch, SymbolKind::Label])
-        {
+        if let Some(id) = names.find(path, &[SymbolKind::Stitch, SymbolKind::Label]) {
             return Some(id);
         }
         // Try qualifying with current knot scope (e.g., `a_package.forest` → `adventure.a_package.forest`)
         if let Some(knot) = &uref.scope.knot {
             let qualified = format!("{knot}.{path}");
-            if let Some(id) = lookup_by_name(
-                index,
-                scope,
-                &qualified,
-                &[SymbolKind::Stitch, SymbolKind::Label],
-            ) {
+            if let Some(id) = names.find(&qualified, &[SymbolKind::Stitch, SymbolKind::Label]) {
                 return Some(id);
             }
         }
@@ -518,22 +569,12 @@ fn lookup_divert(
     // 1. Stitch or label in current knot
     if let Some(knot) = &uref.scope.knot {
         let qualified = format!("{knot}.{path}");
-        if let Some(id) = lookup_by_name(
-            index,
-            scope,
-            &qualified,
-            &[SymbolKind::Stitch, SymbolKind::Label],
-        ) {
+        if let Some(id) = names.find(&qualified, &[SymbolKind::Stitch, SymbolKind::Label]) {
             return Some(id);
         }
         // Label in current stitch (knot.stitch.label)
         if let Some(stitch) = &uref.scope.stitch
-            && let Some(id) = lookup_by_name(
-                index,
-                scope,
-                &format!("{knot}.{stitch}.{path}"),
-                &[SymbolKind::Label],
-            )
+            && let Some(id) = names.find(&format!("{knot}.{stitch}.{path}"), &[SymbolKind::Label])
         {
             return Some(id);
         }
@@ -549,13 +590,13 @@ fn lookup_divert(
     // reachable only via a qualified-module import must stay unresolved
     // here, or `-> haggle` would silently accept exactly the over-permissive
     // reading #2287 reported as bug (b).
-    if let Some(id) = lookup_knot_bare(index, scope, path) {
+    if let Some(id) = lookup_knot_bare(names, path) {
         return Some(id);
     }
 
     // 3. Top-level stitch (bare name, no parent knot). Issue #2298: same
     // `is_qualified_import_only` exclusion as step 2, via the kind-generic
-    // [`lookup_bare_excluding_qualified_only`] — a stitch reachable only
+    // [`Names::find_bare`] — a stitch reachable only
     // through a qualified-module import must not resolve a bare divert any
     // more than a knot may. Currently unreachable for native (a `flow`
     // always classifies `SymbolKind::Knot`, never `Stitch`, so no
@@ -563,9 +604,7 @@ fn lookup_divert(
     // this exclusion to fire against) — latent, not dead: fixed here
     // alongside steps 5–6 so the whole post-knot tail obeys one rule
     // instead of the Knot-only gate #2296 shipped, per issue #2298's scope.
-    if let Some(id) =
-        lookup_bare_excluding_qualified_only(index, scope, path, &[SymbolKind::Stitch])
-    {
+    if let Some(id) = names.find_bare(path, &[SymbolKind::Stitch]) {
         return Some(id);
     }
 
@@ -578,15 +617,14 @@ fn lookup_divert(
     // `lookup_label_in_knot` to leak through, so the exclusion has nothing
     // to guard here.
     if let Some(knot) = &uref.scope.knot
-        && let Some(id) = lookup_label_in_knot(index, scope, knot, path)
+        && let Some(id) = lookup_label_in_knot(names, knot, path)
     {
         return Some(id);
     }
 
     // 5. Top-level label — stored as bare name (visible from any scope).
     // Issue #2298: same reasoning as step 3.
-    if let Some(id) = lookup_bare_excluding_qualified_only(index, scope, path, &[SymbolKind::Label])
-    {
+    if let Some(id) = names.find_bare(path, &[SymbolKind::Label]) {
         return Some(id);
     }
 
@@ -612,17 +650,12 @@ fn lookup_divert(
     // at this step — the `Constant` addition is issue #2083's thread's
     // next-wave candidate (its 2026-08-21 comment), taken in the same
     // pass, not something #2298 asked for.
-    if let Some(id) = lookup_bare_excluding_qualified_only(
-        index,
-        scope,
-        path,
-        &[SymbolKind::Variable, SymbolKind::Constant],
-    ) {
+    if let Some(id) = names.find_bare(path, &[SymbolKind::Variable, SymbolKind::Constant]) {
         return Some(id);
     }
 
     // 7. Divert parameter in scope (`=== knot(-> x) ===` then `-> x`)
-    lookup_local_in_scope(locals, path, uref).or_else(|| lookup_hidden_local(locals, path, uref))
+    lookup_local_in_scope(locals, path, uref).or_else(|| names.hidden_local(locals, path, uref))
 }
 
 /// Is `info` reachable *only* through a **qualified-module** import
@@ -649,118 +682,106 @@ fn is_qualified_import_only(scope: &ImportScope, info: &SymbolInfo) -> bool {
 }
 
 /// Bare (single-segment, no qualifier at all in source) top-level-`Knot`
-/// divert lookup (issue #2287). Deliberately duplicates
-/// [`lookup_by_name_direct`]'s own fast-path/tie-break structure — same
-/// std-reserved-root skip, same "`!multiple` sole match wins regardless of
-/// candidacy" byte-identity guarantee that lets a totally *unimported*
-/// cross-module `Knot` still resolve here exactly as before (its specific
-/// diagnostic — `E087` private-cross-module or `E025` import-required — is
-/// `modules::check`'s separate, more precise gate to raise on the
-/// resulting `ResolvedRef`, not this function's job to pre-empt) — with
-/// exactly one new exclusion, structurally parallel to the std skip: a
-/// candidate reachable *only* via a qualified-module import
-/// ([`is_qualified_import_only`]) is skipped before it can ever win, since
-/// a module import must never license the bare spelling (bug (b)). Not a
-/// thin wrapper over `lookup_by_name`/`classify` because that fast path
-/// applies its own exclusion **before** counting a candidate into
-/// `first_match`/`multiple`, exactly where this one must too — bolting the
-/// exclusion on afterward would still let a qualified-only candidate win
-/// as the "sole" match.
+/// lookup (issue #2287). A knot that is only reachable because its module is
+/// imported is skipped: that import never licenses the bare spelling.
 ///
-/// Issue #2298 widened this beyond diverts: `resolve_function`'s "try
-/// knots" step (ink allows a knot as a function via tunnels — the same
-/// divert-shaped addressing space, unlike a call resolving to an
-/// `External`/`Variable`/`Constant`, which stays on the ordinary
-/// `classify`-based rule per this module's top-of-file doc) reproduced bug
-/// (b) for a bare *call* `haggle()`, so it now shares this exact lookup
-/// rather than drifting its own copy. Thin wrapper over
-/// [`lookup_bare_excluding_qualified_only`], kept as its own named function
-/// (rather than inlining `&[SymbolKind::Knot]` at both call sites) because
-/// this name is what the doc comments elsewhere in this file point readers
-/// at.
-fn lookup_knot_bare(index: &SymbolIndex, scope: &ImportScope, name: &str) -> Option<DefinitionId> {
-    lookup_bare_excluding_qualified_only(index, scope, name, &[SymbolKind::Knot])
+/// A call finds a knot this way too (issue #2298), since ink allows a knot as
+/// a function via tunnels. Its `External`/`Variable`/`Constant` lookups stay on
+/// [`Names::find`].
+fn lookup_knot_bare(names: Names<'_>, name: &str) -> Option<DefinitionId> {
+    names.find_bare(name, &[SymbolKind::Knot])
 }
 
-/// The kind-generic form of [`lookup_knot_bare`] (issue #2298): the same
-/// bare, qualified-import-only-excluding lookup, parameterized over the
-/// symbol-kind set so [`lookup_divert`]'s later steps (`Stitch`/`Label`/
-/// `Variable`+`Constant`) can share this one implementation too, instead of
-/// each hand-copying [`lookup_knot_bare_direct`]'s structure the way that
-/// function itself once hand-copied [`lookup_by_name_direct`]'s.
-fn lookup_bare_excluding_qualified_only(
-    index: &SymbolIndex,
-    scope: &ImportScope,
-    name: &str,
-    kinds: &[SymbolKind],
-) -> Option<DefinitionId> {
-    if let Some(id) = lookup_bare_excluding_qualified_only_direct(index, scope, name, kinds) {
-        return Some(id);
+impl Names<'_> {
+    /// Look up `name` as one of `kinds`: of several matches, the file's own,
+    /// then an imported one. An alias (`use … as …`) only counts if nothing
+    /// has the name itself.
+    fn find(self, name: &str, kinds: &[SymbolKind]) -> Option<DefinitionId> {
+        lookup_by_name_direct(self, name, kinds, true).or_else(|| self.find_alias(name, kinds))
     }
-    // Alias fallback (issue #1590), mirroring `lookup_by_name`'s own: an
-    // aliased bare-import item (`use ...::haggle as h;`) is never in
-    // `index.by_name` under its local alias, so the direct lookup above
-    // can never find it — `scope.aliases` is the indirection. The alias
-    // entry's mere presence already proves this file bare-imported that
-    // exact `(module, source_name)` pair (`ImportScope::new` only ever
-    // populates it from a bare import item that named an alias), so no
-    // further candidacy check is needed here, exactly as `lookup_by_name`
-    // performs none either.
-    let (module, source_name) = scope.aliases.get(name)?;
-    let ids = index.by_name.get(source_name.as_str())?;
-    ids.iter().find_map(|id| {
-        let info = index.symbols.get(id)?;
-        (kinds.contains(&info.kind) && info.module.as_deref() == Some(module.as_str()))
-            .then_some(*id)
-    })
-}
 
-/// The direct (non-alias) half of [`lookup_bare_excluding_qualified_only`] —
-/// see that function's own doc, and [`lookup_knot_bare`]'s original doc, for
-/// why this duplicates [`lookup_by_name_direct`]'s structure rather than
-/// reusing it.
-fn lookup_bare_excluding_qualified_only_direct(
-    index: &SymbolIndex,
-    scope: &ImportScope,
-    name: &str,
-    kinds: &[SymbolKind],
-) -> Option<DefinitionId> {
-    let ids = index.by_name.get(name)?;
-    let mut first_match = None;
-    let mut first_in_scope = None;
-    let mut first_imported = None;
-    let mut multiple = false;
-    for id in ids {
-        let Some(info) = index.symbols.get(id) else {
-            continue;
+    /// [`Names::find`] for a name that only a name or glob import brings in,
+    /// not that of its module.
+    fn find_bare(self, name: &str, kinds: &[SymbolKind]) -> Option<DefinitionId> {
+        lookup_by_name_direct(self, name, kinds, false).or_else(|| self.find_alias(name, kinds))
+    }
+
+    /// `index.by_name` has only the definitions' own names, so an alias is
+    /// found through the import that names it. `kinds` and the module still
+    /// gate the match, so an alias can never reach into the wrong module or
+    /// the wrong symbol kind.
+    fn find_alias(self, name: &str, kinds: &[SymbolKind]) -> Option<DefinitionId> {
+        if self.reach == Reach::Own {
+            return None;
+        }
+        let (module, source_name) = self.scope.aliases.get(name)?;
+        let ids = self.index.by_name.get(source_name.as_str())?;
+        ids.iter().copied().find(|id| {
+            let info = self.index.symbols.get(id);
+            info.is_some_and(|info| {
+                kinds.contains(&info.kind) && info.module.as_deref() == Some(module.as_str())
+            })
+        })
+    }
+
+    /// How `info` relates to the file, or `None` if this lookup doesn't find
+    /// it. `by_module` is whether importing its module is enough.
+    fn candidacy(self, info: &SymbolInfo, by_module: bool) -> Option<Candidacy> {
+        let candidacy = classify(self.scope, info);
+        let only_by_module = is_qualified_import_only(self.scope, info);
+        let found = match self.reach {
+            Reach::Own => candidacy == Candidacy::InScope,
+            Reach::Visible => candidacy != Candidacy::Other && !only_by_module,
+            // A standard library symbol that the file doesn't import is never
+            // found (#2197, #2251), not even for an error: the library is in
+            // every project.
+            Reach::All => {
+                let reserved = info.module.as_deref().is_some_and(is_reserved_root_module);
+                !(candidacy == Candidacy::Other && reserved) && (by_module || !only_by_module)
+            }
         };
-        if !kinds.contains(&info.kind) {
-            continue;
-        }
-        let candidacy = classify(scope, info);
-        if candidacy == Candidacy::Other
-            && info.module.as_deref().is_some_and(is_reserved_root_module)
-        {
-            continue;
-        }
-        if is_qualified_import_only(scope, info) {
-            continue;
-        }
-        if first_match.is_none() {
-            first_match = Some(*id);
-        } else {
-            multiple = true;
-        }
-        match candidacy {
-            Candidacy::InScope if first_in_scope.is_none() => first_in_scope = Some(*id),
-            Candidacy::Imported if first_imported.is_none() => first_imported = Some(*id),
-            _ => {}
+        found.then_some(candidacy)
+    }
+
+    /// A list item by its name alone, such as `calm` for `Mood.calm`. Two that
+    /// the file can see are ambiguous. Of those that it can't see, a public one
+    /// is best, because its error says what to import.
+    fn list_item(self, bare_name: &str) -> VarResult {
+        let suffix = format!(".{bare_name}");
+        let names = self.index.by_name.iter();
+        let mut items: Vec<&SymbolInfo> = names
+            .filter(|(name, _)| name.ends_with(&suffix))
+            .flat_map(|(_, ids)| ids)
+            .filter_map(|id| self.index.symbols.get(id))
+            .filter(|info| info.kind == SymbolKind::ListItem)
+            .filter(|info| self.candidacy(info, false).is_some())
+            .collect();
+        // The order of `by_name` isn't stable.
+        items.sort_by_key(|info| (info.visibility == Visibility::Private, info.id.to_raw()));
+        match items[..] {
+            [] => VarResult::NotFound,
+            [_, _, ..] if self.reach != Reach::All => VarResult::Ambiguous,
+            [item, ..] => VarResult::Found(item.id),
         }
     }
-    if !multiple {
-        return first_match;
+
+    /// The variable of a block, a loop or a lambda called `name`, for a `uref`
+    /// where none is visible. Using it there is a mistake, so this is only for
+    /// a name that means nothing else.
+    fn hidden_local(
+        self,
+        locals: &[LocalSymbol],
+        name: &str,
+        uref: &brink_ir::UnresolvedRef,
+    ) -> Option<DefinitionId> {
+        if self.reach != Reach::All {
+            return None;
+        }
+        locals_in_scope(locals, name, &uref.scope)
+            .filter(|local| local.binding != 0)
+            .max_by_key(|local| local.range.start())
+            .map(local_definition_id)
     }
-    first_in_scope.or(first_imported).or(first_match)
 }
 
 /// Does `module` (a candidate's real, fully `::`-joined declared module
@@ -816,7 +837,17 @@ fn resolve_variable(
 ) {
     let path = &uref.path;
 
-    match lookup_variable(index, scope, locals, uref) {
+    let found = |names: Names<'_>| lookup_variable(names, locals, uref).found();
+    let mut result = visible(index, scope, found);
+    if result.is_none() && path != "none" && !is_builtin_function(path) {
+        let reach = Reach::All;
+        result = found(Names {
+            index,
+            scope,
+            reach,
+        });
+    }
+    match result.unwrap_or(VarResult::NotFound) {
         VarResult::Found(id) => {
             map.push(ResolvedRef {
                 file: file_id,
@@ -871,16 +902,24 @@ fn resolve_variable(
     }
 }
 
+/// What a name means, if it can mean a list item without its list.
 enum VarResult {
     Found(DefinitionId),
+    /// Items of several lists have the name, so it has to say which.
     Ambiguous,
     NotFound,
 }
 
+impl VarResult {
+    /// `None` if the name means nothing.
+    fn found(self) -> Option<Self> {
+        (!matches!(self, Self::NotFound)).then_some(self)
+    }
+}
+
 /// Hierarchical variable lookup — returns the first match in priority order.
 fn lookup_variable(
-    index: &SymbolIndex,
-    scope: &ImportScope,
+    names: Names<'_>,
     locals: &[LocalSymbol],
     uref: &brink_ir::UnresolvedRef,
 ) -> VarResult {
@@ -892,62 +931,49 @@ fn lookup_variable(
     }
 
     // 2. Global variables / constants
-    if let Some(id) = lookup_by_name(
-        index,
-        scope,
-        path,
-        &[SymbolKind::Variable, SymbolKind::Constant],
-    ) {
+    if let Some(id) = names.find(path, &[SymbolKind::Variable, SymbolKind::Constant]) {
         return VarResult::Found(id);
     }
 
     // 3. List items by bare name
-    match lookup_list_item_bare(index, path) {
-        BareItemResult::Unique(id) => return VarResult::Found(id),
-        BareItemResult::Ambiguous => return VarResult::Ambiguous,
-        BareItemResult::NotFound => {}
+    match names.list_item(path) {
+        VarResult::NotFound => {}
+        found => return found,
     }
 
     // 4. Qualified list item (ListName.ItemName)
     if path.contains('.')
-        && let Some(id) = lookup_by_name(index, scope, path, &[SymbolKind::ListItem])
+        && let Some(id) = names.find(path, &[SymbolKind::ListItem])
     {
         return VarResult::Found(id);
     }
 
     // 5. List names
-    if let Some(id) = lookup_by_name(index, scope, path, &[SymbolKind::List]) {
+    if let Some(id) = names.find(path, &[SymbolKind::List]) {
         return VarResult::Found(id);
     }
 
     // 6. Knots and top-level stitches (visit counts)
-    if let Some(id) = lookup_by_name(index, scope, path, &[SymbolKind::Knot, SymbolKind::Stitch]) {
+    if let Some(id) = names.find(path, &[SymbolKind::Knot, SymbolKind::Stitch]) {
         return VarResult::Found(id);
     }
 
     // 7. Stitches in current knot scope
     if let Some(knot) = &uref.scope.knot
-        && let Some(id) = lookup_by_name(
-            index,
-            scope,
-            &format!("{knot}.{path}"),
-            &[SymbolKind::Stitch],
-        )
+        && let Some(id) = names.find(&format!("{knot}.{path}"), &[SymbolKind::Stitch])
     {
         return VarResult::Found(id);
     }
 
     // 8. Qualified stitch/label (e.g. `knot.stitch` or `knot.stitch.label` visit count)
     if path.contains('.') {
-        if let Some(id) =
-            lookup_by_name(index, scope, path, &[SymbolKind::Stitch, SymbolKind::Label])
-        {
+        if let Some(id) = names.find(path, &[SymbolKind::Stitch, SymbolKind::Label]) {
             return VarResult::Found(id);
         }
         // Try `knot.label` where label is stored as `knot.*.label` (label inside a stitch)
         if let Some((knot, label)) = path.split_once('.')
             && !label.contains('.')
-            && let Some(id) = lookup_label_in_knot(index, scope, knot, label)
+            && let Some(id) = lookup_label_in_knot(names, knot, label)
         {
             return VarResult::Found(id);
         }
@@ -955,14 +981,14 @@ fn lookup_variable(
 
     // 9. Labels in current knot
     if let Some(knot) = &uref.scope.knot
-        && let Some(id) = lookup_label_in_knot(index, scope, knot, path)
+        && let Some(id) = lookup_label_in_knot(names, knot, path)
     {
         return VarResult::Found(id);
     }
 
     // 10. Labels at top level (no knot scope)
     if uref.scope.knot.is_none()
-        && let Some(id) = lookup_by_name(index, scope, path, &[SymbolKind::Label])
+        && let Some(id) = names.find(path, &[SymbolKind::Label])
     {
         return VarResult::Found(id);
     }
@@ -985,19 +1011,16 @@ fn lookup_variable(
         if let Some(id) = lookup_local_in_scope(locals, head, uref) {
             return VarResult::Found(id);
         }
-        if let Some(id) = lookup_by_name(
-            index,
-            scope,
-            head,
-            &[SymbolKind::Variable, SymbolKind::Constant],
-        ) {
+        if let Some(id) = names.find(head, &[SymbolKind::Variable, SymbolKind::Constant]) {
             return VarResult::Found(id);
         }
     }
 
     // 12. Nothing else has this name, so it means a local that isn't visible here.
     let head = path.split('.').next().unwrap_or(path);
-    lookup_hidden_local(locals, head, uref).map_or(VarResult::NotFound, VarResult::Found)
+    names
+        .hidden_local(locals, head, uref)
+        .map_or(VarResult::NotFound, VarResult::Found)
 }
 
 /// Resolve a call-path reference (`RefKind::Function`).
@@ -1028,16 +1051,81 @@ fn resolve_function(
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let path = &uref.path;
+    let found = |names: Names<'_>| lookup_function(names, locals, uref).found();
+    let mut result = visible(index, scope, found);
+    if result.is_none() {
+        // T1b stdlib slice 1 (docs/t1b-surface-spec.md §5): `len`/`keys`/
+        // `values`/`contains`/`push`/`insert`/`remove`/`remove_at` with no
+        // matching user symbol are the brink-dialect builtins, handled at LIR
+        // lowering —
+        // same "skip resolution, no diagnostic here" treatment as
+        // `is_builtin_function` below. Dialect-agnostic at this layer (an
+        // author-defined symbol of the same name always wins regardless of
+        // dialect, matched by the lookups above before this is reached);
+        // `strict-ink` rejection of an unresolved use is a separate diagnostic
+        // (`brink-analyzer::dialect_gate`, which — unlike this resolution pass —
+        // does know the dialect).
+        //
+        // Issue #2856 point 3: `is_builtin_function` (the classic uppercase ink
+        // intrinsics — `TURNS_SINCE`/`RANDOM`/…) is checked here too, alongside
+        // `is_t1b_stdlib_name`, rather than unconditionally before every lookup
+        // above as it was before this fix. `manifest.rs`'s `E035` ("name
+        // shadows a built-in function") already documents both name sets as
+        // author-shadowable with a warning, worded identically for each — but
+        // only `is_t1b_stdlib_name` actually honored that here; the
+        // `is_builtin_function` check ran first and unconditionally, so a
+        // declared external/knot/list/variable/local of the same name was
+        // never consulted at a *call* site either. Confirmed end-to-end via
+        // `brink-cli`: without this fix a real silent drop occurred, not merely
+        // a proptest-generator gap (the generator only ever emits lowercase
+        // identifiers, so it could never reach `is_builtin_function`'s
+        // all-uppercase names to begin with — see `arb_ident` in
+        // `proptest_resolve.rs`).
+        if is_t1b_stdlib_name(path) || is_builtin_function(path) {
+            return;
+        }
+        let reach = Reach::All;
+        result = found(Names {
+            index,
+            scope,
+            reach,
+        });
+    }
+    match result.unwrap_or(VarResult::NotFound) {
+        VarResult::Found(id) => {
+            map.push(ResolvedRef {
+                file: file_id,
+                range: uref.range,
+                target: id,
+            });
+            check_arity(index, file_id, uref, id, diagnostics);
+        }
+        VarResult::Ambiguous => {
+            diagnostics.push(ambiguous_diag(file_id, uref.range, path));
+        }
+        VarResult::NotFound => diagnostics.push(unresolved_diag(
+            index,
+            scope,
+            file_id,
+            uref.range,
+            path,
+            DiagnosticCode::E025,
+            &[SymbolKind::Knot],
+        )),
+    }
+}
+
+/// What a callee names, in priority order.
+fn lookup_function(
+    names: Names<'_>,
+    locals: &[LocalSymbol],
+    uref: &brink_ir::UnresolvedRef,
+) -> VarResult {
+    let path = &uref.path;
 
     // Try externals first
-    if let Some(id) = lookup_by_name(index, scope, path, &[SymbolKind::External]) {
-        map.push(ResolvedRef {
-            file: file_id,
-            range: uref.range,
-            target: id,
-        });
-        check_arity(index, file_id, uref, id, diagnostics);
-        return;
+    if let Some(id) = names.find(path, &[SymbolKind::External]) {
+        return VarResult::Found(id);
     }
 
     // Try knots (ink allows knots as functions via tunnels). Issue #2298:
@@ -1056,14 +1144,8 @@ fn resolve_function(
     // this module's top-of-file doc's "calls, struct literals, etc." carve-
     // out still holds for them — only a knot's own tunnel-call addressing
     // is special-cased here.
-    if let Some(id) = lookup_knot_bare(index, scope, path) {
-        map.push(ResolvedRef {
-            file: file_id,
-            range: uref.range,
-            target: id,
-        });
-        check_arity(index, file_id, uref, id, diagnostics);
-        return;
+    if let Some(id) = lookup_knot_bare(names, path) {
+        return VarResult::Found(id);
     }
 
     // A real **call site** (`arg_count.is_some()`) naming a reserved builtin
@@ -1087,14 +1169,8 @@ fn resolve_function(
         uref.arg_count.is_some() && (is_builtin_function(path) || is_t1b_stdlib_name(path));
 
     // Try list names (ink allows `list(n)` as type conversion)
-    if !reserved_call_site && let Some(id) = lookup_by_name(index, scope, path, &[SymbolKind::List])
-    {
-        map.push(ResolvedRef {
-            file: file_id,
-            range: uref.range,
-            target: id,
-        });
-        return;
+    if !reserved_call_site && let Some(id) = names.find(path, &[SymbolKind::List]) {
+        return VarResult::Found(id);
     }
 
     // Try locals (temps/params used as function names, e.g. `{storyletFunction(args)}`)
@@ -1130,12 +1206,7 @@ fn resolve_function(
     // refuse with a compile diagnostic naming the local and its type —
     // deliberately not decided here.
     if let Some(id) = lookup_local_in_scope(locals, path, uref) {
-        map.push(ResolvedRef {
-            file: file_id,
-            range: uref.range,
-            target: id,
-        });
-        return;
+        return VarResult::Found(id);
     }
 
     // Try variables and constants (ink allows calling a variable holding a
@@ -1156,19 +1227,9 @@ fn resolve_function(
     // actually asserted on `analyze()`'s resolution diagnostics, only on
     // the declaring global's own lowered default shape).
     if !reserved_call_site
-        && let Some(id) = lookup_by_name(
-            index,
-            scope,
-            path,
-            &[SymbolKind::Variable, SymbolKind::Constant],
-        )
+        && let Some(id) = names.find(path, &[SymbolKind::Variable, SymbolKind::Constant])
     {
-        map.push(ResolvedRef {
-            file: file_id,
-            range: uref.range,
-            target: id,
-        });
-        return;
+        return VarResult::Found(id);
     }
 
     // Bare list item name colliding with a stdlib verb (issue #2830): a
@@ -1192,79 +1253,19 @@ fn resolve_function(
     // clean and then fault at runtime with `UnresolvedDefinition` when LIR
     // lowering looks it up as a stdlib verb instead of a list item.
     if uref.arg_count.is_none() {
-        match lookup_list_item_bare(index, path) {
-            BareItemResult::Unique(id) => {
-                map.push(ResolvedRef {
-                    file: file_id,
-                    range: uref.range,
-                    target: id,
-                });
-                return;
-            }
-            BareItemResult::Ambiguous => {
-                diagnostics.push(ambiguous_diag(file_id, uref.range, path));
-                return;
-            }
-            BareItemResult::NotFound => {}
+        match names.list_item(path) {
+            VarResult::NotFound => {}
+            found => return found,
         }
     }
 
-    // T1b stdlib slice 1 (docs/t1b-surface-spec.md §5): `len`/`keys`/
-    // `values`/`contains`/`push`/`insert`/`remove`/`remove_at` with no
-    // matching user symbol are the brink-dialect builtins, handled at LIR
-    // lowering —
-    // same "skip resolution, no diagnostic here" treatment as
-    // `is_builtin_function` below. Dialect-agnostic at this layer (an
-    // author-defined symbol of the same name always wins regardless of
-    // dialect, matched by the lookups above before this is reached);
-    // `strict-ink` rejection of an unresolved use is a separate diagnostic
-    // (`brink-analyzer::dialect_gate`, which — unlike this resolution pass —
-    // does know the dialect).
-    //
-    // Issue #2856 point 3: `is_builtin_function` (the classic uppercase ink
-    // intrinsics — `TURNS_SINCE`/`RANDOM`/…) is checked here too, alongside
-    // `is_t1b_stdlib_name`, rather than unconditionally before every lookup
-    // above as it was before this fix. `manifest.rs`'s `E035` ("name
-    // shadows a built-in function") already documents both name sets as
-    // author-shadowable with a warning, worded identically for each — but
-    // only `is_t1b_stdlib_name` actually honored that here; the
-    // `is_builtin_function` check ran first and unconditionally, so a
-    // declared external/knot/list/variable/local of the same name was
-    // never consulted at a *call* site either. Confirmed end-to-end via
-    // `brink-cli`: without this fix a real silent drop occurred, not merely
-    // a proptest-generator gap (the generator only ever emits lowercase
-    // identifiers, so it could never reach `is_builtin_function`'s
-    // all-uppercase names to begin with — see `arb_ident` in
-    // `proptest_resolve.rs`).
-    if is_t1b_stdlib_name(path) || is_builtin_function(path) {
-        return;
-    }
-
-    if let Some(id) = lookup_callee_value(index, scope, locals, uref) {
-        map.push(ResolvedRef {
-            file: file_id,
-            range: uref.range,
-            target: id,
-        });
-        return;
-    }
-
-    diagnostics.push(unresolved_diag(
-        index,
-        scope,
-        file_id,
-        uref.range,
-        path,
-        DiagnosticCode::E025,
-        &[SymbolKind::Knot],
-    ));
+    lookup_callee_value(names, locals, uref).map_or(VarResult::NotFound, VarResult::Found)
 }
 
 /// The value that a callee names when no function has its name: the receiver of
 /// a method call, or a local that isn't visible there.
 fn lookup_callee_value(
-    index: &SymbolIndex,
-    scope: &ImportScope,
+    names: Names<'_>,
     locals: &[LocalSymbol],
     uref: &brink_ir::UnresolvedRef,
 ) -> Option<DefinitionId> {
@@ -1303,17 +1304,10 @@ fn lookup_callee_value(
         && let Some((head, _rest)) = path.split_once('.')
     {
         return lookup_local_in_scope(locals, head, uref)
-            .or_else(|| {
-                lookup_by_name(
-                    index,
-                    scope,
-                    head,
-                    &[SymbolKind::Variable, SymbolKind::Constant],
-                )
-            })
-            .or_else(|| lookup_hidden_local(locals, head, uref));
+            .or_else(|| names.find(head, &[SymbolKind::Variable, SymbolKind::Constant]))
+            .or_else(|| names.hidden_local(locals, head, uref));
     }
-    lookup_hidden_local(locals, path, uref)
+    names.hidden_local(locals, path, uref)
 }
 
 /// Check that the number of arguments at the call site matches the target's parameter count.
@@ -1327,7 +1321,12 @@ fn check_arity(
     let Some(call_arg_count) = uref.arg_count else {
         return;
     };
-    let Some(info) = index.symbols.get(&target) else {
+    // Only these have parameters that are known here.
+    let Some(info) = index
+        .symbols
+        .get(&target)
+        .filter(|info| matches!(info.kind, SymbolKind::External | SymbolKind::Knot))
+    else {
         return;
     };
     let expected = info.params.len();
@@ -1356,55 +1355,80 @@ fn resolve_list_ref(
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let path = &uref.path;
-
-    // Try qualified list item (ListName.ItemName)
-    if path.contains('.')
-        && let Some(id) = lookup_by_name(index, scope, path, &[SymbolKind::ListItem])
-    {
-        map.push(ResolvedRef {
+    match lookup_list_ref(index, scope, path) {
+        VarResult::Found(id) => map.push(ResolvedRef {
             file: file_id,
             range: uref.range,
             target: id,
-        });
-        return;
+        }),
+        VarResult::Ambiguous => diagnostics.push(ambiguous_diag(file_id, uref.range, path)),
+        VarResult::NotFound => diagnostics.push(unresolved_diag(
+            index,
+            scope,
+            file_id,
+            uref.range,
+            path,
+            DiagnosticCode::E025,
+            &[],
+        )),
     }
+}
 
-    // Try bare list item name
-    match lookup_list_item_bare(index, path) {
-        BareItemResult::Unique(id) => {
-            map.push(ResolvedRef {
-                file: file_id,
-                range: uref.range,
-                target: id,
-            });
-            return;
+/// What a name in a list literal means: `Mood.calm`, `calm` or `Mood`.
+fn lookup_list_ref(index: &SymbolIndex, scope: &ImportScope, path: &str) -> VarResult {
+    let found = visible_first(index, scope, |names| {
+        if path.contains('.')
+            && let Some(id) = names.find(path, &[SymbolKind::ListItem])
+        {
+            return Some(VarResult::Found(id));
         }
-        BareItemResult::Ambiguous => {
-            diagnostics.push(ambiguous_diag(file_id, uref.range, path));
-            return;
-        }
-        BareItemResult::NotFound => {}
-    }
+        let list = || names.find(path, &[SymbolKind::List]).map(VarResult::Found);
+        names.list_item(path).found().or_else(list)
+    });
+    found.unwrap_or(VarResult::NotFound)
+}
 
-    // Try list name
-    if let Some(id) = lookup_by_name(index, scope, path, &[SymbolKind::List]) {
-        map.push(ResolvedRef {
-            file: file_id,
-            range: uref.range,
-            target: id,
-        });
-        return;
-    }
+/// The list item that a name in a list literal means. `None` if it means
+/// nothing, or more than one item.
+pub(crate) fn lookup_list_item(
+    index: &SymbolIndex,
+    scope: &ImportScope,
+    path: &str,
+) -> Option<DefinitionId> {
+    let VarResult::Found(id) = lookup_list_ref(index, scope, path) else {
+        return None;
+    };
+    let info = index.symbols.get(&id)?;
+    (info.kind == SymbolKind::ListItem).then_some(id)
+}
 
-    diagnostics.push(unresolved_diag(
-        index,
-        scope,
-        file_id,
-        uref.range,
-        path,
-        DiagnosticCode::E025,
-        &[],
-    ));
+/// What `path` means as the first value of a `VAR` or `CONST` in the file with
+/// this `scope`, where there are no locals: a name, or with `function` the
+/// target of a `#fn(…)`. `None` if it means nothing, or more than one item.
+pub(crate) fn lookup_global_value(
+    index: &SymbolIndex,
+    scope: &ImportScope,
+    path: &str,
+    function: bool,
+) -> Option<DefinitionId> {
+    let uref = brink_ir::UnresolvedRef {
+        path: path.to_owned(),
+        range: rowan::TextRange::default(),
+        kind: RefKind::Variable,
+        scope: brink_ir::Scope::default(),
+        arg_count: None,
+        module_qualified: false,
+        block_binding: None,
+    };
+    let lookup = if function {
+        lookup_function
+    } else {
+        lookup_variable
+    };
+    match visible_first(index, scope, |names| lookup(names, &[], &uref).found())? {
+        VarResult::Found(id) => Some(id),
+        VarResult::Ambiguous | VarResult::NotFound => None,
+    }
 }
 
 /// Resolve a struct construction literal's leading shape name (`Name#{…}`,
@@ -1487,7 +1511,7 @@ fn resolve_type_ref(
 /// A variable of a block, a loop or a lambda matches only where it is visible,
 /// which `uref` knows (issue #3851). Elsewhere the name can still mean
 /// something further out, such as a global (issue #3853). See
-/// [`lookup_hidden_local`] for a use that means nothing else.
+/// [`Names::hidden_local`] for a use that means nothing else.
 fn lookup_local_in_scope(
     locals: &[LocalSymbol],
     bare_name: &str,
@@ -1501,20 +1525,6 @@ fn lookup_local_in_scope(
     }
     in_scope
         .filter(|local| local.binding == 0)
-        .max_by_key(|local| local.range.start())
-        .map(local_definition_id)
-}
-
-/// The variable of a block, a loop or a lambda called `bare_name`, for a `uref`
-/// where none is visible. Using it there is a mistake, so this is only for a
-/// name that means nothing else.
-fn lookup_hidden_local(
-    locals: &[LocalSymbol],
-    bare_name: &str,
-    uref: &brink_ir::UnresolvedRef,
-) -> Option<DefinitionId> {
-    locals_in_scope(locals, bare_name, &uref.scope)
-        .filter(|local| local.binding != 0)
         .max_by_key(|local| local.range.start())
         .map(local_definition_id)
 }
@@ -1604,16 +1614,16 @@ pub fn is_t1b_stdlib_name(name: &str) -> bool {
 /// spelling's own bare visibility (still decided by [`classify`] against
 /// `scope.bare_imports`, unchanged by this fallback). This is a deliberate
 /// departure from Rust's `use … as` (which drops the original binding):
-/// [`lookup_by_name`]'s "byte-identity guarantee" fast path already returns
-/// a **globally unique** name unconditionally, ignoring `ImportScope`
-/// entirely — so a strict revoke-on-alias rule would only ever bite in the
+/// [`lookup_by_name`] returns a **globally unique** name whether or not the
+/// file can see it — so a strict revoke-on-alias rule would only ever bite in the
 /// rarer ambiguous-candidate case, silently keeping the source name resolvable
 /// everywhere else. Rather than ship a rule that only sometimes holds, `AS`
 /// stays purely additive: predictable in every case, in both dialects.
 ///
 /// **Precedence when an alias collides with an in-scope direct name**:
-/// [`lookup_by_name_direct`] always runs first, and this function only
-/// consults `scope.aliases` when that direct lookup comes up empty. So if
+/// [`lookup_by_name_direct`] always runs first, and `scope.aliases` only
+/// counts when that direct lookup comes up empty for the names that the file
+/// can see. So if
 /// `IMPORT { haggle AS start } FROM quest` is written in a file that also
 /// defines a knot named `start`, every bare reference to `start` resolves to
 /// the *local* `start` knot — the direct match wins silently, and the alias
@@ -1627,183 +1637,45 @@ pub(crate) fn lookup_by_name(
     name: &str,
     kinds: &[SymbolKind],
 ) -> Option<DefinitionId> {
-    if let Some(id) = lookup_by_name_direct(index, scope, name, kinds) {
-        return Some(id);
-    }
-
-    // Alias fallback: `index.by_name` is keyed by definitions' own spellings
-    // only, so a bare import's local alias — bound nowhere else — is never
-    // found by the direct lookup above. Resolve it explicitly against the
-    // specific `(module, source_name)` the import named; `kinds` and the
-    // module still gate the match so an alias can never reach into the wrong
-    // module or the wrong symbol kind.
-    let (module, source_name) = scope.aliases.get(name)?;
-    let ids = index.by_name.get(source_name.as_str())?;
-    ids.iter().find_map(|id| {
-        let info = index.symbols.get(id)?;
-        (kinds.contains(&info.kind) && info.module.as_deref() == Some(module.as_str()))
-            .then_some(*id)
-    })
+    visible_first(index, scope, |names| names.find(name, kinds))
 }
 
-/// The direct (non-alias) name lookup — everything [`lookup_by_name`] did
-/// before issue #1590's alias fallback, plus the 2026-08-03 SUBTRACTION
-/// RULING's std-invisibility gate (issue #2197, doc below) — no longer
-/// byte-identical to that description, but byte-identical for every corpus
-/// that never coexists with a `std::…` candidate (the whole
-/// pre-stdlib-mount world).
+/// The direct (non-alias) name lookup. `by_module` is whether importing the
+/// module of a symbol is enough to find it by its bare name.
+///
+/// Which candidate is best never depends on the scope when there is only one,
+/// so the whole strict-ink and single-module world resolves as it did before
+/// modules. If the best one isn't visible to this file, `modules::check`
+/// reports that from the resolved target.
 fn lookup_by_name_direct(
-    index: &SymbolIndex,
-    scope: &ImportScope,
+    names: Names<'_>,
     name: &str,
     kinds: &[SymbolKind],
+    by_module: bool,
 ) -> Option<DefinitionId> {
-    let ids = index.by_name.get(name)?;
-
-    let mut first_match: Option<DefinitionId> = None;
-    let mut first_in_scope: Option<DefinitionId> = None;
-    let mut first_imported: Option<DefinitionId> = None;
-    let mut multiple = false;
-
-    for id in ids {
-        let Some(info) = index.symbols.get(id) else {
+    let mut best: Option<(Candidacy, DefinitionId)> = None;
+    for id in names.index.by_name.get(name)? {
+        let Some(info) = names.index.symbols.get(id) else {
             continue;
         };
         if !kinds.contains(&info.kind) {
             continue;
         }
-        let candidacy = classify(scope, info);
-        // Issue #2197, per #2080's SCOPE FENCE (`docs/decision-log.md`,
-        // "Stdlib mounts into `Environment`'s manifest at the producer, as
-        // plain source"): the mount puts std source into every project's
-        // manifest, but "nothing in it is marked `pub` and no confinement
-        // rule scopes what a project's own `use` may reach into it" — a
-        // real `use std::…` still needs #1582's `pub` marker and #2167's
-        // confinement, neither built yet. Until then, stdlib symbols are
-        // reachable only via that not-yet-existing explicit import — there
-        // is no implicit inclusion, so `classify` can never answer
-        // `Imported` for a std candidate today (nothing under `std`
-        // can be marked public yet) — every std candidate this file does
-        // not itself
-        // belong to (i.e. not `InScope`, which still covers a std file
-        // referencing its own std-declared siblings) is `Other`. Skip it
-        // entirely here, *before* it is counted into `first_match`/
-        // `multiple` below: an `Other`-classified std candidate must never
-        // win the flat-fallback tie-break a few lines down, which would
-        // otherwise let a project silently resolve into the mounted
-        // preset with no import at all — including when it is the *sole*
-        // match, where the `!multiple` fast path below would otherwise
-        // return it unconditionally. This interacts with M-2d's own
-        // coexistence machinery (`is_cross_declared_module_collision`,
-        // which is what lets a std candidate coexist in `by_name` in the
-        // first place) by narrowing exactly one of its three resolution
-        // tiers — `Other` — for the std case only; `InScope` and
-        // `Imported` are untouched, so a std file's own internal
-        // references, and a future real `use std::…` import once #1582/
-        // #2167 ship, keep resolving normally.
-        //
-        // #2251: this exclusion is not actually std-specific — it applies
-        // to "any reserved-root candidate this file does not itself
-        // belong to", so it now checks `is_reserved_root_module` against
-        // the whole `RESERVED_ROOTS` set rather than the single `std`
-        // literal `is_std_module` used to compare against. Behavior is
-        // unchanged today (the set has exactly one member), and a future
-        // second mounted library gets this same exclusion for free.
-        if candidacy == Candidacy::Other
-            && info.module.as_deref().is_some_and(is_reserved_root_module)
+        if let Some(candidacy) = names.candidacy(info, by_module)
+            && best.is_none_or(|(best, _)| candidacy < best)
         {
-            continue;
-        }
-        if first_match.is_none() {
-            first_match = Some(*id);
-        } else {
-            multiple = true;
-        }
-        match candidacy {
-            Candidacy::InScope if first_in_scope.is_none() => first_in_scope = Some(*id),
-            Candidacy::Imported if first_imported.is_none() => first_imported = Some(*id),
-            _ => {}
+            best = Some((candidacy, *id));
         }
     }
-
-    // Fast path (byte-identity guarantee): with zero or one *non-std*
-    // candidate of the requested kind — the entire strict-ink and
-    // single-module world — the sole match is returned exactly as the
-    // pre-M-2d flat lookup did, so the import scope never changes an
-    // existing corpus's resolution. This is no longer quite "zero or one
-    // candidate of the requested kind" (2026-08-03, issue #2197): a std
-    // candidate that classifies `Other` is skipped above *before* it ever
-    // reaches `first_match`/`multiple`, so a name with exactly one ordinary
-    // candidate plus any number of coexisting std ones still takes this
-    // fast path — and a name with std candidates *only* returns `None`
-    // here, not the std candidate, unlike the byte-identical pre-#2197
-    // description this comment used to give.
-    if !multiple {
-        return first_match;
-    }
-
-    // Multiple cross-module candidates (only reachable now that the #784/#793
-    // stopgap is relaxed and same-name public defs coexist): the referrer's
-    // own-module / legacy candidate wins, else an imported public one, else
-    // fall back to the flat first-winner — which keeps `modules::check`'s
-    // E025 import-required diagnostic (keyed off the resolved target) firing
-    // for a genuinely un-imported cross-module reference, exactly as before.
-    first_in_scope.or(first_imported).or(first_match)
-}
-
-/// Result of a bare list item lookup.
-///
-/// `pub(crate)` (issue #628): the phase-0 `Sig` stub's list-literal type
-/// inference (`external_check::resolve_list_item_name`) reuses this exact
-/// bare-name resolution — the declaring LIST is always a project-global
-/// lookup, never locally scoped, so that stub can call straight in without
-/// threading an `ImportScope` through `signature()`.
-pub(crate) enum BareItemResult {
-    /// Exactly one match.
-    Unique(DefinitionId),
-    /// Multiple matches across different lists — caller must qualify.
-    Ambiguous,
-    /// No match found.
-    NotFound,
-}
-
-/// Look up a list item by its bare (unqualified) name.
-/// Searches all `ListName.ItemName` entries for a suffix match.
-/// Returns `Ambiguous` if multiple lists contain an item with this name.
-pub(crate) fn lookup_list_item_bare(index: &SymbolIndex, bare_name: &str) -> BareItemResult {
-    let suffix = format!(".{bare_name}");
-    let mut found: Option<DefinitionId> = None;
-    for (name, ids) in &index.by_name {
-        if name.ends_with(&suffix) {
-            for id in ids {
-                if let Some(info) = index.symbols.get(id)
-                    && info.kind == SymbolKind::ListItem
-                {
-                    if found.is_some() {
-                        return BareItemResult::Ambiguous;
-                    }
-                    found = Some(*id);
-                }
-            }
-        }
-    }
-    match found {
-        Some(id) => BareItemResult::Unique(id),
-        None => BareItemResult::NotFound,
-    }
+    best.map(|(_, id)| id)
 }
 
 /// Look up a label within a knot scope. Searches for `knot.label` and
 /// `knot.*.label` patterns.
-fn lookup_label_in_knot(
-    index: &SymbolIndex,
-    scope: &ImportScope,
-    knot: &str,
-    label: &str,
-) -> Option<DefinitionId> {
+fn lookup_label_in_knot(names: Names<'_>, knot: &str, label: &str) -> Option<DefinitionId> {
     // Try knot.label
     let direct = format!("{knot}.{label}");
-    if let Some(id) = lookup_by_name(index, scope, &direct, &[SymbolKind::Label]) {
+    if let Some(id) = names.find(&direct, &[SymbolKind::Label]) {
         return Some(id);
     }
 
@@ -1813,11 +1685,12 @@ fn lookup_label_in_knot(
     let suffix = format!(".{label}");
     let prefix = format!("{knot}.");
     let mut best: Option<DefinitionId> = None;
-    for (name, ids) in &index.by_name {
+    for (name, ids) in &names.index.by_name {
         if name.starts_with(&prefix) && name.ends_with(&suffix) && name.matches('.').count() == 2 {
             for id in ids {
-                if let Some(info) = index.symbols.get(id)
+                if let Some(info) = names.index.symbols.get(id)
                     && info.kind == SymbolKind::Label
+                    && names.candidacy(info, true).is_some()
                 {
                     best = Some(match best {
                         Some(prev) if prev.to_raw() <= id.to_raw() => prev,
@@ -3726,7 +3599,7 @@ mod tests {
         );
         let uref = divert_uref("barter::haggle", true);
         assert_eq!(
-            lookup_divert(&index, &scope, &[], &uref),
+            visible_first(&index, &scope, |names| lookup_divert(names, &[], &uref)),
             Some(haggle_id),
             "`use story::market::barter;` must license the module-qualified \
              `-> barter::haggle` divert"
@@ -3742,7 +3615,7 @@ mod tests {
         let scope = ImportScope::default();
         let uref = divert_uref("barter::haggle", true);
         assert_eq!(
-            lookup_divert(&index, &scope, &[], &uref),
+            visible_first(&index, &scope, |names| lookup_divert(names, &[], &uref)),
             None,
             "no import at all must not license the qualified divert"
         );
@@ -3797,7 +3670,7 @@ mod tests {
         );
         let uref = divert_uref("haggle", false);
         assert_eq!(
-            lookup_divert(&index, &scope, &[], &uref),
+            visible_first(&index, &scope, |names| lookup_divert(names, &[], &uref)),
             None,
             "a qualified-module-only import must not license the bare \
              `-> haggle` spelling"
@@ -3828,7 +3701,7 @@ mod tests {
         );
         let uref = divert_uref("haggle", false);
         assert_eq!(
-            lookup_divert(&index, &scope, &[], &uref),
+            visible_first(&index, &scope, |names| lookup_divert(names, &[], &uref)),
             Some(haggle_id),
             "`use story::market::barter::haggle;` must license the bare \
              `-> haggle` divert"
@@ -3857,7 +3730,11 @@ mod tests {
         let (index, haggle_id) = haggle_index("story::market::barter");
         let uref = divert_uref("haggle", false);
         assert_eq!(
-            lookup_divert(&index, &ImportScope::default(), &[], &uref),
+            visible_first(&index, &ImportScope::NONE, |names| lookup_divert(
+                names,
+                &[],
+                &uref
+            )),
             Some(haggle_id),
             "a totally unimported cross-module Knot must still resolve here — \
              `modules::check`'s E025/E087 gate is what rejects it, with a far \
@@ -4119,7 +3996,11 @@ mod tests {
         let (index, const_id) = constant_index("target");
         let uref = divert_uref("target", false);
         assert_eq!(
-            lookup_divert(&index, &ImportScope::default(), &[], &uref),
+            visible_first(&index, &ImportScope::NONE, |names| lookup_divert(
+                names,
+                &[],
+                &uref
+            )),
             Some(const_id),
             "a top-level Constant-kind divert target must resolve via step \
              6, matching resolve_function's own [Variable, Constant] \
@@ -4150,7 +4031,9 @@ mod tests {
         }];
         let uref = divert_uref("target", false);
         assert_eq!(
-            lookup_divert(&index, &ImportScope::default(), &locals, &uref),
+            visible_first(&index, &ImportScope::NONE, |names| lookup_divert(
+                names, &locals, &uref
+            )),
             Some(const_id),
             "a global Constant divert target must shadow a same-named local \
              at a divert site, matching the Variable species' established \
@@ -4158,14 +4041,14 @@ mod tests {
         );
     }
 
-    /// Item 2's plumbing proof: the shared [`lookup_bare_excluding_qualified_only`]
+    /// Item 2's plumbing proof: the shared [`Names::find_bare`]
     /// honors the exclusion for a non-`Knot` kind too — not just asserted
     /// by code inspection. Unreachable via a real native compile today for
     /// the same reason as the test above (no `Stitch` candidate can carry
     /// a real cross-module `module` yet), so this is a synthetic-index
     /// probe of the shared helper directly.
     #[test]
-    fn lookup_bare_excluding_qualified_only_respects_the_exclusion_for_non_knot_kinds() {
+    fn a_bare_name_respects_the_exclusion_for_non_knot_kinds() {
         use brink_format::DefinitionTag;
         let mut index = SymbolIndex::default();
         let id = DefinitionId::new(DefinitionTag::Address, 0x750);
@@ -4193,7 +4076,8 @@ mod tests {
 
         let scope = qualified_module_only_scope();
         assert_eq!(
-            lookup_bare_excluding_qualified_only(&index, &scope, "haggle", &[SymbolKind::Stitch]),
+            visible_first(&index, &scope, |names| names
+                .find_bare("haggle", &[SymbolKind::Stitch])),
             None,
             "a qualified-module-only import must not license a bare Stitch \
              lookup any more than it licenses a bare Knot lookup"
@@ -4202,12 +4086,8 @@ mod tests {
         // Should-not-fire control: no import at all still defers to the
         // resolved-but-unimported gate, exactly like the Knot case.
         assert_eq!(
-            lookup_bare_excluding_qualified_only(
-                &index,
-                &ImportScope::default(),
-                "haggle",
-                &[SymbolKind::Stitch]
-            ),
+            visible_first(&index, &ImportScope::NONE, |names| names
+                .find_bare("haggle", &[SymbolKind::Stitch])),
             Some(id)
         );
     }
