@@ -1,0 +1,20 @@
+[package]
+name = "brink-codegen-json"
+description = "Writes brink's LIR as ink JSON, laid out as ink's own compiler does it"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+brink-ir = { workspace = true }
+brink-format = { workspace = true }
+brink-json = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

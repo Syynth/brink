@@ -2342,6 +2342,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "brink-codegen-json"
+version = "0.0.17"
+dependencies = [
+ "brink-format",
+ "brink-ir",
+ "brink-json",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "brink-compiler"
 version = "0.0.17"
 dependencies = [

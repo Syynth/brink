@@ -103,6 +103,7 @@ glam = { version = "0.33.12", default-features = false, features = ["libm"] }
 # Internal brink crates (versioned for crates.io publish; release-plz keeps these in sync)
 bevy-brink-derive = { path = "crates/internal/bevy-brink-derive", version = "0.0.17" }
 brink-analyzer = { path = "crates/internal/brink-analyzer", version = "0.0.17" }
+brink-codegen-json = { path = "crates/internal/brink-codegen-json", version = "0.0.17" }
 brink-json = { path = "crates/internal/brink-json", version = "0.0.17" }
 brink-codegen-inkb = { path = "crates/internal/brink-codegen-inkb", version = "0.0.17" }
 brink-compiler = { path = "crates/brink-compiler", version = "0.0.17" }
