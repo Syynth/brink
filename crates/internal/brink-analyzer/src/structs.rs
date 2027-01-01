@@ -62,7 +62,7 @@ use crate::infer::{
     BodyTypes, FieldAssignMismatch, FnRow, InferenceResult, InferredSig, OperatorMismatch,
     OperatorProblem, Ty, builtins, operators, unify_all,
 };
-use crate::resolve::ImportScope;
+use crate::resolve::{ImportScope, import_scopes};
 
 /// One declared struct shape: fields in declaration order, name -> declared
 /// type (`Ty::Unknown` if the field's own annotation doesn't resolve —
@@ -408,17 +408,7 @@ pub fn check_assignments(
     inference: &InferenceResult,
 ) -> Vec<Diagnostic> {
     let shapes = declared_shapes(files, index, None);
-    // Per-file scope, keyed the same way `resolve::resolve` and `ufcs::resolve`
-    // build one per file — `check_field_assign_mismatch` doesn't loop `files`
-    // itself (it's driven by `inference.bodies`, keyed by `DefinitionId`), so
-    // the scope for the fact's own declaring file is looked up here instead.
-    let scopes: BTreeMap<FileId, ImportScope> = files
-        .iter()
-        .map(|&(file, hir)| {
-            let scope = ImportScope::new(hir.module.as_ref().map(|m| m.name.clone()), &hir.imports);
-            (file, scope)
-        })
-        .collect();
+    let scopes = import_scopes(files, index);
     let nameless: BTreeMap<DefinitionId, FileId> = files
         .iter()
         .flat_map(|&(file, _)| {

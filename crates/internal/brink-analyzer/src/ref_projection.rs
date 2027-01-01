@@ -46,7 +46,7 @@ use rowan::TextRange;
 
 use crate::annotations;
 use crate::infer::Ty;
-use crate::resolve::ImportScope;
+use crate::resolve::{ImportScope, import_scopes};
 use crate::structs::{ShapeTable, declared_shapes};
 
 /// `(start, end)` key for range-indexed lookups (`TextRange` has no `Ord`) —
@@ -294,6 +294,7 @@ pub fn check_strict(
 ) -> Vec<Diagnostic> {
     let shapes = declared_shapes(files, index, None);
     let var_seeds = declared_var_shapes(files, index);
+    let scopes = import_scopes(files, index);
     let mut out = Vec::new();
     for &(file, hir) in files {
         let by_range: BTreeMap<(u32, u32), brink_format::DefinitionId> = resolutions
@@ -301,14 +302,13 @@ pub fn check_strict(
             .filter(|r| r.file == file)
             .map(|r| (range_key(r.range), r.target))
             .collect();
-        let scope = ImportScope::new(hir.module.as_ref().map(|m| m.name.clone()), &hir.imports);
         let mut v = SegmentShapeVisitor {
             file,
             by_range,
             shapes: &shapes,
             var_seeds: &var_seeds,
             index,
-            scope: &scope,
+            scope: &scopes[&file],
             diagnostics: &mut out,
         };
         visit::visit(hir, &mut v);

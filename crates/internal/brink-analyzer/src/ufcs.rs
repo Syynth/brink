@@ -114,7 +114,7 @@ use rowan::TextRange;
 
 use crate::body_scope::BodyScope;
 use crate::infer::{InferenceResult, InferredSig, Ty, assignable, ref_assignable};
-use crate::resolve::ImportScope;
+use crate::resolve::{ImportScope, import_scopes};
 use crate::structs::{ShapeTable, declared_shapes, walk_fields};
 
 // ─── The side table (D2) ─────────────────────────────────────────────
@@ -432,16 +432,16 @@ pub fn resolve(
 ) -> (UfcsTable, Vec<Diagnostic>) {
     let shapes = declared_shapes(files, index, None);
     let globals = crate::infer::collect_globals(files, index, None);
+    let scopes = import_scopes(files, index);
     let mut table = UfcsTable::new();
     let mut diagnostics = Vec::new();
 
     for &(file, hir) in files {
         let resolution_by_range = resolution_index(resolutions, file);
-        let scope = ImportScope::new(hir.module.as_ref().map(|m| m.name.clone()), &hir.imports);
         let mut v = UfcsVisitor {
             file,
             index,
-            scope: &scope,
+            scope: &scopes[&file],
             shapes: &shapes,
             globals: &globals,
             signatures: &inference.signatures,

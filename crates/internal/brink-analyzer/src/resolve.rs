@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use brink_format::DefinitionId;
 use brink_ir::{
-    Diagnostic, DiagnosticCode, FileId, Import, LocalSymbol, RefKind, ResolutionMap, ResolvedRef,
-    SymbolIndex, SymbolInfo, SymbolKind, SymbolManifest, Visibility, is_reserved_root_module,
+    Diagnostic, DiagnosticCode, FileId, HirFile, Import, LocalSymbol, RefKind, ResolutionMap,
+    ResolvedRef, SymbolIndex, SymbolInfo, SymbolKind, SymbolManifest, Visibility,
+    is_reserved_root_module,
 };
 
 use crate::manifest::local_definition_id;
@@ -194,6 +195,29 @@ impl ImportScope {
             aliases,
         }
     }
+}
+
+/// Each file's [`ImportScope`], for a pass over a whole project.
+///
+/// A file's module comes from the index, which every declaration is in with the
+/// module of its file. A `.brink` file is a module without saying so, so its
+/// `hir.module` has no name. That one only counts for a file that declares
+/// nothing.
+#[must_use]
+pub fn import_scopes(
+    files: &[(FileId, &HirFile)],
+    index: &SymbolIndex,
+) -> BTreeMap<FileId, ImportScope> {
+    let mut modules = crate::infer::index_module_by_file(index);
+    files
+        .iter()
+        .map(|&(file, hir)| {
+            let written = || hir.module.as_ref().map(|m| m.name.clone());
+            let module = modules.remove(&file).flatten().or_else(written);
+            let module = module.filter(|name| !name.is_empty());
+            (file, ImportScope::new(module, &hir.imports))
+        })
+        .collect()
 }
 
 /// How a candidate definition relates to the referring file's import scope.
