@@ -221,10 +221,6 @@ pub enum ConstMapKey {
 ///
 /// Containers form a tree: the root contains knots, knots contain stitches
 /// and choice/gather children, etc. The `children` vec holds nested containers.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent structural flags, not a state machine"
-)]
 #[derive(Clone)]
 pub struct Container {
     pub id: DefinitionId,
@@ -253,15 +249,21 @@ pub struct Container {
     /// Nested child containers (stitches, choice targets, gathers).
     pub children: Vec<Container>,
     pub counting_flags: CountingFlags,
-    /// Total temp slot count for this scope. Only meaningful on scope
-    /// roots (knots/functions). Child containers share the parent's
-    /// call frame and use slots from this same pool.
-    pub temp_slot_count: u16,
-    /// Whether this container originated from a source-level label
-    /// (e.g. `- (loop)` gather or `* (firstOpt) [text]` choice).
-    /// Used by counting flags: labeled containers with visit references
-    /// get `COUNT_START_ONLY` so self-goto loops increment correctly.
-    pub labeled: bool,
+    /// The temps of this scope, by slot: the name that each shares with other
+    /// knots' temps, or `None` for one that is private to this scope
+    /// ([`hir::Knot::temps_by_name`](crate::hir::Knot::temps_by_name)).
+    ///
+    /// Only meaningful on the root and on knots. Child containers, stitches
+    /// included, use the slots of their knot.
+    pub temps: Vec<Option<NameId>>,
+    /// The author's label, when the container has one: `loop` in `- (loop)`,
+    /// `ask` in `* (ask) …`. A gather's `name` is the same text; a choice's
+    /// `name` is its number.
+    ///
+    /// A labelled container can be jumped to by this name, and it gets
+    /// `COUNT_START_ONLY` if its visits are read, so that a divert back to it
+    /// from inside counts.
+    pub label: Option<String>,
     /// When true, this container is emitted inline in the parent's body
     /// contents rather than as a named entry in `named_content`. Used by
     /// the first container in a gather-choice chain (`- * hello`).

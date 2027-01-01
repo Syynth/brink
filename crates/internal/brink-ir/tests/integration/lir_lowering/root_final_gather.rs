@@ -48,7 +48,7 @@ fn root_weave_loose_end_diverts_to_synthesized_final_gather() {
 
     let terminus = find_child(r, "g-final");
     assert_eq!(terminus.kind, lir::ContainerKind::Gather);
-    assert!(!terminus.labeled);
+    assert_eq!(terminus.label, None);
     assert!(terminus.children.is_empty());
     assert_eq!(
         terminus.body.len(),

@@ -831,14 +831,17 @@ mod tests {
     /// marked `Local` by the test policy; `shared_count` stays `World` by
     /// the (untouched) default. Printing numeric values rather than relying
     /// on `{greet: A|B}`-style sequence text keeps the assertions exact and
-    /// independent of sequence-indexing semantics.
+    /// independent of sequence-indexing semantics. "Again" goes through another
+    /// knot, because a knot that diverts to itself isn't visited again.
     const SAVE_TEST_SRC: &str = "VAR shared_count = 0\nVAR mood = 0\n-> greet\n\
          === greet ===\n\
          ~ mood = mood + 1\n\
          ~ shared_count = shared_count + 1\n\
          Greeting mood={mood} visits={READ_COUNT(-> greet)} shared={shared_count}\n\
-         * [Again] -> greet\n\
-         * [Done] -> END\n";
+         * [Again] -> again\n\
+         * [Done] -> END\n\
+         === again ===\n\
+         -> greet\n";
 
     /// `mood` + `greet`'s own visit count are private per flow; everything
     /// else (including `shared_count`) stays World-scoped by default.
@@ -990,7 +993,7 @@ mod tests {
             text_b1.contains("mood=1") && text_b1.contains("visits=1"),
             "flow B's first pass; got {text_b1:?}"
         );
-        choose_entity(&mut app1, entity_b, 0); // "Again" -> greet
+        choose_entity(&mut app1, entity_b, 0); // "Again" -> again -> greet
         let (text_b2, _) = drive_entity(&mut app1, entity_b);
         assert!(
             text_b2.contains("mood=2") && text_b2.contains("visits=2"),

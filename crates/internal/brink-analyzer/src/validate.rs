@@ -351,6 +351,7 @@ mod tests {
             cue_names: Vec::new(),
             claim_handlers: Vec::new(),
             dispatch_handlers: Vec::new(),
+            temps_by_name: true,
         }
     }
 
@@ -399,6 +400,7 @@ mod tests {
             doc: None,
             visibility: None,
             was: None,
+            temps_by_name: true,
         });
 
         let files = vec![(FileId(0), &hir)];
@@ -443,6 +445,7 @@ mod tests {
             doc: None,
             visibility: None,
             was: None,
+            temps_by_name: true,
         });
 
         let files = vec![(FileId(0), &hir)];
@@ -478,6 +481,7 @@ mod tests {
             doc: None,
             visibility: None,
             was: None,
+            temps_by_name: true,
         });
 
         let files = vec![(FileId(0), &hir)];
@@ -515,6 +519,7 @@ mod tests {
             doc: None,
             visibility: None,
             was: None,
+            temps_by_name: true,
         });
 
         let files = vec![(FileId(0), &hir)];
@@ -556,6 +561,7 @@ mod tests {
             doc: None,
             visibility: None,
             was: None,
+            temps_by_name: true,
         });
 
         let files = vec![(FileId(0), &hir)];
@@ -595,6 +601,7 @@ mod tests {
             doc: None,
             visibility: None,
             was: None,
+            temps_by_name: true,
         });
 
         let files = vec![(FileId(0), &hir)];
@@ -640,6 +647,7 @@ mod tests {
             doc: None,
             visibility: None,
             was: None,
+            temps_by_name: true,
         });
 
         let files = vec![(FileId(0), &hir)];
@@ -682,6 +690,7 @@ mod tests {
             doc: None,
             visibility: None,
             was: None,
+            temps_by_name: true,
         });
 
         let files = vec![(FileId(0), &hir)];
@@ -739,6 +748,7 @@ mod tests {
             doc: None,
             visibility: None,
             was: None,
+            temps_by_name: true,
         });
 
         let files = vec![(FileId(0), &hir)];
@@ -798,6 +808,7 @@ mod tests {
             doc: None,
             visibility: None,
             was: None,
+            temps_by_name: true,
         });
 
         let files = vec![(FileId(0), &hir)];
@@ -856,6 +867,7 @@ mod tests {
             doc: None,
             visibility: None,
             was: None,
+            temps_by_name: true,
         });
 
         let files = vec![(FileId(0), &hir)];
@@ -925,6 +937,7 @@ mod tests {
             doc: None,
             visibility: None,
             was: None,
+            temps_by_name: true,
         });
 
         let files = vec![(FileId(0), &hir)];

@@ -46,3 +46,38 @@ fn insta_stray_closing_brace() {
     let p = parse("}\n");
     insta::assert_snapshot!(format!("{:#?}", p.syntax()));
 }
+
+/// As in ink, a `TODO` with nothing after it is story text.
+#[test]
+fn todo_without_text_is_content() {
+    let has_note = |src: &str| {
+        check(src);
+        parse(src)
+            .syntax()
+            .descendants()
+            .any(|node| node.kind() == crate::SyntaxKind::AUTHOR_WARNING)
+    };
+    for src in [
+        "TODO\n",
+        "TODO:\n",
+        "TODO :  \n",
+        "TODO",
+        "TODO // comment\n",
+        "- TODO\n",
+        "{x:\n  TODO\n}\n",
+        "{x:\n  TODO: }\n",
+        "{x:\n  - 1:\n  TODO:\n}\n",
+    ] {
+        assert!(!has_note(src), "{src:?}");
+    }
+    for src in [
+        "TODO a\n",
+        "TODO: a\n",
+        "TODO :a\n",
+        "- TODO a\n",
+        "{x:\n  TODO a }\n",
+        "{x:\n  - 1:\n  TODO: a\n}\n",
+    ] {
+        assert!(has_note(src), "{src:?}");
+    }
+}

@@ -2,11 +2,11 @@ use crate::SyntaxKind::{
     self, AMP_AMP, ARRAY_LITERAL, BANG, BANG_EQ, BANG_QUESTION, BOOLEAN_LIT, CALL_EXPR, CARET,
     COLON, COMMA, DIVERT, DIVERT_TARGET_EXPR, DOT, EOF, EQ, EQ_EQ, FIELD_ACCESS_EXPR, FLOAT,
     FLOAT_LIT, FN_LITERAL, FUNCTION_CALL, GT, GT_EQ, HASH, IDENT, IDENTIFIER, INDEX_EXPR,
-    INFIX_EXPR, INTEGER, INTEGER_LIT, KW_AND, KW_FALSE, KW_HAS, KW_HASNT, KW_MOD, KW_NOT, KW_OR,
-    KW_REF, KW_SHUFFLE, KW_TRUE, L_BRACE, L_BRACKET, L_PAREN, LIST_EXPR, LT, LT_EQ, MAP_ENTRY,
-    MAP_LITERAL, MINUS, MINUS_EQ, NEWLINE, PAREN_EXPR, PERCENT, PIPE, PLUS, PLUS_EQ, POSTFIX_EXPR,
-    PREFIX_EXPR, QUESTION, QUOTE, R_BRACE, R_BRACKET, R_PAREN, RANGE_EXPR, REF_EXPR, SLASH, STAR,
-    STRING_LIT, STRUCT_FIELD_INIT, STRUCT_LITERAL,
+    INFIX_EXPR, INTEGER, INTEGER_LIT, KW_AND, KW_DONE, KW_END, KW_FALSE, KW_HAS, KW_HASNT, KW_MOD,
+    KW_NOT, KW_OR, KW_REF, KW_TRUE, L_BRACE, L_BRACKET, L_PAREN, LIST_EXPR, LT, LT_EQ, MAP_ENTRY,
+    MAP_LITERAL, MINUS, MINUS_EQ, NEWLINE, PAREN_EXPR, PATH, PERCENT, PIPE, PLUS, PLUS_EQ,
+    POSTFIX_EXPR, PREFIX_EXPR, QUESTION, QUOTE, R_BRACE, R_BRACKET, R_PAREN, RANGE_EXPR, REF_EXPR,
+    SLASH, STAR, STRING_LIT, STRUCT_FIELD_INIT, STRUCT_LITERAL,
 };
 
 use super::Parser;
@@ -232,7 +232,7 @@ fn expression_bp(p: &mut Parser<'_, '_>, min_bp: Prec) {
         }
 
         // -- Infix --
-        let Some((prec, right_assoc)) = infix_binding_power(p.current()) else {
+        let Some((prec, right_assoc)) = infix_binding_power(p.keyword()) else {
             break;
         };
 
@@ -248,7 +248,7 @@ fn expression_bp(p: &mut Parser<'_, '_>, min_bp: Prec) {
 
         p.start_node_at(checkpoint, INFIX_EXPR);
         p.skip_ws();
-        p.bump(); // operator
+        p.bump_keyword(); // operator
         p.skip_ws();
         expression_bp(p, prec);
         p.finish_node();
@@ -280,6 +280,17 @@ fn atom(p: &mut Parser<'_, '_>) -> bool {
             true
         }
 
+        // `ref lvalue-path` — path-projection creation (T1e §2,
+        // docs/t1e-spec.md). Expression position, same superset-grammar
+        // rule as the sigil family below: `brink-syntax` always parses it;
+        // whether the position is legal (ref-argument only — calls,
+        // `#fn(…)`, `bind(…)` — never standalone) and whether the root is a
+        // durable cell is `brink-analyzer`'s job.
+        IDENT if at_ref_expr(p) => {
+            ref_expr(p);
+            true
+        }
+
         // Identifier -- could be function_call, a struct construction
         // literal, or a plain (possibly dotted) identifier
         IDENT => {
@@ -297,18 +308,6 @@ fn atom(p: &mut Parser<'_, '_>) -> bool {
                 // dotted_identifier
                 super::divert::path(p);
             }
-            true
-        }
-
-        // `shuffle(…)` in expression/statement position (NS-A6, issue
-        // #1112): `shuffle` is lexed as `KW_SHUFFLE` for the sequence
-        // header (`{shuffle: …}` — always followed by `:`), so the stdlib
-        // mutator call spelling needs this contextual arm. Gated on `(`,
-        // which a sequence header position can never produce; the AST
-        // layer's `Identifier::name`/`Path::segments` already accept
-        // keyword tokens as contextual identifiers.
-        KW_SHUFFLE if p.nth(1) == L_PAREN => {
-            function_call(p);
             true
         }
 
@@ -359,19 +358,21 @@ fn atom(p: &mut Parser<'_, '_>) -> bool {
             true
         }
 
-        // `ref lvalue-path` — path-projection creation (T1e §2,
-        // docs/t1e-spec.md). Expression position, same superset-grammar
-        // rule as the sigil family above: `brink-syntax` always parses it;
-        // whether the position is legal (ref-argument only — calls,
-        // `#fn(…)`, `bind(…)` — never standalone) and whether the root is a
-        // durable cell is `brink-analyzer`'s job.
-        KW_REF => {
-            ref_expr(p);
-            true
-        }
-
         _ => false,
     }
+}
+
+/// Whether the current `IDENT` is the keyword `ref`. Before an operand it is,
+/// and otherwise it's a variable called `ref`, as in `ref + 1` or `ref and x`.
+/// `ref(1)` calls a function of that name, and `ref (1)` doesn't.
+fn at_ref_expr(p: &Parser<'_, '_>) -> bool {
+    p.keyword() == KW_REF
+        && match p.nth(1) {
+            IDENT => infix_binding_power(p.nth_keyword(1)).is_none(),
+            L_PAREN => p.nth_raw(1) != L_PAREN,
+            INTEGER | FLOAT | QUOTE | KW_TRUE | KW_FALSE => true,
+            _ => false,
+        }
 }
 
 /// `ref` `operand` — one link of the T1e path-projection grammar
@@ -382,7 +383,7 @@ fn atom(p: &mut Parser<'_, '_>) -> bool {
 /// TM-4b §6); nothing new needed here beyond the `ref` keyword itself.
 fn ref_expr(p: &mut Parser<'_, '_>) {
     p.start_node(REF_EXPR);
-    p.bump(); // `ref`
+    p.bump_keyword(); // `ref`
     p.skip_ws();
     expression_bp(p, Prec::Prefix);
     p.finish_node();
@@ -703,7 +704,13 @@ fn divert_target_expr(p: &mut Parser<'_, '_>) {
     p.start_node(DIVERT_TARGET_EXPR);
     p.bump(); // DIVERT `->`
     p.skip_ws();
-    super::divert::path(p);
+    if matches!(p.keyword(), KW_DONE | KW_END) && p.nth(1) != DOT {
+        p.start_node(PATH);
+        p.bump_keyword();
+        p.finish_node();
+    } else {
+        super::divert::path(p);
+    }
     p.finish_node();
 }
 

@@ -312,6 +312,32 @@ There is deliberately **no `Thread` frame type** (issue #3561). `<- target` push
 
 The "current container" is always the top of `call_stack.top().container_stack`. Finishing a container (reaching end of its bytecode) pops from the container stack and resumes the parent. Returning from a function/tunnel pops the entire call frame. Diverts replace the current container position. Threads fork the entire call stack (call frames + their container stacks).
 
+### Temps and diverts
+
+A divert to another knot keeps the call frame, and each knot numbers its temps
+from 0. A temp still has to keep its value while the story is in the other knot,
+since `-> shop.paid` can bring it back (#3905).
+
+So a temp has a *slot*, its number within its knot, and a *place*, its index in
+the frame's `temps`:
+
+- In a frame that hasn't left its knot, the two are the same. Most function and
+  tunnel frames stay like this.
+- When a frame with temps moves to another knot (`vm::switch_temps`), it gets a
+  table with the places of each knot it has been in. A knot's temps get new
+  places, except those whose name the frame already knows
+  (`ContainerDef::temp_names`): these share a place. Coming back to a knot finds
+  the places it had.
+- Instructions name slots. A `TempPointer` holds a place, so a `ref` stays valid
+  when the frame moves on.
+
+In `.ink`, two knots with a temp `n` therefore share it, as in ink. In `.brink`
+no names are shared, since each flow's `n` has its own type. A frame never grows
+beyond the temps of the knots in the story, however often it moves.
+
+Diverts, threads (`<- x`) and `->-> x` all move a frame this way. The debugger
+reads and writes temps by slot, so it shows those of the knot the story is in.
+
 ### Uninitialized temp reads
 
 RULED 2026-09-01 (issue #3354, option C; `docs/decision-log.md` "Uninitialized
@@ -931,6 +957,10 @@ No re-linking. The `LinkedBinary` is reused. Running story instances that refere
 Key semantics from the reference C# ink implementation relevant to execution:
 
 - **Visit counting:** per-container granularity. Any container (knot, stitch, gather, choice target) can independently track visits and turn indices. `countingAtStartOnly` prevents overcounting on mid-container re-entry.
+  - **A target written in the source** (`-> shop.counter`, a tunnel, a thread, a call): visits the target and every knot and stitch around it that the story isn't already in. So `-> shop.counter` also visits `shop`, and a stitch that diverts to itself isn't visited again. A labelled gather or choice counts each time it's entered at its start, also from inside.
+  - **A target that comes from a value** (`-> x`, `-> x ->`, `<- x`, `->-> a`): visits the target every time, and nothing around it.
+  - **A jump by the host** leaves every knot first, so it always visits the target and what is around it.
+  - Not reproduced: when a labelled gather starts with another label (`- (out)` and then `- - (in)`), ink also counts `out` for a divert to `in`.
 - **Stitch fall-through:** stitches do NOT fall through to each other at execution time. Only the first stitch is reachable via the implicit divert; all others require explicit `-> stitch_name`.
 - **Choices inside conditional blocks:** at runtime, choices inside conditionals participate in the outer choice point via loose end propagation (matching the reference compiler's `Weave.cs` `PassLooseEndsToAncestors`). The HIR keeps conditional blocks opaque; codegen/runtime handles the weave transparency.
 
@@ -941,7 +971,7 @@ Key semantics from the reference C# ink implementation relevant to execution:
 
 ### List origins
 
-A `ListValue` carries `items` and `origins`, but only an **empty** list's stored origins mean anything: a non-empty list's origins are recomputed from its items on every read (`list_ops::effective_origins`, ink's `InkList.originNames`). Producers follow ink's constructors (`list_ops::build`): `^`, `LIST_MIN`/`LIST_MAX`/`LIST_ALL`/`LIST_INVERT` and `list + int` start from a fresh list — **no** origins when the result is empty; `+` and `-` start from a copy of the left operand, so an empty result keeps its origins; `LIST_RANGE` of an empty input is fresh, of a non-empty input keeps the input's origins even when the range empties it. Assigning an empty list to a global or an existing temp — directly or through a `ref` — replaces the new value's origins with the old value's (`retain_origins_on_assign`, ink's `RetainListOriginsForAssignment`), unconditionally: `~ g = m - m` on a `g` holding `(a)` still enumerates `l` under `LIST_ALL`, and on a `g` holding `()` with no origins enumerates nothing. `DeclareTemp` does not retain (ink would when a same-named temp already exists, but a brink temp slot is reused across the knots of one frame, so the slot's previous value is not evidence of a same-named temp). Issue #3532, found by the program generator's lists tier.
+A `ListValue` carries `items` and `origins`, but only an **empty** list's stored origins mean anything: a non-empty list's origins are recomputed from its items on every read (`list_ops::effective_origins`, ink's `InkList.originNames`). Producers follow ink's constructors (`list_ops::build`): `^`, `LIST_MIN`/`LIST_MAX`/`LIST_ALL`/`LIST_INVERT` and `list + int` start from a fresh list — **no** origins when the result is empty; `+` and `-` start from a copy of the left operand, so an empty result keeps its origins; `LIST_RANGE` of an empty input is fresh, of a non-empty input keeps the input's origins even when the range empties it. Assigning an empty list to a global or an existing temp — directly or through a `ref` — replaces the new value's origins with the old value's (`retain_origins_on_assign`, ink's `RetainListOriginsForAssignment`), unconditionally: `~ g = m - m` on a `g` holding `(a)` still enumerates `l` under `LIST_ALL`, and on a `g` holding `()` with no origins enumerates nothing. `DeclareTemp` does not retain (ink does when the frame already has a temp of that name; brink could since #3905, but doesn't yet). Issue #3532, found by the program generator's lists tier.
 
 ### Blank lines at a turn boundary
 

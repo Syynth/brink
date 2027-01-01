@@ -1,5 +1,5 @@
 use crate::SyntaxKind::{
-    ASSIGNMENT, AWAIT_STMT, BREAK_STMT, CONTINUE_STMT, DOT, ELSE_CLAUSE, EOF, EQ, EXPR_STMT,
+    ASSIGNMENT, AWAIT_STMT, BREAK_STMT, CONTINUE_STMT, DOT, ELSE_CLAUSE, EOF, EQ, ERROR, EXPR_STMT,
     FIELD_ACCESS_EXPR, FOR_STMT, IDENT, IDENTIFIER, IF_STMT, INDEX_EXPR, KW_ELSE, KW_RETURN,
     KW_TEMP, L_BRACE, L_BRACKET, LOGIC_LINE, MINUS_EQ, NEWLINE, PLUS_EQ, R_BRACE, R_BRACKET,
     RETURN_STMT, STMT_BLOCK, TEMP_DECL, WHILE_STMT,
@@ -15,7 +15,8 @@ use super::types::{at_type_annotation, type_annotation};
 /// ```text
 /// logic_line = { "~" ~ (stmt_block | return_statement | temp_declaration | assignment | expression) ~ NEWLINE? }
 /// ```
-pub(crate) fn logic_line(p: &mut Parser<'_, '_>) {
+pub(crate) fn logic_line(p: &mut Parser<'_, '_>, in_branch: bool) {
+    let errors = p.errors.len();
     p.start_node(LOGIC_LINE);
     p.bump(); // TILDE
     p.skip_ws();
@@ -23,6 +24,7 @@ pub(crate) fn logic_line(p: &mut Parser<'_, '_>) {
     if p.current() == L_BRACE {
         stmt_block(p);
         p.skip_ws();
+        leftover(p, in_branch, errors);
         if p.at(NEWLINE) {
             p.bump();
         }
@@ -42,7 +44,30 @@ pub(crate) fn logic_line(p: &mut Parser<'_, '_>) {
     }
 
     p.skip_ws();
+    leftover(p, in_branch, errors);
     if p.at(NEWLINE) {
+        p.bump();
+    }
+    p.finish_node();
+}
+
+/// Anything still on the line after a `~` statement. It's an error, and its
+/// tokens stay out of the story's text: `~ x = 2 4` isn't a line with a `4`.
+///
+/// `errors` is how many there were before this line. If the statement has one
+/// of its own, that's why it ended early, and a second wouldn't help.
+fn leftover(p: &mut Parser<'_, '_>, in_branch: bool, errors: usize) {
+    let ends = |p: &Parser<'_, '_>| {
+        p.at_eof() || p.nth_raw(0) == NEWLINE || (in_branch && p.nth_raw(0) == R_BRACE)
+    };
+    if ends(p) {
+        return;
+    }
+    if p.errors.len() == errors {
+        p.error("expected end of line after this `~` line".into());
+    }
+    p.start_node(ERROR);
+    while !ends(p) {
         p.bump();
     }
     p.finish_node();
@@ -134,9 +159,7 @@ fn temp_declaration(p: &mut Parser<'_, '_>) {
         type_annotation(p);
     }
     p.skip_ws();
-    assignment_op(p);
-    p.skip_ws();
-    super::expression::expression(p);
+    assigned_value(p);
     p.finish_node();
 }
 
@@ -146,9 +169,7 @@ fn assignment(p: &mut Parser<'_, '_>) {
     p.start_node(ASSIGNMENT);
     indexable_lvalue(p);
     p.skip_ws();
-    assignment_op(p);
-    p.skip_ws();
-    super::expression::expression(p);
+    assigned_value(p);
     p.finish_node();
 }
 
@@ -190,16 +211,21 @@ fn indexable_lvalue(p: &mut Parser<'_, '_>) {
     }
 }
 
-/// Consume an assignment operator: `=`, `+=`, or `-=`.
+/// Consume an assignment operator (`=`, `+=` or `-=`) and the value after it.
 /// Bare `=` must not be `==`.
-fn assignment_op(p: &mut Parser<'_, '_>) {
-    match p.current() {
-        PLUS_EQ | MINUS_EQ | EQ => {
-            p.bump();
-        }
-        _ => {
-            p.error("expected assignment operator".into());
-        }
+fn assigned_value(p: &mut Parser<'_, '_>) {
+    let has_operator = matches!(p.current(), PLUS_EQ | MINUS_EQ | EQ);
+    if has_operator {
+        p.bump();
+    } else {
+        p.error("expected assignment operator".into());
+    }
+    p.skip_ws();
+
+    let before = p.pos();
+    super::expression::expression(p);
+    if has_operator && p.pos() == before {
+        p.error("expected a value to assign".into());
     }
 }
 

@@ -27,15 +27,15 @@ use brink_ir::hir::expr_span;
 use brink_ir::{
     AssignOp, Assignment, Block, BlockStmt, Choice, ChoiceSet, CondKind, Conditional, Content,
     ContentPart, DivertPath, DivertTarget, ElseBranch, Expr, IfStmt, IndexExpr, InfixExpr, InfixOp,
-    LogicBlock, Name, Path as HirPath, PostfixOp, PrefixOp, Stmt, StringPart, SymbolIndex,
-    SymbolKind,
+    LogicBlock, MapLiteral, Name, Path as HirPath, PostfixOp, PrefixOp, Stmt, StringPart,
+    SymbolIndex, SymbolKind,
 };
 use rowan::TextRange;
 
 use super::builtins::{self, Wants};
 use super::effects::FnArgOrigins;
 use super::operators;
-use super::ty::{FnRow, Ty, assignable, coalesce, ref_assignable, unify, unify_all};
+use super::ty::{CoalesceError, FnRow, Ty, assignable, coalesce, ref_assignable, unify, unify_all};
 use super::{
     BuiltinMismatch, DirectCallArgMismatch, FieldAssignMismatch, IndexMismatch, InferredSig,
     LambdaAnnotationMismatch, LambdaEscapeSlot, OperatorMismatch, OperatorProblem, TempSlot,
@@ -232,6 +232,8 @@ pub(super) struct BodyResult {
     /// See [`super::OperatorMismatch`].
     pub operator_mismatches: Vec<OperatorMismatch>,
     pub builtin_mismatches: Vec<BuiltinMismatch>,
+    /// See [`super::BodyTypes::expr_types`].
+    pub expr_types: BTreeMap<(u32, u32), Ty>,
     /// Issue #1994: see [`super::LambdaAnnotationMismatch`]. Recorded
     /// unconditionally by every `infer_lambda` call this body walk reaches
     /// (including nested lambdas); reported only by strict mode, as
@@ -328,6 +330,7 @@ fn new_pass<'a, 'b>(
         index_mismatches: Vec::new(),
         operator_mismatches: Vec::new(),
         builtin_mismatches: Vec::new(),
+        expr_types: BTreeMap::new(),
         temp_init_shapes: BTreeMap::new(),
         reassigned_temps: BTreeSet::new(),
         pending_inferred_field_assign_mismatches: Vec::new(),
@@ -467,6 +470,7 @@ pub(super) fn infer_def_body(def: &super::Def<'_>, ctx: &BodyCtx<'_>) -> BodyRes
         index_mismatches: pass.index_mismatches,
         operator_mismatches: pass.operator_mismatches,
         builtin_mismatches: pass.builtin_mismatches,
+        expr_types: pass.expr_types,
         unknown_field_reads: pass
             .unknown_field_reads
             .into_iter()
@@ -632,6 +636,8 @@ struct InferPass<'a, 'b> {
     /// is reassigned anywhere, the same rule a write to one follows (issue
     /// #2906). [`Self::settle_unknown_field_reads`] decides that.
     unknown_field_reads: Vec<(UnknownFieldRead, Option<DefinitionId>)>,
+    /// See [`super::BodyTypes::expr_types`].
+    expr_types: BTreeMap<(u32, u32), Ty>,
     /// See [`BodyResult::index_mismatches`].
     index_mismatches: Vec<IndexMismatch>,
     /// See [`BodyResult::operator_mismatches`].
@@ -2043,6 +2049,13 @@ impl InferPass<'_, '_> {
     }
 
     // ── Expressions ──────────────────────────────────────────────────
+    /// See [`super::BodyTypes::expr_types`].
+    fn record_type(&mut self, range: TextRange, ty: &Ty) {
+        if !ty.is_unresolved() {
+            self.expr_types.insert(range_key(range), ty.clone());
+        }
+    }
+
     /// The type of `base[index]`, after comparing the index with what `base`
     /// takes.
     fn infer_index(&mut self, idx: &IndexExpr) -> Ty {
@@ -2072,6 +2085,26 @@ impl InferPass<'_, '_> {
             Ty::Map(_, v) => *v,
             _ => Ty::Unknown,
         }
+    }
+
+    fn infer_map_literal(&mut self, m: &MapLiteral) -> Ty {
+        let mut keys = Vec::with_capacity(m.entries.len());
+        let mut vals = Vec::with_capacity(m.entries.len());
+        for (k, v) in &m.entries {
+            let key = self.infer_expr(k);
+            let found = self.or_own_annotation(k, key.clone());
+            // A literal such as `1.5` is an `E106`, whatever the type policy.
+            if !can_be_key(&found) && !crate::map_keys::is_bad_literal(k) {
+                self.index_mismatches.push(IndexMismatch {
+                    range: expr_span(k).unwrap_or_else(|| m.ptr.text_range()),
+                    base: Ty::Map(Box::new(Ty::Unknown), Box::new(Ty::Unknown)),
+                    found,
+                });
+            }
+            keys.push(key);
+            vals.push(self.infer_expr(v));
+        }
+        Ty::Map(Box::new(unify_all(keys)), Box::new(unify_all(vals)))
     }
 
     fn infer_expr(&mut self, expr: &Expr) -> Ty {
@@ -2108,20 +2141,16 @@ impl InferPass<'_, '_> {
                 Ty::Bool
             }
             Expr::Infix(ie) => self.infer_infix(ie),
-            Expr::Call(path, args) => self.infer_call(path, args),
+            Expr::Call(path, args) => {
+                let ty = self.infer_call(path, args);
+                self.record_type(path.range, &ty);
+                ty
+            }
             Expr::ArrayLiteral(a) => {
                 let elems: Vec<Ty> = a.elements.iter().map(|e| self.infer_expr(e)).collect();
                 Ty::Array(Box::new(unify_all(elems)))
             }
-            Expr::MapLiteral(m) => {
-                let mut keys = Vec::with_capacity(m.entries.len());
-                let mut vals = Vec::with_capacity(m.entries.len());
-                for (k, v) in &m.entries {
-                    keys.push(self.infer_expr(k));
-                    vals.push(self.infer_expr(v));
-                }
-                Ty::Map(Box::new(unify_all(keys)), Box::new(unify_all(vals)))
-            }
+            Expr::MapLiteral(m) => self.infer_map_literal(m),
             Expr::Index(idx) => self.infer_index(idx),
             // TM-4b (docs/typed-mode-spec.md §6). A construction literal's
             // nominal type is the shape name itself — resolved-vs-declared
@@ -2148,7 +2177,11 @@ impl InferPass<'_, '_> {
             // (firewall intact; the call edge recorded here is what orders
             // the target's SCC before this one). Bound args are observed
             // against the target's param row, same as direct-call args.
-            Expr::FnLiteral(fl) => self.infer_fn_literal(fl),
+            Expr::FnLiteral(fl) => {
+                let ty = self.infer_fn_literal(fl);
+                self.record_type(fl.ptr.text_range(), &ty);
+                ty
+            }
             // T1e `ref lvalue-path` (docs/t1e-spec.md §2): no projection
             // type is modeled in this slice (T1e-1 ships grammar/HIR/
             // analyzer checks only, not runtime representation). The
@@ -2176,7 +2209,11 @@ impl InferPass<'_, '_> {
             // lambda's is the unknown top element: composing one would mean
             // naming a creation target, and a lambda has no `DefinitionId`
             // until LIR mints it (#1727). See `infer_lambda`.
-            Expr::Lambda(l) => self.infer_lambda(l, None),
+            Expr::Lambda(l) => {
+                let ty = self.infer_lambda(l, None);
+                self.record_type(l.ptr.text_range(), &only_written_params(expr, &ty));
+                ty
+            }
             // NS-A5 range literals (docs/stdlib-spec.md §7, F7): both
             // bounds are ints (`observe` narrows int-typed slots used as
             // bounds; the runtime op faults on anything else — harvested
@@ -2525,7 +2562,12 @@ impl InferPass<'_, '_> {
                     Ty::Option(Box::new(r.clone()))
                 };
                 self.observe(lhs, &expected_lhs);
-                coalesce(&l, &r).unwrap_or(Ty::Conflicted)
+                // `coalesce::check` reports the error, so what uses the result
+                // gets a type that doesn't lead to another one.
+                coalesce(&l, &r).unwrap_or_else(|error| match error {
+                    CoalesceError::LeftNotOption(ty) => ty,
+                    CoalesceError::Mismatch { element, .. } => element,
+                })
             }
         };
         result.unwrap_or(joined)
@@ -2784,6 +2826,7 @@ impl InferPass<'_, '_> {
             index_mismatches: _,
             operator_mismatches: _,
             builtin_mismatches: _,
+            expr_types: _,
             // Drained once per whole-body walk by
             // `resolve_pending_field_assign_mismatches` — see its own doc.
             pending_inferred_field_assign_mismatches: _,
@@ -3914,16 +3957,14 @@ impl InferPass<'_, '_> {
 
     /// Type an `as` binding (B1b, issue #1475): `Option[T]` unwraps to `T`.
     ///
-    /// A condition that isn't a statically known `Option` leaves the
-    /// binding `Unknown` rather than guessing — `option_conditions::check`
-    /// owns that judgment (`E147` for a classifiable non-Option, silence for
-    /// `Unknown`/`Conflicted`, the "Unknown never disagrees" rule this
-    /// module applies everywhere else).
+    /// If the condition isn't an `Option`, that is an `E147` from
+    /// `option_conditions::check`. The binding then has the condition's own
+    /// type, so it isn't reported as well.
     fn bind_as_binding(&mut self, binding: Option<&Name>, cond_ty: &Ty) {
         if let Some(name) = binding {
             let bound = match cond_ty {
                 Ty::Option(inner) => (**inner).clone(),
-                _ => Ty::Unknown,
+                other => other.clone(),
             };
             self.bind_new(name, &bound);
         }
@@ -4045,11 +4086,14 @@ impl InferPass<'_, '_> {
 fn can_index(base: &Ty, index: &Ty) -> bool {
     match base {
         Ty::Array(_) => index.is_unresolved() || *index == Ty::Int,
-        Ty::Map(..) => {
-            index.is_unresolved() || matches!(index, Ty::Int | Ty::String | Ty::Bool | Ty::Content)
-        }
+        Ty::Map(..) => can_be_key(index),
         _ => true,
     }
+}
+
+/// Whether a map can have such a key, as far as its type says.
+fn can_be_key(ty: &Ty) -> bool {
+    ty.is_unresolved() || matches!(ty, Ty::Int | Ty::String | Ty::Bool | Ty::Content)
 }
 
 #[cfg(test)]
@@ -4148,6 +4192,7 @@ mod tests {
             index_mismatches: Vec::new(),
             operator_mismatches: Vec::new(),
             builtin_mismatches: Vec::new(),
+            expr_types: BTreeMap::new(),
             temp_init_shapes: BTreeMap::new(),
             reassigned_temps: BTreeSet::new(),
             pending_inferred_field_assign_mismatches: Vec::new(),

@@ -1,6 +1,6 @@
 use crate::SyntaxKind::{
-    ANNOTATION_LINE, AT_L_BRACKET, AUTHOR_WARNING, EMPTY_LINE, HASH, IDENT, KW_TODO, L_BRACE,
-    L_PAREN, MINUS, NEWLINE, PLUS, R_BRACE, R_BRACKET, R_PAREN, SOURCE_FILE, STAR,
+    ANNOTATION_LINE, AT_L_BRACKET, AUTHOR_WARNING, COLON, EMPTY_LINE, EOF, HASH, IDENT, KW_TODO,
+    L_BRACE, L_PAREN, MINUS, NEWLINE, PLUS, R_BRACE, R_BRACKET, R_PAREN, SOURCE_FILE, STAR,
     STRAY_CLOSING_BRACE, TILDE, WHITESPACE,
 };
 
@@ -61,7 +61,7 @@ fn top_level_statement(p: &mut Parser<'_, '_>) {
 ///        | choice | gather_line | stray_closing_brace | tag_line | content_line }
 /// ```
 pub(crate) fn line(p: &mut Parser<'_, '_>) {
-    match p.current() {
+    match p.keyword() {
         NEWLINE => {
             p.start_node(EMPTY_LINE);
             p.bump();
@@ -70,14 +70,14 @@ pub(crate) fn line(p: &mut Parser<'_, '_>) {
         HASH => {
             super::tag::tag_line(p, false);
         }
-        KW_TODO => {
+        KW_TODO if at_author_warning(p, false) => {
             author_warning(p);
         }
         R_BRACE => {
             stray_closing_brace(p);
         }
         TILDE => {
-            super::logic::logic_line(p);
+            super::logic::logic_line(p, false);
         }
         STAR | PLUS => {
             super::choice::choice(p);
@@ -175,12 +175,26 @@ fn annotation_line(p: &mut Parser<'_, '_>) {
     p.finish_node();
 }
 
+/// Whether the line that starts here is a note for the author, `TODO: text` or
+/// `TODO text`. As in ink, a `TODO` with nothing after it is story text.
+///
+/// `in_branch` is for a line in a `{…}` block, which a `}` ends too.
+pub(crate) fn at_author_warning(p: &Parser<'_, '_>, in_branch: bool) -> bool {
+    let text = if p.nth(1) == COLON { 2 } else { 1 };
+    let is_bare = match p.nth(text) {
+        NEWLINE | EOF => true,
+        R_BRACE => in_branch,
+        _ => false,
+    };
+    p.keyword() == KW_TODO && !is_bare
+}
+
 /// Parse `TODO: text\n` at weave level, where a bare `NEWLINE` is always the
 /// end of the note — there is no enclosing `{ … }` block whose `}` could
 /// share the line.
 pub(crate) fn author_warning(p: &mut Parser<'_, '_>) {
     p.start_node(AUTHOR_WARNING);
-    p.bump(); // KW_TODO
+    p.bump_keyword(); // KW_TODO
     // Consume everything until newline
     while !p.at_eof() && p.nth_raw(0) != NEWLINE {
         p.bump();
@@ -207,7 +221,7 @@ pub(crate) fn author_warning(p: &mut Parser<'_, '_>) {
 /// hit the block boundary identically (PR #3367 review).
 pub(crate) fn author_warning_in_branch(p: &mut Parser<'_, '_>) {
     p.start_node(AUTHOR_WARNING);
-    p.bump(); // KW_TODO
+    p.bump_keyword(); // KW_TODO
     while !p.at_eof() && !matches!(p.nth_raw(0), NEWLINE | R_BRACE) {
         p.bump();
     }

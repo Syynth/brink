@@ -124,6 +124,7 @@ The VM's full instruction set is listed below — around 70 opcodes. Each is enc
 | `ThreadCall` | `DefinitionId` | Fork execution to explore a choice branch |
 | `ThreadStart` | — | Mark the beginning of a forked thread's code |
 | `ThreadDone` | — | Mark the end of a forked thread |
+| `ThreadCallVariable` | — | Pop a `DivertTarget` and fork the current thread into it |
 
 Thread forking clones the current VM state (call stack, variable state) to explore choice branches in isolation. Each choice's thread is evaluated independently to determine its display text and conditions.
 

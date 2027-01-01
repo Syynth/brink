@@ -84,6 +84,7 @@ pub(super) fn lower_knot(
         body,
         stitches,
         is_local,
+        temps_by_name: true,
         effects_assertion,
         // Native-only annotations (issue #1719) — ink has no `@[element]`/
         // `@[style]` equivalent tag.

@@ -83,6 +83,7 @@ pub(super) fn lower_top_level_stitch(
         body,
         stitches: Vec::new(),
         is_local,
+        temps_by_name: true,
         effects_assertion,
         // Native-only annotations (issue #1719) — ink has no `@[element]`/
         // `@[style]` equivalent tag.

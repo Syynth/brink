@@ -379,6 +379,7 @@ pub fn emit_file(hir: &HirFile) -> Result<String, EmitError> {
             body: hir.root_content.clone(),
             stitches: Vec::new(),
             is_local: false,
+            temps_by_name: false,
             effects_assertion: None,
             element_annotation: None,
             convention_annotation: None,

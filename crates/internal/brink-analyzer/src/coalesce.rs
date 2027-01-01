@@ -470,13 +470,12 @@ fn analyze_chain(
             // arm always accepts it, so this yields a real
             // `CoalesceShape::RuntimeCheck` step instead of silently
             // recording nothing (see this function's own doc).
-            None => classify_coalesce_operand(lhs_expr, ctx).unwrap_or(Ty::Unknown),
+            None => structs::classify_expr_ty(lhs_expr, ctx).unwrap_or(Ty::Unknown),
         };
-        let Some(rhs) = classify_coalesce_operand(rhs_expr, ctx) else {
-            return;
-        };
-        match infer::coalesce(&lhs, &rhs) {
+        let rhs = structs::classify_expr_ty(rhs_expr, ctx);
+        match infer::coalesce(&lhs, rhs.as_ref().unwrap_or(&Ty::Unknown)) {
             Ok(result) => {
+                let Some(rhs) = rhs else { return };
                 let shape = step_shape(&lhs, &rhs);
                 carried = Some(result.clone());
                 steps.push(CoalesceStep {
@@ -539,55 +538,6 @@ fn coalesce_error_message(err: &CoalesceError) -> String {
             element.display(),
             fallback.display(),
         ),
-    }
-}
-
-/// Classify a coalescing operand's own statically-known type —
-/// [`structs::classify_expr_ty`]'s existing inference-substrate
-/// classification (Path/resolved-Call/Index/literals) first, extended with
-/// the two shapes it doesn't cover and
-/// `option_conditions::condition_is_option` already special-cases for the
-/// identical reason: an unresolved (builtin, not author-shadowed) call to
-/// an Option-returning intrinsic, and the bare unresolved `none` literal.
-/// `some(x)` additionally classifies its own inner element, recursively —
-/// the one extra step `condition_is_option` doesn't need (it only cares
-/// whether the type is `Option`, not what element it carries).
-fn classify_coalesce_operand(expr: &Expr, ctx: &MistypeCtx<'_>) -> Option<Ty> {
-    match expr {
-        Expr::Call(path, args) => {
-            // `path.range` here is the same call-path `ResolvedRef::range`
-            // key `lir::lower::expr::lower_call`/`ufcs_receiver_path` and
-            // `strict::check_void_root` also key on unchanged (issue
-            // #1561; see that field's doc). This particular lookup is a
-            // *negative* check — presence means a real user symbol shadows
-            // the `some`/intrinsic pseudo-function name, so this call must
-            // not be treated as the built-in coalescing sugar.
-            if let [seg] = path.segments.as_slice()
-                && !ctx.resolution_by_range.contains_key(&range_key(path.range))
-            {
-                if seg.text == "some" {
-                    let elem = args
-                        .first()
-                        .and_then(|a| classify_coalesce_operand(a, ctx))
-                        .unwrap_or(Ty::Unknown);
-                    return Some(Ty::Option(Box::new(elem)));
-                }
-                if crate::infer::intrinsic_returns_option(&seg.text) {
-                    return Some(Ty::Option(Box::new(Ty::Unknown)));
-                }
-            }
-            structs::classify_expr_ty(expr, ctx)
-        }
-        Expr::Path(p) => {
-            if let [seg] = p.segments.as_slice()
-                && seg.text == "none"
-                && !ctx.resolution_by_range.contains_key(&range_key(p.range))
-            {
-                return Some(Ty::Option(Box::new(Ty::Unknown)));
-            }
-            structs::classify_expr_ty(expr, ctx)
-        }
-        _ => structs::classify_expr_ty(expr, ctx),
     }
 }
 
@@ -886,24 +836,13 @@ mod tests {
     /// this branch was previously unreachable (the operand fell through a
     /// silent `return` instead of ever reaching `step_shape`).
     ///
-    /// `!x` (an `Expr::Prefix` wrapping the param, carrying its span) rather
-    /// than the bare param path itself: a bare single-segment param/temp
-    /// path used *directly* as a coalescing `lhs` gets narrowed to
-    /// `Option[…]` by `infer::body`'s own feedback
-    /// (`coalesce_lhs_param_narrows_to_option_of_the_rhs_type`), so it
-    /// always classifies. `Expr::Prefix` is neither a shape `observe`
-    /// narrows (only a bare `Path`) nor one `classify_expr_ty` handles at
-    /// all (only Path/Call/Index beyond literals) — genuinely
-    /// unclassifiable, and (like every infix node since #1517) keyable
-    /// from the operation's own provenance.
+    /// The result of a call, not a parameter: that gets the type `Option[…]`
+    /// from being on the left of `or`.
     #[test]
     fn unpinned_left_hand_side_records_a_runtime_check_step() {
-        // `fn`'s plain `{ }` routes through the code-ground `stmt_block`
-        // (unlike `flow`'s, which is content-ground and reads a leading `!`
-        // inside `{ }` as a once-only sequence marker, not boolean negation
-        // — this fixture must be a `fn` body to get a real `Expr::Prefix`).
         let src = concat!(
-            "fn f(x) {\n  return !x or 9;\n}\n",
+            "fn same(x) {\n  return x;\n}\n",
+            "fn f(x) {\n  return same(x) or 9;\n}\n",
             "flow main() {\n  -> END\n}\n",
         );
         let chain = only_chain(src);

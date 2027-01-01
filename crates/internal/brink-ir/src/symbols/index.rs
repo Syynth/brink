@@ -218,8 +218,9 @@ impl SymbolKind {
 /// - `brink_analyzer::strict::check_void_root`'s
 ///   `resolution_by_range.get(&range_key(path.range))` (the `E067`
 ///   void-assignment check);
-/// - `brink_analyzer::coalesce::classify_coalesce_operand`'s equivalent
-///   `resolution_by_range` lookup on a coalescing operand's call;
+/// - `brink_analyzer::structs::classify_expr_ty`'s lookup of a call, both in
+///   `resolution_by_range` and in what inference recorded for the call
+///   (`BodyTypes::expr_types`);
 /// - `brink_analyzer::ufcs::value_receiver_def`'s
 ///   `resolution_by_range.get(&key)` lookup on the callee path — the mirror
 ///   of `resolve::resolve_function`'s own UFCS-shaped fallback, which must

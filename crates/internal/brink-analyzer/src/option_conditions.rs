@@ -15,13 +15,8 @@
 //! **statically classifiable** conditions through the same inference
 //! substrate (`structs::classify_expr_ty` — a param/temp's finalized
 //! `BodyTypes::locals`, a global's declaration-derived type, a resolved
-//! callee's `InferredSig::return_ty`, an index into a known collection),
-//! plus the two condition shapes that classification can't see but the
-//! Option package owns outright: a direct call to an unresolved
-//! Option-returning stdlib intrinsic (`{find(s, "x"): …}` — membership from
-//! [`crate::infer::intrinsic_returns_option`], the same table
-//! `infer::body::InferPass::infer_intrinsic`'s typing arms implement) and
-//! the bare unresolved `none` literal. Whenever the resolved type is
+//! callee's `InferredSig::return_ty`, what inference recorded for any other
+//! call, an index into a known collection). Whenever the resolved type is
 //! `Unknown`/`Conflicted` or the shape isn't handled, the condition stays
 //! silently unchecked — "Unknown never disagrees" — and the runtime fault
 //! remains the backstop that still catches every case at execution time.
@@ -661,32 +656,9 @@ fn check_condition(
     });
 }
 
-/// Whether `cond`'s type is statically known to be `Option[T]` — the
-/// inference-substrate classification first, then the two shapes it can't
-/// see (see the module doc): an unresolved (builtin, not author-shadowed)
-/// call to an Option-returning intrinsic, and the bare unresolved `none`
-/// literal.
+/// Whether `cond`'s type is statically known to be `Option[T]`.
 fn condition_is_option(cond: &Expr, ctx: &MistypeCtx<'_>) -> bool {
-    match cond {
-        Expr::Call(path, _) => {
-            if let [seg] = path.segments.as_slice()
-                && !ctx.resolution_by_range.contains_key(&range_key(path.range))
-            {
-                return crate::infer::intrinsic_returns_option(&seg.text);
-            }
-            matches!(structs::classify_expr_ty(cond, ctx), Some(Ty::Option(_)))
-        }
-        Expr::Path(p) => {
-            if let [seg] = p.segments.as_slice()
-                && seg.text == "none"
-                && !ctx.resolution_by_range.contains_key(&range_key(p.range))
-            {
-                return true;
-            }
-            matches!(structs::classify_expr_ty(cond, ctx), Some(Ty::Option(_)))
-        }
-        _ => matches!(structs::classify_expr_ty(cond, ctx), Some(Ty::Option(_))),
-    }
+    matches!(structs::classify_expr_ty(cond, ctx), Some(Ty::Option(_)))
 }
 
 /// A best-effort own-range for a condition expression, for diagnostic
@@ -700,6 +672,7 @@ fn expr_anchor(expr: &Expr) -> Option<TextRange> {
         Expr::Prefix(_, inner) | Expr::Postfix(inner, _) => expr_anchor(inner),
         Expr::Index(idx) => expr_anchor(&idx.base),
         Expr::FieldAccess(fa) => expr_anchor(&fa.base),
+        Expr::Infix(ie) => Some(ie.ptr.text_range()),
         _ => None,
     }
 }
@@ -1315,6 +1288,7 @@ mod tests {
             includes: _,
             module: _,
             joins_weave: _,
+            temps_by_name: _,
             imports: _,
             visibility: _,
             was_directives: _,

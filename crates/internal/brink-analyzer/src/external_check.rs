@@ -465,7 +465,10 @@ pub(crate) fn infer_literal_type(expr: &Expr, index: &SymbolIndex) -> Option<Inf
 /// skipped, same "Unknown escape" fallback every other unrepresentable
 /// initializer already gets — not a silent drop, since `None` still surfaces
 /// as "no inferred type" rather than a wrong guess.
-fn list_literal_name(items: &[brink_ir::hir::Path], index: &SymbolIndex) -> Option<String> {
+pub(crate) fn list_literal_name(
+    items: &[brink_ir::hir::Path],
+    index: &SymbolIndex,
+) -> Option<String> {
     items
         .iter()
         .find_map(|item| resolve_list_item_name(item, index))
@@ -1573,6 +1576,7 @@ mod tests {
             cue_names: Vec::new(),
             claim_handlers: Vec::new(),
             dispatch_handlers: Vec::new(),
+            temps_by_name: true,
         }
     }
 

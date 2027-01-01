@@ -1640,14 +1640,10 @@ More prose.
 }
 
 #[test]
-fn bare_todo_line_emits_e189_with_plain_message() {
-    let (_manifest, diags) = lower_full("TODO:\nSome prose.\n");
-    let todos: Vec<_> = diags
-        .iter()
-        .filter(|d| d.code == DiagnosticCode::E189)
-        .collect();
-    assert_eq!(todos.len(), 1, "{todos:?}");
-    assert_eq!(todos[0].message, "TODO");
+fn bare_todo_line_is_story_text() {
+    // As in ink, a `TODO` with nothing after it isn't a note (#3911).
+    let (_manifest, diags) = lower_full("TODO:\nTODO\nSome prose.\n");
+    assert!(diags.is_empty(), "{diags:?}");
 }
 
 #[test]

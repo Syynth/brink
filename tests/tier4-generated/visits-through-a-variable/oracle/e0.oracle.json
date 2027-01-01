@@ -1,0 +1,105 @@
+{
+  "steps": [
+    {
+      "text": "\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {
+        "n": 3
+      },
+      "visit_changes": {
+        "start": 3
+      },
+      "turn_index": 0
+    },
+    {
+      "text": "Start: 3.\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {
+        "target": "knot.stitch",
+        "n": 3
+      },
+      "visit_changes": {
+        "knot.stitch": 3
+      },
+      "turn_index": 0
+    },
+    {
+      "text": "Stitch: knot 0, stitch 3.\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "Back: 1, tunnel 1.\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {
+        "n": 4
+      },
+      "visit_changes": {
+        "back": 1,
+        "tunnel": 1
+      },
+      "turn_index": 0
+    },
+    {
+      "text": "Back: 2, tunnel 2.\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {
+        "n": 5
+      },
+      "visit_changes": {
+        "back": 2,
+        "tunnel": 2
+      },
+      "turn_index": 0
+    },
+    {
+      "text": "Back: 3, tunnel 3.\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {
+        "n": 6
+      },
+      "visit_changes": {
+        "back": 3,
+        "tunnel": 3
+      },
+      "turn_index": 0
+    },
+    {
+      "text": "Tunnel: 4.\n",
+      "tags": [],
+      "outcome": "Ended",
+      "variable_changes": {
+        "target": "tunnel"
+      },
+      "visit_changes": {
+        "tunnel": 4
+      },
+      "turn_index": 0
+    }
+  ],
+  "outcome": "Ended",
+  "choice_path": [],
+  "initial_state": {
+    "variables": {
+      "n": 0,
+      "target": "start"
+    },
+    "turn_index": 0
+  }
+}

@@ -35,6 +35,7 @@ This pass runs two stages per file:
 - Typed AST layer with 140+ zero-cost newtype wrappers over CST nodes
 - Pratt expression parser with ink's own precedence levels (`2 * 7 / 2` is `2 * (7 / 2)`, #3888)
 - String interpolation with nesting depth tracking
+- Words such as `once`, `and`, `ref` and `END` are names, except where ink reads them as keywords (#3911). The parser sees an `IDENT`, and asks with `Parser::keyword` where a keyword can stand; the tree then has the keyword's own kind there
 
 Covers all ink constructs: knots, stitches, choices, gathers, diverts, tunnels, threads, variables, lists, externals, inline logic, sequences, tags, content extensions markup.
 
@@ -700,9 +701,8 @@ Consequences worth stating:
   being bytecode. There are fifteen: the six frame pushes (`Call`, the two
   `CallVariable` sites, function values, `TunnelCall`,
   `TunnelCallVariable`), `EnterContainer`, a divert landing at offset 0,
-  a forked thread, the tunnel-onwards override (`->-> target(args)`, whose
-  binding happens *after* the frame pops, since it rewrites the return
-  address), the external fallback, and the **three** host entry points —
+  a forked thread, the tunnel-onwards override (`->-> target(args)`, which
+  diverts from the caller *after* the frame pops), the external fallback, and the **three** host entry points —
   `begin_function_eval`, `choose_path_string_with_args`, and
   `begin_function_value_eval`, the host-side re-invocation of an opaque
   function value, whose full argument row (a `Closure`'s captured prefix
@@ -715,6 +715,10 @@ Consequences worth stating:
   tunnel-onwards case on its first run over the corpus, and the
   function-value case on the first CI run of a lane
   (`bevy-brink`'s `bench-counters` job) the local sweep had excluded.
+- **A slot is a number within its knot, not an index in the frame.** A frame
+  that has moved between knots has a table between the two (#3905,
+  `docs/runtime-spec.md` "Temps and diverts"), and it must be switched *before*
+  the parameters bind. `move_to` and `start_thread` do both in that order.
 - **A divert binds only when it lands at offset 0.** A break divert or
   gather loop into the middle of a parameterized knot carries no arguments
   and binds nothing — exactly the rule the prologue enforced by sitting at

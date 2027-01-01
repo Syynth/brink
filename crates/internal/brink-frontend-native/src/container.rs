@@ -264,6 +264,7 @@ pub(super) fn lower_top_level_container(
         body: body_block,
         stitches,
         is_local: false,
+        temps_by_name: false,
         // The attached `@[effects(…)]` assertion, if the declaration carries
         // one (issue #1563, [`super::annotation`]).
         effects_assertion: super::annotation::effects_assertion(file_id, syntax, diags),

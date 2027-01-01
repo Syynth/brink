@@ -333,6 +333,12 @@ is part of the same definition's execution, not a separate callable.
   runs. `len(xs)` and `xs.len()` are the same call, with the same type and the
   same effects. `infer/builtins.rs` holds the rules, and a test compares them
   with the runtime's.
+- **Every check uses the types that inference found** (#3895). `if a.first()`
+  is `E116`, as `if first(a)` is, and `P { n: k + "x" }` is `E071`, as
+  `P { n: "x" }` is.
+- **A global has the type of its first value** (#3887), also when that is a
+  constant, a list item or an operator: after `VAR mood = sad`, `mood` is a
+  `List<moods>`. The constant can be in another file. An annotation still wins.
 - **Condition-position int truthiness stays** (`{visited_knot: …}`,
   nonzero = true): this is core ink idiom and a strict mode that breaks
   visit-count conditionals is unusable. Scoped to condition position

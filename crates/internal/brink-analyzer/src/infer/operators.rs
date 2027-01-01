@@ -63,7 +63,7 @@ pub(crate) fn infix(op: InfixOp, l: &Ty, r: &Ty) -> Option<Ty> {
 }
 
 /// The type of `-x`, or `None` if it would stop the story.
-pub(super) fn negate(ty: &Ty) -> Option<Ty> {
+pub(crate) fn negate(ty: &Ty) -> Option<Ty> {
     match ty {
         Ty::Bool => Some(Ty::Int),
         Ty::Int | Ty::Float | Ty::Tower(_) => Some(ty.clone()),
