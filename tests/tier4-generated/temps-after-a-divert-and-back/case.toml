@@ -6,6 +6,4 @@
 source = "probe"
 property = "temps"
 oracle-source = "inkjs"
-
-[source]
-expected_mismatch = "#3905"
+issue = "#3905"

@@ -69,6 +69,7 @@ pub fn link(
             scope_table_idx,
             scope_id: cdef.scope_id,
             scopes: [container_map.get(&cdef.scope_id).copied(), None],
+            temp_names: cdef.temp_names.clone(),
         });
     }
 

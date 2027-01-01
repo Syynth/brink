@@ -121,8 +121,11 @@ pub enum Value {
     VariablePointer(DefinitionId),
     /// A runtime-only pointer to a temp in a specific call frame.
     /// Used for `ref` parameters that target temp variables.
+    ///
+    /// `slot` is the temp's place in the frame. For a frame that has moved to
+    /// another knot, that isn't the number the knot itself uses (#3905).
     TempPointer {
-        slot: u16,
+        slot: u32,
         frame_depth: u16,
     },
     Null,

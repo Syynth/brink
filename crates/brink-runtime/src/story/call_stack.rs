@@ -1,11 +1,14 @@
 //! Low-level flow mechanics: [`CallStack`], [`Flow`], and their supporting
 //! types (call frames, threads, pending choices).
 
+use alloc::collections::BTreeMap;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use brink_format::{ChoiceFlags, DefinitionId, Value};
+use brink_format::{ChoiceFlags, DefinitionId, NameId, Value};
 
+use core::num::NonZeroU32;
 use core::ops::Range;
 
 use crate::error::{RanOutOfContentCause, RuntimeError};
@@ -95,6 +98,91 @@ pub(crate) struct CallFrame {
     /// Start of this frame's container positions in
     /// [`CallStack::containers`]; same segment rule as `temps_base`.
     containers_base: usize,
+    /// 1 + the index into [`CallStack::tables`], for a frame that has moved
+    /// between knots. Without a table, a temp's place in the frame is its slot.
+    table: Option<NonZeroU32>,
+}
+
+/// A knot as the temps of a call frame see it: its container index, and
+/// [`ContainerDef::temp_names`](brink_format::ContainerDef::temp_names).
+pub(crate) type KnotTemps<'a> = (u32, &'a [Option<NameId>]);
+
+/// Where the temps of a frame are that has moved between knots.
+///
+/// Every knot numbers its temps from 0, but a temp must keep its value when
+/// the story diverts to another knot and comes back (#3905). So each knot the
+/// frame has been in gets its own places, except for temps that share a name.
+#[derive(Debug, Clone)]
+struct TempTable {
+    /// The current knot's part of [`TempPlaces::places`].
+    current: Range<usize>,
+    /// Shared with the forks of this stack until one of them enters a knot
+    /// that is new to it.
+    places: Arc<TempPlaces>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct TempPlaces {
+    /// Every knot's places by slot, end to end.
+    places: Vec<u32>,
+    /// Each knot's part of `places`.
+    knots: BTreeMap<u32, Range<usize>>,
+    named: BTreeMap<u16, u32>,
+    /// The first place that isn't taken.
+    next: u32,
+}
+
+impl TempPlaces {
+    /// Give every temp of `knot` a place: the one its name already has, or a
+    /// new one.
+    fn add(&mut self, (knot, names): KnotTemps<'_>) -> Range<usize> {
+        let start = self.places.len();
+        for name in names {
+            let next = self.next;
+            let place = match name {
+                Some(name) => *self.named.entry(name.0).or_insert(next),
+                None => next,
+            };
+            if place == next {
+                self.next += 1;
+            }
+            self.places.push(place);
+        }
+        let range = start..self.places.len();
+        self.knots.insert(knot, range.clone());
+        range
+    }
+}
+
+impl TempTable {
+    /// The table of a frame that is leaving its first knot, where a temp's
+    /// place is its slot. `used` is how many places the frame has in use.
+    fn new(home: KnotTemps<'_>, used: usize) -> Self {
+        let mut places = TempPlaces::default();
+        let current = places.add(home);
+        places.next = places.next.max(u32::try_from(used).unwrap_or(u32::MAX));
+        Self {
+            current,
+            places: Arc::new(places),
+        }
+    }
+
+    fn enter(&mut self, knot: KnotTemps<'_>) {
+        self.current = match self.places.knots.get(&knot.0) {
+            Some(range) => range.clone(),
+            None => Arc::make_mut(&mut self.places).add(knot),
+        };
+    }
+
+    /// The place of `slot`. Compiled stories list every temp; for one that
+    /// isn't in the list, the slot itself is the best answer there is.
+    fn place(&self, slot: usize) -> usize {
+        self.places
+            .places
+            .get(self.current.clone())
+            .and_then(|places| places.get(slot))
+            .map_or(slot, |&place| place as usize)
+    }
 }
 
 impl CallFrame {
@@ -112,6 +200,7 @@ impl CallFrame {
             function_output_start,
             temps_base: 0,
             containers_base: 0,
+            table: None,
         }
     }
 
@@ -184,6 +273,8 @@ pub(crate) struct CallStack {
     temps_written: Vec<bool>,
     /// Every frame's container positions, end to end.
     containers: Vec<ContainerPosition>,
+    /// The tables of the frames that have one, in frame order.
+    tables: Vec<TempTable>,
 }
 
 impl CallStack {
@@ -195,6 +286,7 @@ impl CallStack {
             temps: Vec::with_capacity(TEMPS_RESERVE),
             temps_written: Vec::with_capacity(TEMPS_RESERVE),
             containers: Vec::with_capacity(CONTAINERS_RESERVE),
+            tables: Vec::new(),
         };
         stack.push(root, entry);
         stack
@@ -229,6 +321,9 @@ impl CallStack {
         self.temps.truncate(frame.temps_base);
         self.temps_written.truncate(frame.temps_base);
         self.containers.truncate(frame.containers_base);
+        if frame.table.is_some() {
+            self.tables.pop();
+        }
         Some(frame)
     }
 
@@ -258,6 +353,73 @@ impl CallStack {
     }
 
     // ── Temp slots ─────────────────────────────────────────────────────
+    //
+    // A temp has a *slot*, its number within its knot, and a *place*, its
+    // index in the frame. The two are the same until the frame moves to
+    // another knot ([`TempTable`]). Instructions name a slot; a
+    // `Value::TempPointer` holds a place, so it stays valid when the frame
+    // moves on.
+
+    /// The top frame moves from one knot to another. Its temps keep their
+    /// places, and from now on slots are those of `to`.
+    pub fn enter_knot(&mut self, from: KnotTemps<'_>, to: KnotTemps<'_>) {
+        let Some(frame) = self.frames.last_mut() else {
+            return;
+        };
+        if frame.table.is_none() {
+            let used = self.temps.len() - frame.temps_base;
+            // Nothing to keep: this is the frame's first knot with temps.
+            if used == 0 {
+                return;
+            }
+            self.tables.push(TempTable::new(from, used));
+            frame.table = u32::try_from(self.tables.len())
+                .ok()
+                .and_then(NonZeroU32::new);
+        }
+        // Only the top frame moves, so its table is the last one.
+        if let Some(table) = self.tables.last_mut() {
+            table.enter(to);
+        }
+    }
+
+    /// The place of temp `slot` in `frame`.
+    #[inline]
+    fn place_in(&self, frame: &CallFrame, slot: usize) -> usize {
+        match frame.table {
+            None => slot,
+            Some(table) => self.tables[table.get() as usize - 1].place(slot),
+        }
+    }
+
+    /// The place of temp `slot` in frame `depth`.
+    fn place(&self, depth: usize, slot: usize) -> usize {
+        self.frames
+            .get(depth)
+            .map_or(slot, |frame| self.place_in(frame, slot))
+    }
+
+    /// The storage index of temp `slot` of frame `depth`, if the segment
+    /// covers it. Every temp access goes through this, so it looks at the
+    /// frame only once.
+    #[inline]
+    fn index_of(&self, depth: usize, slot: usize) -> Option<usize> {
+        let frame = self.frames.get(depth)?;
+        let index = frame.temps_base + self.place_in(frame, slot);
+        let end = self
+            .frames
+            .get(depth + 1)
+            .map_or(self.temps.len(), |next| next.temps_base);
+        (index < end).then_some(index)
+    }
+
+    /// The place of temp `slot` in frame `depth`, for a pointer to it. The
+    /// frame grows to hold it, so that the place counts as taken.
+    pub fn pointer_place(&mut self, depth: usize, slot: usize) -> usize {
+        let place = self.place(depth, slot);
+        self.ensure_place(depth, place);
+        place
+    }
 
     /// The storage range of frame `depth`'s temp segment.
     fn temp_range(&self, depth: usize) -> Option<Range<usize>> {
@@ -269,7 +431,7 @@ impl CallStack {
         Some(start..end)
     }
 
-    /// Frame `depth`'s temp slots; empty for a frame that does not exist.
+    /// Frame `depth`'s temps by place; empty for a frame that does not exist.
     pub fn temps(&self, depth: usize) -> &[Value] {
         self.temp_range(depth)
             .and_then(|r| self.temps.get(r))
@@ -278,29 +440,38 @@ impl CallStack {
 
     /// Temp slot `slot` of frame `depth`, if the segment covers it.
     pub fn temp(&self, depth: usize, slot: usize) -> Option<&Value> {
-        self.temps(depth).get(slot)
+        self.temps.get(self.index_of(depth, slot)?)
+    }
+
+    /// [`Self::temp`] by place.
+    pub fn temp_at(&self, depth: usize, place: usize) -> Option<&Value> {
+        self.temps(depth).get(place)
     }
 
     /// Whether temp `slot` of frame `depth` has ever been the target of
     /// [`Self::write_temp`]. A slot past the segment's end was never written.
+    #[cfg(any(test, debug_assertions))]
     #[must_use]
     pub fn is_temp_written(&self, depth: usize, slot: usize) -> bool {
-        self.temp_range(depth)
-            .and_then(|r| self.temps_written.get(r))
-            .and_then(|written| written.get(slot))
-            .copied()
-            .unwrap_or(false)
+        self.written_temp(depth, slot).is_some()
     }
 
-    /// Grow frame `depth`'s segment so that `slot` is covered, padding with
-    /// `Value::Null` (unwritten). Returns the storage index of `slot`, or
+    /// [`Self::temp`], or `None` if the temp has never been written.
+    #[inline]
+    pub fn written_temp(&self, depth: usize, slot: usize) -> Option<&Value> {
+        let index = self.index_of(depth, slot)?;
+        self.temps_written[index].then(|| &self.temps[index])
+    }
+
+    /// Grow frame `depth`'s segment so that `place` is covered, padding with
+    /// `Value::Null` (unwritten). Returns the storage index of `place`, or
     /// `None` if the frame does not exist.
-    fn ensure_temp(&mut self, depth: usize, slot: usize) -> Option<usize> {
+    fn ensure_place(&mut self, depth: usize, place: usize) -> Option<usize> {
         let range = self.temp_range(depth)?;
-        if slot < range.len() {
-            return Some(range.start + slot);
+        if place < range.len() {
+            return Some(range.start + place);
         }
-        let grow = slot + 1 - range.len();
+        let grow = place + 1 - range.len();
         if depth + 1 == self.frames.len() {
             // The top frame: its segment ends at the end of the storage.
             self.temps.resize(range.end + grow, Value::Null);
@@ -319,7 +490,7 @@ impl CallStack {
                 frame.temps_base += grow;
             }
         }
-        Some(range.start + slot)
+        Some(range.start + place)
     }
 
     /// Write `val` into temp `slot` of frame `depth`, growing the segment
@@ -329,7 +500,17 @@ impl CallStack {
     /// site having to remember the bitmap. A write to a frame that does
     /// not exist is dropped.
     pub fn write_temp(&mut self, depth: usize, slot: usize, val: Value) {
-        if let Some(i) = self.ensure_temp(depth, slot) {
+        if let Some(i) = self.index_of(depth, slot) {
+            self.temps[i] = val;
+            self.temps_written[i] = true;
+        } else {
+            self.write_temp_at(depth, self.place(depth, slot), val);
+        }
+    }
+
+    /// [`Self::write_temp`] by place.
+    pub fn write_temp_at(&mut self, depth: usize, place: usize, val: Value) {
+        if let Some(i) = self.ensure_place(depth, place) {
             self.temps[i] = val;
             self.temps_written[i] = true;
         }
@@ -340,7 +521,12 @@ impl CallStack {
     /// The segment grows to cover the slot exactly as a write would; a
     /// slot that never existed yields `Null`.
     pub fn take_temp(&mut self, depth: usize, slot: usize) -> Value {
-        match self.ensure_temp(depth, slot) {
+        self.take_temp_at(depth, self.place(depth, slot))
+    }
+
+    /// [`Self::take_temp`] by place.
+    pub fn take_temp_at(&mut self, depth: usize, place: usize) -> Value {
+        match self.ensure_place(depth, place) {
             Some(i) => core::mem::replace(&mut self.temps[i], Value::Null),
             None => Value::Null,
         }
@@ -360,8 +546,9 @@ impl CallStack {
     /// through `DeclareTemp`'s padding.
     #[cfg(test)]
     pub fn clear_temp_written(&mut self, depth: usize, slot: usize) {
+        let place = self.place(depth, slot);
         if let Some(r) = self.temp_range(depth)
-            && let Some(bit) = self.temps_written.get_mut(r.start + slot)
+            && let Some(bit) = self.temps_written.get_mut(r.start + place)
         {
             *bit = false;
         }
@@ -935,6 +1122,85 @@ mod tests {
 
     fn function_frame() -> CallFrame {
         CallFrame::new(CallFrameType::Function, Some(pos(0, 7)), None)
+    }
+
+    // ── Temps of a frame that moves between knots (#3905) ────────────────
+
+    const GOLD: Option<NameId> = Some(NameId(1));
+    const PRICE: Option<NameId> = Some(NameId(2));
+
+    /// A stack whose only frame has written its slot 0.
+    fn with_gold() -> CallStack {
+        let mut stack = CallStack::new(CallFrame::new(CallFrameType::Root, None, None), None);
+        stack.write_temp(0, 0, Value::Int(10));
+        stack
+    }
+
+    #[test]
+    fn a_temp_keeps_its_value_while_the_frame_is_in_another_knot() {
+        let (shop, buy) = ((1, &[GOLD, None][..]), (2, &[PRICE, GOLD, None][..]));
+        let mut stack = with_gold();
+        stack.write_temp(0, 1, Value::Int(11));
+
+        stack.enter_knot(shop, buy);
+        assert!(!stack.is_temp_written(0, 0), "`price` is a new temp");
+        stack.write_temp(0, 0, Value::Int(3));
+        assert_eq!(stack.temp(0, 1), Some(&Value::Int(10)), "`gold` is shared");
+        stack.write_temp(0, 1, Value::Int(7));
+        stack.write_temp(0, 2, Value::Int(99));
+
+        stack.enter_knot(buy, shop);
+        assert_eq!(stack.temp(0, 0), Some(&Value::Int(7)));
+        assert_eq!(stack.temp(0, 1), Some(&Value::Int(11)), "private");
+
+        stack.enter_knot(shop, buy);
+        assert_eq!(stack.temp(0, 0), Some(&Value::Int(3)));
+        assert_eq!(stack.temp(0, 2), Some(&Value::Int(99)), "private");
+        assert_eq!(stack.temps(0).len(), 4, "a knot gets its places once");
+    }
+
+    #[test]
+    fn a_pointer_holds_a_place_so_it_survives_a_move() {
+        let (shop, buy) = ((1, &[GOLD][..]), (2, &[PRICE][..]));
+        let mut stack = CallStack::new(CallFrame::new(CallFrameType::Root, None, None), None);
+        // Nothing is written yet: the pointer alone must keep the place.
+        let gold = stack.pointer_place(0, 0);
+
+        stack.enter_knot(shop, buy);
+        stack.write_temp(0, 0, Value::Int(3));
+        stack.write_temp_at(0, gold, Value::Int(5));
+        assert_eq!(stack.temp(0, 0), Some(&Value::Int(3)));
+
+        stack.enter_knot(buy, shop);
+        assert_eq!(stack.temp(0, 0), Some(&Value::Int(5)));
+    }
+
+    #[test]
+    fn a_table_belongs_to_one_frame_of_one_stack() {
+        let (shop, buy) = ((1, &[GOLD][..]), (2, &[PRICE][..]));
+        let mut stack = with_gold();
+        stack.enter_knot(shop, buy);
+        stack.write_temp(0, 0, Value::Int(3));
+
+        let mut fork = stack.clone();
+        fork.enter_knot(buy, (3, &[None]));
+        fork.write_temp(0, 0, Value::Int(50));
+        assert_eq!(stack.temp(0, 0), Some(&Value::Int(3)));
+
+        stack.push(function_frame(), None);
+        stack.write_temp(1, 0, Value::Int(20));
+        assert_eq!(stack.temps(1), &[Value::Int(20)], "its slot 0 is place 0");
+        stack.enter_knot(shop, buy);
+        stack.pop();
+        stack.enter_knot(buy, shop);
+        assert_eq!(stack.temp(0, 0), Some(&Value::Int(10)));
+    }
+
+    #[test]
+    fn a_frame_without_temps_needs_no_table() {
+        let mut stack = CallStack::new(CallFrame::new(CallFrameType::Root, None, None), None);
+        stack.enter_knot((1, &[GOLD]), (2, &[PRICE]));
+        assert!(stack.tables.is_empty());
     }
 
     #[test]
