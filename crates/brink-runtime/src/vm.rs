@@ -467,8 +467,13 @@ fn step_impl<R: crate::rng::StoryRng>(
         // ── Logic ───────────────────────────────────────────────────
         Opcode::Not => {
             let val = flow.pop_value()?;
-            flow.value_stack
-                .push(Value::Bool(!value_ops::is_truthy(&val)?));
+            let negated = !value_ops::is_truthy(&val)?;
+            // ink answers with a number for a list, and with a bool otherwise.
+            flow.value_stack.push(if matches!(val, Value::List(_)) {
+                Value::Int(i32::from(negated))
+            } else {
+                Value::Bool(negated)
+            });
         }
         Opcode::And => binary(flow, program, BinaryOp::And)?,
         Opcode::Or => binary(flow, program, BinaryOp::Or)?,
