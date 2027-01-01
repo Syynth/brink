@@ -2,7 +2,7 @@ use brink_syntax::ast::{self, AstNode};
 
 use brink_ir::provenance::NodeClass;
 use brink_ir::{AssignOp, Assignment, DiagnosticCode, Expr, Return, ReturnKind, Stmt, TempDecl};
-use brink_ir::{AwaitStmt, LogicBlock};
+use brink_ir::{AwaitStmt, Layout, LogicBlock};
 
 use super::super::context::{LowerScope, LowerSink, Lowered};
 use super::super::expr::LowerExpr;
@@ -30,16 +30,18 @@ pub enum LogicLineOutput {
 impl LogicLineOutput {
     /// Whether this logic line contains a function call, which requires
     /// an `EndOfLine` after it to match inklecate's behavior.
-    pub fn has_call(&self) -> bool {
+    pub fn has_call(&self, layout: Layout) -> bool {
         match self {
             Self::ExprStmt(expr) => expr_contains_call(expr),
             Self::TempDecl(td) => td.value.as_ref().is_some_and(expr_contains_call),
             Self::Assignment(a) => expr_contains_call(&a.value),
+            // Nothing reaches the line break after a return, but ink writes it.
+            Self::Return(r) => layout.is_ink() && r.value.as_ref().is_some_and(expr_contains_call),
             // An `await` condition may itself contain a call, but the await is
             // a suspension point, not a content-emitting logic line — it never
             // needs the trailing `EndOfLine` inklecate emits after a call on a
             // content line.
-            Self::Return(_) | Self::Block(_) | Self::Await(_) => false,
+            Self::Block(_) | Self::Await(_) => false,
         }
     }
 

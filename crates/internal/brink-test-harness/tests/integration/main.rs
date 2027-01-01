@@ -53,6 +53,7 @@ mod first_light;
 mod fix_safe_obligations;
 mod function_eval;
 mod incremental_fuzz;
+mod ink_layout;
 mod inkjs_sanction;
 mod issue_2045_tag_escape_stripping;
 mod issue_2092_scene_entered_extern;

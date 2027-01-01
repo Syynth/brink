@@ -7,7 +7,8 @@
 //!
 //! Two backends consume the LIR:
 //! - **Bytecode backend:** linearizes to opcodes + line tables → `.inkb`
-//! - **JSON backend:** serializes to `.ink.json` (inklecate-compatible)
+//! - **JSON backend:** writes ink JSON, from a program lowered with
+//!   [`Layout::Ink`](crate::Layout::Ink)
 //!
 //! ## Design properties
 //!
@@ -38,6 +39,6 @@ pub use lower::{
     assemble_program, build_prelude, build_prelude_decls, build_struct_shape_data,
     is_builtin_function, is_t1b_stdlib_name, lower_knot_chunk_incremental,
     lower_root_content_for_prelude, lower_to_program, lower_to_program_with_type_mode,
-    root_temp_names,
+    order_globals_as_written, root_temp_names,
 };
 pub use types::*;

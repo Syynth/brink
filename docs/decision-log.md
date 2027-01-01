@@ -6724,3 +6724,12 @@
 - **SCOPE:** moderate
 - **WHAT:** **(1)** A line loses only the spaces and tabs at its edges. Any other kind of space is text: a non-breaking space, or the wide space that starts a paragraph in Japanese. `brink_format::is_spacing` is the one place that says so (it also counts line breaks, which a value can hold), and code that handles a story's text uses it instead of `trim` or `char::is_whitespace`. It holds for `.ink`, `.brink` and translated lines, and for the text that a convention's pattern is matched with. **(2)** In `.ink`, a space after a comment is a space on the line, since ink takes comments out first.
 - **WHY:** The approved plan: ink does both, and `.brink` spaces match ink (#3811, #3839). Stories lost those spaces without a word about it.
+
+## ink's container layout is an option of lowering, used beside brink's own (#3538)
+- **WHEN:** 2027-01-01
+- **PROJECT:** brink
+- **SYSTEM:** brink-ir (`Layout`), brink-frontend-ink, brink-db (`queries/ink_layout.rs`), brink-codegen-json, brink-json; `.ink` and `.brink`
+- **SCOPE:** moderate
+- **WHAT:** Lowering takes a `Layout`. `Layout::Brink` is what every compile uses, and its output doesn't change. `Layout::Ink` builds the containers that ink's compiler would, and `brink-codegen-json` turns those into ink JSON, so the layout can be compared with inkjs's. `brink-codegen-json` and `brink-json`, removed in #548, are back for that. They aren't published, and there is no command that writes ink JSON. Seeding shuffles from this layout is the next step.
+- **WHY:** The approved plan. The ruling above ("Container path hashes stay ink-compatible on both surfaces") left open how to work out ink's paths. A path counts everything ink wrote before it, so it takes the whole layout, and a real second lowering can be checked against ink where a formula for the path can't.
+- **NOT A GLOBAL SWITCH:** the editor keeps results between compiles, so the layout has to be part of what identifies a result.

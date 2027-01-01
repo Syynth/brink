@@ -18,7 +18,7 @@ use super::weave::WeaveBackend;
 impl LowerBlock for ast::BranchlessCondBody {
     #[expect(clippy::too_many_lines, reason = "one arm per BranchChild variant")]
     fn lower_block(&self, scope: &LowerScope, sink: &mut impl LowerSink) -> Lowered<Block> {
-        let mut acc = ContentAccumulator::new(WeaveBackend::new(), scope.file_id);
+        let mut acc = ContentAccumulator::new(WeaveBackend::new(scope.layout), scope);
         let mut is_multiline = false;
         // Whitespace trivia after something on the same line: a `Spring`
         // before `<>` (issue #3507, see `content::helpers::push_glue`) and

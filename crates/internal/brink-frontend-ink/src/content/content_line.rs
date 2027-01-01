@@ -39,7 +39,7 @@ impl LowerBody for ast::ContentLine {
             keep_space_before_tags(&mut last.parts, self.tags().as_ref().map(AstNode::syntax));
         }
         let diverts = lower_line_diverts(self.syntax(), scope, sink);
-        let needs_eol = line_needs_eol(&content, &diverts);
+        let needs_eol = line_needs_eol(&content, &diverts, scope.layout);
         if !diverts.is_empty()
             && let Some(Stmt::Content(last)) = content.last()
         {

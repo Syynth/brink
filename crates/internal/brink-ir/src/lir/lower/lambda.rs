@@ -838,6 +838,7 @@ mod tests {
             shapes: &shapes,
             global_shapes: &global_shapes,
             type_mode: crate::lir::TypeMode::Gradual,
+            layout: crate::Layout::Brink,
         };
         let (ufcs, coalesce) = (UfcsLookup::new(), CoalesceLookup::new());
         let resolutions = ResolutionLookup::build(&resolved);
