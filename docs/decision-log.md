@@ -6724,7 +6724,7 @@
 - **SYSTEM:** brink-db (`queries/ink_layout.rs`), brink-codegen-json (`shuffle_paths`), brink-codegen-inkb (`EmitOptions::shuffle_paths`); `.ink` and `.brink`
 - **SCOPE:** moderate
 - **WHAT:** A compile lays out every knot that has a shuffle a second time, in `Layout::Ink`, and seeds the shuffle with the path it finds. brink's own containers, their ids and the `.inkb` format don't change. The root content of all files is one piece in ink, so a shuffle there lays out all of it.
-- **MEASURED:** the ratchet goes from 5,636 to 6,636 episodes, all of them `dream_on`. Every shuffle in the test corpus has the address inkjs gives it, and so does every one in 3,000 generated stories.
+- **MEASURED:** the ratchet goes from 5,636 to 6,636 episodes, all of them `dream_on`. Every shuffle in the test corpus has the path inkjs gives it, and 5,100 generated stories play the same in both, except for #3521.
 - **COST:** nothing without a shuffle. A 742-line story with 49 shuffles in five knots compiles in 21 ms instead of 16, and again after an edit in 13 ms instead of 10. Each knot is kept between compiles.
 - **WITHOUT A PATH, A SHUFFLE STILL WORKS.** A `.brink` knot can use what ink doesn't have, such as a struct, and then has no ink layout. Its shuffles keep brink's own seed, and so would those that a bug in the layout loses. The compile succeeds and logs it. `every_shuffle_is_found_in_the_layout` makes sure the corpus has none of the second kind.
 - **PUBLISHED AGAIN:** `brink-codegen-json` and `brink-json`, because the published `brink-db` depends on them.
