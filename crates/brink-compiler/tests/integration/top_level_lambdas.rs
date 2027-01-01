@@ -115,7 +115,7 @@ fn a_parameter_takes_its_type_from_the_variable() {
         let array = format!("{declared} d: fn(Array<int>): int = |x| x.len()");
         assert_eq!(top(&array, "return d([4, 5]);").as_deref(), Ok("2"));
         let wrong = format!("{declared} d: fn(string): int = |x| x * 2");
-        assert_eq!(top(&wrong, "return 1;"), error("E174", "x"));
+        assert_eq!(top(&wrong, "return 1;"), error("E063", "x * 2"));
         let wrong = format!("{declared} d: fn(string): int = |x: int| x * 2");
         assert_eq!(top(&wrong, "return 1;"), error("E063", "d"));
         let wrong = format!("{declared} d: fn(int): int = |x, y| x * 2 + y * 2");

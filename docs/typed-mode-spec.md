@@ -321,6 +321,18 @@ is part of the same definition's execution, not a separate callable.
 ## 4. Coercion lattice in strict mode — PROPOSED
 
 - `int → float`: implicit, directional (the one ink numeric promotion).
+- **An operator has to work on its two types** (#1931): one that would stop
+  the story is `E063`, and the result has the type that the runtime gives. A
+  bool counts as a number, so `true + 1` is an `int`. RULED 2026-12-31:
+  comparing a number or a bool with text is an error too, though it runs.
+  `infer/operators.rs` holds the rules, and a test compares them with the
+  runtime's for every pair of types.
+- **A built-in function has to be able to use its arguments** (#3885): one
+  that would stop the story is `E063`. So is a value of another type than the
+  array or the map holds, as in `push(a, "x")` on an `Array<int>`, though that
+  runs. `len(xs)` and `xs.len()` are the same call, with the same type and the
+  same effects. `infer/builtins.rs` holds the rules, and a test compares them
+  with the runtime's.
 - **Condition-position int truthiness stays** (`{visited_knot: …}`,
   nonzero = true): this is core ink idiom and a strict mode that breaks
   visit-count conditionals is unusable. Scoped to condition position

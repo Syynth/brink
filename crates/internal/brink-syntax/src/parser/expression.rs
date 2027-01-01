@@ -13,48 +13,46 @@ use super::Parser;
 
 /// Precedence levels for Pratt parsing (higher binds tighter).
 ///
+/// These are ink's own levels (`RegisterExpressionOperators` in its parser),
+/// and they aren't the usual ones: `and` and `or` share a level, and so do
+/// `==` and `<`, but `-` is tighter than `+`, `/` than `*`, and `%` than `/`.
+/// So `2 * 7 / 2` is `2 * (7 / 2)` (#3888). The `.brink` parser has its own.
+///
 /// Bare `=` is NOT in the Pratt table -- assignment is handled by `logic_line`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
 enum Prec {
     None = 0,
-    Assign = 1,     // +=, -=
-    Or = 2,         // or, ||
-    And = 3,        // and, &&
-    Equality = 4,   // ==, !=
-    Comparison = 5, // <, >, <=, >=
-    HasOps = 6,     // has, hasnt, ?, !?
-    Range = 7,      // .., ..= (NS-A5 — binds tighter than ==, so `r == 1..5`
+    Assign = 1,  // +=, -=
+    Logical = 2, // and, &&, or, ||
+    Compare = 3, // ==, !=, <, >, <=, >=
+    ListOps = 4, // has, hasnt, ?, !?, ^ (list intersection in ink, not power)
+    Range = 5,   // .., ..= (NS-A5 — binds tighter than ==, so `r == 1..5`
     // compares against the range; looser than +, so
     // `lo..hi+1` ranges to the sum)
-    Add = 8,        // +, -
-    Mul = 9,        // *, /, %, mod
-    Intersect = 10, // ^ (list intersection in ink, not power)
-    Prefix = 11,    // -, !, not (unary)
-                    // Postfix (++, --) is handled without a Prec value — bumped directly in the loop.
+    Add = 6,  // +
+    Sub = 7,  // -
+    Mul = 8,  // *
+    Div = 9,  // /
+    Mod = 10, // %, mod
+    Prefix = 11, // -, !, not (unary)
+              // Postfix (++, --) is handled without a Prec value — bumped directly in the loop.
 }
 
 /// Return the infix precedence and whether the operator is right-associative.
+/// All of ink's are left-associative.
 fn infix_binding_power(kind: SyntaxKind) -> Option<(Prec, bool)> {
     Some(match kind {
         // Assignment compound ops
         PLUS_EQ | MINUS_EQ => (Prec::Assign, true),
-        // Logical or
-        KW_OR => (Prec::Or, false),
-        // Logical and
-        AMP_AMP | KW_AND => (Prec::And, false),
-        // Equality
-        EQ_EQ | BANG_EQ => (Prec::Equality, false),
-        // Comparison
-        LT | GT | LT_EQ | GT_EQ => (Prec::Comparison, false),
-        // Has / hasnt
-        QUESTION | BANG_QUESTION | KW_HAS | KW_HASNT => (Prec::HasOps, false),
-        // Additive
-        PLUS | MINUS => (Prec::Add, false),
-        // Multiplicative
-        STAR | SLASH | PERCENT | KW_MOD => (Prec::Mul, false),
-        // List intersection (right-associative)
-        CARET => (Prec::Intersect, true),
+        AMP_AMP | KW_AND | KW_OR => (Prec::Logical, false),
+        EQ_EQ | BANG_EQ | LT | GT | LT_EQ | GT_EQ => (Prec::Compare, false),
+        QUESTION | BANG_QUESTION | KW_HAS | KW_HASNT | CARET => (Prec::ListOps, false),
+        PLUS => (Prec::Add, false),
+        MINUS => (Prec::Sub, false),
+        STAR => (Prec::Mul, false),
+        SLASH => (Prec::Div, false),
+        PERCENT | KW_MOD => (Prec::Mod, false),
         _ => return None,
     })
 }
@@ -220,7 +218,7 @@ fn expression_bp(p: &mut Parser<'_, '_>, min_bp: Prec) {
 
         // `||` — two adjacent PIPE tokens = logical OR
         if p.current() == PIPE && p.nth_raw(1) == PIPE {
-            let (prec, right_assoc) = (Prec::Or, false);
+            let (prec, right_assoc) = (Prec::Logical, false);
             if prec < min_bp || (prec == min_bp && !right_assoc) {
                 break;
             }
@@ -228,7 +226,7 @@ fn expression_bp(p: &mut Parser<'_, '_>, min_bp: Prec) {
             p.bump(); // first |
             p.bump(); // second |
             p.skip_ws();
-            expression_bp(p, Prec::Or);
+            expression_bp(p, Prec::Logical);
             p.finish_node();
             continue;
         }

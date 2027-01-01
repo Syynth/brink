@@ -479,28 +479,19 @@ fn main() {
     );
 }
 
-/// Review finding on issue #1909: `infer_ufcs_free_fn_result` records its
-/// call-graph edge ([`Self::record_call_edge`] in `infer/body.rs`) *before*
-/// the struct-receiver gate that declines a field-call site's result type —
-/// see that function's own "Why the edge is recorded before the receiver is
-/// even typed" doc. This pins the consequence directly: a struct receiver
-/// whose shape declares an `Fn`-typed field of the called name (so D1 says
-/// field access wins outright, and [`UfcsVerdict::FieldCall`] is the real
-/// verdict) still records a call-graph edge to a same-named, matching-arity
-/// free function that is never actually invoked. That is a deliberate,
-/// safe-direction over-approximation — the recorded call graph is a
-/// *superset* of the real one, never a subset — and this test pins both
-/// halves: the result type stays `Unknown` (the free function's return type
-/// never leaks into the field-call site), and the edge is recorded anyway.
+/// A field that holds a function wins over a function of the same name. The call
+/// has the type that the field's function returns, and the call graph has an
+/// edge to the other function all the same: whether the field exists isn't
+/// always known when that is built (`InferPass::infer_method_call`).
 #[test]
 fn a_shadowed_free_function_still_gets_a_call_edge_despite_the_field_winning() {
     let source = "\
 struct Guest {
-  greet: fn(int): int
+  greet: fn(int): string
 }
 
 fn greet(g, loudness) {
-  return loudness;
+  return loudness + 1;
 }
 
 fn caller() {
@@ -548,14 +539,11 @@ fn caller() {
         .copied()
         .expect("free fn greet");
 
-    // The result type does NOT leak the free function's return type: the
-    // struct-receiver gate declines, so `caller`'s inferred return stays
-    // Unknown, never `int` (`greet`'s declared return type).
     let caller_body = inference.bodies.get(&caller_id).expect("caller body");
     assert_eq!(
         caller_body.return_ty,
-        brink_analyzer::Ty::Unknown,
-        "the struct-receiver gate must decline the result type"
+        brink_analyzer::Ty::String,
+        "the type that the field's function returns"
     );
 
     // The call edge IS recorded anyway — the documented over-approximation.

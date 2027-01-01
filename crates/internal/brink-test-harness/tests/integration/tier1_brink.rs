@@ -1427,7 +1427,7 @@ fn remove_on_an_array_faults() {
 fn remove_at_on_a_map_faults() {
     // The split's other half: `remove_at` no longer accepts a map.
     let source = "VAR m: Map<string, int> = #{}\n~ {\n    m = #{\"a\": 1}\n    remove_at(m, 0)\n}\nDone.\n-> END\n";
-    let err = run_to_error(source);
+    let err = run_to_error_gradual(source);
     assert!(
         matches!(err, brink_runtime::RuntimeError::NotIndexable("map")),
         "expected NotIndexable(\"map\"), got {err:?}"
@@ -1450,7 +1450,7 @@ fn insert_array_index_out_of_bounds_faults() {
 #[test]
 fn contains_on_a_non_collection_faults() {
     let source = "VAR n = 5\n~ {\n    temp b = contains(n, 5)\n}\nDone.\n-> END\n";
-    let err = run_to_error(source);
+    let err = run_to_error_gradual(source);
     assert!(
         matches!(err, brink_runtime::RuntimeError::NotIndexable("int")),
         "expected NotIndexable, got {err:?}"
@@ -1468,7 +1468,7 @@ fn contains_on_a_non_collection_faults() {
 #[test]
 fn len_on_a_non_collection_faults() {
     let source = "VAR n = 5\n~ {\n    temp x = len(n)\n}\nDone.\n-> END\n";
-    let err = run_to_error(source);
+    let err = run_to_error_gradual(source);
     assert!(
         matches!(err, brink_runtime::RuntimeError::NotIndexable("int")),
         "expected NotIndexable, got {err:?}"
@@ -1537,7 +1537,7 @@ fn values_on_a_non_collection_faults() {
 #[test]
 fn push_on_a_non_collection_faults() {
     let source = "VAR arr = 0\n~ {\n    arr = 5\n    push(arr, 1)\n}\nDone.\n-> END\n";
-    let err = run_to_error(source);
+    let err = run_to_error_gradual(source);
     assert!(
         matches!(err, brink_runtime::RuntimeError::NotIndexable("int")),
         "expected NotIndexable, got {err:?}"
@@ -1596,7 +1596,7 @@ fn map_index_set_with_non_key_domain_float_faults() {
 #[test]
 fn map_insert_with_non_key_domain_float_key_faults() {
     let source = "VAR m: Map<string, int> = #{}\n~ {\n    m = #{\"a\": 1}\n    insert(m, 3.5, 9)\n}\nDone.\n-> END\n";
-    let err = run_to_error(source);
+    let err = run_to_error_gradual(source);
     assert!(
         matches!(err, brink_runtime::RuntimeError::InvalidMapKeyType("float")),
         "expected InvalidMapKeyType(\"float\"), got {err:?}"
@@ -1606,7 +1606,7 @@ fn map_insert_with_non_key_domain_float_key_faults() {
 #[test]
 fn map_remove_with_non_key_domain_float_key_faults() {
     let source = "VAR m: Map<string, int> = #{}\n~ {\n    m = #{\"a\": 1}\n    remove(m, 3.5)\n}\nDone.\n-> END\n";
-    let err = run_to_error(source);
+    let err = run_to_error_gradual(source);
     assert!(
         matches!(err, brink_runtime::RuntimeError::InvalidMapKeyType("float")),
         "expected InvalidMapKeyType(\"float\"), got {err:?}"
@@ -2299,7 +2299,7 @@ fn char_at_negative_index_is_a_turn_terminating_fault() {
 #[test]
 fn char_at_on_a_non_string_is_a_turn_terminating_fault() {
     let src = "~ temp c = char_at(5, 0)\nUnreachable {c}.\n-> END\n";
-    let err = run_expecting_fault(src).expect("char_at on a non-string must fault");
+    let err = run_expecting_fault_gradual(src).expect("char_at on a non-string must fault");
     assert!(
         matches!(err, brink_runtime::RuntimeError::NotIndexable("int")),
         "expected NotIndexable, got {err:?}"
@@ -2309,7 +2309,7 @@ fn char_at_on_a_non_string_is_a_turn_terminating_fault() {
 #[test]
 fn char_at_with_a_non_int_index_is_a_turn_terminating_fault() {
     let src = "~ temp c = char_at(\"hi\", \"x\")\nUnreachable {c}.\n-> END\n";
-    let err = run_expecting_fault(src).expect("non-int char_at index must fault");
+    let err = run_expecting_fault_gradual(src).expect("non-int char_at index must fault");
     assert!(
         matches!(
             err,
@@ -2948,7 +2948,7 @@ fn min_over_structs_without_compare_impl_is_not_orderable() {
     let src = "STRUCT Point = #{\n    x: float,\n    y: float,\n}\n\
                ~ temp a = #[Point#{x: 1.0, y: 1.0}, Point#{x: 2.0, y: 2.0}]\n\
                ~ temp x = min(a)\nUnreachable {x}.\n-> END\n";
-    let err = run_expecting_fault(src).expect("min over structs must fault");
+    let err = run_expecting_fault_gradual(src).expect("min over structs must fault");
     assert!(
         matches!(
             err,

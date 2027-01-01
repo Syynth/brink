@@ -270,6 +270,26 @@ impl TowerTy {
         }
     }
 
+    /// The type of a component, such as `v.x` or `m.x_axis`. The same names
+    /// as `tower_ops::tower_component` in the runtime.
+    #[must_use]
+    pub fn component(self, name: &str) -> Option<Ty> {
+        let (count, column) = match self {
+            TowerTy::Vec2 => (2, None),
+            TowerTy::Vec3 => (3, None),
+            TowerTy::Vec4 | TowerTy::Quat => (4, None),
+            TowerTy::Mat2 => (2, Some(TowerTy::Vec2)),
+            TowerTy::Mat3 => (3, Some(TowerTy::Vec3)),
+            TowerTy::Mat4 => (4, Some(TowerTy::Vec4)),
+        };
+        let axis = match column {
+            Some(_) => name.strip_suffix("_axis")?,
+            None => name,
+        };
+        let position = ["x", "y", "z", "w"].iter().position(|n| *n == axis)?;
+        (position < count).then(|| column.map_or(Ty::Float, Ty::Tower))
+    }
+
     /// Resolve a tower type name (`vec2` … `mat4`) to its kind.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {

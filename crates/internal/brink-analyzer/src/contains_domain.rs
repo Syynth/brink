@@ -57,10 +57,7 @@
 //! knot/stitch (its finalized `InferredSig::return_ty`), or an `Index`
 //! (recursing into its base's array-element/map-value type). This is the
 //! "far more cases" the issue's own re-scoping note anticipated for the
-//! **container** and for a **global-valued needle** — see the "deliberately
-//! excluded shapes" section below for the one reach `classify_expr_ty`
-//! promises in general but this specific call shape can't actually use: a
-//! local temp/param-valued *needle*.
+//! **container** and for the **needle**.
 //!
 //! # Precision over recall: deliberately excluded shapes
 //!
@@ -78,34 +75,13 @@
 //!   `Unknown`/`Conflicted` receiver might resolve to either at runtime, so
 //!   guessing "map" would risk a false positive against legitimate array
 //!   code. Only a **provably** map-typed first argument is in scope.
-//! - **A needle whose type is int/string/bool but disagrees with the
-//!   map's own declared key type** (e.g. a `string` needle against a
-//!   statically `Map<int, _>` receiver) is deliberately **not** flagged.
-//!   #580's ruling — and this companion — is about the *general* runtime
-//!   key domain (`MapKey`'s three variants), not a specific map's declared
-//!   `K`; a mismatch there is a different, narrower claim (it depends on
-//!   trusting the map's static `K` never diverging from its runtime
-//!   contents) that risks exactly the false-positive-on-legitimate-code
-//!   failure mode the issue's own text warns is worse than a miss.
+//! - **A needle whose type is int/string/bool but isn't the map's own key
+//!   type** (a `string` looked up in a `Map<int, _>`): that is an `E063`
+//!   ([`crate::infer`]'s `builtins`), and this pass is about what no map can
+//!   have as a key.
 //! - **`contains_value(m, v)`** (map *values*, `MapContainsValue`) is a
 //!   different verb with no key-domain restriction at all — out of scope
 //!   by construction (this pass only matches the literal name `contains`).
-//! - **A local `temp`/param used as the *needle*** (never the container —
-//!   see the tests) is structurally unreachable, discovered empirically
-//!   while writing this module's own test suite: `infer::body`'s
-//!   pre-existing `"contains"` arm (unrelated to this issue — it exists so
-//!   `intrinsic_fault_discharged` can prove a call total) calls
-//!   `self.observe(needle, key_ty)` at every `contains` call site, which
-//!   *unifies* the needle-local's finalized `BodyTypes::locals` entry with
-//!   the container's own key type right there. A needle-local with an
-//!   independently-established different type doesn't surface as "provably
-//!   mismatched" — it unifies to `Ty::Conflicted`, filtered by "Unknown
-//!   never disagrees"; a needle-local with no independent type simply
-//!   *becomes* the container's key type and so can never disagree with it
-//!   either. This is flagged as scope discovered beyond #582, not worked
-//!   around here — closing it would mean reading the needle's
-//!   pre-observation type from a separate snapshot, a change to the shared
-//!   inference substrate outside this issue's fence.
 //! - **Gradual-mode projects** get no static signal from this pass at all
 //!   (see the module doc's inference-substrate note above) — the runtime
 //!   `false` return is the only residual there, unchanged from #580.
@@ -589,39 +565,15 @@ mod tests {
         assert!(diags.is_empty(), "{diags:?}");
     }
 
-    // ── local temp/param NEEDLE: structurally unreachable, by design ─────
-    //
-    // Unlike `conversions`/`range_refinement`'s own local-temp fixtures, a
-    // local `temp`/param used as `contains`'s *needle* (never its
-    // container) can never be caught provably-mismatched here — discovered
-    // empirically while writing this suite, not a gap introduced by this
-    // pass. `infer::body`'s own pre-existing `"contains"` arm (unrelated to
-    // this issue — it exists to let `intrinsic_fault_discharged` prove a
-    // call total) calls `self.observe(needle, key_ty)` at every `contains`
-    // call site, which *unifies* the needle-local's finalized
-    // `BodyTypes::locals` entry with the container's own key/element type
-    // right there. A local whose independent uses already established a
-    // different concrete type doesn't surface as "provably mismatched" —
-    // it unifies to `Ty::Conflicted` instead, which this pass (like every
-    // sibling in the family) treats as unclassifiable ("Unknown never
-    // disagrees"). A local with no independent type simply *becomes* the
-    // container's key type, so it can never disagree with it either. Net
-    // effect: this pass's local-needle reach is limited to what it can
-    // prove empty (`Unknown`) — never a genuine positive. Flagged as scope
-    // discovered beyond #582 rather than worked around here (would need a
-    // needle-specific pre-observation type snapshot, a change to shared
-    // inference substrate well outside this issue's fence).
+    // ── local temp/param needle ──────────────────────────────────────────
 
     #[test]
-    fn temp_array_needle_never_fires_self_unifies_or_conflicts() {
+    fn a_temp_array_needle_is_an_e152() {
         let diags = check_all(
             "=== main ===\n~ temp xs = #[1, 2]\n~ x = contains(#{1: \"a\"}, xs)\n-> DONE\n",
         );
-        assert!(
-            diags.is_empty(),
-            "a temp needle self-unifies/Conflicts against the container's key type, per the \
-             `infer::body` `contains` arm — see this test's module-doc-adjacent comment: {diags:?}"
-        );
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert!(diags[0].message.contains("array"), "{:?}", diags[0].message);
     }
 
     #[test]
@@ -636,128 +588,26 @@ mod tests {
     }
 
     #[test]
-    fn stitch_local_temp_needle_never_fires_self_unifies_or_conflicts() {
+    fn a_temp_needle_in_a_stitch_is_an_e152() {
         let diags = check_all(
             "=== room ===\n= inside\n~ temp xs = #[1, 2]\n\
              ~ x = contains(#{1: \"a\"}, xs)\n-> DONE\n",
         );
-        assert!(diags.is_empty(), "{diags:?}");
+        assert_eq!(diags.len(), 1, "{diags:?}");
     }
 
-    // ─── issue #2793: the ordinary (non-lambda) fn/knot annotated-param
-    // half of #2786's `BodyTypes::locals` visibility fix — an UNWANTED
-    // result flagged, not a new true positive ──────────────────────────
-
-    /// #2793 audit: confirms — with an executable pin, not just prose — the
-    /// gap this file's own module doc already records ("A local `temp`/param
-    /// used as the *needle* … is structurally unreachable, discovered
-    /// empirically … `self.observe(needle, key_ty)` … flagged as scope
-    /// discovered beyond #582, not worked around here"). #2793 asks each of
-    /// the six `BodyTypes::locals` consumers to be re-audited for #2786's
-    /// annotated-param visibility specifically; for this file the answer is
-    /// that #2786 cannot help at all here, for the *same*, already-known
-    /// reason — an *ordinary* `fn`/knot param's own written annotation is
-    /// no more visible to E152 at this position than an unannotated one
-    /// ever was. Same shape as `coalesce.rs`'s own
-    /// `annotated_fn_param_non_option_lhs_of_or_is_not_visible_to_e066`
-    /// (independently rediscovered there before this pre-existing doc note
-    /// was found here) — the mid-walk `observe` write beats the post-walk
-    /// annotation overlay to `pass.locals`, and the overlay's `contains_key`
-    /// #1912 firewall (correctly guarding the *re-bound-temp* case) then has
-    /// no way to tell that entry apart from a legitimate one, so it never
-    /// overlays `k`'s real `float` annotation on top. The lambda-param path
-    /// is immune (see `lambda_param_own_annotation_still_flags_a_genuine_out_of_domain_needle`
-    /// alongside this test), because `BodyTypes::lambda_locals` has a
-    /// parameter's written type, whatever the walk did to `pass.locals`.
-    ///
-    /// Net effect, pinned here: `k: float` passed directly as
-    /// `contains(#{1: "a"}, k)`'s needle records `k`'s finalized local type
-    /// as `Int` — the container's own key type, in-domain — and raises no
-    /// `E152` at all, even though `float` is provably outside a
-    /// `Map<int, _>`'s key domain.
-    ///
-    /// Like `coalesce.rs`'s sibling finding, this is exactly the case
-    /// `docs/typed-mode-spec.md` §2's **RULED (issue #1912)** paragraph
-    /// already carves out — an intrinsic's sibling-argument `observe`
-    /// (named there verbatim) is an evidence-producing position that
-    /// deliberately never consults the annotation fallback, and this test
-    /// does not reopen or contradict that ruling. What's new, not already
-    /// covered by #1912: the walk-*assumed* container-key shape this arm
-    /// back-propagates onto the needle gets exported as the param's own
-    /// final signature type, which then contradicts the written annotation
-    /// at a downstream CHECK consumer (`annotations::mismatches` / E063)
-    /// for a non-exempt annotated type — see the `k: string` variant below.
-    ///
-    /// **Load-bearing caveat (review finding, #2819):** this fixture's
-    /// "no diagnostic at all" is not just E152's own silence — it also
-    /// depends on `k: float` being the *one* legal directional coercion
-    /// `annotations::mismatches`'s `report_if_mismatched` exempts
-    /// (`unify(Float, Int) == Float`, pinned independently by
-    /// `annotations::tests::mismatches_is_silent_for_the_legal_int_to_float_coercion`).
-    /// Swap the annotation to `k: string` and the identical mid-walk
-    /// pre-emption instead surfaces as `E063` at the annotation site — see
-    /// the sibling test immediately below. So "silent" here does not
-    /// generalize to every disagreeing annotation at this needle position;
-    /// it generalizes to E152 specifically staying silent, while whether
-    /// *any* diagnostic fires at all still depends on which annotated type
-    /// was written.
+    /// The type that is written on a parameter is the one that counts.
     #[test]
-    fn annotated_fn_param_out_of_domain_needle_against_a_literal_container_is_not_visible_to_e152()
-    {
-        let src = "=== main(k: float) ===\n~ x = contains(#{1: \"a\"}, k)\n-> DONE\n";
-        let (hir, index, resolutions, inference) = build_with_inference(src);
-        let body = inference.bodies.values().next().expect("one inferable def");
-        assert_eq!(
-            body.locals.values().next(),
-            Some(&Ty::Int),
-            "documents the gap: the container's own key type, not `k`'s \
-             real `float` annotation, is what the finalized local reflects: \
-             {:?}",
-            body.locals
-        );
-        let diags = check(&[(FileId(0), &hir)], &index, &inference, &resolutions);
-        assert!(
-            diags.is_empty(),
-            "documents the gap: no E152 fires despite `k: float` disagreeing \
-             with `contains`'s int-keyed domain here: {diags:?}"
-        );
-        // And this specific silence is not "no diagnostic anywhere" — it
-        // is silent only because `float` is the one type `assignable`
-        // exempts. `annotations::mismatches` still stays silent too, for
-        // that exact reason (this fixture pins the load-bearing dependency
-        // named above).
-        let mismatch_diags =
-            crate::annotations::mismatches(&[(FileId(0), &hir)], &index, &inference, None);
-        assert!(mismatch_diags.is_empty(), "{mismatch_diags:?}");
-    }
-
-    /// Same fixture, `k: string` instead of `k: float`: not exempted by
-    /// `assignable`'s legal-coercion carve-out, so the same mid-walk
-    /// pre-emption that silences E152 above surfaces here as `E063` at the
-    /// annotation site — a different (and worse) diagnostic than a correct
-    /// E152 at the `contains` call would be, not silence. Prevents the
-    /// `float` fixture's silence from being read as "an annotated needle
-    /// disagreement here is never visible to *any* check" — it depends on
-    /// which type was written.
-    #[test]
-    fn annotated_fn_param_out_of_domain_needle_against_a_literal_container_surfaces_as_e063_for_a_non_exempt_annotation()
-     {
-        let src = "=== main(k: string) ===\n~ x = contains(#{1: \"a\"}, k)\n-> DONE\n";
-        let (hir, index, resolutions, inference) = build_with_inference(src);
-        let diags = check(&[(FileId(0), &hir)], &index, &inference, &resolutions);
-        assert!(
-            diags.is_empty(),
-            "E152 itself still never sees this position: {diags:?}"
-        );
-        let mismatch_diags =
-            crate::annotations::mismatches(&[(FileId(0), &hir)], &index, &inference, None);
-        assert_eq!(mismatch_diags.len(), 1, "{mismatch_diags:?}");
-        assert_eq!(mismatch_diags[0].code, DiagnosticCode::E063);
-        assert_eq!(
-            mismatch_diags[0].message,
-            "annotated type `string` disagrees with the type inferred from usage (`int`)",
-            "{mismatch_diags:?}"
-        );
+    fn a_param_needle_has_its_written_type() {
+        for (ty, fires) in [("float", 1), ("string", 0)] {
+            let src = format!("=== main(k: {ty}) ===\n~ x = contains(#{{1: \"a\"}}, k)\n-> DONE\n");
+            let (hir, index, resolutions, inference) = build_with_inference(&src);
+            let files = [(FileId(0), &hir)];
+            let diags = check(&files, &index, &inference, &resolutions);
+            assert_eq!(diags.len(), fires, "{ty}: {diags:?}");
+            let mismatches = crate::annotations::mismatches(&files, &index, &inference, None);
+            assert!(mismatches.is_empty(), "{ty}: {mismatches:?}");
+        }
     }
 
     #[test]

@@ -247,16 +247,18 @@ impl<B: BodyBackend> Integrate<LogicLineOutput> for ContentAccumulator<B> {
     }
 }
 
-impl<B: BodyBackend> Integrate<Stmt> for ContentAccumulator<B> {
-    fn integrate(&mut self, stmt: Stmt) -> HandleResult {
+impl<B: BodyBackend> Integrate<Vec<Stmt>> for ContentAccumulator<B> {
+    fn integrate(&mut self, diverts: Vec<Stmt>) -> HandleResult {
         let spring = brink_ir::hir::spacing::spring_before_divert(&self.parts, &[]);
         self.flush();
         if let Some(spring) = spring {
             self.backend.push_stmt(spring);
         }
-        self.last_returned_to_line = stmt.returns_to_line();
+        self.last_returned_to_line = diverts.last().is_some_and(Stmt::returns_to_line);
         self.last_pushed_was_content = false;
-        self.backend.push_stmt(stmt);
+        for divert in diverts {
+            self.backend.push_stmt(divert);
+        }
         HandleResult::Block
     }
 }

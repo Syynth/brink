@@ -20,7 +20,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_compiler::{AnalysisOptions, Dialect};
+use brink_compiler::{AnalysisOptions, Dialect, TypePolicy};
 use brink_format::Value;
 use brink_runtime::{DotNetRng, RuntimeError, Step, Story};
 use proptest::prelude::*;
@@ -28,8 +28,13 @@ use proptest::prelude::*;
 /// Compile `source` under the brink dialect and return a linked, unstarted
 /// `Story`.
 fn compile(source: &str) -> Story<DotNetRng> {
+    compile_with_types(source, TypePolicy::Strict)
+}
+
+fn compile_with_types(source: &str, types: TypePolicy) -> Story<DotNetRng> {
     let options = AnalysisOptions {
         dialect: Dialect::Brink,
+        types: Some(types),
         ..AnalysisOptions::default()
     };
     let compile_msg = format!("compile error for:\n{source}");
@@ -244,7 +249,7 @@ fn fault_during_field_rmw_does_not_touch_unrelated_globals() {
 #[test]
 fn fault_during_field_push_on_non_collection_leaves_root_unchanged() {
     let source = "STRUCT Bag = #{\n    items: int,\n    tag: int,\n}\nVAR a: Bag = Bag#{items: 0, tag: 0}\n~ {\n    a = Bag#{items: 5, tag: 7}\n    push(a.items, 1)\n}\n{a.tag}\n-> END\n";
-    let mut story = compile(source);
+    let mut story = compile_with_types(source, TypePolicy::Gradual);
     let err = run_to_completion_or_fault(&mut story).expect_err("pushing onto an int field faults");
     assert!(
         matches!(err, RuntimeError::NotIndexable("int")),

@@ -364,6 +364,34 @@ is a compile error under strict (`E078`) and a runtime fault under
 gradual. `string(x)` accepts every value and never fails: it's the same
 display form interpolation uses.
 
+**An operator has to work on its two types.** Joining text is fine
+(`"day " + 3`), and a bool counts as 0 or 1 in arithmetic. What would stop the
+story, such as `"a" - 1`, `"a" < "b"` or `+` on two arrays, is `E063`. So is
+comparing a number with text, which is usually a mistake. If you do mean the
+number's text, write `string(coins) == "12"`:
+
+```ink,error(E063)
+VAR coins = 12
+{coins == "12": He nods.}
+-> END
+```
+
+`+=` follows the same rules, and may not change the variable's type:
+`~ coins += " gold"` is an error, because `coins` would hold text.
+
+**A built-in function has to be able to use what you give it.** `len(3)` would
+stop the story, so it is `E063`. So is putting a value of another type in an
+array or a map, or looking for one there:
+
+```ink,error(E063)
+VAR prices = #[3, 5]
+~ push(prices, "seven")
+-> END
+```
+
+A function that you pass to `map`, `filter` and the like has to take what is in
+the array, and return what they need: a `bool` for `filter`.
+
 **Interpolation is universal, not a coercion.** `{x}` accepts every type
 under both policies — display was never part of the type lattice to begin
 with.

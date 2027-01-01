@@ -1462,19 +1462,19 @@ fn e142_as_binding_on_a_non_option_condition() {
 /// as the `-ref` case, but via a different LIR choke point).
 #[test]
 fn e143_as_binding_is_immutable() {
-    for (suffix, write) in [
-        ("as-imm-assign", "n = 1;"),
-        ("as-imm-compound", "n += 1;"),
-        ("as-imm-mutator", "pop(n);"),
+    for (suffix, value, write) in [
+        ("as-imm-assign", "1", "n = 1;"),
+        ("as-imm-compound", "1", "n += 1;"),
+        ("as-imm-mutator", "[1]", "pop(n);"),
         // Native `ref` is a parameter-position marker (`fn bump(ref x)`),
         // not a call-site keyword: an argument at a `ref` parameter's
         // position is auto-ref'd from its bare path, so this reaches the
         // same `lower_ref_path_call_arg` choke point as the ink-dialect's
         // explicit `heal(ref t, 5)` spelling would.
-        ("as-imm-ref", "bump(n);"),
+        ("as-imm-ref", "1", "bump(n);"),
     ] {
         let source = format!(
-            "fn bump(ref x) {{\n  x = x + 1;\n}}\n\nflow main() ~{{\n  if some(1) as n {{\n    \
+            "fn bump(ref x) {{\n  x = x + 1;\n}}\n\nflow main() ~{{\n  if some({value}) as n {{\n    \
              {write}\n  }}\n}}\n"
         );
         let err = compile_native(suffix, &source, AnalysisOptions::default())
@@ -2057,14 +2057,8 @@ fn ufcs_call_with_matching_arg_types_is_unaffected_by_e063() {
 
 // ─── E063 through the PreludeDesugar UFCS spelling (issue #1919) ───────
 //
-// The E063-through-UFCS block above (issue #1881) only reaches a
-// `FreeFnDesugar`/`FreeFnAutoRef` verdict — a T1b/NS stdlib prelude verb
-// (`xs.push(v)`, `m.get(k)`, …) has no `DefinitionId`/declared param list to
-// compare against (`UfcsVerdict::PreludeDesugar`'s own doc), so it stayed
-// unchecked: `ufcs::UfcsVisitor::check_ufcs_prelude_arg_types` is the
-// missing piece, keying the expected argument type off the receiver's own
-// container type (an array's element type, a map's key/value types) instead
-// of a declared signature.
+// A built-in function has no declared parameters to compare with. What it takes
+// is in `infer::builtins`, for `push(xs, v)` and `xs.push(v)` alike.
 //
 // Native (`.brink`) fixtures, same reasoning as every other UFCS block in
 // this file: UFCS is native-only by construction.
@@ -2474,19 +2468,14 @@ fn e152_in_domain_needle_is_not_flagged() {
     );
 }
 
-/// The precision-critical exclusion this pass' own module doc leads with:
-/// an `Array` receiver has no key-domain restriction at all (structural
-/// element containment against any type), so a float needle against one
-/// must never be flagged.
+/// An array holds any type of value, so what is wrong with a needle of another
+/// type is not that it can't be a key.
 #[test]
 fn e152_array_receiver_is_never_flagged() {
     let source = "=== main ===\n~ temp x = contains(#[1, 2], 3.5)\n-> DONE\n";
-    let out = compile(source, strict_options()).unwrap_or_else(|e| panic!("must compile: {e:?}"));
-    assert!(
-        out.warnings.iter().all(|d| d.code != DiagnosticCode::E152),
-        "an array receiver must never fire E152, got: {:?}",
-        out.warnings
-    );
+    let err = compile(source, strict_options()).map(|_| ()).unwrap_err();
+    let codes: Vec<_> = errors_of(err).iter().map(|d| d.code).collect();
+    assert_eq!(codes, [DiagnosticCode::E063]);
 }
 
 /// An author-defined `contains` knot shadows the builtin (T1b-surface-spec
@@ -2842,13 +2831,8 @@ fn e166_block_declaration_surface_and_content_param_both_compile_clean() {
 //
 // A UFCS-desugared call's *result type* escaped strict inference as
 // `Unknown` where the byte-equivalent direct-call spelling inferred
-// cleanly: `infer::body::infer_call`'s multi-segment branch returned
-// `Ty::Unknown` outright, because `brink-analyzer::ufcs` — the pass that
-// knows what the call desugars to — is type-directed and runs *after*
-// inference. `infer::body::InferPass::infer_ufcs_free_fn_result` re-derives
-// the free-function half of that verdict inline (see its own doc for what
-// it deliberately declines), so the desugar target's return type reaches
-// the call expression.
+// cleanly. `infer::body::InferPass::infer_method_call` finds out what the call
+// means and gives it the type of the direct call.
 //
 // Native (`.brink`) fixtures, same reasoning as the E063/E149-through-UFCS
 // blocks above: UFCS is native-only by construction.
@@ -2924,7 +2908,7 @@ fn ufcs_result_ty_is_not_derived_for_a_wrong_arity_desugar() {
         diags.iter().any(|d| d.code == DiagnosticCode::E031),
         "expected the desugar's own arity error, got: {diags:?}"
     );
-    // The arity gate in `infer_ufcs_free_fn_result` is what this test is
+    // The arity gate in `infer_method_call` is what this test is
     // actually named for: without it, `n.double(7)` would still type as
     // `int` (arity mismatches aside) and `caller`'s return type would infer
     // cleanly, leaving only the desugar's own `E031` — this assertion is
