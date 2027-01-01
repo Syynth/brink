@@ -50,6 +50,8 @@ use brink_ir::{
     Diagnostic, DocBlock, FileId, HirFile, ResolutionMap, SymbolIndex, SymbolKind, SymbolManifest,
 };
 
+use brink_source_tree::Language;
+
 use crate::determinism::LookupSet;
 
 use super::{
@@ -892,7 +894,7 @@ pub(crate) fn conventions_projection_query(
     // file's own `hir.dispatch_handlers` is a real, documented LIMITATION,
     // not a design choice that makes this query honestly complete: `!name`
     // dispatch is itself file-local at the LANGUAGE level
-    // (`hir::lower_native::element`'s own module doc, "Deliberately not
+    // (`brink_frontend_native::element`'s own module doc, "Deliberately not
     // here" — a `!name` handler is reachable only from lines in the SAME
     // file it's declared in, wherever that file is), so this projection —
     // which only ever reads the ONE configured conventions module's file —
@@ -1581,7 +1583,7 @@ pub(crate) fn subset_analysis_query<'db>(
     let mut resolutions = brink_ir::ResolutionMap::new();
     let mut scopes: BTreeMap<FileId, brink_analyzer::ImportScope> = BTreeMap::new();
     for ((source, _), &(file_id, hir, manifest, _)) in lowered.iter().zip(&files) {
-        let is_ink = super::file_language(source.path(db)) == super::Language::Ink;
+        let is_ink = Language::of(source.path(db)) == Language::Ink;
         let declared_module = match module_map.get(&file_id) {
             Some(resolved) => resolved.declared.then(|| resolved.name.clone()),
             None => hir.module.as_ref().map(|m| m.name.clone()),

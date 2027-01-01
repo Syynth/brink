@@ -1,38 +1,25 @@
-//! Extract-selection ops — lift selected lines into a new knot or function (#315 H).
+//! Lift selected lines into a new knot or function (#315 H).
 //!
-//! Two backend ops, both session-aware and safe-by-default (#316):
+//! - [`extract_to_knot`] makes a knot or flow, and calls it as a tunnel, so the
+//!   story comes back to where the lines were. If they end with a divert, it
+//!   wouldn't, and the call is a plain divert.
+//! - [`extract_to_function`] makes a function, and calls it: as text if the
+//!   selection is one line of text, as a statement otherwise.
 //!
-//! - [`extract_to_knot`] lifts the selected lines into a new top-level
-//!   `=== name ===` knot and replaces the selection with a **tunnel** call
-//!   `-> name ->`, so control flows into the extracted content and returns to
-//!   the call site.
-//! - [`extract_to_function`] lifts the selection into a new
-//!   `=== function name() ===` and replaces it with the call — `{name()}` when
-//!   the selection is a single value expression, or `~ name()` when it reads as
-//!   a statement.
+//! The selection grows to whole lines, and the new declaration goes at the end of
+//! the file. What to extract and when to refuse is decided here, for both
+//! languages. `brink_ir::source_tools` writes the text.
 //!
-//! Both compute a full-file rewrite and run the op-agnostic breakage gate
-//! ([`gate_with_source`]): extraction can pull weave/gather labels or
-//! local/temp references out of scope, so any diagnostics the edit *would*
-//! introduce travel out in [`StructuralResult::introduced`] and the op is
-//! marked unsafe. v1 does **not** auto-thread parameters — an out-of-scope
-//! local surfaces as a diagnostic for the author to resolve.
-//!
-//! ## Deterministic choices (documented, per spec)
-//!
-//! - **Placement.** The new declaration is appended at the **end of the file**
-//!   (after a blank-line separator). This keeps placement independent of where
-//!   the selection lives and never splits an existing knot.
-//! - **Selection snapping.** The byte range is **snapped to whole lines** — the
-//!   start expands back to its line start, the end expands forward to the end of
-//!   its line (including the trailing newline when present). Extraction operates
-//!   on lines, not partial tokens.
-//! - **Header crossing.** A selection that (after snapping) **intersects a knot
-//!   or stitch header line is rejected** ([`ExtractError::CrossesHeader`]).
-//!   Extraction moves body content; it never relocates a declaration header.
+//! No parameters are passed along. If the lines use a local from outside them, the
+//! result says so in [`StructuralResult::introduced`], like anything else the edit
+//! would break.
 
-use brink_syntax::ast::{AstNode as _, KnotDef};
+use brink_ir::hir::visit::{ContentContext, HirVisitor, visit};
+use brink_ir::source_tools::{Body, CallForm, Cut, Declaration, DeclarationKind, dedent};
+use brink_ir::{Choice, Content, Divert, HirFile, Knot, LambdaExpr, Provenance, Return, Stmt};
+use rowan::{TextRange, TextSize};
 
+use crate::language::source_tools;
 use crate::session::IdeSession;
 use crate::structural_result::{StructuralResult, gate_with_source};
 
@@ -43,8 +30,8 @@ pub enum ExtractError {
     FileNotFound,
     #[error("empty selection: nothing to extract")]
     EmptySelection,
-    #[error("selection crosses a knot or stitch header")]
-    CrossesHeader,
+    #[error(transparent)]
+    Cut(#[from] Cut),
     #[error("name collision: '{0}' already exists as a top-level knot")]
     NameCollision(String),
     #[error("name collision: '{0}' already exists as a variable, const, or list")]
@@ -53,15 +40,22 @@ pub enum ExtractError {
     InvalidName(String),
     #[error("selection cannot be a function body: it contains a divert, choice, or gather")]
     IllegalFunctionBody,
+    #[error("selection returns from the knot or function it is in")]
+    Returns,
+    #[error("selection leaves or restarts the loop it is in")]
+    LeavesLoop,
+    #[error("only functions can be called from here: extract to a function instead")]
+    OnlyFunctionsHere,
+    #[error("selection has tags for the line after it, which a function can't add")]
+    TagsInFunction,
 }
 
-/// Extract the selected lines into a new top-level `=== name ===` knot,
-/// replacing the selection with a tunnel call `-> name ->`.
+/// Extract the selected lines into a new knot or flow, and go to it in their place.
+/// The story comes back, unless the lines end with a divert.
 ///
-/// `path` names the primary file; `start`/`end` are byte offsets into its
-/// source (snapped to whole lines); `name` is the new knot's name. Returns the
-/// rewritten primary source plus the breakage the extraction introduces (per
-/// the #316 gate). The session is not mutated.
+/// `path` names the file; `start`/`end` are byte offsets into its source; `name`
+/// is the new knot's name. Returns the rewritten source plus the breakage the
+/// extraction introduces (per the #316 gate). The session is not mutated.
 ///
 /// # Errors
 /// See [`ExtractError`].
@@ -72,27 +66,11 @@ pub fn extract_to_knot(
     end: usize,
     name: &str,
 ) -> Result<StructuralResult, ExtractError> {
-    let source = session
-        .source(session.file_id(path).ok_or(ExtractError::FileNotFound)?)
-        .ok_or(ExtractError::FileNotFound)?;
-
-    let plan = plan_extraction(source, start, end, name)?;
-
-    // Replace the selection with a tunnel call, indentation preserved.
-    let call_line = format!("{}-> {name} ->\n", plan.indent);
-    let new_source = rebuild(source, &plan, &call_line, ExtractKind::Knot, name);
-
-    Ok(gated(session, path, new_source))
+    extract(session, path, (start, end), name, DeclarationKind::Knot)
 }
 
-/// Extract the selected lines into a new `=== function name() ===`, replacing
-/// the selection with the call.
-///
-/// The call form is chosen deterministically from the selection: a single
-/// value expression (one non-empty line, no statement/divert/choice markers)
-/// becomes an inline `{name()}`; anything else becomes a statement `~ name()`.
-/// v1 does not thread parameters — references to enclosing locals/temps that
-/// fall out of scope surface as introduced diagnostics.
+/// Extract the selected lines into a new function, and call it in their place.
+/// See [`extract_to_knot`] for the parameters.
 ///
 /// # Errors
 /// See [`ExtractError`].
@@ -103,180 +81,235 @@ pub fn extract_to_function(
     end: usize,
     name: &str,
 ) -> Result<StructuralResult, ExtractError> {
-    let source = session
-        .source(session.file_id(path).ok_or(ExtractError::FileNotFound)?)
-        .ok_or(ExtractError::FileNotFound)?;
-
-    let plan = plan_extraction(source, start, end, name)?;
-
-    // Ink functions cannot divert or present choices/gathers (WritingWithInk.md
-    // §Functions). A selection that contains any of those markers would produce
-    // a structurally-illegal function body; refuse rather than silently accept
-    // it as "safe". (extract_to_knot has no such restriction — a knot may divert
-    // and branch freely.)
-    if selection_has_flow_control(&plan.selected) {
-        return Err(ExtractError::IllegalFunctionBody);
-    }
-
-    let call_line = if is_value_expression(&plan.selected) {
-        format!("{}{{{name}()}}\n", plan.indent)
-    } else {
-        format!("{}~ {name}()\n", plan.indent)
-    };
-    let new_source = rebuild(source, &plan, &call_line, ExtractKind::Function, name);
-
-    Ok(gated(session, path, new_source))
+    extract(session, path, (start, end), name, DeclarationKind::Function)
 }
 
-// ── Internals ────────────────────────────────────────────────────────
-
-#[derive(Clone, Copy)]
-enum ExtractKind {
-    Knot,
-    Function,
-}
-
-/// The computed plan for an extraction: the snapped selection window, the
-/// extracted text, and the indentation of the first selected line (reused for
-/// the replacement call so it lands at the same nesting).
-struct ExtractionPlan {
-    sel_start: usize,
-    sel_end: usize,
-    selected: String,
-    indent: String,
-}
-
-/// Validate the request and compute the snapped window + extracted text.
-fn plan_extraction(
-    source: &str,
-    start: usize,
-    end: usize,
+fn extract(
+    session: &IdeSession,
+    path: &str,
+    (start, end): (usize, usize),
     name: &str,
-) -> Result<ExtractionPlan, ExtractError> {
+    kind: DeclarationKind,
+) -> Result<StructuralResult, ExtractError> {
+    let db = session.db();
+    let file = session.file_id(path).ok_or(ExtractError::FileNotFound)?;
+    let source = session.source(file).ok_or(ExtractError::FileNotFound)?;
+    let tree = db.syntax_tree(file).ok_or(ExtractError::FileNotFound)?;
+    let hir = db.hir(file).ok_or(ExtractError::FileNotFound)?;
+    let tools = source_tools(path);
+
     if !is_valid_name(name) {
         return Err(ExtractError::InvalidName(name.to_owned()));
     }
-
-    let (lo, hi) = (start.min(end), start.max(end));
-    // A caret (zero-width selection) has nothing to extract; require a real span.
-    if lo == hi {
+    let (start, end) = (start.min(end), start.max(end));
+    if start == end {
         return Err(ExtractError::EmptySelection);
     }
-    let (sel_start, sel_end) = snap_to_lines(source, lo, hi);
-    if sel_start >= sel_end {
-        return Err(ExtractError::EmptySelection);
-    }
-
-    let parse = brink_syntax::parse(source);
-    let tree = parse.tree();
-    let knots: Vec<KnotDef> = tree.knots().collect();
-
-    // Reject if the snapped selection intersects any knot or stitch header line.
-    for knot in &knots {
-        if let Some(h) = knot.header()
-            && ranges_intersect(sel_start, sel_end, h.syntax().text_range())
-        {
-            return Err(ExtractError::CrossesHeader);
-        }
-        if let Some(body) = knot.body() {
-            for stitch in body.stitches() {
-                if let Some(h) = stitch.header()
-                    && ranges_intersect(sel_start, sel_end, h.syntax().text_range())
-                {
-                    return Err(ExtractError::CrossesHeader);
-                }
-            }
-        }
-    }
-
-    // Name collision with an existing top-level knot.
-    if knots
-        .iter()
-        .any(|k| k.header().and_then(|h| h.name()).as_deref() == Some(name))
-    {
-        return Err(ExtractError::NameCollision(name.to_owned()));
-    }
-
-    // Name collision with a declared VAR / CONST / LIST. The analyzer does not
-    // model var↔knot/function clashes, so the #316 overlay gate cannot catch
-    // this — but the op knows the new name up front, so reject it deterministically
-    // here. Both extract-to-knot and extract-to-function introduce a top-level
-    // symbol that would shadow / clash with a global of the same name.
-    let name_clashes = tree
-        .var_decls()
-        .filter_map(|v| v.name())
-        .chain(tree.const_decls().filter_map(|c| c.name()))
-        .chain(tree.list_decls().filter_map(|l| l.name()))
-        .any(|n| n == name);
-    if name_clashes {
-        return Err(ExtractError::VarCollision(name.to_owned()));
-    }
-
-    let selected = source[sel_start..sel_end].to_owned();
+    let (start, end) = snap_to_lines(source, start, end);
+    let selected = &source[start..end];
     if selected.trim().is_empty() {
         return Err(ExtractError::EmptySelection);
     }
-    let indent = leading_indent(source, sel_start);
+    let lines = text_range(start, end).ok_or(ExtractError::EmptySelection)?;
+    let body = tools.body_at(tree, lines)?;
+    check_name(hir, name)?;
 
-    Ok(ExtractionPlan {
-        sel_start,
-        sel_end,
-        selected,
-        indent,
-    })
-}
-
-/// Rebuild the full source: selection replaced by `call_line`, and the new
-/// declaration appended at end of file (after a blank-line separator).
-fn rebuild(
-    source: &str,
-    plan: &ExtractionPlan,
-    call_line: &str,
-    kind: ExtractKind,
-    name: &str,
-) -> String {
-    let header = match kind {
-        ExtractKind::Knot => format!("=== {name} ===\n"),
-        ExtractKind::Function => format!("=== function {name}() ===\n"),
+    let end = TextSize::of(source[..end].trim_end());
+    let found = Found::in_lines(hir, lines, end);
+    if found.returns {
+        return Err(ExtractError::Returns);
+    }
+    if found.exits_loop {
+        return Err(ExtractError::LeavesLoop);
+    }
+    let (kind, form) = match kind {
+        DeclarationKind::Knot | DeclarationKind::Tunnel => {
+            if body == Body::Code || found.in_function {
+                return Err(ExtractError::OnlyFunctionsHere);
+            }
+            if found.ends_away {
+                (DeclarationKind::Knot, CallForm::Divert)
+            } else {
+                (DeclarationKind::Tunnel, CallForm::Tunnel)
+            }
+        }
+        DeclarationKind::Function if found.leaves => return Err(ExtractError::IllegalFunctionBody),
+        DeclarationKind::Function if found.only_tags => return Err(ExtractError::TagsInFunction),
+        DeclarationKind::Function if body == Body::Prose && found.text && one_line(selected) => {
+            (kind, CallForm::Text)
+        }
+        DeclarationKind::Function => (kind, CallForm::Statement(body)),
     };
 
-    // The extracted body is the selection with its common indentation stripped
-    // to the left margin (a top-level decl body is not nested). A knot body must
-    // return to its caller — a tunnel returns via `->` at the end.
-    let mut body = dedent(&plan.selected);
-    if !body.ends_with('\n') {
-        body.push('\n');
+    let mut moved = dedent(selected);
+    if !moved.ends_with('\n') {
+        moved.push('\n');
     }
+    let mut new_source = format!(
+        "{}{}{}\n{}",
+        &source[..start],
+        leading_indent(selected),
+        tools.call(name, form),
+        &source[usize::from(lines.end())..]
+    );
+    if !new_source.ends_with('\n') {
+        new_source.push('\n');
+    }
+    if !new_source.ends_with("\n\n") {
+        new_source.push('\n');
+    }
+    new_source.push_str(&tools.declaration(&Declaration {
+        kind,
+        name,
+        lines: &moved,
+        body,
+        indent: &brink_project_config::indent_unit(session.project_settings().indent),
+    }));
 
-    let mut out = String::with_capacity(source.len() + header.len() + body.len() + 8);
-    out.push_str(&source[..plan.sel_start]);
-    out.push_str(call_line);
-    out.push_str(&source[plan.sel_end..]);
-
-    // Separator before the appended declaration.
-    if !out.ends_with('\n') {
-        out.push('\n');
-    }
-    if !out.ends_with("\n\n") {
-        out.push('\n');
-    }
-    out.push_str(&header);
-    out.push_str(&body);
-    if matches!(kind, ExtractKind::Knot) {
-        // A tunnel returns to its call site via the `->->` statement.
-        out.push_str("->->\n");
-    }
-    out
-}
-
-/// Run the #316 breakage gate over the rewritten source and package the result.
-fn gated(session: &IdeSession, path: &str, new_source: String) -> StructuralResult {
     let introduced = gate_with_source(session, path, &new_source, &[]);
-    StructuralResult {
+    Ok(StructuralResult {
         new_source: Some(new_source),
         cross_file_edits: Vec::new(),
         safe: introduced.is_empty(),
         introduced,
+    })
+}
+
+/// The analyzer doesn't report a variable and a knot with the same name, so the
+/// breakage check can't.
+fn check_name(hir: &HirFile, name: &str) -> Result<(), ExtractError> {
+    if hir.knots.iter().any(|knot| knot.name.text == name) {
+        return Err(ExtractError::NameCollision(name.to_owned()));
+    }
+    let taken = (hir.variables.iter().map(|var| &var.name))
+        .chain(hir.constants.iter().map(|constant| &constant.name))
+        .chain(hir.lists.iter().map(|list| &list.name))
+        .any(|other| other.text == name);
+    if taken {
+        return Err(ExtractError::VarCollision(name.to_owned()));
+    }
+    Ok(())
+}
+
+/// What the story does in some lines.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a separate thing that the lines do"
+)]
+struct Found {
+    lines: TextRange,
+    /// Where the last of `lines` ends, without the space after it.
+    end: TextSize,
+    /// Ends with a divert that the story always gets to.
+    ends_away: bool,
+    /// Goes somewhere else, or offers a choice. A function can't.
+    leaves: bool,
+    /// Ends the knot or function that the lines are in.
+    returns: bool,
+    /// Has a `break` or `continue` for a loop around the lines.
+    exits_loop: bool,
+    /// Shows text.
+    text: bool,
+    /// Has a line that is nothing but tags.
+    only_tags: bool,
+    /// Is in a function.
+    in_function: bool,
+    /// How many lambdas in `lines` we are in. Their returns are their own.
+    lambdas: usize,
+    /// How many choices in `lines` we are in.
+    choices: usize,
+    /// How many loops in `lines` we are in.
+    loops: usize,
+}
+
+impl Found {
+    fn in_lines(hir: &HirFile, lines: TextRange, end: TextSize) -> Self {
+        let mut found = Self {
+            lines,
+            end,
+            ends_away: false,
+            choices: 0,
+            leaves: false,
+            returns: false,
+            exits_loop: false,
+            text: false,
+            only_tags: false,
+            in_function: false,
+            lambdas: 0,
+            loops: 0,
+        };
+        visit(hir, &mut found);
+        found
+    }
+
+    fn has(&self, ptr: Provenance) -> bool {
+        self.lines.contains(ptr.text_range().start())
+    }
+}
+
+impl HirVisitor for Found {
+    fn visit_exprs(&self) -> bool {
+        true
+    }
+
+    fn enter_knot(&mut self, knot: &Knot) {
+        self.in_function |= knot.is_function && knot.ptr.text_range().contains_range(self.lines);
+    }
+
+    fn enter_stmt(&mut self, stmt: &Stmt) {
+        match stmt {
+            Stmt::Divert(Divert { ptr: Some(ptr), .. }) if self.has(*ptr) => {
+                self.leaves = true;
+                self.ends_away |= self.choices == 0 && ptr.text_range().end() >= self.end;
+            }
+            Stmt::TunnelCall(call) => self.leaves |= self.has(call.ptr),
+            Stmt::ThreadStart(thread) => self.leaves |= self.has(thread.ptr),
+            Stmt::Conditional(conditional) => self.text |= self.has(conditional.ptr),
+            Stmt::Sequence(sequence) => self.text |= self.has(sequence.ptr),
+            _ => {}
+        }
+    }
+
+    fn enter_choice(&mut self, choice: &Choice) {
+        let has = self.has(choice.ptr);
+        self.leaves |= has;
+        self.choices += usize::from(has);
+    }
+
+    fn exit_choice(&mut self, choice: &Choice) {
+        self.choices -= usize::from(self.has(choice.ptr));
+    }
+
+    fn enter_content(&mut self, content: &Content, _: ContentContext) {
+        if content.parts.is_empty() {
+            self.only_tags |= content.tags.iter().any(|tag| self.has(tag.ptr));
+        } else {
+            self.text |= content.ptr.is_some_and(|ptr| self.has(ptr));
+        }
+    }
+
+    fn enter_return(&mut self, ret: &Return) {
+        self.returns |= self.lambdas == 0 && ret.ptr.is_some_and(|ptr| self.has(ptr));
+    }
+
+    fn enter_loop(&mut self, ptr: Provenance) {
+        self.loops += usize::from(self.has(ptr));
+    }
+
+    fn exit_loop(&mut self, ptr: Provenance) {
+        self.loops -= usize::from(self.has(ptr));
+    }
+
+    fn visit_loop_exit(&mut self, ptr: Provenance) {
+        self.exits_loop |= self.loops == 0 && self.has(ptr);
+    }
+
+    fn enter_lambda(&mut self, lambda: &LambdaExpr) {
+        self.lambdas += usize::from(self.has(lambda.ptr));
+    }
+
+    fn exit_lambda(&mut self, lambda: &LambdaExpr) {
+        self.lambdas -= usize::from(self.has(lambda.ptr));
     }
 }
 
@@ -300,103 +333,23 @@ fn snap_to_lines(source: &str, lo: usize, hi: usize) -> (usize, usize) {
     (start, end)
 }
 
-/// The leading whitespace of the line containing `offset` (its indentation).
-fn leading_indent(source: &str, offset: usize) -> String {
-    let line_start = source[..offset.min(source.len())]
-        .rfind('\n')
-        .map_or(0, |i| i + 1);
-    let line = &source[line_start..];
-    line.chars()
-        .take_while(|c| *c == ' ' || *c == '\t')
-        .collect()
+fn text_range(start: usize, end: usize) -> Option<TextRange> {
+    Some(TextRange::new(
+        TextSize::try_from(start).ok()?,
+        TextSize::try_from(end).ok()?,
+    ))
 }
 
-/// Strip the common leading indentation from every non-blank line of `text`.
-fn dedent(text: &str) -> String {
-    let min_indent = text
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| l.len() - l.trim_start().len())
-        .min()
-        .unwrap_or(0);
-    if min_indent == 0 {
-        return text.to_owned();
-    }
-    let mut out = String::with_capacity(text.len());
-    for (i, line) in text.lines().enumerate() {
-        if i > 0 {
-            out.push('\n');
-        }
-        if line.len() >= min_indent && !line.trim().is_empty() {
-            out.push_str(&line[min_indent..]);
-        } else {
-            out.push_str(line.trim_start());
-        }
-    }
-    if text.ends_with('\n') {
-        out.push('\n');
-    }
-    out
+fn one_line(text: &str) -> bool {
+    text.trim().lines().count() == 1
 }
 
-/// Whether the selection reads as a single inline value expression — one
-/// non-empty logical line with no statement (`~`), divert (`->`), choice
-/// (`*`/`+`), or gather (`-`) marker. Used to pick `{name()}` over `~ name()`.
-fn is_value_expression(selected: &str) -> bool {
-    let lines: Vec<&str> = selected.lines().filter(|l| !l.trim().is_empty()).collect();
-    if lines.len() != 1 {
-        return false;
-    }
-    let t = lines[0].trim_start();
-    // Statement / control markers ⇒ not a value expression.
-    !(t.starts_with('~')
-        || t.starts_with("->")
-        || t.starts_with('*')
-        || t.starts_with('+')
-        || t.starts_with('-')
-        || t.starts_with('='))
+/// The spaces and tabs that `text` starts with.
+fn leading_indent(text: &str) -> &str {
+    &text[..text.len() - text.trim_start_matches([' ', '\t']).len()]
 }
 
-/// Whether the selection contains ink flow-control that is illegal inside a
-/// function body: a divert (`->`, including tunnel `->->` / `-> knot ->`), a
-/// choice (`*` / `+` at line start), or a gather (`-` at line start, but not a
-/// logic line `~`). Used to reject function extraction of a non-function-shaped
-/// selection. This is intentionally conservative — a leading marker or an
-/// anywhere-`->` flags the selection.
-fn selection_has_flow_control(selected: &str) -> bool {
-    for line in selected.lines() {
-        let t = line.trim_start();
-        if t.is_empty() {
-            continue;
-        }
-        // A divert / tunnel anywhere on the line (`-> knot`, `text -> knot`,
-        // `->->`). Functions cannot divert at all.
-        if t.contains("->") {
-            return true;
-        }
-        // Line-leading choice or gather markers. `-` is a gather unless it is the
-        // start of a `->` divert (already handled above) or a logic line marker
-        // (`~`). A bare leading `-` (followed by space or content) is a gather.
-        let first = t.as_bytes().first().copied();
-        match first {
-            Some(b'*' | b'+') => return true,
-            Some(b'-') => {
-                // Not `->` (handled above); a leading `-` is a gather.
-                return true;
-            }
-            _ => {}
-        }
-    }
-    false
-}
-
-/// Two half-open byte windows overlap.
-fn ranges_intersect(a_start: usize, a_end: usize, r: rowan::TextRange) -> bool {
-    let (r_start, r_end): (usize, usize) = (r.start().into(), r.end().into());
-    a_start < r_end && r_start < a_end
-}
-
-/// A syntactically valid extraction target name (ink identifier).
+/// A syntactically valid extraction target name.
 fn is_valid_name(name: &str) -> bool {
     let mut chars = name.chars();
     match chars.next() {
@@ -537,7 +490,10 @@ mod tests {
         let start = line_start(src, "Content.");
         let end = line_start(src, "-> END");
         let r = extract_to_knot(&s, "main.ink", start, end, "x");
-        assert!(matches!(r, Err(super::ExtractError::CrossesHeader)));
+        assert!(matches!(
+            r,
+            Err(super::ExtractError::Cut(super::Cut::Header))
+        ));
     }
 
     #[test]
@@ -608,7 +564,8 @@ mod tests {
         let r = extract_to_function(&s, "main.ink", start, end, "f");
         assert!(
             matches!(r, Err(super::ExtractError::IllegalFunctionBody)),
-            "divert in function body rejected"
+            "divert in function body rejected: {:?}",
+            r.as_ref().err()
         );
         // extract_to_knot has no such restriction — the same selection is fine.
         let k = extract_to_knot(&s, "main.ink", start, end, "f");
@@ -666,20 +623,283 @@ mod tests {
         r.introduced.iter().map(|d| d.code.as_str()).collect()
     }
 
+    /// Extract the lines of `src` between two `|` marks. The marks are not part of it.
+    fn marked(
+        path: &str,
+        src: &str,
+        kind: super::DeclarationKind,
+    ) -> Result<crate::structural_result::StructuralResult, super::ExtractError> {
+        let start = src.find('|').expect("a start");
+        let end = src.rfind('|').expect("an end") - 1;
+        let mut s = IdeSession::new();
+        s.update_and_analyze(path, src.replace('|', ""));
+        super::extract(&s, path, (start, end), "lifted", kind)
+    }
+
+    /// Extract, and check that the story is safe, tells the same and looks right.
+    fn lifts(path: &str, src: &str, kind: super::DeclarationKind, expected: &str) {
+        let result = marked(path, src, kind).expect("extracts");
+        let new_source = result.new_source.as_deref().expect("a new source");
+        assert_eq!(new_source, expected);
+        assert!(result.safe, "{:?}", codes(&result));
+        let before = run_story_at(path, &src.replace('|', ""));
+        assert_ne!(before.len(), 0, "the story says something");
+        assert_eq!(run_story_at(path, new_source), before);
+    }
+
+    fn refuses(path: &str, src: &str, kind: super::DeclarationKind) -> String {
+        marked(path, src, kind).err().expect(src).to_string()
+    }
+
+    use super::DeclarationKind::{Function, Tunnel};
+
+    #[test]
+    fn native_lines_become_a_flow() {
+        lifts(
+            "story.brink",
+            "flow main() {\n  |One.\n\n  Two.\n|  Three.\n  -> END\n}\n",
+            Tunnel,
+            "flow main() {\n  -> lifted ->\n  Three.\n  -> END\n}\n\nflow lifted() {\n    One.\n\n    Two.\n    return\n}\n",
+        );
+    }
+
+    #[test]
+    fn native_text_becomes_a_function_with_a_text_body() {
+        lifts(
+            "story.brink",
+            "flow main() {\n  |One.\n|  Three.\n  -> END\n}\n",
+            Function,
+            "flow main() {\n  {lifted()}\n  Three.\n  -> END\n}\n\nfn lifted() >{\n    One.\n}\n",
+        );
+    }
+
+    #[test]
+    fn native_logic_lines_become_a_call_for_effect() {
+        lifts(
+            "story.brink",
+            "var gold = 1\n\nflow main() {\n  |~ gold += 1\n  ~ gold += 2\n|  Gold {gold}.\n  -> END\n}\n",
+            Function,
+            "var gold = 1\n\nflow main() {\n  ~ lifted()\n  Gold {gold}.\n  -> END\n}\n\nfn lifted() >{\n    ~ gold += 1\n    ~ gold += 2\n}\n",
+        );
+    }
+
+    #[test]
+    fn native_statements_become_a_function_with_a_code_body() {
+        lifts(
+            "story.brink",
+            "var gold = 1\n\nfn earn() {\n  if gold > 0 {\n    |gold += 1;\n    gold += 2;\n|  }\n}\n\nflow main() {\n  ~ earn()\n  Gold {gold}.\n  -> END\n}\n",
+            Function,
+            "var gold = 1\n\nfn earn() {\n  if gold > 0 {\n    lifted();\n  }\n}\n\nflow main() {\n  ~ earn()\n  Gold {gold}.\n  -> END\n}\n\nfn lifted() {\n    gold += 1;\n    gold += 2;\n}\n",
+        );
+    }
+
+    #[test]
+    fn native_whole_blocks_can_be_lifted() {
+        lifts(
+            "story.brink",
+            "flow main() {\n  |{if 1 > 0 {\n    Yes.\n  } else {\n    No.\n  }}\n|  Three.\n  -> END\n}\n",
+            Tunnel,
+            "flow main() {\n  -> lifted ->\n  Three.\n  -> END\n}\n\nflow lifted() {\n    {if 1 > 0 {\n      Yes.\n    } else {\n      No.\n    }}\n    return\n}\n",
+        );
+    }
+
+    #[test]
+    fn native_selections_that_cannot_be_lifted_are_refused() {
+        let cuts = "selection cuts through a block";
+        let outside = "selection isn't inside a flow or function";
+        let returns = "selection returns from the knot or function it is in";
+        for (src, kind, why) in [
+            (
+                "flow main() {\n  {if 1 > 0 {\n    |Yes.\n  }}\n|  -> END\n}\n",
+                Tunnel,
+                cuts,
+            ),
+            (
+                "flow main() {\n  {if 1 > 0 {\n    Yes.\n  |} else {\n|    No.\n  }}\n}\n",
+                Tunnel,
+                cuts,
+            ),
+            (
+                "flow main() {\n  {?\n    |* [A] {\n|      B.\n    }\n  }\n}\n",
+                Tunnel,
+                cuts,
+            ),
+            (
+                "flow main() {\n  {&\n    |- One.\n|    - Two.\n  }\n}\n",
+                Tunnel,
+                cuts,
+            ),
+            ("|flow main() {\n|  One.\n}\n", Tunnel, cuts),
+            ("flow main() {\n  |One.\n}\n|", Tunnel, cuts),
+            ("flow main() {\n  /* a\n  |b */ One.\n|}\n", Tunnel, cuts),
+            ("|flow main() {\n  One.\n}\n|", Tunnel, outside),
+            ("|var x = 1\n|flow main() {\n  One.\n}\n", Function, outside),
+            ("fn f() {\n  |return 2;\n|}\n", Function, returns),
+            (
+                "fn f() {\n  |2\n|}\n",
+                Function,
+                "selection has the value of the function it is in",
+            ),
+            (
+                "fn f() {\n  while true {\n    |break;\n|  }\n}\n",
+                Function,
+                "selection leaves or restarts the loop it is in",
+            ),
+            ("flow f() {\n  |One.\n  return\n|}\n", Tunnel, returns),
+            (
+                "fn f() {\n  |let a = 2;\n|}\n",
+                Tunnel,
+                "only functions can be called from here: extract to a function instead",
+            ),
+            (
+                "flow main() {\n  |One.\n  -> END\n|}\n",
+                Function,
+                "selection cannot be a function body: it contains a divert, choice, or gather",
+            ),
+        ] {
+            assert_eq!(refuses("story.brink", src, kind), why, "{src}");
+        }
+    }
+
+    #[test]
+    fn a_return_in_a_lambda_is_the_lambdas_own() {
+        let src = "fn f() {\n  |let g = |q: int| {\n    return q + 1;\n  };\n|}\n";
+        let src = src.replacen("|q: int|", "#", 1);
+        let start = src.find('|').expect("a start");
+        let end = src.rfind('|').expect("an end") - 1;
+        let source = src.replace('|', "").replace('#', "|q: int|");
+        let mut s = IdeSession::new();
+        s.update_and_analyze("story.brink", source);
+        let end = end + "|q: int|".len() - 1;
+        assert!(extract_to_function(&s, "story.brink", start, end, "lifted").is_ok());
+    }
+
+    #[test]
+    fn what_would_break_is_reported() {
+        // A local from outside the lines.
+        let src = "flow main() {\n  ~ let a = 2\n  |Two is {a}.\n|  -> END\n}\n";
+        let result = marked("story.brink", src, Function).expect("extracts");
+        assert!(!result.safe, "{:?}", result.new_source);
+        // A name that can't be one: the new file has syntax errors.
+        let mut s = IdeSession::new();
+        let src = "flow main() {\n  One.\n  -> END\n}\n";
+        s.update_and_analyze("story.brink", src.to_owned());
+        let start = line_start(src, "One.");
+        let result =
+            extract_to_knot(&s, "story.brink", start, start + 4, "while").expect("extracts");
+        assert!(!result.safe);
+    }
+
+    #[test]
+    fn choices_stay_with_their_gather() {
+        let why = "selection separates choices that belong together";
+        for src in [
+            "* A\n* B\n|- Both.\n|After.\n-> END\n",
+            "|* A\n* B\n|- Both.\n-> END\n",
+            "* A\n|* B\n- Both.\n|-> END\n",
+            "|* A\n  Under A.\n|* B\n",
+            "- one\n|** A\n** B\n-- deep\n|- two\n-> END\n",
+            "- one\n** A\n-- deep\n|- two\n|* C\n-> END\n",
+            "|* A\n* B\n|  Under B.\n",
+            "* A\n  |** B\n|* C\n- Both.\n-> END\n",
+        ] {
+            assert_eq!(refuses("main.ink", src, Tunnel), why, "{src}");
+        }
+        for src in [
+            "|* A\n* B\n- Both.\n|After.\n-> END\n",
+            "* A\n  |** B\n  -- Inner.\n|* C\n- Both.\n-> END\n",
+            "* A\n* B\n- Both.\n|After.\n|-> END\n",
+            "* A\n  |Under A.\n|* B\n- Both.\n-> END\n",
+        ] {
+            let result = marked("main.ink", src, Tunnel);
+            assert!(result.is_ok(), "{src}: {:?}", result.err());
+        }
+    }
+
+    #[test]
+    fn an_ink_selection_keeps_blocks_and_returns_whole() {
+        assert_eq!(
+            refuses(
+                "main.ink",
+                "{ 1:\n  |- 1: One.\n|  - 2: Two.\n}\n-> END\n",
+                Tunnel
+            ),
+            "selection cuts through a block"
+        );
+        let returns = "selection returns from the knot or function it is in";
+        for (src, kind) in [
+            ("-> END\n=== function f() ===\n|~ return 2\n|", Function),
+            ("-> k ->\n-> END\n=== k ===\n|Hi.\n->->\n|", Tunnel),
+        ] {
+            assert_eq!(refuses("main.ink", src, kind), returns, "{src}");
+        }
+    }
+
+    #[test]
+    fn a_function_gets_functions_and_text_gets_tags() {
+        assert_eq!(
+            refuses(
+                "main.ink",
+                "-> END\n=== function f() ===\n|Hi.\n|~ return 1\n",
+                Tunnel
+            ),
+            "only functions can be called from here: extract to a function instead"
+        );
+        assert_eq!(
+            refuses("main.ink", "|# mood\n|Hi.\n-> END\n", Function),
+            "selection has tags for the line after it, which a function can't add"
+        );
+    }
+
+    #[test]
+    fn lines_that_go_elsewhere_do_not_come_back() {
+        lifts(
+            "story.brink",
+            "flow main() {\n  One.\n  |Two.\n  -> END\n|}\n",
+            Tunnel,
+            "flow main() {\n  One.\n  -> lifted\n}\n\nflow lifted() {\n    Two.\n    -> END\n}\n",
+        );
+        lifts(
+            "main.ink",
+            "One.\n|Two.\n-> end\n|=== end ===\nThree.\n-> END\n",
+            Tunnel,
+            "One.\n-> lifted\n=== end ===\nThree.\n-> END\n\n=== lifted ===\nTwo.\n-> end\n",
+        );
+        // These only go elsewhere sometimes.
+        for src in ["|* A -> END\n|", "|{ 1 > 2: -> END }\n|Two.\n-> END\n"] {
+            let result = marked("main.ink", src, Tunnel).expect("extracts");
+            let new_source = result.new_source.expect("a new source");
+            assert!(new_source.starts_with("-> lifted ->\n"), "{new_source}");
+        }
+    }
+
+    #[test]
+    fn an_ink_conditional_can_be_a_function() {
+        lifts(
+            "main.ink",
+            "|{ 1 > 0:\n  - One.\n  - else: Two.\n}\n|Three.\n-> END\n"
+                .replace("  - One.", "  One.")
+                .as_str(),
+            Function,
+            "~ lifted()\nThree.\n-> END\n\n=== function lifted() ===\n{ 1 > 0:\n  One.\n  - else: Two.\n}\n",
+        );
+    }
+
     /// Compile + link + run a single-file story to its terminal, collecting the
     /// visible text of every emitted line.
     fn run_story(src: &str) -> Vec<String> {
-        let out = brink_compiler::compile("main.ink", |p| {
-            if p == "main.ink" {
-                Ok(src.to_owned())
-            } else {
-                Err(std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    p.to_owned(),
-                ))
-            }
-        })
-        .expect("compile");
+        run_story_at("main.ink", src)
+    }
+
+    fn run_story_at(path: &str, src: &str) -> Vec<String> {
+        let tree = brink_db::InMemory::new([(path.to_owned(), src.to_owned())].into());
+        let env = brink_environment::Project::load(
+            &tree,
+            path,
+            &brink_environment::OptionOverrides::default(),
+        )
+        .expect("load");
+        let out = brink_environment::compile(&env).expect("compile");
         let (program, line_tables) = brink_runtime::link(&out.data).expect("link");
         let mut story = brink_runtime::Story::<brink_runtime::FastRng>::new(
             std::sync::Arc::new(program),

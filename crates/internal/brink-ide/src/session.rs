@@ -619,7 +619,7 @@ impl IdeSession {
     pub fn line_contexts(
         &self,
         file: FileId,
-    ) -> Option<Arc<Vec<brink_ir::hir::line_context::LineContext>>> {
+    ) -> Option<Arc<Vec<brink_source_info::line_context::LineContext>>> {
         self.db.line_contexts(file)
     }
 
@@ -628,7 +628,7 @@ impl IdeSession {
     pub fn semantic_tokens(
         &self,
         file: FileId,
-    ) -> Option<Arc<Vec<brink_ir::semantic_tokens::RawToken>>> {
+    ) -> Option<Arc<Vec<brink_source_info::semantic_tokens::RawToken>>> {
         self.db.semantic_tokens(file)
     }
 
@@ -642,7 +642,7 @@ impl IdeSession {
         &self,
         file: FileId,
         key: &str,
-    ) -> Option<Vec<brink_ir::hir::line_context::LineContext>> {
+    ) -> Option<Vec<brink_source_info::line_context::LineContext>> {
         self.db.segment_line_contexts_slice(file, key)
     }
 
@@ -653,7 +653,7 @@ impl IdeSession {
         &self,
         file: FileId,
         key: &str,
-    ) -> Option<Vec<brink_ir::semantic_tokens::RawToken>> {
+    ) -> Option<Vec<brink_source_info::semantic_tokens::RawToken>> {
         self.db.segment_semantic_tokens_slice_fast(file, key)
     }
 
@@ -662,7 +662,7 @@ impl IdeSession {
         &self,
         file: FileId,
         key: &str,
-    ) -> Option<Vec<brink_ir::semantic_tokens::RawToken>> {
+    ) -> Option<Vec<brink_source_info::semantic_tokens::RawToken>> {
         self.db.segment_semantic_tokens_slice(file, key)
     }
 
@@ -701,6 +701,15 @@ impl IdeSession {
     /// Get the underlying project database (for queries that need it).
     pub fn db(&self) -> &ProjectDb {
         &self.db
+    }
+
+    /// The file at `path`, for an editor tool to work on.
+    pub fn open_file(&self, path: &str) -> Option<crate::OpenFile<'_>> {
+        Some(crate::OpenFile {
+            db: &self.db,
+            file: self.file_id(path)?,
+            indent: self.project_settings().indent,
+        })
     }
 
     /// The project's analysis — the db's memoized `analysis_query` (option
@@ -1014,39 +1023,7 @@ impl IdeSession {
         self.db.file_path(id)
     }
 
-    /// Get the parse tree root for a file.
-    ///
-    /// This always runs the **ink** frontend, regardless of the file's
-    /// extension (`ProjectDb::parse`'s doc comment: `parse()` "stays
-    /// ink-typed and untouched for the LSP/IDE ink path"). A native
-    /// (`.brink`) file's *real* CST — the one its own HIR/resolutions were
-    /// built from — is [`syntax_root_native`](Self::syntax_root_native); a
-    /// caller presenting syntax to a user (semantic tokens, folding, ...)
-    /// must check [`is_native`](Self::is_native) and use that instead, or it
-    /// ends up classifying the ink-parsed garbage tree ink's grammar
-    /// produces from native source text (issue #2280).
-    pub fn syntax_root(&self, id: FileId) -> Option<brink_syntax::SyntaxNode> {
-        self.db.parse(id).map(brink_syntax::Parse::syntax)
-    }
-
-    /// Get the native (`.brink`) parse tree root for a file (issue #2280) —
-    /// the native sibling of [`syntax_root`](Self::syntax_root), backed by
-    /// `ProjectDb::parse_native` (the same native CST `lowered_query` builds
-    /// this file's HIR/resolutions from, so ranges from this root line up
-    /// with [`crate::semantic_tokens`]'s resolution index). `None` for a
-    /// file this session hasn't loaded, same as `syntax_root`.
-    pub fn syntax_root_native(&self, id: FileId) -> Option<brink_syntax_native::SyntaxNode> {
-        self.db
-            .parse_native(id)
-            .map(brink_syntax_native::Parse::syntax)
-    }
-
-    /// Whether `id` is a native (`.brink`) module rather than an ink file
-    /// (issue #2280) — a thin pass-through to `ProjectDb::is_native`, so a
-    /// query-layer caller (`brink-web`'s `semantic_tokens_impl`, ...) can
-    /// pick [`syntax_root`](Self::syntax_root) vs
-    /// [`syntax_root_native`](Self::syntax_root_native) without reaching
-    /// past this session into the db directly.
+    /// Whether `id` is a `.brink` file rather than an `.ink` one.
     pub fn is_native(&self, id: FileId) -> bool {
         self.db.is_native(id)
     }

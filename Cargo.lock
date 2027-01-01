@@ -2295,6 +2295,8 @@ name = "brink-analyzer"
 version = "0.0.17"
 dependencies = [
  "brink-format",
+ "brink-frontend-ink",
+ "brink-frontend-native",
  "brink-ir",
  "brink-syntax",
  "brink-syntax-native",
@@ -2313,7 +2315,6 @@ dependencies = [
  "brink-db",
  "brink-driver",
  "brink-environment",
- "brink-fmt",
  "brink-format",
  "brink-ide",
  "brink-intl",
@@ -2349,6 +2350,7 @@ dependencies = [
  "brink-compiler",
  "brink-driver",
  "brink-format",
+ "brink-frontend-ink",
  "brink-ir",
  "brink-runtime",
  "brink-syntax",
@@ -2366,8 +2368,11 @@ dependencies = [
  "brink-analyzer",
  "brink-codegen-inkb",
  "brink-format",
+ "brink-frontend-ink",
+ "brink-frontend-native",
  "brink-ir",
  "brink-project-config",
+ "brink-source-info",
  "brink-source-tree",
  "brink-syntax",
  "brink-syntax-native",
@@ -2410,17 +2415,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "brink-fmt"
-version = "0.0.17"
-dependencies = [
- "brink-ir",
- "brink-project-config",
- "brink-syntax",
- "insta",
- "rowan",
-]
-
-[[package]]
 name = "brink-format"
 version = "0.0.17"
 dependencies = [
@@ -2437,15 +2431,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "brink-frontend-ink"
+version = "0.0.17"
+dependencies = [
+ "brink-ir",
+ "brink-syntax",
+ "rowan",
+]
+
+[[package]]
+name = "brink-frontend-native"
+version = "0.0.17"
+dependencies = [
+ "brink-ir",
+ "brink-syntax-native",
+ "regex",
+ "regex-syntax",
+ "rowan",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "brink-gen"
 version = "0.0.17"
 dependencies = [
  "brink-compiler",
- "brink-fmt",
  "brink-opt",
  "brink-respell",
  "brink-runtime",
  "brink-test-harness",
+ "brink-tools-ink",
  "proptest",
 ]
 
@@ -2457,13 +2472,17 @@ dependencies = [
  "brink-compiler",
  "brink-db",
  "brink-environment",
- "brink-fmt",
  "brink-format",
+ "brink-frontend-ink",
+ "brink-frontend-native",
  "brink-ir",
  "brink-project-config",
  "brink-runtime",
+ "brink-source-info",
  "brink-syntax",
  "brink-syntax-native",
+ "brink-tools-ink",
+ "brink-tools-native",
  "insta",
  "regex",
  "rowan",
@@ -2496,11 +2515,12 @@ dependencies = [
  "brink-analyzer",
  "brink-codegen-inkb",
  "brink-format",
+ "brink-frontend-ink",
+ "brink-frontend-native",
  "brink-syntax",
  "brink-syntax-native",
  "insta",
  "regex",
- "regex-syntax",
  "rowan",
  "serde",
  "serde_json",
@@ -2516,13 +2536,10 @@ dependencies = [
  "brink-db",
  "brink-driver",
  "brink-environment",
- "brink-fmt",
  "brink-ide",
  "brink-ir",
  "brink-project-config",
  "brink-source-tree",
- "brink-syntax",
- "brink-syntax-native",
  "rowan",
  "serde",
  "serde_json",
@@ -2567,6 +2584,8 @@ name = "brink-respell"
 version = "0.0.17"
 dependencies = [
  "brink-driver",
+ "brink-frontend-ink",
+ "brink-frontend-native",
  "brink-ir",
  "brink-syntax",
  "brink-syntax-native",
@@ -2586,6 +2605,20 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.18",
+]
+
+[[package]]
+name = "brink-source-info"
+version = "0.0.17"
+dependencies = [
+ "brink-frontend-ink",
+ "brink-frontend-native",
+ "brink-ir",
+ "brink-syntax",
+ "brink-syntax-native",
+ "regex",
+ "rowan",
+ "serde",
 ]
 
 [[package]]
@@ -2621,6 +2654,8 @@ dependencies = [
  "brink-driver",
  "brink-environment",
  "brink-format",
+ "brink-frontend-ink",
+ "brink-frontend-native",
  "brink-ide",
  "brink-intl",
  "brink-ir",
@@ -2640,6 +2675,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "brink-tools-ink"
+version = "0.0.17"
+dependencies = [
+ "brink-frontend-ink",
+ "brink-ir",
+ "brink-syntax",
+ "insta",
+ "rowan",
+]
+
+[[package]]
+name = "brink-tools-native"
+version = "0.0.17"
+dependencies = [
+ "brink-ir",
+ "brink-syntax-native",
+ "rowan",
+]
+
+[[package]]
 name = "brink-web"
 version = "0.0.17"
 dependencies = [
@@ -2647,16 +2702,17 @@ dependencies = [
  "brink-compiler",
  "brink-db",
  "brink-environment",
- "brink-fmt",
  "brink-format",
  "brink-ide",
  "brink-intl",
  "brink-ir",
  "brink-project-config",
  "brink-runtime",
+ "brink-source-info",
  "brink-source-tree",
  "brink-syntax",
  "brink-syntax-native",
+ "brink-tools-ink",
  "js-sys",
  "rmp-serde",
  "rowan",

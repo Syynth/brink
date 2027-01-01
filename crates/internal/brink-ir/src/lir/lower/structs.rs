@@ -612,11 +612,50 @@ mod tests {
     use brink_format::{DefinitionTag, IdHasher};
 
     use crate::symbols::{ResolvedRef, SymbolInfo, Visibility};
+    use crate::{Name, NodeClass, Provenance};
 
-    fn hir_for(src: &str) -> hir::HirFile {
-        let parsed = brink_syntax::parse(src);
-        let (hir, _manifest, _diag) = hir::lower(FileId(0), &parsed.tree());
-        hir
+    /// A file that declares these structs: each a name, and its fields' names
+    /// and types.
+    fn hir_for(structs: &[(&str, &[(&str, &str)])]) -> hir::HirFile {
+        // Every name needs a range of its own: type names resolve by range.
+        let mut end = 0;
+        let mut name = |text: &str| {
+            let start = end;
+            end += u32::try_from(text.len()).expect("a short name");
+            Name {
+                text: text.to_owned(),
+                range: rowan::TextRange::new(start.into(), end.into()),
+            }
+        };
+        let structs = structs
+            .iter()
+            .map(|(struct_name, fields)| {
+                let struct_name = name(struct_name);
+                hir::StructDecl {
+                    ptr: Provenance::synthetic(NodeClass::StructDecl, struct_name.range),
+                    name: struct_name,
+                    fields: fields
+                        .iter()
+                        .map(|(field, ty)| {
+                            let (field, ty) = (name(field), name(ty));
+                            hir::StructFieldDecl {
+                                name: field,
+                                ty: hir::TypeExpr::Named {
+                                    name: ty.text,
+                                    range: ty.range,
+                                },
+                            }
+                        })
+                        .collect(),
+                    doc: None,
+                    visibility: None,
+                }
+            })
+            .collect();
+        hir::HirFile {
+            structs,
+            ..hir::HirFile::default()
+        }
     }
 
     /// Deterministic `(file, name)` → `DefinitionId` hash, matching
@@ -746,7 +785,10 @@ mod tests {
 
     #[test]
     fn shape_table_assigns_dense_ids_in_declaration_order() {
-        let hir = hir_for("STRUCT Alpha = #{v: int}\nSTRUCT Beta = #{v: int, w: int}\nHello.\n");
+        let hir = hir_for(&[
+            ("Alpha", &[("v", "int")]),
+            ("Beta", &[("v", "int"), ("w", "int")]),
+        ]);
         let index = index_for_structs(&hir, FileId(0));
         let files = [(FileId(0), &hir)];
         let resolutions = ResolutionLookup::build(&resolutions_for(&files, &index));
@@ -773,8 +815,10 @@ mod tests {
 
     #[test]
     fn shape_table_tracks_nested_struct_typed_fields() {
-        let hir =
-            hir_for("STRUCT Inner = #{v: int}\nSTRUCT Outer = #{inner: Inner, n: int}\nHello.\n");
+        let hir = hir_for(&[
+            ("Inner", &[("v", "int")]),
+            ("Outer", &[("inner", "Inner"), ("n", "int")]),
+        ]);
         let index = index_for_structs(&hir, FileId(0));
         let files = [(FileId(0), &hir)];
         let resolutions = ResolutionLookup::build(&resolutions_for(&files, &index));
@@ -851,11 +895,14 @@ mod tests {
     /// differ (throwaway vs. shared), which per-chunk lowering never reads.
     #[test]
     fn struct_shape_data_roundtrips_to_shape_table() {
-        let hir = hir_for(
-            "STRUCT Inner = #{v: int}\n\
-             STRUCT Outer = #{inner: Inner, n: int, tail: Inner}\n\
-             STRUCT Alpha = #{a: int, b: int}\nHello.\n",
-        );
+        let hir = hir_for(&[
+            ("Inner", &[("v", "int")]),
+            (
+                "Outer",
+                &[("inner", "Inner"), ("n", "int"), ("tail", "Inner")],
+            ),
+            ("Alpha", &[("a", "int"), ("b", "int")]),
+        ]);
         let files = [(FileId(0), &hir)];
         let index = index_for_structs(&hir, FileId(0));
         let resolutions_map = resolutions_for(&files, &index);
@@ -892,7 +939,10 @@ mod tests {
 
     #[test]
     fn duplicate_struct_names_keep_the_first_declaration() {
-        let hir = hir_for("STRUCT Dup = #{a: int}\nSTRUCT Dup = #{b: int, c: int}\nHello.\n");
+        let hir = hir_for(&[
+            ("Dup", &[("a", "int")]),
+            ("Dup", &[("b", "int"), ("c", "int")]),
+        ]);
         let index = index_for_structs(&hir, FileId(0));
         let files = [(FileId(0), &hir)];
         let resolutions = ResolutionLookup::build(&resolutions_for(&files, &index));
@@ -925,9 +975,9 @@ mod tests {
     #[test]
     fn lookup_global_picks_the_referrers_own_shape_when_names_collide() {
         let std_file = FileId(0);
-        let std_hir = hir_for("STRUCT Cue = #{speaker: string}\nHello.\n");
+        let std_hir = hir_for(&[("Cue", &[("speaker", "string")])]);
         let project_file = FileId(1);
-        let project_hir = hir_for("STRUCT Cue = #{speaker: string, voiceover: bool}\nHello.\n");
+        let project_hir = hir_for(&[("Cue", &[("speaker", "string"), ("voiceover", "bool")])]);
 
         // Build one index spanning both files, as the real merged project
         // index would (M-2d: different declared-module files coexist).
@@ -988,7 +1038,7 @@ mod tests {
     #[test]
     fn build_shape_table_reports_e181_when_every_surviving_candidate_is_std_declared() {
         let ghost_file = FileId(7);
-        let ghost_hir = hir_for("STRUCT Ghost = #{v: int}\nHello.\n");
+        let ghost_hir = hir_for(&[("Ghost", &[("v", "int")])]);
 
         // The only symbol the index knows about for "Ghost" is declared in
         // a *different* file, in a mounted std module — modeling the
@@ -1056,7 +1106,7 @@ mod tests {
     #[test]
     fn build_struct_shape_data_silently_mirrors_the_same_unresolvable_drop() {
         let ghost_file = FileId(7);
-        let ghost_hir = hir_for("STRUCT Ghost = #{v: int}\nHello.\n");
+        let ghost_hir = hir_for(&[("Ghost", &[("v", "int")])]);
 
         let mut index = SymbolIndex::default();
         let std_file = FileId(9);

@@ -9,14 +9,16 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+# No parser or frontend: what a tool needs from a file's text goes through the two
+# tools crates (docs/editor-tools-plan.md). `scripts/check-layers.mjs` checks this.
 [dependencies]
-brink-syntax = { workspace = true }
-brink-syntax-native = { workspace = true }
 brink-ir = { workspace = true }
+brink-source-info = { workspace = true }
 brink-analyzer = { workspace = true }
 brink-format = { workspace = true }
 brink-db = { workspace = true }
-brink-fmt = { workspace = true }
+brink-tools-ink = { workspace = true }
+brink-tools-native = { workspace = true }
 rowan.workspace = true
 serde.workspace = true
 # `dialect_config` (#3387): `brink.toml [dialogue]` resolves into a
@@ -34,6 +36,10 @@ regex.workspace = true
 brink-environment = { workspace = true }
 
 [dev-dependencies]
+brink-frontend-ink = { workspace = true }
+brink-frontend-native = { workspace = true }
+brink-syntax = { workspace = true }
+brink-syntax-native = { workspace = true }
 # `test-util` (issue #2168): `extract.rs`'s tests compile inline ink source
 # directly, bypassing `brink_environment::compile(&Environment)` (#1306,
 # the production road) — gated the same way every such test target is.

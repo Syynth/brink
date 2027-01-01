@@ -35,7 +35,6 @@
     reason = "always-empty file_paths map, no order to leak — see file doc"
 )]
 
-use brink_ir::hir::lower_native;
 use brink_ir::{FileId, TypeExpr, lir};
 
 #[test]
@@ -68,7 +67,7 @@ fn main() {
         parsed.errors()
     );
     let file_id = FileId(0);
-    let (hir, manifest, lower_diags) = lower_native::lower(file_id, &parsed.tree());
+    let (hir, manifest, lower_diags) = brink_frontend_native::lower(file_id, &parsed.tree());
     assert!(
         lower_diags.is_empty(),
         "lowering diagnostics: {lower_diags:?}"

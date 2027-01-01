@@ -77,8 +77,11 @@ dependencies = [
  "brink-analyzer",
  "brink-codegen-inkb",
  "brink-format",
+ "brink-frontend-ink",
+ "brink-frontend-native",
  "brink-ir",
  "brink-project-config",
+ "brink-source-info",
  "brink-source-tree",
  "brink-syntax",
  "brink-syntax-native",
@@ -112,15 +115,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "brink-frontend-ink"
+version = "0.0.17"
+dependencies = [
+ "brink-ir",
+ "brink-syntax",
+ "rowan",
+]
+
+[[package]]
+name = "brink-frontend-native"
+version = "0.0.17"
+dependencies = [
+ "brink-ir",
+ "brink-syntax-native",
+ "regex",
+ "regex-syntax",
+ "rowan",
+ "thiserror",
+]
+
+[[package]]
 name = "brink-ir"
 version = "0.0.17"
 dependencies = [
  "bitflags",
  "brink-format",
- "brink-syntax",
- "brink-syntax-native",
  "regex",
- "regex-syntax",
  "rowan",
  "serde",
  "thiserror",
@@ -163,6 +184,19 @@ dependencies = [
  "glam",
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "brink-source-info"
+version = "0.0.17"
+dependencies = [
+ "brink-frontend-native",
+ "brink-ir",
+ "brink-syntax",
+ "brink-syntax-native",
+ "regex",
+ "rowan",
+ "serde",
 ]
 
 [[package]]

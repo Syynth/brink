@@ -25,7 +25,7 @@ impl EditorSession {
         })
     }
 
-    /// Format a document handle's file (sort knots). Returns the formatted
+    /// Format a document handle's file. Returns the formatted
     /// source as a JSON string.
     pub fn format_document_doc(&self, doc: u32) -> String {
         let Some(d) = self.docs.get(&doc) else {
@@ -34,7 +34,7 @@ impl EditorSession {
         crate::perf::time("ide.formatDocument", || self.format_document_impl(&d.path))
     }
 
-    /// Format the document (sort knots). Returns the formatted source as a JSON string.
+    /// Format the document. Returns the formatted source as a JSON string.
     pub fn format_document(&self) -> String {
         crate::perf::time("ide.formatDocument", || {
             self.format_document_impl(&self.active_path)
@@ -50,33 +50,6 @@ impl EditorSession {
         offset: u32,
         target: &str,
     ) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
-            return "null".to_owned();
-        };
-        // #2291: `line_convert::convert_element` isn't just reading the
-        // wrong CST here (`syntax_root` always runs ink's parser regardless
-        // of extension — `IdeSession::syntax_root`'s doc comment, #2280's
-        // failure mode) — the *feature itself* doesn't apply to native.
-        // It detects/rewrites bare-line `*`/`+`/`-` choice and gather
-        // sigils, but the native grammar has no such thing: choices only
-        // exist inside an explicit `{? ... }` choice point
-        // (`brink-syntax-native/src/parser/choice.rs`'s own doc: "there is
-        // no bare knot-level `*`/`+` anymore — that ambiguity died with the
-        // gather"). Converting a native line by inserting an ink sigil
-        // would write syntactically invalid `.brink` source, not just
-        // compute from the wrong tree — a native file gets no conversion
-        // rather than a corrupting one.
-        if self.session.is_native(file_id) {
-            return "null".to_owned();
-        }
-        let (Some(hir), Some(source), Some(root)) = (
-            self.session.hir(file_id),
-            self.session.source(file_id),
-            self.session.syntax_root(file_id),
-        ) else {
-            return "null".to_owned();
-        };
-
         let convert_target = match target {
             "narrative" => brink_ide::line_convert::ConvertTarget::Narrative,
             "choice" => brink_ide::line_convert::ConvertTarget::Choice { sticky: false },
@@ -87,13 +60,10 @@ impl EditorSession {
         };
 
         let abs_offset = self.to_absolute(path, view, offset);
-        match brink_ide::line_convert::convert_element(
-            source,
-            hir,
-            &root,
-            abs_offset,
-            convert_target,
-        ) {
+        let Some(file) = self.session.open_file(path) else {
+            return "null".to_owned();
+        };
+        match brink_ide::line_convert::convert_element(file, abs_offset, convert_target) {
             Some(edit) => match (
                 self.to_relative(path, view, edit.from),
                 self.to_relative(path, view, edit.to),
@@ -120,19 +90,9 @@ impl EditorSession {
             return "\"\"".to_owned();
         };
 
-        // #2291: `sort_knots_in_source` unconditionally calls
-        // `brink_syntax::parse` and looks for ink `Knot` nodes (`=== name
-        // ===`) — a `.brink` file has no such header, so this is a no-op
-        // today (native has no `=== ===` for ink's parser to ever match
-        // >= 2 of), but it is still the always-ink-parse pattern
-        // `IdeSession::syntax_root`'s doc comment warns against, and no
-        // native knot-sort exists yet to route to instead. Gate explicitly
-        // rather than rely on the coincidental no-op.
-        if self.session.is_native(file_id) {
-            return serde_json::to_string(source).unwrap_or_default();
-        }
-
-        let formatted = brink_ide::sort_knots_in_source(source);
+        // A file that can't be formatted comes back as it is.
+        let formatted = brink_ide::format(path, source, self.session.project_settings().indent)
+            .unwrap_or_else(|_| source.to_owned());
         serde_json::to_string(&formatted).unwrap_or_default()
     }
 }

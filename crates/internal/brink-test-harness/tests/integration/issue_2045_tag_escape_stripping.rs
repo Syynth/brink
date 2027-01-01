@@ -1,12 +1,12 @@
 //! Issue #2045 end-to-end: a *recognized* inline escape (`\< \{ \# \\`,
 //! §8d.6) strips its backslash from a `#tag`'s materialized text, in
 //! parity with `markup::escape`'s stripping for ordinary content — proven
-//! through the real `.brink` pipeline, not just `hir::lower_native`'s
-//! `lower_src` unit tests (`brink-ir/src/hir/lower_native/tests.rs`).
+//! through the real `.brink` pipeline, not just `brink_frontend_native`'s
+//! `lower_src` unit tests (`brink-frontend-native/src/tests.rs`).
 //!
 //! `brink_test_harness::corpus::explore_from_brink_native` is the same
 //! honest minimal native pipeline `b5_construction_e2e.rs` runs the
-//! construction-literal corpus through: parse → `hir::lower_native` →
+//! construction-literal corpus through: parse → `brink_frontend_native` →
 //! analyzer → LIR → codegen → link → explore. Unlike the `tier1-native`
 //! golden-transcript corpus (`tests/tier1-native/`,
 //! `brink_test_harness::corpus::run_native_transcript`), which only

@@ -15,9 +15,8 @@ use brink_ide::code_actions::{CodeActionKind, code_actions};
 use brink_ide::document::{document_symbols, workspace_symbols};
 use brink_ide::effects::EffectRowView;
 use brink_ide::file_rename::rename_file;
-use brink_ide::formatting::{format_region, sort_knots_in_source, sort_stitches_in_knot};
+use brink_ide::formatting::format_region;
 use brink_ide::hover::hover;
-use brink_ide::line_context::line_contexts;
 use brink_ide::line_convert::convert_element;
 use brink_ide::navigation::find_references;
 use brink_ide::rename::{FileEdit, rename};
@@ -25,7 +24,7 @@ use brink_ide::signature::signature_help_with_builtins;
 use brink_ide::story_graph::{StoryEdgeKind, StoryGraph, StoryNodeKind, story_graph};
 use brink_ide::structural_move::{
     demote_knot_to_stitch, move_stitch, promote_stitch_to_knot, reorder_knot, reorder_knots,
-    reorder_stitch, reorder_stitches,
+    reorder_stitch, reorder_stitches, sort_knots, sort_stitches,
 };
 use brink_ir::{FileId, HirFile};
 
@@ -605,14 +604,7 @@ pub(super) fn run_lines(file: Option<&str>, opts: &CommonOpts) -> Result<ExitCod
             .ok_or_else(|| format!("file not in project: {f}"))?,
         None => project.entry_id,
     };
-    let hir = db.hir(file_id).ok_or("no HIR for that file")?;
-    let source = db.source(file_id).unwrap_or_default();
-    let root = db
-        .parse(file_id)
-        .ok_or("no parse tree for that file")?
-        .syntax();
-    let projection = brink_ide::hir_projection::project_hir_structural(hir, source);
-    let ctxs = line_contexts(source, &root, &projection);
+    let ctxs = db.line_contexts(file_id).ok_or("no lines for that file")?;
 
     let mut out = io::stdout().lock();
     match opts.format {
@@ -785,20 +777,20 @@ pub(super) fn run_refactor(op: &RefactorOp) -> Result<ExitCode, String> {
         RefactorOp::SortKnots { file, mode } => {
             let project = Project::load(&mode.entry, &mode.lints.resolve())?;
             let (id, source) = project.file_or_entry(file.as_deref())?;
-            let new = sort_knots_in_source(&source);
+            let new = sort_knots(project.open_file(id));
             project.emit_single(id, &source, new, mode)
         }
         RefactorOp::SortStitches { knot, mode } => {
             let project = Project::load(&mode.entry, &mode.lints.resolve())?;
             let (id, source) = project.knot_file(knot)?;
-            let new = sort_stitches_in_knot(&source, knot);
+            let new = sort_stitches(project.open_file(id), knot);
             project.emit_single(id, &source, new, mode)
         }
         RefactorOp::Format { target, mode } => {
             let project = Project::load(&mode.entry, &mode.lints.resolve())?;
             let (knot, stitch) = split_dotted(target);
             let (id, source) = project.knot_file(knot)?;
-            let new = format_region(&source, knot, stitch);
+            let new = format_region(project.open_file(id), knot, stitch);
             project.emit_single(id, &source, new, mode)
         }
         RefactorOp::ReorderKnot {
@@ -808,8 +800,8 @@ pub(super) fn run_refactor(op: &RefactorOp) -> Result<ExitCode, String> {
         } => {
             let project = Project::load(&mode.entry, &mode.lints.resolve())?;
             let (id, source) = project.knot_file(knot)?;
-            let new =
-                reorder_knot(&source, knot, (*direction).into()).map_err(|e| e.to_string())?;
+            let new = reorder_knot(project.open_file(id), knot, (*direction).into())
+                .map_err(|e| e.to_string())?;
             project.emit_single(id, &source, new, mode)
         }
         RefactorOp::ReorderStitch {
@@ -821,7 +813,7 @@ pub(super) fn run_refactor(op: &RefactorOp) -> Result<ExitCode, String> {
             let (knot, stitch) = split_dotted(target);
             let stitch = stitch.ok_or("reorder-stitch needs KNOT.STITCH")?;
             let (id, source) = project.knot_file(knot)?;
-            let new = reorder_stitch(&source, knot, stitch, (*direction).into())
+            let new = reorder_stitch(project.open_file(id), knot, stitch, (*direction).into())
                 .map_err(|e| e.to_string())?;
             project.emit_single(id, &source, new, mode)
         }
@@ -829,22 +821,23 @@ pub(super) fn run_refactor(op: &RefactorOp) -> Result<ExitCode, String> {
             let project = Project::load(&mode.entry, &mode.lints.resolve())?;
             let (id, source) = project.file_or_entry(file.as_deref())?;
             let names = parse_order(order);
-            let new = reorder_knots(&source, &names).map_err(|e| e.to_string())?;
+            let new = reorder_knots(project.open_file(id), &names).map_err(|e| e.to_string())?;
             project.emit_single(id, &source, new, mode)
         }
         RefactorOp::ReorderStitches { knot, order, mode } => {
             let project = Project::load(&mode.entry, &mode.lints.resolve())?;
             let (id, source) = project.knot_file(knot)?;
             let names = parse_order(order);
-            let new = reorder_stitches(&source, knot, &names).map_err(|e| e.to_string())?;
+            let new =
+                reorder_stitches(project.open_file(id), knot, &names).map_err(|e| e.to_string())?;
             project.emit_single(id, &source, new, mode)
         }
         RefactorOp::MoveStitch { target, dest, mode } => {
             let project = Project::load(&mode.entry, &mode.lints.resolve())?;
             let (knot, stitch) = split_dotted(target);
             let stitch = stitch.ok_or("move-stitch needs KNOT.STITCH")?;
-            let (id, source) = project.knot_file(knot)?;
-            let result = move_stitch(&source, &project.analysis, id, knot, stitch, dest)
+            let (id, _) = project.knot_file(knot)?;
+            let result = move_stitch(project.open_file(id), knot, stitch, dest)
                 .map_err(|e| e.to_string())?;
             project.emit_move_result(id, result, mode)
         }
@@ -852,15 +845,15 @@ pub(super) fn run_refactor(op: &RefactorOp) -> Result<ExitCode, String> {
             let project = Project::load(&mode.entry, &mode.lints.resolve())?;
             let (knot, stitch) = split_dotted(target);
             let stitch = stitch.ok_or("promote-stitch needs KNOT.STITCH")?;
-            let (id, source) = project.knot_file(knot)?;
-            let result = promote_stitch_to_knot(&source, &project.analysis, id, knot, stitch)
+            let (id, _) = project.knot_file(knot)?;
+            let result = promote_stitch_to_knot(project.open_file(id), knot, stitch)
                 .map_err(|e| e.to_string())?;
             project.emit_move_result(id, result, mode)
         }
         RefactorOp::DemoteKnot { knot, dest, mode } => {
             let project = Project::load(&mode.entry, &mode.lints.resolve())?;
-            let (id, source) = project.knot_file(knot)?;
-            let result = demote_knot_to_stitch(&source, &project.analysis, id, knot, dest)
+            let (id, _) = project.knot_file(knot)?;
+            let result = demote_knot_to_stitch(project.open_file(id), knot, dest)
                 .map_err(|e| e.to_string())?;
             project.emit_move_result(id, result, mode)
         }
@@ -876,10 +869,8 @@ fn run_convert_line(at: &str, target: ConvertTo, mode: &MutOpts) -> Result<ExitC
         .file_id(&file)
         .ok_or_else(|| format!("file not in project: {file}"))?;
     let source = db.source(id).unwrap_or_default().to_string();
-    let hir = db.hir(id).ok_or("no HIR for that file")?;
-    let root = db.parse(id).ok_or("no parse tree for that file")?.syntax();
     let offset = LineIndex::new(&source).offset(line.saturating_sub(1), col.saturating_sub(1));
-    let edit = convert_element(&source, hir, &root, u32::from(offset), target.into())
+    let edit = convert_element(project.open_file(id), u32::from(offset), target.into())
         .ok_or("that line cannot be converted to the requested type")?;
     let mut new = source.clone();
     new.replace_range(edit.from as usize..edit.to as usize, &edit.insert);
@@ -895,7 +886,7 @@ pub(super) fn run_actions(at: &str, opts: &CommonOpts) -> Result<ExitCode, Strin
         .ok_or_else(|| format!("file not in project: {file}"))?;
     let source = db.source(id).unwrap_or_default();
     let offset = LineIndex::new(source).offset(line.saturating_sub(1), col.saturating_sub(1));
-    let actions = code_actions(source, u32::from(offset) as usize);
+    let actions = code_actions(project.open_file(id), u32::from(offset) as usize);
 
     let mut out = io::stdout().lock();
     match opts.format {

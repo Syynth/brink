@@ -29,6 +29,7 @@
 
 use std::collections::BTreeSet;
 
+use brink_db::Language;
 use brink_ide::diagnostic_registry::{DiagnosticInfo, registry};
 use brink_ir::Severity;
 use brink_project_config::edit::ConfigDocument;
@@ -128,8 +129,12 @@ pub struct Surfaces {
 impl Surfaces {
     #[must_use]
     pub fn of_files(files: &[String]) -> Self {
-        let ink = files.iter().any(|f| f.ends_with(".ink"));
-        let native = files.iter().any(|f| f.ends_with(".brink"));
+        let ink = files
+            .iter()
+            .any(|f| Language::from_extension(f) == Some(Language::Ink));
+        let native = files
+            .iter()
+            .any(|f| Language::from_extension(f) == Some(Language::Native));
         if ink || native {
             Self { ink, native }
         } else {

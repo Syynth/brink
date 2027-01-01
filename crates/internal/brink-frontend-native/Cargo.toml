@@ -1,0 +1,25 @@
+[package]
+name = "brink-frontend-native"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Lowers parsed .brink files to the IR that the brink compiler works on, and prints that IR as .brink"
+
+# Per-worktree build stamp for scripts/check-target-freshness.mjs (#2759),
+# see build.rs's own header for what it writes and why.
+build = "build.rs"
+
+[dependencies]
+brink-ir = { workspace = true }
+brink-syntax-native = { workspace = true }
+regex.workspace = true
+regex-syntax.workspace = true
+rowan.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -15,6 +15,7 @@
 
 use std::path::{Path, PathBuf};
 
+use brink_db::Language;
 use brink_gpui_shell::notify::{Severity, notify};
 use brink_gpui_shell::settings::{self, AppSettings};
 use gpui::{
@@ -95,7 +96,7 @@ pub fn anchor_for(path: &Path) -> Result<Anchor, String> {
             "{name} is not a brink.toml — a project config must be named brink.toml."
         ));
     }
-    if name.ends_with(".ink") {
+    if Language::from_extension(&name) == Some(Language::Ink) {
         return Ok(Anchor {
             door: Door::Ink,
             root: parent(),
@@ -103,7 +104,7 @@ pub fn anchor_for(path: &Path) -> Result<Anchor, String> {
             recent: path.to_path_buf(),
         });
     }
-    if name.ends_with(".brink") {
+    if Language::from_extension(&name) == Some(Language::Native) {
         let root = parent();
         return Ok(Anchor {
             door: Door::Native,
@@ -135,9 +136,12 @@ pub fn recent_display(path: &str, home: Option<&Path>) -> RecentDisplay {
     let path = Path::new(path);
     let door = match path.file_name().map(|n| n.to_string_lossy().into_owned()) {
         Some(n) if n == "brink.toml" => Door::Toml,
-        Some(n) if n.ends_with(".ink") => Door::Ink,
-        Some(n) if n.ends_with(".brink") => Door::Native,
-        _ => Door::Folder,
+        Some(n) => match Language::from_extension(n) {
+            Some(Language::Ink) => Door::Ink,
+            Some(Language::Native) => Door::Native,
+            None => Door::Folder,
+        },
+        None => Door::Folder,
     };
     let file_name = |p: &Path| {
         p.file_name().map_or_else(

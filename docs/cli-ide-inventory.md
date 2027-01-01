@@ -166,8 +166,8 @@ All emit a `MoveResult`/new-source; dry-run by default. From `structural_move.rs
 
 | Command | `brink-ide` fn | Notes |
 |---|---|---|
-| `brink ide refactor sort-knots [--file F]` | `formatting::sort_knots_in_source` | Alphabetize knots (preamble preserved). |
-| `brink ide refactor sort-stitches <knot>` | `formatting::sort_stitches_in_knot` | Alphabetize stitches in a knot. |
+| `brink ide refactor sort-knots [--file F]` | `structural_move::sort_knots` | Alphabetize knots (preamble preserved). |
+| `brink ide refactor sort-stitches <knot>` | `structural_move::sort_stitches` | Alphabetize stitches in a knot. |
 | `brink ide refactor format-knot <knot>` / `format-stitch <knot.stitch>` | `formatting::format_region` | Format just that region. (`brink fmt` already does whole files.) |
 | `brink ide refactor reorder-knot <knot> up\|down` | `structural_move::reorder_knot` | Pure text move (no ref changes). |
 | `brink ide refactor reorder-stitch <knot.stitch> up\|down` | `structural_move::reorder_stitch` | |

@@ -33,7 +33,6 @@
 )]
 
 use brink_format::DefinitionId;
-use brink_ir::hir::lower_native;
 use brink_ir::hir::visit::{self, HirVisitor};
 use brink_ir::{Expr, FileId, HirFile, SymbolKind, lir};
 use rowan::TextRange;
@@ -82,7 +81,7 @@ fn lower_call_args(src: &str) -> Vec<lir::CallArg> {
         parsed.errors()
     );
     let file_id = FileId(0);
-    let (hir, manifest, lower_diags) = lower_native::lower(file_id, &parsed.tree());
+    let (hir, manifest, lower_diags) = brink_frontend_native::lower(file_id, &parsed.tree());
     assert!(
         lower_diags.is_empty(),
         "lowering diagnostics: {lower_diags:?}"

@@ -9,7 +9,7 @@
 //! That staging is only defensible if the gap is *loud*. This file is the
 //! guard: every shape the grammar now recognizes must reach a diagnostic
 //! rather than being lowered as ordinary prose or dropped on the floor
-//! (`lower_native`'s standing posture — "every such construct is a loud
+//! (`brink-frontend-native`'s standing posture — "every such construct is a loud
 //! diagnostic, never a silent drop" — and CLAUDE.md's "flag silent data
 //! drops" rule).
 //!
@@ -17,7 +17,6 @@
 //! reason `b07_native_body.rs` gives: `brink-analyzer` is a dev-dependency
 //! that itself depends on `brink-ir`.
 
-use brink_ir::hir::lower_native;
 use brink_ir::{DiagnosticCode, FileId};
 
 fn lower(src: &str) -> Vec<brink_ir::Diagnostic> {
@@ -27,7 +26,7 @@ fn lower(src: &str) -> Vec<brink_ir::Diagnostic> {
         "fixture must parse cleanly: {:?}",
         parse.errors()
     );
-    let (_, _, diags) = lower_native::lower(FileId(0), &parse.tree());
+    let (_, _, diags) = brink_frontend_native::lower(FileId(0), &parse.tree());
     diags
 }
 

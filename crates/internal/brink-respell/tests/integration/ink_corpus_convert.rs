@@ -192,7 +192,7 @@ fn exhibit_fogg_passage() {
 //     coverage one.
 // Both underlying emitter fixes are still covered: `once_only_choices_…`
 // below proves the `else`-body fix end to end, and
-// `brink_ir::hir::emit_native::tests` has isolated unit coverage for the
+// `brink_frontend_native::emit_native::tests` has isolated unit coverage for the
 // other two (the ChoiceSet leading shape sidesteps root-content entirely).
 
 #[test]
@@ -248,7 +248,7 @@ fn rnd_func() {
 // `full_corpus_sweep.rs`'s "IfElse conditional" bucket. `emit_if_else_chain`
 // now re-shapes the flat branch list into nested native `{if …} else { {if
 // …} else { … } }`, exactly what a native-authored `else if` chain lowers
-// to on the way in (`lower_native::cond::lower_conditional`'s doc).
+// to on the way in (`brink_frontend_native::cond::lower_conditional`'s doc).
 
 #[test]
 fn ifelse_ext_three_way_chain() {

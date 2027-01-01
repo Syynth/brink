@@ -32,8 +32,7 @@ pub use lints::{LintPolicy, effective_severity};
 pub use memory::{IngredientKind, IngredientMemory};
 pub use options::{AnalysisOptions, is_path_shaped_conventions_pointer};
 pub use queries::{
-    CompileProduct, FileDiagnostics, LirProduct, ResolvedProject, has_recognized_source_extension,
-    is_native_source_path, partition_diagnostics,
+    CompileProduct, FileDiagnostics, LirProduct, ResolvedProject, partition_diagnostics,
 };
 pub use rules::{RuleSet, checks_for, resolve_type_policy};
 // Extracted to the `brink-source-tree` L0 leaf (decision-log 2026-07-23,
@@ -41,4 +40,4 @@ pub use rules::{RuleSet, checks_for, resolve_type_policy};
 // seam without a cycle through this crate. Re-exported here so
 // `brink_db::SourceTree`/`brink_db::InMemory` keep resolving for existing
 // consumers (`brink-driver`'s `discover_native` among them) unchanged.
-pub use brink_source_tree::{InMemory, SourceTree};
+pub use brink_source_tree::{InMemory, Language, SourceTree};

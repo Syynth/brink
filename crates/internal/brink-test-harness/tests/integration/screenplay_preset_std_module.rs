@@ -16,7 +16,7 @@
 //!
 //! This test reads the real, shipped file directly and asserts it lowers
 //! with no diagnostics through the same native frontend
-//! (`brink_ir::hir::lower_native::lower`) every `.brink` compile goes
+//! (`brink_frontend_native::lower`) every `.brink` compile goes
 //! through, and that it declares exactly the four claim handlers the
 //! preset's own module doc promises: `heading`, `transition`, `cue`, and
 //! `parenthetical`.
@@ -57,7 +57,7 @@ fn screenplay_preset_std_module_lowers_with_no_diagnostics_and_four_claim_handle
         parse.errors()
     );
 
-    let (hir, _manifest, diags) = brink_ir::hir::lower_native::lower(FileId(0), &parse.tree());
+    let (hir, _manifest, diags) = brink_frontend_native::lower(FileId(0), &parse.tree());
     assert!(
         diags.is_empty(),
         "std/conventions/screenplay.brink must lower with no diagnostics: {diags:?}"

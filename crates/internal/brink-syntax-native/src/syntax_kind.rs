@@ -418,7 +418,7 @@ pub enum SyntaxKind {
     // line-shape-static (spec §3.1) and lives in `parser/element.rs`;
     // attachment and the preset's data schema are deliberately elsewhere
     // (issues #1717/#1720), and dispatch to an annotated handler is
-    // `hir::lower_native::element` (issue #1838) — this enum only names
+    // `brink_frontend_native::element` (issue #1838) — this enum only names
     // the shapes the parser can see. `LYRICS` is absent on purpose: the
     // lyrics element was **dropped** (§8b.1) because Fountain's `~`
     // force-marker collides with the logic-line escape.
@@ -476,7 +476,7 @@ pub enum SyntaxKind {
     /// [`Self::CONTENT_LINE`] (the same technique [`Self::COMPACT_CUE`]
     /// uses for its dialogue line) — whether a handler by that name
     /// actually exists, and whether its `args = "…"` pattern matches the
-    /// remainder, is `hir::lower_native::element::try_dispatch`'s
+    /// remainder, is `brink_frontend_native::element::try_dispatch`'s
     /// question, not the parser's.
     BANG_DISPATCH,
     /// The name run inside a [`Self::BANG_DISPATCH`], after the `!` sigil
@@ -663,7 +663,7 @@ pub enum SyntaxKind {
     // wins vs. free-fn desugar) is not a grammar concern at all: the call
     // shape parses and structurally lowers as-is, and the type-directed
     // verdict is `brink-analyzer::ufcs`' job (issue #1482, B3a) — see
-    // `brink_ir::hir::lower_native::expr`'s module doc.
+    // `brink_frontend_native::expr`'s module doc.
     INTEGER_LIT,
     FLOAT_LIT,
     STRING_LIT,
@@ -675,7 +675,7 @@ pub enum SyntaxKind {
     CALL_EXPR,
     ARG_LIST,
     /// `|x, y| expr` — lambda pipes. Tokenized and structurally parsed in
-    /// B0.5; **lowered** since issue #1685 (`hir::lower_native::lambda` →
+    /// B0.5; **lowered** since issue #1685 (`brink_frontend_native::lambda` →
     /// `hir::Expr::Lambda`), per the 2026-07-19 ruling.
     LAMBDA_EXPR,
     /// Holds one `PARAM` child per lambda parameter (NG-A, #1487) — each

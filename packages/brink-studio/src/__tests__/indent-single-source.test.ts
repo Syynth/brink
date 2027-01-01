@@ -8,9 +8,8 @@
  * tell which component is wrong. That bug is latent in any implementation
  * where a component keeps its own default.
  *
- * The Rust side pins its own half (`brink-fmt`'s
- * `the_default_indent_comes_from_the_project_config` asserts against
- * `brink_project_config::DEFAULT_INDENT` rather than a literal). This file
+ * The Rust side pins its own half (every formatter gets
+ * its indent from `brink_project_config::indent_unit`). This file
  * pins the half that crosses the language boundary, which nothing else can:
  * the editor's `DEFAULT_INDENT` mirror, and the fact that a configured
  * width actually reaches an editor view.

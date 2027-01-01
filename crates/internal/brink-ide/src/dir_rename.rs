@@ -345,9 +345,8 @@ mod tests {
         let (new_analysis, new_db) = s.analyze_projection(&projection, None);
         let options = s.analysis_options();
         let introduced = crate::structural_result::introduced_diagnostics(
-            baseline,
-            &new_analysis,
-            &new_db,
+            (baseline, s.db()),
+            (&new_analysis, &new_db),
             &options.lints,
         );
         assert!(

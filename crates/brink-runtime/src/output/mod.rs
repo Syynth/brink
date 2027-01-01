@@ -2721,7 +2721,7 @@ mod tests {
     //
     // A `block`-capturing handler (issue #1839) whose captured run is empty —
     // e.g. a cue immediately followed by a parenthetical, so
-    // `hir::lower_native::element::capture_block` finds zero interior lines
+    // `brink_frontend_native::element::capture_block` finds zero interior lines
     // — still binds its `content`-typed parameter to a real (empty)
     // `Value::FragmentRef`. Interpolating that alone on a template line
     // (`{body}` in a prose-ground handler body) used to render its own

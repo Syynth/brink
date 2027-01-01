@@ -1353,6 +1353,7 @@ mod tests {
 
     use super::*;
     use crate::symbols::{SymbolInfo, Visibility};
+    use crate::{Name, NodeClass, Provenance};
 
     /// Insert one bare-name `SymbolInfo` into `index`, in `module` (`None`
     /// for the undeclared/legacy world), owned by `file`.
@@ -1486,10 +1487,24 @@ mod tests {
 
     // ── issue #2262: E181's own drop class, for CONST/VAR/EXTERNAL ─────
 
-    fn hir_for(src: &str) -> hir::HirFile {
-        let parsed = brink_syntax::parse(src);
-        let (hir, _manifest, _diag) = hir::lower(FileId(0), &parsed.tree());
-        hir
+    /// A file that declares one external, `name`.
+    fn hir_with_external(name: &str) -> hir::HirFile {
+        let range = TextRange::new(9.into(), 22.into());
+        hir::HirFile {
+            externals: vec![hir::ExternalDecl {
+                ptr: Provenance::synthetic(NodeClass::ExternalDecl, range),
+                name: Name {
+                    text: name.to_owned(),
+                    range,
+                },
+                param_count: 0,
+                params: Vec::new(),
+                doc: None,
+                visibility: None,
+                was: None,
+            }],
+            ..hir::HirFile::default()
+        }
     }
 
     /// [`lookup_global_or_diagnose`] direct unit coverage for `CONST`/`VAR`
@@ -1597,7 +1612,7 @@ mod tests {
     #[test]
     fn collect_externals_reports_e184_when_every_surviving_candidate_is_std_declared() {
         let ghost_file = FileId(7);
-        let ghost_hir = hir_for("EXTERNAL scene_entered(title, slug)\nHello.\n-> END\n");
+        let ghost_hir = hir_with_external("scene_entered");
 
         let mut index = SymbolIndex::default();
         let std_file = FileId(9);

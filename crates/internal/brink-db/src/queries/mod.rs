@@ -108,8 +108,9 @@ use brink_ir::suppressions::{Suppressions, apply_suppressions, parse_suppression
 use brink_ir::symbols::project_manifest;
 use brink_ir::{
     Diagnostic, DiagnosticCode, FileId, HirFile, ResolutionMap, Severity, SymbolIndex, SymbolKind,
-    SymbolManifest, lower_declarations, lower_single_knot, lower_top_level,
+    SymbolManifest,
 };
+use brink_source_tree::Language;
 use brink_syntax::Parse;
 use brink_syntax_native::Parse as NativeParse;
 
@@ -125,7 +126,7 @@ pub(crate) mod segments;
 /// delta protocol serves ink files only; native files use the whole-doc
 /// queries.
 pub(crate) fn is_ink_file(db: &BrinkDatabase, file: SourceFile) -> bool {
-    file_language(file.path(db)) == Language::Ink
+    Language::of(file.path(db)) == Language::Ink
 }
 
 pub(crate) use segments::{
@@ -522,7 +523,7 @@ pub(crate) fn parse_query(db: &dyn salsa::Database, file: SourceFile) -> Parse {
 /// identical to `brink_syntax::Parse` (`{green, errors}`, `Clone + Eq`) but a
 /// distinct nominal type, so it needs its own tracked ingredient — matching
 /// attrs (`returns(ref)`, `lru = 4096`, the same per-file runaway-guard
-/// ceiling, issue #647). Only ever executed for files [`file_language`]
+/// ceiling, issue #647). Only ever executed for files [`Language::of`]
 /// classifies as [`Language::Native`], so an `.ink` file never runs the native
 /// parser and vice-versa — see [`lowered_query`].
 #[salsa::tracked(returns(ref), lru = 4096)]
@@ -563,7 +564,7 @@ pub(crate) struct LoweredFile {
 /// which file the conventions module is); this raw query now has exactly
 /// two callers: [`suppressions_query`] (whose `allow_scopes` are a pure
 /// CST scan, unaffected by which handlers a line ends up claimed by — see
-/// `brink_ir::hir::lower_native::annotation::allow_scopes`) and
+/// `brink_frontend_native::annotation::allow_scopes`) and
 /// [`external_claim_handlers_query`] (reading the conventions module's OWN
 /// declared handlers, which are likewise invariant to whatever `external`
 /// set that file itself was lowered with — [`Elements::handler_decls`]
@@ -608,7 +609,7 @@ pub(crate) fn raw_lowered_query(db: &dyn salsa::Database, file: SourceFile) -> A
     // does NOT read `parse_query` — the analysis path no longer pays a
     // whole-file parse per keystroke; IDE consumers that want the
     // whole-file tree still pull `parse_query` themselves.
-    Arc::new(match file_language(file.path(db)) {
+    Arc::new(match Language::of(file.path(db)) {
         Language::Ink => segments::assemble_lowered_file(db, file),
         Language::Native => lower_native_file(file_id, parse_native_query(db, file), None),
     })
@@ -629,7 +630,7 @@ pub(crate) fn raw_lowered_query(db: &dyn salsa::Database, file: SourceFile) -> A
 /// set merged in, so a `claims`-declared handler in that one module claims
 /// prose across the WHOLE project (issue #2289, correcting the file-local
 /// claiming defect the 2026-08-05 ruling names — see `brink_ir::hir::
-/// lower_native::element`'s module doc, "Cross-file claiming reach").
+/// brink_frontend_native::element`'s module doc, "Cross-file claiming reach").
 ///
 /// `Arc`-wrapped (issue #2289 review finding): before this, the pass-through
 /// arms below (every ink file, and every native file with no injection to
@@ -650,7 +651,7 @@ pub(crate) fn lowered_query(
     file: SourceFile,
 ) -> Arc<LoweredFile> {
     let file_id = file.file_id(db);
-    if file_language(file.path(db)) != Language::Native {
+    if Language::of(file.path(db)) != Language::Native {
         return Arc::clone(raw_lowered_query(db, file));
     }
     let external = external_claim_handlers_query(db, project);
@@ -668,42 +669,6 @@ pub(crate) fn lowered_query(
     }
 }
 
-/// Which frontend a source file feeds — decided purely from its path (B0.10a,
-/// issue #1106). Deliberately *not* stored on any input, HIR, or
-/// `AnalysisOptions`: the "no dialect tag near HIR" posture keeps this an
-/// internal, ephemeral classification used only as [`file_language`]'s return.
-/// It is a different axis from `crate::Dialect` (an ink-extension
-/// gate) — do not conflate the two.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Language {
-    Ink,
-    Native,
-}
-
-/// Classify a source file's frontend from its path. A pure, deterministic
-/// extension test (`.brink` → native, everything else → ink) — no schema
-/// change, no `HashMap` iteration. Uses `Path::extension` to match the
-/// codebase's existing extension convention (e.g. `brink-lsp`'s `ext ==
-/// "ink"`).
-///
-/// Compared case-insensitively (issue #2329, the case-handling bug flagged
-/// on #2327's review): a real ink file spelled `story.INK` is reachable on
-/// a case-insensitive filesystem (macOS/Windows default) and must classify
-/// identically to `story.ink`, not fall through to the "everything else is
-/// ink" branch by accident of extension casing — which happens to give the
-/// same answer for `Language::Ink` but would have silently misclassified a
-/// `.BRINK` file as ink.
-pub(crate) fn file_language(path: &str) -> Language {
-    if std::path::Path::new(path)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("brink"))
-    {
-        Language::Native
-    } else {
-        Language::Ink
-    }
-}
-
 /// Parsed suppression/expectation directives for one file — both channels
 /// merged into the one value every [`apply_suppressions`] call site reads.
 ///
@@ -714,7 +679,7 @@ pub(crate) fn file_language(path: &str) -> Language {
 /// [`brink_ir::HirFile::allow_scopes`] — always empty for an ink file, whose
 /// annotation channel has no `allow` tenant. Reads [`raw_lowered_query`],
 /// not the project-aware [`lowered_query`] (issue #2289): `allow_scopes`
-/// is a pure CST scan (`brink_ir::hir::lower_native::annotation::
+/// is a pure CST scan (`brink_frontend_native::annotation::
 /// allow_scopes`), unaffected by which handlers a claiming rewrite ends up
 /// using, so the project-independent lowering is exactly as correct here
 /// and avoids this query depending on project identity at all.
@@ -892,7 +857,7 @@ pub(crate) fn compilation_closure_files(
     let entry_is_native = files
         .iter()
         .find(|f| f.file_id(db) == entry)
-        .is_some_and(|f| file_language(f.path(db)) == Language::Native);
+        .is_some_and(|f| Language::of(f.path(db)) == Language::Native);
 
     if entry_is_native {
         // Every discovered `.brink` module is the compilation unit. Sort by
@@ -900,7 +865,7 @@ pub(crate) fn compilation_closure_files(
         // order is deterministic regardless of session-db insertion order.
         let mut ids: Vec<FileId> = files
             .iter()
-            .filter(|f| file_language(f.path(db)) == Language::Native)
+            .filter(|f| Language::of(f.path(db)) == Language::Native)
             .map(|f| f.file_id(db))
             .collect();
         ids.sort_unstable_by_key(|id| id.0);
@@ -924,7 +889,7 @@ pub(crate) fn compilation_closure_files(
 /// it happens to name, so an unlisted one (`.txt`, `.gitignore`, a stray
 /// binary asset) would still lower through the ink frontend — exactly the
 /// bug this issue describes. The "no extension" carve-out matches
-/// [`file_language`]'s own "everything unrecognized is ink" fallback:
+/// [`Language::of`]'s own "everything unrecognized is ink" fallback:
 /// `brink_compiler::compile_with_options`'s test/bench callers pass an
 /// in-memory pseudo-path with no extension at all as `entry`, relying on
 /// exactly that fallback, and excluding it here would silently drop those
@@ -948,40 +913,7 @@ pub(crate) fn compilation_closure_files(
 /// document is never reachable through an `INCLUDE`/native-module edge, so
 /// it can never enter that closure in the first place.
 pub(crate) fn is_source_file(path: &str) -> bool {
-    match std::path::Path::new(path).extension() {
-        None => true,
-        Some(ext) => ext.eq_ignore_ascii_case("ink") || ext.eq_ignore_ascii_case("brink"),
-    }
-}
-
-/// Whether `path` names a file with a recognized ink (`.ink`) or native
-/// (`.brink`) source extension, compared case-insensitively. This is the
-/// **shared, public seam** (issue #2368) that `brink-lsp`'s own
-/// file-watcher/workspace-scan classification (`is_source_path` in
-/// `crates/brink-lsp/src/backend.rs`) routes through, rather than carrying its
-/// own ad-hoc, case-sensitive `ext == "ink" || ext == "brink"` copy.
-///
-/// Deliberately narrower than [`is_source_file`]: that predicate's "no
-/// extension still counts as source" carve-out exists only to keep
-/// `compile_with_options`'s extension-less in-memory pseudo-path parsing.
-pub fn has_recognized_source_extension(path: &str) -> bool {
-    std::path::Path::new(path)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("brink") || ext.eq_ignore_ascii_case("ink"))
-}
-
-/// Whether `path` names a native (`.brink`) source file, compared
-/// case-insensitively — [`file_language`] narrowed to a boolean, and public
-/// for the same reason [`has_recognized_source_extension`] is (issue
-/// #2368): `brink-lsp` carried two of its own ad-hoc, **case-sensitive**
-/// `ext == "brink"` copies (`crates/brink-lsp/src/backend.rs`'s
-/// `is_native_path` and `crates/brink-lsp/src/backend/projects.rs`'s
-/// function of the same name) for a classification this crate already
-/// performs correctly — a real `.BRINK` file on a case-insensitive
-/// filesystem must classify identically to `.brink`, not silently fall
-/// through to "not native" the way `ext == "brink"` alone would.
-pub fn is_native_source_path(path: &str) -> bool {
-    file_language(path) == Language::Native
+    Language::from_extension(path).is_some() || std::path::Path::new(path).extension().is_none()
 }
 
 /// Which checks `file` gets. Every query that has an optional check asks here.
@@ -999,7 +931,7 @@ pub(crate) fn file_checks(
 
 /// Which set of rules the file at `path` follows.
 pub(crate) fn file_rules(path: &str, opts: &AnalysisOptions) -> RuleSet {
-    match file_language(path) {
+    match Language::of(path) {
         Language::Ink => RuleSet::for_ink(opts.dialect),
         Language::Native => RuleSet::Native,
     }
@@ -1028,15 +960,15 @@ pub(crate) fn module_map_query(
     // routing them through the ink resolver would only couple their save-key
     // identity to machinery they never use. Only ink files feed `resolve_modules`.
     //
-    // `is_source_file`, not just `file_language(..) == Ink` (issue #2329):
-    // `file_language`'s "everything else is ink" fallback previously handed
+    // `is_source_file`, not just `Language::of(..) == Ink` (issue #2329):
+    // `Language::of`'s "everything else is ink" fallback previously handed
     // a project's own `brink.toml`/`.md`/`.json`/`.ink.json` straight into
     // `resolve_modules` as if it were real ink source, minting it a bogus
     // stem-derived module entry that could then collide with (or shadow) a
     // real file's declared module.
     let ink_inputs: Vec<crate::modules::FileModuleInput> = files
         .iter()
-        .filter(|f| is_source_file(f.path(db)) && file_language(f.path(db)) == Language::Ink)
+        .filter(|f| is_source_file(f.path(db)) && Language::of(f.path(db)) == Language::Ink)
         .map(|f| {
             // `raw_lowered_query`, not the project-aware `lowered_query`
             // (issue #2289): `hir.module` is a structural top-of-file
@@ -1067,7 +999,7 @@ pub(crate) fn module_map_query(
     // `was` (rename migration, so a moved file's old saves still resolve) is
     // read from the file's own `@[was("old::path")]` annotation via its HIR,
     // exactly as the ink path reads `#@was` — never hard-dropped (issue #1286
-    // wired the native parse/lower; `lower_native::module`). `None` when the
+    // wired the native parse/lower; `brink_frontend_native::module`). `None` when the
     // file authored no `@[was]`.
     // The key handed to `native_module_path` is the file's path made
     // root-relative to the project's registered `native_root` (issue #1572) —
@@ -1077,7 +1009,7 @@ pub(crate) fn module_map_query(
     // module identity a real compile of the same tree does.
     let native_root = project.native_root(db).as_deref();
     for f in files {
-        if file_language(f.path(db)) == Language::Native {
+        if Language::of(f.path(db)) == Language::Native {
             // `raw_lowered_query` — see the identical note on the ink arm
             // above.
             let was = raw_lowered_query(db, *f)
@@ -1327,7 +1259,7 @@ pub(crate) fn root_frame_files(
     file: SourceFile,
 ) -> Vec<FileId> {
     let id = file.file_id(db);
-    if file_language(file.path(db)) == Language::Native {
+    if Language::of(file.path(db)) == Language::Native {
         return vec![id];
     }
     let story = compilation_closure_files(db, project);
@@ -3261,7 +3193,7 @@ pub(crate) fn story_data_query(db: &dyn salsa::Database, project: ProjectInput) 
                 .iter()
                 .filter(|f| program.file_paths.contains_key(&f.file_id(db)))
                 .map(|f| {
-                    let surface = match file_language(f.path(db)) {
+                    let surface = match Language::of(f.path(db)) {
                         Language::Ink => brink_format::FileSurface::Ink,
                         Language::Native => brink_format::FileSurface::Native,
                     };
@@ -3433,16 +3365,17 @@ fn lower_file(file_id: FileId, parse: &Parse) -> LoweredFile {
     // Per-knot lowering (document order).
     let knot_entries: Vec<_> = tree
         .knots()
-        .map(|knot_ast| lower_single_knot(file_id, &knot_ast))
+        .map(|knot_ast| brink_frontend_ink::lower_single_knot(file_id, &knot_ast))
         .collect();
 
     // Top-level content lowering (stitches, root weave, top-level notes).
-    let (root_content, top_level_knots, top_diagnostics) = lower_top_level(file_id, &tree);
+    let (root_content, top_level_knots, top_diagnostics) =
+        brink_frontend_ink::lower_top_level(file_id, &tree);
 
     // Declaration surface: values + diagnostics from one walk, plus module
     // identity, imports, and directive collections. Knots and root content
     // land in the skeleton below.
-    let (mut hir, decl_diagnostics) = lower_declarations(file_id, &tree);
+    let (mut hir, decl_diagnostics) = brink_frontend_ink::lower_declarations(file_id, &tree);
     hir.knots = knot_entries
         .iter()
         .filter_map(|(knot, _)| knot.clone())
@@ -3498,7 +3431,7 @@ fn lower_file(file_id: FileId, parse: &Parse) -> LoweredFile {
 /// codegen) is byte-for-byte frontend-agnostic.
 ///
 /// Unlike ink, native lowering is a single whole-file entry point
-/// (`lower_native::lower`) — there is no per-knot / top-level split to
+/// (`brink_frontend_native::lower`) — there is no per-knot / top-level split to
 /// reassemble, and it returns its own [`project_manifest`]-derived manifest
 /// (B0.4) already, so this composes rather than re-deriving. Error-severity
 /// syntax errors are surfaced as the same non-suppressible `E037` compile
@@ -3513,7 +3446,7 @@ fn lower_file(file_id: FileId, parse: &Parse) -> LoweredFile {
 /// conventions module, resolved by [`external_claim_handlers_query`] and
 /// threaded through by [`lowered_query`] — `None` for [`raw_lowered_query`]
 /// (project-independent lowering) and for the conventions module's own
-/// file. See `brink_ir::hir::lower_native::lower_with_conventions`'s own
+/// file. See `brink_frontend_native::lower_with_conventions`'s own
 /// doc for what merging it in changes.
 fn lower_native_file(
     file_id: FileId,
@@ -3523,7 +3456,7 @@ fn lower_native_file(
     let tree = parse.tree();
 
     let (hir, manifest, mut diagnostics) =
-        brink_ir::hir::lower_native::lower_with_conventions(file_id, &tree, external);
+        brink_frontend_native::lower_with_conventions(file_id, &tree, external);
 
     // Surface parser diagnostics as compile diagnostics, split by severity:
     // `Error` becomes the non-suppressible `E037` (malformed source fails
@@ -3714,28 +3647,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    /// Issue #2368: [`has_recognized_source_extension`]/
-    /// [`is_native_source_path`] became `pub` so `brink-lsp` could route its
-    /// own file-watcher classification through them instead of carrying two
-    /// ad-hoc, case-sensitive copies — pin the case-insensitive contract
-    /// those callers now depend on directly.
-    #[test]
-    fn public_extension_predicates_are_case_insensitive() {
-        use super::{has_recognized_source_extension, is_native_source_path};
-
-        assert!(has_recognized_source_extension("story.ink"));
-        assert!(has_recognized_source_extension("story.INK"));
-        assert!(has_recognized_source_extension("main.brink"));
-        assert!(has_recognized_source_extension("main.BRINK"));
-        assert!(!has_recognized_source_extension("brink.toml"));
-        assert!(!has_recognized_source_extension("notes.txt"));
-
-        assert!(is_native_source_path("main.brink"));
-        assert!(is_native_source_path("main.BRINK"));
-        assert!(!is_native_source_path("story.ink"));
-        assert!(!is_native_source_path("story.INK"));
-        assert!(!is_native_source_path("no_extension"));
     }
 }

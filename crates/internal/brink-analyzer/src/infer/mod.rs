@@ -461,7 +461,7 @@ pub struct LambdaAnnotationMismatch {
 /// its own to run `check_def` against — #1727 minted a lifted lambda a
 /// stable *identity*, not a `SymbolIndex` entry / `DefKey` (see that
 /// issue's ruling), and `infer_project`/`InferPass` run over HIR straight
-/// from `hir::lower`, strictly *before* `hir::stamp_container_ids` (which
+/// from `brink_frontend_ink`, strictly *before* `hir::stamp_container_ids` (which
 /// only runs as part of LIR lowering / the `normalized_stamped_query`
 /// salsa memo) — so even the identity #1727 does mint is not populated yet
 /// at the point this fact is recorded. Building a per-lambda strict-frame
@@ -1870,7 +1870,7 @@ pub fn solve_scc(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brink_ir::lower;
+    use brink_frontend_ink::lower;
 
     /// The type of the only variable called `name` in `body`.
     fn local<'a>(body: &'a BodyTypes, index: &SymbolIndex, name: &str) -> Option<&'a Ty> {
@@ -2138,7 +2138,7 @@ mod tests {
     }
 
     /// [`build`]'s native-frontend twin — `InfixOp::Coalesce` (B1, issue
-    /// #1460) is produced only by `hir::lower_native`, so the coalescing
+    /// #1460) is produced only by `brink_frontend_native`, so the coalescing
     /// feedback test below (unlike every other test in this module) must
     /// parse through the native frontend rather than `brink_syntax`.
     fn build_native(src: &str) -> (HirFile, SymbolIndex, ResolutionMap) {
@@ -2149,7 +2149,7 @@ mod tests {
             parse.errors()
         );
         let tree = parse.tree();
-        let (hir, manifest, _diag) = brink_ir::hir::lower_native::lower(FileId(0), &tree);
+        let (hir, manifest, _diag) = brink_frontend_native::lower(FileId(0), &tree);
         let (index, _diag) = crate::symbol_index(&[(FileId(0), &manifest)]);
         let (resolutions, _diag) =
             crate::resolve(FileId(0), &manifest, &index, &crate::ImportScope::default());

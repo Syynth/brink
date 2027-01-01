@@ -84,8 +84,10 @@
 //! happened to be behind the `dyn SourceTree`. Dropping the parameter makes
 //! "root is constructor-held" the only contract there is to honor.
 
+mod language;
 pub mod walk;
 
+pub use language::Language;
 pub use walk::{Walk, WalkEntry};
 
 use std::collections::BTreeMap;

@@ -84,7 +84,7 @@ fn choice(p: &mut Parser<'_, '_>) {
 /// capture-at-presentation, by-value (COW)"; issue #1508 landed the
 /// lowering — `brink-ir`'s `E146` "not yet supported" diagnostic is
 /// retired). The parser accepts it exactly the same way regardless; only
-/// `brink-ir::hir::lower_native::choice`'s handling of a present binding
+/// `brink_frontend_native::choice`'s handling of a present binding
 /// changed.
 fn choice_guard(p: &mut Parser<'_, '_>) {
     p.start_node(CHOICE_GUARD);

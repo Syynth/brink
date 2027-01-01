@@ -575,7 +575,7 @@ mod tight_end_tests {
         );
         let source = std::fs::read_to_string(fixture).expect("fixture readable");
         let parse = brink_syntax::parse(&source);
-        let (hir, _, _) = brink_ir::hir::lower(brink_ir::FileId(0), &parse.tree());
+        let (hir, _, _) = brink_frontend_ink::lower(brink_ir::FileId(0), &parse.tree());
         let projection = super::project_hir_structural(&hir, &source);
         let idx = LineIndex::new(&source);
         for sp in &projection.spans {

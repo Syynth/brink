@@ -625,10 +625,6 @@ pub struct Symbol {
 
 /// Every `hex_color` argument literal in a file — the swatch the editor
 /// draws beside it, and the value its picker edits.
-///
-/// Both surfaces, because both have the construct: `brink-ide` computes
-/// the ink hints from the ink CST and the native ones from the native
-/// CST, and a file is one or the other.
 fn document_colors(
     session: &brink_ide::session::IdeSession,
     path: &str,
@@ -639,16 +635,8 @@ fn document_colors(
     let Some(analysis) = session.analysis() else {
         return Vec::new();
     };
-    let hints = if let Some(root) = session.syntax_root(id) {
-        let range = root.text_range();
-        brink_ide::color::color_hints(&root, analysis, range)
-    } else if let Some(root) = session.syntax_root_native(id) {
-        let range = root.text_range();
-        brink_ide::color::color_hints_native(&root, analysis, range)
-    } else {
-        Vec::new()
-    };
-    hints
+    let whole = rowan::TextRange::up_to(rowan::TextSize::new(u32::MAX));
+    brink_ide::color::color_hints(analysis, session.db(), id, whole)
         .into_iter()
         .map(|hint| (hint.start.into(), hint.end.into(), hint.value))
         .collect()
@@ -781,24 +769,16 @@ pub(crate) fn answer(
     }
 }
 
-/// `brink_fmt::format` over `path`, with the project's `[project] indent`.
-/// `None` for a native file (the formatter is the ink formatter — gated
-/// rather than relied on to no-op, the #2291 lesson), an unknown path, or
-/// text the formatter leaves alone.
+/// `path` laid out the standard way, with the project's `[project] indent`.
+/// `None` for an unknown path, a file with syntax errors, or text the formatter
+/// leaves alone.
 fn format(session: &brink_ide::session::IdeSession, path: &str) -> Option<String> {
     let id = session.file_id(path)?;
-    if session.is_native(id) || session.is_mounted_std(id) {
+    if session.is_mounted_std(id) {
         return None;
     }
     let source = session.source(id)?;
-    let config = brink_project_config::ProjectConfig {
-        indent: session.project_settings().indent,
-        ..Default::default()
-    };
-    let formatted = brink_fmt::format(
-        source,
-        &brink_fmt::FormatConfig::from_project_config(&config),
-    );
+    let formatted = brink_ide::format(path, source, session.project_settings().indent).ok()?;
     (formatted != source).then_some(formatted)
 }
 
@@ -1191,16 +1171,7 @@ fn inlay_hints(session: &brink_ide::session::IdeSession, path: &str) -> Option<V
         rowan::TextSize::from(0),
         rowan::TextSize::from(u32::try_from(source.len()).unwrap_or(u32::MAX)),
     );
-    // The native and ink frontends are distinct nominal trees, so the
-    // dispatch is on the file's own language — feeding an ink-parsed root to
-    // the native query would silently reproduce #2280.
-    let hints = if session.is_native(id) {
-        let root = session.syntax_root_native(id)?;
-        brink_ide::inlay_hints::inlay_hints_native(&root, analysis, session.db(), id, whole, None)
-    } else {
-        let root = session.syntax_root(id)?;
-        brink_ide::inlay_hints::inlay_hints(&root, analysis, session.db(), id, whole, None)
-    };
+    let hints = brink_ide::inlay_hints::inlay_hints(analysis, session.db(), id, whole, None);
     Some(
         hints
             .into_iter()
@@ -1629,7 +1600,7 @@ fn extract(
             format!("Extracted `{name}` as a {what}"),
             result,
         ),
-        Err(e) => StructuralOutcome::Refused(format!("{e:?}")),
+        Err(e) => StructuralOutcome::Refused(format!("Can't extract: {e}.")),
     }
 }
 
@@ -1640,17 +1611,17 @@ fn promote(
     knot: &str,
     stitch: &str,
 ) -> StructuralOutcome {
-    let Some((id, source, analysis)) = structural_parts(session, path) else {
+    let Some(file) = session.open_file(path) else {
         return StructuralOutcome::Refused(format!("{path} is not in this project."));
     };
-    match brink_ide::structural_move::promote_stitch_to_knot(&source, analysis, id, knot, stitch) {
+    match brink_ide::structural_move::promote_stitch_to_knot(file, knot, stitch) {
         Ok(result) => plan(
             session,
             path,
             format!("Promoted `{stitch}` to a knot"),
             result,
         ),
-        Err(e) => StructuralOutcome::Refused(format!("{e:?}")),
+        Err(e) => StructuralOutcome::Refused(e.to_string()),
     }
 }
 
@@ -1661,25 +1632,25 @@ fn demote(
     knot: &str,
     into: Option<&str>,
 ) -> StructuralOutcome {
-    let Some((id, source, analysis)) = structural_parts(session, path) else {
+    let Some(file) = session.open_file(path) else {
         return StructuralOutcome::Refused(format!("{path} is not in this project."));
     };
     let Some(dest) = into
         .map(str::to_owned)
-        .or_else(|| preceding_knot(&source, knot))
+        .or_else(|| brink_ide::structural_move::preceding_knot(file, knot))
     else {
         return StructuralOutcome::Refused(format!(
             "`{knot}` is the first knot in {path} — there is nothing above it to demote into."
         ));
     };
-    match brink_ide::structural_move::demote_knot_to_stitch(&source, analysis, id, knot, &dest) {
+    match brink_ide::structural_move::demote_knot_to_stitch(file, knot, &dest) {
         Ok(result) => plan(
             session,
             path,
             format!("Demoted `{knot}` into `{dest}`"),
             result,
         ),
-        Err(e) => StructuralOutcome::Refused(format!("{e:?}")),
+        Err(e) => StructuralOutcome::Refused(e.to_string()),
     }
 }
 
@@ -1772,10 +1743,10 @@ fn move_stitch(
     stitch: &str,
     dest: &str,
 ) -> StructuralOutcome {
-    let Some((id, source, analysis)) = structural_parts(session, path) else {
+    let Some(file) = session.open_file(path) else {
         return StructuralOutcome::Refused(format!("{path} is not in this project."));
     };
-    match brink_ide::structural_move::move_stitch(&source, analysis, id, knot, stitch, dest) {
+    match brink_ide::structural_move::move_stitch(file, knot, stitch, dest) {
         Ok(result) => plan(
             session,
             path,
@@ -1796,13 +1767,13 @@ fn reorder(
     up: bool,
 ) -> StructuralOutcome {
     use brink_ide::structural_move::{Direction, reorder_knot, reorder_stitch};
-    let Some((_, source, _)) = structural_parts(session, path) else {
+    let Some(file) = session.open_file(path) else {
         return StructuralOutcome::Refused(format!("{path} is not in this project."));
     };
     let direction = if up { Direction::Up } else { Direction::Down };
     let moved = match stitch {
-        Some(stitch) => reorder_stitch(&source, knot, stitch, direction),
-        None => reorder_knot(&source, knot, direction),
+        Some(stitch) => reorder_stitch(file, knot, stitch, direction),
+        None => reorder_knot(file, knot, direction),
     };
     let what = stitch.unwrap_or(knot);
     match moved {
@@ -1814,29 +1785,6 @@ fn reorder(
         ),
         Err(e) => StructuralOutcome::Refused(e.to_string()),
     }
-}
-
-/// The knot declared immediately before `knot` in `source`, by the file's
-/// own order.
-fn preceding_knot(source: &str, knot: &str) -> Option<String> {
-    let parse = brink_syntax::parse(source);
-    let names: Vec<String> = parse
-        .tree()
-        .knots()
-        .filter_map(|k| k.header().and_then(|h| h.name()))
-        .collect();
-    let at = names.iter().position(|n| n == knot)?;
-    at.checked_sub(1).map(|before| names[before].clone())
-}
-
-fn structural_parts<'a>(
-    session: &'a brink_ide::session::IdeSession,
-    path: &str,
-) -> Option<(brink_ir::FileId, String, &'a brink_analyzer::AnalysisResult)> {
-    let id = session.file_id(path)?;
-    let source = session.source(id)?.to_owned();
-    let analysis = session.analysis()?;
-    Some((id, source, analysis))
 }
 
 /// Run the safe-by-default gate over a structural result and package it.
@@ -1898,10 +1846,7 @@ fn convert_line(
     offset: u32,
     target: ConvertTarget,
 ) -> Option<LineEdit> {
-    let id = session.file_id(path)?;
-    let hir = session.hir(id)?;
-    let source = session.source(id)?;
-    let root = session.syntax_root(id)?;
+    let file = session.open_file(path)?;
     let target = match target {
         ConvertTarget::Narrative => brink_ide::line_convert::ConvertTarget::Narrative,
         ConvertTarget::Choice { sticky } => {
@@ -1910,7 +1855,7 @@ fn convert_line(
         ConvertTarget::Gather => brink_ide::line_convert::ConvertTarget::Gather,
         ConvertTarget::ChoiceBody => brink_ide::line_convert::ConvertTarget::ChoiceBody,
     };
-    let edit = brink_ide::line_convert::convert_element(source, hir, &root, offset, target)?;
+    let edit = brink_ide::line_convert::convert_element(file, offset, target)?;
     Some(LineEdit {
         from: edit.from,
         to: edit.to,
@@ -2067,6 +2012,16 @@ mod tests {
             "the literal carries a swatch: {colours:?}"
         );
         assert_eq!(colours[0].2, "#ff0000");
+
+        // A call in a `fn` is only a call when the file is read as `.brink`.
+        session.update_source(
+            "code.brink",
+            "extern tint(c)\nfn go() {\n  tint(\"#00ff00\");\n}\n".to_owned(),
+        );
+        session.refresh_analysis();
+        let colours = document_colors(&session, "code.brink");
+        assert_eq!(colours.len(), 1, "{colours:?}");
+        assert_eq!(colours[0].2, "#00ff00");
     }
 
     /// An argument whose type has values in the host manifest completes
@@ -2201,6 +2156,36 @@ mod tests {
         else {
             panic!("crossing a header must refuse");
         };
+    }
+
+    #[test]
+    fn a_selection_in_a_native_file_extracts_into_a_flow_or_a_function() {
+        use super::{StructuralOutcome, extract};
+        use brink_ide::session::IdeSession;
+        let source = "flow main() {\n  The tide.\n  Gulls argued.\n  -> END\n}\n";
+        let mut session = IdeSession::new();
+        session.update_source("main.brink", source.to_owned());
+        session.refresh_analysis();
+        let start = source.find("Gulls").expect("the line") as u32;
+        for (function, call, declaration) in [
+            (false, "  -> gulls ->\n", "flow gulls() {\n"),
+            (true, "  {gulls()}\n", "fn gulls() >{\n"),
+        ] {
+            let StructuralOutcome::Plan(plan) =
+                extract(&session, "main.brink", start, start + 5, "gulls", function)
+            else {
+                panic!("extract refused");
+            };
+            assert!(plan.new_source.contains(call), "{}", plan.new_source);
+            assert!(plan.new_source.contains(declaration), "{}", plan.new_source);
+        }
+
+        // A refusal says why in words.
+        let StructuralOutcome::Refused(why) = extract(&session, "main.brink", 0, start, "x", false)
+        else {
+            panic!("crossing a header must refuse");
+        };
+        assert_eq!(why, "Can't extract: selection cuts through a block.");
     }
 
     #[test]
@@ -2367,6 +2352,16 @@ mod tests {
         assert!(convert_line(&session, "main.ink", 0, ConvertTarget::Gather).is_none());
         // Neither does a file the project does not hold.
         assert!(convert_line(&session, "nope.ink", 0, ConvertTarget::Gather).is_none());
+        // Nor a line of `.brink`, which has no such markers (#3907).
+        let source = "flow main() {\n  The tide was out.\n}\n";
+        session.update_source("main.brink", source.to_owned());
+        session.refresh_analysis();
+        for target in [
+            ConvertTarget::Choice { sticky: false },
+            ConvertTarget::Gather,
+        ] {
+            assert!(convert_line(&session, "main.brink", 16, target).is_none());
+        }
     }
 
     #[test]

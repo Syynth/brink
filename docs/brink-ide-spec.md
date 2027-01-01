@@ -931,7 +931,7 @@ brink-ide queries are directly testable without LSP infrastructure:
 fn goto_def_finds_knot() {
     let source = "=== target ===\nContent\n=== other ===\n-> target\n";
     let parse = brink_syntax::parse(source);
-    let (hir, manifest, _) = brink_ir::hir::lower(parse.tree());
+    let (hir, manifest, _) = brink_frontend_ink(parse.tree());
     let analysis = brink_analyzer::analyze(&[(FileId(0), &hir, &manifest)]);
 
     let offset = /* offset of "target" in "-> target" */;

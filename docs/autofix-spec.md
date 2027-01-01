@@ -632,11 +632,11 @@ Sorted from the 31 Warning-default codes plus the compat-parity issues
   `E014` also covers a handful of unrelated malformed-partial parses that
   share the code, and the fixer re-derives effect-freedom from the CST
   itself to refuse those rather than trust the diagnostic — see
-  `crates/internal/brink-ide/src/empty_logic_line_fix.rs`'s module doc);
+  `crates/internal/brink-tools-ink/src/fix.rs`);
   E092 redundant
   `#@public`/`#@private` → delete the directive line, including any
-  leading indentation on it (issue #3424, `RedundantVisibilityFixer`,
-  `crates/internal/brink-ide/src/redundant_visibility_fix.rs`; ink-only —
+  leading indentation on it (issue #3424,
+  `crates/internal/brink-tools-ink/src/fix.rs`; ink-only —
   a native file's module is always `declared` (defaults `Private`), so
   native's own `pub` mark can never be redundant in practice on the
   `ProjectDb`/compile roads and this diagnostic cannot fire there, but the
@@ -657,13 +657,13 @@ Sorted from the 31 Warning-default codes plus the compat-parity issues
   also attaches to a following `VAR`/`CONST`/`LIST`/`EXTERNAL` with a
   differently-named `#@was` argument, or a declaration-level self-alias
   whose file's leading run carries a differently-named `#@module` —
-  see `crates/internal/brink-ide/src/stale_was_fix.rs`'s module doc);
+  see `crates/internal/brink-tools-ink/src/fix.rs`);
   E110 `#@effects(…)` → `@[effects(…)]` (issue #3426 — the two spellings
   do not share an argument grammar: the tag spelling freezes the legacy
   **colon** shape (`reads: gold, hp`) forever, while the annotation uses
   the amended **paren-clause** shape (`reads(gold, hp)`), so the fixer
   translates the parsed assertion rather than copying its argument text —
-  see `crates/internal/brink-ide/src/effects_tag_fix.rs`'s module doc;
+  see `crates/internal/brink-tools-ink/src/fix.rs`;
   withheld when the tag is dynamic, has no argument list, or fails to
   parse under the legacy grammar); E172 tag-channel `#@…` →
   native annotation spelling; E031/E176 over-supplied args → trim

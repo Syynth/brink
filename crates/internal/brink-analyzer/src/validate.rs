@@ -312,7 +312,7 @@ mod tests {
         for src in cases {
             let parsed = brink_syntax::parse(src);
             let tree = parsed.tree();
-            let (hir, _, _) = brink_ir::hir::lower(FileId(0), &tree);
+            let (hir, _, _) = brink_frontend_ink::lower(FileId(0), &tree);
             let diags = validate(&[(FileId(0), &hir)]);
             let structural: Vec<_> = diags
                 .iter()
@@ -416,7 +416,7 @@ mod tests {
     /// value — that stays an open design question, unchanged here. A
     /// value-carrying `Explicit` return in a non-function knot must still
     /// raise E032 exactly as a bare one does — `fixup_return_kind`
-    /// (`lower_native::body`) only demotes a *bare* (`value.is_none()`)
+    /// (`brink_frontend_native::body`) only demotes a *bare* (`value.is_none()`)
     /// return to `TunnelRedirect`, so this shape reaches `validate` intact.
     #[test]
     fn value_carrying_return_in_non_function_still_emits_e032() {

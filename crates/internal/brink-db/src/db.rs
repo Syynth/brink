@@ -9,6 +9,7 @@ use brink_analyzer::{
 use brink_format::DefinitionId;
 use brink_ir::suppressions::Suppressions;
 use brink_ir::{Diagnostic, FileId, HirFile, ResolutionMap, SymbolIndex, SymbolManifest};
+use brink_source_tree::Language;
 use brink_syntax::Parse;
 use brink_syntax_native::Parse as NativeParse;
 use salsa::Setter as _;
@@ -375,7 +376,7 @@ impl ProjectDb {
     pub fn line_contexts(
         &self,
         id: FileId,
-    ) -> Option<Arc<Vec<brink_ir::hir::line_context::LineContext>>> {
+    ) -> Option<Arc<Vec<brink_source_info::line_context::LineContext>>> {
         let file = *self.files.get(&id)?;
         Some(Arc::clone(
             &crate::queries::line_contexts_query(&self.salsa, self.project, file).0,
@@ -389,11 +390,27 @@ impl ProjectDb {
     pub fn semantic_tokens(
         &self,
         id: FileId,
-    ) -> Option<Arc<Vec<brink_ir::semantic_tokens::RawToken>>> {
+    ) -> Option<Arc<Vec<brink_source_info::semantic_tokens::RawToken>>> {
         let file = *self.files.get(&id)?;
         Some(Arc::clone(
             &crate::queries::semantic_tokens_query(&self.salsa, self.project, file).0,
         ))
+    }
+
+    /// The file's semantic tokens, with each name coloured by what it is in `kinds`.
+    /// For a caller with an analysis of its own. Nothing is kept for the next call.
+    pub fn semantic_tokens_with(
+        &self,
+        id: FileId,
+        kinds: &BTreeMap<(u32, u32), brink_ir::SymbolKind>,
+    ) -> Option<Vec<brink_source_info::semantic_tokens::RawToken>> {
+        use brink_source_info::semantic_tokens::{tokens_with_kinds, tokens_with_kinds_native};
+        let source = self.source(id)?;
+        Some(if self.is_native(id) {
+            tokens_with_kinds_native(source, &self.parse_native(id)?.syntax(), kinds)
+        } else {
+            tokens_with_kinds(source, &self.parse(id)?.syntax(), kinds)
+        })
     }
 
     /// The outbound-delta segment manifest (#3064 option A, ruled
@@ -440,7 +457,7 @@ impl ProjectDb {
         &self,
         id: FileId,
         key: &str,
-    ) -> Option<Vec<brink_ir::hir::line_context::LineContext>> {
+    ) -> Option<Vec<brink_source_info::line_context::LineContext>> {
         let (file, owned, i) = self.segment_by_key(id, key)?;
         Some(crate::queries::segments::segment_line_contexts_slice(
             &self.salsa,
@@ -459,7 +476,7 @@ impl ProjectDb {
         &self,
         id: FileId,
         key: &str,
-    ) -> Option<Vec<brink_ir::semantic_tokens::RawToken>> {
+    ) -> Option<Vec<brink_source_info::semantic_tokens::RawToken>> {
         let (file, owned, i) = self.segment_by_key(id, key)?;
         Some(crate::queries::segments::segment_semantic_tokens_slice(
             &self.salsa,
@@ -478,7 +495,7 @@ impl ProjectDb {
         &self,
         id: FileId,
         key: &str,
-    ) -> Option<Vec<brink_ir::semantic_tokens::RawToken>> {
+    ) -> Option<Vec<brink_source_info::semantic_tokens::RawToken>> {
         let (file, owned, i) = self.segment_by_key(id, key)?;
         Some(
             crate::queries::segments::segment_semantic_tokens_slice_with(
@@ -574,7 +591,7 @@ impl ProjectDb {
     }
 
     /// Get the parse tree for a file.
-    pub fn parse(&self, id: FileId) -> Option<&Parse> {
+    fn parse(&self, id: FileId) -> Option<&Parse> {
         let file = self.files.get(&id)?;
         Some(parse_query(&self.salsa, *file))
     }
@@ -586,9 +603,20 @@ impl ProjectDb {
     /// frontend dispatch that decides which parser *lowering* uses lives in
     /// `lowered_query`, so `parse()` stays ink-typed and untouched for the
     /// LSP/IDE ink path.
-    pub fn parse_native(&self, id: FileId) -> Option<&NativeParse> {
+    fn parse_native(&self, id: FileId) -> Option<&NativeParse> {
         let file = self.files.get(&id)?;
         Some(parse_native_query(&self.salsa, *file))
+    }
+
+    /// The syntax tree of a file, parsed as the language it is in, as a type that
+    /// belongs to neither language. What can read it is that language's tools
+    /// (`brink_ir::source_tools::SourceTools`).
+    pub fn syntax_tree(&self, id: FileId) -> Option<&rowan::GreenNode> {
+        if self.is_native(id) {
+            self.parse_native(id).map(NativeParse::green)
+        } else {
+            self.parse(id).map(Parse::green)
+        }
     }
 
     /// Get the HIR for a file. `None` for an unknown file id, or for a
@@ -759,14 +787,13 @@ impl ProjectDb {
     /// `pub` (issue #1562 review finding) so per-root callers —
     /// `brink-lsp`, which needs the "does this project's dialect axis even
     /// apply" answer for a project root — can ask it of a `FileId` without
-    /// rederiving [`crate::queries::file_language`] themselves. (The
+    /// rederiving [`brink_source_tree::Language`] themselves. (The
     /// off-db `analyze_with_modules` pass this originally served retired
     /// with option A, 2026-08-24; per-root analysis now runs
     /// [`Self::analysis_for_members`].)
     pub fn is_native(&self, id: FileId) -> bool {
-        self.file_path(id).is_some_and(|path| {
-            crate::queries::file_language(path) == crate::queries::Language::Native
-        })
+        self.file_path(id)
+            .is_some_and(|path| Language::of(path) == Language::Native)
     }
 
     /// Which set of rules a file follows. `None` for a file that isn't here.
@@ -1413,7 +1440,7 @@ mod native_seam_tests {
     /// pipeline to `StoryData` — proving the frontend seam in `lowered_query`
     /// dispatches on the `.brink` extension and that everything downstream of
     /// lowering is frontend-agnostic. This flow falls off the end (the
-    /// `lower_native` implicit `-> DONE`), so no explicit terminator is needed.
+    /// `brink-frontend-native` implicit `-> DONE`), so no explicit terminator is needed.
     #[test]
     fn native_brink_file_compiles_through_to_story_data() {
         let mut db = ProjectDb::new();

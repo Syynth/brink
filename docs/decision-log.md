@@ -6685,6 +6685,14 @@
 - **WHAT:** **(1)** (#3914) `Ty::Struct` holds the id of the declaration, so the `Guest` of `main.brink` and the one of `inn.brink` are two types, and one can't be used as the other. **(2)** (#2990, #2991) The type checker looks up the structs in type annotations and struct literals, and the function of a method call, from the file they are written in, its `use` lines included, as the resolver does for every other name. A struct of the standard library that the file doesn't import is an unknown type there. **(3)** An error about two types with the same name writes their modules.
 - **WHY:** The approved plan. With two structs of one name, which fields and which function were used depended on the names of the files: `g.boost()` could call the other file's `boost` without an error.
 
+## Crate releases use a GitHub App instead of a personal access token
+- **WHEN:** 2027-01-01
+- **PROJECT:** brink
+- **SYSTEM:** release-infra (`release-plz.yml`)
+- **SCOPE:** minor/local
+- **WHAT:** Both release-plz jobs make a token from a GitHub App at the start of each run, with `actions/create-github-app-token`. The App is installed on this repo only, with write access to contents and pull requests. It replaces the `RELEASE_PLZ_TOKEN` personal access token.
+- **WHY:** The personal token expired every three months, and crate releases stopped until someone noticed: the last one expired in October 2026 and was replaced in January 2027. A personal token that never expires would also have worked, but if it leaked it would stay valid until someone revoked it.
+
 ## Names that a file can see come first, whatever their kind
 - **WHEN:** 2027-01-01
 - **PROJECT:** brink

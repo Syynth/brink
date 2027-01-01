@@ -238,7 +238,7 @@ impl SourceFile {
 
     /// The file-level inner `//!` doc comment, if the file opens with one
     /// (B0.6b: "documents the enclosing ... file"). CST-only for now — no
-    /// native HIR type represents whole-file identity yet (`lower_native`'s
+    /// native HIR type represents whole-file identity yet (`brink-frontend-native`'s
     /// module doc, judgment call #7), so nothing consumes this today; kept
     /// for the LSP/fmt/source-map consumers the ruling names.
     pub fn doc(&self) -> Option<DocComment> {
@@ -327,7 +327,7 @@ impl FlowDecl {
 
     /// `true` if a `pub` keyword precedes this header (issue #1582, RULED
     /// 2026-08-03): opts the declaration into `VisibilityMark::Public`
-    /// (`hir::lower_native::container::lower_top_level_container`/
+    /// (`brink_frontend_native::container::lower_top_level_container`/
     /// `lower_stitch` read this to populate `Knot`/`Stitch::visibility`).
     /// Absent, the declaration stays `Private` — the already-ratified
     /// 2026-07-23 default, unchanged by this accessor.
@@ -398,7 +398,7 @@ impl Block {
     /// the untyped escape hatch, since a `BLOCK`'s items span every
     /// declaration/body-line kind this crate defines. Includes a leading
     /// inner `DOC_COMMENT`, if present — callers that don't want it in
-    /// their item stream (e.g. `hir::lower_native::body::lower_block`)
+    /// their item stream (e.g. `brink_frontend_native::body::lower_block`)
     /// filter it out themselves, same as they already skip other
     /// non-statement node kinds.
     pub fn items(&self) -> impl Iterator<Item = SyntaxNode> {
@@ -748,7 +748,7 @@ impl ModuleDecl {
     }
 
     /// See [`ImportDecl::doc`] — no native HIR "module container" node
-    /// exists yet either (`lower_native`'s module doc, judgment call #4).
+    /// exists yet either (`brink-frontend-native`'s module doc, judgment call #4).
     pub fn doc(&self) -> Option<DocComment> {
         support::child(&self.syntax)
     }
@@ -1164,7 +1164,7 @@ impl DivertTarget {
 
 // ── B0.7 additions: body-dialect accessors ──────────────────────────
 //
-// Everything below was added for `hir::lower_native`'s body lowering
+// Everything below was added for `brink_frontend_native`'s body lowering
 // (`docs/b0-sequencing.md` §B0.7). B0.5/B0.6 hand-wrote a representative
 // subset of accessors "enough to prove the pattern end-to-end ... not
 // pre-building every accessor a later lowering pass might want" (this
@@ -1764,7 +1764,7 @@ impl UntilStmt {
 // ── Prose block elements (#1715; docs/prose-dialect-spec.md §8b/§8d) ──
 //
 // Accessors for the ruled screenplay-preset shapes. Nothing here lowers —
-// `hir::lower_native` meets these nodes at its loud-`E129` arm until the
+// `brink_frontend_native` meets these nodes at its loud-`E129` arm until the
 // attachment/`lower:` slice (issue #1717) lands; these exist so that slice,
 // the formatter and the editor read the shapes through one typed surface
 // rather than each re-deriving them from raw `SyntaxKind`s.
@@ -1903,7 +1903,7 @@ impl FlowDecl {
     /// Trailing `#tag`s on the `flow` header line — container-level
     /// per-flow tags (§8b.4, the authoring surface issue #474's per-flow
     /// tag APIs were iceboxed waiting for). Parsed here; the runtime-side
-    /// API is #474's own work, so `hir::lower_native` reports them as
+    /// API is #474's own work, so `brink_frontend_native` reports them as
     /// not-yet-lowered rather than dropping them.
     pub fn tags(&self) -> impl Iterator<Item = Tag> {
         support::children(&self.syntax)

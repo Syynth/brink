@@ -6,13 +6,11 @@
 //! compilation universe, so discovery is just "enumerate, then load every
 //! key," not a BFS from an entry point.
 
-use std::path::Path;
-
 use brink_db::{ProjectDb, SourceTree};
 use tracing::info;
 
 use crate::discover::DiscoverError;
-use crate::source_tree::is_native;
+use brink_source_tree::Language;
 
 /// Discover a native project via `tree`: [`SourceTree::list`] (sorted,
 /// root-relative keys, scoped to `tree`'s own constructor-held root — the
@@ -37,7 +35,10 @@ pub fn discover_native(db: &mut ProjectDb, tree: &dyn SourceTree) -> Result<(), 
     if let Some(bad) = keys.iter().find(|key| is_dotdot_polluted(key)) {
         return Err(DiscoverError::InvalidKey(bad.clone()));
     }
-    if let Some(bad) = keys.iter().find(|key| !is_native(Path::new(key.as_str()))) {
+    if let Some(bad) = keys
+        .iter()
+        .find(|key| Language::of(key) != Language::Native)
+    {
         return Err(DiscoverError::NonNativeKey(bad.clone()));
     }
 
@@ -369,7 +370,7 @@ mod tests {
 
     /// Register `files` (root-relative key + source) under their **absolute**
     /// paths beneath `root` — exactly how `brink-lsp` admits a workspace file.
-    fn register_absolute(db: &mut ProjectDb, root: &Path, files: &[(&str, &str)]) {
+    fn register_absolute(db: &mut ProjectDb, root: &std::path::Path, files: &[(&str, &str)]) {
         for (key, source) in files {
             let path = root.join(key);
             db.set_file(&path.to_string_lossy(), (*source).to_string());

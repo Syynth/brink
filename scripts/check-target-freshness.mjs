@@ -128,6 +128,8 @@ const defaultRepoRoot = resolve(here, "..");
 export const DEFAULT_PACKAGES = [
   "brink-respell",
   "brink-ir",
+  "brink-frontend-ink",
+  "brink-frontend-native",
   "brink-syntax-native",
   "brink-runtime",
   "brink-test-harness",

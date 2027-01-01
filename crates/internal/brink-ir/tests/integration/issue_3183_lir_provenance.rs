@@ -3,8 +3,8 @@
 //! the HIR node each was lowered from.
 //!
 //! Proof shape (per the issue's acceptance bar): lower a small fixture on
-//! **both** frontends — `.ink` (`brink_syntax::parse` → `hir::lower`) and
-//! `.brink` native (`brink_syntax_native::parse` → `hir::lower_native`) —
+//! **both** frontends — `.ink` (`brink_syntax::parse` → `brink_frontend_ink`) and
+//! `.brink` native (`brink_syntax_native::parse` → `brink_frontend_native`) —
 //! and assert the lowered `lir::Stmt`/`lir::Container`'s stamped
 //! `provenance.range`, sliced back out of the original source text, is the
 //! **exact** substring of the construct it came from — not merely
@@ -77,7 +77,7 @@ fn lower_ink(source: &str) -> lir::Program {
     let parsed = brink_syntax::parse(source);
     let tree = parsed.tree();
     let file_id = FileId(0);
-    let (mut hir, manifest, diags) = brink_ir::hir::lower(file_id, &tree);
+    let (mut hir, manifest, diags) = brink_frontend_ink::lower(file_id, &tree);
     assert!(
         diags.is_empty(),
         "unexpected ink lowering diagnostics: {diags:?}"
@@ -166,7 +166,7 @@ fn lower_native(source: &str) -> lir::Program {
         parsed.errors()
     );
     let file_id = FileId(0);
-    let (hir, manifest, diags) = brink_ir::hir::lower_native::lower(file_id, &parsed.tree());
+    let (hir, manifest, diags) = brink_frontend_native::lower(file_id, &parsed.tree());
     assert!(
         diags.is_empty(),
         "unexpected native lowering diagnostics: {diags:?}"

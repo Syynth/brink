@@ -21,13 +21,13 @@ rowan.workspace = true
 brink-ide.workspace = true
 brink-db.workspace = true
 brink-ir.workspace = true
+brink-source-info.workspace = true
 brink-syntax.workspace = true
 brink-syntax-native.workspace = true
 brink-analyzer.workspace = true
 brink-driver.workspace = true
 brink-project-config.workspace = true
 brink-environment.workspace = true
-brink-fmt.workspace = true
 brink-runtime = { workspace = true, features = ["debug-hooks"] }
 brink-format.workspace = true
 brink-intl.workspace = true

@@ -13,7 +13,7 @@
 //! method `docs/b0-findings.md` NF-5 and this program's own exit criterion
 //! describe. `brink_test_harness::corpus::explore_from_brink_native`
 //! already performs the honest minimal native pipeline composition (parse
-//! → `lower_native` → analyze → LIR → codegen → link → explore); this test
+//! → `brink-frontend-native` → analyze → LIR → codegen → link → explore); this test
 //! only supplies both sides of the diff.
 //!
 //! Fixture corpus: `tests/tier1-brink-respell/*/story.brink` — the same
@@ -26,9 +26,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use brink_frontend_native::emit_native::emit_file;
 use brink_ir::FileId;
-use brink_ir::hir::emit_native::emit_file;
-use brink_ir::hir::lower_native;
 use brink_test_harness::ExploreConfig;
 use brink_test_harness::corpus::explore_from_brink_native;
 
@@ -60,7 +59,7 @@ fn round_trip_case(name: &str) {
         parsed.errors()
     );
     let tree = parsed.tree();
-    let (hir, _manifest, diags) = lower_native::lower(FileId(0), &tree);
+    let (hir, _manifest, diags) = brink_frontend_native::lower(FileId(0), &tree);
     assert!(
         diags.is_empty(),
         "{name}: story.brink itself has lowering diagnostics: {diags:?}"
@@ -207,7 +206,7 @@ fn fn_prose_return() {
 // (`ModuleDecl`/`module { }` emission is a separate, still-unsupported
 // channel, out of #2200's scope). See `crates/internal/brink-ir/src/hir/
 // emit_native.rs`'s own `tests::pub_*` round-trip tests instead, which use
-// this crate's established narrower discipline (`lower_native::lower` +
+// this crate's established narrower discipline (`brink_frontend_native::lower` +
 // reparse, bypassing the full analyzer) for exactly this situation —
 // `tests::labeled_gather_continuation_round_trips` is the existing
 // precedent for a feature proven round-trip-safe there before/instead of a

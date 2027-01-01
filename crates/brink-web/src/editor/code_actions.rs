@@ -106,10 +106,7 @@ impl EditorSession {
 
 impl EditorSession {
     fn code_actions_impl(&self, path: &str, view: Option<&ViewContext>, offset: u32) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
-            return "[]".to_owned();
-        };
-        let Some(source) = self.session.source(file_id) else {
+        let Some(file) = self.session.open_file(path) else {
             return "[]".to_owned();
         };
 
@@ -118,7 +115,7 @@ impl EditorSession {
         // `Fix`es with their own `Vec<FileEdit>` currency, pulled through
         // `fixes_at` / applied through `apply_fix`. This road stays the
         // structural-refactor road (`docs/autofix-spec.md` §2).
-        let actions = brink_ide::code_actions::code_actions(source, abs_offset as usize);
+        let actions = brink_ide::code_actions::code_actions(file, abs_offset as usize);
 
         let items: Vec<CodeActionJs> = actions
             .iter()
@@ -139,11 +136,8 @@ impl EditorSession {
         data_json: &str,
         _offset: u32,
     ) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file) = self.session.open_file(path) else {
             return error_json("file not loaded");
-        };
-        let Some(source) = self.session.source(file_id) else {
-            return error_json("no source");
         };
 
         let data: brink_ide::code_actions::CodeActionData = match serde_json::from_str(data_json) {
@@ -151,16 +145,13 @@ impl EditorSession {
             Err(e) => return error_json(&format!("invalid code-action data: {e}")),
         };
 
-        // Structural moves (move / promote / demote) need analysis context;
-        // everything else (format / sort / reorder) is a pure source rewrite.
-        if let Some(analysis) = self.session.analysis()
-            && let Some(result) =
-                brink_ide::code_actions::resolve_structural_action(source, analysis, file_id, &data)
-        {
+        // A structural move (move / promote / demote) can change other files and
+        // break things. Format, sort and reorder can't.
+        if let Some(result) = brink_ide::code_actions::resolve_structural_action(file, &data) {
             return gated_move_json(&self.session, result, path);
         }
 
-        match brink_ide::code_actions::resolve_code_action(source, &data) {
+        match brink_ide::code_actions::resolve_code_action(file, &data) {
             Some(new_source) => move_result_json_simple(new_source, path),
             None => error_json("code action produced no change"),
         }

@@ -323,7 +323,7 @@ fn fold_literal_bound(expr: &Expr) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brink_ir::hir::lower;
+    use brink_frontend_ink::lower;
 
     /// Real resolutions + a whole-project [`InferenceResult`] — mirrors
     /// `conversions::tests::build_with_inference`. This module had no unit

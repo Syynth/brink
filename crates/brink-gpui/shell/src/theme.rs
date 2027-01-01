@@ -767,7 +767,7 @@ mod tests {
             let highlight = config.highlight.expect("highlight block");
             assert!(highlight.editor_background.is_some(), "{}", theme.id);
             // Every brink role that has a colour resolves through the table.
-            for role in brink_ir::semantic_tokens::token_type_names() {
+            for role in brink_source_info::semantic_tokens::token_type_names() {
                 let Some(key) = syntax_key(role) else {
                     assert_eq!(*role, "struct", "only struct is left as prose");
                     continue;

@@ -28,7 +28,7 @@
 //! `native_use_import_scope.rs`'s fixture: the referencing side is the
 //! dialect under test; the defining side needs a *public* symbol in a
 //! *declared* module. At the time this fixture was written native had no
-//! visibility syntax of its own (`lower_native` left every declaration's
+//! visibility syntax of its own (`brink-frontend-native` left every declaration's
 //! visibility at `None`, and a declared module defaults `Private`,
 //! decision-log 2026-07-23), so `#@public` was the only spelling of
 //! "public in a declared module" available. **That gap has since closed**
@@ -88,7 +88,7 @@ fn lower_ink(file: FileId, src: &str) -> (HirFile, SymbolManifest) {
         "ink fixture must parse cleanly: {:?}",
         parsed.errors()
     );
-    let (hir, manifest, diags) = brink_ir::hir::lower(file, &parsed.tree());
+    let (hir, manifest, diags) = brink_frontend_ink::lower(file, &parsed.tree());
     assert!(diags.is_empty(), "ink fixture lowering: {diags:?}");
     (hir, manifest)
 }
@@ -100,7 +100,7 @@ fn lower_brink(file: FileId, src: &str) -> (HirFile, SymbolManifest) {
         "native fixture must parse cleanly: {:?}",
         parsed.errors()
     );
-    let (hir, manifest, diags) = brink_ir::hir::lower_native::lower(file, &parsed.tree());
+    let (hir, manifest, diags) = brink_frontend_native::lower(file, &parsed.tree());
     assert!(diags.is_empty(), "native fixture lowering: {diags:?}");
     (hir, manifest)
 }

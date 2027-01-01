@@ -12,6 +12,7 @@ publish = false
 build = "build.rs"
 
 [dependencies]
+brink-frontend-native = { workspace = true }
 brink-runtime = { workspace = true, features = ["testing"] }
 brink-format = { workspace = true, features = ["inkt"] }
 # `test-util` (issue #2168): this crate IS test/bench tooling — `corpus.rs`
@@ -87,6 +88,7 @@ thiserror = { workspace = true }
 toml = { workspace = true }
 
 [dev-dependencies]
+brink-frontend-ink = { workspace = true }
 # The negative-control passes (`tests/integration/opt_negative_control.rs`). Enabled here
 # rather than in `[dependencies]` so nothing outside this crate's test build
 # can reach them. Note `cargo test --workspace` unifies features, so the real

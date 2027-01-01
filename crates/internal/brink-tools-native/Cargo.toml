@@ -1,0 +1,18 @@
+[package]
+name = "brink-tools-native"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "The parts of brink's editor tools that read and write .brink text: its formatter, and more to come"
+
+[dependencies]
+brink-ir = { workspace = true }
+brink-syntax-native = { workspace = true }
+rowan.workspace = true
+
+[lints]
+workspace = true

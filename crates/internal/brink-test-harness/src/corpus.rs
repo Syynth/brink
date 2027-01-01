@@ -529,7 +529,7 @@ pub fn run_native_transcript_via_environment(brink_path: &Path) -> Result<String
 ///
 /// **The honest minimal path** (first light, `docs/b0-sequencing.md`
 /// §B0.10, issue #1106): a single self-contained composition of
-/// `brink_syntax_native::parse` → `brink_ir::hir::lower_native::lower` →
+/// `brink_syntax_native::parse` → `brink_frontend_native::lower` →
 /// `brink_analyzer` (the real native analyzer configuration, issue #1472 —
 /// see below) → `brink_ir::lir::lower_to_program` → `brink_codegen_inkb::emit`
 /// → `brink_runtime::link` + explore. Deliberately bypasses `brink-db`/salsa
@@ -603,7 +603,7 @@ pub fn compile_and_explore_from_brink_native_at(
     }
     let tree = parsed.tree();
 
-    let (hir, manifest, lower_diags) = brink_ir::hir::lower_native::lower(file_id, &tree);
+    let (hir, manifest, lower_diags) = brink_frontend_native::lower(file_id, &tree);
     if !lower_diags.is_empty() {
         return Err(format!("native HIR lowering diagnostics: {lower_diags:?}"));
     }

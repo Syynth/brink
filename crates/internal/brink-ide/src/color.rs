@@ -8,8 +8,8 @@
 //! compiled program.
 
 use brink_analyzer::AnalysisResult;
-use brink_syntax::SyntaxNode;
-use brink_syntax::ast::AstNode;
+use brink_db::ProjectDb;
+use brink_ir::FileId;
 use rowan::{TextRange, TextSize};
 
 /// The built-in widget kind that triggers the color picker.
@@ -23,162 +23,37 @@ pub struct ColorHint {
     pub value: String,
 }
 
-/// Color hints for every `hex_color` argument literal within `range`.
+/// Color hints for every `hex_color` argument literal in `file` within `range`.
 #[must_use]
 pub fn color_hints(
-    root: &SyntaxNode,
     analysis: &AnalysisResult,
+    db: &ProjectDb,
+    file: FileId,
     range: TextRange,
 ) -> Vec<ColorHint> {
     let mut hints = Vec::new();
-    for node in root.descendants() {
-        let node_range = node.text_range();
-        if node_range.end() < range.start() || node_range.start() > range.end() {
+    for call in crate::language::calls(db, file, range) {
+        let Some(meta) = resolve_callee(&call.callee, call.args.len(), analysis) else {
             continue;
-        }
-        if let Some(call) = brink_syntax::ast::FunctionCall::cast(node.clone()) {
-            if let Some(name) = call.name() {
-                collect(&name, call.arg_list(), analysis, &mut hints);
+        };
+        for (i, arg) in call.args.iter().enumerate() {
+            // Only a quoted string literal carries a color; skip a variable/expr.
+            if slot_is_color(meta, i)
+                && let Some(value) = quoted_hex_value(&arg.text)
+            {
+                hints.push(ColorHint {
+                    start: arg.range.start(),
+                    end: arg.range.end(),
+                    value,
+                });
             }
-        } else if let Some(target) = brink_syntax::ast::DivertTargetWithArgs::cast(node.clone())
-            && let Some(path_node) = target.path()
-        {
-            collect(
-                &path_node.full_name(),
-                target.arg_list(),
-                analysis,
-                &mut hints,
-            );
         }
     }
     hints
-}
-
-fn collect(
-    callee_name: &str,
-    arg_list: Option<brink_syntax::ast::ArgList>,
-    analysis: &AnalysisResult,
-    hints: &mut Vec<ColorHint>,
-) {
-    let Some(arg_list) = arg_list else { return };
-    let args: Vec<_> = arg_list.args().collect();
-    if args.is_empty() {
-        return;
-    }
-    let Some(meta) = resolve_callee(callee_name, args.len(), analysis) else {
-        return;
-    };
-
-    for (i, arg) in args.iter().enumerate() {
-        if !slot_is_color(meta, i) {
-            continue;
-        }
-        // Only a quoted string literal carries a color; skip a variable/expr.
-        let text = arg.syntax().text().to_string();
-        let Some(value) = quoted_hex_value(&text) else {
-            continue;
-        };
-        hints.push(ColorHint {
-            start: arg.syntax().text_range().start(),
-            end: arg.syntax().text_range().end(),
-            value,
-        });
-    }
-}
-
-/// The native (`.brink`) sibling of [`color_hints`] (issue #2359) — same
-/// call-site -> semantic-type join, over `brink_syntax_native::SyntaxKind`
-/// call/divert-target nodes (`CallExpr`/`DivertTarget`) instead of ink's
-/// typed AST, which has no native equivalent to cast into (#2291's
-/// `syntax_root` failure mode: ink-parsing native source text produces a
-/// garbled tree whose `FunctionCall`/`DivertTargetWithArgs` casts don't mean
-/// what this pass assumes). Never pass a `brink_syntax::SyntaxNode` root
-/// parsed from native source text here — use
-/// [`crate::session::IdeSession::syntax_root_native`].
-#[must_use]
-pub fn color_hints_native(
-    root: &brink_syntax_native::SyntaxNode,
-    analysis: &AnalysisResult,
-    range: TextRange,
-) -> Vec<ColorHint> {
-    use brink_syntax_native::ast::AstNode as _;
-    let mut hints = Vec::new();
-    for node in root.descendants() {
-        let node_range = node.text_range();
-        if node_range.end() < range.start() || node_range.start() > range.end() {
-            continue;
-        }
-        if let Some(call) = brink_syntax_native::ast::CallExpr::cast(node.clone()) {
-            if let Some(callee) = call.callee() {
-                collect_native(
-                    &native_path_name(&callee),
-                    call.arg_list(),
-                    analysis,
-                    &mut hints,
-                );
-            }
-        } else if let Some(target) = brink_syntax_native::ast::DivertTarget::cast(node.clone())
-            && let Some(path_node) = target.path()
-        {
-            collect_native(
-                &native_path_name(&path_node),
-                target.call_args(),
-                analysis,
-                &mut hints,
-            );
-        }
-    }
-    hints
-}
-
-/// A `Path`'s full dotted name (e.g. `"knot.stitch"`) — native has no
-/// `full_name()` accessor on its `ast::Path` (unlike `brink-syntax`'s), so
-/// this joins `segments()` the same way ink's own `full_name()` does.
-/// `pub(crate)` — shared by [`crate::inlay_hints`]'s and
-/// [`crate::argument_widgets`]'s native passes (issue #2359).
-pub(crate) fn native_path_name(path: &brink_syntax_native::ast::Path) -> String {
-    path.segments()
-        .map(|t| t.text().to_string())
-        .collect::<Vec<_>>()
-        .join(".")
-}
-
-fn collect_native(
-    callee_name: &str,
-    arg_list: Option<brink_syntax_native::ast::ArgList>,
-    analysis: &AnalysisResult,
-    hints: &mut Vec<ColorHint>,
-) {
-    use brink_syntax_native::ast::AstNode as _;
-    let Some(arg_list) = arg_list else { return };
-    let args: Vec<_> = arg_list.syntax().children().collect();
-    if args.is_empty() {
-        return;
-    }
-    let Some(meta) = resolve_callee(callee_name, args.len(), analysis) else {
-        return;
-    };
-
-    for (i, arg) in args.iter().enumerate() {
-        if !slot_is_color(meta, i) {
-            continue;
-        }
-        let text = arg.text().to_string();
-        let Some(value) = quoted_hex_value(&text) else {
-            continue;
-        };
-        hints.push(ColorHint {
-            start: arg.text_range().start(),
-            end: arg.text_range().end(),
-            value,
-        });
-    }
 }
 
 /// Resolve `callee_name` to a callable symbol with exactly `arity` params,
-/// then its `SymbolMeta` (the manifest-derived type info) — the join point
-/// [`collect`]/[`collect_native`] share, independent of which CST produced
-/// the callee name.
+/// then its `SymbolMeta` (the manifest-derived type info).
 fn resolve_callee<'a>(
     callee_name: &str,
     arity: usize,
@@ -198,9 +73,7 @@ fn slot_is_color(meta: &brink_analyzer::SymbolMeta, i: usize) -> bool {
 }
 
 /// A quoted string literal's bare hex value (quotes stripped), or `None` for
-/// anything else (a variable/expr, or a non-string literal) — shared by
-/// [`collect`]/[`collect_native`], which pass in each arg's own source text
-/// regardless of which CST it came from.
+/// anything else (a variable/expr, or a non-string literal).
 fn quoted_hex_value(arg_text: &str) -> Option<String> {
     let trimmed = arg_text.trim();
     if trimmed.len() < 2 || !trimmed.starts_with('"') || !trimmed.ends_with('"') {
@@ -247,10 +120,11 @@ mod tests {
             }],
         });
         let analysis = session.analysis().expect("analysis");
-        let parsed = brink_syntax::parse(src);
+        let file = session.file_id("test.ink").expect("loaded");
         super::color_hints(
-            &parsed.syntax(),
             analysis,
+            session.db(),
+            file,
             rowan::TextRange::new(0.into(), rowan::TextSize::of(src)),
         )
     }
@@ -269,7 +143,7 @@ mod tests {
         assert!(h.is_empty());
     }
 
-    // ── #2359: `color_hints_native` — the native (`.brink`) sibling ────────
+    // ── The same in `.brink` (#2359) ────────────────────────────────────
 
     fn native_hints(src: &str) -> Vec<ColorHint> {
         use brink_ir::{
@@ -304,20 +178,17 @@ mod tests {
             }],
         });
         let analysis = session.analysis().expect("analysis");
-        let parsed = brink_syntax_native::parse(src);
-        super::color_hints_native(
-            &parsed.syntax(),
+        let file = session.file_id("test.brink").expect("loaded");
+        super::color_hints(
             analysis,
+            session.db(),
+            file,
             rowan::TextRange::new(0.into(), rowan::TextSize::of(src)),
         )
     }
 
     #[test]
     fn native_hex_color_string_literal_yields_a_hint() {
-        // A regression test that fails with `color_hints_native` deleted
-        // and `color_hints_impl` in `crates/brink-web` back on the pre-#2359
-        // `is_native` early-return: this exact call site would silently get
-        // zero hints instead of one.
         let h =
             native_hints("extern set_tint(color)\nflow main() {\n  ~ set_tint(\"#FF8800\")\n}\n");
         assert_eq!(

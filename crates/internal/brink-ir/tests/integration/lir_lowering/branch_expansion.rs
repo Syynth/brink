@@ -193,7 +193,7 @@ fn branch_expansion_reachable_via_full_compile_and_codegen() {
     let src = "VAR x = true\nIt was {x: sunny|rainy} today.\n";
     let parsed = brink_syntax::parse(src);
     let file_id = brink_ir::FileId(0);
-    let (mut hir, manifest, _diags) = brink_ir::hir::lower(file_id, &parsed.tree());
+    let (mut hir, manifest, _diags) = brink_frontend_ink::lower(file_id, &parsed.tree());
     brink_ir::hir::normalize_file(&mut hir);
     let files_for_analysis = vec![(file_id, &hir, &manifest)];
     let result = brink_analyzer::analyze(&files_for_analysis);

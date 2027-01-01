@@ -12,7 +12,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use brink_analyzer::{CoalesceChain, CoalesceShape, CoalesceTable};
-use brink_ir::hir::lower_native;
 use brink_ir::{FileId, HirFile, SymbolManifest};
 
 fn lower(src: &str) -> (HirFile, SymbolManifest) {
@@ -22,7 +21,7 @@ fn lower(src: &str) -> (HirFile, SymbolManifest) {
         "fixture must parse cleanly: {:?}",
         parse.errors()
     );
-    let (hir, manifest, diags) = lower_native::lower(FileId(0), &parse.tree());
+    let (hir, manifest, diags) = brink_frontend_native::lower(FileId(0), &parse.tree());
     assert!(diags.is_empty(), "lowering diagnostics: {diags:?}");
     (hir, manifest)
 }

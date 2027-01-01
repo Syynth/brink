@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-use brink_driver::{AnalysisOptions, Driver, RealFs};
+use brink_driver::{AnalysisOptions, Driver, Language, RealFs};
 use brink_ir::Diagnostic;
 use tracing::{info, warn};
 
@@ -74,7 +74,7 @@ where
     let mut driver = Driver::new();
     driver.set_analysis_options(options);
 
-    let entry_key = if brink_driver::is_native(Path::new(entry)) {
+    let entry_key = if Language::of(entry) == Language::Native {
         let (root, warnings) = brink_driver::native_source_root_with_warnings(Path::new(entry));
         for warning in &warnings {
             warn!("{warning}");

@@ -344,10 +344,11 @@ impl Walk {
                     continue;
                 };
                 if file_type.is_file() {
-                    let matches = entry
-                        .path()
-                        .extension()
-                        .is_some_and(|ext| self.watch_extensions.iter().any(|w| w == ext));
+                    let matches = entry.path().extension().is_some_and(|ext| {
+                        self.watch_extensions
+                            .iter()
+                            .any(|w| w.eq_ignore_ascii_case(ext))
+                    });
                     if matches {
                         return true;
                     }

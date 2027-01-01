@@ -621,7 +621,7 @@ mod tests {
     use brink_ir::{FileId as HirFileId, SymbolIndex};
 
     /// Native-lowered `(HirFile, SymbolIndex, ResolutionMap, InferenceResult)`
-    /// — `InfixOp::Coalesce` is produced only by `hir::lower_native`
+    /// — `InfixOp::Coalesce` is produced only by `brink_frontend_native`
     /// (B1, issue #1460), so unlike every other check module's test harness
     /// in this crate (which parses through `brink_syntax`, the ink/brink-
     /// extension frontend), this one must go through the native frontend.
@@ -633,7 +633,7 @@ mod tests {
             parse.errors()
         );
         let tree = parse.tree();
-        let (hir, manifest, _diag) = brink_ir::hir::lower_native::lower(HirFileId(0), &tree);
+        let (hir, manifest, _diag) = brink_frontend_native::lower(HirFileId(0), &tree);
         let (index, _diag) = crate::symbol_index(&[(HirFileId(0), &manifest)]);
         let (resolutions, _diag) = crate::resolve(
             HirFileId(0),

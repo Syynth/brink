@@ -766,7 +766,7 @@ mod tests {
     /// `(start_line, end_line, from_line_start)` triples for `src`.
     fn ranges_for(src: &str) -> Vec<(u32, u32, bool)> {
         let parsed = brink_syntax::parse(src);
-        let (hir, _, _) = brink_ir::hir::lower(brink_ir::FileId(0), &parsed.tree());
+        let (hir, _, _) = brink_frontend_ink::lower(brink_ir::FileId(0), &parsed.tree());
         let projection = crate::hir_projection::project_hir_structural(&hir, src);
         folding_ranges(&hir, src, &projection)
             .iter()
@@ -855,7 +855,7 @@ text
     /// `(start_line, end_line, collapsed_text)` triples for `src`.
     fn folds_with_text(src: &str) -> Vec<(u32, u32, Option<String>)> {
         let parsed = brink_syntax::parse(src);
-        let (hir, _, _) = brink_ir::hir::lower(brink_ir::FileId(0), &parsed.tree());
+        let (hir, _, _) = brink_frontend_ink::lower(brink_ir::FileId(0), &parsed.tree());
         let projection = crate::hir_projection::project_hir_structural(&hir, src);
         super::folding_ranges(&hir, src, &projection)
             .into_iter()
@@ -931,7 +931,7 @@ IMPORT quest_4
     fn structural_folds_are_tagged_structural() {
         let src = "== hub ==\ntext\nmore\n";
         let parsed = brink_syntax::parse(src);
-        let (hir, _, _) = brink_ir::hir::lower(brink_ir::FileId(0), &parsed.tree());
+        let (hir, _, _) = brink_frontend_ink::lower(brink_ir::FileId(0), &parsed.tree());
         let projection = crate::hir_projection::project_hir_structural(&hir, src);
         let ranges = super::folding_ranges(&hir, src, &projection);
         assert!(!ranges.is_empty());
@@ -1060,7 +1060,7 @@ mod block_fold_tests {
     /// `(start_line, end_line)` pairs for `src`.
     fn folds_for(src: &str) -> Vec<(u32, u32)> {
         let parsed = brink_syntax::parse(src);
-        let (hir, _, _) = brink_ir::hir::lower(brink_ir::FileId(0), &parsed.tree());
+        let (hir, _, _) = brink_frontend_ink::lower(brink_ir::FileId(0), &parsed.tree());
         block_folds(&hir, src)
             .iter()
             .map(|r| (r.start_line, r.end_line))
@@ -1181,7 +1181,7 @@ mod fold_kind_tests {
 
     fn ranges_full_for(src: &str) -> Vec<FoldRange> {
         let parsed = brink_syntax::parse(src);
-        let (hir, _, _) = brink_ir::hir::lower(brink_ir::FileId(0), &parsed.tree());
+        let (hir, _, _) = brink_frontend_ink::lower(brink_ir::FileId(0), &parsed.tree());
         let projection = crate::hir_projection::project_hir_structural(&hir, src);
         let ctx = line_contexts(src, &parsed.syntax(), &projection);
         machinery_and_narrative_folds(&projection, src, &ctx)
@@ -1192,7 +1192,7 @@ mod fold_kind_tests {
     /// to classify as `Narrative` inside a choice body.
     fn dialect_ranges_for(src: &str) -> Vec<FoldRange> {
         let parsed = brink_syntax::parse(src);
-        let (hir, _, _) = brink_ir::hir::lower(brink_ir::FileId(0), &parsed.tree());
+        let (hir, _, _) = brink_frontend_ink::lower(brink_ir::FileId(0), &parsed.tree());
         let dialect = brink_ir::ResolvedDialect::compile(&brink_ir::DialogueDialect::default())
             .expect("at-cue preset compiles");
         let projection = crate::hir_projection::project_hir_structural(&hir, src);

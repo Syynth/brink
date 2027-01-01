@@ -1,4 +1,4 @@
-//! Semantic tokens — re-exported from `brink_ir::semantic_tokens` since
+//! Semantic tokens — re-exported from `brink_source_info::semantic_tokens` since
 //! #3064 B4 (see that module's doc). The `AnalysisResult`-taking entry
 //! points stay here: the IR crate deliberately doesn't know the
 //! analyzer's types.
@@ -6,11 +6,11 @@
 use std::collections::BTreeMap;
 
 use brink_analyzer::AnalysisResult;
+use brink_db::ProjectDb;
 use brink_ir::hir::projection::range_key;
 use brink_ir::{FileId, SymbolKind};
-use brink_syntax::SyntaxNode;
 
-pub use brink_ir::semantic_tokens::*;
+pub use brink_source_info::semantic_tokens::*;
 
 /// Range-keyed resolution-kind map for one file — the identity join the
 /// classifiers refine `IDENT` tokens with.
@@ -30,64 +30,31 @@ pub fn build_resolution_index(
     map
 }
 
-/// Compute raw (absolute-position) semantic tokens for the entire file.
+/// The colours of all of `file`, with names resolved as in `analysis`.
+///
+/// `ProjectDb::semantic_tokens` is the same with the project's own analysis, and is
+/// kept from one edit to the next.
+#[must_use]
 pub fn semantic_tokens(
-    source: &str,
-    root: &SyntaxNode,
+    db: &ProjectDb,
     analysis: &AnalysisResult,
-    file_id: FileId,
-) -> Vec<RawToken> {
-    let resolution_index = build_resolution_index(analysis, file_id);
-    tokens_with_kinds(source, root, &resolution_index)
+    file: FileId,
+) -> Option<Vec<RawToken>> {
+    db.semantic_tokens_with(file, &build_resolution_index(analysis, file))
 }
 
-/// Compute raw semantic tokens filtered to a line range.
+/// The ones of [`semantic_tokens`] that are on `start_line` to `end_line`.
+#[must_use]
 pub fn semantic_tokens_range(
-    source: &str,
-    root: &SyntaxNode,
+    db: &ProjectDb,
     analysis: &AnalysisResult,
-    file_id: FileId,
+    file: FileId,
     start_line: u32,
     end_line: u32,
-) -> Vec<RawToken> {
-    let raw = semantic_tokens(source, root, analysis, file_id);
-    raw.into_iter()
-        .filter(|t| t.line >= start_line && t.line <= end_line)
-        .collect()
-}
-
-/// Compute raw (absolute-position) semantic tokens for a native (`.brink`)
-/// file's whole CST (issue #2280) — the native sibling of [`semantic_tokens`].
-/// Callers must feed this the file's *native* parse
-/// (`ProjectDb::parse_native`/`IdeSession::syntax_root_native`), never the
-/// ink one: `ProjectDb::parse`/`IdeSession::syntax_root` always run the ink
-/// frontend regardless of the file's extension (that dispatch happens only
-/// in `lowered_query`), so calling this with an ink-parsed root would just
-/// reproduce the original bug one layer down.
-pub fn semantic_tokens_native(
-    source: &str,
-    root: &brink_syntax_native::SyntaxNode,
-    analysis: &AnalysisResult,
-    file_id: FileId,
-) -> Vec<RawToken> {
-    let resolution_index = build_resolution_index(analysis, file_id);
-    tokens_with_kinds_native(source, root, &resolution_index)
-}
-
-/// Compute native raw semantic tokens filtered to a line range — the native
-/// sibling of [`semantic_tokens_range`].
-pub fn semantic_tokens_range_native(
-    source: &str,
-    root: &brink_syntax_native::SyntaxNode,
-    analysis: &AnalysisResult,
-    file_id: FileId,
-    start_line: u32,
-    end_line: u32,
-) -> Vec<RawToken> {
-    let raw = semantic_tokens_native(source, root, analysis, file_id);
-    raw.into_iter()
-        .filter(|t| t.line >= start_line && t.line <= end_line)
-        .collect()
+) -> Option<Vec<RawToken>> {
+    let mut tokens = semantic_tokens(db, analysis, file)?;
+    tokens.retain(|token| (start_line..=end_line).contains(&token.line));
+    Some(tokens)
 }
 
 // ── Tests ──────────────────────────────────────────────────────────
@@ -107,36 +74,27 @@ mod tests {
         }
     }
 
+    /// Tokens without any names resolved.
     fn parse_and_tokens(source: &str) -> Vec<RawToken> {
-        let parse = brink_syntax::parse(source);
-        let root = parse.syntax();
-        let analysis = empty_analysis();
-        semantic_tokens(source, &root, &analysis, FileId(0))
+        let mut session = crate::session::IdeSession::new();
+        let file = session.update_source("t.ink", source.to_owned());
+        semantic_tokens(session.db(), &empty_analysis(), file).expect("the file is loaded")
     }
 
-    /// Tokens produced against a *real* analysis (resolutions included),
-    /// rather than [`empty_analysis`]'s resolution-free stand-in — the
-    /// resolution index is what drives dotted-path classification.
+    /// Tokens with names resolved, which is what colours the parts of a dotted path.
     fn analyzed_tokens(source: &str) -> Vec<RawToken> {
-        let mut session = crate::session::IdeSession::new();
-        let file_id = session.update_and_analyze("t.ink", source.to_string());
-        let root = session.syntax_root(file_id).expect("syntax root");
-        let analysis = session.analysis().expect("analysis");
-        semantic_tokens(source, &root, analysis, file_id)
+        tokens_in("t.ink", source)
     }
 
-    /// The native (`.brink`) sibling of [`analyzed_tokens`] (issue #2280) —
-    /// routed through `syntax_root_native`/`semantic_tokens_native`, the
-    /// same path `brink-web`'s `semantic_tokens_impl` now dispatches to for
-    /// a native file.
     fn analyzed_native_tokens(source: &str) -> Vec<RawToken> {
+        tokens_in("t.brink", source)
+    }
+
+    fn tokens_in(path: &str, source: &str) -> Vec<RawToken> {
         let mut session = crate::session::IdeSession::new();
-        let file_id = session.update_and_analyze("t.brink", source.to_string());
-        let root = session
-            .syntax_root_native(file_id)
-            .expect("native syntax root");
+        let file = session.update_and_analyze(path, source.to_owned());
         let analysis = session.analysis().expect("analysis");
-        semantic_tokens_native(source, &root, analysis, file_id)
+        semantic_tokens(session.db(), analysis, file).expect("the file is loaded")
     }
 
     /// Decode a token's `(line, start_char, length)` back onto `source`,
@@ -683,31 +641,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn full_pipeline_produces_tokens() {
-        let source = "=== start ===\nHello world\n-> END\n";
-        let parse = brink_syntax::parse(source);
-        let root = parse.syntax();
-        let analysis = empty_analysis();
-        let tokens = semantic_tokens(source, &root, &analysis, FileId(0));
-        assert!(!tokens.is_empty(), "expected non-empty semantic tokens");
-    }
-
-    #[test]
-    fn range_filter_works() {
-        let source = "=== start ===\nHello world\n-> END\n";
-        let parse = brink_syntax::parse(source);
-        let root = parse.syntax();
-        let analysis = empty_analysis();
-
-        let all = semantic_tokens(source, &root, &analysis, FileId(0));
-        let range_tokens = semantic_tokens_range(source, &root, &analysis, FileId(0), 2, 2);
-
-        // Only tokens on line 2
-        let all_line2: Vec<_> = all.iter().filter(|t| t.line == 2).collect();
-        assert_eq!(range_tokens.len(), all_line2.len());
-    }
-
     // ── Native (`.brink`) classification (issue #2280) ──────────────
     //
     // Every assertion below decodes a token's `(line, start_char, length)`
@@ -1034,28 +967,22 @@ mod tests {
     }
 
     #[test]
-    fn native_range_filter_works() {
-        // The native sibling of `range_filter_works` — review finding on
-        // #2280/#2286: `semantic_tokens_range_native` had zero callers and
-        // zero tests, unlike its ink sibling (covered by this same test
-        // shape).
-        let source = "flow main() {\n    Hello world\n    -> DONE\n}\n";
-        let mut session = crate::session::IdeSession::new();
-        let file_id = session.update_and_analyze("t.brink", source.to_string());
-        let root = session
-            .syntax_root_native(file_id)
-            .expect("native syntax root");
-        let analysis = session.analysis().expect("analysis");
-
-        let all = semantic_tokens_native(source, &root, analysis, file_id);
-        let range_tokens = semantic_tokens_range_native(source, &root, analysis, file_id, 2, 2);
-
-        // Only tokens on line 2 (`    -> DONE`).
-        let all_line2: Vec<_> = all.iter().filter(|t| t.line == 2).collect();
-        assert_eq!(range_tokens.len(), all_line2.len());
-        assert!(
-            !range_tokens.is_empty(),
-            "line 2 has real tokens to filter to"
-        );
+    fn a_range_has_the_tokens_on_its_lines() {
+        for (path, source) in [
+            ("t.ink", "=== start ===\nHello world\n-> END\n"),
+            (
+                "t.brink",
+                "flow main() {\n    Hello world\n    -> DONE\n}\n",
+            ),
+        ] {
+            let mut session = crate::session::IdeSession::new();
+            let file = session.update_and_analyze(path, source.to_owned());
+            let analysis = session.analysis().expect("analysis");
+            let mut expected = tokens_in(path, source);
+            expected.retain(|token| token.line == 2);
+            assert_ne!(expected, [], "{path}");
+            let found = semantic_tokens_range(session.db(), analysis, file, 2, 2);
+            assert_eq!(found, Some(expected), "{path}");
+        }
     }
 }

@@ -12,7 +12,7 @@
 //!
 //! This drives real native `.brink` source all the way through the
 //! production pipeline — `brink_syntax_native::parse` →
-//! `hir::lower_native::lower` → `brink_analyzer::analyze_with` →
+//! `brink_frontend_native::lower` → `brink_analyzer::analyze_with` →
 //! `lir::lower_to_program` — the same low-level pipeline shape
 //! `brink-test-harness::corpus::compile_and_explore_from_brink_native` runs,
 //! stopping one step short of codegen so the test can inspect the
@@ -87,7 +87,7 @@ fn lower_native_program(src: &str, expect_e065_for: &[&str]) -> lir::Program {
         parsed.errors()
     );
     let file_id = FileId(0);
-    let (hir, manifest, lower_diags) = brink_ir::hir::lower_native::lower(file_id, &parsed.tree());
+    let (hir, manifest, lower_diags) = brink_frontend_native::lower(file_id, &parsed.tree());
     assert!(
         lower_diags.is_empty(),
         "unexpected native lowering diagnostics: {lower_diags:?}"

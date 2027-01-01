@@ -1,57 +1,23 @@
-//! Quick-fixes for the T1c `#fn(target, args…)` creation-site diagnostics
-//! (issue #744; the checks themselves live in
-//! `brink_analyzer::fn_values`, docs/t1c-spec.md §2):
+//! Fixes for `#fn(target, args…)` with too many arguments (`E081`), or without one
+//! for a `ref` parameter (`E080`).
 //!
-//! - **E081** (over-binding): the bound args are longer than the target's
-//!   declared param row — [`TrimFnLiteralArgsFixer`] offers "remove extra
-//!   argument(s)", trimming the creation site back to the declared prefix.
-//! - **E080** (unbound `ref` param): a `ref` param has no bound argument at
-//!   all (`fl.args.len() <= param index`) — offered only when *every*
-//!   declared param from `args.len()` through the target's *last* `ref`
-//!   param (inclusive) is itself `ref`, each with an unambiguous same-named
-//!   durable global `VAR` in scope. That span is exactly what must gain a
-//!   real value to keep the bound args a contiguous prefix and clear every
-//!   unbound `ref` param in one shot — a trailing `val` param *after* the
-//!   last `ref` param needs no value (val params never require binding), so
-//!   it is correctly left out of the span, but a `val` param *inside* the
-//!   span has no safe value to synthesize, so the whole fix is skipped in
-//!   that case — under-fixing (staying silent) rather than guessing a value
-//!   the author never wrote. The fix is also withheld outright when an
-//!   *already-bound* `ref` argument itself carries an E080 (bound to a
-//!   temp/param/CONST/field-projection instead of a durable `VAR`) — see
-//!   [`has_e080_on_bound_arg`] — since appending the missing args would
-//!   still leave that pre-existing E080 behind, breaking the "always leaves
-//!   the call fully bound" guarantee.
-//!
-//! **E079** (target is not a function definition) has no offered fix here:
-//! there is no single mechanical rewrite that recovers the author's intent
-//! (the fix ranges from "declare the target as a function" to "the caller
-//! meant a different name entirely"), so it is left as a diagnostic only.
-//!
-//! Both fixers key off the analyzer's own diagnostic (they are dispatched
-//! from [`crate::fix::fixes_for`] on `d.code`, and anchor their structural
-//! search at `d.range.start()`) — same posture as [`crate::import_fix`]'s
-//! E025 fixer: the diagnostic pass, not this module, owns the rule.
-//!
-//! `#fn(...)` is ink-frontend-only syntax (there is no native-dialect
-//! spelling — `brink_ir::hir::lower_native` never lowers a `FnLiteral`), so
-//! this module parses with `brink_syntax` unconditionally and skips native
-//! files via [`brink_db::ProjectDb::is_native`], mirroring the dialect
-//! branch [`crate::import_fix::import_edit`] takes for the same reason.
-//!
-//! Both fixes are expressed as minimal [`FileEdit`]s over the located
-//! `#fn(...)` site — the one fix currency (`docs/autofix-spec.md` §2).
+//! The arguments are for the first parameters, in order, so the last ones are the
+//! extra ones. A `ref` parameter has to be given a variable that exists as long as
+//! the story, which is a `VAR`. The fix adds the one with the same name as the
+//! parameter.
 
 use brink_db::ProjectDb;
-use brink_ir::{Diagnostic, DiagnosticCode, FileId, SymbolIndex, SymbolInfo, SymbolKind};
-use brink_syntax::ast::{AstNode as _, FnLiteral};
-use rowan::{TextRange, TextSize};
+use brink_ir::source_tools::Arguments;
+use brink_ir::{
+    Diagnostic, DiagnosticCode, Expr, FnLiteral, HirFile, HirVisitor, SymbolIndex, SymbolInfo,
+    SymbolKind,
+};
+use rowan::TextRange;
 
 use crate::fix::{Applicability, Fix, FixCx, Fixer};
 use crate::rename::FileEdit;
 
-/// The `E081` over-binding fixer: trim the creation site's bound-argument
-/// list back to the target's declared param row.
+/// Takes out the arguments of a `#fn(…)` that its target has no parameters for.
 pub struct TrimFnLiteralArgsFixer;
 
 impl Fixer for TrimFnLiteralArgsFixer {
@@ -59,42 +25,17 @@ impl Fixer for TrimFnLiteralArgsFixer {
         DiagnosticCode::E081
     }
 
-    /// The discarded arguments were being bound, not ignored — dropping them
-    /// loses author-written text, which §3 puts below `Safe`.
+    /// It deletes what the author wrote, and may not be what they meant.
     fn max_applicability(&self) -> Applicability {
         Applicability::Suggested
     }
 
     fn fixes(&self, cx: &FixCx<'_>, d: &Diagnostic) -> Vec<Fix> {
-        let Some(site) = CreationSite::locate(cx.db, d) else {
-            return Vec::new();
-        };
-        let keep = site.info.params.len();
-        if site.args_len <= keep {
-            return Vec::new();
-        }
-        let Some(range) = site.trailing_args_range(keep) else {
-            return Vec::new();
-        };
-        vec![Fix {
-            code: DiagnosticCode::E081,
-            title: format!(
-                "Remove extra argument(s) — `{}` declares {keep} parameter(s)",
-                site.target_name
-            ),
-            applicability: Applicability::Suggested,
-            edits: vec![FileEdit {
-                file: d.file,
-                range,
-                new_text: String::new(),
-            }],
-            caret: None,
-        }]
+        trim(cx.db, d).into_iter().collect()
     }
 }
 
-/// The `E080` unbound-`ref`-param fixer: append the durable global `VAR`s
-/// that fill the unbound trailing `ref` params.
+/// Adds the variables for the `ref` parameters of a `#fn(…)` that have none.
 pub struct BindRefArgsFixer;
 
 impl Fixer for BindRefArgsFixer {
@@ -102,179 +43,131 @@ impl Fixer for BindRefArgsFixer {
         DiagnosticCode::E080
     }
 
-    /// Binding a specific `VAR` is a guess about which cell the author meant
-    /// (an unambiguous same-named one, but still a choice), so `Suggested`.
+    /// The same name is a good sign, not proof.
     fn max_applicability(&self) -> Applicability {
         Applicability::Suggested
     }
 
     fn fixes(&self, cx: &FixCx<'_>, d: &Diagnostic) -> Vec<Fix> {
-        let Some(site) = CreationSite::locate(cx.db, d) else {
-            return Vec::new();
-        };
-        // Only offered when no *already-bound* argument itself carries an
-        // E080 (see `has_e080_on_bound_arg`'s doc) — otherwise the fix would
-        // add the missing args and still leave the call not compiling.
-        if has_e080_on_bound_arg(cx.db, d.file, &site.literal, site.args_len) {
-            return Vec::new();
-        }
-        let index = cx.db.symbol_index();
-        let Some(vars) = bind_ref_vars(&index, &site.info.params, site.args_len) else {
-            return Vec::new();
-        };
-
-        let title = if vars.len() == 1 {
-            format!(
-                "Bind `{}` as the ref argument for `{}`",
-                vars[0], site.target_name
-            )
-        } else {
-            let joined = vars
-                .iter()
-                .map(|v| format!("`{v}`"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!(
-                "Bind {joined} as the ref arguments for `{}`",
-                site.target_name
-            )
-        };
-        vec![Fix {
-            code: DiagnosticCode::E080,
-            title,
-            applicability: Applicability::Suggested,
-            edits: vec![FileEdit {
-                file: d.file,
-                range: TextRange::empty(site.args_end()),
-                new_text: format!(", {}", vars.join(", ")),
-            }],
-            caret: None,
-        }]
+        bind(cx.db, d).into_iter().collect()
     }
 }
 
-/// The `#fn(target, args…)` literal a creation-site diagnostic points at,
-/// plus the target's resolved declaration.
-struct CreationSite {
-    literal: FnLiteral,
-    target_name: String,
-    /// End of the target path — where the argument list starts.
-    target_end: TextSize,
-    info: SymbolInfo,
-    args_len: usize,
-}
-
-impl CreationSite {
-    /// Locate the `#fn(...)` literal `d` anchors in, and resolve its target
-    /// to a function definition. `None` for a native file (no `#fn(...)`
-    /// spelling), an unresolvable target, or a target that is not a function.
-    fn locate(db: &ProjectDb, d: &Diagnostic) -> Option<Self> {
-        if db.is_native(d.file) {
-            // `#fn(...)` has no native-dialect spelling — see module doc.
-            return None;
-        }
-        let source = db.source(d.file)?;
-        let at = d.range.start();
-
-        let parse = brink_syntax::parse(source);
-        let root = parse.tree().syntax().clone();
-
-        // Both E081 and E080 anchor inside the `#fn(...)` literal — E080 at
-        // the literal itself for an unbound param, at the offending argument
-        // for a bound-but-not-durable one. The tightest literal covering the
-        // anchor is the site in either case.
-        let literal = root
-            .descendants()
-            .filter_map(FnLiteral::cast)
-            .filter(|fl| fl.syntax().text_range().contains_inclusive(at))
-            .min_by_key(|fl| fl.syntax().text_range().len())?;
-
-        let target_path = literal.target()?;
-        let target_name = target_path.full_name();
-
-        let (resolutions, _) = db.resolve(d.file)?;
-        let target_range = target_path.syntax().text_range();
-        let res = resolutions.iter().find(|r| r.range == target_range)?;
-        let index = db.symbol_index();
-        let info = index.symbols.get(&res.target)?;
-        let is_function_def = matches!(info.kind, SymbolKind::Knot | SymbolKind::Stitch)
-            && info.detail.as_deref() == Some("function");
-        if !is_function_def {
-            return None;
-        }
-
-        let args_len = literal.args().count();
-        Some(Self {
-            literal,
-            target_name,
-            target_end: target_range.end(),
-            info: info.clone(),
-            args_len,
-        })
-    }
-
-    /// The byte range covering every argument after the first `keep` — the
-    /// span an over-binding trim deletes. Runs from the end of the last kept
-    /// item (the target path when `keep == 0`) to the literal's real closing
-    /// `)`.
-    ///
-    /// `None` when the parser never consumed a `)` (an unterminated
-    /// `#fn(...)` under error recovery): assuming `text_range().end() - 1` is
-    /// a `)` byte would silently fuse the last kept argument with whatever
-    /// follows the node. See [`crate::text::closing_paren_offset`].
-    fn trailing_args_range(&self, keep: usize) -> Option<TextRange> {
-        let start = if keep == 0 {
-            self.target_end
-        } else {
-            self.literal
-                .args()
-                .nth(keep - 1)?
-                .syntax()
-                .text_range()
-                .end()
-        };
-        let close_paren = crate::text::closing_paren_offset(self.literal.syntax())?;
-        Some(TextRange::new(
-            start,
-            TextSize::from(u32::try_from(close_paren).unwrap_or(u32::MAX)),
-        ))
-    }
-
-    /// Where an appended argument goes: after the last bound argument, or
-    /// straight after the target path when nothing is bound yet.
-    fn args_end(&self) -> TextSize {
-        self.literal
-            .args()
-            .last()
-            .map_or(self.target_end, |a| a.syntax().text_range().end())
-    }
-}
-
-/// Whether any *already-bound* argument (`fl`'s args at index `< args_len`)
-/// itself carries an E080 diagnostic — e.g. a `ref` param bound to a
-/// temp/param/CONST/field-projection instead of a durable `VAR`
-/// (`fn_values::FnValueVisitor::check_ref_arg`, which anchors that
-/// diagnostic at the argument's own range, not the whole `#fn(...)`
-/// literal's).
-///
-/// [`BindRefArgsFixer`]'s fix only ever *appends* args for the
-/// currently-*unbound* trailing `ref` params — it can never clear a
-/// diagnostic on an argument that is already there. Offering it anyway when
-/// one of those exists would leave the call still not compiling after the
-/// "fix", contradicting this module's guarantee that the fix always leaves
-/// the call fully bound (see module doc). Skipping under-fixes rather than
-/// guessing here — same posture as the `val`-param-inside-the-span case in
-/// [`bind_ref_vars`]'s own doc.
-fn has_e080_on_bound_arg(db: &ProjectDb, file_id: FileId, fl: &FnLiteral, args_len: usize) -> bool {
-    let Some(diags) = db.diagnostics(file_id) else {
-        return false;
+fn trim(db: &ProjectDb, d: &Diagnostic) -> Option<Fix> {
+    let Site { target, args } = site_at(db, d)?;
+    let keep = target.params.len();
+    args.list.get(keep)?;
+    let start = match keep.checked_sub(1) {
+        Some(last_kept) => args.list.get(last_kept)?.range.end(),
+        None => args.range.start(),
     };
-    fl.args().take(args_len).any(|arg| {
-        let arg_range = arg.syntax().text_range();
-        diags
-            .iter()
-            .any(|d| d.code == DiagnosticCode::E080 && arg_range.contains_range(d.range))
+    Some(fix(
+        d,
+        format!(
+            "Remove extra argument(s) — `{}` declares {keep} parameter(s)",
+            target.name
+        ),
+        TextRange::new(start, args.range.end()),
+        String::new(),
+    ))
+}
+
+fn bind(db: &ProjectDb, d: &Diagnostic) -> Option<Fix> {
+    let Site { target, args } = site_at(db, d)?;
+    // One with an argument that isn't a `VAR` would still have a problem.
+    let has_wrong_argument = db.diagnostics(d.file)?.iter().any(|other| {
+        other.code == DiagnosticCode::E080
+            && args
+                .list
+                .iter()
+                .any(|arg| arg.range.contains_range(other.range))
+    });
+    if has_wrong_argument {
+        return None;
+    }
+    let vars = bind_ref_vars(&db.symbol_index(), &target.params, args.list.len())?;
+    let names = vars
+        .iter()
+        .map(|name| format!("`{name}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let noun = if vars.len() == 1 {
+        "argument"
+    } else {
+        "arguments"
+    };
+    let end = args
+        .list
+        .last()
+        .map_or(args.range.start(), |last| last.range.end());
+    Some(fix(
+        d,
+        format!("Bind {names} as the ref {noun} for `{}`", target.name),
+        TextRange::empty(end),
+        format!(", {}", vars.join(", ")),
+    ))
+}
+
+fn fix(d: &Diagnostic, title: String, range: TextRange, new_text: String) -> Fix {
+    Fix {
+        code: d.code,
+        title,
+        applicability: Applicability::Suggested,
+        edits: vec![FileEdit {
+            file: d.file,
+            range,
+            new_text,
+        }],
+        caret: None,
+    }
+}
+
+/// A `#fn(…)`: the function it is of, and its arguments.
+struct Site {
+    target: SymbolInfo,
+    args: Arguments,
+}
+
+/// The innermost `#fn(…)` that `d` is about or inside of.
+fn site_at(db: &ProjectDb, d: &Diagnostic) -> Option<Site> {
+    let callee = literal_at(db.hir(d.file)?, d.range)?;
+    let (resolutions, _) = db.resolve(d.file)?;
+    let id = resolutions.iter().find(|r| r.range == callee)?.target;
+    let index = db.symbol_index();
+    let target = index.symbols.get(&id)?;
+    let is_function = matches!(target.kind, SymbolKind::Knot | SymbolKind::Stitch)
+        && target.detail.as_deref() == Some("function");
+    is_function.then_some(Site {
+        target: target.clone(),
+        args: crate::language::arguments(db, d.file, callee)?,
     })
+}
+
+/// The name in the innermost `#fn(name, …)` around `at`.
+fn literal_at(hir: &HirFile, at: TextRange) -> Option<TextRange> {
+    struct Search {
+        at: TextRange,
+        found: Option<(TextRange, TextRange)>,
+    }
+    impl HirVisitor for Search {
+        fn visit_exprs(&self) -> bool {
+            true
+        }
+        fn enter_expr(&mut self, expr: &Expr) {
+            let Expr::FnLiteral(FnLiteral { ptr, target, .. }) = expr else {
+                return;
+            };
+            let range = ptr.text_range();
+            if range.contains_range(self.at)
+                && self.found.is_none_or(|(best, _)| range.len() <= best.len())
+            {
+                self.found = Some((range, target.range));
+            }
+        }
+    }
+    let mut search = Search { at, found: None };
+    brink_ir::hir::visit::visit_with_decl_initializers(hir, &mut search);
+    search.found.map(|(_, name)| name)
 }
 
 /// The durable global `VAR` names that fill the E080 fix's missing bound
@@ -286,8 +179,7 @@ fn has_e080_on_bound_arg(db: &ProjectDb, file_id: FileId, fl: &FnLiteral, args_l
 /// value to keep the bound args a contiguous prefix. A trailing `val` param
 /// *after* the last `ref` param needs no value (val params never require
 /// binding); a `val` param *inside* the span does, and there is no safe
-/// value to synthesize for it, so no fix is offered in that case — see
-/// module doc.
+/// value to synthesize for it, so no fix is offered in that case.
 fn bind_ref_vars(
     index: &SymbolIndex,
     params: &[brink_ir::ParamInfo],
@@ -557,8 +449,8 @@ mod tests {
         // (`mp`) is unbound and has a matching `VAR mp` in scope, so in
         // isolation the span-fill logic would happily offer "bind `mp`" —
         // but applying that fix would still leave `hp`'s E080 behind,
-        // contradicting the "always leaves the call fully bound" guarantee
-        // (module doc). No fix must be offered at all.
+        // contradicting the "always leaves the call fully bound" guarantee.
+        // No fix must be offered at all.
         let src = "=== function heal2(ref hp, ref mp) ===\n~ hp = hp + 1\n~ mp = mp + 1\n\
                    ~ return hp\n\nVAR mp = 5\n=== main ===\n~ temp t = 1\n\
                    ~ temp f = #fn(heal2, t)\n-> DONE\n"
@@ -625,7 +517,7 @@ mod tests {
     }
 
     /// `#fn(...)` in a `.brink` file has no native spelling, so the fixers
-    /// decline rather than parsing it with the ink frontend (module doc).
+    /// have nothing to offer.
     #[test]
     fn native_file_gets_no_creation_site_fix() {
         let mut session = IdeSession::new();
@@ -636,7 +528,7 @@ mod tests {
         let cx = FixCx::new(session.db());
         let d = Diagnostic {
             file,
-            range: rowan::TextRange::empty(TextSize::from(0)),
+            range: rowan::TextRange::empty(0.into()),
             message: String::new(),
             code: DiagnosticCode::E081,
         };

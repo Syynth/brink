@@ -371,7 +371,7 @@ fn annotation_arg_key_value_non_string_rhs_has_no_eq_value() {
 /// Issue #1719 review finding: `{…}` interpolation inside an annotation
 /// clause's `= "…"` value must not be silently accepted. Before this fix
 /// `annotation_string_value` routed `{` into `content::interpolation`, but
-/// the lowering-side reader (`hir::lower_native::annotation::
+/// the lowering-side reader (`brink_frontend_native::annotation::
 /// eq_value_text`) only folds *tokens*, not the resulting `INTERPOLATION`
 /// node — so `{chan}` inside a regex pattern silently vanished from the
 /// compiled value with zero diagnostics. `{` now just ends the value early
@@ -389,7 +389,7 @@ fn annotation_arg_key_value_rejects_interpolation() {
 
 /// Issue #1349: the arg to `@[was(...)]` (native rename migration, the
 /// closed #1286) must accept an *unquoted* `::`-separated module path, not
-/// only the quoted-string form `lower_native`'s `module.rs` already
+/// only the quoted-string form `brink-frontend-native`'s `module.rs` already
 /// lowers. `story::old::path` must parse to a `PATH` (via
 /// `AnnotationArg::path`), not an error.
 #[test]

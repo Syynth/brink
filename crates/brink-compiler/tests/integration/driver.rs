@@ -928,7 +928,7 @@ fn compile_path_native_structs_literal_in_lambda_decl_default_is_e071() {
 /// broken, but because of surface disjointness: a range literal (`a..b`)
 /// parses only on the ink/brink dialect surface (`brink-syntax`), and a
 /// lambda literal (`|x| …`) parses only on the native surface
-/// (`brink-syntax-native`, `hir::lower_native`) — confirmed directly: a
+/// (`brink-syntax-native`, `brink_frontend_native`) — confirmed directly: a
 /// bare `int(0..0)` inside a native `.brink` decl-default lambda body fails
 /// to *parse* at all (`E037`/`E129`, not E117), because native has no `..`
 /// range-literal grammar. The two surfaces are mutually exclusive, so no

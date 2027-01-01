@@ -764,8 +764,8 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
+    use brink_frontend_ink::lower;
     use brink_ir::ResolutionMap;
-    use brink_ir::hir::lower;
 
     fn build(src: &str) -> (HirFile, SymbolIndex) {
         let parsed = brink_syntax::parse(src);

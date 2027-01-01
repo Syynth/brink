@@ -500,12 +500,11 @@ mod tests {
         assert_eq!(values.len(), 1, "the external's values");
 
         let id = session.file_id("test.ink").expect("file");
-        let root = session.syntax_root(id).expect("root");
         let whole = rowan::TextRange::new(
             0.into(),
             rowan::TextSize::from(u32::try_from(src.len()).expect("small")),
         );
-        let hints = crate::inlay_hints::inlay_hints(&root, analysis, session.db(), id, whole, None);
+        let hints = crate::inlay_hints::inlay_hints(analysis, session.db(), id, whole, None);
         assert!(
             hints.iter().any(|h| h.label.contains("Rain")),
             "the value label: {:?}",

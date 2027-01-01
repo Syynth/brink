@@ -1,6 +1,6 @@
 //! The explain-match query's wasm binding (issue #2113, NS-T seam 3/6) —
 //! `EditorSession::explain_match`/`explain_match_doc` wrap
-//! [`brink_ir::ExplainMatchCache`] the same way `hover.rs` wraps
+//! [`brink_source_info::ExplainMatchCache`] the same way `hover.rs` wraps
 //! `brink_ide::hover`: a thin per-session cache plus offset/JSON
 //! translation, no new logic of its own.
 //!
@@ -9,7 +9,7 @@
 //! Every other JSON DTO this crate emits converts byte ranges to UTF-16
 //! against the *one* file the range belongs to (`byte_to_utf16`,
 //! `to_relative`) — sound because that file is always the caller's active
-//! document. A [`brink_ir::ClassifiedMatch::handler`] range is different:
+//! document. A [`brink_source_info::ClassifiedMatch::handler`] range is different:
 //! it is a location in the project's **configured conventions module**,
 //! which may not be a document this session has ever opened at all. This
 //! session has no general "convert an arbitrary byte offset in an
@@ -54,7 +54,7 @@ use crate::editor_dto::explain_match_to_js;
 
 // ── `kind` composition (issue #2310) ────────────────────────────────
 //
-// `brink_ir::explain_match`'s own module doc traces why it cannot derive
+// `brink_source_info::explain_match`'s own module doc traces why it cannot derive
 // `brink_ir::ElementKind` ("matched kind") for its own bare-`text` inputs:
 // one variant (`Parenthetical`) is chain-gated on the *previous* line,
 // which a standalone line of text cannot answer. This module is the traced
@@ -93,7 +93,7 @@ use crate::editor_dto::explain_match_to_js;
 // to agree with the live winner, in addition to the line ranges
 // overlapping; on any disagreement, or no compiled record at all, it
 // reports `None` rather than guess — the same "never imply more than we
-// know" discipline `brink_ir::explain_match`'s own doc holds captures to.
+// know" discipline `brink_source_info::explain_match`'s own doc holds captures to.
 
 #[wasm_bindgen]
 impl EditorSession {
@@ -135,7 +135,7 @@ impl EditorSession {
 
         let projection = self.session.db().conventions_projection();
         // Issue #2351: when this exact line CST-parses to one of the five
-        // claim-candidate shapes `hir::lower_native::element::candidate`
+        // claim-candidate shapes `brink_frontend_native::element::candidate`
         // recognizes (`CUE`, `COMPACT_CUE`, `PARENTHETICAL`,
         // `SCENE_HEADING`, a wholly-literal `CONTENT_LINE`), classify that
         // node instead of the raw line text — the same sub-node text the
@@ -145,13 +145,7 @@ impl EditorSession {
         // `None` (falling back to the pre-#2351 raw-text walk, unchanged)
         // for a file with no compiled `FileId` at all, or a line that
         // structurally is not one of those five shapes (a knot/stitch
-        // header, a logic line, blank text). It is NOT `None` merely
-        // because `path` is an ink-dialect file: `db.parse_native` runs the
-        // native parser regardless of the file's extension and returns
-        // `Some` for any known `FileId` (`brink-db`'s own doc on that
-        // query) — an ink file's `ConventionsProjection` is simply always
-        // empty (documented elsewhere), so the two paths agree trivially,
-        // not because this branch declined.
+        // header, a logic line, blank text), or that is in an `.ink` file.
         //
         // #2356 review: probe from the line's own first non-whitespace
         // byte, never from the caret's own `abs_offset`. `nearest_element_
@@ -192,20 +186,20 @@ impl EditorSession {
     /// offset). `None` whenever there is nothing to hand
     /// `ExplainMatchCache::explain`'s node-aware path: an unknown path, or
     /// an offset that lands on a line outside the five shapes
-    /// [`brink_ir::nearest_element_candidate`] recognizes. `db.parse_native`
-    /// runs the native parser regardless of `path`'s own extension and
-    /// returns `Some` for any known `FileId`, so an ink-dialect file does
-    /// not itself cause a `None` here.
+    /// [`brink_source_info::nearest_element_candidate`] recognizes, or an `.ink` file,
+    /// which has no such shapes.
     fn claim_candidate_node_at(&self, path: &str, probe_offset: u32) -> Option<SyntaxNode> {
         let db = self.session.db();
         let file_id = db.file_id(path)?;
-        let parse = db.parse_native(file_id)?;
-        let root = parse.syntax();
+        if !db.is_native(file_id) {
+            return None;
+        }
+        let root = SyntaxNode::new_root(db.syntax_tree(file_id)?.clone());
         let token = root
             .token_at_offset(TextSize::from(probe_offset))
             .right_biased()?;
         let start_node = token.parent()?;
-        brink_ir::nearest_element_candidate(&start_node)
+        brink_source_info::nearest_element_candidate(&start_node)
     }
 
     /// The compile-time [`brink_ir::ElementKind`] ("matched kind") for the
@@ -218,11 +212,11 @@ impl EditorSession {
         path: &str,
         line_start: u32,
         line_text: &str,
-        explanation: &brink_ir::LineExplanation,
+        explanation: &brink_source_info::LineExplanation,
     ) -> Option<brink_ir::ElementKind> {
-        let brink_ir::LineExplanation::Matched { winner, .. } = explanation else {
+        let brink_source_info::LineExplanation::Matched { winner, .. } = explanation else {
             // Only a claimed line ever gets an `ElementMatch` at all —
-            // `hir::lower_native::element::try_claim` never pushes one for
+            // `brink_frontend_native::element::try_claim` never pushes one for
             // a line no handler claims — so a miss has no kind to report.
             return None;
         };
@@ -283,7 +277,7 @@ mod tests {
     /// included) even though the query itself was already proven correct
     /// against real project data at the `brink-db`/`brink-ir` layer
     /// (`crates/internal/brink-db/tests/integration/issue_2111_conventions_projection.rs`,
-    /// this crate's own `hir::explain` unit tests) — #1880 is what threads
+    /// `brink-source-info`'s own `explain` unit tests) — #1880 is what threads
     /// the pointer the rest of the way through `IdeSession`.
     const CONVENTIONS: &str = "\
 struct Cue {
@@ -317,7 +311,7 @@ flow main() {
     }
 
     /// The wasm entry point is wired all the way to
-    /// `brink_ir::ExplainMatchCache` AND, since issue #1880, all the way to
+    /// `brink_source_info::ExplainMatchCache` AND, since issue #1880, all the way to
     /// the live `ProjectDb`'s real `ConventionsProjection` through
     /// `EditorSession` — a real hit reports a real winner, not just
     /// well-formed JSON reporting "nothing configured". Before #1880's fix
@@ -351,7 +345,7 @@ flow main() {
     /// the *real* `EditorSession` road — `ExplainMatchCache`/rebase/
     /// `CachedLine` and the db's own struct resolution — not just the
     /// hand-constructed `ClassifiedMatch`/`ConventionsProjection::from_decls`
-    /// unit tests in `brink_ir::hir::classify`, which never touch any of
+    /// unit tests in `brink_source_info::classify`, which never touch any of
     /// that machinery. `cue`'s `attach = Cue` clause (declared on
     /// `CONVENTIONS` above) must come back `Resolved` with `Cue`'s real
     /// field shape.
@@ -728,8 +722,8 @@ flow main() {
     /// The core composition logic itself — a real hit reporting its winner,
     /// captures, and shadowed handlers, and a real miss reporting attempted
     /// patterns in registration order — is exercised directly against
-    /// `brink_ir::ExplainMatchCache`, the layer that owns it: see
-    /// `crates/internal/brink-ir/src/hir/explain.rs`'s own test module. This
+    /// `brink_source_info::ExplainMatchCache`, the layer that owns it: see
+    /// `crates/internal/brink-source-info/src/explain.rs`'s own test module. This
     /// crate's job is the wasm/JSON boundary, which the test above proves is
     /// wired; duplicating the hit/shadow/attempted-order assertions here
     /// would test `brink-ir` a second time through a slower harness for no

@@ -758,8 +758,11 @@ dependencies = [
  "brink-analyzer",
  "brink-codegen-inkb",
  "brink-format",
+ "brink-frontend-ink",
+ "brink-frontend-native",
  "brink-ir",
  "brink-project-config",
+ "brink-source-info",
  "brink-source-tree",
  "brink-syntax",
  "brink-syntax-native",
@@ -799,22 +802,33 @@ dependencies = [
 ]
 
 [[package]]
-name = "brink-fmt"
-version = "0.0.17"
-dependencies = [
- "brink-ir",
- "brink-project-config",
- "brink-syntax",
- "rowan",
-]
-
-[[package]]
 name = "brink-format"
 version = "0.0.17"
 dependencies = [
  "bitflags 2.13.1",
  "glam",
  "serde",
+]
+
+[[package]]
+name = "brink-frontend-ink"
+version = "0.0.17"
+dependencies = [
+ "brink-ir",
+ "brink-syntax",
+ "rowan",
+]
+
+[[package]]
+name = "brink-frontend-native"
+version = "0.0.17"
+dependencies = [
+ "brink-ir",
+ "brink-syntax-native",
+ "regex",
+ "regex-syntax",
+ "rowan",
+ "thiserror 2.0.20",
 ]
 
 [[package]]
@@ -832,6 +846,7 @@ dependencies = [
  "brink-intl",
  "brink-ir",
  "brink-project-config",
+ "brink-source-info",
  "brink-syntax",
  "gpui-component",
  "gpui-fps",
@@ -859,7 +874,6 @@ dependencies = [
  "brink-db",
  "brink-driver",
  "brink-environment",
- "brink-fmt",
  "brink-format",
  "brink-ide",
  "brink-intl",
@@ -867,6 +881,7 @@ dependencies = [
  "brink-project-config",
  "brink-prose",
  "brink-runtime",
+ "brink-source-info",
  "brink-syntax",
  "brink-syntax-native",
  "gpui-pre",
@@ -884,7 +899,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "brink-gpui-model",
- "brink-ir",
+ "brink-source-info",
  "gpui-base",
  "gpui-component",
  "gpui-kit-assets",
@@ -900,12 +915,12 @@ dependencies = [
  "brink-analyzer",
  "brink-db",
  "brink-environment",
- "brink-fmt",
  "brink-format",
  "brink-ir",
  "brink-project-config",
- "brink-syntax",
- "brink-syntax-native",
+ "brink-source-info",
+ "brink-tools-ink",
+ "brink-tools-native",
  "regex",
  "rowan",
  "serde",
@@ -932,10 +947,7 @@ version = "0.0.17"
 dependencies = [
  "bitflags 2.13.1",
  "brink-format",
- "brink-syntax",
- "brink-syntax-native",
  "regex",
- "regex-syntax",
  "rowan",
  "serde",
  "thiserror 2.0.20",
@@ -975,6 +987,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "brink-source-info"
+version = "0.0.17"
+dependencies = [
+ "brink-frontend-native",
+ "brink-ir",
+ "brink-syntax",
+ "brink-syntax-native",
+ "regex",
+ "rowan",
+ "serde",
+]
+
+[[package]]
 name = "brink-source-tree"
 version = "0.0.17"
 
@@ -989,6 +1014,25 @@ dependencies = [
 name = "brink-syntax-native"
 version = "0.0.17"
 dependencies = [
+ "rowan",
+]
+
+[[package]]
+name = "brink-tools-ink"
+version = "0.0.17"
+dependencies = [
+ "brink-frontend-ink",
+ "brink-ir",
+ "brink-syntax",
+ "rowan",
+]
+
+[[package]]
+name = "brink-tools-native"
+version = "0.0.17"
+dependencies = [
+ "brink-ir",
+ "brink-syntax-native",
  "rowan",
 ]
 

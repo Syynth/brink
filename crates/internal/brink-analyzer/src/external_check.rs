@@ -1368,7 +1368,7 @@ mod tests {
     fn analyze_source(src: &str) -> crate::AnalysisResult {
         let parsed = brink_syntax::parse(src);
         let tree = parsed.tree();
-        let (hir, manifest, diags) = brink_ir::hir::lower(FileId(0), &tree);
+        let (hir, manifest, diags) = brink_frontend_ink::lower(FileId(0), &tree);
         assert!(diags.is_empty(), "lowering diagnostics: {diags:?}");
         crate::analyze(&[(FileId(0), &hir, &manifest)])
     }

@@ -133,13 +133,13 @@ brink-gpui-shell = { path = "shell" }
 brink-ide = { path = "../internal/brink-ide" }
 brink-db = { path = "../internal/brink-db" }
 brink-ir = { path = "../internal/brink-ir" }
+brink-source-info = { path = "../internal/brink-source-info" }
 brink-syntax = { path = "../internal/brink-syntax" }
 brink-syntax-native = { path = "../internal/brink-syntax-native" }
 brink-analyzer = { path = "../internal/brink-analyzer" }
 brink-driver = { path = "../internal/brink-driver" }
 brink-project-config = { path = "../internal/brink-project-config" }
 brink-environment = { path = "../internal/brink-environment" }
-brink-fmt = { path = "../internal/brink-fmt" }
 brink-runtime = { path = "../brink-runtime" }
 brink-format = { path = "../internal/brink-format", features = ["inkt-write"] }
 brink-intl = { path = "../internal/brink-intl" }

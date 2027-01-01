@@ -100,7 +100,7 @@
 //! new `tempfile` dependency) and compiled from disk via the same
 //! `brink_compiler::compile_with_options` production entry point, dispatched
 //! to the native driver arm by its own `.brink` extension
-//! (`brink_driver::is_native`) — the identical dispatch a real `brink
+//! (`brink_source_tree::Language`) — the identical dispatch a real `brink
 //! compile scene.brink` CLI invocation goes through.
 //!
 //! # Guardrails

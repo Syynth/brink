@@ -11,26 +11,19 @@
 //! *which* module exports the name), so it reads the compilation
 //! ([`FixCx::db`]) rather than the source alone.
 //!
-//! **Dialect** (issue #1590 companion finding): the diagnostic that gates this
-//! offer is dialect-blind (`brink-analyzer` never tags a `.brink` file — see
-//! `brink-db`'s `file_language` doc, "no dialect tag near HIR"), so which
-//! syntax to *render* is decided here, the presentation layer, from
-//! [`brink_db::ProjectDb::is_native`] — the same sanctioned per-file signal
-//! `compilation_closure_files`/`per_file_diagnostics_query` already use for
-//! this exact frontend question.
-//!
 //! [`import_edit`] computes the minimal insertion: it rides the same
 //! leading-block insertion machinery as the INCLUDE auto-import
 //! ([`crate::auto_import`]), placing the new import after any existing
 //! `IMPORT`/`use` block, else after the `INCLUDE` block, else at the top of
 //! the file below any leading comment / `#@module` header.
 
-use brink_ir::{Diagnostic, DiagnosticCode, FileId};
+use brink_ir::{Diagnostic, DiagnosticCode, HirFile};
 use rowan::{TextRange, TextSize};
 
 use crate::fix::{Applicability, Fix, FixCx, Fixer};
 use crate::import_block::import_block_span;
 use crate::include_block::include_block_span;
+use crate::language::source_tools;
 use crate::rename::FileEdit;
 
 /// The `E025` import-required fixer (`docs/autofix-spec.md` §9, "Migrated,
@@ -81,12 +74,14 @@ impl Fixer for ImportFixer {
         let Some(module) = info.module.clone() else {
             return Vec::new();
         };
-        let Some(source) = db.source(file_id) else {
+        let (Some(source), Some(hir), Some(path)) =
+            (db.source(file_id), db.hir(file_id), db.file_path(file_id))
+        else {
             return Vec::new();
         };
         let name = info.import_name();
-        let Some((offset, new_text)) = import_edit(source, &module, name, db.is_native(file_id))
-        else {
+        let line = source_tools(path).import(&module, name);
+        let Some((offset, new_text)) = import_edit(source, hir, &module, name, &line) else {
             return Vec::new();
         };
 
@@ -104,29 +99,16 @@ impl Fixer for ImportFixer {
     }
 }
 
-/// The minimal edit that brings `name` in from `module`: the insertion point
-/// and the text to insert there. `None` when the exact bare import already
+/// The minimal edit that brings `name` in from `module` with `line`: the insertion
+/// point and the text to insert there. `None` when the exact bare import already
 /// exists (an idempotent no-op).
-///
-/// `native` selects both which frontend parses `source` for the idempotence
-/// check and which syntax gets rendered — the two must agree, since parsing
-/// a native `use` block with the ink frontend (or vice versa) would silently
-/// fail to recognize any existing import (issue #1590 companion finding).
-#[must_use]
-pub fn import_edit(
+fn import_edit(
     source: &str,
+    hir: &HirFile,
     module: &str,
     name: &str,
-    native: bool,
+    line: &str,
 ) -> Option<(TextSize, String)> {
-    let hir = if native {
-        let parsed = brink_syntax_native::parse(source);
-        brink_ir::hir::lower_native::lower(FileId(0), &parsed.tree()).0
-    } else {
-        let parsed = brink_syntax::parse(source);
-        brink_ir::hir::lower(FileId(0), &parsed.tree()).0
-    };
-
     // Idempotence: if a bare import already brings this exact name in from
     // this exact module, there is nothing to do.
     let already = hir
@@ -137,12 +119,7 @@ pub fn import_edit(
         return None;
     }
 
-    let line = if native {
-        format!("use {module}::{name};")
-    } else {
-        format!("IMPORT {{ {name} }} FROM {module}")
-    };
-    let byte = insertion_byte(&hir, source);
+    let byte = insertion_byte(hir, source);
     // The insertion byte is normally the start of a line, so a trailing `\n`
     // makes the IMPORT its own line. When it lands mid-line (a file with no
     // trailing newline whose insertion point is the end of the file), prepend
@@ -166,7 +143,7 @@ pub fn import_edit(
 /// where the header scan also steps over a leading `INCLUDE` run, so a
 /// module-headed file with no imports gets its first `IMPORT` below its
 /// `INCLUDE`s, not between the header and them (#3448).
-fn insertion_byte(hir: &brink_ir::HirFile, source: &str) -> usize {
+fn insertion_byte(hir: &HirFile, source: &str) -> usize {
     if let Some(span) = import_block_span(hir, source) {
         line_start_byte(source, span.end_line + 1)
     } else if let Some(span) = include_block_span(hir, source) {
@@ -227,10 +204,18 @@ mod tests {
         session
     }
 
+    fn edit(source: &str, module: &str, name: &str, native: bool) -> Option<(TextSize, String)> {
+        let path = if native { "test.brink" } else { "test.ink" };
+        let session = session_with(&[(path, source)]);
+        let hir = session.db().hir(session.file_id(path)?)?;
+        let line = source_tools(path).import(module, name);
+        import_edit(source, hir, module, name, &line)
+    }
+
     /// Apply [`import_edit`]'s minimal insertion to `source`. The placement
     /// logic under test is `import_edit`'s; this only splices.
     fn applied(source: &str, module: &str, name: &str, native: bool) -> Option<String> {
-        let (offset, text) = import_edit(source, module, name, native)?;
+        let (offset, text) = edit(source, module, name, native)?;
         let byte = usize::from(offset);
         let mut out = String::with_capacity(source.len() + text.len());
         out.push_str(&source[..byte]);
@@ -293,7 +278,7 @@ mod tests {
     #[test]
     fn idempotent_when_name_already_imported() {
         let src = "IMPORT { ambush, gt } FROM quest_3\n== hub ==\n";
-        assert_eq!(import_edit(src, "quest_3", "ambush", false), None);
+        assert_eq!(edit(src, "quest_3", "ambush", false), None);
     }
 
     #[test]
@@ -337,10 +322,7 @@ mod tests {
     #[test]
     fn native_insert_is_idempotent_against_native_syntax() {
         let src = "use story::market::barter::haggle;\nflow start() {\n  Hi\n}\n";
-        assert_eq!(
-            import_edit(src, "story::market::barter", "haggle", true),
-            None
-        );
+        assert_eq!(edit(src, "story::market::barter", "haggle", true), None);
     }
 
     /// A native-flagged insert for a *different* module than an existing
@@ -389,8 +371,7 @@ mod tests {
         assert_eq!(fixes[0].edits[0].new_text, "IMPORT { ambush } FROM quest\n");
     }
 
-    /// The fixer reads `db.is_native` per referring file (issue #1590
-    /// companion finding) — a `.brink` referrer must get `use` syntax, not
+    /// The language is that of the referring file (#1590): a `.brink` referrer must get `use` syntax, not
     /// `IMPORT`.
     #[test]
     fn offers_add_import_with_use_syntax_for_native_referrer() {

@@ -27,6 +27,7 @@ use brink_db::ProjectDb;
 use brink_ir::{Diagnostic, DiagnosticCode, FileId, suppressions::apply_suppressions};
 use rowan::TextSize;
 
+use crate::language_fix::LanguageFixer;
 use crate::rename::FileEdit;
 
 pub mod batch;
@@ -159,10 +160,10 @@ pub static FIXERS: &[&dyn Fixer] = &[
     &crate::value_call_fix::ValueCallArityFixer,
     &crate::arity_trim_fix::CallArityTrimFixer,
     &crate::arity_trim_fix::DivertArityTrimFixer,
-    &crate::redundant_visibility_fix::RedundantVisibilityFixer,
-    &crate::stale_was_fix::StaleWasFixer,
-    &crate::effects_tag_fix::EffectsTagFixer,
-    &crate::empty_logic_line_fix::EmptyLogicLineFixer,
+    &LanguageFixer(DiagnosticCode::E092),
+    &LanguageFixer(DiagnosticCode::E095),
+    &LanguageFixer(DiagnosticCode::E110),
+    &LanguageFixer(DiagnosticCode::E014),
 ];
 
 /// Run one fixer over one diagnostic, enforcing the per-instance ≤ static-max
@@ -367,8 +368,7 @@ mod tests {
 
     /// The fixture path must name the real fixture tree. `E014`'s fixture
     /// predates its fixer by design (`docs/autofix-spec.md` §9's first-wave
-    /// Safe candidate — delete the bare `~`; `empty_logic_line_fix`, issue
-    /// #3423, is the fixer now registered for it), and this test is what
+    /// Safe candidate — delete the bare `~`; issue #3423), and this test is what
     /// keeps the path honest regardless of how many fixers the loop above
     /// has to iterate.
     #[test]

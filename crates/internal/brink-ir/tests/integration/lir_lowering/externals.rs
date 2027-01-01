@@ -27,7 +27,7 @@ fn multiple_externals() {
 fn external_keyword_name() {
     // HIR lowering must not emit E010 ("missing name") for the keyword name.
     let parsed = brink_syntax::parse("EXTERNAL has(item)\n");
-    let (_hir, _manifest, hir_diags) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+    let (_hir, _manifest, hir_diags) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
     assert!(
         hir_diags.is_empty(),
         "keyword-named external should lower without diagnostics, got: {hir_diags:?}"

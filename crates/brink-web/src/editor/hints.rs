@@ -100,38 +100,13 @@ impl EditorSession {
         let abs_end = self.to_absolute(path, view, end);
         let range = TextRange::new(TextSize::new(abs_start), TextSize::new(abs_end));
 
-        // #2291/#2359: `.brink` files route through the native-CST-aware
-        // sibling (`brink_ide::inlay_hints::inlay_hints_native`) instead of
-        // ink-parsing the source text regardless of extension
-        // (`IdeSession::syntax_root`'s doc comment, #2280's failure mode) —
-        // walking that garbled tree would cast nodes that don't mean what
-        // the classifier assumes, "present and wrong" per #2280's own
-        // standard.
-        let hints = if self.session.is_native(file_id) {
-            let Some(root) = self.session.syntax_root_native(file_id) else {
-                return "[]".to_owned();
-            };
-            brink_ide::inlay_hints::inlay_hints_native(
-                &root,
-                analysis,
-                self.session.db(),
-                file_id,
-                range,
-                Some(self.session.host_values()),
-            )
-        } else {
-            let Some(root) = self.session.syntax_root(file_id) else {
-                return "[]".to_owned();
-            };
-            brink_ide::inlay_hints::inlay_hints(
-                &root,
-                analysis,
-                self.session.db(),
-                file_id,
-                range,
-                Some(self.session.host_values()),
-            )
-        };
+        let hints = brink_ide::inlay_hints::inlay_hints(
+            analysis,
+            self.session.db(),
+            file_id,
+            range,
+            Some(self.session.host_values()),
+        );
 
         let items: Vec<InlayHintJs> = hints
             .iter()
@@ -167,22 +142,7 @@ impl EditorSession {
         let abs_end = self.to_absolute(path, view, end);
         let range = TextRange::new(TextSize::new(abs_start), TextSize::new(abs_end));
 
-        // #2291/#2359: same native-CST routing as `inlay_hints_impl` above
-        // (`brink_ide::color::color_hints_native` casts `CallExpr`/
-        // `DivertTarget` over `brink_syntax_native::SyntaxKind` instead of
-        // ink's typed AST) — see that function's comment for the full
-        // reasoning.
-        let hints = if self.session.is_native(file_id) {
-            let Some(root) = self.session.syntax_root_native(file_id) else {
-                return "[]".to_owned();
-            };
-            brink_ide::color::color_hints_native(&root, analysis, range)
-        } else {
-            let Some(root) = self.session.syntax_root(file_id) else {
-                return "[]".to_owned();
-            };
-            brink_ide::color::color_hints(&root, analysis, range)
-        };
+        let hints = brink_ide::color::color_hints(analysis, self.session.db(), file_id, range);
 
         let items: Vec<ColorHintJs> = hints
             .iter()
@@ -219,9 +179,13 @@ impl EditorSession {
         let abs_end = self.to_absolute(path, view, end);
         let range = TextRange::new(TextSize::new(abs_start), TextSize::new(abs_end));
 
-        let Some(sites) = self.argument_widget_sites(file_id, analysis, range) else {
-            return "[]".to_owned();
-        };
+        let sites = brink_ide::argument_widgets::argument_widgets(
+            analysis,
+            self.session.db(),
+            file_id,
+            range,
+            Some(self.session.host_values()),
+        );
 
         let out: Vec<CallWidgetSiteJs> = sites
             .iter()
@@ -310,39 +274,6 @@ impl EditorSession {
             .collect();
 
         serde_json::to_string(&out).unwrap_or_default()
-    }
-
-    /// The native/ink dispatch [`Self::argument_widgets_impl`] needs, split
-    /// out to keep that function under clippy's line budget. Same #2291/
-    /// #2359 native-CST routing as `inlay_hints_impl`/`color_hints_impl`
-    /// above (`brink_ide::argument_widgets::argument_widgets_native` walks
-    /// `CallExpr`/`DivertTarget` over `brink_syntax_native::SyntaxKind`
-    /// instead of ink's typed AST) — see `inlay_hints_impl`'s comment for
-    /// the full reasoning. `None` only when the resolved-dialect's syntax
-    /// root itself is unavailable.
-    fn argument_widget_sites(
-        &self,
-        file_id: brink_ir::FileId,
-        analysis: &brink_analyzer::AnalysisResult,
-        range: TextRange,
-    ) -> Option<Vec<brink_ide::argument_widgets::CallWidgetSite>> {
-        if self.session.is_native(file_id) {
-            let root = self.session.syntax_root_native(file_id)?;
-            Some(brink_ide::argument_widgets::argument_widgets_native(
-                &root,
-                analysis,
-                range,
-                Some(self.session.host_values()),
-            ))
-        } else {
-            let root = self.session.syntax_root(file_id)?;
-            Some(brink_ide::argument_widgets::argument_widgets(
-                &root,
-                analysis,
-                range,
-                Some(self.session.host_values()),
-            ))
-        }
     }
 
     /// Map one arg-group widget to its JSON shape (UTF-16); `None` when a span

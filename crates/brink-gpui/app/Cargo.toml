@@ -28,6 +28,7 @@ brink-ide.workspace = true
 brink-intl.workspace = true
 brink-db.workspace = true
 brink-ir.workspace = true
+brink-source-info.workspace = true
 brink-syntax.workspace = true
 brink-analyzer.workspace = true
 brink-driver.workspace = true

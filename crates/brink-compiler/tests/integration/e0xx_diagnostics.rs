@@ -1162,7 +1162,7 @@ fn e113_list_member_named_next_stays_legal_in_brink() {
 
 // ─── E066 (`or`-coalescing mismatch): review finding on PR #1469/#1460 ──
 //
-// `InfixOp::Coalesce` is produced only by native `hir::lower_native`
+// `InfixOp::Coalesce` is produced only by native `brink_frontend_native`
 // (B1, issue #1460) — every fixture above compiles through `brink-syntax`
 // (the ink/brink-extension frontend, dispatched via a `main.ink`-suffixed
 // in-memory entry), which can never reach it. Native discovery
@@ -1257,8 +1257,8 @@ fn a_well_typed_coalescing_chain_still_compiles_under_strict() {
 // ─── Issue #1911 review finding (BLOCKING): `+=` reaches the same
 // string-numeric display-concat shape as infix `+`, but through a
 // different HIR seam — `Assignment { op: AssignOp::Add }`, built by both
-// `hir::lower_native::control_flow::lower_assignment` (this file's native
-// `.brink` path) and `hir::lower::content::logic_line` (the ink-syntax
+// `brink_frontend_native::control_flow::lower_assignment` (this file's native
+// `.brink` path) and `brink_frontend_ink::content::logic_line` (the ink-syntax
 // path already covered by `tm3_strict_policy.rs`). Both `InferPass::
 // infer_stmt`'s `Stmt::Assignment`/`BlockStmt::Assignment` arms needed the
 // carve-out, not just `infer_infix`. This exercises the native code-ground
@@ -2545,7 +2545,7 @@ fn e152_denied_through_the_lints_control_plane_becomes_an_error() {
 // suppression annotation ─────────────────────────────────────────────────
 //
 // Native-only (the `@[…]` channel's `allow` tenant lowers in
-// `brink_ir::hir::lower_native::annotation`), so every fixture here uses the
+// `brink_frontend_native::annotation`), so every fixture here uses the
 // disk-based `compile_native` helper, like the `or`-coalescing pair above.
 //
 // The E151 dead-end lint is the workhorse warning: it is native, it fires
@@ -2788,7 +2788,7 @@ fn e157_denied_through_the_lints_control_plane_becomes_an_error() {
 // ─── E166 `@[element(…, block)]` declaration surface: `content` is now a
 // resolvable annotation type name (#1846) ──────────────────────────────
 //
-// `has_block_content_param` (`hir::lower_native::annotation`) requires the
+// `has_block_content_param` (`brink_frontend_native::annotation`) requires the
 // trailing param's `TypeExpr` text to read `content`, and
 // `annotations::is_known_leaf` — the E061 vocabulary `per_file_diagnostics`
 // consults whenever `dialect == Dialect::Brink` (the exact dialect
@@ -2799,7 +2799,7 @@ fn e157_denied_through_the_lints_control_plane_becomes_an_error() {
 // end-to-end, on the identical pipeline pass a real editor runs.
 
 /// The `element_annotation_block_flag_lowers_with_trailing_content_param`
-/// fixture (`hir::lower_native::tests`) proves this same shape lowers with
+/// fixture (`brink_frontend_native::tests`) proves this same shape lowers with
 /// zero diagnostics *in isolation* — no `E166`, `block` recorded, captures
 /// intact. Run through the full pipeline under `Dialect::Brink` with every
 /// param explicitly annotated, the block declaration still raises no

@@ -34,7 +34,7 @@ pub struct Path {
     /// ink dialect and every synthesized `Path`, neither of which has a
     /// module-qualifying separator at all.
     ///
-    /// This is the bit `hir::lower_native::expr::lower_path` was silently
+    /// This is the bit `brink_frontend_native::expr::lower_path` was silently
     /// dropping before issue #2287: without it, `-> barter::haggle` and
     /// ink's own `-> knot.stitch` addressing were indistinguishable by the
     /// time `brink_analyzer::resolve` saw the joined path text, so a
@@ -76,8 +76,8 @@ pub struct Tag {
 
 // ─── Root ───────────────────────────────────────────────────────────
 
-/// The HIR of a single `.ink` file.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The HIR of a single source file.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HirFile {
     /// Top-level content before the first knot.
     pub root_content: Block,
@@ -131,7 +131,7 @@ pub struct HirFile {
     /// one entry per well-formed `@[allow(…)]` annotation, carrying the
     /// annotated declaration's own span and the codes it silences inside
     /// it. Populated by the native frontend's annotation channel
-    /// (`hir::lower_native::annotation`); always empty for the ink
+    /// (`brink_frontend_native::annotation`); always empty for the ink
     /// frontend, whose `@[…]` channel has no `allow` tenant yet.
     ///
     /// Consumed by [`crate::suppressions::apply_suppressions`] — the same
@@ -142,7 +142,7 @@ pub struct HirFile {
     /// Every prose line the natural-notation element dispatcher claimed
     /// (issue #1838), in source order — the per-line classification record
     /// the no-invisible-expansion ruling requires. Populated by the native
-    /// frontend (`hir::lower_native::element`); always empty for the ink
+    /// frontend (`brink_frontend_native::element`); always empty for the ink
     /// frontend, whose grammar has no `@[element]` channel.
     pub element_matches: Vec<ElementMatch>,
     /// Every `@NAME` cue payload written in this file, harvested
@@ -159,14 +159,14 @@ pub struct HirFile {
     /// has any bearing on precedence) — independent of whether it ever
     /// claimed a line; see [`ClaimHandlerDecl`]'s own doc for why this is
     /// not derivable from `element_matches`. Populated by the native
-    /// frontend (`hir::lower_native::element::collect`); always empty for
+    /// frontend (`brink_frontend_native::element::collect`); always empty for
     /// the ink frontend.
     pub claim_handlers: Vec<ClaimHandlerDecl>,
     /// Every `!name`-dispatched (`@[element(args = "…")]`) handler
     /// *declared* in this file (issue #2004, issue #2352), in the same
     /// array-position-preserving discipline `claim_handlers` uses —
     /// independent of whether it ever won a dispatch. Populated by the
-    /// native frontend (`hir::lower_native::element::collect`); always
+    /// native frontend (`brink_frontend_native::element::collect`); always
     /// empty for the ink frontend, whose grammar has no `!name` channel.
     /// [`ConventionsProjection::from_decls`]'s second row source (issue
     /// #2352) — see that function's own doc.
@@ -322,9 +322,9 @@ pub struct ElementAnnotation {
     ///
     /// `true` only when the declaration also has a qualifying trailing
     /// `content`-typed parameter (`E166` otherwise — see
-    /// [`crate::hir::lower_native::annotation::parse_element`]). The
+    /// `brink_frontend_native::annotation::parse_element`). The
     /// terminator search, the fragment capture itself, and the dispatch
-    /// call are `hir::lower_native::element`'s `try_claim`/`try_dispatch`
+    /// call are `brink_frontend_native::element`'s `try_claim`/`try_dispatch`
     /// (issue #1839) — this field is what tells them to run it.
     pub block: bool,
     /// Source range of the whole `@[element(…)]` annotation line.
@@ -359,7 +359,7 @@ pub struct ConventionAnnotation {
     /// default, because `order` can never be absent. Two declarations in
     /// one module carrying the same `order` is `E179` (both declarations
     /// named), enforced across the module's collected handlers
-    /// (`hir::lower_native::element::diagnose_duplicate_order`) rather
+    /// (`brink_frontend_native::element::diagnose_duplicate_order`) rather
     /// than here, where only one declaration is in view at a time. Lower
     /// values are tried first — the walk still tries every registered
     /// pattern against every line, uses the first match, and records the
@@ -398,7 +398,7 @@ pub struct ConventionAnnotation {
     /// still needs no declared schema.
     ///
     /// Validated against [`Knot::return_type`]/[`Stitch::return_type`] by
-    /// [`crate::hir::lower_native::annotation::parse_convention`]: the
+    /// `brink_frontend_native::annotation::parse_convention`: the
     /// declared return type's bare name must equal this clause's name, or
     /// the mismatch is `E180` and this annotation is not attached at all
     /// (the same "never a partial one" posture `E159`/`E178` already
@@ -440,7 +440,7 @@ pub enum ElementKind {
     /// `docs/decision-log.md` 2026-08-07 "Cue/parenthetical tag extensions:
     /// strip-then-match, uniformly" — extending #2077's heading-only
     /// stripping to `CUE`/`PARENTHETICAL` too; see
-    /// [`crate::hir::lower_native::element::candidate`]'s own doc). A
+    /// `brink_frontend_native::element::candidate`'s own doc). A
     /// compact cue's fused dialogue is also declined — the whole claim, not
     /// just the dialogue — when the dialogue itself is not a plain content
     /// line (carries a `LABEL` or a fused divert/choice); see
@@ -523,7 +523,7 @@ pub struct ElementMatch {
     pub content: Option<TextRange>,
     /// `true` when `handler` is one of the project's cross-file conventions
     /// injections (issue #2289) — matched against a
-    /// `brink_ir::hir::lower_native::element::ClaimHandler` whose own
+    /// `brink_frontend_native::element::ClaimHandler` whose own
     /// `decl` is `None`, never a locally declared handler in this file.
     /// `false` for every `!name`-dispatched match too (`try_dispatch` is
     /// file-local, per this crate's own module doc) — the flag means
@@ -538,7 +538,7 @@ pub struct ElementMatch {
     /// injection happen in the first place — not a user-authored reference
     /// that needs `pub`/`use` to cross a module wall. `line` is the exact
     /// range the rewritten `Expr::Call`'s `Path` carries (see
-    /// `lower_native::element::try_claim`), which by the `ResolvedRef::range`
+    /// `brink_frontend_native::element::try_claim`), which by the `ResolvedRef::range`
     /// contract (issue #1561) is also the resulting resolved reference's own
     /// range — so a consumer can match `element_matches` entries against
     /// `ResolvedRef`s by `(file, range)` alone, with no new identifier
@@ -573,7 +573,7 @@ pub struct ElementMatch {
 /// isn't the configured conventions module.
 ///
 /// `params`/`pattern` are this file's own CST-derived claiming-handler
-/// payload — [`crate::hir::lower_native::element::collect`]'s output,
+/// payload — `brink_frontend_native::element::collect`'s output,
 /// consumed directly by [`crate::ConventionsProjection::from_decls`] (issue
 /// #2111) now that precedence is a static `order` property rather than a
 /// comptime-evaluated identity list (issue #2165 deleted the cross-file
@@ -600,7 +600,7 @@ pub struct ClaimHandlerDecl {
     /// The bare `block` clause (issue #1839): `true` when the trailing
     /// declared parameter is a `content`-typed block-capture receiver, not
     /// a regex-bound capture — see
-    /// [`crate::hir::lower_native::element`]'s `ClaimHandler::block` doc
+    /// `brink_frontend_native::element`'s `ClaimHandler::block` doc
     /// for what that changes about argument binding.
     pub block: bool,
     /// The claiming precedence (`order = N`), issue #2164 — see
@@ -636,7 +636,7 @@ pub struct ClaimHandlerDecl {
 ///   `@[convention]`'s pattern-precedence walk (issue #2164, total,
 ///   project-wide, over potentially many competing handlers), a `!name`
 ///   line is looked up by its own name **exactly once**
-///   (`hir::lower_native::element::Elements::dispatch` is a `BTreeMap`
+///   (`brink_frontend_native::element::Elements::dispatch` is a `BTreeMap`
 ///   keyed by dispatch name — an O(1) key lookup, not a linear walk over
 ///   ranked competitors). "Which precedence was this tried at" is not a
 ///   question that has a real answer for a dispatch handler; inventing a
@@ -650,12 +650,12 @@ pub struct ClaimHandlerDecl {
 ///   `attach: None`, always, honestly (not "unresolved", not a guess).
 ///
 /// `params`/`pattern`/`block` mean exactly what they do on the internal
-/// `DispatchHandler` this is read from (`hir::lower_native::element`) —
+/// `DispatchHandler` this is read from (`brink_frontend_native::element`) —
 /// only what a projection consumer needs travels here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DispatchHandlerDecl {
     /// The `!`-sigil dispatch key this handler is registered under
-    /// (`hir::lower_native::element::Elements::dispatch`'s own `BTreeMap`
+    /// (`brink_frontend_native::element::Elements::dispatch`'s own `BTreeMap`
     /// key) — the `name = "…"` alias if declared, else `name.text`. This is
     /// the **only** spelling an author can write after `!` to reach this
     /// handler (`!walkie`, not necessarily `!tally`), so it is what
@@ -682,7 +682,7 @@ pub struct DispatchHandlerDecl {
     /// line's remainder — the text *after* the `!name ` prefix is stripped
     /// — never against the whole line the way a claiming pattern's
     /// projection row is notionally described. See
-    /// `hir::lower_native::element::try_dispatch`'s own doc for the exact
+    /// `brink_frontend_native::element::try_dispatch`'s own doc for the exact
     /// stripping this pattern is written against.
     pub pattern: String,
     /// The bare `block` clause (issue #1839) — identical meaning to
@@ -934,7 +934,7 @@ pub struct ConventionsProjection {
     /// [`DispatchHandlerDecl`]'s own doc explain why: a dispatch handler has
     /// no real precedence value to compare against a claim handler's
     /// authored `order` (`!name` dispatch is an O(1) name-keyed lookup —
-    /// `hir::lower_native::element::Elements::dispatch` is a `BTreeMap`,
+    /// `brink_frontend_native::element::Elements::dispatch` is a `BTreeMap`,
     /// never a ranked walk over competing handlers the way `entries`' own
     /// linear-precedence semantics assume). Interleaving the two into one
     /// `order`-sorted sequence would require inventing a numeric position
@@ -944,7 +944,7 @@ pub struct ConventionsProjection {
     /// `entries` counterpart: it is [`DispatchHandlerDecl`]'s own array
     /// position (the input slice's declaration order — the *existing*
     /// interim first-declared-wins rule
-    /// `hir::lower_native::element::Elements::dispatch`'s own doc already
+    /// `brink_frontend_native::element::Elements::dispatch`'s own doc already
     /// names, now recorded as a number instead of only encoded via
     /// `BTreeMap` iteration), **not** a value comparable to any `entries`
     /// row's `order`.
@@ -959,7 +959,7 @@ pub struct ConventionsProjection {
     ///
     /// `!name` dispatch is file-local at the *language* level — a `!name`
     /// line is only ever looked up against handlers declared in the SAME
-    /// file it appears in (`hir::lower_native::element`'s own module doc,
+    /// file it appears in (`brink_frontend_native::element`'s own module doc,
     /// "Deliberately not here"; `docs/prose-dialect-spec.md` §9 "#2004's
     /// `!name` dispatch is file-local"; `docs/diagnostics/E169.md`, "`!name`
     /// -dispatched handlers stay legal anywhere"). But
@@ -1008,7 +1008,7 @@ pub struct ConventionsProjection {
 impl ConventionsProjection {
     /// Build a projection from one file's already-collected claim-handler
     /// declarations (`ClaimHandlerDecl`, ordered ascending by `order` —
-    /// [`crate::hir::lower_native::element::collect`]'s own contract).
+    /// `brink_frontend_native::element::collect`'s own contract).
     /// Order is preserved, not re-sorted: this function trusts its input's
     /// ordering rather than re-deriving it, so a caller that hands in an
     /// unsorted slice gets an unsorted projection back — re-sorting here
@@ -1445,7 +1445,7 @@ pub struct Stitch {
     /// absent — same "no annotation" vs. explicit-`void` distinction as
     /// [`Knot::return_type`], and the same coroutine-vs-state toggle: a
     /// nested native flow that declares one is exempted from the
-    /// implicit-`-> DONE` grace (`lower_native::container::lower_stitch`).
+    /// implicit-`-> DONE` grace (`brink_frontend_native::container::lower_stitch`).
     pub return_type: Option<TypeExpr>,
     /// Inline `///` doc-comment metadata, if any (B0.4). See [`Knot::doc`].
     pub doc: Option<crate::host_manifest::DocBlock>,
@@ -1557,11 +1557,7 @@ impl Block {
     /// in it can be diverted to from anywhere, and the story then goes on
     /// after the weave; so `after` is nested in the last labelled block, the
     /// way a weave nests everything after a labelled gather.
-    pub(crate) fn continue_with(
-        &mut self,
-        after: Vec<Stmt>,
-        open: impl Fn(&ChoiceSet) -> OpenChoices,
-    ) {
+    pub fn continue_with(&mut self, after: Vec<Stmt>, open: impl Fn(&ChoiceSet) -> OpenChoices) {
         match self.stmts.last_mut() {
             Some(Stmt::LabeledBlock(inner)) => {
                 inner.continue_with(after, open);
@@ -1705,7 +1701,7 @@ pub enum Stmt {
     /// #2108, `docs/decision-log.md` 2026-08-03 "The element output model:
     /// attachment is block-level metadata, delivery is per-line"). Unlike
     /// the ordinary `Stmt::Content(Content { parts: [Interpolation(call)] })`
-    /// rewrite [`super::lower_native::element::try_claim`] produces for a
+    /// rewrite `brink_frontend_native::element::try_claim` produces for a
     /// non-attach handler, this consumes its own line entirely: no
     /// `Content`, no `EndOfLine`, no visible text — ruling item (6), "AN
     /// EVENT EXISTS IFF A LINE EXISTS" — an attaching convention emits no
@@ -1719,9 +1715,9 @@ pub enum Stmt {
     /// than pushed to the output buffer (`brink_runtime::vm`'s
     /// `Opcode::AttachElement` handler). Always immediately followed by the
     /// captured following-run statements (if any — the same terminator scan
-    /// [`super::lower_native::element::capture_block`] already uses for
+    /// `brink_frontend_native::element::capture_block` already uses for
     /// `block`-mode) and a closing [`Stmt::EndElementRun`], which the
-    /// caller ([`super::lower_native::element::try_claim`]) splices in as
+    /// caller (`brink_frontend_native::element::try_claim`) splices in as
     /// ordinary sibling statements, never as this variant's own payload.
     AttachElement(Expr),
     /// Closes the run an [`Stmt::AttachElement`] opened: clears the VM's
@@ -1732,7 +1728,7 @@ pub enum Stmt {
     /// [`super::super::story::types::BlockId`] run, matching that type's
     /// own "the run IS the block" superset doc. Always emitted in pairs with
     /// exactly one preceding `Stmt::AttachElement` per
-    /// [`super::lower_native::element::try_claim`]'s attach-mode rewrite —
+    /// `brink_frontend_native::element::try_claim`'s attach-mode rewrite —
     /// never constructed standalone.
     EndElementRun,
     /// `INCLUDE file` in the root content (#1564). ink plays the included
@@ -1765,14 +1761,14 @@ pub struct LogicBlock {
     /// How this block's T1b lexical scope relates to its neighbors in the
     /// enclosing `Vec<Stmt>` — always `Standalone` except a code-ground
     /// body split by a `> text` prose-line escape (issue #1992 review
-    /// finding F1; see `hir::lower_native::body`'s
+    /// finding F1; see `brink_frontend_native::body`'s
     /// `mark_split_logic_block_scopes` doc).
     pub scope: LogicBlockScope,
 }
 
 /// How a `Stmt::LogicBlock`'s block-scope push/pop bracket relates to its
 /// neighbors in the same statement stream. `lower_stmt_block_as_body`
-/// (`hir::lower_native::body`) splits one code-ground `STMT_BLOCK` into
+/// (`brink_frontend_native::body`) splits one code-ground `STMT_BLOCK` into
 /// more than one `LogicBlock` around a `> text` prose-line escape — but a
 /// `let`/`temp` declared in an earlier run must stay visible, for both
 /// reads and writes, in every run after it (and in the `Stmt::Content`
@@ -2333,7 +2329,7 @@ pub enum Expr {
     /// the string being built.
     ///
     /// The other producer is the block-capture machinery
-    /// (`hir::lower_native::element`, issue #1839): a `@[element(…, block)]`
+    /// (`brink_frontend_native::element`, issue #1839): a `@[element(…, block)]`
     /// handler's trailing `content`-typed parameter binds one of these,
     /// built from the source lines the terminator search captured. Each
     /// statement inside keeps its own `Stmt::Content`/`Stmt::EndOfLine`
@@ -2378,7 +2374,7 @@ pub struct FnLiteral {
 ///   left to the layer that resolves names. The one capture rule that is
 ///   decidable lexically — assignment to a captured binding is a compile
 ///   error, since a snapshot write is always a lost write — is enforced at
-///   lowering (`hir::lower_native::lambda`, `E156`).
+///   lowering (`brink_frontend_native::lambda`, `E156`).
 /// - **An effect row.** Lambdas are fn-colored always, and rows compose
 ///   through captures (#872). `Ty::Fn` carries an effect row since #1680
 ///   step 3, but that row names creation targets by `DefinitionId` — this
@@ -2853,7 +2849,7 @@ pub enum InfixOp {
     /// disjunction, `Coalesce` is value-position Option unwrapping
     /// (`(Option[T],T)->T`, `(Option[T],Option[T])->Option[T]`, ruled
     /// `docs/decision-log.md` 2026-07-18). Only native lowering produces
-    /// this variant (`hir::lower_native::expr::infix_op`); the legacy
+    /// this variant (`brink_frontend_native::expr::infix_op`); the legacy
     /// ink/brink lowering path never does, so it is unreachable from the
     /// oracle-covered dialects.
     ///
@@ -3204,6 +3200,8 @@ pub struct ExternalDecl {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IncludeSite {
     pub file_path: String,
+    /// Where the path is written, with its quotes if it has any.
+    pub path_range: TextRange,
     /// Whether it stands in the root content. Inside a knot or a `{…}` block,
     /// the file's text never plays, as in ink; its knots and variables still
     /// count, which they don't in ink.
@@ -3250,7 +3248,7 @@ pub struct OpenChoices {
 
 impl OpenChoices {
     /// Of a nested weave in the same file, before ids are stamped.
-    pub(crate) const NESTED: Self = Self {
+    pub const NESTED: Self = Self {
         loose_end: None,
         gather_goes_on: true,
     };
@@ -3264,64 +3262,6 @@ impl Stmt {
             Self::LabeledBlock(block) => block.container_id,
             _ => None,
         }
-    }
-}
-
-#[cfg(test)]
-mod lambda_body_tests {
-    use super::*;
-    use crate::FileId;
-
-    /// The lambda in `src`'s first `var` initializer. Lambdas exist only on
-    /// the native surface, so this goes through `lower_native`.
-    fn lambda_body_of(src: &str) -> LambdaBody {
-        let parsed = brink_syntax_native::parse(src);
-        assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
-        let tree = parsed.tree();
-        let (hir, _manifest, _diag) = crate::hir::lower_native::lower(FileId(0), &tree);
-        let Expr::Lambda(l) = &hir.variables[0].value else {
-            unreachable!("fixture's initializer is a lambda: {:?}", hir.variables[0]);
-        };
-        l.body.clone()
-    }
-
-    #[test]
-    fn a_single_expression_body_yields_the_same_one_expression_either_way() {
-        let body = lambda_body_of("var f = |x| x + 1\n");
-        assert_eq!(body.value_exprs().len(), 1);
-        assert_eq!(body.all_exprs().len(), 1);
-    }
-
-    /// The #1749/#1764 shape: `value_exprs` sees only the tail; `all_exprs`
-    /// sees the statements too, statements first and the tail last.
-    #[test]
-    fn a_braced_body_hides_its_statements_from_value_exprs_but_not_all_exprs() {
-        let body = lambda_body_of("var f = ||: int {\n  let a = 1;\n  let b = 2;\n  3\n};\n");
-        assert_eq!(body.value_exprs().len(), 1, "just the `3` tail");
-        let all = body.all_exprs();
-        assert_eq!(all.len(), 3, "{all:?}");
-        assert_eq!(all[2], &Expr::Int(3), "the tail comes last: {all:?}");
-    }
-
-    /// A statement-terminated body has no value expression at all, so
-    /// `value_exprs` is empty — the worst case for a walker that stops there.
-    #[test]
-    fn a_statement_terminated_body_yields_nothing_from_value_exprs() {
-        let body = lambda_body_of("var f = ||: int {\n  return 7;\n};\n");
-        assert!(body.value_exprs().is_empty(), "{:?}", body.value_exprs());
-        assert_eq!(body.all_exprs().len(), 1, "the `return`'s operand");
-    }
-
-    /// Nested statement bodies are flattened too — `walk_block_stmt`'s own
-    /// recursion, which is what makes this safe to hand an expression walker.
-    #[test]
-    fn nested_statement_bodies_are_flattened() {
-        let body = lambda_body_of(
-            "var f = ||: int {\n  if 1 == 1 {\n    let a = 2;\n  } else {\n    let b = 3;\n  }\n  4\n};\n",
-        );
-        let all = body.all_exprs();
-        // the `if` condition, the two branch initializers, and the tail.
-        assert_eq!(all.len(), 4, "{all:?}");
     }
 }
 
@@ -3484,7 +3424,7 @@ mod conventions_projection_tests {
 
     /// A dispatch row's `disposition` is `Call` too — every dispatch match
     /// rewrites to exactly one call, same as a claim match
-    /// (`hir::lower_native::element::try_dispatch`'s own doc).
+    /// (`brink_frontend_native::element::try_dispatch`'s own doc).
     #[test]
     fn dispatch_rows_carry_call_disposition() {
         let projection =

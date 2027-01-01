@@ -64,6 +64,7 @@ mod law_cow_sharing_programs;
 mod law_determinism_repetition;
 mod law_rmw_equivalence;
 mod law_strict_gradual_equivalence;
+mod native_format;
 mod newline_diagnostic;
 mod ns_a4_exec_mode;
 mod ns_a5_range;

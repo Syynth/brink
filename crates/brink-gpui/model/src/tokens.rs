@@ -40,8 +40,9 @@
 
 use std::ops::Range;
 
-use brink_ir::semantic_tokens::RawToken;
+use brink_db::Language;
 use brink_ir::{LineIndex, SymbolKind};
+use brink_source_info::semantic_tokens::RawToken;
 
 use crate::worker::Kinds;
 
@@ -84,7 +85,7 @@ impl TokenCache {
     #[must_use]
     pub fn new(path: &str) -> Self {
         Self {
-            native: !path.ends_with(".ink"),
+            native: Language::of(path) == Language::Native,
             entries: Vec::new(),
             last_recomputed: 0,
             last_segments: 0,
@@ -210,7 +211,7 @@ type Classified = (Vec<RawToken>, Vec<(u32, u32)>);
 fn classify_ink(source: &str, kinds: &Kinds) -> Classified {
     let parsed = brink_syntax::parse(source);
     let root = parsed.syntax();
-    let tokens = brink_ir::semantic_tokens::tokens_with_kinds(source, &root, kinds);
+    let tokens = brink_source_info::semantic_tokens::tokens_with_kinds(source, &root, kinds);
     let todos = root
         .descendants()
         .filter(|n| n.kind() == brink_syntax::SyntaxKind::AUTHOR_WARNING)
@@ -224,7 +225,7 @@ fn classify_ink(source: &str, kinds: &Kinds) -> Classified {
 
 fn classify_native(source: &str, kinds: &Kinds) -> Vec<RawToken> {
     let parsed = brink_syntax_native::parse(source);
-    brink_ir::semantic_tokens::tokens_with_kinds_native(source, &parsed.syntax(), kinds)
+    brink_source_info::semantic_tokens::tokens_with_kinds_native(source, &parsed.syntax(), kinds)
 }
 
 #[cfg(test)]

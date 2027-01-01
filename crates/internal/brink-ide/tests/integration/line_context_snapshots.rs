@@ -14,7 +14,7 @@ use brink_ide::folding::{FoldKind, folding_ranges, machinery_and_narrative_folds
 use brink_ide::line_context::{
     LineContext, WeaveElement, line_contexts, line_contexts_with_dialect,
 };
-use brink_ir::{FileId, ResolvedDialect, hir};
+use brink_ir::{FileId, ResolvedDialect};
 
 #[expect(clippy::expect_used, reason = "test helper; preset always compiles")]
 fn at_cue_dialect() -> ResolvedDialect {
@@ -59,7 +59,7 @@ fn render_lines(source: &str, ctx: &[LineContext]) -> String {
 
 fn render_structural_folds(source: &str) -> String {
     let parsed = brink_syntax::parse(source);
-    let (hir, _, _) = hir::lower(FileId(0), &parsed.tree());
+    let (hir, _, _) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
     let projection = brink_ide::hir_projection::project_hir_structural(&hir, source);
     let mut out = String::new();
     for r in folding_ranges(&hir, source, &projection) {
@@ -74,7 +74,7 @@ fn render_structural_folds(source: &str) -> String {
 
 fn render_runs(source: &str, ctx: &[LineContext]) -> String {
     let parsed = brink_syntax::parse(source);
-    let (hir, _, _) = hir::lower(FileId(0), &parsed.tree());
+    let (hir, _, _) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
     let projection = brink_ide::hir_projection::project_hir_structural(&hir, source);
     let mut out = String::new();
     for r in machinery_and_narrative_folds(&projection, source, ctx) {
@@ -93,7 +93,7 @@ fn render_runs(source: &str, ctx: &[LineContext]) -> String {
 /// machinery/narrative runs for both classification paths.
 fn render_fixture(source: &str) -> String {
     let parsed = brink_syntax::parse(source);
-    let (hir, _, _) = hir::lower(FileId(0), &parsed.tree());
+    let (hir, _, _) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
     let projection = brink_ide::hir_projection::project_hir_structural(&hir, source);
     let base = line_contexts(source, &parsed.syntax(), &projection);
     let dialect =

@@ -1,9 +1,9 @@
 //! Format-agnostic doc-comment content parsing (B0.6b, `docs/decision-log.md`
 //! 2026-07-20): "what a doc block *means*" (`@param`/`@returns`/`@kind`
 //! tag handling, E038/E043 diagnostics) — shared by both the OLD ink
-//! frontend's trivia-walk attachment (`hir::lower::doc_comment`,
+//! frontend's trivia-walk attachment (`brink_frontend_ink::doc_comment`,
 //! `collect_doc_lines`) and the native frontend's CST-node attachment
-//! (`hir::lower_native::doc_comment`, `ast::DocComment::lines`). Factored
+//! (`brink_frontend_native::doc_comment`, `ast::DocComment::lines`). Factored
 //! out per the ruling so "what a doc block means" stays independent of "how
 //! it gets ATTACHED to a declaration" — a concern each frontend owns for
 //! itself (trivia walk vs. structural CST child), all funneling into this
@@ -52,8 +52,8 @@ impl DocPolicy {
 /// parser's `LowerSink`; native's plain `Vec<Diagnostic>` + `FileId`) that
 /// this format-agnostic module has no business depending on. Each frontend
 /// consumes the two `Vec<TextRange>` fields directly
-/// (`hir::lower::doc_comment`'s `impl DocIssues { fn diagnose }`;
-/// `hir::lower_native::doc_comment::emit_issues`).
+/// (`brink_frontend_ink::doc_comment`'s `impl DocIssues { fn diagnose }`;
+/// `brink_frontend_native::doc_comment::emit_issues`).
 #[derive(Debug, Default)]
 pub struct DocIssues {
     /// Tags that failed to parse (→ E038).

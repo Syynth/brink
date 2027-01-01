@@ -409,10 +409,8 @@ mod tests {
     }
 
     /// #2291: `line_contexts()` on a native (`.brink`) file must route
-    /// through `IdeSession::syntax_root_native` +
-    /// `line_context::line_contexts_native`, never `syntax_root`'s
-    /// always-ink parse (`IdeSession::syntax_root`'s own doc comment,
-    /// #2280's failure mode) — mirrors the reachability proof of
+    /// through `line_context::line_contexts_native`, never ink's parser
+    /// (#2280's failure mode) — mirrors the reachability proof of
     /// `native_folding_ranges_reach_the_native_cst_path` in
     /// `crate::editor::tests` (`crates/brink-web/src/editor/mod.rs`, NOT
     /// the sibling `folding` submodule), same fixture shape, exercised
@@ -468,7 +466,7 @@ mod tests {
     /// `hir_spans_doc` entry point end to end, not a code-reading claim.
     ///
     /// `brink-db`'s `projection_query` (`crates/internal/brink-db/src/
-    /// queries/segments.rs`) dispatches on `file_language`: a segment-based
+    /// queries/segments.rs`) dispatches on `Language::of`: a segment-based
     /// walk for `Language::Ink`, a whole-file walk for native — both
     /// composed into the same `Projection` shape `hir_spans_impl` reads.
     /// This test proves that dispatch actually reaches an `.ink` file at

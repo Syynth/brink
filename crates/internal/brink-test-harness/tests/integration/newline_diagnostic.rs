@@ -74,7 +74,7 @@ fn lower_hir(
 ) {
     let parsed = brink_syntax::parse(source);
     let tree = parsed.tree();
-    brink_ir::hir::lower(FileId(0), &tree)
+    brink_frontend_ink::lower(FileId(0), &tree)
 }
 
 fn compile_to_story_data(source: &str) -> brink_format::StoryData {

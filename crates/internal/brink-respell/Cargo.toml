@@ -19,6 +19,8 @@ publish = false
 build = "build.rs"
 
 [dependencies]
+brink-frontend-ink = { workspace = true }
+brink-frontend-native = { workspace = true }
 brink-ir = { workspace = true }
 brink-syntax = { workspace = true }
 thiserror.workspace = true

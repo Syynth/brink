@@ -61,14 +61,8 @@ impl EditorSession {
         // registered dialect's declared `nature` (#368) flows into the fold
         // computation exactly as it flows into `line_contexts`. Gated (#479):
         // only hosts that opt in via `set_fold_runs_enabled` pay for it.
-        //
-        // Dialect-gated (#2291): a native (`.brink`) file's real CST is
-        // `syntax_root_native`, not `syntax_root` (which always runs the
-        // ink parser over the source text regardless of extension —
-        // `IdeSession::syntax_root`'s doc comment, #2280's failure mode).
-        // Feeding a `.brink` file's text to ink's grammar would compute
-        // fold runs from a garbled tree; route to the native-CST-aware
-        // `line_context` siblings instead.
+        // `IdeSession::line_contexts` reads the file with its own language's
+        // parser (#2291).
         if self.fold_runs_enabled {
             // #3064 B5: the per-line classification comes from the
             // ASSEMBLED per-segment db query (#3064 B3) — dialect and

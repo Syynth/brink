@@ -387,10 +387,8 @@ unverified by hand.
   which is what made hover/diagnostic popovers drift by the scroll
   distance on both axes. Reasoned from the code; the screen was locked
   before it could be driven.
-- The web studio's "format document" only sorts knots; the native
-  Format Document / Format on save run `brink-fmt` (the `brink fmt`
-  formatter, `[project] indent` honoured). The two surfaces now differ
-  here on purpose.
+- Format Document / Format on save run `brink_ide::format`, as `brink fmt`
+  and the web API's `formatDocument` do, with `[project] indent`.
 
 ## Rendering contract worth knowing (2026-09-05)
 

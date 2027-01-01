@@ -21,10 +21,8 @@ fn return_from_function() {
 }
 
 /// B0.2 (contract D5 / F-I#6): tunnel-vs-explicit classification reads the
-/// explicit `ReturnKind`, never `ptr` presence. A tunnel return that
-/// *carries* provenance — no ink surface syntax produces this shape, but a
-/// uniformly provenance-stamping frontend (native) will — must still emit
-/// no `E032` and still lower to LIR `is_tunnel: true`.
+/// explicit `ReturnKind`, never `ptr` presence. Ink's `->->` has a `ptr`, and must
+/// still emit no `E032` and lower to LIR `is_tunnel: true`.
 #[test]
 fn provenance_carrying_tunnel_return_still_lowers_as_tunnel() {
     let source = "\
@@ -39,31 +37,23 @@ Hello.
     let parsed = brink_syntax::parse(source);
     let tree = parsed.tree();
     let file_id = FileId(0);
-    let (mut hir, manifest, _diags) = brink_ir::hir::lower(file_id, &tree);
+    let (mut hir, manifest, _diags) = brink_frontend_ink::lower(file_id, &tree);
 
-    // Stamp provenance onto the tunnel return, simulating a frontend that
-    // attaches provenance uniformly. The kind must keep it a tunnel.
     let tun = hir
         .knots
-        .iter_mut()
+        .iter()
         .find(|k| k.name.text == "tun")
         .expect("knot `tun` exists");
-    let mut stamped = 0;
-    for stmt in &mut tun.body.stmts {
-        if let brink_ir::Stmt::Return(ret) = stmt {
-            assert_eq!(ret.kind, brink_ir::ReturnKind::TunnelRedirect);
-            assert!(
-                ret.ptr.is_none(),
-                "ink lowering attaches no provenance to tunnel returns today"
-            );
-            ret.ptr = Some(brink_ir::Provenance::synthetic(
-                brink_ir::NodeClass::Return,
-                rowan::TextRange::default(),
-            ));
-            stamped += 1;
-        }
-    }
-    assert_eq!(stamped, 1, "expected exactly one tunnel Return in `tun`");
+    let returns: Vec<_> = tun
+        .body
+        .stmts
+        .iter()
+        .filter_map(|stmt| match stmt {
+            brink_ir::Stmt::Return(ret) => Some((ret.kind, ret.ptr.is_some())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(returns, [(brink_ir::ReturnKind::TunnelRedirect, true)]);
 
     brink_ir::hir::normalize_file(&mut hir);
 

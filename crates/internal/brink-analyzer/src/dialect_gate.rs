@@ -324,7 +324,7 @@ mod tests {
     fn lower_src(src: &str) -> HirFile {
         let parsed = parse(src);
         let tree = parsed.tree();
-        let (hir, _, _) = brink_ir::hir::lower::lower(FileId(0), &tree);
+        let (hir, _, _) = brink_frontend_ink::lower(FileId(0), &tree);
         hir
     }
 

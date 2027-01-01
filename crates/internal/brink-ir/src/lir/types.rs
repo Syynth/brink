@@ -740,7 +740,7 @@ pub struct Content {
     /// map at LIR-lowering time (codegen's `Program` carries no
     /// `FileId → path` map to resolve one later). `None` when the source
     /// `hir::Content::ptr` itself is `None` — a handful of documented
-    /// synthetic-content sites (`hir::lower::content::accumulator`'s
+    /// synthetic-content sites (`brink_frontend_ink::content::accumulator`'s
     /// trailing-tag-only/no-range flushes) that genuinely have no single
     /// span to point at, not a threading gap.
     pub source_location: Option<brink_format::SourceLocation>,
@@ -1358,7 +1358,7 @@ pub enum ExprKind {
     /// The LIR twin of `hir::Expr::Fragment` (`docs/decision-log.md`
     /// 2026-08-01 "Content-as-value") — internal only, never produced by
     /// ordinary expression lowering, only by the block-capture machinery
-    /// (`hir::lower_native::element`, issue #1839). Codegens to
+    /// (`brink_frontend_native::element`, issue #1839). Codegens to
     /// `BeginFragment`, each statement emitted through the normal
     /// `ContainerEmitter::emit_body` path, `EndFragment` — the identical
     /// bracket `emit_slot_expr`'s call-composition case already wraps a
