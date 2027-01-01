@@ -94,7 +94,7 @@ impl<B: BodyBackend> ContentAccumulator<B> {
 
     /// See [`brink_ir::hir::spacing::keep_space_before_tags`].
     pub fn keep_space_before_tags(&mut self, tags: &brink_syntax::SyntaxNode) {
-        brink_ir::hir::spacing::keep_space_before_tags(&mut self.parts, Some(tags));
+        brink_ir::hir::spacing::keep_space_before_tags(&mut self.parts, Some(tags), self.layout);
     }
 
     pub fn has_buffered_parts(&self) -> bool {

@@ -75,6 +75,7 @@ mod operator_types;
 mod same_name_types;
 mod seq_verbs;
 mod silent_mistakes;
+mod space_before_tags;
 mod t1b_dialect_gate;
 mod tm3_strict_policy;
 mod tm4c_structs_codegen;
