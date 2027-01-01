@@ -65,3 +65,17 @@ fn a_string_keeps_the_spaces_around_a_line_break() {
         &[],
     );
 }
+
+#[test]
+fn a_block_of_conditions_in_text_is_kept() {
+    plays(
+        "* C {\n  - false: y\n  - else: n\n  }\n- -> END\n",
+        "C\nn\n",
+        &["C \nn\n"],
+    );
+    plays(
+        "~ temp s = \"a{\n  - true: y\n  }b\"\n{s}\n-> END\n",
+        "a\ny\nb\n",
+        &[],
+    );
+}

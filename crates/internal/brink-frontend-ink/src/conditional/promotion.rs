@@ -115,6 +115,14 @@ pub fn lower_inline_logic_into_parts(
         return;
     }
 
+    // `{` on its own line, then `- condition:` branches.
+    if let Some(cond) = inline.multiline_conditional()
+        && let Ok(ic) = cond.lower_conditional(scope, sink)
+    {
+        parts.push(brink_ir::ContentPart::InlineConditional(ic));
+        return;
+    }
+
     if let Some(seq) = inline.sequence()
         && let Ok(is) = seq.lower_sequence(scope, sink)
     {
