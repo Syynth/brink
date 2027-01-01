@@ -242,30 +242,3 @@ pub(crate) fn intrinsic_fault_discharged(name: &str, arg_tys: &[super::Ty]) -> b
         _ => false,
     }
 }
-
-/// Whether the intrinsic named `name` returns `Option[…]` — the NS-A1
-/// absence-shaped verbs plus the `some` constructor and NS-A6's `pick`.
-/// Consulted by `option_conditions` (F27/E116) for a direct
-/// intrinsic call in condition position; the authoritative per-verb typing
-/// rules (element narrowing included) remain `infer_intrinsic`'s arms —
-/// this is only the Option-ness bit, kept next to the effect table so the
-/// intrinsic facts live in one module.
-pub(crate) fn intrinsic_returns_option(name: &str) -> bool {
-    matches!(
-        name,
-        "find"
-            | "index_of"
-            | "min"
-            | "max"
-            | "first"
-            | "last"
-            | "pop"
-            | "get"
-            | "pick"
-            | "some"
-            | "non_empty"
-            // NS-A7: the heap's absence-shaped verbs (empty → none).
-            | "heap_pop"
-            | "heap_peek"
-    )
-}

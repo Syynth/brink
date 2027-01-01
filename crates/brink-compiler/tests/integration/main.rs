@@ -6,6 +6,7 @@
 //! compiles; `scripts/check-integration-tests.mjs` fails on one.
 
 mod builtin_types;
+mod checked_types;
 mod driver;
 mod e0xx_diagnostics;
 mod fs2_await;

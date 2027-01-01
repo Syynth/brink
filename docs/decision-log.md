@@ -6668,3 +6668,11 @@
 - **SCOPE:** moderate
 - **WHAT:** **(1)** (#3885) Under strict types, an argument that a built-in function can't use is `E063`: `len(3)`, `sorted(m)` on a map, `a.filter(f)` where `f` doesn't return a `bool`. The rules are the runtime's own, with one addition: a value of another type than the array or the map holds is an error, to put in and to look for, though it runs. `a.push("x")` already was one and `push(a, "x")` wasn't. A key that no map can have stays the warning `E152`. **(2)** (#1927, #1929) `x.f(y)` has the type of `f(x, y)`, for the author's functions and the built-in ones, also when `x` is a field or a struct that has no field `f`. **(3)** It has the effects of `f(x, y)` too. `@[effects(pure)]` used to accept `g.push(1)` on a global.
 - **WHY:** The approved plan. Most of (1) compiled and then stopped the story, and which mistakes were reported depended on the spelling. (3) turned up on the way: a function could change a variable while its declared effects said that it doesn't.
+
+## Every strict check uses the types that inference found
+- **WHEN:** 2026-12-31
+- **PROJECT:** brink
+- **SYSTEM:** brink-analyzer (`structs.rs`, `signature.rs`, `comparator_contract.rs`, strict types); both surfaces
+- **SCOPE:** moderate
+- **WHAT:** **(1)** (#3895) `if a.first()`, `P { n: k + "x" }` and `a.map(f)` with an `f` that changes a global are the errors that `if first(a)`, `P { n: "x" }` and `map(a, f)` already were. Inference records the type of each call, and the later checks read it instead of working it out again. A key that no map can have is `E063` in a map literal too, unless it is a literal, which stays the warning `E106`. **(2)** (#3887) A global that starts with a constant, a list item or an operator has that value's type. The type still depends only on declarations, never on a body, but it can now depend on a declaration in another file.
+- **WHY:** The approved plan. Which mistakes were reported depended on the spelling, and most of the missed ones stopped the story. One correct program stopped too: with unknown types, `a.first() or b.first()` was compiled as if the second were a plain value.

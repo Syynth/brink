@@ -103,7 +103,7 @@ pub use protocols::{
     is_reserved_protocol_name, iterate_element_ty, iterate_val_ty,
 };
 pub use resolve::ImportScope;
-pub use signature::{Sig, local_signature, signature};
+pub use signature::{FileLookup, Sig, local_signature, signature, signature_in};
 pub use structs::{ShapeInfo, ShapeTable, declared_shapes};
 pub use ufcs::{
     NodeKey, SideTable, UfcsArgMismatch, UfcsTable, UfcsVerdict, project_has_ufcs_call,
@@ -764,6 +764,34 @@ pub fn whole_project_diagnostics(
         }
     }
 
+    // B3a UFCS resolution (issue #1482, D1–D5 RULED 2026-07-26). Its
+    // diagnostics come last. The comparator-contract gate below asks the
+    // table what a method call calls, and LIR lowering and the IDE get the
+    // same table through [`ufcs_resolution`].
+    //
+    // Dialect-independent, for the reason `ufcs`' module doc gives: a
+    // multi-segment `Expr::Call` path can only originate in the native
+    // frontend, so the gate is structural rather than policy-driven — the
+    // ink corpus never reaches this pass. Lazy on the same argument as
+    // `needs_effects` above: a project with no dotted-callee call anywhere
+    // pays nothing.
+    let (ufcs_table, ufcs_diagnostics) = if hir_inputs
+        .iter()
+        .any(|&(_, hir)| ufcs::project_has_ufcs_call(hir))
+    {
+        let owned_inference;
+        let inference = if let Some(inf) = strict_inference {
+            inf
+        } else {
+            owned_inference =
+                infer::infer_project(&hir_inputs, index, resolutions, host.manifest, &inline_docs);
+            &owned_inference
+        };
+        ufcs::resolve(&hir_inputs, index, resolutions, inference)
+    } else {
+        (UfcsTable::new(), Vec::new())
+    };
+
     // T2-2 `#@effects(…)` exceedance check (docs/effects-spec.md §10, issue
     // #861). Only pays for `effects_project`'s whole-project inference when at least one
     // assertion actually exists anywhere in the project — an unannotated
@@ -821,6 +849,10 @@ pub fn whole_project_diagnostics(
                 index,
                 resolutions,
                 &rows,
+                &|range| {
+                    let verdict = ufcs_table.at(file_id, range);
+                    matches!(verdict, Some(UfcsVerdict::PreludeDesugar { .. }))
+                },
             ));
         }
     }
@@ -846,32 +878,7 @@ pub fn whole_project_diagnostics(
         ));
     }
 
-    // B3a UFCS resolution (issue #1482, D1–D5 RULED 2026-07-26). Only the
-    // diagnostics land here; the verdict side table itself is served to LIR
-    // lowering and the IDE through [`ufcs_resolution`], which runs the same
-    // pass over the same inputs.
-    //
-    // Dialect-independent, for the reason `ufcs`' module doc gives: a
-    // multi-segment `Expr::Call` path can only originate in the native
-    // frontend, so the gate is structural rather than policy-driven — the
-    // ink corpus never reaches this pass. Lazy on the same argument as
-    // `needs_effects` above: a project with no dotted-callee call anywhere
-    // pays nothing.
-    if hir_inputs
-        .iter()
-        .any(|&(_, hir)| ufcs::project_has_ufcs_call(hir))
-    {
-        let owned_inference;
-        let inference = if let Some(inf) = strict_inference {
-            inf
-        } else {
-            owned_inference =
-                infer::infer_project(&hir_inputs, index, resolutions, host.manifest, &inline_docs);
-            &owned_inference
-        };
-        let (_table, ufcs_diags) = ufcs::resolve(&hir_inputs, index, resolutions, inference);
-        diagnostics.extend(ufcs_diags);
-    }
+    diagnostics.extend(ufcs_diagnostics);
 
     (diagnostics, symbol_meta)
 }

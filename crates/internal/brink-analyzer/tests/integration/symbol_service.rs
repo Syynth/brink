@@ -388,8 +388,8 @@ fn signature_var_array_annotation_survives_on_value_ty() {
         sig.value_ty,
         Some(brink_analyzer::Ty::Array(Box::new(brink_analyzer::Ty::Int)))
     );
-    // The narrow field still downcasts to the literal — unchanged.
-    assert_eq!(sig.value_type, Some(brink_analyzer::InferredType::Int));
+    // It doesn't say `int`, which is only what the wrong first value is.
+    assert_eq!(sig.value_type, None);
 }
 
 /// `Map<K, V>` — the second half of the same annotation gap.
