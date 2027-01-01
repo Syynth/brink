@@ -359,7 +359,7 @@ fn check_cross_module_refs(
                         &bare_imports,
                         r.file,
                         tmod,
-                        &target.name,
+                        target.import_name(),
                     )
                 {
                     diagnostics.push(Diagnostic {

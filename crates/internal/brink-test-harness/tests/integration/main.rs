@@ -13,6 +13,8 @@
 )]
 mod law_support;
 
+mod brink_project;
+
 mod addressing;
 mod algorithms_corpus;
 mod algorithms_ground_truth;
@@ -75,6 +77,7 @@ mod param_binding_at_entry;
 mod proptest_t1b;
 mod proptest_t1c;
 mod resolved_ref_range_contract;
+mod same_name_flags;
 mod same_name_structs;
 mod screenplay_preset_std_module;
 mod segmenter_corpus_agreement;

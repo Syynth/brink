@@ -253,7 +253,7 @@ fn classify(scope: &ImportScope, info: &SymbolInfo) -> Candidacy {
                 && (scope.qualified_modules.contains(module)
                     || scope
                         .bare_imports
-                        .contains(&(module.clone(), info.name.clone())))
+                        .contains(&(module.clone(), info.import_name().to_owned())))
             {
                 Candidacy::Imported
             } else {
@@ -645,7 +645,7 @@ fn is_qualified_import_only(scope: &ImportScope, info: &SymbolInfo) -> bool {
         && scope.qualified_modules.contains(module)
         && !scope
             .bare_imports
-            .contains(&(module.clone(), info.name.clone()))
+            .contains(&(module.clone(), info.import_name().to_owned()))
 }
 
 /// Bare (single-segment, no qualifier at all in source) top-level-`Knot`

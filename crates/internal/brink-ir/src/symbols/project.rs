@@ -135,7 +135,8 @@ pub fn project_manifest(hir: &HirFile) -> SymbolManifest {
                 range: m.name.range,
                 params: Vec::new(),
                 detail: None,
-                visibility: None,
+                // An item can be used wherever its list can (#3917).
+                visibility: l.visibility,
                 was: None,
             });
         }
