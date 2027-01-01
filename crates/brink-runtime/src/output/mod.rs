@@ -261,10 +261,10 @@ fn collapse_join(out: &mut String, start: usize) -> bool {
         return false;
     }
     let non_blank = !brink_format::is_blank(segment);
-    if segment.starts_with(brink_format::is_spacing)
-        && out[..start].ends_with(brink_format::is_spacing)
-    {
-        let lead = segment.len() - segment.trim_start_matches(brink_format::is_spacing).len();
+    // Not at a line break: a string keeps the spaces around it.
+    let space = [' ', '\t'];
+    if segment.starts_with(space) && out[..start].ends_with(space) {
+        let lead = segment.len() - segment.trim_start_matches(space).len();
         out.replace_range(start..start + lead, "");
     }
     non_blank
@@ -1295,15 +1295,15 @@ fn resolve_parts(
                 }
             }
             OutputPart::Spring => {
-                // Emit " " unless output is empty, ends in space, or ends in newline.
-                if !out.is_empty() && !out.ends_with(' ') && !out.ends_with('\n') {
+                if !out.is_empty() && !out.ends_with(' ') {
                     out.push(' ');
                 }
             }
             OutputPart::Newline => {
                 if !after_glue {
-                    let trimmed_len = out.trim_end_matches([' ', '\t']).len();
-                    out.truncate(trimmed_len);
+                    // The spaces on both sides of it stay: ink takes those
+                    // off a line it prints, not out of a string or a
+                    // choice's text.
                     if saw_fragment_ref && brink_format::is_blank(&out[line_start..]) {
                         // Suppress: drop the whole (whitespace-only) line
                         // and its trailing newline, not just its text.
@@ -1600,16 +1600,24 @@ pub(crate) fn resolve_first_line_annotated(
     }
 }
 
-/// Trim leading and trailing whitespace without reallocating: the tail is
-/// truncated and the head shifted down in place. The buffer keeps its
-/// capacity, which is what lets `take_first_line`'s terminating `'\n'`
-/// land without a `realloc` on the common line.
-fn trim_in_place(s: &mut String) {
+/// Take the spaces off both ends of a printed line, and off each line of a
+/// value that has line breaks in it. The string itself keeps them, as in ink.
+///
+/// Done in place, so the buffer keeps its capacity. That is what lets
+/// `take_first_line`'s terminating `'\n'` land without a `realloc` on the
+/// common line.
+fn tidy_line(s: &mut String) {
     trim_in_place_matches(s, brink_format::is_spacing);
+    if s.contains('\n') {
+        *s = s
+            .split('\n')
+            .map(|line| line.trim_matches(brink_format::is_spacing))
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
 }
 
-/// [`trim_in_place`] for an arbitrary character predicate — the in-place
-/// form of `s.trim_matches(pred).to_string()`.
+/// `s.trim_matches(pred).to_string()`, in place.
 pub(crate) fn trim_in_place_matches(s: &mut String, pred: impl Fn(char) -> bool + Copy) {
     let end = s.trim_end_matches(pred).len();
     s.truncate(end);
@@ -1746,7 +1754,7 @@ fn drive_lines(
             }
             OutputPart::Newline => {
                 if !after_glue {
-                    trim_in_place(&mut current_text);
+                    tidy_line(&mut current_text);
                     let suppressed =
                         current_text.is_empty() && current_tags.is_empty() && saw_fragment_ref;
                     emit((
@@ -1793,7 +1801,7 @@ fn drive_lines(
     // arises when the story's last visible output is itself an empty
     // `content`/Fragment interpolation, which is precisely the case this
     // issue suppresses.
-    trim_in_place(&mut current_text);
+    tidy_line(&mut current_text);
     let suppressed = current_text.is_empty() && current_tags.is_empty() && saw_fragment_ref;
     (
         current_text,
@@ -2145,7 +2153,8 @@ mod tests {
         assert_eq!(buf.flush(), "fifty-eight");
     }
 
-    /// Trailing whitespace before a newline should be trimmed.
+    /// Trailing whitespace before a newline is trimmed when the line is
+    /// printed, and stays in a captured string.
     /// Pattern: `A {f():B}⏎X` where `f()` returns false — the space after
     /// "A" becomes trailing whitespace when the inline expression produces
     /// no output.
@@ -2155,7 +2164,11 @@ mod tests {
         buf.push_text("A ");
         buf.push_newline();
         buf.push_text("X");
-        assert_eq!(buf.flush(), "A\nX");
+        let program = test_dummy_program();
+        let printed = resolve_lines(&buf.transcript, &program, &[], None, &buf.fragments);
+        let printed: Vec<_> = printed.iter().map(|line| line.0.as_str()).collect();
+        assert_eq!(printed, ["A", "X"]);
+        assert_eq!(buf.flush(), "A \nX");
     }
 
     /// Glue should NOT trim leading whitespace from text content.
