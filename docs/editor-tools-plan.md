@@ -1,0 +1,151 @@
+# Plan: editor tools that work in both languages
+
+**Status: draft, waiting for the maintainer's approval.** It follows
+[`frontend-split-plan.md`](frontend-split-plan.md), which did the same for the
+compiler. Issues: #3859, #3860, #3856, #3858.
+
+## Goal
+
+A tool that means the same thing in `.ink` and `.brink` is written once. What
+differs is in one place per language, and leaving it out doesn't compile.
+
+## The line
+
+HIR says what a file means: what is declared, what refers to what, and where. It
+doesn't keep spelling, layout or ordinary `//` comments. The syntax tree has all of
+that, for one language. So there are three kinds of tool:
+
+| Kind | Examples | Where it lives |
+|---|---|---|
+| Needs only the meaning | rename, go to definition, folding, story graph | `brink-ide`, once |
+| Needs only the text | formatting; ink's `INCLUDE` and `#@…` directives | per language |
+| Needs both | extract, move, promote, delete, most quick fixes | `brink-ide` decides and checks, the language reads and writes the text |
+
+The third kind must not become "per language". Its decisions would be written
+twice and drift apart.
+
+Today 37 of the 59 files in `brink-ide` use no parser and no frontend. 14 use
+only ink's, 7 use both, and 1 uses only `.brink`'s.
+
+## Target
+
+```mermaid
+flowchart TD
+  apps["brink-cli, brink-lsp, brink-web, brink-gpui"] --> ide["brink-ide<br/>decides and checks"]
+  ide --> ti["brink-tools-ink<br/>new, takes over brink-fmt"]
+  ide --> tn["brink-tools-native<br/>new"]
+  ide --> db["brink-db"]
+  ti --> fi["brink-frontend-ink"]
+  ti --> syn["brink-syntax"]
+  tn --> synn["brink-syntax-native"]
+  ti --> ir["brink-ir<br/>defines what a language provides"]
+  tn --> ir
+```
+
+- `brink-ir` defines a trait, working name `SourceTools`, as it already does for
+  `ProvenanceResolver`. Each tools crate implements it.
+- One file in `brink-ide` picks the implementation for a source file. Nothing else
+  there asks which language it is.
+- The tools crates aren't part of the frontends, because the compiler depends on
+  those and would carry editor code into every build.
+
+**What a language provides**, as far as I can tell now:
+
+| Read | Write |
+|---|---|
+| where a declaration starts and ends, with its docs and annotations | a declaration, from its kind, name and body |
+| the calls in a range, and where their arguments are | a call to a declaration |
+| the directive or annotation at a position | a formatted file |
+
+**What this enforces.** `brink-ide` can't name a parser or a frontend, because it
+doesn't depend on one. `scripts/check-layers.mjs` keeps it that way. `IdeSession`
+also stops handing out syntax trees, which is how `brink-web` and `brink-gpui` get
+them today. Two things are left to review: a decision that slips into a tools
+crate, and a new `if` on the language.
+
+## Steps
+
+Each step is a pull request and leaves everything working.
+
+**1. One answer to "which language is this file?"** `brink-db` has the right test,
+but it is private. `brink-driver`, `brink-cli`, `brink-web` and `brink-gpui` have
+their own. Make one public and use it everywhere. Fixes #3870 and the tools' part
+of #3859.
+
+*Behaviour:* `.BRINK` is compiled as `.brink`.
+
+**2. The two tools crates, and a `.brink` formatter.** `brink-fmt` becomes part of
+`brink-tools-ink`. The new formatter only changes indentation (#3858). The command
+line and all three editors call one `format`, which covers both languages.
+
+*Behaviour:* `brink fmt` and the editors' format command work on `.brink`.
+
+**3. Calls and their arguments.** Inlay hints, colour pickers and argument widgets
+each look for calls in a syntax tree, once per language: six versions of one
+search. Replace them with one per language. This comes before extract because both
+languages already have tests for it.
+
+*Behaviour:* unchanged.
+
+**4. Extract to knot, extract to function.** The first tool that writes. The name
+check, the edit and the breakage check are shared. Fixes #3856.
+
+*Behaviour:* in `.brink`, extract writes `flow name() { … }` or `fn name() { … }`.
+
+**5. Delete, reorder, sort, move, promote, demote.**
+
+*Behaviour:* these start working on `.brink`.
+
+**6. Quick fixes.** Fixes for ink-only problems (`#@…` tags, a bare `~`) move to
+`brink-tools-ink` whole. The others decide in `brink-ide`.
+
+*Behaviour:* unchanged. New `.brink` fixes come later, one at a time.
+
+**7. Close the door.** Move what is left (completion, `INCLUDE` paths, changing a
+line's type), drop the parsers and frontends from `brink-ide`, and add it to
+`scripts/check-layers.mjs`.
+
+*Behaviour:* unchanged.
+
+## How we'd know it isn't working
+
+After step 4, and again during step 5, look at what a language has to provide. If
+each tool adds its own entry, the decisions are ending up on the wrong side. Then
+stop and rethink, rather than move the rest.
+
+## Questions, with my suggestion
+
+Approving the plan accepts the suggestions, unless you say otherwise.
+
+1. **Two brackets opened on one line** (`{? {`, a lambda inside a call): indent
+   once or twice? *Once.*
+2. **Lines after a scene heading:** indent them? *No, same level as the heading.*
+   No bracket says where the scene ends.
+3. **Formatting a `.brink` file with syntax errors:** *leave the whole file alone.*
+   Counting brackets in a broken file guesses wrong.
+4. **`brink-fmt` is published.** Keep it? *No, stop publishing it.* Nothing outside
+   this repo is meant to use it directly (`docs/releasing.md`).
+
+## To check along the way
+
+- **Saved games (step 2).** A lambda's internal name contains its position in the
+  file, so formatting can change it, as any edit above it already does. Find out
+  whether a saved game can hold that name before shipping the formatter.
+- **Order (step 5).** Moving a stitch in ink can change the story, because a knot
+  with no text of its own starts at its first stitch. Find out what order means
+  for nested flows in `.brink` before offering reorder and sort there.
+
+## What needs you
+
+- Answers to the questions above, if my suggestions are wrong.
+- After step 2, publishing `brink-tools-ink` and `brink-tools-native` by hand once,
+  as with the frontends.
+
+## Not in this plan
+
+- More formatting rules for `.brink`: spacing inside lines, blank lines, slugs
+  (#1730, #1718).
+- Rewriting files by printing their HIR. It would delete ordinary comments. The
+  HIR printer stays for converting ink to `.brink`.
+- Whether a project may mix both languages (#3864).
+- Splitting `brink-db`.
