@@ -7,10 +7,11 @@
 
 use std::collections::BTreeMap;
 
+use brink_ir::ContentPart;
 use brink_ir::hir::spacing::is_spacing;
-use brink_syntax::SyntaxNode;
 use brink_syntax::syntax_kind::SyntaxKind;
-use rowan::{Direction, TextRange};
+use brink_syntax::{SyntaxNode, SyntaxToken};
+use rowan::{Direction, NodeOrToken, TextRange, WalkEvent};
 
 use crate::classify::{choice_depth, gather_depth, starts_line};
 
@@ -55,27 +56,27 @@ pub(crate) fn build_depth_map(
     // Root content (before first knot) — depth 0.
     map.walk_block(&hir_file.root_content, 0);
     let mut sections = vec![Section { start: 0, depth: 0 }];
-    let mut headers = Vec::new();
 
     for knot in &hir_file.knots {
         // Knot header is at depth 0.
         // Knot body content is at depth 1.
         let start = line_of(knot.ptr.text_range());
         sections.push(Section { start, depth: 1 });
-        headers.push(start);
+        map.set(knot.ptr.text_range(), 0);
+        map.below.insert(start, 1);
         map.walk_block(&knot.body, 1);
 
         for stitch in &knot.stitches {
             // Stitch header at depth 1 (inside knot).
             map.set(stitch.ptr.text_range(), 1);
             // Stitch body content is at depth 2.
-            sections.push(Section {
-                start: line_of(stitch.ptr.text_range()),
-                depth: 2,
-            });
+            let start = line_of(stitch.ptr.text_range());
+            sections.push(Section { start, depth: 2 });
+            map.below.insert(start, 2);
             map.walk_block(&stitch.body, 2);
         }
     }
+    let below = std::mem::take(&mut map.below);
     let lines = map.finish(root);
 
     sections.sort_by_key(|section| section.start);
@@ -84,12 +85,9 @@ pub(crate) fn build_depth_map(
     for (section, end) in sections.iter().zip(ends.into_iter().chain([lines.len()])) {
         let is_declaration =
             |line: usize| starts_with_declaration(&source[line_starts[section.start + line]..]);
+        let below = |line: usize| below.get(&(section.start + line)).copied();
         let lines = &lines[section.start..end];
-        depths.extend(fill_depths(lines, section.depth, is_declaration));
-    }
-    // Only now, since the text after a header is deeper than the header.
-    for header in headers {
-        depths[header] = 0;
+        depths.extend(fill_depths(lines, section.depth, below, is_declaration));
     }
     depths
 }
@@ -110,6 +108,14 @@ struct DepthMap<'a> {
     /// The choices and gathers that start a line, by that line.
     nodes: BTreeMap<usize, SyntaxNode>,
     markers: BTreeMap<usize, Marker>,
+    root: SyntaxNode,
+    /// The lines that open, divide or close a `{…}` of several lines.
+    braces: BTreeMap<usize, u32>,
+    /// The depth of what is in a branch, by where its syntax node starts.
+    bodies: BTreeMap<usize, u32>,
+    /// The depth that the next line has, if the HIR says nothing about it.
+    /// Without an entry, it's that of the line itself.
+    below: BTreeMap<usize, u32>,
 }
 
 impl<'a> DepthMap<'a> {
@@ -128,6 +134,10 @@ impl<'a> DepthMap<'a> {
             lines: vec![None; line_starts.len()],
             nodes,
             markers: BTreeMap::new(),
+            root: root.clone(),
+            braces: BTreeMap::new(),
+            bodies: BTreeMap::new(),
+            below: BTreeMap::new(),
         }
     }
 
@@ -190,10 +200,22 @@ impl<'a> DepthMap<'a> {
         for (&line, marker) in &self.markers {
             self.lines[line] = Some(marker.depth);
         }
+        for (&line, &depth) in &self.braces {
+            self.lines[line] = Some(depth);
+        }
         for parent in root.descendants() {
             // The depth for a gather and for a `~` line here. They differ only
             // right after another gather.
-            let (mut gather, mut logic) = (None, None);
+            let body = match parent.kind() {
+                SyntaxKind::KNOT_BODY => Some(1),
+                SyntaxKind::STITCH_BODY => Some(2),
+                SyntaxKind::MULTILINE_BRANCH_BODY | SyntaxKind::BRANCHLESS_COND_BODY => {
+                    let start: usize = parent.text_range().start().into();
+                    self.bodies.get(&start).copied()
+                }
+                _ => None,
+            };
+            let (mut gather, mut logic) = (body, body);
             for child in parent.children().filter(starts_line) {
                 let line = self.line_of(child.text_range());
                 let Some(depth) = self.lines.get_mut(line) else {
@@ -215,6 +237,97 @@ impl<'a> DepthMap<'a> {
         self.lines
     }
 
+    /// Place the lines of the `{…}` at `range`, which stands in a line at
+    /// `depth`:
+    ///
+    /// ```ink
+    /// {x:             {
+    ///     text            - x:
+    /// - else:                 text
+    ///     text            - else:
+    /// }                       text
+    ///                 }
+    /// ```
+    ///
+    /// On a line that starts with a `-`, the branches are deeper as well. Level
+    /// with that `-`, they would look like more of its kind.
+    fn walk_braces<'b>(
+        &mut self,
+        range: TextRange,
+        branches: impl Iterator<Item = &'b brink_ir::Block>,
+        depth: u32,
+    ) {
+        let braces = self
+            .root
+            .covering_element(range)
+            .ancestors()
+            .find(|node| is_braces(node.kind()));
+        let Some(braces) = braces.filter(|node| node.text().contains_char('\n')) else {
+            return;
+        };
+        let open = self.line_of(braces.text_range());
+        let marker = self.markers.get(&open).map(|marker| marker.depth);
+        let depth = marker.or(self.braces.get(&open).copied()).unwrap_or(depth);
+        self.braces.insert(open, depth);
+
+        let is_deeper = braces
+            .first_token()
+            .is_some_and(|it| ends_line(&it) || (is_after_dash(&it) && has_branch_line(&braces)));
+        let branch_depth = depth + u32::from(is_deeper);
+        self.below.insert(open, branch_depth);
+        for node in own_nodes(&braces) {
+            if let Some(dash) = branch_dash(&node) {
+                self.braces
+                    .insert(self.line_of(dash.text_range()), branch_depth);
+            }
+            if matches!(
+                node.kind(),
+                SyntaxKind::MULTILINE_BRANCH_BODY | SyntaxKind::BRANCHLESS_COND_BODY
+            ) {
+                let body = node.text_range();
+                self.bodies.insert(body.start().into(), branch_depth + 1);
+                // Nothing else is on the line above it.
+                if node
+                    .first_token()
+                    .is_some_and(|it| it.kind() == SyntaxKind::NEWLINE)
+                {
+                    self.below.insert(self.line_of(body), branch_depth + 1);
+                }
+            }
+        }
+        if let Some(close) = braces.last_token().filter(begins_line) {
+            self.braces.insert(self.line_of(close.text_range()), depth);
+        }
+        for body in branches {
+            self.walk_block(body, branch_depth + 1);
+        }
+    }
+
+    fn walk_conditional(&mut self, cond: &brink_ir::Conditional, depth: u32) {
+        let branches = cond.branches.iter().map(|branch| &branch.body);
+        self.walk_braces(cond.ptr.text_range(), branches, depth);
+    }
+
+    fn walk_sequence(&mut self, seq: &brink_ir::Sequence, depth: u32) {
+        let branches = seq.branches.iter().map(|branch| &branch.body);
+        self.walk_braces(seq.ptr.text_range(), branches, depth);
+    }
+
+    /// The `{…}` in a line of text at `depth`.
+    fn walk_parts(&mut self, parts: &[ContentPart], depth: u32) {
+        for part in parts {
+            match part {
+                ContentPart::InlineConditional(cond) => self.walk_conditional(cond, depth),
+                ContentPart::InlineSequence(seq) => self.walk_sequence(seq, depth),
+                ContentPart::Span(span) => self.walk_parts(&span.children, depth),
+                ContentPart::Text(_)
+                | ContentPart::Glue
+                | ContentPart::Spring
+                | ContentPart::Interpolation(_) => {}
+            }
+        }
+    }
+
     /// Walk a Block recursively, setting depth for lines that correspond to
     /// source spans in the HIR.
     fn walk_block(&mut self, block: &brink_ir::Block, depth: u32) {
@@ -229,6 +342,14 @@ impl<'a> DepthMap<'a> {
     fn walk_choices(&mut self, cs: &brink_ir::ChoiceSet, depth: u32, gather_depth: u32) {
         for choice in &cs.choices {
             self.set_choice(choice.ptr.text_range(), depth);
+            let texts = [
+                &choice.start_content,
+                &choice.bracket_content,
+                &choice.inner_content,
+            ];
+            for text in texts.into_iter().flatten() {
+                self.walk_parts(&text.parts, depth);
+            }
             self.walk_block(&choice.body, depth + 1);
         }
         // The gather after the choices pops back to the depth that started
@@ -259,6 +380,7 @@ impl<'a> DepthMap<'a> {
                 if let Some(ptr) = &content.ptr {
                     self.set(ptr.text_range(), depth);
                 }
+                self.walk_parts(&content.parts, depth);
             }
             brink_ir::Stmt::Divert(divert) => {
                 if let Some(ptr) = &divert.ptr {
@@ -300,15 +422,11 @@ impl<'a> DepthMap<'a> {
             }
             brink_ir::Stmt::Conditional(cond) => {
                 self.set(cond.ptr.text_range(), depth);
-                for branch in &cond.branches {
-                    self.walk_block(&branch.body, depth + 1);
-                }
+                self.walk_conditional(cond, depth);
             }
             brink_ir::Stmt::Sequence(seq) => {
                 self.set(seq.ptr.text_range(), depth);
-                for branch in &seq.branches {
-                    self.walk_block(&branch.body, depth + 1);
-                }
+                self.walk_sequence(seq, depth);
             }
             // T1b `~ { … }` blocks (docs/t1b-surface-spec.md §2, brink
             // extension): the `~ {` line's own depth (i.e. where the block sits
@@ -336,6 +454,67 @@ impl<'a> DepthMap<'a> {
             | brink_ir::Stmt::Include(_) => {}
         }
     }
+}
+
+fn is_braces(kind: SyntaxKind) -> bool {
+    matches!(kind, SyntaxKind::INLINE_LOGIC | SyntaxKind::MULTILINE_BLOCK)
+}
+
+/// Is `token` the first thing on its line?
+fn begins_line(token: &SyntaxToken) -> bool {
+    std::iter::successors(token.prev_token(), SyntaxToken::prev_token)
+        .find(|before| before.kind() != SyntaxKind::WHITESPACE)
+        .is_none_or(|before| before.kind() == SyntaxKind::NEWLINE)
+}
+
+/// Does the line of `token` start with the `-` of a gather or a branch?
+fn is_after_dash(token: &SyntaxToken) -> bool {
+    std::iter::successors(token.prev_token(), SyntaxToken::prev_token)
+        .take_while(|before| before.kind() != SyntaxKind::NEWLINE)
+        .filter(|before| !before.kind().is_trivia())
+        .last()
+        .is_some_and(|first| first.kind() == SyntaxKind::MINUS)
+}
+
+/// Does a line in `braces` start with the `-` of one of its own branches?
+fn has_branch_line(braces: &SyntaxNode) -> bool {
+    own_nodes(braces).any(|node| branch_dash(&node).is_some())
+}
+
+/// The nodes in `braces` that aren't in another `{…}` inside it.
+fn own_nodes(braces: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> {
+    let mut steps = braces.preorder();
+    let top = braces.clone();
+    std::iter::from_fn(move || {
+        loop {
+            match steps.next()? {
+                WalkEvent::Enter(node) if node != top && is_braces(node.kind()) => {
+                    steps.skip_subtree();
+                }
+                WalkEvent::Enter(node) => return Some(node),
+                WalkEvent::Leave(_) => {}
+            }
+        }
+    })
+}
+
+/// The `-` of the branch `node`, if a line starts with it.
+fn branch_dash(node: &SyntaxNode) -> Option<SyntaxToken> {
+    let is_branch = matches!(
+        node.kind(),
+        SyntaxKind::MULTILINE_BRANCH_COND | SyntaxKind::MULTILINE_BRANCH_SEQ
+    );
+    node.children_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+        .find(|token| is_branch && token.kind() == SyntaxKind::MINUS)
+        .filter(begins_line)
+}
+
+/// Is `token` the last thing on its line, apart from a comment?
+fn ends_line(token: &SyntaxToken) -> bool {
+    std::iter::successors(token.next_token(), SyntaxToken::next_token)
+        .find(|after| !after.kind().is_trivia())
+        .is_none_or(|after| after.kind() == SyntaxKind::NEWLINE)
 }
 
 /// Get the source line of the first token in a statement, if available.
@@ -382,28 +561,32 @@ fn starts_with_declaration(text: &str) -> bool {
 /// The depth of each of the `lines` of a section whose text is at `depth`.
 ///
 /// A line that the HIR says nothing about, such as a comment or `~ f()`, gets
-/// the depth of the line before it. If there is none, or a declaration is in
+/// the depth of the line before it, or the one that is `below` that line. If there is none, or a declaration is in
 /// between, it gets the depth of the line after it.
 fn fill_depths(
     lines: &[Option<u32>],
     depth: u32,
+    below: impl Fn(usize) -> Option<u32>,
     is_declaration: impl Fn(usize) -> bool,
 ) -> Vec<u32> {
     let mut depths = lines.to_vec();
-    let mut fill = |line: usize, near: &mut Option<u32>| {
-        if is_declaration(line) {
-            *near = None;
-        } else if depths[line].is_some() {
-            *near = depths[line];
-        } else {
-            depths[line] = *near;
-        }
-    };
     let mut before = None;
-    (0..lines.len()).for_each(|line| fill(line, &mut before));
+    for (line, known) in depths.iter_mut().enumerate() {
+        if is_declaration(line) {
+            before = None;
+            continue;
+        }
+        *known = known.or(before);
+        before = below(line).or(*known);
+    }
     let mut after = None;
-    (0..lines.len())
-        .rev()
-        .for_each(|line| fill(line, &mut after));
+    for (line, known) in depths.iter_mut().enumerate().rev() {
+        if is_declaration(line) {
+            after = None;
+            continue;
+        }
+        *known = known.or(after);
+        after = *known;
+    }
     depths.into_iter().map(|d| d.unwrap_or(depth)).collect()
 }

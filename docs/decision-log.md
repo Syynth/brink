@@ -6753,3 +6753,11 @@
 - **WHAT:** At the top of a file, the `#@was` on the line right below `#@module` is the module's. Any other one above a `VAR`, `CONST`, `LIST` or `EXTERNAL` is that declaration's, also when it stands above `#@module`. One without a declaration below it is the module's, as before. The maintainer's call.
 - **WHY:** One line counted for both, so old saves got wrong matches, and a later rename of the declaration wasn't recorded because it seemed to have a record already. The book shows the module's record right below `#@module`, and a rename in the editor writes a declaration's above `#@module`, so both keep working.
 - **REPLACES:** the guard in the fix for `E095` ("E095 Safe fix needs exactly one narrowing guard", 2026-09-02). There is no line with two owners left to guard against.
+
+## `brink fmt` lays out `{…}` blocks level with their `{` (#3929)
+- **WHEN:** 2027-01-01
+- **PROJECT:** brink
+- **SYSTEM:** brink-tools-ink (`depth.rs`)
+- **SCOPE:** minor/local
+- **WHAT:** In `.ink`, the `}` of a `{…}` over several lines is level with the line that has the `{`. The branches (`- …`) are too if something follows the `{`, as in `{x:` or `{stopping:`, and one level deeper if the `{` stands alone. What belongs to a branch is one level deeper than the branch. Blocks that start on the line of a choice, a gather or other text follow the same rule. On a line that starts with a `-`, the branches are also one level deeper.
+- **WHY:** The `}` used to be as deep as the last branch's text, and a block in a choice's text got no indentation at all. Ink's own manual writes `{x:` and a lone `{` like this, and so do most of the ink stories from GitHub in `tests/`. Level with the `-` of their line, the branches would look like more gathers or branches of the outer block. None of those stories write it that way.
