@@ -25,8 +25,21 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use brink_format::DefinitionId;
+
+/// Which struct a [`Ty::Struct`] is. Two files can each declare a `Guest`, and
+/// those are two types, so `def` is what tells them apart. `name` and `module`
+/// are only for messages, and are the declaration's own: a struct that is
+/// imported as `Other` is still called `Guest`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct StructTy {
+    /// `None` for a struct literal whose name means nothing (`E068`).
+    pub def: Option<DefinitionId>,
+    pub name: String,
+    pub module: Option<String>,
+}
 
 /// A type in the checker's universe (typed-mode-spec §2).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -60,11 +73,9 @@ pub enum Ty {
     Array(Box<Ty>),
     /// `#{...}` map sigil literal key/value types.
     Map(Box<Ty>, Box<Ty>),
-    /// A struct value, nominal per the declaring `STRUCT` name (TM-4b,
-    /// docs/typed-mode-spec.md §6 — mirrors `List`'s "nominal per LIST
-    /// declaration" precedent). Carries only the shape name: the declared
-    /// field types live in `structs::ShapeTable`.
-    Struct(String),
+    /// A struct value, by its declaration (docs/typed-mode-spec.md §6). The
+    /// field types are in `structs::ShapeTable`.
+    Struct(Arc<StructTy>),
     /// A function value's type, `fn(T…): R` (T1c, docs/t1c-spec.md §4;
     /// typed-mode-spec §3 reserved the written form). The param row is
     /// **val-only by construction**: every `ref` param of the target is
@@ -317,9 +328,25 @@ impl Default for Ty {
 }
 
 impl Ty {
-    /// Human-readable name, for future hover/diagnostic surfacing (TM-5).
+    /// The type as the author would write it.
     #[must_use]
     pub fn display(&self) -> String {
+        self.written(false)
+    }
+
+    /// [`Self::display`] of two types that a message compares. Two structs with
+    /// the same name are written with their modules, `story::inn::Guest`.
+    #[must_use]
+    pub fn display_apart(&self, other: &Ty) -> (String, String) {
+        let names = (self.display(), other.display());
+        if names.0 == names.1 {
+            (self.written(true), other.written(true))
+        } else {
+            names
+        }
+    }
+
+    fn written(&self, modules: bool) -> String {
         match self {
             Ty::Int => "int".to_string(),
             Ty::Float => "float".to_string(),
@@ -328,9 +355,12 @@ impl Ty {
             Ty::Content => "content".to_string(),
             Ty::Divert => "divert".to_string(),
             Ty::List(name) => format!("List<{name}>"),
-            Ty::Array(elem) => format!("Array<{}>", elem.display()),
-            Ty::Map(k, v) => format!("Map<{}, {}>", k.display(), v.display()),
-            Ty::Struct(name) => name.clone(),
+            Ty::Array(elem) => format!("Array<{}>", elem.written(modules)),
+            Ty::Map(k, v) => format!("Map<{}, {}>", k.written(modules), v.written(modules)),
+            Ty::Struct(shape) => match &shape.module {
+                Some(module) if modules => format!("{module}::{}", shape.name),
+                _ => shape.name.clone(),
+            },
             // The effect row is deliberately absent: `display` renders the
             // *written* type language (what an annotation can spell, what a
             // diagnostic quotes back), and there is no surface syntax for a
@@ -339,17 +369,17 @@ impl Ty {
             Ty::Fn(params, ret, _) => {
                 let row = params
                     .iter()
-                    .map(Ty::display)
+                    .map(|ty| ty.written(modules))
                     .collect::<Vec<_>>()
                     .join(", ");
-                format!("fn({row}): {}", ret.display())
+                format!("fn({row}): {}", ret.written(modules))
             }
             Ty::Handle(kind) => format!("Handle<{kind}>"),
-            Ty::Option(elem) => format!("Option<{}>", elem.display()),
+            Ty::Option(elem) => format!("Option<{}>", elem.written(modules)),
             Ty::Range { non_empty: false } => "range".to_string(),
             Ty::Range { non_empty: true } => "NonEmptyRange".to_string(),
             Ty::Tower(kind) => kind.name().to_string(),
-            Ty::Weighted(elem) => format!("Weighted<{}>", elem.display()),
+            Ty::Weighted(elem) => format!("Weighted<{}>", elem.written(modules)),
             Ty::Unknown => "Unknown".to_string(),
             Ty::Conflicted => "Conflicted".to_string(),
         }
@@ -418,9 +448,8 @@ impl Ord for Ty {
             }
         }
         match (self, other) {
-            (Ty::List(a), Ty::List(b))
-            | (Ty::Struct(a), Ty::Struct(b))
-            | (Ty::Handle(a), Ty::Handle(b)) => a.cmp(b),
+            (Ty::List(a), Ty::List(b)) | (Ty::Handle(a), Ty::Handle(b)) => a.cmp(b),
+            (Ty::Struct(a), Ty::Struct(b)) => a.cmp(b),
             (Ty::Array(a), Ty::Array(b))
             | (Ty::Option(a), Ty::Option(b))
             | (Ty::Weighted(a), Ty::Weighted(b)) => a.cmp(b),
@@ -1159,7 +1188,11 @@ mod tests {
             Ty::String,
             Ty::Divert,
             Ty::List("Weathers".into()),
-            Ty::Struct("Vec2".into()),
+            Ty::Struct(Arc::new(StructTy {
+                def: None,
+                name: "Vec2".into(),
+                module: None,
+            })),
             Ty::Handle("AudioInstance".into()),
             Ty::Range { non_empty: true },
             Ty::Range { non_empty: false },

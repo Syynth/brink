@@ -17,7 +17,7 @@ use crate::collection_ops;
 use crate::conversion_ops;
 use crate::error::RuntimeError;
 use crate::list_ops;
-use crate::program::{LinkedTarget, Program, linked_ordinal};
+use crate::program::{LinkedContainer, LinkedTarget, Program, linked_ordinal};
 use crate::proj_ops;
 use crate::rand_ops;
 use crate::range_ops;
@@ -494,13 +494,12 @@ fn step_impl<R: crate::rng::StoryRng>(
 
         // ── Temp vars ───────────────────────────────────────────────
         Opcode::DeclareTemp(slot) => {
-            // New declaration stores as-is, including pointers.
             let val = flow.pop_value()?;
             let stack = &mut flow.current_thread_mut().call_stack;
-            let top = stack
-                .top_depth()
-                .ok_or_else(|| RuntimeError::CallStackUnderflow)?;
-            stack.write_temp(top, slot as usize, val);
+            let container = stack
+                .top_container()
+                .map(|pos| program.container(pos.container_idx));
+            declare_temp(stack, program, container, slot, val)?;
         }
         Opcode::SetTemp(slot) => {
             // Write-through: if the temp holds a pointer, write the new
@@ -3025,9 +3024,9 @@ pub(crate) fn bind_entry_params(
     if container.param_count == 0 {
         return Ok(());
     }
-    let Some(depth) = flow.current_thread().call_stack.top_depth() else {
+    if flow.current_thread().call_stack.is_empty() {
         return Ok(());
-    };
+    }
     // Borrowed straight from `program`, never collected: this runs on every
     // parameterized call, and a `Vec` here costs a malloc that wipes out the
     // dispatch the change exists to remove (measured: crucible's Ir went up
@@ -3036,10 +3035,36 @@ pub(crate) fn bind_entry_params(
     // of one coexists with the mutable borrow of the other.
     for param in container.params.iter().rev() {
         let val = flow.pop_value()?;
-        flow.current_thread_mut()
-            .call_stack
-            .write_temp(depth, usize::from(param.slot), val);
+        let stack = &mut flow.current_thread_mut().call_stack;
+        declare_temp(stack, program, Some(container), param.slot, val)?;
     }
+    Ok(())
+}
+
+/// Store the first value of a temp or parameter of `container`'s knot, as it
+/// is: a pointer isn't written through.
+///
+/// If the frame already has a temp of that name, ink assigns to that one, so
+/// an empty list keeps the old value's origins (#3912).
+fn declare_temp(
+    stack: &mut CallStack,
+    program: &Program,
+    container: Option<&LinkedContainer>,
+    slot: u16,
+    mut val: Value,
+) -> Result<(), RuntimeError> {
+    let top = stack
+        .top_depth()
+        .ok_or_else(|| RuntimeError::CallStackUnderflow)?;
+    let slot = usize::from(slot);
+    if matches!(&val, Value::List(list) if list.items.is_empty())
+        && let Some(knot) = container.and_then(LinkedContainer::knot)
+        && let Some(Some(_)) = program.container(knot).temp_names.get(slot)
+        && let Some(old) = stack.temp(top, slot)
+    {
+        list_ops::retain_origins_on_assign(program, old, &mut val);
+    }
+    stack.write_temp(top, slot, val);
     Ok(())
 }
 
@@ -3398,13 +3423,11 @@ fn start_thread(
     // into belongs to the new thread's own (cloned) call stack, which is not
     // installed on `flow` yet — so this cannot go through
     // `bind_entry_params`.
-    if let Some(depth) = forked.call_stack.top_depth() {
-        for param in program.container(target.container_idx).params.iter().rev() {
-            let val = flow.pop_value()?;
-            forked
-                .call_stack
-                .write_temp(depth, usize::from(param.slot), val);
-        }
+    let container = program.container(target.container_idx);
+    for param in container.params.iter().rev() {
+        let val = flow.pop_value()?;
+        let stack = &mut forked.call_stack;
+        declare_temp(stack, program, Some(container), param.slot, val)?;
     }
     forked.base_depth = forked.call_stack.len();
     flow.threads.push(forked);

@@ -85,10 +85,10 @@ pub use harvest::{
 };
 pub use infer::{
     BodyTypes, CallGraph, CoalesceError, Def, DirectCallArgMismatch, EffectAtoms, EffectRow,
-    FieldAssignMismatch, FnRow, IndexMismatch, IndexNames, InferenceResult, InferredSig,
+    FieldAssignMismatch, FnRow, IndexMismatch, InferenceResult, InferredSig,
     LambdaAnnotationMismatch, LambdaEscapeSlot, OperatorMismatch, OperatorProblem,
-    ResolutionsByFile, SccGraph, TempSlot, Ty, TypedAssignMismatch, UfcsCallArgs, ValueCallFact,
-    ValueCallKind, assignable, call_edges, coalesce, collect_external_sigs,
+    ResolutionsByFile, SccGraph, StructTy, TempSlot, Ty, TypedAssignMismatch, UfcsCallArgs,
+    ValueCallFact, ValueCallKind, assignable, call_edges, coalesce, collect_external_sigs,
     declared_lambdas_def_id, def_body, def_effect_atoms, effects_project, erase_fn_rows,
     has_declared_lambdas, infer_project, inferable_defs, inferable_defs_from_index, ref_assignable,
     referenced_globals, root_content_def_id, scc_graph, solve_scc, solve_scc_effects, unify,
@@ -102,7 +102,7 @@ pub use protocols::{
     Protocol, ProtocolImplDecl, check_protocol_impls, check_reserved_names,
     is_reserved_protocol_name, iterate_element_ty, iterate_val_ty,
 };
-pub use resolve::ImportScope;
+pub use resolve::{ImportScope, import_scopes};
 pub use signature::{FileLookup, Sig, local_signature, signature, signature_in};
 pub use structs::{ShapeInfo, ShapeTable, declared_shapes};
 pub use ufcs::{
@@ -330,8 +330,7 @@ pub fn analyze_with(
 ///   in, never another file's — so `file_resolutions` need only be this
 ///   file's own slice.
 /// - [`annotations::check`]'s cross-file inputs are the project's declared
-///   `LIST`/`STRUCT` names (derivable from a range-free index projection —
-///   `declared_list_names`/`declared_struct_names` read no symbol's range)
+///   `LIST`/`STRUCT` names (derivable from a range-free index projection)
 ///   and, for `Handle<K>` (T1d-2, docs/t1d-spec.md §3), the registered host
 ///   manifest — project-wide, host-set config, not file-edit-derived, so
 ///   reading it here is the same coarse dependency shape `dialect` already
@@ -823,15 +822,19 @@ pub fn whole_project_diagnostics(
     });
     if needs_effects {
         let rows = infer::effects_project(&hir_inputs, index, resolutions, host.manifest);
+        let scopes = import_scopes(&effects_files, index);
         for &(file_id, hir) in &effects_files {
             // Import-scoped resolution (issue #881, the T2 follow-up to
             // M-2d/#790): the assertion's own `reads`/`writes`/`calls` clause
             // names must resolve through this file's own declared module +
             // imports, exactly like every other reference does — see
             // `effects_assertions::check`'s doc.
-            let scope = ImportScope::new(hir.module.as_ref().map(|m| m.name.clone()), &hir.imports);
             diagnostics.extend(effects_assertions::check(
-                file_id, hir, index, &scope, &rows,
+                file_id,
+                hir,
+                index,
+                &scopes[&file_id],
+                &rows,
             ));
             // The `await` purity gate resolves each condition's calls through
             // this file's own resolution records (`resolutions` carries file

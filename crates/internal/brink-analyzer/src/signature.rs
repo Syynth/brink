@@ -14,10 +14,11 @@ use std::sync::Arc;
 use brink_format::DefinitionId;
 use brink_ir::hir::{Expr, HirFile, Path, PrefixOp};
 use brink_ir::{
-    BareFunction, FileId, HostManifest, ParamInfo, SymbolIndex, SymbolInfo, SymbolKind, Visibility,
+    BareFunction, FileId, HostManifest, Param, ParamInfo, SymbolIndex, SymbolInfo, SymbolKind,
+    TypeExpr, Visibility,
 };
 
-use crate::annotations::resolve as resolve_annotation;
+use crate::annotations::{TypeNames, resolve as resolve_annotation};
 use crate::external_check::{InferredType, infer_literal_type, list_literal_name};
 use crate::infer::{Ty, operators, unify_all};
 use crate::resolve::{BareItemResult, ImportScope, lookup_by_name, lookup_list_item_bare};
@@ -204,7 +205,14 @@ impl<'a, 'f> FirstValues<'a, 'f> {
                 ))
             }
             // Whether the fields are right is `crate::structs`' job.
-            Expr::StructLiteral(sl) => Some(Ty::Struct(sl.shape.text.clone())),
+            Expr::StructLiteral(sl) => {
+                let names = TypeNames {
+                    index: self.index,
+                    scope,
+                    manifest: self.manifest,
+                };
+                Some(names.struct_literal(&sl.shape.text))
+            }
             Expr::Path(path) => self.named(path, module, scope),
             Expr::Prefix(PrefixOp::Not, _) => Some(Ty::Bool),
             Expr::Prefix(PrefixOp::Negate, inner) => operators::negate(&known(inner)?),
@@ -246,7 +254,11 @@ impl<'a, 'f> FirstValues<'a, 'f> {
         let written = decl.annotation.as_ref();
         let ty = written
             .and_then(|te| {
-                let names = crate::annotations::TypeNames::new(self.index, self.manifest);
+                let names = TypeNames {
+                    index: self.index,
+                    scope: &ImportScope::new(info.module.clone(), &hir.imports),
+                    manifest: self.manifest,
+                };
                 resolve_annotation(te, &names)
             })
             .or_else(|| self.ty(&decl.value, info, hir));
@@ -265,7 +277,7 @@ fn declared_value_ty(
     index: &SymbolIndex,
     (global, hir): (&SymbolInfo, &HirFile),
     file: &FileLookup<'_>,
-    names: &crate::annotations::TypeNames,
+    names: &TypeNames<'_>,
     manifest: Option<&HostManifest>,
 ) -> Option<Ty> {
     if let Some(ty) = annotation.and_then(|ann| resolve_annotation(ann, names)) {
@@ -280,7 +292,7 @@ fn declared_value_ty(
 /// The type that is written on a lambda initializer (issue #3846):
 /// `fn(int): int` for `var d = |x: int|: int x + 1`. A part without a type is
 /// `Unknown`, because a signature never depends on inference.
-fn written_lambda_type(value: &Expr, names: &crate::annotations::TypeNames) -> Option<Ty> {
+fn written_lambda_type(value: &Expr, names: &TypeNames<'_>) -> Option<Ty> {
     let Expr::Lambda(lambda) = value else {
         return None;
     };
@@ -506,20 +518,22 @@ pub fn signature_in(
     let mut param_annotations = Vec::new();
     let mut return_annotation = None;
     if let Some(hir) = hir {
-        // `List<L>`/declared-struct annotations resolve nominally against
-        // every declared `LIST`/`STRUCT` in the project (spec §2/§3, TM-4b
-        // §6) — computed lazily, only when this def actually has a
-        // knot/stitch/var to annotate below. T1d-2b (issue #774): the
-        // registered `HostManifest` now reaches `signature()` too (threaded
-        // by `brink-db`'s per-def `signature_query`, the same coarse
-        // project-wide dependency shape `per_file_diagnostics_query` already
-        // reads `host_manifest` at), so `Handle<K>` annotations resolve
-        // against the manifest's declared kind vocabulary here exactly like
-        // `List<L>`/`STRUCT` resolve against the project's declared names —
-        // `None` (no manifest registered) still degrades to an empty
-        // handle-kind set, same "unresolved -> silent" contract every other
-        // unrecognized name already gets.
-        let names = || crate::annotations::TypeNames::new(index, manifest);
+        let scope = ImportScope::new(info.module.clone(), &hir.imports);
+        let names = TypeNames {
+            index,
+            scope: &scope,
+            manifest,
+        };
+        let written = |params: &[Param], returns: Option<&TypeExpr>| {
+            let params = params
+                .iter()
+                .map(|p| crate::annotations::param_type(p, &names))
+                .collect();
+            (
+                params,
+                returns.and_then(|te| resolve_annotation(te, &names)),
+            )
+        };
         match info.kind {
             SymbolKind::Variable => {
                 if let Some(v) = hir.variables.iter().find(|v| v.name.text == info.name) {
@@ -534,7 +548,7 @@ pub fn signature_in(
                         index,
                         (info, hir),
                         file,
-                        &names(),
+                        &names,
                         manifest,
                     );
                 }
@@ -548,7 +562,7 @@ pub fn signature_in(
                         index,
                         (info, hir),
                         file,
-                        &names(),
+                        &names,
                         manifest,
                     );
                 }
@@ -556,16 +570,8 @@ pub fn signature_in(
             SymbolKind::Knot => {
                 if let Some(k) = hir.knots.iter().find(|k| k.name.text == info.name) {
                     is_local = k.is_local;
-                    let names = names();
-                    param_annotations = k
-                        .params
-                        .iter()
-                        .map(|p| crate::annotations::param_type(p, &names))
-                        .collect();
-                    return_annotation = k
-                        .return_type
-                        .as_ref()
-                        .and_then(|rt| resolve_annotation(rt, &names));
+                    (param_annotations, return_annotation) =
+                        written(&k.params, k.return_type.as_ref());
                 }
             }
             SymbolKind::Stitch => {
@@ -580,29 +586,13 @@ pub fn signature_in(
                         .and_then(|k| k.stitches.iter().find(|s| s.name.text == stitch_name))
                     {
                         is_local = s.is_local;
-                        let names = names();
-                        param_annotations = s
-                            .params
-                            .iter()
-                            .map(|p| crate::annotations::param_type(p, &names))
-                            .collect();
-                        return_annotation = s
-                            .return_type
-                            .as_ref()
-                            .and_then(|rt| resolve_annotation(rt, &names));
+                        (param_annotations, return_annotation) =
+                            written(&s.params, s.return_type.as_ref());
                     }
                 } else if let Some(k) = hir.knots.iter().find(|k| k.name.text == info.name) {
                     is_local = k.is_local;
-                    let names = names();
-                    param_annotations = k
-                        .params
-                        .iter()
-                        .map(|p| crate::annotations::param_type(p, &names))
-                        .collect();
-                    return_annotation = k
-                        .return_type
-                        .as_ref()
-                        .and_then(|rt| resolve_annotation(rt, &names));
+                    (param_annotations, return_annotation) =
+                        written(&k.params, k.return_type.as_ref());
                 }
             }
             _ => {}
@@ -654,6 +644,7 @@ pub fn local_signature(
     def: DefinitionId,
     manifest: &brink_ir::SymbolManifest,
     index: &SymbolIndex,
+    scope: &ImportScope,
     host: Option<&HostManifest>,
 ) -> Option<Arc<Sig>> {
     let local = manifest
@@ -661,7 +652,11 @@ pub fn local_signature(
         .iter()
         .find(|l| crate::manifest::local_definition_id(l) == def)?;
 
-    let names = crate::annotations::TypeNames::new(index, host);
+    let names = TypeNames {
+        index,
+        scope,
+        manifest: host,
+    };
     let value_ty = local
         .annotation
         .as_ref()
