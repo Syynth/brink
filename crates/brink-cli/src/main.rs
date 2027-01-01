@@ -206,9 +206,9 @@ enum Commands {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
-    /// Format .ink source files (.brink isn't supported yet)
+    /// Format .ink and .brink source files
     Fmt {
-        /// .ink files to format
+        /// .ink and .brink files to format
         files: Vec<PathBuf>,
         /// Check formatting without writing (exit 1 if unformatted)
         #[arg(long)]
