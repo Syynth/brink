@@ -50,9 +50,10 @@
 use crate::Provenance;
 
 use super::types::{
-    Block, BlockStmt, Choice, ChoiceSet, CondKind, Conditional, ConstDecl, Content, ContentPart,
-    DivertTarget, ElseBranch, Expr, ForStmt, HirFile, IfStmt, Knot, LambdaBody, LambdaExpr,
-    LogicBlock, Return, Sequence, Stitch, Stmt, StringPart, TempDecl, VarDecl, WhileStmt,
+    Assignment, Block, BlockStmt, Choice, ChoiceSet, CondKind, Conditional, ConstDecl, Content,
+    ContentPart, DivertTarget, ElseBranch, Expr, ForStmt, HirFile, IfStmt, Knot, LambdaBody,
+    LambdaExpr, LogicBlock, Return, Sequence, Stitch, Stmt, StringPart, TempDecl, VarDecl,
+    WhileStmt,
 };
 
 /// Where a visited [`Content`] sits in the tree.
@@ -112,6 +113,8 @@ pub trait HirVisitor {
     /// A `temp`/`let` is about to be walked, in the weave or in a block.
     /// `enter_stmt` only sees the ones in the weave.
     fn enter_temp_decl(&mut self, _temp: &TempDecl) {}
+    /// An assignment is about to be walked, in the weave or in a block.
+    fn enter_assignment(&mut self, _assignment: &Assignment) {}
     /// A `return` is about to be walked, in the weave, in a block or in a lambda.
     fn enter_return(&mut self, _ret: &Return) {}
     /// A `while` or `for` loop at `_ptr` is about to be walked.
@@ -283,6 +286,7 @@ fn walk_stmt(stmt: &Stmt, ctx: ContentContext, v: &mut impl HirVisitor) {
             }
         }
         Stmt::Assignment(a) => {
+            v.enter_assignment(a);
             walk_expr(&a.target, v);
             walk_expr(&a.value, v);
         }
@@ -332,6 +336,7 @@ fn walk_block_stmt(bs: &BlockStmt, v: &mut impl HirVisitor) {
             }
         }
         BlockStmt::Assignment(a) => {
+            v.enter_assignment(a);
             walk_expr(&a.target, v);
             walk_expr(&a.value, v);
         }
@@ -469,7 +474,8 @@ fn walk_sequence(seq: &Sequence, ctx: ContentContext, v: &mut impl HirVisitor) {
     }
 }
 
-fn walk_expr(expr: &Expr, v: &mut impl HirVisitor) {
+/// Walk an expression and everything in it, if `v` visits expressions at all.
+pub fn walk_expr(expr: &Expr, v: &mut impl HirVisitor) {
     if !v.visit_exprs() {
         return;
     }

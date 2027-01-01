@@ -6,8 +6,10 @@ mod calls;
 mod format;
 mod region;
 
+use brink_ir::Diagnostic;
 use brink_ir::source_tools::{
-    Body, CallForm, CallSite, Cut, Declaration, FormatError, Level, Region, SourceTools,
+    Arguments, Body, CallForm, CallSite, Cut, Declaration, FormatError, Level, Region, Rewrite,
+    SourceTools,
 };
 use rowan::{GreenNode, TextRange};
 
@@ -43,6 +45,19 @@ impl SourceTools for NativeTools {
             CallForm::Statement(Body::Prose) => format!("~ {name}()"),
             CallForm::Statement(Body::Code) => format!("{name}();"),
         }
+    }
+
+    fn arguments(&self, tree: &GreenNode, callee: TextRange) -> Option<Arguments> {
+        calls::arguments_after(tree, callee)
+    }
+
+    fn import(&self, module: &str, name: &str) -> String {
+        format!("use {module}::{name};")
+    }
+
+    // No problem that only `.brink` has can be fixed yet.
+    fn fix(&self, _source: &str, _tree: &GreenNode, _problem: &Diagnostic) -> Option<Rewrite> {
+        None
     }
 
     fn format(&self, source: &str, indent: &str) -> Result<String, FormatError> {

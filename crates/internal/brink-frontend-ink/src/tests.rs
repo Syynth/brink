@@ -717,6 +717,50 @@ fn hash_effects_colon_clause_continuation_stays_frozen() {
     assert_eq!(assertion.calls, vec!["d".to_string()]);
 }
 
+fn effects_tag(arguments: &str) -> Option<brink_ir::EffectsAssertion> {
+    super::parse_effects_clauses(arguments, rowan::TextRange::default()).ok()
+}
+
+#[test]
+fn effects_tag_reads_clause_with_continuation() {
+    let parsed = effects_tag("reads: gold, hp").expect("parses");
+    assert_eq!(parsed.reads, vec!["gold", "hp"]);
+    assert!(parsed.writes.is_empty(), "{:?}", parsed.writes);
+    assert!(!parsed.pure);
+}
+
+#[test]
+fn effects_tag_documented_footgun_silent_continues_open_clause() {
+    // The documented legacy footgun: after `reads:` opens the clause,
+    // a bare `silent` continues it as a *value*, not the global flag.
+    let parsed = effects_tag("reads: gold, silent").expect("parses");
+    assert_eq!(parsed.reads, vec!["gold", "silent"]);
+    assert!(!parsed.silent);
+}
+
+#[test]
+fn effects_tag_pure_flag() {
+    let parsed = effects_tag("pure").expect("parses");
+    assert!(parsed.pure);
+    assert!(parsed.reads.is_empty(), "{:?}", parsed.reads);
+}
+
+#[test]
+fn effects_tag_rejects_pure_with_a_clause() {
+    assert!(effects_tag("pure, reads: gold").is_none());
+}
+
+#[test]
+fn effects_tag_rejects_unknown_clause_key() {
+    assert!(effects_tag("bogus: mood").is_none());
+}
+
+#[test]
+fn effects_tag_rejects_empty_argument_list() {
+    assert!(effects_tag("").is_none());
+    assert!(effects_tag("  ,  ").is_none());
+}
+
 #[test]
 fn effects_pure_sugar_sets_pure_with_empty_lists() {
     let (hir, diags) = lower_hir("== guard ==\n@[effects(pure)]\nHalt!\n");

@@ -116,10 +116,19 @@ level (`relevel`). Fixes #3904, #2720 and #2694.
 - References inside a moved stitch are updated too, and a tool refuses if a
   reference would silently go somewhere else.
 
-**6. Quick fixes.** Fixes for ink-only problems (`#@…` tags, a bare `~`) move to
-`brink-tools-ink` whole. The others decide in `brink-ide`.
+**6. Quick fixes.** *Done.* Fixes for ink-only problems (`#@…` tags, a bare `~`)
+moved to `brink-tools-ink` whole, where they use `brink-frontend-ink`'s reading of
+directives instead of copies of it. The others decide from the HIR in `brink-ide`. A
+language says where the arguments of something are (`arguments`) and how to write an
+import (`import`), and solves its own problems (`fix`).
 
-*Behaviour:* unchanged. New `.brink` fixes come later, one at a time.
+*Behaviour:* more `.brink` fixes come later, one at a time. Until then, the same ones
+are offered, except:
+
+- Extra arguments of `call(f, …)` and `bind(f, …)` can be removed in `.brink` too.
+  Nothing in that fix was about ink.
+- `x += f(1, 2)` no longer gets a fix for its extra argument. It changed the result.
+- A call in parentheses does get that fix.
 
 **7. Close the door.** Move what is left (completion, `INCLUDE` paths, changing a
 line's type), drop the parsers and frontends from `brink-ide`, and add it to

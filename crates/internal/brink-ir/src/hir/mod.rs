@@ -29,4 +29,4 @@ pub use spans::expr_span;
 pub(crate) use stamp::{derive_id, rederive_cloned_block};
 pub use stamp::{root_content_scope_path, stamp_container_ids};
 pub use types::*;
-pub use visit::{ContentContext, HirVisitor, walk_block};
+pub use visit::{ContentContext, HirVisitor, walk_block, walk_expr};

@@ -38,6 +38,11 @@ pub use choice::LowerChoice;
 pub use conditional::{LowerConditional, LowerSequence};
 pub use content::{BodyBackend, LowerBody};
 pub use decl::DeclareSymbols;
+/// Reading `#@…` directives, for the editor tools that change them.
+pub use directive::{
+    ParsedDirective, attached_declaration, directives_before, is_file_module_line,
+    is_file_was_line, leading_body_directives, parse_effects_clauses, sole_directive,
+};
 pub use divert::LowerDivert;
 pub use expr::LowerExpr;
 

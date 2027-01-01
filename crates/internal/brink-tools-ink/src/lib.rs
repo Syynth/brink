@@ -18,12 +18,14 @@ mod body;
 mod calls;
 mod classify;
 mod depth;
+mod fix;
 mod region;
 mod render;
 
+use brink_ir::Diagnostic;
 use brink_ir::source_tools::{
-    Body, CallForm, CallSite, Cut, Declaration, DeclarationKind, FormatError, Level, Region,
-    SourceTools,
+    Arguments, Body, CallForm, CallSite, Cut, Declaration, DeclarationKind, FormatError, Level,
+    Region, Rewrite, SourceTools,
 };
 use rowan::{GreenNode, TextRange};
 
@@ -63,6 +65,18 @@ impl SourceTools for InkTools {
             CallForm::Text => format!("{{{name}()}}"),
             CallForm::Statement(_) => format!("~ {name}()"),
         }
+    }
+
+    fn arguments(&self, tree: &GreenNode, callee: TextRange) -> Option<Arguments> {
+        calls::arguments_after(tree, callee)
+    }
+
+    fn import(&self, module: &str, name: &str) -> String {
+        format!("IMPORT {{ {name} }} FROM {module}")
+    }
+
+    fn fix(&self, source: &str, tree: &GreenNode, problem: &Diagnostic) -> Option<Rewrite> {
+        fix::fix(source, tree, problem)
     }
 
     fn format(&self, source: &str, indent: &str) -> Result<String, FormatError> {

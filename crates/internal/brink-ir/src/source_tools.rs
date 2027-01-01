@@ -8,6 +8,7 @@
 
 use std::fmt;
 
+use crate::Diagnostic;
 use rowan::{GreenNode, NodeOrToken, SyntaxNode, TextRange, TextSize, TokenAtOffset};
 
 /// The text side of the editor tools, for one language.
@@ -39,6 +40,17 @@ pub trait SourceTools: Sync {
 
     /// The text of a call to `name`, which takes no arguments.
     fn call(&self, name: &str, form: CallForm) -> String;
+
+    /// What is written after the name at `callee`: the arguments of a call, of a
+    /// divert, or of `#fn(…)`. `None` if it has no list of them that is closed.
+    fn arguments(&self, tree: &GreenNode, callee: TextRange) -> Option<Arguments>;
+
+    /// The line that brings `name` in from `module`.
+    fn import(&self, module: &str, name: &str) -> String;
+
+    /// How to solve `problem`, if it is one that only this language can have. It
+    /// has to leave the story as it was.
+    fn fix(&self, source: &str, tree: &GreenNode, problem: &Diagnostic) -> Option<Rewrite>;
 
     /// `source`, laid out the standard way. `indent` is one level of
     /// indentation.
@@ -277,6 +289,22 @@ pub struct CallSite {
 pub struct Argument {
     pub text: String,
     pub range: TextRange,
+}
+
+/// The arguments of something, and where the list of them is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Arguments {
+    pub list: Vec<Argument>,
+    /// Between its parentheses. That of a `#fn(target, …)` starts after the target.
+    pub range: TextRange,
+}
+
+/// Text to replace, and what an editor calls that.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rewrite {
+    pub title: &'static str,
+    pub range: TextRange,
+    pub text: String,
 }
 
 /// Why a file was not formatted.

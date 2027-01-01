@@ -2,7 +2,7 @@
 
 use brink_db::{Language, ProjectDb};
 use brink_ir::FileId;
-use brink_ir::source_tools::{CallSite, Level, SourceTools};
+use brink_ir::source_tools::{Arguments, CallSite, Level, SourceTools};
 use rowan::TextRange;
 
 /// The text side of the editor tools, for the file at `path`.
@@ -30,4 +30,9 @@ pub(crate) fn calls(db: &ProjectDb, file: FileId, range: TextRange) -> Vec<CallS
         (Some(path), Some(tree)) => source_tools(path).calls(tree, range),
         _ => Vec::new(),
     }
+}
+
+/// What is written after the name at `callee` in `file`.
+pub(crate) fn arguments(db: &ProjectDb, file: FileId, callee: TextRange) -> Option<Arguments> {
+    source_tools(db.file_path(file)?).arguments(db.syntax_tree(file)?, callee)
 }

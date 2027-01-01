@@ -1,8 +1,8 @@
 //! Where a file calls something, and with what.
 
-use brink_ir::source_tools::{Argument, CallSite};
-use brink_syntax_native::SyntaxNode;
-use brink_syntax_native::ast::{ArgList, AstNode as _, CallExpr, DivertTarget, Path};
+use brink_ir::source_tools::{Argument, Arguments, CallSite};
+use brink_syntax_native::ast::{ArgList, AstNode as _, CallExpr, DivertTarget, Path, Splice};
+use brink_syntax_native::{SyntaxKind, SyntaxNode};
 use rowan::{GreenNode, NodeOrToken, TextRange, TextSize};
 
 pub(crate) fn calls(tree: &GreenNode, range: TextRange) -> Vec<CallSite> {
@@ -29,6 +29,40 @@ fn call(node: &SyntaxNode) -> Option<CallSite> {
             .filter_map(NodeOrToken::into_token)
             .find(|token| token.text() == "(")
             .map(|token| token.text_range().start() + TextSize::from(1)),
+    })
+}
+
+/// What is written after the name at `callee`.
+pub(crate) fn arguments_after(tree: &GreenNode, callee: TextRange) -> Option<Arguments> {
+    SyntaxNode::new_root(tree.clone())
+        .covering_element(callee)
+        .ancestors()
+        .find_map(|node| after(&node, callee))
+}
+
+fn after(node: &SyntaxNode, callee: TextRange) -> Option<Arguments> {
+    let (path, args) = if let Some(call) = CallExpr::cast(node.clone()) {
+        (call.callee()?, call.arg_list()?)
+    } else if let Some(target) = DivertTarget::cast(node.clone()) {
+        (target.path()?, target.call_args()?)
+    } else {
+        let splice = Splice::cast(node.clone())?;
+        (splice.path()?, splice.arg_list()?)
+    };
+    let parenthesis = |kind| {
+        args.syntax()
+            .children_with_tokens()
+            .filter_map(NodeOrToken::into_token)
+            .filter(|token| token.kind() == kind)
+            .last()
+            .map(|token| token.text_range())
+    };
+    (path.range() == callee).then_some(Arguments {
+        list: arguments(&args),
+        range: TextRange::new(
+            parenthesis(SyntaxKind::L_PAREN)?.end(),
+            parenthesis(SyntaxKind::R_PAREN)?.start(),
+        ),
     })
 }
 
