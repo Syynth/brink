@@ -543,6 +543,18 @@ fn write_container(w: &mut dyn fmt::Write, c: &ContainerDef, lines: &[LineEntry]
         }
     }
 
+    // Temp names by slot; `_` for a private temp.
+    if !c.temp_names.is_empty() {
+        write!(w, "    (temps")?;
+        for name in &c.temp_names {
+            match name {
+                Some(name) => write!(w, " {}", name.0)?,
+                None => write!(w, " _")?,
+            }
+        }
+        writeln!(w, ")")?;
+    }
+
     // Flow-private scope default (`#@local` knot/stitch)
     if c.local {
         writeln!(w, "    local")?;
@@ -746,6 +758,7 @@ fn write_opcode(w: &mut dyn fmt::Write, op: &Opcode) -> fmt::Result {
         Opcode::ThreadCall(id) => write!(w, "thread_call {id}"),
         Opcode::ThreadStart => write!(w, "thread_start"),
         Opcode::ThreadDone => write!(w, "thread_done"),
+        Opcode::ThreadCallVariable => write!(w, "thread_call_variable"),
 
         // Output
         Opcode::EmitLine(idx, slots) => write!(w, "emit_line {idx} {slots}"),

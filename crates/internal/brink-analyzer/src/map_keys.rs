@@ -209,6 +209,11 @@ fn check_duplicates_in_literal(m: &MapLiteral, file: FileId, out: &mut Vec<Diagn
     }
 }
 
+/// Whether [`check`] reports `key`.
+pub(crate) fn is_bad_literal(key: &Expr) -> bool {
+    non_key_domain_kind(key).is_some()
+}
+
 /// Classify a map-literal key expression as a statically-visible
 /// non-key-domain literal, if it is one. `Some((kind, range))` — `kind` is a
 /// short human-readable name for the message, `range` is the literal's own

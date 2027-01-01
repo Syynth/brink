@@ -168,7 +168,7 @@ pub fn lower_to_program_with_type_mode(
     // Root content (all files, one shared frame) then each knot, collected in
     // the exact interleaved walk order the assembler dedups names against.
     let prelude_files = prelude.files();
-    let (root_chunks, root_temp_slots) = lower_root_content_chunks(
+    let (root_chunks, root_temps) = lower_root_content_chunks(
         &prelude_files,
         &resolutions,
         index,
@@ -205,7 +205,7 @@ pub fn lower_to_program_with_type_mode(
         }
     }
 
-    let program = assemble_program(&prelude, ordered_chunks, root_temp_slots, index, file_paths);
+    let program = assemble_program(&prelude, ordered_chunks, &root_temps, index, file_paths);
     (Some(program), lir_diagnostics)
 }
 
@@ -536,11 +536,14 @@ pub fn build_prelude(
     assemble_prelude(decls, normalized)
 }
 
+/// A chunk with the diagnostics of its lowering.
+pub type LoweredChunk = (chunk::ScopeChunk, Vec<crate::Diagnostic>);
+
 /// Lower every file's root-level content into one chunk per file, sharing a
 /// single temp/block-slot frame across the whole root scope (files share one
 /// call frame — `LowerCtx::next_block_slot`). Returns each `(chunk,
-/// lowering-diagnostics)` pair in `files` order plus the total root temp-slot
-/// count. Every included file's content is in the last chunk, where its
+/// lowering-diagnostics)` pair in `files` order plus the root's temps
+/// ([`lir::Container::temps`]). Every included file's content is in the last chunk, where its
 /// `INCLUDE` stands ([`includes::link`]).
 ///
 /// The synthesized root terminus ([`attach_root_final_gather`]) is attached to
@@ -557,7 +560,7 @@ fn lower_root_content_chunks(
     struct_ctx: &context::StructCtx<'_>,
     tables: context::AnalyzerTables<'_>,
     include_targets: &IncludeTargets,
-) -> (Vec<(chunk::ScopeChunk, Vec<crate::Diagnostic>)>, u16) {
+) -> (Vec<LoweredChunk>, Vec<Option<String>>) {
     let mut chunks = Vec::new();
 
     // Content-pure allocator (seq resets per chunk; `alloc_address` is a
@@ -590,9 +593,7 @@ fn lower_root_content_chunks(
         // sequence wrappers, the synthesized terminus) restarts per file, so
         // qualify them by the owning file — the same qualifier the stamping
         // pass gave this file's anonymous choice/gather containers. `ctx
-        // .scope_path` deliberately stays empty: it also drives author-label
-        // lookup (`LowerCtx::qualify_label`), and a root-level label is
-        // addressed by its bare name.
+        // .scope_path` stays empty, because the prefix already does its work.
         ids.set_path_prefix(hir::root_content_scope_path(
             file_paths.get(&file_id).map(String::as_str),
         ));
@@ -644,7 +645,19 @@ fn lower_root_content_chunks(
         ));
     }
 
-    (chunks, block_slot)
+    let by_name: std::collections::BTreeSet<String> = files
+        .iter()
+        .filter(|(_, file)| file.temps_by_name)
+        .flat_map(|(_, file)| temps::root_temp_names(&file.root_content))
+        .collect();
+    let root_temps = temp_map
+        .names_by_slot(block_slot)
+        .into_iter()
+        .map(|name| shared_name(name?).filter(|name| by_name.contains(*name)))
+        .map(|name| name.map(str::to_owned))
+        .collect();
+
+    (chunks, root_temps)
 }
 
 /// Lower one knot (its body, stitches, and inline children) into a
@@ -801,7 +814,7 @@ pub fn lower_root_content_for_prelude(
     file_paths: &LookupMap<FileId, String>,
     tables: context::AnalyzerTables<'_>,
     include_targets: &IncludeTargets,
-) -> (Vec<(chunk::ScopeChunk, Vec<crate::Diagnostic>)>, u16) {
+) -> (Vec<LoweredChunk>, Vec<Option<String>>) {
     let resolutions = ResolutionLookup::build(resolutions);
     let struct_ctx = prelude.struct_ctx();
     lower_root_content_chunks(
@@ -832,7 +845,7 @@ pub fn lower_root_content_for_prelude(
 pub fn assemble_program(
     prelude: &LirPrelude,
     chunks: Vec<chunk::ScopeChunk>,
-    root_temp_slots: u16,
+    root_temps: &[Option<String>],
     _index: &SymbolIndex,
     file_paths: &LookupMap<FileId, String>,
 ) -> lir::Program {
@@ -883,8 +896,11 @@ pub fn assemble_program(
         body: root_body,
         children: root_children,
         counting_flags: CountingFlags::empty(),
-        temp_slot_count: root_temp_slots,
-        labeled: false,
+        temps: root_temps
+            .iter()
+            .map(|name| Some(names.intern(name.as_deref()?)))
+            .collect(),
+        label: None,
         inline: false,
         is_function: false,
         local: false,
@@ -913,6 +929,12 @@ pub fn assemble_program(
         // not insertion/hash order.
         file_paths: file_paths.iter().map(|(k, v)| (*k, v.clone())).collect(),
     }
+}
+
+/// The name under which other knots find a temp, which the compiler's own temps
+/// don't have: every file numbers them from 0.
+fn shared_name(name: &str) -> Option<&str> {
+    (!hir::is_synthetic_temp_name(name)).then_some(name)
 }
 
 // ─── Tree-building lowering ─────────────────────────────────────────
@@ -1010,6 +1032,14 @@ fn lower_knot(
         ));
     }
 
+    // A function's frame ends with the call, so it never meets another knot.
+    let by_name = knot.temps_by_name && !knot.is_function;
+    let temps = temp_map
+        .names_by_slot(block_slot)
+        .into_iter()
+        .map(|name| Some(names.intern(shared_name(name.filter(|_| by_name)?)?)))
+        .collect();
+
     lir::Container {
         id: knot_id,
         provenance: knot.ptr,
@@ -1019,8 +1049,8 @@ fn lower_knot(
         body: final_body,
         children,
         counting_flags: CountingFlags::empty(),
-        temp_slot_count: block_slot,
-        labeled: false,
+        temps,
+        label: None,
         inline: false,
         is_function: knot.is_function,
         local: knot.is_local,
@@ -1084,8 +1114,8 @@ fn lower_stitch(
         body,
         children,
         counting_flags: CountingFlags::empty(),
-        temp_slot_count: 0,
-        labeled: false,
+        temps: Vec::new(),
+        label: None,
         inline: false,
         is_function: false,
         local: stitch.is_local,
@@ -1210,8 +1240,8 @@ fn try_lower_variant_line(
                 body: Vec::new(),
                 children: Vec::new(),
                 counting_flags: CountingFlags::VISITS,
-                temp_slot_count: 0,
-                labeled: false,
+                temps: Vec::new(),
+                label: None,
                 inline: false,
                 is_function: false,
                 local: false,
@@ -1366,11 +1396,6 @@ fn lower_block_with_children(
                     .as_ref()
                     .map_or_else(|| format!("g-{}", *gather_counter - 1), |l| l.text.clone());
 
-                let labeled_flag = labeled
-                    .label
-                    .as_ref()
-                    .is_some_and(|label| ctx.lookup_address_id(&label.text).is_some());
-
                 // Lower the labeled block's contents
                 let (mut inner_stmts, mut inner_children) =
                     lower_block_with_children(labeled, ctx, choice_counter, gather_counter);
@@ -1390,8 +1415,8 @@ fn lower_block_with_children(
                     body: inner_stmts,
                     children: inner_children,
                     counting_flags: CountingFlags::empty(),
-                    temp_slot_count: 0,
-                    labeled: labeled_flag,
+                    temps: Vec::new(),
+                    label: labeled.label.as_ref().map(|l| l.text.clone()),
                     inline: true,
                     is_function: false,
                     local: false,
@@ -1478,8 +1503,8 @@ fn lower_block_with_children(
                             body,
                             children: branch_children,
                             counting_flags: CountingFlags::empty(),
-                            temp_slot_count: 0,
-                            labeled: false,
+                            temps: Vec::new(),
+                            label: None,
                             inline: false,
                             is_function: false,
                             local: false,
@@ -1560,8 +1585,8 @@ fn lower_block_with_children(
                             body,
                             children: branch_children,
                             counting_flags: CountingFlags::empty(),
-                            temp_slot_count: 0,
-                            labeled: false,
+                            temps: Vec::new(),
+                            label: None,
                             inline: false,
                             is_function: false,
                             local: false,
@@ -1593,8 +1618,8 @@ fn lower_block_with_children(
                     )],
                     children: wrapper_children,
                     counting_flags: content::sequence_counting_flags(seq),
-                    temp_slot_count: 0,
-                    labeled: false,
+                    temps: Vec::new(),
+                    label: None,
                     inline: false,
                     is_function: false,
                     local: false,
@@ -1807,12 +1832,6 @@ fn build_continuation_container(
         .as_ref()
         .map_or_else(|| format!("g-{gather_index}"), |l| l.text.clone());
 
-    // Check if the gather has a source-level label that resolves.
-    let labeled = continuation
-        .label
-        .as_ref()
-        .is_some_and(|label| ctx.lookup_address_id(&label.text).is_some());
-
     if continuation.stmts.is_empty() && continuation.label.is_none() {
         // Empty continuation with no label — the choice set is the last
         // thing in its enclosing block. At the story's root content this
@@ -1858,8 +1877,8 @@ fn build_continuation_container(
             body,
             children: Vec::new(),
             counting_flags: CountingFlags::empty(),
-            temp_slot_count: 0,
-            labeled: false,
+            temps: Vec::new(),
+            label: None,
             inline: false,
             is_function: false,
             local: false,
@@ -1884,8 +1903,8 @@ fn build_continuation_container(
         body,
         children,
         counting_flags: CountingFlags::empty(),
-        temp_slot_count: 0,
-        labeled,
+        temps: Vec::new(),
+        label: continuation.label.as_ref().map(|l| l.text.clone()),
         inline: false,
         is_function: false,
         local: false,
@@ -2119,12 +2138,6 @@ fn lower_choice_with_child(
         }
     }
 
-    // Check if the choice has a source-level label that resolves.
-    let labeled = choice
-        .label
-        .as_ref()
-        .is_some_and(|label| ctx.lookup_address_id(&label.text).is_some());
-
     let child_name = format!("c-{}", *choice_counter - 1);
     let child = lir::Container {
         id: target,
@@ -2139,8 +2152,8 @@ fn lower_choice_with_child(
         } else {
             CountingFlags::VISITS | CountingFlags::COUNT_START_ONLY
         },
-        temp_slot_count: 0,
-        labeled,
+        temps: Vec::new(),
+        label: choice.label.as_ref().map(|l| l.text.clone()),
         inline: false,
         is_function: false,
         local: false,
@@ -2358,7 +2371,7 @@ fn apply_counting_flags_tree(
         // Labeled containers (gathers with labels like `- (loop)`) need
         // COUNT_START_ONLY so that self-goto loops correctly increment
         // the visit count in the runtime's goto_target handler.
-        if container.labeled {
+        if container.label.is_some() {
             container.counting_flags |= CountingFlags::COUNT_START_ONLY;
         }
     }
@@ -2697,8 +2710,8 @@ fn attach_root_final_gather(children: &mut Vec<lir::Container>, ids: &mut contex
         )],
         children: Vec::new(),
         counting_flags: CountingFlags::empty(),
-        temp_slot_count: 0,
-        labeled: false,
+        temps: Vec::new(),
+        label: None,
         inline: false,
         is_function: false,
         local: false,

@@ -339,6 +339,7 @@ fn garble_file(hir: &mut HirFile) {
         includes,
         module: _,
         joins_weave: _,
+        temps_by_name: _,
         imports: _,
         visibility: _,
         was_directives: _,

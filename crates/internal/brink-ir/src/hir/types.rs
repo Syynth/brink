@@ -110,6 +110,8 @@ pub struct HirFile {
     /// doesn't touch the weave it stands in (#1564). `false` for a `.brink`
     /// file, which can't be `INCLUDE`d.
     pub joins_weave: bool,
+    /// [`Knot::temps_by_name`] for the temps in [`Self::root_content`].
+    pub temps_by_name: bool,
     /// `IMPORT` statements (M-2, docs/modules-spec.md §2). Brink-dialect
     /// only — the dialect gate rejects each under strict-ink. Empty for the
     /// entire pre-modules world.
@@ -1352,6 +1354,12 @@ pub struct Knot {
     /// the body. Covers the whole definition subtree at runtime policy
     /// resolution (`docs/directive-annotations-spec.md`).
     pub is_local: bool,
+    /// Whether the knot shares its temps with other knots by name. A divert
+    /// keeps the call frame, so a story can come back to a knot it has left.
+    /// In ink, that frame has one temp per name: a knot that assigns `n`
+    /// changes the `n` of the knot before it. `false` keeps the two apart, as
+    /// `.brink` does, where each `n` has its own type (#3905).
+    pub temps_by_name: bool,
     /// The `#@effects(…)` assertion directive line at the top of the body,
     /// if any (T2-2, docs/effects-spec.md §10, issue #861).
     pub effects_assertion: Option<EffectsAssertion>,

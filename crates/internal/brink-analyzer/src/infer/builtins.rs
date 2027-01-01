@@ -324,7 +324,7 @@ fn ink_wants(name: &str) -> Vec<Wants> {
 /// What the built-in `name` gives when its arguments have the types `args`.
 /// `Unknown` if that depends on a type that isn't known, and for a function
 /// that gives nothing, such as `push`.
-pub(super) fn gives(name: &str, args: &[Ty]) -> Ty {
+pub(crate) fn gives(name: &str, args: &[Ty]) -> Ty {
     let first = args.first().unwrap_or(&Ty::Unknown);
     let option = |ty| Ty::Option(Box::new(ty));
     let elem = || match first {

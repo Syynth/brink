@@ -392,6 +392,16 @@ VAR prices = #[3, 5]
 A function that you pass to `map`, `filter` and the like has to take what is in
 the array, and return what they need: a `bool` for `filter`.
 
+**A variable has the type of its first value,** also when that is a list item
+or a constant:
+
+```ink,error(E063)
+LIST moods = calm, angry
+VAR mood = calm
+{mood == 2: That can't be right.}
+-> END
+```
+
 **Interpolation is universal, not a coercion.** `{x}` accepts every type
 under both policies — display was never part of the type lattice to begin
 with.

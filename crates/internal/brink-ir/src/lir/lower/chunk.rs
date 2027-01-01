@@ -149,6 +149,9 @@ fn remap_container(c: &mut lir::Container, map: &[NameId]) {
     for p in &mut c.params {
         relocate(&mut p.name, map);
     }
+    for name in c.temps.iter_mut().flatten() {
+        relocate(name, map);
+    }
     remap_stmts(&mut c.body, map);
     for child in &mut c.children {
         remap_container(child, map);

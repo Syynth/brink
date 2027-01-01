@@ -119,6 +119,10 @@ fn verb_name(name: &str) -> Option<&'static str> {
 /// bare-name spelling (`.brink`, issue #1862/#1887: `map(items, double)`) —
 /// against the whole-project effect rows. Returns an `E119` for each
 /// callback whose row provably exceeds pure·silent.
+///
+/// `items.map(double)` may call a field or a function of the story instead.
+/// `is_builtin` says whether the method call at a range is the built-in
+/// function: see [`crate::ufcs`].
 #[must_use]
 pub fn check(
     file: FileId,
@@ -126,6 +130,7 @@ pub fn check(
     index: &SymbolIndex,
     resolutions: &ResolutionMap,
     rows: &BTreeMap<DefinitionId, EffectRow>,
+    is_builtin: &dyn Fn(TextRange) -> bool,
 ) -> Vec<Diagnostic> {
     let by_range = range_map(file, resolutions);
     let is_fn_target = |range: TextRange| is_fn_target_ref(range, &by_range, index);
@@ -147,6 +152,9 @@ pub fn check(
         let Some(row) = rows.get(def) else {
             continue; // no row (an EXTERNAL etc.) — not provable here
         };
+        if site.is_method && !is_builtin(site.call_range) {
+            continue;
+        }
         if let Some(exceedance) = contract_exceedance(row, index) {
             let (role, requirement) = callback_role(site.verb);
             out.push(Diagnostic {
@@ -343,6 +351,8 @@ fn contract_exceedance(row: &EffectRow, index: &SymbolIndex) -> Option<String> {
 /// a native bare-name reference (issue #1887).
 struct ComparatorSite {
     call_range: TextRange,
+    /// `items.map(double)`, not `map(items, double)`.
+    is_method: bool,
     verb: &'static str,
     target_range: TextRange,
     target_name: String,
@@ -554,15 +564,17 @@ fn collect_expr(expr: &Expr, ctx: &CollectCtx<'_>, out: &mut Vec<ComparatorSite>
     match expr {
         Expr::Call(path, args) => {
             let name = path.segments.last().map_or("", |seg| seg.text.as_str());
-            if path.segments.len() == 1
-                && let Some(idx) = callback_arg_index(name)
+            // The receiver of a method call is the first argument.
+            let is_method = path.segments.len() > 1;
+            if let Some(idx) = callback_arg_index(name)
                 && let Some(verb) = verb_name(name)
-                && let Some(arg) = args.get(idx)
+                && let Some(arg) = args.get(idx - usize::from(is_method))
             {
                 match arg {
                     Expr::FnLiteral(fnl) => {
                         out.push(ComparatorSite {
                             call_range: path.range,
+                            is_method,
                             verb,
                             target_range: fnl.target.range,
                             target_name: fnl
@@ -589,6 +601,7 @@ fn collect_expr(expr: &Expr, ctx: &CollectCtx<'_>, out: &mut Vec<ComparatorSite>
                     {
                         out.push(ComparatorSite {
                             call_range: path.range,
+                            is_method,
                             verb,
                             target_range: p.range,
                             target_name: p

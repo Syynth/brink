@@ -214,3 +214,82 @@ fn insta_return_with_expr() {
     let p = parse("~ return x + 1\n");
     insta::assert_snapshot!(format!("{:#?}", p.syntax()));
 }
+
+// ── The rest of the line ────────────────────────────────────────────
+
+/// The errors in `src`, which has to keep all of its text in the tree, and
+/// the text that ended up as story text.
+fn errors_and_text(src: &str) -> (Vec<String>, String) {
+    let p = parse(src);
+    assert_eq!(src, p.syntax().text().to_string());
+    let text = p
+        .syntax()
+        .descendants()
+        .filter(|node| node.kind() == crate::SyntaxKind::TEXT)
+        .map(|node| node.text().to_string())
+        .collect();
+    (p.errors().iter().map(|e| e.message.clone()).collect(), text)
+}
+
+#[test]
+fn leftover_is_an_error_and_not_text() {
+    for line in [
+        "~ x = 2 4",
+        "~ x = 2 text",
+        "~ x = 2 -> k",
+        "~ x = 2 # tag",
+        "~ x = 2 <>",
+        "~ x = 2}",
+        "~ x = 2)",
+        "~ x++ y",
+        "~ temp y = 1 2",
+        "~ return 1 2",
+        "~ f() f()",
+        "~ * 5",
+        "~ , x",
+        "~ # tag",
+        "~ { x = 1 } y",
+    ] {
+        let (errors, text) = errors_and_text(&format!("{line}\nnext\n"));
+        assert_eq!(
+            errors,
+            ["expected end of line after this `~` line"],
+            "{line}"
+        );
+        assert_eq!(text, "next", "{line}");
+    }
+}
+
+#[test]
+fn leftover_in_a_block_stops_at_its_end() {
+    let (errors, text) = errors_and_text("{x:\n  ~ x = 2 3 }\nnext\n");
+    assert_eq!(errors, ["expected end of line after this `~` line"]);
+    assert_eq!(text, "next");
+    check("{x:\n  ~ x = 2 }\nnext\n");
+    check("{x:\n  - 1: ~ x = 2 }\nnext\n");
+}
+
+/// What made the statement end early is already reported.
+#[test]
+fn leftover_after_an_error_is_not_reported_again() {
+    let (errors, text) = errors_and_text("~ f(1 2)\nnext\n");
+    assert_eq!(errors, ["expected R_PAREN"]);
+    assert_eq!(text, "next");
+}
+
+#[test]
+fn a_comment_is_not_leftover() {
+    check("~ x = 2 // comment\n");
+    check("~ x = 2 /* comment */\n");
+    check("~ x = 2 /* a\nb */\n");
+}
+
+#[test]
+fn an_assignment_needs_a_value() {
+    for line in ["~ x =", "~ x += ", "~ temp y =", "~ { x = }"] {
+        let (errors, _) = errors_and_text(&format!("{line}\nnext\n"));
+        assert_eq!(errors, ["expected a value to assign"], "{line}");
+    }
+    let (errors, _) = errors_and_text("~ temp y\n");
+    assert_eq!(errors, ["expected assignment operator"]);
+}

@@ -50,14 +50,14 @@
 //! the existing paths).
 
 mod body;
-mod builtins;
+pub(crate) mod builtins;
 mod effects;
 mod graph;
 mod intrinsics;
 pub(crate) mod operators;
 mod ty;
 
-pub(crate) use intrinsics::{intrinsic_effects, intrinsic_returns_option};
+pub(crate) use intrinsics::intrinsic_effects;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -211,6 +211,11 @@ pub struct BodyTypes {
     /// Arguments that a built-in function can't use. Recorded
     /// unconditionally; reported only by strict mode.
     pub builtin_mismatches: Vec<BuiltinMismatch>,
+    /// The type of each call and of each lambda or `#fn(…)`, if it is known.
+    /// A call has the range of the name that is called (`HirPath::range`), the
+    /// others their whole range. `structs::classify_expr_ty` works out the
+    /// types of other expressions, but these need inference.
+    pub expr_types: BTreeMap<(u32, u32), Ty>,
     /// Issue #1994 (RULED 2026-08-01, closing #1932): a lambda's own
     /// written param/return annotation disagreeing with its body-derived
     /// type — see [`LambdaAnnotationMismatch`]'s own doc for why this is a
@@ -279,10 +284,10 @@ pub struct UnknownFieldRead {
 }
 
 /// `a["x"]` on an array or `m[1.5]` on a map, read or written: an index that
-/// stops the story whatever the array or map holds.
+/// stops the story whatever the array or map holds. Also a key of a new map.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexMismatch {
-    /// The whole expression, `a["x"]`.
+    /// The whole expression, `a["x"]`, or the key of a new map.
     pub range: TextRange,
     /// What is indexed.
     pub base: Ty,
@@ -1423,6 +1428,7 @@ fn solve_one_batch(
                     index_mismatches: result.index_mismatches,
                     operator_mismatches: result.operator_mismatches,
                     builtin_mismatches: result.builtin_mismatches,
+                    expr_types: result.expr_types,
                     lambda_annotation_mismatches: result.lambda_annotation_mismatches,
                     ufcs_call_args: result.ufcs_call_args,
                     lambda_escapes: result.lambda_escapes,

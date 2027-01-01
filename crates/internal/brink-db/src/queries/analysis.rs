@@ -967,6 +967,13 @@ pub(crate) fn comparator_contract_diagnostics_query(
         index,
         file_resolutions,
         &rows,
+        &|range| {
+            let verdict = ufcs_resolution_query(db, project).table.get(file_id, range);
+            matches!(
+                verdict,
+                Some(brink_ir::lir::UfcsVerdict::PreludeDesugar { .. })
+            )
+        },
     ))
 }
 

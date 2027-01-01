@@ -1,0 +1,116 @@
+{
+  "steps": [
+    {
+      "text": "After the tunnel: side 1, room 1.\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {
+        "rounds": 1
+      },
+      "visit_changes": {
+        "main": 1,
+        "side": 1,
+        "side.room": 1
+      },
+      "turn_index": 0
+    },
+    {
+      "text": "After the thread: side 2, door 1.\n",
+      "tags": [],
+      "outcome": {
+        "Choices": {
+          "presented": [
+            {
+              "text": "Open 2",
+              "index": 0,
+              "tags": []
+            },
+            {
+              "text": "Knock 2",
+              "index": 1,
+              "tags": []
+            }
+          ],
+          "selected": 0
+        }
+      },
+      "variable_changes": {},
+      "visit_changes": {
+        "side": 2,
+        "side.door": 1
+      },
+      "turn_index": 0
+    },
+    {
+      "text": "Open 2\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "Opened: main 1, side 2, door 1.\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "After the tunnel: side 3, room 2.\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {
+        "rounds": 2
+      },
+      "visit_changes": {
+        "main": 2,
+        "side": 3,
+        "side.room": 2
+      },
+      "turn_index": 1
+    },
+    {
+      "text": "After the thread: side 4, door 2.\n",
+      "tags": [],
+      "outcome": {
+        "Choices": {
+          "presented": [
+            {
+              "text": "Knock 4",
+              "index": 0,
+              "tags": []
+            }
+          ],
+          "selected": 0
+        }
+      },
+      "variable_changes": {},
+      "visit_changes": {
+        "side": 4,
+        "side.door": 2
+      },
+      "turn_index": 1
+    },
+    {
+      "text": "Knock 4\n",
+      "tags": [],
+      "outcome": "Ended",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 2
+    }
+  ],
+  "outcome": "Ended",
+  "choice_path": [
+    0,
+    0
+  ],
+  "initial_state": {
+    "variables": {
+      "rounds": 0
+    },
+    "turn_index": 0
+  }
+}

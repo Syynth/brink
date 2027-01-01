@@ -73,6 +73,38 @@ fn signature_memo_survives_unrelated_file_body_edit() {
     );
 }
 
+/// A global that starts with a constant has the constant's type (#3887), so an
+/// edit of the constant's file changes the errors in the global's file.
+#[test]
+fn a_global_follows_a_constant_in_another_file() {
+    let mut db = ProjectDb::new();
+    let main = db.set_file(
+        "main.ink",
+        "INCLUDE k.ink\nVAR m = K\n{m == \"a\": x}\n-> END\n".to_owned(),
+    );
+    db.set_file("k.ink", "CONST K = 1\n".to_owned());
+    db.set_entry("main.ink");
+    db.set_analysis_options(AnalysisOptions {
+        dialect: brink_db::Dialect::Brink,
+        types: Some(brink_db::TypePolicy::Strict),
+        ..AnalysisOptions::default()
+    });
+    let errors = |db: &ProjectDb| {
+        let found = db.diagnostics(main).expect("main.ink is in the project");
+        found.iter().map(|d| d.code).collect::<Vec<_>>()
+    };
+    assert_eq!(errors(&db), [DiagnosticCode::E063]);
+    let before = db.signature(def_named(&db, "m")).expect("m");
+
+    db.update_file("k.ink", "CONST K = \"b\"\n".to_owned());
+    assert_eq!(errors(&db), []);
+    let text = db.signature(def_named(&db, "m")).expect("m");
+    assert_ne!(before.value_ty, text.value_ty);
+
+    db.update_file("k.ink", "\nCONST K = 2\n".to_owned());
+    assert_eq!(errors(&db), [DiagnosticCode::E063]);
+}
+
 /// FG-1 §3: `type_inference_query` must be re-sourced off
 /// `resolution_index_query` + per-file `resolve_query`, not `analysis_query`
 /// — otherwise an edit that only changes `AnalysisResult`'s diagnostics

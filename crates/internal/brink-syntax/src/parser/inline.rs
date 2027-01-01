@@ -2,7 +2,7 @@ use crate::SyntaxKind::{
     self, AMP, BACKSLASH, BANG, BLOCK_COMMENT, BRANCH_CONTENT, BRANCHLESS_COND_BODY, COLON,
     CONDITIONAL_WITH_EXPR, DIVERT, DOLLAR, ELSE_BRANCH, EOF, ESCAPE, GLUE, GLUE_NODE, HASH,
     IMPLICIT_SEQUENCE, INLINE_BRANCHES_COND, INLINE_BRANCHES_SEQ, INLINE_LOGIC, INNER_EXPRESSION,
-    KW_CYCLE, KW_ELSE, KW_ONCE, KW_SHUFFLE, KW_STOPPING, KW_TODO, L_BRACE, LINE_COMMENT, MINUS,
+    KW_CYCLE, KW_ELSE, KW_ONCE, KW_SHUFFLE, KW_STOPPING, L_BRACE, LINE_COMMENT, MINUS,
     MULTILINE_BLOCK, MULTILINE_BRANCH_BODY, MULTILINE_BRANCH_COND, MULTILINE_BRANCH_SEQ,
     MULTILINE_BRANCHES_COND, MULTILINE_BRANCHES_SEQ, MULTILINE_CONDITIONAL, NEWLINE, PIPE, PLUS,
     R_BRACE, SEQUENCE_SYMBOL_ANNOTATION, SEQUENCE_WITH_ANNOTATION, SEQUENCE_WORD_ANNOTATION, STAR,
@@ -216,10 +216,21 @@ fn conditional_body(p: &mut Parser<'_, '_>) {
 // ── Sequence with annotation ────────────────────────────────────────
 
 fn at_sequence_annotation(p: &Parser<'_, '_>) -> bool {
-    matches!(
-        p.current(),
-        AMP | BANG | TILDE | DOLLAR | KW_STOPPING | KW_CYCLE | KW_SHUFFLE | KW_ONCE
-    )
+    matches!(p.current(), AMP | BANG | TILDE | DOLLAR) || at_sequence_words(p)
+}
+
+/// `once:`, `shuffle once:` and the like. Without the `:` they're ordinary
+/// words, as in `{once|twice}`, or names, as in `{cycle > 2: …}`.
+fn at_sequence_words(p: &Parser<'_, '_>) -> bool {
+    let mut words = 0;
+    while is_sequence_word(p.nth_keyword(words)) {
+        words += 1;
+    }
+    words > 0 && p.nth(words) == COLON
+}
+
+fn is_sequence_word(kind: SyntaxKind) -> bool {
+    matches!(kind, KW_STOPPING | KW_CYCLE | KW_SHUFFLE | KW_ONCE)
 }
 
 /// Parse a sequence with annotation.
@@ -239,18 +250,12 @@ fn sequence_with_annotation(p: &mut Parser<'_, '_>) {
             }
             p.finish_node();
         }
-        KW_STOPPING | KW_CYCLE | KW_SHUFFLE | KW_ONCE => {
+        _ if at_sequence_words(p) => {
             p.start_node(SEQUENCE_WORD_ANNOTATION);
-            p.bump(); // first keyword
-            loop {
+            while is_sequence_word(p.keyword()) {
+                p.bump_keyword();
                 p.skip_ws();
-                if matches!(p.current(), KW_STOPPING | KW_CYCLE | KW_SHUFFLE | KW_ONCE) {
-                    p.bump();
-                } else {
-                    break;
-                }
             }
-            p.skip_ws();
             p.expect(COLON);
             p.finish_node();
         }
@@ -466,7 +471,7 @@ fn branchless_cond_body(p: &mut Parser<'_, '_>) {
             // stops at an unmatched `R_BRACE` too, so `TODO: fix }` on the
             // block's last line doesn't swallow the closing brace (PR
             // #3367 review).
-            KW_TODO if at_line_start => {
+            _ if at_line_start && super::story::at_author_warning(p, true) => {
                 super::story::author_warning_in_branch(p);
                 p.skip_ws();
                 at_line_start = true;
@@ -478,7 +483,7 @@ fn branchless_cond_body(p: &mut Parser<'_, '_>) {
             }
             TILDE if at_line_start => {
                 p.skip_ws();
-                super::logic::logic_line(p);
+                super::logic::logic_line(p, true);
                 // Logic lines may consume their trailing newline, leaving
                 // us at the start of the next line — strip indentation.
                 p.skip_ws();
@@ -627,7 +632,7 @@ fn multiline_branch_body(p: &mut Parser<'_, '_>) {
             // on its own — `multiline_branch_text` doesn't stop on
             // `KW_TODO` — so without this guard the arm fires mid-sentence
             // too; the guard, not the text scanner, is what keeps it out).
-            KW_TODO if at_line_start => {
+            _ if at_line_start && super::story::at_author_warning(p, true) => {
                 super::story::author_warning_in_branch(p);
                 at_line_start = true;
             }
@@ -637,7 +642,7 @@ fn multiline_branch_body(p: &mut Parser<'_, '_>) {
             }
             TILDE if at_line_start => {
                 p.skip_ws();
-                super::logic::logic_line(p);
+                super::logic::logic_line(p, true);
                 at_line_start = true;
             }
             L_BRACE => {

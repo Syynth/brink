@@ -2,8 +2,9 @@
 //! read a `.brink` file as ink and write the result back over it (issue #3855).
 
 use std::fs;
+use std::io::Write as _;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 const NATIVE: &str = "flow main() {\n    Hi.\n  -> END\n}\n";
 const UNFORMATTED_INK: &str = "===  start\nHi.\n->  END\n";
@@ -65,4 +66,22 @@ fn a_brink_file_with_syntax_errors_is_left_alone_and_the_others_are_not() {
     assert!(said.contains("b.brink: left as it was"), "{said}");
     assert_eq!(read(&dir, "b.brink"), broken);
     assert_ne!(read(&dir, "a.ink"), UNFORMATTED_INK);
+}
+
+#[test]
+fn stdin_is_formatted_as_ink() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_brink"))
+        .args(["fmt", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"===k===\nHi.\n-> END\n").unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "=== k ===\n    Hi.\n    -> END\n"
+    );
 }

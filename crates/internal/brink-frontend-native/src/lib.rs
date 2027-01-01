@@ -324,6 +324,7 @@ pub fn lower_with_conventions(
         // "THE TREE IS THE COMPILATION UNIVERSE") — always empty.
         includes: Vec::new(),
         joins_weave: false,
+        temps_by_name: false,
         // The current name is a project-layer, path-derived fact
         // (`module_map_query`); this node exists only for a `@[was]` rename
         // record (name left empty — see judgment call #7 and [`module`]).

@@ -43,6 +43,15 @@ pub struct ContainerDef {
     /// the pre-T1c arity-check field, the metadata is additive). The converter
     /// reference pipeline leaves this empty.
     pub params: Vec<ParamMeta>,
+    /// The temps of a knot by slot, parameters included; its stitches use the
+    /// same slots. Also set on the root container.
+    ///
+    /// A divert to another knot keeps the call frame, and each knot numbers
+    /// its slots from 0. This list tells the runtime how many places the knot
+    /// needs in that frame, and which temps it shares with other knots: those
+    /// with the same name. A `None` is private to its knot, as the locals of a
+    /// `.brink` flow and the temps the compiler made are. `.inkb` v12 (#3905).
+    pub temp_names: Vec<Option<NameId>>,
     /// Compiled scope default: `true` for a flow-private (`#@local`) knot or
     /// stitch. Only ever set on scope-owning containers; subtree coverage of
     /// interior containers is resolved by the runtime at policy resolution

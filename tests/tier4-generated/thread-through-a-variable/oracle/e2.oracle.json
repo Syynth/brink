@@ -1,0 +1,79 @@
+{
+  "steps": [
+    {
+      "text": "Hall.\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {
+        "hall": 1
+      },
+      "turn_index": 0
+    },
+    {
+      "text": "A green garden.\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {
+        "garden": 1
+      },
+      "turn_index": 0
+    },
+    {
+      "text": "After both threads: hall 1, garden 1.\n",
+      "tags": [],
+      "outcome": {
+        "Choices": {
+          "presented": [
+            {
+              "text": "Go to the hall",
+              "index": 0,
+              "tags": []
+            },
+            {
+              "text": "Go to the garden",
+              "index": 1,
+              "tags": []
+            },
+            {
+              "text": "Stay",
+              "index": 2,
+              "tags": []
+            }
+          ],
+          "selected": 2
+        }
+      },
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "Stay\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "Stayed.\n",
+      "tags": [],
+      "outcome": "Ended",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    }
+  ],
+  "outcome": "Ended",
+  "choice_path": [
+    2
+  ],
+  "initial_state": {
+    "variables": {
+      "place": "hall"
+    },
+    "turn_index": 0
+  }
+}

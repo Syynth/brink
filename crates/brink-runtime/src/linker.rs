@@ -68,6 +68,8 @@ pub fn link(
             params: cdef.params.clone(),
             scope_table_idx,
             scope_id: cdef.scope_id,
+            scopes: [container_map.get(&cdef.scope_id).copied(), None],
+            temp_names: cdef.temp_names.clone(),
         });
     }
 
@@ -232,6 +234,8 @@ pub fn link(
         }
     }
 
+    link_stitches_to_knots(&mut containers, &address_by_path);
+
     // Compiled `#@local` knot/stitch defaults — the base layer of policy
     // resolution. Sorted by path so a knot expands before its stitches.
     let mut local_scope_defaults: Vec<(String, DefinitionId)> = Vec::new();
@@ -354,6 +358,33 @@ fn link_static_operands(
         code.push(linked);
     }
     LinkTables { code, targets }
+}
+
+/// Complete [`LinkedContainer::scopes`]: a stitch, and everything in it, is
+/// also part of the stitch's knot.
+///
+/// A stitch is the only scope whose parent in the path table (`knot` for
+/// `knot.stitch`) is a scope too.
+fn link_stitches_to_knots(
+    containers: &mut [LinkedContainer],
+    address_by_path: &HashMap<String, PathTarget>,
+) {
+    let scope_at = |path: &str| {
+        let target = address_by_path.get(path)?;
+        let container = containers.get(target.container_idx as usize)?;
+        (target.byte_offset == 0 && container.scope_id == target.id).then_some(target.container_idx)
+    };
+    let mut knot_of: HashMap<u32, u32> = map_with_capacity(0);
+    for path in address_by_path.keys() {
+        if let Some((parent, _)) = path.rsplit_once('.')
+            && let (Some(stitch), Some(knot)) = (scope_at(path), scope_at(parent))
+        {
+            knot_of.insert(stitch, knot);
+        }
+    }
+    for container in containers {
+        container.scopes[1] = container.scopes[0].and_then(|own| knot_of.get(&own).copied());
+    }
 }
 
 #[cfg(test)]

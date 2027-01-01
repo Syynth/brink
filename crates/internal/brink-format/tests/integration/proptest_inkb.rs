@@ -361,9 +361,10 @@ fn arb_container_with_lines() -> impl Strategy<Value = (ContainerDef, ScopeLineT
         prop::collection::vec(arb_line_entry(), 0..4),
         any::<u8>(),
         any::<bool>(),
+        prop::collection::vec(prop::option::of(any::<u16>().prop_map(NameId)), 0..4),
     )
         .prop_map(
-            |(id, bytecode, counting_flags, lines, param_count, local)| {
+            |(id, bytecode, counting_flags, lines, param_count, local, temp_names)| {
                 let def = ContainerDef {
                     id,
                     scope_id: id,
@@ -374,6 +375,7 @@ fn arb_container_with_lines() -> impl Strategy<Value = (ContainerDef, ScopeLineT
                     param_count,
                     params: Vec::new(),
                     local,
+                    temp_names,
                 };
                 let lt = ScopeLineTable {
                     scope_id: id,
@@ -526,7 +528,7 @@ proptest! {
         prop_assert_eq!(index.file_size as usize, buf.len());
 
         // Correct version.
-        prop_assert_eq!(index.version, 10);
+        prop_assert_eq!(index.version, 12);
 
         // The 14 mandatory sections in canonical order, plus the optional
         // LineVariantGroups section (#3273) exactly when the story carries

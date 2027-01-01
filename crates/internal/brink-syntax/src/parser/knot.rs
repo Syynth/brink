@@ -130,8 +130,8 @@ fn knot_param_decl(p: &mut Parser<'_, '_>) {
         p.bump();
         p.skip_ws();
     }
-    if p.current() == KW_REF {
-        p.bump();
+    if p.keyword() == KW_REF {
+        p.bump_keyword();
         p.skip_ws();
     }
     p.start_node(IDENTIFIER);

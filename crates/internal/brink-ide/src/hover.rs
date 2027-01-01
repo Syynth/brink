@@ -365,20 +365,22 @@ fn head_line(ctx: &SectionCtx) -> String {
     let (params_str, ret_str) = signature_strs(info, ctx.meta, ctx.db);
     let inferred_local_str = inferred_local_type_str(ctx.analysis, ctx.db, info);
 
-    // Initializer info: `health: int`, `SPEED: float = 0.5`.
-    let value_str = ctx
-        .meta
-        .and_then(|m| m.value.as_ref())
-        .map_or(String::new(), |v| {
-            let mut s = String::new();
-            if let Some(ty) = &v.ty {
-                let _ = write!(s, ": {}", ty.name());
-            }
-            if let Some(text) = &v.value_text {
-                let _ = write!(s, " = {text}");
-            }
-            s
-        });
+    // The type and first value of a global: `health: int`, `SPEED: float = 0.5`.
+    let is_global = matches!(
+        info.kind,
+        brink_ir::SymbolKind::Variable | brink_ir::SymbolKind::Constant
+    );
+    let mut value_str = is_global
+        .then(|| ctx.db.signature(info.id)?.value_ty.clone())
+        .flatten()
+        // `fn_value_section` shows this one.
+        .filter(|ty| !matches!(ty, brink_analyzer::Ty::Fn(..)))
+        .map_or_default(|ty| format!(": {}", ty.display()));
+    if let Some(value) = ctx.meta.and_then(|m| m.value.as_ref())
+        && let Some(text) = &value.value_text
+    {
+        let _ = write!(value_str, " = {text}");
+    }
     let kind_tag = ctx.meta.map_or(String::new(), |m| match m.kind {
         brink_ir::ExternalKind::Plain => String::new(),
         brink_ir::ExternalKind::Query => " [query]".to_string(),
@@ -934,6 +936,23 @@ VAR healer = 0
             content.contains("fn heal(ref hp = player_hp, amount)"),
             "{content}"
         );
+    }
+
+    /// The type that the checks use, not only the type of a literal (#3887).
+    #[test]
+    fn hover_shows_the_type_of_any_global() {
+        let src = "LIST moods = sad, happy\nCONST K = 3\nVAR a = sad\nVAR b = K\n\
+                   VAR c: Option<int> = none\nCONST d = K + 0.5\n-> END\n";
+        for (at, expected) in [
+            ("K = 3", "`K: int = 3`"),
+            ("a = sad", "`a: List<moods>`"),
+            ("b = K", "`b: int`"),
+            ("c: Option", "`c: Option<int>`"),
+            ("d = K", "`d: float`"),
+        ] {
+            let content = hover_at(src, at);
+            assert!(content.contains(expected), "{content}");
+        }
     }
 
     #[test]

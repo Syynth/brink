@@ -654,6 +654,7 @@ mod tests {
             cue_names: Vec::new(),
             claim_handlers: Vec::new(),
             dispatch_handlers: Vec::new(),
+            temps_by_name: true,
         }
     }
 

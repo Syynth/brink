@@ -198,6 +198,20 @@ pub(crate) struct LinkedContainer {
     /// frame's declared locals stay live in its `temps` regardless of which
     /// child container the current leaf position sits in.
     pub scope_id: DefinitionId,
+    /// The stitch and knot this container is part of, by container index. A
+    /// knot or stitch is part of itself. A divert to this container visits each
+    /// of them that the story isn't already in (`vm::count_divert`).
+    pub scopes: [Option<u32>; 2],
+    /// [`brink_format::ContainerDef::temp_names`], for the root and for knots.
+    pub temp_names: Vec<Option<NameId>>,
+}
+
+impl LinkedContainer {
+    /// The knot this container is part of, or the root: what its temp slots
+    /// belong to.
+    pub fn knot(&self) -> Option<u32> {
+        self.scopes[1].or(self.scopes[0])
+    }
 }
 
 pub(crate) struct GlobalSlot {

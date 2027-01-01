@@ -1197,6 +1197,17 @@ fn decode_container(buf: &[u8], off: &mut usize) -> Result<ContainerDef, DecodeE
         });
     }
 
+    let temp_count = read_u16(buf, off)? as usize;
+    let mut temp_names = Vec::with_capacity(safe_capacity(temp_count, buf.len(), *off, 1));
+    for _ in 0..temp_count {
+        let named = read_u8(buf, off)? != 0;
+        temp_names.push(if named {
+            Some(NameId(read_u16(buf, off)?))
+        } else {
+            None
+        });
+    }
+
     let bytecode_len = read_u32(buf, off)? as usize;
     if *off + bytecode_len > buf.len() {
         return Err(DecodeError::UnexpectedEof);
@@ -1213,6 +1224,7 @@ fn decode_container(buf: &[u8], off: &mut usize) -> Result<ContainerDef, DecodeE
         path_hash,
         param_count,
         params,
+        temp_names,
         local,
     })
 }
