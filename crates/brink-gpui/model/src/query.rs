@@ -1611,17 +1611,17 @@ fn promote(
     knot: &str,
     stitch: &str,
 ) -> StructuralOutcome {
-    let Some((id, source, analysis)) = structural_parts(session, path) else {
+    let Some(file) = session.open_file(path) else {
         return StructuralOutcome::Refused(format!("{path} is not in this project."));
     };
-    match brink_ide::structural_move::promote_stitch_to_knot(&source, analysis, id, knot, stitch) {
+    match brink_ide::structural_move::promote_stitch_to_knot(file, knot, stitch) {
         Ok(result) => plan(
             session,
             path,
             format!("Promoted `{stitch}` to a knot"),
             result,
         ),
-        Err(e) => StructuralOutcome::Refused(format!("{e:?}")),
+        Err(e) => StructuralOutcome::Refused(e.to_string()),
     }
 }
 
@@ -1632,25 +1632,25 @@ fn demote(
     knot: &str,
     into: Option<&str>,
 ) -> StructuralOutcome {
-    let Some((id, source, analysis)) = structural_parts(session, path) else {
+    let Some(file) = session.open_file(path) else {
         return StructuralOutcome::Refused(format!("{path} is not in this project."));
     };
     let Some(dest) = into
         .map(str::to_owned)
-        .or_else(|| preceding_knot(&source, knot))
+        .or_else(|| brink_ide::structural_move::preceding_knot(file, knot))
     else {
         return StructuralOutcome::Refused(format!(
             "`{knot}` is the first knot in {path} — there is nothing above it to demote into."
         ));
     };
-    match brink_ide::structural_move::demote_knot_to_stitch(&source, analysis, id, knot, &dest) {
+    match brink_ide::structural_move::demote_knot_to_stitch(file, knot, &dest) {
         Ok(result) => plan(
             session,
             path,
             format!("Demoted `{knot}` into `{dest}`"),
             result,
         ),
-        Err(e) => StructuralOutcome::Refused(format!("{e:?}")),
+        Err(e) => StructuralOutcome::Refused(e.to_string()),
     }
 }
 
@@ -1743,10 +1743,10 @@ fn move_stitch(
     stitch: &str,
     dest: &str,
 ) -> StructuralOutcome {
-    let Some((id, source, analysis)) = structural_parts(session, path) else {
+    let Some(file) = session.open_file(path) else {
         return StructuralOutcome::Refused(format!("{path} is not in this project."));
     };
-    match brink_ide::structural_move::move_stitch(&source, analysis, id, knot, stitch, dest) {
+    match brink_ide::structural_move::move_stitch(file, knot, stitch, dest) {
         Ok(result) => plan(
             session,
             path,
@@ -1767,13 +1767,13 @@ fn reorder(
     up: bool,
 ) -> StructuralOutcome {
     use brink_ide::structural_move::{Direction, reorder_knot, reorder_stitch};
-    let Some((_, source, _)) = structural_parts(session, path) else {
+    let Some(file) = session.open_file(path) else {
         return StructuralOutcome::Refused(format!("{path} is not in this project."));
     };
     let direction = if up { Direction::Up } else { Direction::Down };
     let moved = match stitch {
-        Some(stitch) => reorder_stitch(&source, knot, stitch, direction),
-        None => reorder_knot(&source, knot, direction),
+        Some(stitch) => reorder_stitch(file, knot, stitch, direction),
+        None => reorder_knot(file, knot, direction),
     };
     let what = stitch.unwrap_or(knot);
     match moved {
@@ -1785,29 +1785,6 @@ fn reorder(
         ),
         Err(e) => StructuralOutcome::Refused(e.to_string()),
     }
-}
-
-/// The knot declared immediately before `knot` in `source`, by the file's
-/// own order.
-fn preceding_knot(source: &str, knot: &str) -> Option<String> {
-    let parse = brink_syntax::parse(source);
-    let names: Vec<String> = parse
-        .tree()
-        .knots()
-        .filter_map(|k| k.header().and_then(|h| h.name()))
-        .collect();
-    let at = names.iter().position(|n| n == knot)?;
-    at.checked_sub(1).map(|before| names[before].clone())
-}
-
-fn structural_parts<'a>(
-    session: &'a brink_ide::session::IdeSession,
-    path: &str,
-) -> Option<(brink_ir::FileId, String, &'a brink_analyzer::AnalysisResult)> {
-    let id = session.file_id(path)?;
-    let source = session.source(id)?.to_owned();
-    let analysis = session.analysis()?;
-    Some((id, source, analysis))
 }
 
 /// Run the safe-by-default gate over a structural result and package it.

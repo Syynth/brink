@@ -256,6 +256,8 @@ pub(crate) struct Project {
     /// the identical policy without needing its own copy of the raw CLI
     /// flags.
     lint_overrides: LintOverrides,
+    /// The project's `[project] indent`.
+    indent: Option<u8>,
 }
 
 impl Project {
@@ -313,6 +315,7 @@ impl Project {
             analysis,
             entry_id,
             lint_overrides: lints.clone(),
+            indent: crate::project_indent(entry),
         })
     }
 
@@ -799,6 +802,15 @@ impl Project {
         Ok((id, src))
     }
 
+    /// The file `id`, for an editor tool to work on.
+    pub(super) fn open_file(&self, id: FileId) -> brink_ide::OpenFile<'_> {
+        brink_ide::OpenFile {
+            db: self.driver.db(),
+            file: id,
+            indent: self.indent,
+        }
+    }
+
     /// Resolve a knot name to the file that declares it (and that file's source).
     pub(super) fn knot_file(&self, knot: &str) -> Result<(FileId, String), String> {
         let sym = self.resolve_unique(knot, Some(KindFilter::Knot))?;
@@ -967,6 +979,7 @@ pub(super) fn load_git_baseline(
         analysis,
         entry_id,
         lint_overrides: lints.clone(),
+        indent: crate::project_indent(entry),
     })
 }
 

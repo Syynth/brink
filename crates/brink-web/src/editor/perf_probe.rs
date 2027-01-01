@@ -457,6 +457,9 @@ fn code_actions_decomposition() {
     let n = N as f64;
 
     let src = read(LARGE);
+    let mut session = brink_ide::session::IdeSession::new();
+    session.update_and_analyze("main.ink", src.clone());
+    let file = session.open_file("main.ink").expect("just added");
 
     let (mut parse_ms, mut fmt_ms, mut whole_ms) = (0.0, 0.0, 0.0);
     for _ in 0..N {
@@ -465,7 +468,7 @@ fn code_actions_decomposition() {
         let t1 = crate::perf::now_ms();
         std::hint::black_box(brink_tools_ink::format(&src, "    "));
         let t2 = crate::perf::now_ms();
-        std::hint::black_box(brink_ide::code_actions::code_actions(&src, src.len() / 2));
+        std::hint::black_box(brink_ide::code_actions::code_actions(file, src.len() / 2));
         whole_ms += crate::perf::now_ms() - t2;
         parse_ms += t1 - t0;
         fmt_ms += t2 - t1;

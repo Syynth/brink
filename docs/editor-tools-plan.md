@@ -101,9 +101,20 @@ Fixes #3856.
 - Lines that end with a divert are reached with `-> name`, not a tunnel.
 - The breakage check behind every structural tool also reports syntax errors.
 
-**5. Delete, reorder, sort, move, promote, demote.**
+**5. Delete, reorder, sort, move, promote, demote.** *Done.* What a file declares and
+what refers to it comes from the HIR, so the order, the refusals and the changed
+references are decided once. A language adds two things for all six tools together:
+which text belongs to a declaration (`region`), and that text rewritten for another
+level (`relevel`). Fixes #3904, #2720 and #2694.
 
-*Behaviour:* these start working on `.brink`.
+*Behaviour:*
+
+- These work in `.brink`.
+- Docs (`///`) and annotations above a declaration travel with it. So does its indent.
+- A function can't be demoted or have something moved into it, and `flow main()`
+  can't be demoted. Each of these used to give a broken or empty story.
+- References inside a moved stitch are updated too, and a tool refuses if a
+  reference would silently go somewhere else.
 
 **6. Quick fixes.** Fixes for ink-only problems (`#@…` tags, a bare `~`) move to
 `brink-tools-ink` whole. The others decide in `brink-ide`.
@@ -122,6 +133,8 @@ After step 4, and again during step 5, look at what a language has to provide. I
 each tool adds its own entry, the decisions are ending up on the wrong side. Then
 stop and rethink, rather than move the rest.
 
+Checked in step 5: six tools needed two entries.
+
 ## Decided with the plan
 
 1. **Two brackets opened on one line** (`{? {`, a lambda inside a call): indent
@@ -138,9 +151,9 @@ stop and rethink, rather than move the rest.
 - **Saved games (step 2).** Answered: a saved game can hold a lambda's internal
   name, which contains its position in the file. So formatting can make an old save
   lose a lambda, as any other edit above it already does.
-- **Order (step 5).** Moving a stitch in ink can change the story, because a knot
-  with no text of its own starts at its first stitch. Find out what order means
-  for nested flows in `.brink` before offering reorder and sort there.
+- **Order (step 5).** Answered: in `.brink`, a flow never starts at a flow inside
+  it, so order means nothing there. In ink a knot with no text of its own starts at
+  its first stitch, so sorting its stitches can change the story, as it always could.
 
 ## What needs you
 

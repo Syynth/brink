@@ -392,17 +392,9 @@ const ALT_STITCHES =
   "=== one ===\nFirst.\n= a\nA.\n=> x\nStill a.\n= > y\nStill a too.\n=c\nC.\n  = b\nB.\n\n=== two ===\nSecond.\n";
 
 /**
- * A file with NO trailing newline at all, byte-identical to the Rust
- * driver's `NO_TRAILING_NEWLINE`. Every other source fixture above ends in
- * `\n`, which is structurally why the TRAILING newline-insertion guards on
- * `move_stitch`/`promote_stitch` stayed unpinned (#2739, the TRAILING half
- * of #2730 — that fixture named only the LEADING `needs_newline_before`/
- * `needs_nl` guard). Stitch `b` is the file's own last byte: moving it (or
- * promoting it) inserts content with nothing but EOF or the next header
- * following, exercising `structural_move.rs`'s `needs_newline_after`
- * (`move_stitch`) and `!promoted_text.ends_with('\n')`
- * (`promote_stitch_to_knot`) guards, which `ALT_FENCES`'s `three` boundary
- * cannot: `three` is only ever the DESTINATION there, never the thing moved.
+ * A file with NO trailing newline at all, byte-identical to the Rust driver's
+ * `NO_TRAILING_NEWLINE`. Stitch `b` is the file's own last byte, so moving or
+ * promoting it has to add a line break after it (#2739).
  */
 const NO_TRAILING_NEWLINE = "=== one ===\nFirst.\n=== two ===\nSecond.\n= b\nB.";
 
@@ -1129,11 +1121,8 @@ const acceptanceCases: Array<{ key: string; call: () => string }> = [
     key: "demote_knot:alt-stitch-indented",
     call: () => sessionWith({ "main.ink": ALT_STITCHES }).demote_knot("main.ink", "two", "one"),
   },
-  // ── #2730 (follow-up from #2725's review): `move_stitch`/`demote_knot`
-  // driven into ALT_FENCES's `three`, whose region ends in a bare two-space
-  // indent glued from `four`'s header (#2703) — unlike the `  = b` cases
-  // above, this insertion point is NOT already newline-terminated, so it is
-  // where a missing `needs_newline_before`/`needs_nl` guard would show.
+  // ── Into ALT_FENCES's `three`, which has the indented header of `four` after it.
+  // The indent has to stay with `four` (#2703, #2720, #2730).
   {
     key: "move_stitch:alt-fence-three-boundary",
     call: () => sessionWith({ "main.ink": ALT_FENCES }).move_stitch("main.ink", "one", "a", "three"),
@@ -1142,10 +1131,7 @@ const acceptanceCases: Array<{ key: string; call: () => string }> = [
     key: "demote_knot:alt-fence-three-boundary",
     call: () => sessionWith({ "main.ink": ALT_FENCES }).demote_knot("main.ink", "two", "three"),
   },
-  // ── #2739 (the TRAILING half of #2730): `NO_TRAILING_NEWLINE`'s stitch `b`
-  // is the file's own last byte, with no `\n` at all — the shape that
-  // stresses `move_stitch`/`promote_stitch_to_knot`'s own TRAILING guard,
-  // which `ALT_FENCES`'s `three` above (a LEADING-guard case) does not.
+  // ── The file's last stitch has no line break to take along (#2739).
   {
     key: "move_stitch:no-trailing-newline",
     call: () =>
@@ -1287,21 +1273,16 @@ describe("the outline reports exactly the symbols production reports (#2662)", (
  * at `= > y`. Only the right vocabulary reproduces production's string, so the
  * widening cannot be bought either way.
  *
- * NOT `delete_symbol:alt-stitch-indented` (review finding on #2685 Gap 3,
- * checked rather than assumed): `parseOutline`'s `full_start` fix fixes every
- * op built ON `parseOutline`'s ranges (the seven `dispatchSymbolAction` ops,
- * pinned in `outlines`/`payloads`), but `delete_symbol` does not read those
- * ranges at all — it is its own independent line-based scan that deletes the
- * WHOLE physical line `  = b` sits on, indent included. Driven and confirmed:
- * production's answer for this call keeps the two-space indent behind, glued
- * onto the following line (`...C.\n  === two ===\n...`); the mock answers
- * `...C.\n=== two ===\n...`. Pinning it here would pin a mismatch as a match.
- * See the spec's "Not covered" note — this divergence stays open.
+ * An indented header goes with its indent (#2694).
  */
 describe("a deleted stitch takes exactly production's region with it (#2684)", () => {
   const regionCalls: Record<string, () => string> = {
     "delete_symbol:alt-stitch-plain": () =>
       sessionWith({ "main.ink": ALT_STITCHES }).delete_symbol("main.ink", "one", "a"),
+    "delete_symbol:alt-stitch-indented": () =>
+      sessionWith({ "main.ink": ALT_STITCHES }).delete_symbol("main.ink", "one", "b"),
+    "delete_symbol:indented-first-knot": () =>
+      sessionWith({ "main.ink": INDENTED_FIRST_KNOT }).delete_symbol("main.ink", "one", ""),
   };
 
   it("every driven region has a call site here", () => {
@@ -1386,17 +1367,6 @@ describe("rename_symbol's rewrite does not cross a newline into the next line (#
  * `crates/brink-web/src/editor_refactor.rs`) — not typed here.
  */
 describe("promote/demote rewrite the header the way production does (#2661)", () => {
-  it("demoting a function knot keeps its `function` segment", () => {
-    const parsed = JSON.parse(
-      sessionWith({ "main.ink": KNOT_AND_FUNCTION }).demote_knot("main.ink", "greet", "one"),
-    ) as { ok: boolean; new_source?: string };
-    expect(parsed.ok).toBe(true);
-    expect(parsed.new_source).toContain(fixture.headers["demote_knot:function-knot"]);
-    // And the knot fence is gone — a rewrite that matched nothing would leave
-    // `=== function greet() ===` sitting inside another knot's body.
-    expect(parsed.new_source).not.toContain("=== function greet() ===");
-  });
-
   it("promoting a parameterised stitch keeps the params inside the fences", () => {
     const parsed = JSON.parse(
       sessionWith({ "main.ink": PARAM_STITCH }).promote_stitch("main.ink", "one", "deal"),
@@ -1423,7 +1393,6 @@ describe("promote/demote rewrite the header the way production does (#2661)", ()
   it("every driven header rewrite has a call site here", () => {
     expect(Object.keys(fixture.headers).sort()).toEqual([
       "demote_knot:alt-fence-knot",
-      "demote_knot:function-knot",
       "promote_stitch:parameterised",
     ]);
   });
@@ -1531,74 +1500,13 @@ describe("extract_to_function chooses the call form production does (#2675 Gap A
  * both `demote_knot`/`promote_stitch` share with `structural_move.rs`'s
  * `insert_text.push('\n')` — so this PR pins, it does not fix.
  *
- * `reorder_knots:indented-first-knot` drives the OTHER half of #2706: an
- * indented FIRST knot header, which has no preceding SYMBOL for #2703's
- * "glue the indent to the predecessor" rule to attach to. Moving `one` out
- * of first place is the only way to see where the indent ends up — driven
- * against production rather than assumed, and confirmed (by hand and by this
- * test) to match `renderKnots`'s existing preamble-slicing behavior: the
- * indent stays behind as untouched file preamble, in front of whichever knot
- * is now first.
+ * An indented header keeps its indent wherever it goes, and leaves none behind
+ * (#2720): `reorder_knots:indented-first-knot`, the ops on `ALT_STITCHES`'s `  = b`
+ * (#2721), and the two that go in front of `ALT_FENCES`'s `  ==== four ====` (#2730).
+ * `rename_symbol:indented-first-knot` changes only the name.
  *
- * #2721 closes the two gaps #2713 left: `rename_symbol:indented-first-knot`
- * (the sibling of `reorder_knots:indented-first-knot`, same source, no
- * divergence expected since `rename_symbol` only substitutes the declared
- * NAME token and never touches header trivia) and `move_stitch`/
- * `promote_stitch`/`demote_knot` on `ALT_STITCHES`'s indented `  = b`.
- * `move_stitch`/`demote_knot` reproduce the mock's existing model exactly
- * (their insertion points both land right after a byte that is already
- * `\n`, so no separating newline is even needed here). `promote_stitch` did
- * NOT: removing `b` leaves `one`'s last remaining stitch (`c`) ending in the
- * bare `"  "` that used to be `b`'s leading indent (attached to `c`'s
- * trailing trivia, per #2703), and the mock's `renderKnots` concatenated the
- * promoted knot directly onto that non-newline-terminated tail —
- * `"...C.\n  === b ==="` where production answers `"...C.\n  \n=== b ==="`
- * (`structural_move.rs`'s `promote_stitch_to_knot` guards exactly this with
- * `if !new_source.ends_with('\n') { new_source.push('\n'); }`). Fixed in
- * `promote_stitch` (`packages/brink-studio/src/__mocks__/brink-web.ts`) with
- * the same guard, scoped to the one call site actually driven here.
- *
- * #2730 (follow-up from #2725's review) is the SAME gap in `move_stitch`/
- * `demote_knot`'s own production counterparts — `structural_move.rs`'s
- * `move_stitch` (`needs_newline_before`) and `demote_knot_to_stitch`
- * (`needs_nl`) — which #2725 did not touch and #2721's `alt-stitch-indented`
- * pair above could not catch, since ALT_STITCHES's `  = b` insertion point is
- * always already newline-terminated. `move_stitch:alt-fence-three-boundary`/
- * `demote_knot:alt-fence-three-boundary` drive both INTO `three` instead,
- * whose region ends in the same bare `"  "` `promote_stitch:alt-stitch-
- * indented` exploited above (production: `"...Third.\n\n  \n= a\nA.\n\n..."`,
- * a separating newline inserted before the moved/demoted content). Fixed in
- * `move_stitch`/`demote_knot` (`packages/brink-studio/src/__mocks__/
- * brink-web.ts`) with the matching guard.
- *
- * #2739 is the TRAILING half of that same #2730 gap — #2730's own title named
- * only the LEADING `needs_newline_before`/`needs_nl` guard; review on #2734
- * found `move_stitch`'s TRAILING counterpart (`structural_move.rs`'s
- * `needs_newline_after`, `move_stitch:653/666`) still had no mock code at
- * all, and asked whether `promote_stitch_to_knot`'s own TRAILING guard
- * (`structural_move.rs:791`) was unmirrored too rather than assuming it.
- * `ALT_FENCES`'s `three` cannot answer either question: it is only ever the
- * DESTINATION in the cases above, never the thing being moved, so its bare
- * `"  "` boundary only ever exercises a LEADING guard. `NO_TRAILING_NEWLINE`'s
- * stitch `b` — the file's own last byte, with no `\n` at all — is the thing
- * moved/promoted instead. Confirmed by running this driver against real
- * production: `move_stitch:no-trailing-newline` WAS a genuine gap — the mock
- * glued the moved stitch onto the next header, `"...First.\nB.=== two
- * ===..."`, where production separates them, `"...First.\n= b\nB.\n===
- * two===..."` — and is fixed the same way as #2730's pair, in `move_stitch`
- * (`packages/brink-studio/src/__mocks__/brink-web.ts`).
- * `promote_stitch:no-trailing-newline` was NOT a gap: `promote_stitch`'s own
- * trailing-newline line (`if (!promoted.endsWith("\n")) promoted += "\n";`,
- * present since #2721) is unconditional on the promoted text's own ending —
- * the same shape as `structural_move.rs:791`'s `if
- * !promoted_text.ends_with('\n')` — so it already matched with no change
- * needed; this case is new coverage of that fact, not a fix.
- * `demote_knot_to_stitch`'s own trailing guard (`structural_move.rs:874`) is
- * unconditional the same way and needs no new case here at all: the
- * pre-existing `demote_knot:alt-fence-knot` case above (#2706) already drives
- * it — demoting `three` forces the identical trailing `\n` onto the same bare
- * `"  "` boundary `promote_stitch:no-trailing-newline`'s doc references, and
- * that pin has been green all along.
+ * What was last in a file without a final line break gets one when something comes
+ * after it: the `no-trailing-newline` pair (#2739).
  */
 describe("reorder_knots/reorder_stitches/move_stitch/extract_* new_source agrees with production (#2675 Gap C, #2685 Gap 3, #2706)", () => {
   const payloadCalls: Record<string, () => string> = {
@@ -1621,8 +1529,6 @@ describe("reorder_knots/reorder_stitches/move_stitch/extract_* new_source agrees
     // #2706: the four ops #2703 did not reach.
     "demote_knot:alt-fence-knot": () =>
       sessionWith({ "main.ink": ALT_FENCES }).demote_knot("main.ink", "three", "one"),
-    "demote_knot:function-knot-source": () =>
-      sessionWith({ "main.ink": KNOT_AND_FUNCTION }).demote_knot("main.ink", "greet", "one"),
     "promote_stitch:alt-fence-terse": () =>
       sessionWith({ "main.ink": ALT_FENCES }).promote_stitch("main.ink", "one", "a"),
     // Review finding on #2706: `function-knot` below pins the out-of-range
@@ -1676,20 +1582,13 @@ describe("reorder_knots/reorder_stitches/move_stitch/extract_* new_source agrees
       sessionWith({ "main.ink": ALT_STITCHES }).promote_stitch("main.ink", "one", "b"),
     "demote_knot:alt-stitch-indented": () =>
       sessionWith({ "main.ink": ALT_STITCHES }).demote_knot("main.ink", "two", "one"),
-    // #2730 (follow-up from #2725's review): `move_stitch`/`demote_knot`
-    // driven into ALT_FENCES's `three`, whose region ends in a bare
-    // two-space indent glued from `four`'s header (#2703) rather than a
-    // trailing `\n` — the input shape that stresses `needs_newline_before`/
-    // `needs_nl`, which the `  = b` cases above land right past.
+    // Into ALT_FENCES's `three`, which has the indented header of `four` after it.
+    // The indent has to stay with `four` (#2703, #2720, #2730).
     "move_stitch:alt-fence-three-boundary": () =>
       sessionWith({ "main.ink": ALT_FENCES }).move_stitch("main.ink", "one", "a", "three"),
     "demote_knot:alt-fence-three-boundary": () =>
       sessionWith({ "main.ink": ALT_FENCES }).demote_knot("main.ink", "two", "three"),
-    // #2739 (the TRAILING half of #2730): `two`'s stitch `b` is the file's
-    // own last byte, with no `\n` after it — the shape that stresses
-    // `move_stitch`/`promote_stitch_to_knot`'s own TRAILING guard, which
-    // nothing above does (`ALT_FENCES`'s `three` is only ever the
-    // destination, never the thing moved).
+    // The file's last stitch has no line break to take along (#2739).
     "move_stitch:no-trailing-newline": () =>
       sessionWith({ "main.ink": NO_TRAILING_NEWLINE }).move_stitch("main.ink", "two", "b", "one"),
     "promote_stitch:no-trailing-newline": () =>

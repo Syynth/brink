@@ -5,6 +5,7 @@ pub mod code_actions;
 pub mod color;
 mod completion;
 pub mod creation_site_fix;
+pub mod declarations;
 pub mod diagnostic_registry;
 pub mod dialect_config;
 pub mod dialect_infer;
@@ -78,7 +79,8 @@ pub use completion::{
 pub type HostValues = std::collections::HashMap<String, Vec<brink_ir::ValueItem>>;
 pub use brink_ir::LineIndex;
 pub use brink_ir::source_tools::FormatError;
-pub use formatting::{format, format_region, sort_knots_in_source, sort_stitches_in_knot};
+pub use declarations::OpenFile;
+pub use formatting::{format, format_region};
 pub use text::{
     builtin_hover_text, diff_to_edits, doc_extended_start, find_call_context, stdlib_hover_text,
     word_at_offset, word_range_at_offset,

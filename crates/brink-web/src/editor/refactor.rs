@@ -14,11 +14,8 @@ impl EditorSession {
     /// `path`: file containing the knot.
     /// `direction`: 1 = down, -1 = up.
     pub fn reorder_stitch(&self, path: &str, knot: &str, stitch: &str, direction: i32) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file) = self.session.open_file(path) else {
             return error_json("file not loaded");
-        };
-        let Some(source) = self.session.source(file_id) else {
-            return error_json("no source");
         };
 
         let dir = if direction >= 0 {
@@ -27,7 +24,7 @@ impl EditorSession {
             brink_ide::structural_move::Direction::Up
         };
 
-        match brink_ide::structural_move::reorder_stitch(source, knot, stitch, dir) {
+        match brink_ide::structural_move::reorder_stitch(file, knot, stitch, dir) {
             Ok(new_source) => move_result_json_simple(new_source, path),
             Err(e) => error_json(&e.to_string()),
         }
@@ -37,18 +34,11 @@ impl EditorSession {
     ///
     /// `path`: file containing both knots.
     pub fn move_stitch(&self, path: &str, src_knot: &str, stitch: &str, dest_knot: &str) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file) = self.session.open_file(path) else {
             return error_json("file not loaded");
         };
-        let (Some(source), Some(analysis)) =
-            (self.session.source(file_id), self.session.analysis())
-        else {
-            return error_json("no source or analysis");
-        };
 
-        match brink_ide::structural_move::move_stitch(
-            source, analysis, file_id, src_knot, stitch, dest_knot,
-        ) {
+        match brink_ide::structural_move::move_stitch(file, src_knot, stitch, dest_knot) {
             Ok(result) => gated_move_json(&self.session, result, path),
             Err(e) => error_json(&e.to_string()),
         }
@@ -296,18 +286,11 @@ impl EditorSession {
     ///
     /// `path`: file containing the knot.
     pub fn promote_stitch(&self, path: &str, knot: &str, stitch: &str) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file) = self.session.open_file(path) else {
             return error_json("file not loaded");
         };
-        let (Some(source), Some(analysis)) =
-            (self.session.source(file_id), self.session.analysis())
-        else {
-            return error_json("no source or analysis");
-        };
 
-        match brink_ide::structural_move::promote_stitch_to_knot(
-            source, analysis, file_id, knot, stitch,
-        ) {
+        match brink_ide::structural_move::promote_stitch_to_knot(file, knot, stitch) {
             Ok(result) => gated_move_json(&self.session, result, path),
             Err(e) => error_json(&e.to_string()),
         }
@@ -318,11 +301,8 @@ impl EditorSession {
     /// `path`: file containing the knot.
     /// `direction`: 1 = down, -1 = up.
     pub fn reorder_knot(&self, path: &str, knot: &str, direction: i32) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file) = self.session.open_file(path) else {
             return error_json("file not loaded");
-        };
-        let Some(source) = self.session.source(file_id) else {
-            return error_json("no source");
         };
 
         let dir = if direction >= 0 {
@@ -331,7 +311,7 @@ impl EditorSession {
             brink_ide::structural_move::Direction::Up
         };
 
-        match brink_ide::structural_move::reorder_knot(source, knot, dir) {
+        match brink_ide::structural_move::reorder_knot(file, knot, dir) {
             Ok(new_source) => move_result_json_simple(new_source, path),
             Err(e) => error_json(&e.to_string()),
         }
@@ -345,14 +325,11 @@ impl EditorSession {
         reason = "wasm-bindgen requires owned Vec<String> across the boundary"
     )]
     pub fn reorder_stitches(&self, path: &str, knot: &str, order: Vec<String>) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file) = self.session.open_file(path) else {
             return error_json("file not loaded");
         };
-        let Some(source) = self.session.source(file_id) else {
-            return error_json("no source");
-        };
 
-        match brink_ide::structural_move::reorder_stitches(source, knot, &order) {
+        match brink_ide::structural_move::reorder_stitches(file, knot, &order) {
             Ok(new_source) => move_result_json_simple(new_source, path),
             Err(e) => error_json(&e.to_string()),
         }
@@ -365,14 +342,11 @@ impl EditorSession {
         reason = "wasm-bindgen requires owned Vec<String> across the boundary"
     )]
     pub fn reorder_knots(&self, path: &str, order: Vec<String>) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file) = self.session.open_file(path) else {
             return error_json("file not loaded");
         };
-        let Some(source) = self.session.source(file_id) else {
-            return error_json("no source");
-        };
 
-        match brink_ide::structural_move::reorder_knots(source, &order) {
+        match brink_ide::structural_move::reorder_knots(file, &order) {
             Ok(new_source) => move_result_json_simple(new_source, path),
             Err(e) => error_json(&e.to_string()),
         }
@@ -382,18 +356,11 @@ impl EditorSession {
     ///
     /// `path`: file containing both knots.
     pub fn demote_knot(&self, path: &str, knot: &str, dest_knot: &str) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file) = self.session.open_file(path) else {
             return error_json("file not loaded");
         };
-        let (Some(source), Some(analysis)) =
-            (self.session.source(file_id), self.session.analysis())
-        else {
-            return error_json("no source or analysis");
-        };
 
-        match brink_ide::structural_move::demote_knot_to_stitch(
-            source, analysis, file_id, knot, dest_knot,
-        ) {
+        match brink_ide::structural_move::demote_knot_to_stitch(file, knot, dest_knot) {
             Ok(result) => gated_move_json(&self.session, result, path),
             Err(e) => error_json(&e.to_string()),
         }

@@ -15,7 +15,7 @@
 //! would break.
 
 use brink_ir::hir::visit::{ContentContext, HirVisitor, visit};
-use brink_ir::source_tools::{Body, CallForm, Cut, Declaration, DeclarationKind};
+use brink_ir::source_tools::{Body, CallForm, Cut, Declaration, DeclarationKind, dedent};
 use brink_ir::{Choice, Content, Divert, HirFile, Knot, LambdaExpr, Provenance, Return, Stmt};
 use rowan::{TextRange, TextSize};
 
@@ -347,25 +347,6 @@ fn one_line(text: &str) -> bool {
 /// The spaces and tabs that `text` starts with.
 fn leading_indent(text: &str) -> &str {
     &text[..text.len() - text.trim_start_matches([' ', '\t']).len()]
-}
-
-/// Strip the common leading indentation from every non-blank line of `text`.
-fn dedent(text: &str) -> String {
-    let common = text
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| leading_indent(line).len())
-        .min()
-        .unwrap_or(0);
-    text.split_inclusive('\n')
-        .map(|line| {
-            if line.trim().is_empty() {
-                line.trim_start_matches([' ', '\t'])
-            } else {
-                &line[common..]
-            }
-        })
-        .collect()
 }
 
 /// A syntactically valid extraction target name.

@@ -18,10 +18,12 @@ mod body;
 mod calls;
 mod classify;
 mod depth;
+mod region;
 mod render;
 
 use brink_ir::source_tools::{
-    Body, CallForm, CallSite, Cut, Declaration, DeclarationKind, FormatError, SourceTools,
+    Body, CallForm, CallSite, Cut, Declaration, DeclarationKind, FormatError, Level, Region,
+    SourceTools,
 };
 use rowan::{GreenNode, TextRange};
 
@@ -35,6 +37,14 @@ impl SourceTools for InkTools {
 
     fn body_at(&self, tree: &GreenNode, lines: TextRange) -> Result<Body, Cut> {
         body::body_at(tree, lines)
+    }
+
+    fn region(&self, source: &str, tree: &GreenNode, declaration: TextRange) -> Option<Region> {
+        region::region(source, tree, declaration)
+    }
+
+    fn relevel(&self, text: &str, from: Level, to: Level, _indent: &str) -> String {
+        region::relevel(text, from, to)
     }
 
     fn declaration(&self, new: &Declaration<'_>) -> String {

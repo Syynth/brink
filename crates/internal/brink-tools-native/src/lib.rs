@@ -4,9 +4,10 @@
 mod body;
 mod calls;
 mod format;
+mod region;
 
 use brink_ir::source_tools::{
-    Body, CallForm, CallSite, Cut, Declaration, FormatError, SourceTools,
+    Body, CallForm, CallSite, Cut, Declaration, FormatError, Level, Region, SourceTools,
 };
 use rowan::{GreenNode, TextRange};
 
@@ -20,6 +21,14 @@ impl SourceTools for NativeTools {
 
     fn body_at(&self, tree: &GreenNode, lines: TextRange) -> Result<Body, Cut> {
         body::body_at(tree, lines)
+    }
+
+    fn region(&self, source: &str, tree: &GreenNode, declaration: TextRange) -> Option<Region> {
+        region::region(source, tree, declaration)
+    }
+
+    fn relevel(&self, text: &str, _from: Level, to: Level, indent: &str) -> String {
+        region::relevel(text, to, indent)
     }
 
     fn declaration(&self, new: &Declaration<'_>) -> String {

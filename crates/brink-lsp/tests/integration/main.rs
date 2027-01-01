@@ -3886,28 +3886,17 @@ flow main() {
     );
 }
 
-/// #2360: `textDocument/codeAction` over a `.brink` document must never
-/// offer an ink-only structural action (`Sort knots alphabetically`, …) —
-/// `brink_ide::code_actions::code_actions` unconditionally ink-parses the
-/// source, and this exact content (two `=== name ===`-shaped narrative
-/// lines, out of alphabetical order) is real ink `Knot` syntax when
-/// misparsed that way, so before the `is_native` gate this fixture reliably
-/// produced a bogus "Sort knots alphabetically" quick-fix on a native file
-/// that has no knots at all.
+/// A `.brink` document is offered actions on its own flows, not on what would be
+/// knots if it was read as ink (#2360).
 #[test]
-fn native_document_code_action_never_offers_ink_only_knot_actions() {
+fn native_document_code_actions_are_about_its_flows() {
     const MAX_MESSAGES: u64 = 2000;
 
     let root = unique_tmp_dir("native-code-action");
     std::fs::create_dir_all(&root).unwrap();
 
-    // Parses cleanly (zero errors) under the *native* frontend regardless of
-    // extension — the LSP admits it purely by `.brink` extension either way.
-    // But it happens to be real, out-of-order ink `Knot` header syntax if
-    // (mis)parsed with the ink grammar instead (verified directly against
-    // `brink_ide::code_actions::code_actions`, which reliably offers "Sort
-    // knots alphabetically" for this exact text before the `is_native` gate).
-    let src = "=== zeta ===\n=== alpha ===\n";
+    // The text in the flows is a knot header, if it's read as ink.
+    let src = "flow zeta() {\n    === b ===\n}\n\nflow alpha() {\n    === a ===\n}\n";
     let (mut child, mut stdin, mut stdout) = start_server_at(&root, Some("brink"));
     let uri = format!("file://{}", root.join("main.brink").display());
     did_open_native(&mut stdin, &uri, src);
@@ -3942,11 +3931,7 @@ fn native_document_code_action_never_offers_ink_only_knot_actions() {
         .filter_map(|a| a["title"].as_str().map(str::to_owned))
         .collect();
 
-    assert!(
-        !titles.iter().any(|t| t.contains("Sort knots")),
-        "a .brink file must never be offered an ink-only 'Sort knots' quick-fix \
-         (#2360), got: {titles:?}"
-    );
+    assert_eq!(titles, ["Sort flows alphabetically"]);
 }
 
 /// A `.brink` document is formatted by its own rules, not read as ink (#2360),

@@ -1,17 +1,16 @@
-use brink_analyzer::AnalysisResult;
-use brink_ir::FileId;
-use brink_syntax::ast::{AstNode as _, KnotDef, StitchDef};
+//! Move, reorder, sort, promote and demote, for knots and stitches and for flows.
+//!
+//! What a declaration owns and how its text changes with its level come from the
+//! language ([`brink_ir::source_tools::SourceTools`]). The rest is the same for
+//! both.
 
-use crate::doc_extended_start;
+use brink_ir::source_tools::Level;
+use brink_ir::{FileId, SymbolKind};
+use rowan::{TextRange, TextSize};
+
+use crate::declarations::{Declared, OpenFile, find, knot_at};
 use crate::rename::FileEdit;
 use crate::structural_result::StructuralResult;
-
-/// A declaration's region start for slicing: extended backward over its
-/// attached `///` doc block, so docs travel with the declaration they
-/// document (per the decision log).
-fn decl_region_start(source: &str, node: &brink_syntax::SyntaxNode) -> usize {
-    doc_extended_start(source, node.text_range().start().into())
-}
 
 /// Errors that can occur during structural move operations.
 #[derive(Debug, thiserror::Error)]
@@ -26,23 +25,18 @@ pub enum MoveError {
     NameCollision { name: String, context: String },
     #[error("illegal nesting: knot has sub-stitches and cannot be demoted")]
     IllegalNesting,
+    #[error("'{name}' is a function, which can't go inside something else")]
+    NestedFunction { name: String },
+    #[error("the story starts at '{name}', so it can't go inside something else")]
+    Start { name: String },
+    #[error("'{name}' can't go inside itself")]
+    IntoItself { name: String },
+    #[error("'{name}' can't have anything nested in it")]
+    CannotHold { name: String },
+    #[error("'{name}' can't be moved from where it is")]
+    Unmovable { name: String },
     #[error("invalid reorder: list is not a permutation of the existing names")]
     InvalidReorder,
-}
-
-/// Build an un-gated [`StructuralResult`] from a structural move's primary
-/// source and cross-file edits. The pure move ops do not run the breakage gate
-/// themselves (they have no session); the session-aware caller overlays these
-/// edits via [`crate::structural_result::gate_with_source`] and fills in
-/// `safe` / `introduced`. Until then the result is optimistically marked safe
-/// with no introduced diagnostics.
-fn move_result(new_source: String, cross_file_edits: Vec<FileEdit>) -> StructuralResult {
-    StructuralResult {
-        new_source: Some(new_source),
-        cross_file_edits,
-        safe: true,
-        introduced: Vec::new(),
-    }
 }
 
 /// Direction for reorder operations.
@@ -52,952 +46,526 @@ pub enum Direction {
     Down,
 }
 
-// ── Phase 1: reorder_stitch ─────────────────────────────────────────
+// ── Reorder and sort ────────────────────────────────────────────────
 
-/// Move a stitch up or down within its parent knot.
-///
-/// Pure text slice/reassemble — no reference updates needed since
-/// qualification doesn't change.
+/// Move a stitch one place up or down within its knot. At the end already, it
+/// stays where it is.
 pub fn reorder_stitch(
-    source: &str,
-    knot_name: &str,
-    stitch_name: &str,
+    file: OpenFile<'_>,
+    knot: &str,
+    stitch: &str,
     direction: Direction,
 ) -> Result<String, MoveError> {
-    let parse = brink_syntax::parse(source);
-    let tree = parse.tree();
-
-    let knots: Vec<_> = tree.knots().collect();
-    let (ki, knot) = knots
+    let knots = file.knots();
+    let stitches = &find(&knots, knot)
+        .ok_or(MoveError::SourceNotFound)?
+        .stitches;
+    let at = stitches
         .iter()
-        .enumerate()
-        .find(|(_, k)| k.header().and_then(|h| h.name()).as_deref() == Some(knot_name))
-        .ok_or(MoveError::SourceNotFound)?;
-
-    let Some(body) = knot.body() else {
-        return Err(MoveError::StitchNotFound {
-            name: stitch_name.to_owned(),
-        });
-    };
-
-    let stitches: Vec<_> = body.stitches().collect();
-    let si = stitches
-        .iter()
-        .position(|s| s.header().and_then(|h| h.name()).as_deref() == Some(stitch_name))
-        .ok_or(MoveError::StitchNotFound {
-            name: stitch_name.to_owned(),
+        .position(|it| it.name == stitch)
+        .ok_or_else(|| MoveError::StitchNotFound {
+            name: stitch.to_owned(),
         })?;
-
-    let target_idx = match direction {
-        Direction::Up => {
-            if si == 0 {
-                return Ok(source.to_owned());
-            }
-            si - 1
-        }
-        Direction::Down => {
-            if si + 1 >= stitches.len() {
-                return Ok(source.to_owned());
-            }
-            si + 1
-        }
-    };
-
-    // Compute the end of the knot region (next knot's ownership start or EOF).
-    let knot_end: usize = knot_end_offset(source, &knots, ki);
-
-    // Build stitch slices: each stitch owns text from its ownership start
-    // (including its doc block) to the next stitch's ownership start (or to
-    // the end of the knot region for the last one).
-    let last_ast_end: usize = stitches.last().map_or(knot_end, |s| {
-        usize::from(s.syntax().text_range().end()).min(knot_end)
-    });
-
-    let mut slices: Vec<&str> = Vec::with_capacity(stitches.len());
-    for (i, stitch) in stitches.iter().enumerate() {
-        let start: usize = decl_region_start(source, stitch.syntax());
-        let end: usize = if i + 1 < stitches.len() {
-            decl_region_start(source, stitches[i + 1].syntax())
-        } else {
-            last_ast_end
-        };
-        slices.push(&source[start..end]);
-    }
-
-    // Swap the two adjacent slices.
-    slices.swap(si, target_idx);
-
-    // Reassemble: preamble (before first stitch) + reordered slices + trailing.
-    let region_start: usize = decl_region_start(source, stitches[0].syntax());
-    let trailing = &source[last_ast_end..knot_end];
-
-    let mut result = String::with_capacity(source.len());
-    result.push_str(&source[..region_start]);
-    for slice in &slices {
-        result.push_str(slice);
-    }
-    result.push_str(trailing);
-    result.push_str(&source[knot_end..]);
-
-    Ok(result)
+    rearrange(
+        file.source(),
+        stitches,
+        &step(stitches.len(), at, direction),
+    )
 }
 
-// ── Phase 1b: reorder_knot ───────────────────────────────────────────
-
-/// Move a knot up or down in the top-level knot list.
-///
-/// Pure text slice/reassemble — swaps adjacent knot slices.
-/// Each knot owns text from its ownership start (its `///` doc block, if any)
-/// to the next knot's ownership start (or EOF).
-/// Preamble (text before the first knot) is preserved.
+/// Move a knot one place up or down in the file. At the end already, it stays
+/// where it is.
 pub fn reorder_knot(
-    source: &str,
-    knot_name: &str,
+    file: OpenFile<'_>,
+    knot: &str,
     direction: Direction,
 ) -> Result<String, MoveError> {
-    let parse = brink_syntax::parse(source);
-    let tree = parse.tree();
-
-    let knots: Vec<_> = tree.knots().collect();
-    if knots.is_empty() {
-        return Err(MoveError::SourceNotFound);
-    }
-
-    let ki = knots
+    let knots = file.knots();
+    let at = knots
         .iter()
-        .position(|k| k.header().and_then(|h| h.name()).as_deref() == Some(knot_name))
+        .position(|it| it.name == knot)
         .ok_or(MoveError::SourceNotFound)?;
-
-    let target_idx = match direction {
-        Direction::Up => {
-            if ki == 0 {
-                return Ok(source.to_owned());
-            }
-            ki - 1
-        }
-        Direction::Down => {
-            if ki + 1 >= knots.len() {
-                return Ok(source.to_owned());
-            }
-            ki + 1
-        }
-    };
-
-    // Preamble: everything before the first knot's ownership region.
-    let preamble_end: usize = decl_region_start(source, knots[0].syntax());
-
-    // Build knot slices: each knot owns text from its ownership start
-    // (including its doc block) to the next knot's ownership start (or EOF).
-    let mut slices: Vec<&str> = Vec::with_capacity(knots.len());
-    for (i, knot) in knots.iter().enumerate() {
-        let start: usize = decl_region_start(source, knot.syntax());
-        let end: usize = knot_end_offset(source, &knots, i);
-        slices.push(&source[start..end]);
-    }
-
-    // Swap the two adjacent slices.
-    slices.swap(ki, target_idx);
-
-    // Reassemble: preamble + reordered slices.
-    let mut result = String::with_capacity(source.len());
-    result.push_str(&source[..preamble_end]);
-    for slice in &slices {
-        result.push_str(slice);
-    }
-
-    Ok(result)
+    rearrange(file.source(), &knots, &step(knots.len(), at, direction))
 }
 
-// ── Phase 1c: order-based reorder ───────────────────────────────────
-
-/// Resolve a target name `order` into indices that permute `current`.
-///
-/// `order` must be a permutation of `current` (same set, each used once).
-/// Returns the index into `current` for each entry of `order`.
-fn resolve_permutation(current: &[String], order: &[String]) -> Result<Vec<usize>, MoveError> {
-    if order.len() != current.len() {
-        return Err(MoveError::InvalidReorder);
-    }
-    let mut used = vec![false; current.len()];
-    let mut out = Vec::with_capacity(current.len());
-    for name in order {
-        let idx = current
-            .iter()
-            .position(|n| n == name)
-            .ok_or(MoveError::InvalidReorder)?;
-        if used[idx] {
-            return Err(MoveError::InvalidReorder);
-        }
-        used[idx] = true;
-        out.push(idx);
-    }
-    Ok(out)
-}
-
-/// Reorder all stitches within a knot to match `order` (a permutation of the
-/// knot's stitch names).
-///
-/// Unlike [`reorder_stitch`] (a single ±1 step), this moves stitches to
-/// arbitrary positions in one operation — the form drag-and-drop needs, since
-/// the drop knows the full destination order, and the form multi-select moves
-/// need. Pure text slice/reassemble; whitespace within each stitch is
-/// preserved.
+/// Put the stitches of a knot in `order`, which has each of their names once.
 pub fn reorder_stitches(
-    source: &str,
-    knot_name: &str,
+    file: OpenFile<'_>,
+    knot: &str,
     order: &[String],
 ) -> Result<String, MoveError> {
-    let parse = brink_syntax::parse(source);
-    let tree = parse.tree();
-
-    let knots: Vec<_> = tree.knots().collect();
-    let (ki, knot) = knots
-        .iter()
-        .enumerate()
-        .find(|(_, k)| k.header().and_then(|h| h.name()).as_deref() == Some(knot_name))
-        .ok_or(MoveError::SourceNotFound)?;
-
-    let Some(body) = knot.body() else {
-        return Err(MoveError::SourceNotFound);
-    };
-    let stitches: Vec<_> = body.stitches().collect();
+    let knots = file.knots();
+    let stitches = &find(&knots, knot)
+        .ok_or(MoveError::SourceNotFound)?
+        .stitches;
     if stitches.is_empty() {
-        return Ok(source.to_owned());
+        return Ok(file.source().to_owned());
     }
-
-    let names: Vec<String> = stitches
-        .iter()
-        .map(|s| s.header().and_then(|h| h.name()).unwrap_or_default())
-        .collect();
-    let new_order = resolve_permutation(&names, order)?;
-
-    // Build stitch slices (each owns text from its ownership start — including
-    // its doc block — to the next stitch's ownership start, or to the end of
-    // the knot region for the last one).
-    let knot_end: usize = knot_end_offset(source, &knots, ki);
-    let last_ast_end: usize = stitches.last().map_or(knot_end, |s| {
-        usize::from(s.syntax().text_range().end()).min(knot_end)
-    });
-    let mut slices: Vec<&str> = Vec::with_capacity(stitches.len());
-    for (i, stitch) in stitches.iter().enumerate() {
-        let start: usize = decl_region_start(source, stitch.syntax());
-        let end: usize = if i + 1 < stitches.len() {
-            decl_region_start(source, stitches[i + 1].syntax())
-        } else {
-            last_ast_end
-        };
-        slices.push(&source[start..end]);
-    }
-
-    let region_start: usize = decl_region_start(source, stitches[0].syntax());
-    let trailing = &source[last_ast_end..knot_end];
-
-    let mut result = String::with_capacity(source.len());
-    result.push_str(&source[..region_start]);
-    for &idx in &new_order {
-        result.push_str(slices[idx]);
-    }
-    result.push_str(trailing);
-    result.push_str(&source[knot_end..]);
-    Ok(result)
+    rearrange(file.source(), stitches, &permutation(stitches, order)?)
 }
 
-/// Reorder all top-level knots to match `order` (a permutation of the knot
-/// names). The order-based counterpart of [`reorder_knot`]. Preamble before
-/// the first knot is preserved.
-pub fn reorder_knots(source: &str, order: &[String]) -> Result<String, MoveError> {
-    let parse = brink_syntax::parse(source);
-    let tree = parse.tree();
-
-    let knots: Vec<_> = tree.knots().collect();
+/// Put the knots of the file in `order`, which has each of their names once.
+pub fn reorder_knots(file: OpenFile<'_>, order: &[String]) -> Result<String, MoveError> {
+    let knots = file.knots();
     if knots.is_empty() {
         return Err(MoveError::SourceNotFound);
     }
+    rearrange(file.source(), &knots, &permutation(&knots, order)?)
+}
 
-    let names: Vec<String> = knots
-        .iter()
-        .map(|k| k.header().and_then(|h| h.name()).unwrap_or_default())
-        .collect();
-    let new_order = resolve_permutation(&names, order)?;
+/// Sort the knots of the file by name. What can't be moved stays where it is.
+#[must_use]
+pub fn sort_knots(file: OpenFile<'_>) -> String {
+    sorted(file.source(), &file.knots())
+}
 
-    let preamble_end: usize = decl_region_start(source, knots[0].syntax());
-    let mut slices: Vec<&str> = Vec::with_capacity(knots.len());
-    for (i, knot) in knots.iter().enumerate() {
-        let start: usize = decl_region_start(source, knot.syntax());
-        let end: usize = knot_end_offset(source, &knots, i);
-        slices.push(&source[start..end]);
+/// Sort the stitches of a knot by name.
+#[must_use]
+pub fn sort_stitches(file: OpenFile<'_>, knot: &str) -> String {
+    let knots = file.knots();
+    match find(&knots, knot) {
+        Some(knot) => sorted(file.source(), &knot.stitches),
+        None => file.source().to_owned(),
     }
+}
 
-    let mut result = String::with_capacity(source.len());
-    result.push_str(&source[..preamble_end]);
-    for &idx in &new_order {
-        result.push_str(slices[idx]);
+fn sorted(source: &str, items: &[Declared<'_>]) -> String {
+    rearrange(source, items, &sorted_order(items)).unwrap_or_else(|_| source.to_owned())
+}
+
+/// Whether sorting `items` leaves them as they are.
+pub(crate) fn is_sorted(items: &[Declared<'_>]) -> bool {
+    sorted_order(items).is_sorted()
+}
+
+fn sorted_order(items: &[Declared<'_>]) -> Vec<usize> {
+    let movable = || (0..items.len()).filter(|&at| items[at].region.is_some());
+    let mut by_name: Vec<usize> = movable().collect();
+    by_name.sort_by_key(|&at| items[at].name.to_lowercase());
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    for (slot, at) in movable().zip(by_name) {
+        order[slot] = at;
+    }
+    order
+}
+
+fn step(len: usize, at: usize, direction: Direction) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..len).collect();
+    let other = match direction {
+        Direction::Up => at.checked_sub(1),
+        Direction::Down => Some(at + 1).filter(|&it| it < len),
+    };
+    if let Some(other) = other {
+        order.swap(at, other);
+    }
+    order
+}
+
+/// Where each name of `order` is in `items`.
+fn permutation(items: &[Declared<'_>], order: &[String]) -> Result<Vec<usize>, MoveError> {
+    let mut left: Vec<Option<&str>> = items.iter().map(|it| Some(it.name)).collect();
+    let mut result = Vec::with_capacity(items.len());
+    for name in order {
+        let at = left
+            .iter()
+            .position(|it| *it == Some(name))
+            .ok_or(MoveError::InvalidReorder)?;
+        left[at] = None;
+        result.push(at);
+    }
+    if result.len() != items.len() {
+        return Err(MoveError::InvalidReorder);
     }
     Ok(result)
 }
 
-// ── Phase 2: compute_reference_edits ────────────────────────────────
-
-/// Given a moved symbol, compute all reference edits needed to maintain
-/// correct resolution after the move.
-///
-/// `old_qual` is the pre-move qualified name (e.g., `knot_a.stitch_x`).
-/// `new_qual` is the post-move qualified name (e.g., `knot_b.stitch_x`).
-/// `file_id` is the file where the move happens.
-fn compute_reference_edits(
-    source: &str,
-    analysis: &AnalysisResult,
-    file_id: FileId,
-    old_qual: &str,
-    new_qual: &str,
-) -> Vec<FileEdit> {
-    // Find the definition ID for the moved symbol by matching on canonical name.
-    let Some(def_id) = analysis
-        .index
-        .by_name
-        .get(old_qual)
-        .and_then(|ids| ids.first())
-        .copied()
-    else {
-        return Vec::new();
-    };
-
-    let new_parts: Vec<&str> = new_qual.split('.').collect();
-    let old_parts: Vec<&str> = old_qual.split('.').collect();
-
-    // The analyzer records a self-resolution at the definition's own name token
-    // (target == def_id, range == the header name). That is the declaration, not
-    // a reference — the header is rewritten structurally by the move op, so it
-    // must not be treated as a reference edit.
-    let def_site = analysis
-        .index
-        .symbols
-        .get(&def_id)
-        .map(|info| (info.file, info.range));
-
-    // Parse the source to find which knot each reference lives in.
-    let parse = brink_syntax::parse(source);
-    let tree = parse.tree();
-    let knots: Vec<_> = tree.knots().collect();
-
+/// Put `items[order[n]]` where `items[n]` is now. What is between them stays.
+fn rearrange(source: &str, items: &[Declared<'_>], order: &[usize]) -> Result<String, MoveError> {
     let mut edits = Vec::new();
-
-    for resolved in &analysis.resolutions {
-        if resolved.target != def_id {
+    for (slot, &from) in order.iter().enumerate() {
+        if slot == from {
             continue;
         }
-
-        // Skip the definition's own name token (see `def_site` above).
-        if def_site == Some((resolved.file, resolved.range)) {
-            continue;
+        let place = &source[lines(&items[slot])?];
+        let mut text = source[lines(&items[from])?].to_owned();
+        if place.ends_with('\n') && !text.ends_with('\n') {
+            text.push('\n');
         }
-
-        // Get the reference text from the source file.
-        // For cross-file refs we'd need the other file's source — for now handle same-file.
-        if resolved.file != file_id {
-            // Cross-file: always rewrite to the new qualified name.
-            let new_text = new_qual.to_owned();
-
-            edits.push(FileEdit {
-                file: resolved.file,
-                range: resolved.range,
-                new_text,
-            });
-            continue;
-        }
-
-        let ref_start: usize = resolved.range.start().into();
-        let ref_end: usize = resolved.range.end().into();
-        let ref_text = &source[ref_start..ref_end];
-
-        // Split at first '(' to isolate name from args.
-        let (name_part, args_suffix) = split_name_args(ref_text);
-
-        // Find the containing knot for this reference.
-        let containing_knot = find_containing_knot(&knots, ref_start);
-
-        // Determine the new reference text based on context.
-        let new_name = compute_new_ref_text(
-            name_part,
-            containing_knot.as_deref(),
-            &old_parts,
-            &new_parts,
-        );
-
-        if new_name == name_part {
-            continue;
-        }
-
-        let new_text = format!("{new_name}{args_suffix}");
-        edits.push(FileEdit {
-            file: resolved.file,
-            range: resolved.range,
-            new_text,
-        });
+        edits.push((lines(&items[slot])?, text));
     }
-
-    edits
+    Ok(apply(source, TextRange::up_to(TextSize::of(source)), edits))
 }
 
-/// Partition reference edits into same-file and cross-file groups.
-///
-/// Same-file edits must be folded into the rebuilt `new_source` (see
-/// [`apply_window`]); cross-file edits travel out as [`MoveResult::cross_file_edits`].
-fn split_same_file(ref_edits: Vec<FileEdit>, file_id: FileId) -> (Vec<FileEdit>, Vec<FileEdit>) {
-    ref_edits.into_iter().partition(|e| e.file == file_id)
+fn lines(item: &Declared<'_>) -> Result<TextRange, MoveError> {
+    Ok(region(item)?.lines)
 }
 
-/// Apply the same-file ref edits that fall within `[base, limit)` to the slice
-/// `source[base..limit]`, rebasing each edit's offset to the slice, and return
-/// the edited slice.
-///
-/// Structural-move ops rebuild `new_source` by concatenating verbatim slices of
-/// the original source plus the relocated/header-rewritten moved text. Routing
-/// every such slice through this helper folds the requalified references into
-/// the output without disturbing the slice boundaries or whitespace handling.
-/// References are atomic tokens fully contained in one knot body, so they never
-/// straddle a slice boundary and the windows partition cleanly. Edits are
-/// applied in descending offset order so earlier offsets stay valid.
-fn apply_window(source: &str, base: usize, limit: usize, same_file: &[FileEdit]) -> String {
-    let mut local: Vec<(usize, usize, &str)> = same_file
-        .iter()
-        .filter_map(|e| {
-            let start: usize = e.range.start().into();
-            let end: usize = e.range.end().into();
-            (start >= base && end <= limit).then(|| (start - base, end - base, e.new_text.as_str()))
-        })
-        .collect();
-    local.sort_by_key(|e| std::cmp::Reverse(e.0));
-
-    let mut slice = source[base..limit].to_owned();
-    for (start, end, text) in local {
-        slice.replace_range(start..end, text);
-    }
-    slice
+fn region(item: &Declared<'_>) -> Result<brink_ir::source_tools::Region, MoveError> {
+    item.region.ok_or_else(|| MoveError::Unmovable {
+        name: item.name.to_owned(),
+    })
 }
 
-/// Insertion point at the end of a destination knot's region, for appending a
-/// stitch. Clamped before the next knot's doc block (node ends swallow trailing
-/// trivia), and placed after the knot's last existing stitch if it has one.
-fn dest_insert_offset(source: &str, knots: &[KnotDef], dki: usize, dest: &KnotDef) -> usize {
-    let region_end = knot_end_offset(source, knots, dki);
-    let end: usize = match dest.body().and_then(|b| b.stitches().last()) {
-        Some(last) => last.syntax().text_range().end().into(),
-        None => dest.syntax().text_range().end().into(),
-    };
-    end.min(region_end)
+/// The text in `window` after those of `edits` that are in it.
+fn apply(source: &str, window: TextRange, mut edits: Vec<(TextRange, String)>) -> String {
+    edits.retain(|(range, _)| window.contains_range(*range));
+    edits.sort_by_key(|(range, _)| (range.start(), range.end()));
+    let mut result = String::with_capacity(source.len());
+    let mut at = window.start();
+    for (range, text) in edits {
+        result.push_str(&source[TextRange::new(at, range.start())]);
+        result.push_str(&text);
+        at = range.end();
+    }
+    result.push_str(&source[TextRange::new(at, window.end())]);
+    result
 }
 
-/// Split a reference text into the name portion and any trailing `(args...)`.
-fn split_name_args(text: &str) -> (&str, &str) {
-    match text.find('(') {
-        Some(idx) => (&text[..idx], &text[idx..]),
-        None => (text, ""),
-    }
-}
+// ── Move, promote and demote ────────────────────────────────────────
+//
+// These aren't checked for what they break: the result is marked safe until the
+// caller has run `structural_result::gate_with_source` on it.
 
-/// Find the name of the knot containing the given byte offset.
-fn find_containing_knot(knots: &[KnotDef], offset: usize) -> Option<String> {
-    for knot in knots {
-        let range = knot.syntax().text_range();
-        let start: usize = range.start().into();
-        let end: usize = range.end().into();
-        if offset >= start && offset < end {
-            return knot.header().and_then(|h| h.name());
-        }
-    }
-    None
-}
-
-/// Compute what a reference should become after a move.
-///
-/// Rules:
-/// - If ref is bare "S" and we're inside the new parent → keep bare
-/// - If ref is bare "S" and we're inside the old parent → qualify as `new_knot.S`
-/// - If ref is qualified "A.S" → rewrite to "B.S" (or bare "S" if inside B)
-/// - For promote (old=A.S, new=S): qualified → bare; bare inside A → bare
-/// - For demote (old=K, new=B.K): bare from outside B → "B.K"; from within B → bare "K"
-fn compute_new_ref_text(
-    current_ref: &str,
-    containing_knot: Option<&str>,
-    old_parts: &[&str],
-    new_parts: &[&str],
-) -> String {
-    let ref_parts: Vec<&str> = current_ref.split('.').collect();
-    let is_qualified = ref_parts.len() > 1;
-
-    let bare_name = *ref_parts.last().unwrap_or(&"");
-    let new_parent = if new_parts.len() > 1 {
-        Some(new_parts[0])
-    } else {
-        None
-    };
-    // Promotion: A.S → S (becoming a knot)
-    if old_parts.len() == 2 && new_parts.len() == 1 {
-        // The stitch is becoming a top-level knot.
-        // All references should use the bare name.
-        return new_parts[0].to_owned();
-    }
-
-    // Demotion: K → B.K (knot becoming a stitch)
-    if old_parts.len() == 1 && new_parts.len() == 2 {
-        let new_knot = new_parts[0];
-        let new_stitch = new_parts[1];
-        return if containing_knot == Some(new_knot) {
-            // Inside the destination knot: bare reference works.
-            new_stitch.to_owned()
-        } else {
-            // Outside: must qualify.
-            format!("{new_knot}.{new_stitch}")
-        };
-    }
-
-    // Move: A.S → B.S (reparenting stitch)
-    if is_qualified {
-        // Was qualified → rewrite qualification.
-        if containing_knot == new_parent {
-            // Inside new parent: dequalify.
-            bare_name.to_owned()
-        } else {
-            // Outside: full qualification.
-            new_parts.join(".")
-        }
-    } else {
-        // Was bare → inside old parent. Now must qualify unless inside new parent.
-        if containing_knot == new_parent {
-            bare_name.to_owned()
-        } else if let Some(np) = new_parent {
-            format!("{np}.{bare_name}")
-        } else {
-            bare_name.to_owned()
-        }
-    }
-}
-
-// ── Phase 3: move_stitch ────────────────────────────────────────────
-
-/// Move a stitch from one knot to another, updating all references.
+/// Move a stitch to the end of another knot.
 pub fn move_stitch(
-    source: &str,
-    analysis: &AnalysisResult,
-    file_id: FileId,
+    file: OpenFile<'_>,
     src_knot: &str,
-    stitch_name: &str,
+    stitch: &str,
     dest_knot: &str,
 ) -> Result<StructuralResult, MoveError> {
-    let parse = brink_syntax::parse(source);
-    let tree = parse.tree();
-
-    let knots: Vec<_> = tree.knots().collect();
-
-    // Find source knot and stitch.
-    let (ski, src_knot_node) = find_knot(&knots, src_knot).ok_or(MoveError::SourceNotFound)?;
-    let (dki, dest_knot_node) =
-        find_knot(&knots, dest_knot).ok_or(MoveError::DestinationNotFound)?;
-
-    // Check for name collision in destination.
-    if let Some(body) = dest_knot_node.body()
-        && body
-            .stitches()
-            .any(|s| s.header().and_then(|h| h.name()).as_deref() == Some(stitch_name))
-    {
-        return Err(MoveError::NameCollision {
-            name: stitch_name.to_owned(),
-            context: dest_knot.to_owned(),
-        });
+    let knots = file.knots();
+    let from = find(&knots, src_knot).ok_or(MoveError::SourceNotFound)?;
+    let to = find(&knots, dest_knot).ok_or(MoveError::DestinationNotFound)?;
+    check_free(&to.stitches, stitch, dest_knot)?;
+    let item = find_stitch(from, stitch)?;
+    Relocation {
+        file,
+        item,
+        from: Some(from),
+        to: Some(to),
     }
-
-    let src_body = src_knot_node.body().ok_or(MoveError::StitchNotFound {
-        name: stitch_name.to_owned(),
-    })?;
-    let stitches: Vec<_> = src_body.stitches().collect();
-    let (si, stitch) = find_stitch(&stitches, stitch_name).ok_or(MoveError::StitchNotFound {
-        name: stitch_name.to_owned(),
-    })?;
-
-    // Extract the stitch text slice (ownership region: doc block included,
-    // clamped before the next stitch's doc block).
-    let stitch_start: usize = decl_region_start(source, stitch.syntax());
-    let src_knot_end: usize = knot_end_offset(source, &knots, ski);
-    let stitch_end: usize = if si + 1 < stitches.len() {
-        decl_region_start(source, stitches[si + 1].syntax())
-    } else {
-        stitches.last().map_or(src_knot_end, |s| {
-            usize::from(s.syntax().text_range().end()).min(src_knot_end)
-        })
-    };
-
-    let stitch_text = &source[stitch_start..stitch_end];
-
-    // Compute reference edits before modifying source. Same-file edits are
-    // folded into `new_source` via `apply_window`; cross-file edits travel out.
-    let old_qual = format!("{src_knot}.{stitch_name}");
-    let new_qual = format!("{dest_knot}.{stitch_name}");
-    let (same_file, cross_file_edits) = split_same_file(
-        compute_reference_edits(source, analysis, file_id, &old_qual, &new_qual),
-        file_id,
-    );
-
-    // Find the insertion point: end of the destination knot's region.
-    let insert_offset = dest_insert_offset(source, &knots, dki, dest_knot_node);
-
-    // Build the new source by:
-    // 1. Removing the stitch from the source knot
-    // 2. Inserting it into the destination knot
-    //
-    // We need to handle the order carefully — if dest is before src, removal
-    // shifts offsets. Process from end to start.
-
-    let needs_newline_before =
-        insert_offset > 0 && source.as_bytes().get(insert_offset - 1) != Some(&b'\n');
-    let needs_newline_after = stitch_text.ends_with('\n')
-        || insert_offset >= source.len()
-        || source.as_bytes().get(insert_offset) == Some(&b'\n');
-
-    // The moved stitch carries any references that live inside it (e.g. a
-    // self/recursive divert), requalified for its new parent.
-    let moved_stitch = apply_window(source, stitch_start, stitch_end, &same_file);
-
-    let mut insert_text = String::new();
-    if needs_newline_before {
-        insert_text.push('\n');
-    }
-    insert_text.push_str(&moved_stitch);
-    if !needs_newline_after && !stitch_text.ends_with('\n') {
-        insert_text.push('\n');
-    }
-
-    // Apply edits in reverse offset order to preserve positions. Each verbatim
-    // slice is routed through `apply_window` so same-file references outside the
-    // moved stitch are requalified in place.
-    let new_source = if stitch_start > insert_offset {
-        // Destination is before source: insert first, then remove.
-        let mut s = String::with_capacity(source.len());
-        s.push_str(&apply_window(source, 0, insert_offset, &same_file));
-        s.push_str(&insert_text);
-        s.push_str(&apply_window(
-            source,
-            insert_offset,
-            stitch_start,
-            &same_file,
-        ));
-        s.push_str(&apply_window(source, stitch_end, source.len(), &same_file));
-        s
-    } else {
-        // Source is before destination: remove first, then insert.
-        // Adjust insert offset by the removed length.
-        let removed_len = stitch_end - stitch_start;
-        let adjusted_insert = insert_offset - removed_len;
-        let middle_end =
-            stitch_end + (adjusted_insert - stitch_start).min(source.len() - stitch_end);
-        let mut s = String::with_capacity(source.len());
-        s.push_str(&apply_window(source, 0, stitch_start, &same_file));
-        s.push_str(&apply_window(source, stitch_end, middle_end, &same_file));
-        s.push_str(&insert_text);
-        if insert_offset < source.len() {
-            s.push_str(&apply_window(
-                source,
-                insert_offset,
-                source.len(),
-                &same_file,
-            ));
-        }
-        s
-    };
-
-    Ok(move_result(new_source, cross_file_edits))
+    .run()
 }
 
-// ── Phase 4: promote_stitch_to_knot ─────────────────────────────────
-
-/// Promote a stitch to a top-level knot.
-///
-/// Rewrites `= name` header to `=== name ===`, extracts the stitch from
-/// its parent knot to the top level, and updates all references.
+/// Make a stitch a knot, right after the one it is in.
 pub fn promote_stitch_to_knot(
-    source: &str,
-    analysis: &AnalysisResult,
-    file_id: FileId,
-    knot_name: &str,
-    stitch_name: &str,
+    file: OpenFile<'_>,
+    knot: &str,
+    stitch: &str,
 ) -> Result<StructuralResult, MoveError> {
-    let parse = brink_syntax::parse(source);
-    let tree = parse.tree();
-    let knots: Vec<_> = tree.knots().collect();
-
-    // Check for name collision with existing knots.
-    if knots
-        .iter()
-        .any(|k| k.header().and_then(|h| h.name()).as_deref() == Some(stitch_name))
-    {
-        return Err(MoveError::NameCollision {
-            name: stitch_name.to_owned(),
-            context: "top-level knots".to_owned(),
-        });
+    let knots = file.knots();
+    check_free(&knots, stitch, "top-level knots")?;
+    let from = find(&knots, knot).ok_or(MoveError::SourceNotFound)?;
+    let item = find_stitch(from, stitch)?;
+    Relocation {
+        file,
+        item,
+        from: Some(from),
+        to: None,
     }
-
-    let (ki, knot) = find_knot(&knots, knot_name).ok_or(MoveError::SourceNotFound)?;
-    let body = knot.body().ok_or(MoveError::StitchNotFound {
-        name: stitch_name.to_owned(),
-    })?;
-
-    let stitches: Vec<_> = body.stitches().collect();
-    let (si, stitch) = find_stitch(&stitches, stitch_name).ok_or(MoveError::StitchNotFound {
-        name: stitch_name.to_owned(),
-    })?;
-
-    let stitch_start: usize = decl_region_start(source, stitch.syntax());
-    let knot_region_end: usize = knot_end_offset(source, &knots, ki);
-    let stitch_end: usize = if si + 1 < stitches.len() {
-        decl_region_start(source, stitches[si + 1].syntax())
-    } else {
-        stitches.last().map_or(knot_region_end, |s| {
-            usize::from(s.syntax().text_range().end()).min(knot_region_end)
-        })
-    };
-
-    // Compute reference edits. Same-file edits are folded into `new_source`;
-    // cross-file edits travel out.
-    let old_qual = format!("{knot_name}.{stitch_name}");
-    let new_qual = stitch_name.to_owned();
-    let (same_file, cross_file_edits) = split_same_file(
-        compute_reference_edits(source, analysis, file_id, &old_qual, &new_qual),
-        file_id,
-    );
-
-    // Rewrite the header: `= name` or `= name(params)` → `=== name ===` or
-    // `=== name(params) ===`. References inside the promoted stitch (e.g. a
-    // self-divert) are requalified first, then the header line is rewritten.
-    let edited_stitch = apply_window(source, stitch_start, stitch_end, &same_file);
-    let promoted_text = rewrite_stitch_to_knot_header(&edited_stitch, stitch_name);
-
-    // Remove stitch from parent knot, insert as new knot after the parent.
-    // Verbatim slices are routed through `apply_window` so same-file references
-    // outside the moved stitch are requalified in place.
-    let mut new_source = String::with_capacity(source.len() + 10);
-    new_source.push_str(&apply_window(source, 0, stitch_start, &same_file));
-    // Skip removed stitch text, continue with rest of knot.
-    new_source.push_str(&apply_window(
-        source,
-        stitch_end,
-        knot_region_end,
-        &same_file,
-    ));
-    // Insert promoted knot.
-    if !new_source.ends_with('\n') {
-        new_source.push('\n');
-    }
-    new_source.push_str(&promoted_text);
-    if !promoted_text.ends_with('\n') {
-        new_source.push('\n');
-    }
-    // Rest of file after the original knot.
-    new_source.push_str(&apply_window(
-        source,
-        knot_region_end,
-        source.len(),
-        &same_file,
-    ));
-
-    Ok(move_result(new_source, cross_file_edits))
+    .run()
 }
 
-// ── Phase 5: demote_knot_to_stitch ──────────────────────────────────
-
-/// Demote a top-level knot to a stitch inside another knot.
-///
-/// Rewrites `=== name ===` to `= name`, inserts into the destination knot.
-/// Errors if the knot has sub-stitches (ink doesn't support triple nesting).
+/// Make a knot a stitch, at the end of another knot. It can't have stitches, as
+/// those don't nest.
 pub fn demote_knot_to_stitch(
-    source: &str,
-    analysis: &AnalysisResult,
-    file_id: FileId,
-    knot_name: &str,
+    file: OpenFile<'_>,
+    knot: &str,
     dest_knot: &str,
 ) -> Result<StructuralResult, MoveError> {
-    let parse = brink_syntax::parse(source);
-    let tree = parse.tree();
-    let knots: Vec<_> = tree.knots().collect();
-
-    let (ki, knot) = find_knot(&knots, knot_name).ok_or(MoveError::SourceNotFound)?;
-    let (dki, dest) = find_knot(&knots, dest_knot).ok_or(MoveError::DestinationNotFound)?;
-
-    // Error if the knot has sub-stitches.
-    if let Some(body) = knot.body()
-        && body.stitches().next().is_some()
-    {
+    let knots = file.knots();
+    let item = find(&knots, knot).ok_or(MoveError::SourceNotFound)?;
+    let to = find(&knots, dest_knot).ok_or(MoveError::DestinationNotFound)?;
+    let name = || knot.to_owned();
+    if knot == dest_knot {
+        return Err(MoveError::IntoItself { name: name() });
+    }
+    if item.is_function {
+        return Err(MoveError::NestedFunction { name: name() });
+    }
+    if item.is_start {
+        return Err(MoveError::Start { name: name() });
+    }
+    if !item.stitches.is_empty() {
         return Err(MoveError::IllegalNesting);
     }
-
-    // Check for name collision in destination.
-    if let Some(body) = dest.body()
-        && body
-            .stitches()
-            .any(|s| s.header().and_then(|h| h.name()).as_deref() == Some(knot_name))
-    {
-        return Err(MoveError::NameCollision {
-            name: knot_name.to_owned(),
-            context: dest_knot.to_owned(),
-        });
+    check_free(&to.stitches, knot, dest_knot)?;
+    Relocation {
+        file,
+        item,
+        from: None,
+        to: Some(to),
     }
-
-    let knot_start: usize = decl_region_start(source, knot.syntax());
-    let knot_end: usize = knot_end_offset(source, &knots, ki);
-
-    // Compute reference edits. Same-file edits are folded into `new_source`;
-    // cross-file edits travel out.
-    let old_qual = knot_name.to_owned();
-    let new_qual = format!("{dest_knot}.{knot_name}");
-    let (same_file, cross_file_edits) = split_same_file(
-        compute_reference_edits(source, analysis, file_id, &old_qual, &new_qual),
-        file_id,
-    );
-
-    // Rewrite the header: `=== name ===` → `= name`. References inside the
-    // demoted knot (e.g. a self-divert) are requalified first, then the header
-    // line is rewritten.
-    let edited_knot = apply_window(source, knot_start, knot_end, &same_file);
-    let demoted_text = rewrite_knot_to_stitch_header(&edited_knot, knot_name);
-
-    // Find insertion point at the end of the destination knot's region.
-    let dest_insert = dest_insert_offset(source, &knots, dki, dest);
-
-    // Build new source. Handle ordering: if the knot being demoted is before
-    // the destination, we remove first then insert (with adjusted offset).
-    let needs_nl = dest_insert > 0 && source.as_bytes().get(dest_insert - 1) != Some(&b'\n');
-
-    let mut insert_text = String::new();
-    if needs_nl {
-        insert_text.push('\n');
-    }
-    insert_text.push_str(&demoted_text);
-    if !demoted_text.ends_with('\n') {
-        insert_text.push('\n');
-    }
-
-    // Verbatim slices are routed through `apply_window` so same-file references
-    // outside the demoted knot are requalified in place.
-    let new_source = if knot_start < dest_insert {
-        // Source knot is before destination.
-        let removed_len = knot_end - knot_start;
-        let adjusted_insert = dest_insert - removed_len;
-        let mut s = String::with_capacity(source.len());
-        s.push_str(&apply_window(source, 0, knot_start, &same_file));
-        let middle_end = knot_end + (adjusted_insert - knot_start).min(source.len() - knot_end);
-        s.push_str(&apply_window(source, knot_end, middle_end, &same_file));
-        s.push_str(&insert_text);
-        if dest_insert < source.len() {
-            s.push_str(&apply_window(source, dest_insert, source.len(), &same_file));
-        }
-        s
-    } else {
-        // Source knot is after destination.
-        let mut s = String::with_capacity(source.len());
-        s.push_str(&apply_window(source, 0, dest_insert, &same_file));
-        s.push_str(&insert_text);
-        s.push_str(&apply_window(source, dest_insert, knot_start, &same_file));
-        s.push_str(&apply_window(source, knot_end, source.len(), &same_file));
-        s
-    };
-
-    Ok(move_result(new_source, cross_file_edits))
+    .run()
 }
 
-// ── Header rewriting helpers ────────────────────────────────────────
+/// The name of the knot before `knot` in the file.
+#[must_use]
+pub fn preceding_knot(file: OpenFile<'_>, knot: &str) -> Option<String> {
+    let knots = file.knots();
+    let at = knots.iter().position(|it| it.name == knot)?;
+    Some(knots[at.checked_sub(1)?].name.to_owned())
+}
 
-/// Rewrite a stitch header line (`= name` or `= name(params)`) to a knot
-/// header (`=== name ===` or `=== name(params) ===`). Leading `///` doc lines
-/// (the stitch's ownership region includes its doc block) pass through
-/// unchanged before the header.
-fn rewrite_stitch_to_knot_header(stitch_text: &str, _name: &str) -> String {
-    let mut result = String::with_capacity(stitch_text.len() + 10);
-    let mut header_done = false;
+pub(crate) fn find_stitch<'d, 'a>(
+    knot: &'d Declared<'a>,
+    stitch: &str,
+) -> Result<&'d Declared<'a>, MoveError> {
+    find(&knot.stitches, stitch).ok_or_else(|| MoveError::StitchNotFound {
+        name: stitch.to_owned(),
+    })
+}
 
-    for line in stitch_text.lines() {
-        if !header_done {
-            let trimmed = line.trim_start();
-            if let Some(rest) = trimmed.strip_prefix('=') {
-                // The stitch header: `= name` or `= name(params)`
-                let rest = rest.trim_start();
-                result.push_str("=== ");
-                result.push_str(rest.trim_end());
-                result.push_str(" ===");
-                result.push('\n');
-                header_done = true;
+fn check_free(items: &[Declared<'_>], name: &str, context: &str) -> Result<(), MoveError> {
+    match find(items, name) {
+        Some(_) => Err(collision(name, context)),
+        None => Ok(()),
+    }
+}
+
+fn collision(name: &str, context: &str) -> MoveError {
+    MoveError::NameCollision {
+        name: name.to_owned(),
+        context: context.to_owned(),
+    }
+}
+
+/// `item` going from one knot to another, or from or to the top level.
+struct Relocation<'d, 'a> {
+    file: OpenFile<'a>,
+    item: &'d Declared<'a>,
+    from: Option<&'d Declared<'a>>,
+    to: Option<&'d Declared<'a>>,
+}
+
+/// The knot a reference is in, and the names of its stitches.
+struct Home<'a> {
+    knot: &'a str,
+    stitches: Vec<&'a str>,
+}
+
+impl Relocation<'_, '_> {
+    fn run(&self) -> Result<StructuralResult, MoveError> {
+        let source = self.file.source();
+        let moved = region(self.item)?;
+        let (at, is_empty) = match (self.to, self.from) {
+            (Some(knot), _) => {
+                let inside = region(knot)?
+                    .inside
+                    .filter(|_| !knot.is_function)
+                    .ok_or_else(|| MoveError::CannotHold {
+                        name: knot.name.to_owned(),
+                    })?;
+                (inside.at, inside.is_empty)
+            }
+            (None, Some(knot)) => (lines(knot)?.end(), false),
+            (None, None) => return Err(MoveError::SourceNotFound),
+        };
+
+        let (here, elsewhere): (Vec<_>, Vec<_>) = self
+            .references()?
+            .into_iter()
+            .partition(|edit| edit.file == self.file.file);
+        let here: Vec<(TextRange, String)> = here
+            .into_iter()
+            .map(|edit| (edit.range, edit.new_text))
+            .collect();
+
+        let text = self.file.tools().relevel(
+            &apply(source, moved.lines, here.clone()),
+            level(self.from),
+            level(self.to),
+            &self.file.indent_unit(),
+        );
+        let text = if is_empty {
+            text.trim_start_matches('\n')
+        } else {
+            &text
+        };
+
+        // The file in three pieces: around what is taken out, and around where it
+        // goes.
+        let end = TextSize::of(source);
+        let (cut, start) = (moved.cut, TextSize::default());
+        let piece = |from, to| apply(source, TextRange::new(from, to), here.clone());
+        let (before, after) = if at <= cut.start() {
+            let rest = piece(at, cut.start()) + &piece(cut.end(), end);
+            (piece(start, at), rest)
+        } else {
+            let at = at.max(cut.end());
+            let rest = piece(start, cut.start()) + &piece(cut.end(), at);
+            (rest, piece(at, end))
+        };
+
+        let mut new_source = before;
+        if !new_source.is_empty() && !new_source.ends_with('\n') {
+            new_source.push('\n');
+        }
+        new_source.push_str(text);
+        if !new_source.ends_with('\n') {
+            new_source.push('\n');
+        }
+        new_source.push_str(&after);
+
+        Ok(StructuralResult {
+            cross_file_edits: elsewhere,
+            ..StructuralResult::safe_source(new_source)
+        })
+    }
+
+    /// The edits after which every reference still goes where it went.
+    fn references(&self) -> Result<Vec<FileEdit>, MoveError> {
+        let db = self.file.db;
+        let analysis = db.analysis();
+        let name = self.item.name;
+        let qualify = |knot: Option<&Declared<'_>>| match knot {
+            Some(knot) => format!("{}.{name}", knot.name),
+            None => name.to_owned(),
+        };
+        let (old, new) = (qualify(self.from), qualify(self.to));
+        let moved = lines(self.item)?;
+
+        let mut edits = Vec::new();
+        for reference in &analysis.resolutions {
+            let Some(target) = analysis.index.symbols.get(&reference.target) else {
+                continue;
+            };
+            // The name in the declaration counts as a reference to it.
+            if (target.file, target.range) == (reference.file, reference.range) {
                 continue;
             }
-            // Leading doc/comment lines before the header pass through.
-        }
-        result.push_str(line);
-        result.push('\n');
-    }
-
-    // If original didn't end with newline, remove trailing one.
-    if !stitch_text.ends_with('\n') && result.ends_with('\n') {
-        result.pop();
-    }
-
-    result
-}
-
-/// Rewrite a knot header line (`=== name ===` or `=== name(params) ===`)
-/// to a stitch header (`= name` or `= name(params)`). Leading `///` doc lines
-/// (the knot's ownership region includes its doc block) pass through
-/// unchanged before the header.
-fn rewrite_knot_to_stitch_header(knot_text: &str, _name: &str) -> String {
-    let mut result = String::with_capacity(knot_text.len());
-    let mut header_done = false;
-
-    for line in knot_text.lines() {
-        if !header_done {
-            let trimmed = line.trim_start();
-            if trimmed.starts_with('=') {
-                // Strip leading and trailing ='s around "name(params)".
-                let rest = trimmed.trim_start_matches('=').trim_start();
-                let rest = rest.trim_end().trim_end_matches('=').trim_end();
-                result.push_str("= ");
-                result.push_str(rest);
-                result.push('\n');
-                header_done = true;
+            let Some(source) = db.source(reference.file) else {
                 continue;
+            };
+            let goes_along =
+                reference.file == self.file.file && moved.contains_range(reference.range);
+            let renamed = (target.file == self.file.file)
+                .then(|| target.name.strip_prefix(&old))
+                .flatten()
+                .filter(|rest| rest.is_empty() || rest.starts_with('.'))
+                .map(|rest| format!("{new}{rest}"));
+            let text = Written::new(&source[reference.range]);
+            let goal = renamed.as_deref().unwrap_or(&target.name);
+
+            let path = match target.kind {
+                SymbolKind::Knot | SymbolKind::Stitch => {
+                    let (before, after) = self.homes(reference.file, reference.range, goes_along);
+                    path_to(
+                        text.path,
+                        goal,
+                        &target.name,
+                        before.as_ref(),
+                        after.as_ref(),
+                    )?
+                }
+                SymbolKind::Label => {
+                    let is_stale = text.path.contains('.') && renamed.is_some();
+                    let is_apart = goes_along != renamed.is_some();
+                    (is_stale || is_apart).then_some(goal)
+                }
+                _ => None,
+            };
+            if let Some(path) = path.filter(|path| *path != text.path) {
+                edits.push(FileEdit {
+                    file: reference.file,
+                    range: reference.range,
+                    new_text: format!("{}{path}{}", text.module, text.args),
+                });
             }
-            // Leading doc/comment lines before the header pass through.
         }
-        result.push_str(line);
-        result.push('\n');
+        Ok(edits)
     }
 
-    if !knot_text.ends_with('\n') && result.ends_with('\n') {
-        result.pop();
+    /// The knot that a reference is in, before and after.
+    fn homes(
+        &self,
+        file: FileId,
+        range: TextRange,
+        goes_along: bool,
+    ) -> (Option<Home<'_>>, Option<Home<'_>>) {
+        let name = self.item.name;
+        let home = || {
+            let (knot, stitches) = knot_at(self.file.db.hir(file)?, range.start())?;
+            Some(Home { knot, stitches })
+        };
+        let before = home();
+        let mut after = match (goes_along, self.to) {
+            (false, _) => home(),
+            (true, Some(knot)) => Some(Home {
+                knot: knot.name,
+                stitches: knot.stitches.iter().map(|it| it.name).collect(),
+            }),
+            (true, None) => Some(Home {
+                knot: name,
+                stitches: Vec::new(),
+            }),
+        };
+        if let Some(home) = after.as_mut().filter(|_| file == self.file.file) {
+            if self.from.is_some_and(|knot| knot.name == home.knot) {
+                home.stitches.retain(|it| *it != name);
+            }
+            if self.to.is_some_and(|knot| knot.name == home.knot) {
+                home.stitches.push(name);
+            }
+        }
+        (before, after)
     }
-
-    result
 }
 
-// ── AST navigation helpers ──────────────────────────────────────────
-
-fn find_knot<'a>(knots: &'a [KnotDef], name: &str) -> Option<(usize, &'a KnotDef)> {
-    knots
-        .iter()
-        .enumerate()
-        .find(|(_, k)| k.header().and_then(|h| h.name()).as_deref() == Some(name))
-}
-
-fn find_stitch<'a>(stitches: &'a [StitchDef], name: &str) -> Option<(usize, &'a StitchDef)> {
-    stitches
-        .iter()
-        .enumerate()
-        .find(|(_, s)| s.header().and_then(|h| h.name()).as_deref() == Some(name))
-}
-
-/// Get the byte offset where a knot's text region ends: the start of the next
-/// knot's ownership region (its doc block, if any) or EOF.
-fn knot_end_offset(source: &str, knots: &[KnotDef], ki: usize) -> usize {
-    if ki + 1 < knots.len() {
-        decl_region_start(source, knots[ki + 1].syntax())
-    } else {
-        source.len()
+fn level(knot: Option<&Declared<'_>>) -> Level {
+    match knot {
+        Some(_) => Level::Nested,
+        None => Level::Top,
     }
+}
+
+/// A reference as it is in the text: `module::path(args)`.
+struct Written<'a> {
+    module: &'a str,
+    path: &'a str,
+    args: &'a str,
+}
+
+impl<'a> Written<'a> {
+    fn new(text: &'a str) -> Self {
+        let (name, args) = text.split_at(text.find('(').unwrap_or(text.len()));
+        let (module, path) = name.split_at(name.rfind("::").map_or(0, |at| at + 2));
+        Self { module, path, args }
+    }
+}
+
+/// The name of what `path` goes to, for a path to a knot or stitch in `home`.
+fn meaning(path: &str, home: Option<&Home<'_>>) -> String {
+    match home {
+        Some(home) if home.stitches.contains(&path) => format!("{}.{path}", home.knot),
+        _ => path.to_owned(),
+    }
+}
+
+/// How to write a path that went to `old` in `before`, to go to `goal` in `after`.
+/// `None` if it can stay as it is.
+fn path_to<'a>(
+    path: &str,
+    goal: &'a str,
+    old: &str,
+    before: Option<&Home<'_>>,
+    after: Option<&Home<'_>>,
+) -> Result<Option<&'a str>, MoveError> {
+    if meaning(path, after) == goal {
+        return Ok(None);
+    }
+    // It went there by some other rule, which the move doesn't touch.
+    if goal == old && meaning(path, before) != old {
+        return Ok(None);
+    }
+    let short = after
+        .and_then(|home| goal.strip_prefix(home.knot)?.strip_prefix('.'))
+        .unwrap_or(goal);
+    if meaning(short, after) != goal {
+        // A knot and a stitch have the same name here, and the stitch wins.
+        return Err(collision(short, after.map_or("", |home| home.knot)));
+    }
+    Ok(Some(short))
 }
 
 // ── Tests ───────────────────────────────────────────────────────────
@@ -1005,14 +573,29 @@ fn knot_end_offset(source: &str, knots: &[KnotDef], ki: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::IdeSession;
 
     // ── doc-block attachment tests ──────────────────────────────────
 
-    /// Analysis for a single file, for ops that need reference edits.
-    fn analyzed(src: &str) -> AnalysisResult {
-        let parsed = brink_syntax::parse(src);
-        let (hir, manifest, _) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
-        brink_analyzer::analyze(&[(FileId(0), &hir, &manifest)])
+    /// A project of one `.ink` file.
+    fn ink(source: &str) -> IdeSession {
+        project(&[("main.ink", source)])
+    }
+
+    fn project(files: &[(&str, &str)]) -> IdeSession {
+        let mut session = IdeSession::new();
+        for (path, source) in files {
+            session.update_and_analyze(path, (*source).to_owned());
+        }
+        session
+    }
+
+    /// The first file of the project.
+    fn open(session: &IdeSession) -> OpenFile<'_> {
+        ["main.ink", "main.brink"]
+            .iter()
+            .find_map(|path| session.open_file(path))
+            .expect("the file is in the project")
     }
 
     #[test]
@@ -1024,7 +607,7 @@ Alpha.
 === beta ===
 Beta.
 ";
-        let result = reorder_knot(source, "beta", Direction::Up).unwrap();
+        let result = reorder_knot(open(&ink(source)), "beta", Direction::Up).unwrap();
         let doc = result.find("/// Beta's doc.").unwrap();
         let beta = result.find("=== beta ===").unwrap();
         let alpha = result.find("=== alpha ===").unwrap();
@@ -1048,7 +631,7 @@ A.
 === b ===
 B.
 ";
-        let result = reorder_knots(source, &["b", "a"].map(String::from)).unwrap();
+        let result = reorder_knots(open(&ink(source)), &["b", "a"].map(String::from)).unwrap();
         assert!(
             result.contains("/// B doc.\n=== b ==="),
             "b keeps its doc: {result}"
@@ -1069,7 +652,7 @@ Alpha.
 = beta
 Beta.
 ";
-        let result = reorder_stitch(source, "k", "beta", Direction::Up).unwrap();
+        let result = reorder_stitch(open(&ink(source)), "k", "beta", Direction::Up).unwrap();
         assert!(
             result.contains("/// Beta's doc.\n= beta"),
             "doc stays attached to beta: {result}"
@@ -1093,8 +676,7 @@ Kept.
 === dst ===
 Dest.
 ";
-        let analysis = analyzed(source);
-        let result = move_stitch(source, &analysis, FileId(0), "src", "movable", "dst").unwrap();
+        let result = move_stitch(open(&ink(source)), "src", "movable", "dst").unwrap();
         let s = result.new_source.as_deref().unwrap();
         assert!(
             s.contains("/// Mine.\n= movable"),
@@ -1120,9 +702,7 @@ Intro.
 = riser
 Body.
 ";
-        let analysis = analyzed(source);
-        let result =
-            promote_stitch_to_knot(source, &analysis, FileId(0), "parent", "riser").unwrap();
+        let result = promote_stitch_to_knot(open(&ink(source)), "parent", "riser").unwrap();
         let s = result.new_source.as_deref().unwrap();
         assert!(
             s.contains("/// Promoted doc.\n=== riser ==="),
@@ -1142,8 +722,7 @@ Body.
 === neighbor ===
 N.
 ";
-        let analysis = analyzed(source);
-        let result = demote_knot_to_stitch(source, &analysis, FileId(0), "sinker", "dest").unwrap();
+        let result = demote_knot_to_stitch(open(&ink(source)), "sinker", "dest").unwrap();
         let s = result.new_source.as_deref().unwrap();
         assert!(
             s.contains("/// Sinking doc.\n= sinker"),
@@ -1168,9 +747,7 @@ The evidence.
 === other ===
 -> intro.evidence
 ";
-        let analysis = analyzed(source);
-        let result =
-            promote_stitch_to_knot(source, &analysis, FileId(0), "intro", "evidence").unwrap();
+        let result = promote_stitch_to_knot(open(&ink(source)), "intro", "evidence").unwrap();
         let s = result.new_source.as_deref().unwrap();
         assert!(
             s.contains("=== evidence ==="),
@@ -1203,8 +780,7 @@ Body.
 === other ===
 -> mover
 ";
-        let analysis = analyzed(source);
-        let result = demote_knot_to_stitch(source, &analysis, FileId(0), "mover", "dest").unwrap();
+        let result = demote_knot_to_stitch(open(&ink(source)), "mover", "dest").unwrap();
         let s = result.new_source.as_deref().unwrap();
         assert!(
             s.contains("= mover"),
@@ -1233,8 +809,7 @@ Dest.
 === other ===
 -> src.movable
 ";
-        let analysis = analyzed(source);
-        let result = move_stitch(source, &analysis, FileId(0), "src", "movable", "dst").unwrap();
+        let result = move_stitch(open(&ink(source)), "src", "movable", "dst").unwrap();
         let s = result.new_source.as_deref().unwrap();
         assert!(
             s.contains("-> dst.movable"),
@@ -1264,7 +839,8 @@ Beta content.
 = gamma
 Gamma content.
 ";
-        let result = reorder_stitch(source, "my_knot", "alpha", Direction::Down).unwrap();
+        let result =
+            reorder_stitch(open(&ink(source)), "my_knot", "alpha", Direction::Down).unwrap();
         // beta should now come before alpha
         let beta_pos = result.find("= beta").unwrap();
         let alpha_pos = result.find("= alpha").unwrap();
@@ -1285,7 +861,7 @@ Beta content.
 = gamma
 Gamma content.
 ";
-        let result = reorder_stitch(source, "my_knot", "beta", Direction::Up).unwrap();
+        let result = reorder_stitch(open(&ink(source)), "my_knot", "beta", Direction::Up).unwrap();
         let beta_pos = result.find("= beta").unwrap();
         let alpha_pos = result.find("= alpha").unwrap();
         assert!(
@@ -1309,7 +885,7 @@ Gamma content.
 ";
         // Move alpha to the end in one op (a multi-slot move the ±1 API can't do).
         let order = ["beta", "gamma", "alpha"].map(String::from);
-        let result = reorder_stitches(source, "my_knot", &order).unwrap();
+        let result = reorder_stitches(open(&ink(source)), "my_knot", &order).unwrap();
         let a = result.find("= alpha").unwrap();
         let b = result.find("= beta").unwrap();
         let g = result.find("= gamma").unwrap();
@@ -1328,16 +904,21 @@ A.
 B.
 ";
         let order = ["a", "b"].map(String::from);
-        assert_eq!(reorder_stitches(source, "k", &order).unwrap(), source);
+        assert_eq!(
+            reorder_stitches(open(&ink(source)), "k", &order).unwrap(),
+            source
+        );
     }
 
     #[test]
     fn reorder_stitches_rejects_non_permutation() {
         let source = "=== k ===\n= a\nA.\n= b\nB.\n";
         // Wrong length, unknown name, and duplicate all rejected.
-        assert!(reorder_stitches(source, "k", &["a".to_owned()]).is_err());
-        assert!(reorder_stitches(source, "k", &["a", "zzz"].map(String::from)).is_err());
-        assert!(reorder_stitches(source, "k", &["a", "a"].map(String::from)).is_err());
+        assert!(reorder_stitches(open(&ink(source)), "k", &["a".to_owned()]).is_err());
+        assert!(
+            reorder_stitches(open(&ink(source)), "k", &["a", "zzz"].map(String::from)).is_err()
+        );
+        assert!(reorder_stitches(open(&ink(source)), "k", &["a", "a"].map(String::from)).is_err());
     }
 
     #[test]
@@ -1351,7 +932,7 @@ Two.
 Three.
 ";
         let order = ["three", "one", "two"].map(String::from);
-        let result = reorder_knots(source, &order).unwrap();
+        let result = reorder_knots(open(&ink(source)), &order).unwrap();
         let o = result.find("=== one ===").unwrap();
         let t = result.find("=== two ===").unwrap();
         let th = result.find("=== three ===").unwrap();
@@ -1368,7 +949,7 @@ A.
 === b ===
 B.
 ";
-        let result = reorder_knots(source, &["b", "a"].map(String::from)).unwrap();
+        let result = reorder_knots(open(&ink(source)), &["b", "a"].map(String::from)).unwrap();
         assert!(result.starts_with("VAR x = 1\n// preamble comment\n"));
         assert!(result.find("=== b ===").unwrap() < result.find("=== a ===").unwrap());
     }
@@ -1383,11 +964,12 @@ Alpha content.
 Beta content.
 ";
         // Moving first stitch up is a no-op.
-        let result = reorder_stitch(source, "my_knot", "alpha", Direction::Up).unwrap();
+        let result = reorder_stitch(open(&ink(source)), "my_knot", "alpha", Direction::Up).unwrap();
         assert_eq!(result, source);
 
         // Moving last stitch down is a no-op.
-        let result = reorder_stitch(source, "my_knot", "beta", Direction::Down).unwrap();
+        let result =
+            reorder_stitch(open(&ink(source)), "my_knot", "beta", Direction::Down).unwrap();
         assert_eq!(result, source);
     }
 
@@ -1398,7 +980,8 @@ Beta content.
 = alpha
 Content.
 ";
-        let err = reorder_stitch(source, "my_knot", "nonexistent", Direction::Up).unwrap_err();
+        let err = reorder_stitch(open(&ink(source)), "my_knot", "nonexistent", Direction::Up)
+            .unwrap_err();
         assert!(matches!(err, MoveError::StitchNotFound { .. }));
     }
 
@@ -1409,7 +992,8 @@ Content.
 = alpha
 Content.
 ";
-        let err = reorder_stitch(source, "other_knot", "alpha", Direction::Up).unwrap_err();
+        let err =
+            reorder_stitch(open(&ink(source)), "other_knot", "alpha", Direction::Up).unwrap_err();
         assert!(matches!(err, MoveError::SourceNotFound));
     }
 
@@ -1425,116 +1009,11 @@ Beta.
 === second_knot ===
 Second knot content.
 ";
-        let result = reorder_stitch(source, "first_knot", "alpha", Direction::Down).unwrap();
+        let result =
+            reorder_stitch(open(&ink(source)), "first_knot", "alpha", Direction::Down).unwrap();
         assert!(result.starts_with("VAR x = 0\n"));
         assert!(result.contains("=== second_knot ==="));
         assert!(result.contains("Second knot content."));
-    }
-
-    // ── header rewrite tests ────────────────────────────────────────
-
-    #[test]
-    fn stitch_to_knot_header_simple() {
-        let input = "= my_stitch\nSome content.\n";
-        let result = rewrite_stitch_to_knot_header(input, "my_stitch");
-        assert!(result.starts_with("=== my_stitch ===\n"));
-        assert!(result.contains("Some content."));
-    }
-
-    #[test]
-    fn stitch_to_knot_header_with_params() {
-        let input = "= my_stitch(a, ref b)\nContent.\n";
-        let result = rewrite_stitch_to_knot_header(input, "my_stitch");
-        assert!(result.starts_with("=== my_stitch(a, ref b) ===\n"));
-    }
-
-    #[test]
-    fn knot_to_stitch_header_simple() {
-        let input = "=== my_knot ===\nContent.\n";
-        let result = rewrite_knot_to_stitch_header(input, "my_knot");
-        assert!(result.starts_with("= my_knot\n"));
-        assert!(result.contains("Content."));
-    }
-
-    #[test]
-    fn knot_to_stitch_header_with_params() {
-        let input = "=== my_knot(x, ref y) ===\nContent.\n";
-        let result = rewrite_knot_to_stitch_header(input, "my_knot");
-        assert!(result.starts_with("= my_knot(x, ref y)\n"));
-    }
-
-    // ── compute_new_ref_text tests ──────────────────────────────────
-
-    #[test]
-    fn ref_text_move_qualified_inside_dest() {
-        // A.S → B.S, ref is "A.S" inside knot B → should become bare "S"
-        let result = compute_new_ref_text("A.S", Some("B"), &["A", "S"], &["B", "S"]);
-        assert_eq!(result, "S");
-    }
-
-    #[test]
-    fn ref_text_move_qualified_outside() {
-        // A.S → B.S, ref is "A.S" inside knot C → should become "B.S"
-        let result = compute_new_ref_text("A.S", Some("C"), &["A", "S"], &["B", "S"]);
-        assert_eq!(result, "B.S");
-    }
-
-    #[test]
-    fn ref_text_move_bare_inside_old_parent() {
-        // A.S → B.S, ref is bare "S" inside knot A → should become "B.S"
-        let result = compute_new_ref_text("S", Some("A"), &["A", "S"], &["B", "S"]);
-        assert_eq!(result, "B.S");
-    }
-
-    #[test]
-    fn ref_text_move_bare_inside_new_parent() {
-        // A.S → B.S, ref is bare "S" inside knot B → stays "S"
-        let result = compute_new_ref_text("S", Some("B"), &["A", "S"], &["B", "S"]);
-        assert_eq!(result, "S");
-    }
-
-    #[test]
-    fn ref_text_promote() {
-        // A.S → S (promote), any ref → bare "S"
-        let result = compute_new_ref_text("A.S", Some("C"), &["A", "S"], &["S"]);
-        assert_eq!(result, "S");
-    }
-
-    #[test]
-    fn ref_text_demote_outside() {
-        // K → B.K (demote), ref is bare "K" inside knot C → "B.K"
-        let result = compute_new_ref_text("K", Some("C"), &["K"], &["B", "K"]);
-        assert_eq!(result, "B.K");
-    }
-
-    #[test]
-    fn ref_text_demote_inside_dest() {
-        // K → B.K (demote), ref is bare "K" inside knot B → stays "K"
-        let result = compute_new_ref_text("K", Some("B"), &["K"], &["B", "K"]);
-        assert_eq!(result, "K");
-    }
-
-    // ── split_name_args tests ───────────────────────────────────────
-
-    #[test]
-    fn split_simple_name() {
-        let (name, args) = split_name_args("my_knot");
-        assert_eq!(name, "my_knot");
-        assert_eq!(args, "");
-    }
-
-    #[test]
-    fn split_name_with_args() {
-        let (name, args) = split_name_args("my_knot(x, y)");
-        assert_eq!(name, "my_knot");
-        assert_eq!(args, "(x, y)");
-    }
-
-    #[test]
-    fn split_qualified_with_args() {
-        let (name, args) = split_name_args("knot.stitch(a)");
-        assert_eq!(name, "knot.stitch");
-        assert_eq!(args, "(a)");
     }
 
     // ── reorder_knot tests ─────────────────────────────────────────
@@ -1549,7 +1028,7 @@ Beta content.
 === gamma ===
 Gamma content.
 ";
-        let result = reorder_knot(source, "alpha", Direction::Down).unwrap();
+        let result = reorder_knot(open(&ink(source)), "alpha", Direction::Down).unwrap();
         let beta_pos = result.find("=== beta ===").unwrap();
         let alpha_pos = result.find("=== alpha ===").unwrap();
         assert!(
@@ -1568,7 +1047,7 @@ Beta content.
 === gamma ===
 Gamma content.
 ";
-        let result = reorder_knot(source, "beta", Direction::Up).unwrap();
+        let result = reorder_knot(open(&ink(source)), "beta", Direction::Up).unwrap();
         let beta_pos = result.find("=== beta ===").unwrap();
         let alpha_pos = result.find("=== alpha ===").unwrap();
         assert!(
@@ -1585,10 +1064,10 @@ Alpha content.
 === beta ===
 Beta content.
 ";
-        let result = reorder_knot(source, "alpha", Direction::Up).unwrap();
+        let result = reorder_knot(open(&ink(source)), "alpha", Direction::Up).unwrap();
         assert_eq!(result, source);
 
-        let result = reorder_knot(source, "beta", Direction::Down).unwrap();
+        let result = reorder_knot(open(&ink(source)), "beta", Direction::Down).unwrap();
         assert_eq!(result, source);
     }
 
@@ -1598,7 +1077,7 @@ Beta content.
 === alpha ===
 Content.
 ";
-        let err = reorder_knot(source, "nonexistent", Direction::Up).unwrap_err();
+        let err = reorder_knot(open(&ink(source)), "nonexistent", Direction::Up).unwrap_err();
         assert!(matches!(err, MoveError::SourceNotFound));
     }
 
@@ -1612,10 +1091,474 @@ Alpha.
 === beta ===
 Beta.
 ";
-        let result = reorder_knot(source, "alpha", Direction::Down).unwrap();
+        let result = reorder_knot(open(&ink(source)), "alpha", Direction::Down).unwrap();
         assert!(result.starts_with("VAR x = 0\nVAR y = 1\n"));
         let beta_pos = result.find("=== beta ===").unwrap();
         let alpha_pos = result.find("=== alpha ===").unwrap();
         assert!(beta_pos < alpha_pos);
+    }
+
+    // ── references ──────────────────────────────────────────────────
+
+    fn new_source(result: Result<StructuralResult, MoveError>) -> String {
+        result.unwrap().new_source.unwrap()
+    }
+
+    #[test]
+    fn a_path_is_as_short_as_it_can_be() {
+        let home = |knot| {
+            Some(Home {
+                knot,
+                stitches: if knot == "B" { vec!["S"] } else { vec![] },
+            })
+        };
+        let old = Home {
+            knot: "A",
+            stitches: vec!["S"],
+        };
+        let path = |path, goal, was, after: Option<Home<'_>>| {
+            path_to(path, goal, was, Some(&old), after.as_ref())
+                .unwrap()
+                .map(str::to_owned)
+        };
+        // A.S goes to B.
+        assert_eq!(path("A.S", "B.S", "A.S", home("B")).unwrap(), "S");
+        assert_eq!(path("A.S", "B.S", "A.S", home("C")).unwrap(), "B.S");
+        assert_eq!(path("S", "B.S", "A.S", home("A")).unwrap(), "B.S");
+        assert_eq!(path("S", "B.S", "A.S", home("B")), None);
+        // A.S goes to the top level.
+        assert_eq!(path("A.S", "S", "A.S", home("C")).unwrap(), "S");
+        // S goes into B.
+        assert_eq!(path("S", "B.S", "S", home("C")).unwrap(), "B.S");
+        assert_eq!(path("S", "B.S", "S", home("B")), None);
+    }
+
+    #[test]
+    fn a_reference_keeps_its_module_and_arguments() {
+        let written = Written::new("m::tavern.bar(1, m::x)");
+        assert_eq!(
+            (written.module, written.path, written.args),
+            ("m::", "tavern.bar", "(1, m::x)")
+        );
+        assert_eq!(Written::new("bar").path, "bar");
+    }
+
+    #[test]
+    fn a_moved_stitch_still_reaches_what_it_left() {
+        let source = "\
+=== src ===
+-> movable
+= movable
+-> other
+= other
+-> DONE
+=== dst ===
+Dest.
+-> DONE
+";
+        let result = new_source(move_stitch(open(&ink(source)), "src", "movable", "dst"));
+        assert_eq!(
+            result,
+            "\
+=== src ===
+-> dst.movable
+= other
+-> DONE
+=== dst ===
+Dest.
+-> DONE
+= movable
+-> src.other
+"
+        );
+    }
+
+    #[test]
+    fn labels_in_a_moved_stitch_are_still_found() {
+        let source = "\
+=== src ===
+{movable.top} {src.movable.top}
+-> movable
+= movable
+- (top) Hi.
+{top > 2: -> DONE}
+-> top
+=== dst ===
+-> DONE
+";
+        let result = new_source(move_stitch(open(&ink(source)), "src", "movable", "dst"));
+        assert!(
+            result.contains("{dst.movable.top} {dst.movable.top}\n-> dst.movable\n"),
+            "{result}"
+        );
+        assert!(result.contains("{top > 2: -> DONE}\n-> top\n"), "{result}");
+    }
+
+    #[test]
+    fn a_move_does_not_send_a_reference_elsewhere() {
+        // `-> bar` in `tavern` goes to the knot. After this it would go to the
+        // stitch, and nothing would say so.
+        let source = "\
+=== tavern ===
+-> bar
+=== bar ===
+-> DONE
+=== other ===
+-> DONE
+= bar
+-> DONE
+";
+        let result = move_stitch(open(&ink(source)), "other", "bar", "tavern");
+        assert!(
+            matches!(&result, Err(MoveError::NameCollision { context, .. }) if context == "tavern"),
+        );
+        let source = source.replace("-> bar\n", "-> DONE\n");
+        assert!(move_stitch(open(&ink(&source)), "other", "bar", "tavern").is_ok());
+    }
+
+    #[test]
+    fn what_cannot_be_demoted_is_refused() {
+        let source = "\
+=== a ===
+-> DONE
+=== function f ===
+~ return 1
+=== b ===
+-> DONE
+= c
+-> DONE
+";
+        let session = ink(source);
+        let demote = |knot, dest| demote_knot_to_stitch(open(&session), knot, dest);
+        assert!(matches!(
+            demote("f", "a"),
+            Err(MoveError::NestedFunction { .. })
+        ));
+        assert!(matches!(
+            demote("a", "f"),
+            Err(MoveError::CannotHold { .. })
+        ));
+        assert!(matches!(
+            demote("a", "a"),
+            Err(MoveError::IntoItself { .. })
+        ));
+        assert!(matches!(demote("b", "a"), Err(MoveError::IllegalNesting)));
+    }
+
+    #[test]
+    fn a_stitch_before_the_first_knot_stays_there() {
+        let source = "-> foo\n= foo\n-> DONE\n=== b ===\n-> DONE\n=== a ===\n-> DONE\n";
+        let session = ink(source);
+        assert!(matches!(
+            reorder_knot(open(&session), "b", Direction::Up),
+            Err(MoveError::Unmovable { .. })
+        ));
+        assert_eq!(
+            sort_knots(open(&session)),
+            "-> foo\n= foo\n-> DONE\n=== a ===\n-> DONE\n=== b ===\n-> DONE\n"
+        );
+    }
+
+    #[test]
+    fn an_indent_goes_with_its_header() {
+        // Without a line break at the end, this was one line.
+        let source = "  === k ===\n  = b\n  B.\n  = a\n  A.";
+        let session = ink(source);
+        assert_eq!(
+            sort_stitches(open(&session), "k"),
+            "  === k ===\n  = a\n  A.\n  = b\n  B.\n"
+        );
+        let source = "  === b ===\nB.\n=== a ===\nA.\n";
+        assert_eq!(
+            sort_knots(open(&ink(source))),
+            "=== a ===\nA.\n  === b ===\nB.\n"
+        );
+    }
+
+    #[test]
+    fn sorting_takes_docs_along() {
+        let source = "=== b ===\nB.\n/// About a.\n=== a ===\nA.";
+        assert_eq!(
+            sort_knots(open(&ink(source))),
+            "/// About a.\n=== a ===\nA.\n=== b ===\nB.\n"
+        );
+    }
+
+    // ── `.brink` ────────────────────────────────────────────────────
+
+    fn native(source: &str) -> IdeSession {
+        project(&[("main.brink", source)])
+    }
+
+    /// The text after a move, which mustn't break anything.
+    fn safe(session: &IdeSession, result: Result<StructuralResult, MoveError>) -> String {
+        let result = result.unwrap();
+        let source = result.new_source.unwrap();
+        let introduced = crate::structural_result::gate_with_source(
+            session,
+            open(session).path(),
+            &source,
+            &result.cross_file_edits,
+        );
+        assert_eq!(introduced.len(), 0, "{introduced:?}\n{source}");
+        source
+    }
+
+    const TAVERN: &str = "\
+flow main() {
+  -> tavern.cellar
+}
+
+flow tavern() {
+  Before.
+
+  flow bar() {
+    At the bar.
+    -> cellar
+  }
+
+  // A note.
+  /// The cellar.
+  @[effects(pure)]
+  flow cellar() {
+    Dark.
+  }
+
+  After.
+  -> bar
+}
+
+const GOLD = 3
+
+/// Somewhere else.
+flow street() {
+  -> DONE
+}
+";
+
+    #[test]
+    fn a_flow_trades_places_and_what_is_between_stays() {
+        let session = native(TAVERN);
+        let result = reorder_knot(open(&session), "street", Direction::Up).unwrap();
+        let (street, gold, tavern) = (
+            result.find("/// Somewhere else.\nflow street").unwrap(),
+            result.find("const GOLD").unwrap(),
+            result.find("flow tavern").unwrap(),
+        );
+        assert!(street < gold && gold < tavern, "{result}");
+
+        let order = ["cellar", "bar"].map(String::from);
+        let result = reorder_stitches(open(&session), "tavern", &order).unwrap();
+        assert!(
+            result.contains(
+                "  Before.
+
+  /// The cellar.
+  @[effects(pure)]
+  flow cellar() {
+    Dark.
+  }
+
+  // A note.
+  flow bar() {
+    At the bar.
+    -> cellar
+  }
+
+  After.
+"
+            ),
+            "{result}"
+        );
+    }
+
+    #[test]
+    fn a_nested_flow_is_promoted() {
+        let session = native(TAVERN);
+        let result = safe(
+            &session,
+            promote_stitch_to_knot(open(&session), "tavern", "cellar"),
+        );
+        assert_eq!(
+            result,
+            "\
+flow main() {
+  -> cellar
+}
+
+flow tavern() {
+  Before.
+
+  flow bar() {
+    At the bar.
+    -> cellar
+  }
+
+  // A note.
+
+  After.
+  -> bar
+}
+
+/// The cellar.
+@[effects(pure)]
+flow cellar() {
+  Dark.
+}
+
+const GOLD = 3
+
+/// Somewhere else.
+flow street() {
+  -> DONE
+}
+"
+        );
+    }
+
+    #[test]
+    fn a_flow_is_demoted_and_comes_back() {
+        let source = "\
+flow main() {
+  -> bar
+}
+
+flow bar() {
+  At the bar.
+
+    Further in.
+  -> bar
+}
+
+flow tavern() {
+  -> DONE
+}
+";
+        let session = native(source);
+        let nested = safe(
+            &session,
+            demote_knot_to_stitch(open(&session), "bar", "tavern"),
+        );
+        assert_eq!(
+            nested,
+            "\
+flow main() {
+  -> tavern.bar
+}
+
+flow tavern() {
+  -> DONE
+
+    flow bar() {
+      At the bar.
+
+        Further in.
+      -> bar
+    }
+}
+"
+        );
+        let session = native(&nested);
+        let back = safe(
+            &session,
+            promote_stitch_to_knot(open(&session), "tavern", "bar"),
+        );
+        assert!(
+            back.ends_with(
+                "\
+flow tavern() {
+  -> DONE
+}
+
+flow bar() {
+  At the bar.
+
+    Further in.
+  -> bar
+}
+"
+            ),
+            "{back}"
+        );
+    }
+
+    #[test]
+    fn a_nested_flow_moves_into_an_empty_one() {
+        for empty in ["flow empty() {}\n", "flow empty() {\n}\n"] {
+            let source = format!("{empty}\n{TAVERN}");
+            let session = native(&source);
+            let result = safe(
+                &session,
+                move_stitch(open(&session), "tavern", "bar", "empty"),
+            );
+            assert!(
+                result.starts_with(
+                    "\
+flow empty() {
+    flow bar() {
+      At the bar.
+      -> tavern.cellar
+    }
+}
+"
+                ),
+                "{result}"
+            );
+            assert!(result.contains("  After.\n  -> empty.bar\n}"), "{result}");
+        }
+    }
+
+    #[test]
+    fn what_cannot_hold_a_flow_is_refused() {
+        let source = "\
+flow a() {
+  -> DONE
+}
+
+flow code() ~{
+  let x = 1;
+}
+
+fn f() {
+  let x = 1;
+}
+
+module m {
+  flow inner() {
+    -> DONE
+  }
+}
+";
+        let session = native(source);
+        let demote = |knot, dest| demote_knot_to_stitch(open(&session), knot, dest);
+        for dest in ["code", "f"] {
+            assert!(matches!(
+                demote("a", dest),
+                Err(MoveError::CannotHold { .. })
+            ));
+        }
+        assert!(matches!(
+            demote("f", "a"),
+            Err(MoveError::NestedFunction { .. })
+        ));
+        assert!(matches!(
+            demote("inner", "a"),
+            Err(MoveError::Unmovable { .. })
+        ));
+        let session = native(TAVERN);
+        assert!(matches!(
+            demote_knot_to_stitch(open(&session), "main", "street"),
+            Err(MoveError::Start { .. })
+        ));
+    }
+
+    #[test]
+    fn a_flow_without_its_end_is_left_alone() {
+        let session = native("flow b() {\n  -> DONE\n}\n\nflow a() {\n  Hi.\n");
+        assert!(matches!(
+            reorder_knot(open(&session), "a", Direction::Up),
+            Err(MoveError::Unmovable { .. })
+        ));
+        assert_eq!(sort_knots(open(&session)), open(&session).source());
     }
 }

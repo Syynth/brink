@@ -1,104 +1,47 @@
-//! `deleteSymbol` — remove a knot or stitch region, reporting the breakage (#316).
+//! Delete a knot or stitch, or a flow or function, and report what that breaks
+//! (#316).
 //!
-//! Deleting a knot removes its whole region (header, body, and every nested
-//! stitch); deleting a stitch removes just that stitch's region. Both extend
-//! backward over the declaration's attached `///` doc block, mirroring the
-//! structural-move ownership rules. The op runs the op-agnostic breakage gate:
-//! every divert / thread / tunnel / function call that targeted the removed
-//! symbol now dangles, and those introduced diagnostics travel out so the studio
-//! can show a safe-by-default report before the delete is applied.
+//! Its docs go with it, and so do its stitches. What still goes to it then has
+//! nowhere to go, and those problems come back with the result, so that the
+//! studio can show them before anything is deleted.
 
-use brink_syntax::ast::{AstNode as _, KnotDef};
+use rowan::TextRange;
 
-use crate::doc_extended_start;
+use crate::declarations::find;
 use crate::session::IdeSession;
-use crate::structural_move::MoveError;
+use crate::structural_move::{MoveError, find_stitch};
 use crate::structural_result::{StructuralResult, gate_with_source};
 
-/// A declaration's region start: extended backward over its attached `///` doc
-/// block, so docs are removed with the declaration they document.
-fn decl_region_start(source: &str, node: &brink_syntax::SyntaxNode) -> usize {
-    doc_extended_start(source, node.text_range().start().into())
-}
-
-/// The byte offset where a knot's region ends: the next knot's ownership start
-/// (its doc block, if any) or EOF.
-fn knot_region_end(source: &str, knots: &[KnotDef], ki: usize) -> usize {
-    if ki + 1 < knots.len() {
-        decl_region_start(source, knots[ki + 1].syntax())
-    } else {
-        source.len()
-    }
-}
-
-/// Delete a knot (`stitch` = `None`) or a stitch within a knot, returning the
-/// rewritten primary source plus the breakage the delete introduces.
-///
-/// `path` is the primary file's project-relative path; `knot`/`stitch` name the
-/// region to remove. The op is pure — it computes the new source and gates the
-/// project for introduced diagnostics; the session is not mutated.
+/// Delete a knot (`stitch` = `None`) or a stitch within a knot. The session isn't
+/// changed.
 ///
 /// # Errors
 /// [`MoveError::SourceNotFound`] if the knot doesn't exist;
-/// [`MoveError::StitchNotFound`] if the named stitch doesn't exist in it.
+/// [`MoveError::StitchNotFound`] if the named stitch doesn't exist in it;
+/// [`MoveError::Unmovable`] if what it owns isn't clear.
 pub fn delete_symbol(
     session: &IdeSession,
     path: &str,
     knot: &str,
     stitch: Option<&str>,
 ) -> Result<StructuralResult, MoveError> {
-    let file_id = session.file_id(path).ok_or(MoveError::SourceNotFound)?;
-    let source = session.source(file_id).ok_or(MoveError::SourceNotFound)?;
-
-    let parse = brink_syntax::parse(source);
-    let tree = parse.tree();
-    let knots: Vec<_> = tree.knots().collect();
-
-    let (ki, knot_node) = knots
-        .iter()
-        .enumerate()
-        .find(|(_, k)| k.header().and_then(|h| h.name()).as_deref() == Some(knot))
-        .ok_or(MoveError::SourceNotFound)?;
-
-    let (del_start, del_end) = match stitch {
-        // Knot delete: the whole region, including every nested stitch.
-        None => (
-            decl_region_start(source, knot_node.syntax()),
-            knot_region_end(source, &knots, ki),
-        ),
-        // Stitch delete: just that stitch's ownership region, clamped to the
-        // knot region (the stitch's region runs to the next stitch's ownership
-        // start, or to the end of the knot for the last stitch).
-        Some(stitch_name) => {
-            let body = knot_node.body().ok_or(MoveError::StitchNotFound {
-                name: stitch_name.to_owned(),
-            })?;
-            let stitches: Vec<_> = body.stitches().collect();
-            let si = stitches
-                .iter()
-                .position(|s| s.header().and_then(|h| h.name()).as_deref() == Some(stitch_name))
-                .ok_or(MoveError::StitchNotFound {
-                    name: stitch_name.to_owned(),
-                })?;
-            let region_end = knot_region_end(source, &knots, ki);
-            let start = decl_region_start(source, stitches[si].syntax());
-            let end = if si + 1 < stitches.len() {
-                decl_region_start(source, stitches[si + 1].syntax())
-            } else {
-                usize::from(stitches[si].syntax().text_range().end()).min(region_end)
-            };
-            (start, end)
-        }
+    let file = session.open_file(path).ok_or(MoveError::SourceNotFound)?;
+    let knots = file.knots();
+    let knot = find(&knots, knot).ok_or(MoveError::SourceNotFound)?;
+    let item = match stitch {
+        None => knot,
+        Some(stitch) => find_stitch(knot, stitch)?,
     };
+    let cut: TextRange = item
+        .region
+        .ok_or_else(|| MoveError::Unmovable {
+            name: item.name.to_owned(),
+        })?
+        .cut;
+    let mut new_source = file.source().to_owned();
+    new_source.replace_range(std::ops::Range::<usize>::from(cut), "");
 
-    let mut new_source = String::with_capacity(source.len() - (del_end - del_start));
-    new_source.push_str(&source[..del_start]);
-    new_source.push_str(&source[del_end..]);
-
-    // Breakage gate (#316): every reference that resolved to the removed symbol
-    // now dangles. Overlay the rewritten primary source and re-analyze.
     let introduced = gate_with_source(session, path, &new_source, &[]);
-
     Ok(StructuralResult {
         new_source: Some(new_source),
         cross_file_edits: Vec::new(),
@@ -200,5 +143,51 @@ mod tests {
 
     fn introduced(r: &crate::structural_result::StructuralResult) -> Vec<&str> {
         r.introduced.iter().map(|d| d.code.as_str()).collect()
+    }
+
+    #[test]
+    fn a_flow_goes_with_its_docs_and_one_empty_line() {
+        let source = "\
+flow main() {
+  -> DONE
+}
+
+/// Old.
+@[effects(pure)]
+flow old() {
+  flow inner() {
+    Hi.
+  }
+
+  flow other() {
+    Hi.
+  }
+}
+
+const GOLD = 3
+";
+        let s = session(&[("main.brink", source)]);
+        let all = delete_symbol(&s, "main.brink", "old", None).unwrap();
+        assert!(all.safe, "{:?}", introduced(&all));
+        assert_eq!(
+            all.new_source.unwrap(),
+            "flow main() {\n  -> DONE\n}\n\nconst GOLD = 3\n"
+        );
+        for (name, left) in [("inner", "other"), ("other", "inner")] {
+            let one = delete_symbol(&s, "main.brink", "old", Some(name)).unwrap();
+            assert!(
+                one.new_source.as_deref().unwrap().contains(&format!(
+                    "flow old() {{\n  flow {left}() {{\n    Hi.\n  }}\n}}\n"
+                )),
+                "{:?}",
+                one.new_source
+            );
+        }
+        let main = session(&[(
+            "main.brink",
+            "flow main() {\n  -> gone\n}\n\nflow gone() {\n  Hi.\n}\n",
+        )]);
+        let gone = delete_symbol(&main, "main.brink", "gone", None).unwrap();
+        assert!(!gone.safe);
     }
 }

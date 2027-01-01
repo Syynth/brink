@@ -425,30 +425,45 @@ interface KnotPlan {
   stitches: { name: string; text: string }[];
 }
 
+/** Where a symbol's own text starts: its header line, blanks included. The blanks
+ *  are outside `full_start`, which is the range in the outline. */
+function ownedStart(source: string, symbol: MockSymbol): number {
+  return symbol.full_start - /[ \t]*$/.exec(source.slice(0, symbol.full_start))![0].length;
+}
+
 /** Slice `source` into the region plan the structural ops rearrange. */
 function planKnots(source: string, knots: MockSymbol[]): KnotPlan[] {
-  return knots.map((k) => ({
-    name: k.name,
-    head: source.slice(k.full_start, k.children[0]?.full_start ?? k.full_end),
-    stitches: k.children.map((s) => ({
-      name: s.name,
-      text: source.slice(s.full_start, s.full_end),
-    })),
-  }));
+  return knots.map((k, ki) => {
+    const next = knots[ki + 1];
+    const end = next ? ownedStart(source, next) : source.length;
+    const starts = k.children.map((s) => ownedStart(source, s));
+    return {
+      name: k.name,
+      head: source.slice(ownedStart(source, k), starts[0] ?? end),
+      stitches: k.children.map((s, si) => ({
+        name: s.name,
+        text: source.slice(starts[si], starts[si + 1] ?? end),
+      })),
+    };
+  });
 }
 
 /** Reassemble a plan into full source, preserving the pre-first-knot preamble
  *  (the real ops preserve it too — a file's leading `INCLUDE`s and `VAR`s must
- *  not move when knots are reordered). */
+ *  not move when knots are reordered). What came last in the file and doesn't any
+ *  more gets the line break it lacked. */
 function renderKnots(source: string, knots: MockSymbol[], plan: KnotPlan[]): string {
   if (knots.length === 0) return source;
-  const preamble = source.slice(0, knots[0]!.full_start);
-  return preamble + plan.map((k) => k.head + k.stitches.map((s) => s.text).join("")).join("");
+  const regions = plan.flatMap((k) => [k.head, ...k.stitches.map((s) => s.text)]);
+  return regions.reduce(
+    (text, region) => text + (text === "" || text.endsWith("\n") ? "" : "\n") + region,
+    source.slice(0, ownedStart(source, knots[0]!)),
+  );
 }
 
 /**
  * Resolve `order` (a list of names) to indices into `current`, or null when it
- * is not a permutation of it — mirroring `structural_move::resolve_permutation`,
+ * is not a permutation of it — mirroring `structural_move::permutation`,
  * whose three rejections (length mismatch, unknown name, repeated name) all
  * surface as the one `invalid reorder` error.
  */
@@ -467,7 +482,7 @@ function resolvePermutation(current: string[], order: readonly string[]): number
 
 /**
  * Rewrite every `-> old` / `<- old` reference in `src` to `next`. The mock's
- * stand-in for `structural_move::compute_reference_edits`, which requalifies a
+ * stand-in for `structural_move::Relocation::references`, which requalifies a
  * moved symbol's references (`src.stitch` → `dest.stitch` on a move, `knot.x` →
  * `x` on a promote, `knot` → `dest.knot` on a demote). The real op resolves
  * references through the analyzer; this matches the divert/thread syntax the
@@ -481,24 +496,12 @@ function requalifyReferences(src: string, old: string, next: string): string {
 
 /**
  * Rewrite the first `=`-leading line of `text` with `rewrite`, applied to the
- * header's inner text (everything between the fences). Lines before it — a
- * `///` doc block or a comment — pass through, exactly as
- * `structural_move::rewrite_stitch_to_knot_header` /
- * `rewrite_knot_to_stitch_header` do.
+ * header without its indent. Lines before it — a `///` doc block or a comment —
+ * pass through, exactly as `relevel` in `brink-tools-ink` does.
  *
- * ⚠ Both Rust rewrites are NAME-AGNOSTIC: they strip the `=` fences and keep
- * whatever is between them, never matching on the declared name. The mock's
- * two rewrites used to interpolate the name into a regex, and both were wrong
- * for a header the name alone does not describe (#2661):
- *
- * | header                     | op      | mock before              | production            |
- * | -------------------------- | ------- | ------------------------ | --------------------- |
- * | `=== function greet() ===` | demote  | no match, header UNCHANGED | `= function greet()`  |
- * | `= greet(a)`               | promote | `=== greet ===(a)`       | `=== greet(a) ===`    |
- *
- * The first is the function-knot trap: `={2,3}\s*<name>` cannot match a header
- * whose name is preceded by a `function` segment. Mirroring production's
- * strip-and-refence removes the class rather than adding a `function` case.
+ * ⚠ The Rust rewrite is NAME-AGNOSTIC: it strips the `=` fences and keeps whatever
+ * is between them, never matching on the declared name (#2661). `= greet(a)` is
+ * promoted to `=== greet(a) ===`.
  */
 function rewriteFirstHeader(text: string, rewrite: (inner: string) => string): string {
   const lines = text.split("\n");
@@ -513,19 +516,21 @@ function rewriteFirstHeader(text: string, rewrite: (inner: string) => string): s
 }
 
 /** `= name` / `= name(params)` → `=== name(params) ===` on a promoted stitch's
- *  first header line (`structural_move::rewrite_stitch_to_knot_header`). */
+ *  first header line. */
 function stitchHeaderToKnot(text: string): string {
   return rewriteFirstHeader(text, (header) => `=== ${header.slice(1).trim()} ===`);
 }
 
-/** `=== name ===` (or `=== function name() ===`) → `= name` / `= function
- *  name()` on a demoted knot's first header line
- *  (`structural_move::rewrite_knot_to_stitch_header`). */
+/** `=== name ===` → `= name` on a demoted knot's first header line. */
 function knotHeaderToStitch(text: string): string {
   return rewriteFirstHeader(
     text,
     (header) => `= ${header.replace(/^=+/, "").trim().replace(/=+$/, "").trimEnd()}`,
   );
+}
+
+function withLineBreak(text: string): string {
+  return text.endsWith("\n") ? text : `${text}\n`;
 }
 
 // ── Extraction model (#2661) ─────────────────────────────────────────
@@ -1598,7 +1603,7 @@ export class EditorSession {
       return EditorSession.structuralRefusal("source knot not found");
     }
     // A knot with no stitches has nothing to reorder: production returns
-    // `Ok(source)` unchanged BEFORE `resolve_permutation` runs, so even a
+    // `Ok(source)` unchanged BEFORE `permutation` runs, so even a
     // nonsense order is accepted here (#2661). The mock reached the
     // permutation check and refused `invalid reorder` — a refusal production
     // never emits for this input.
@@ -1679,55 +1684,13 @@ export class EditorSession {
     if (si < 0) {
       return EditorSession.structuralRefusal(`stitch '${stitch}' not found in knot`);
     }
+    if (dest.detail === "function") {
+      return EditorSession.structuralRefusal(`'${destKnot}' can't have anything nested in it`);
+    }
     const plan = planKnots(source, knots);
     const [moved] = plan.find((p) => p.name === srcKnot)!.stitches.splice(si, 1);
-    const destKi = plan.findIndex((p) => p.name === destKnot);
-    const destPlan = plan[destKi]!;
-    // #2730 (follow-up from #2725's review): mirrors `structural_move::
-    // move_stitch`'s own `needs_newline_before` guard (`insert_offset > 0 &&
-    // source.as_bytes().get(insert_offset - 1) != Some(&b'\n')`) — a
-    // separating newline before the moved stitch, needed when the
-    // DESTINATION knot's own existing content does not already end in one.
-    // Ordinarily it always does (a region boundary lands right after a
-    // `\n`), but not when an indented header's leading whitespace got glued
-    // onto the PRECEDING symbol's own trailing trivia (#2703): moving a
-    // stitch into ALT_FENCES's `three` (whose region ends in a bare "  "
-    // because of `four`'s indented header) reproduces the exact class of
-    // mismatch `promote_stitch_to_knot`'s guard was added for in #2725 —
-    // without this guard the mock glued the moved stitch directly onto that
-    // trailing "  " — `"...Third.\n\n  = a\nA.\n..."` where production
-    // answers `"...Third.\n\n  \n= a\nA.\n..."`. Driven and confirmed via
-    // `move_stitch:alt-fence-three-boundary` in
-    // `crates/brink-web/fixtures/refusal-shapes.json`, not assumed to already
-    // hold from the `full_start` fix alone.
-    const destTail = destPlan.head + destPlan.stitches.map((s) => s.text).join("");
-    let movedText = moved!.text;
-    if (!destTail.endsWith("\n")) movedText = `\n${movedText}`;
-    // #2739 (the TRAILING half of #2730 — that fixture named only the LEADING
-    // guard above): mirrors `structural_move::move_stitch`'s own
-    // `needs_newline_after` guard (`crates/internal/brink-ide/src/
-    // structural_move.rs:653-655` — true when the moved text already ends in
-    // `\n`, OR the insertion point is EOF, OR the byte right after it is
-    // already `\n`), a separating newline AFTER the moved stitch, needed when
-    // NEITHER the moved text nor whatever follows the destination already
-    // supplies one. This guard had NO mock counterpart at all (not merely a
-    // wrong condition) until now — `move_stitch` into `one` on
-    // `NO_TRAILING_NEWLINE` (whose stitch `b` is the file's own last byte,
-    // with no `\n` to it) glued the moved stitch directly onto the following
-    // knot's header — `"...First.\nB.=== two ===..."` — where production
-    // separates them — `"...First.\n= b\nB.\n=== two ===..."`. `plan` is
-    // never reordered by this op (only its `.stitches` sub-arrays are), so
-    // `plan[destKi + 1]` is the SAME "whatever comes next" `renderKnots`
-    // concatenates onto here that production's `insert_offset` byte would
-    // read from in the original source; `undefined` means the destination is
-    // the file's last knot, mirroring `insert_offset >= source.len()`.
-    // Driven and confirmed via `move_stitch:no-trailing-newline` in
-    // `crates/brink-web/fixtures/refusal-shapes.json`.
-    const followingHead = plan[destKi + 1]?.head;
-    const needsNewlineAfter =
-      movedText.endsWith("\n") || followingHead === undefined || followingHead.startsWith("\n");
-    if (!needsNewlineAfter) movedText += "\n";
-    destPlan.stitches.push({ name: moved!.name, text: movedText });
+    const destPlan = plan.find((p) => p.name === destKnot)!;
+    destPlan.stitches.push({ name: moved!.name, text: withLineBreak(moved!.text) });
     const rendered = renderKnots(source, knots, plan);
     const oldQual = `${srcKnot}.${stitch}`;
     const newQual = `${destKnot}.${stitch}`;
@@ -1763,23 +1726,7 @@ export class EditorSession {
     }
     const plan = planKnots(source, knots);
     const [moved] = plan[ki]!.stitches.splice(si, 1);
-    let promoted = stitchHeaderToKnot(moved!.text);
-    if (!promoted.endsWith("\n")) promoted += "\n";
-    // #2721: mirrors `structural_move::promote_stitch_to_knot`'s own guard
-    // (`if !new_source.ends_with('\n') { new_source.push('\n'); }`) — a
-    // separating newline before the promoted knot, needed when the SOURCE
-    // knot's own remaining content does not already end in one. Ordinarily it
-    // always does (a region boundary lands right after a `\n`), but not when
-    // an indented header's leading whitespace got glued onto the trailing
-    // stitch's own trivia (#2703): promoting ALT_STITCHES's `  = b` leaves
-    // `one`'s last remaining stitch (`c`) ending in bare `"  "`, and without
-    // this guard the mock glued the new header onto that same line —
-    // `"...C.\n  === b ==="` where production answers `"...C.\n  \n=== b
-    // ==="`. Driven and confirmed via `promote_stitch:alt-stitch-indented` in
-    // `crates/brink-web/fixtures/refusal-shapes.json`, not assumed to already
-    // hold from the `full_start` fix alone.
-    const sourceRemainder = plan[ki]!.head + plan[ki]!.stitches.map((s) => s.text).join("");
-    if (!sourceRemainder.endsWith("\n")) promoted = `\n${promoted}`;
+    const promoted = withLineBreak(stitchHeaderToKnot(moved!.text));
     plan.splice(ki + 1, 0, { name: stitch, head: promoted, stitches: [] });
     const rendered = renderKnots(source, knots, plan);
     const oldQual = `${knot}.${stitch}`;
@@ -1806,6 +1753,14 @@ export class EditorSession {
     if (!dest) {
       return EditorSession.structuralRefusal("destination knot not found");
     }
+    if (knot === destKnot) {
+      return EditorSession.structuralRefusal(`'${knot}' can't go inside itself`);
+    }
+    if (knots[ki]!.detail === "function") {
+      return EditorSession.structuralRefusal(
+        `'${knot}' is a function, which can't go inside something else`,
+      );
+    }
     if (knots[ki]!.children.length > 0) {
       return EditorSession.structuralRefusal(
         "illegal nesting: knot has sub-stitches and cannot be demoted",
@@ -1816,22 +1771,16 @@ export class EditorSession {
         `name collision: '${knot}' already exists in ${destKnot}`,
       );
     }
+    if (dest.detail === "function") {
+      return EditorSession.structuralRefusal(`'${destKnot}' can't have anything nested in it`);
+    }
     const plan = planKnots(source, knots);
     const [removed] = plan.splice(ki, 1);
-    let demoted = knotHeaderToStitch(removed!.head);
-    if (!demoted.endsWith("\n")) demoted += "\n";
     const destPlan = plan.find((p) => p.name === destKnot)!;
-    // #2730 (follow-up from #2725's review): mirrors `structural_move::
-    // demote_knot_to_stitch`'s own `needs_nl` guard (`dest_insert > 0 &&
-    // source.as_bytes().get(dest_insert - 1) != Some(&b'\n')`) — the same
-    // separating-newline-before-insertion rule `move_stitch` above carries,
-    // needed for the same reason: an indented header's leading whitespace can
-    // leave the DESTINATION knot's own trailing trivia without a `\n`
-    // (#2703). Driven and confirmed via `demote_knot:alt-fence-three-
-    // boundary` in `crates/brink-web/fixtures/refusal-shapes.json`.
-    const destTail = destPlan.head + destPlan.stitches.map((s) => s.text).join("");
-    if (!destTail.endsWith("\n")) demoted = `\n${demoted}`;
-    destPlan.stitches.push({ name: knot, text: demoted });
+    destPlan.stitches.push({
+      name: knot,
+      text: withLineBreak(knotHeaderToStitch(removed!.head)),
+    });
     const rendered = renderKnots(source, knots, plan);
     const newQual = `${destKnot}.${knot}`;
     return EditorSession.structuralOk(

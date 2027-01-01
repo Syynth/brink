@@ -2,7 +2,7 @@
 
 use brink_db::{Language, ProjectDb};
 use brink_ir::FileId;
-use brink_ir::source_tools::{CallSite, SourceTools};
+use brink_ir::source_tools::{CallSite, Level, SourceTools};
 use rowan::TextRange;
 
 /// The text side of the editor tools, for the file at `path`.
@@ -10,6 +10,17 @@ pub(crate) fn source_tools(path: &str) -> &'static dyn SourceTools {
     match Language::of(path) {
         Language::Ink => &brink_tools_ink::InkTools,
         Language::Native => &brink_tools_native::NativeTools,
+    }
+}
+
+/// What the language calls a declaration.
+pub(crate) fn noun(language: Language, level: Level, is_function: bool) -> &'static str {
+    match (language, level) {
+        (Language::Ink, Level::Top) => "knot",
+        (Language::Ink, Level::Nested) => "stitch",
+        (Language::Native, _) if is_function => "function",
+        (Language::Native, Level::Top) => "flow",
+        (Language::Native, Level::Nested) => "nested flow",
     }
 }
 

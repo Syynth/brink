@@ -26,6 +26,14 @@ pub trait SourceTools: Sync {
     /// [`Cut`] if they can't be taken out and replaced by one line.
     fn body_at(&self, tree: &GreenNode, lines: TextRange) -> Result<Body, Cut>;
 
+    /// Where the knot, stitch, flow or function at `declaration` is. That is the
+    /// range it has in the HIR. `None` if it can't be moved around.
+    fn region(&self, source: &str, tree: &GreenNode, declaration: TextRange) -> Option<Region>;
+
+    /// The text of a declaration's [`Region`], rewritten to go from one level to
+    /// another. It starts with an empty line if there should be one above it.
+    fn relevel(&self, text: &str, from: Level, to: Level, indent: &str) -> String;
+
     /// The text of a new top-level declaration.
     fn declaration(&self, new: &Declaration<'_>) -> String;
 
@@ -39,6 +47,34 @@ pub trait SourceTools: Sync {
     ///
     /// [`FormatError`] if `source` can't be laid out without guessing.
     fn format(&self, source: &str, indent: &str) -> Result<String, FormatError>;
+}
+
+/// Where a declaration is in its file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Region {
+    /// All of it, with its docs and annotations. Whole lines, if it is on its own.
+    pub lines: TextRange,
+    /// What to take out to remove it. It can have an empty line more than `lines`.
+    pub cut: TextRange,
+    /// Where another declaration can be added at the end of it, if it can hold any.
+    pub inside: Option<Inside>,
+}
+
+/// The end of a declaration's body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Inside {
+    pub at: TextSize,
+    /// Nothing is in the body yet.
+    pub is_empty: bool,
+}
+
+/// Where a declaration can be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    /// A knot, or a flow in a file.
+    Top,
+    /// A stitch, or a flow in a flow.
+    Nested,
 }
 
 /// How a body reads its lines.
@@ -114,6 +150,39 @@ pub enum CallForm {
     Text,
     /// A call to a function, for what it does, in a body of this kind.
     Statement(Body),
+}
+
+/// Strip the common leading indentation from every non-blank line of `text`.
+#[must_use]
+pub fn dedent(text: &str) -> String {
+    let common = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| line.len() - line.trim_start_matches([' ', '\t']).len())
+        .min()
+        .unwrap_or(0);
+    text.split_inclusive('\n')
+        .map(|line| {
+            if line.trim().is_empty() {
+                line.trim_start_matches([' ', '\t'])
+            } else {
+                &line[common..]
+            }
+        })
+        .collect()
+}
+
+/// The start of the line `at` is on, if only blanks are before it there.
+#[must_use]
+pub fn line_start(source: &str, at: TextSize) -> TextSize {
+    let before = &source[..usize::from(at)];
+    let blanks = before.len() - before.trim_end_matches([' ', '\t']).len();
+    let start = at - TextSize::try_from(blanks).unwrap_or_default();
+    if before[..usize::from(start)].is_empty() || before[..usize::from(start)].ends_with('\n') {
+        start
+    } else {
+        at
+    }
 }
 
 /// The innermost node that is a `body`, has all of `range`, and has none of its

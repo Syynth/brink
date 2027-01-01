@@ -337,18 +337,12 @@ pub struct Refactor {
     pub data: String,
 }
 
-/// The refactors at `offset`. Ink only, explicitly: `code_actions` parses
-/// with the ink frontend and offers ink structure, which a `.brink` file
-/// never has (#2360's "gate explicitly" lesson).
+/// The refactors at `offset`.
 pub(crate) fn refactors(session: &IdeSession, path: &str, offset: u32) -> Option<Vec<Refactor>> {
-    let file = session.file_id(path)?;
-    if session.is_native(file) {
-        return Some(Vec::new());
-    }
-    let source = session.source(file)?;
-    let at = crate::query::clamp_offset(source, offset) as usize;
+    let file = session.open_file(path)?;
+    let at = crate::query::clamp_offset(file.source(), offset) as usize;
     Some(
-        brink_ide::code_actions::code_actions(source, at)
+        brink_ide::code_actions::code_actions(file, at)
             .into_iter()
             .filter(|a| {
                 // Only the whole-source ones. The moves rewrite the file
@@ -383,8 +377,7 @@ pub(crate) fn refactors(session: &IdeSession, path: &str, offset: u32) -> Option
 
 /// The file's new text after a refactor, or `None` when it changes nothing.
 pub(crate) fn resolve_refactor(session: &IdeSession, path: &str, data: &str) -> Option<String> {
-    let file = session.file_id(path)?;
-    let source = session.source(file)?;
+    let file = session.open_file(path)?;
     let data: brink_ide::code_actions::CodeActionData = serde_json::from_str(data).ok()?;
-    brink_ide::code_actions::resolve_code_action(source, &data)
+    brink_ide::code_actions::resolve_code_action(file, &data)
 }

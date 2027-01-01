@@ -2822,7 +2822,7 @@ impl LanguageServer for Backend {
         let lints = self.lints();
         let policy = self.fix_policy();
 
-        let (source, is_native, mut lsp_actions) = {
+        let (domain_actions, mut lsp_actions) = {
             let projects = lock_db(&self.db);
             let Some(db) = projects.project_for_path(&path) else {
                 return Ok(Some(vec![]));
@@ -2830,10 +2830,10 @@ impl LanguageServer for Backend {
             let Some(file_id) = db.file_id(&path) else {
                 return Ok(Some(vec![]));
             };
-            let Some(source) = db.source(file_id).map(String::from) else {
+            let Some(source) = db.source(file_id) else {
                 return Ok(Some(vec![]));
             };
-            let idx = LineIndex::new(&source);
+            let idx = LineIndex::new(source);
             let offset: u32 = idx
                 .offset(params.range.start.line, params.range.start.character)
                 .into();
@@ -2847,27 +2847,14 @@ impl LanguageServer for Backend {
                 let select = Select::all().excluding_codes(hidden_codes(&lints));
                 actions.extend(fix_all_action(db, &select, &policy));
             }
-            (source, db.is_native(file_id), actions)
-        };
-
-        let idx = LineIndex::new(&source);
-        let cursor_offset: usize = idx
-            .offset(params.range.start.line, params.range.start.character)
-            .into();
-
-        // #2360: `brink_ide::code_actions::code_actions` unconditionally
-        // parses `source` with `brink_syntax::parse` and offers actions over
-        // ink-only structure (`tree.knots()`/`tree.stitches()` — sort/format
-        // knot/stitch) that has no native analog at all: a `.brink` file has
-        // no `=== knot ===`/stitch headers for the ink parser to ever match,
-        // so this is a coincidental no-op today rather than a guaranteed
-        // one — the exact "gate explicitly, don't rely on the coincidence"
-        // lesson PRs #2286/#2358 already applied to `sort_knots_in_source`
-        // and `convert_element` in `crates/brink-web`'s `EditorSession`.
-        let domain_actions = if is_native {
-            Vec::new()
-        } else {
-            brink_ide::code_actions::code_actions(&source, cursor_offset)
+            let file = brink_ide::OpenFile {
+                db,
+                file: file_id,
+                indent: self.project_indent(),
+            };
+            let offset = usize::try_from(offset).unwrap_or(usize::MAX);
+            let refactors = brink_ide::code_actions::code_actions(file, offset);
+            (refactors, actions)
         };
 
         let uri = params.text_document.uri.as_str();
@@ -2911,25 +2898,28 @@ impl LanguageServer for Backend {
             return Ok(action);
         };
 
-        let source = {
-            let db = lock_db(&self.db);
-            let Some(file_id) = db.file_id(&path) else {
-                return Ok(action);
-            };
-            db.source(file_id).map(String::from)
-        };
-
-        let Some(source) = source else {
-            return Ok(action);
-        };
-
         let Some(action_data) = code_action_data_from_json(kind, &data) else {
             return Ok(action);
         };
 
-        let Some(new_source) = brink_ide::code_actions::resolve_code_action(&source, &action_data)
-        else {
-            return Ok(action);
+        let (source, new_source) = {
+            let projects = lock_db(&self.db);
+            let Some(db) = projects.project_for_path(&path) else {
+                return Ok(action);
+            };
+            let Some(file) = db.file_id(&path) else {
+                return Ok(action);
+            };
+            let file = brink_ide::OpenFile {
+                db,
+                file,
+                indent: self.project_indent(),
+            };
+            let Some(new_source) = brink_ide::code_actions::resolve_code_action(file, &action_data)
+            else {
+                return Ok(action);
+            };
+            (file.source().to_owned(), new_source)
         };
 
         let edits = diff_to_lsp_edits(&source, &new_source);

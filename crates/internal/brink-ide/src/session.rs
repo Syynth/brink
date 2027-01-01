@@ -703,6 +703,15 @@ impl IdeSession {
         &self.db
     }
 
+    /// The file at `path`, for an editor tool to work on.
+    pub fn open_file(&self, path: &str) -> Option<crate::OpenFile<'_>> {
+        Some(crate::OpenFile {
+            db: &self.db,
+            file: self.file_id(path)?,
+            indent: self.project_settings().indent,
+        })
+    }
+
     /// The project's analysis — the db's memoized `analysis_query` (option
     /// A). Always `Some`: an empty project analyzes to an empty result.
     /// The `Option` shape is kept for the ~40 existing consumers whose
