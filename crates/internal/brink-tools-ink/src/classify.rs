@@ -527,7 +527,7 @@ fn is_comment_only(node: &SyntaxNode) -> bool {
 }
 
 /// Count the number of bullet tokens (`*` or `+`) in a CHOICE node.
-fn choice_depth(node: &SyntaxNode) -> u32 {
+pub(crate) fn choice_depth(node: &SyntaxNode) -> u32 {
     for child in node.children() {
         if child.kind() == SyntaxKind::CHOICE_BULLETS {
             let n = child
@@ -565,7 +565,7 @@ fn is_line_statement(kind: SyntaxKind) -> bool {
 }
 
 /// Is there nothing but space before `node` on its line?
-fn starts_line(node: &SyntaxNode) -> bool {
+pub(crate) fn starts_line(node: &SyntaxNode) -> bool {
     let before = node.first_token().and_then(|t| t.prev_token());
     std::iter::successors(before, SyntaxToken::prev_token)
         .find(|t| t.kind() != SyntaxKind::WHITESPACE)
@@ -573,7 +573,7 @@ fn starts_line(node: &SyntaxNode) -> bool {
 }
 
 /// Count the number of dash tokens in a GATHER node.
-fn gather_depth(node: &SyntaxNode) -> u32 {
+pub(crate) fn gather_depth(node: &SyntaxNode) -> u32 {
     for child in node.children() {
         if child.kind() == SyntaxKind::GATHER_DASHES {
             let n = child
