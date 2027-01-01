@@ -8,7 +8,7 @@
 //! satisfies by construction. The native surface has no such shared grammar
 //! to lean on: it is its own frontend (B0.5–B0.8), producing the same
 //! frontend-agnostic HIR the ink frontend does, and nothing at the type
-//! level stops a bug in `hir::lower_native` from emitting a shape only the
+//! level stops a bug in `brink_frontend_native` from emitting a shape only the
 //! ink frontend should ever produce. [`validate_native_accept_list`] closes
 //! that gap: it enumerates the HIR shapes a well-formed native lowering is
 //! allowed to produce and **refuses** — loudly, never silently — anything
@@ -26,7 +26,7 @@
 //!
 //! 1. **`root_content` ink-only baggage** (`E133`) — native's tree-is-the-
 //!    universe model has no root weave the way ink's pre-first-knot content
-//!    does; `hir::lower_native::lower` stamps `root_content` empty for
+//!    does; `brink_frontend_native::lower` stamps `root_content` empty for
 //!    every file *except* one documented, narrow exception: the `flow
 //!    main()` entry convention (maintainer-ruled 2026-07-21,
 //!    `docs/decision-log.md` "Native story-entry convention") synthesizes a
@@ -47,11 +47,11 @@
 //!    contract.
 //! 2. **`IncludeSite` ink-only baggage** (`E134`) — native has no textual
 //!    `INCLUDE` graph (charter §13.2, "the tree is the compilation
-//!    universe"); `hir::lower_native::lower` always leaves `includes`
+//!    universe"); `brink_frontend_native::lower` always leaves `includes`
 //!    empty, so any entry here is ink-only baggage that reached native HIR
 //!    some other way.
 //! 3. **Ambient `ThreadStart`** (`E135`) — B0.7's splice lowering
-//!    (`hir::lower_native::choice::lower_choice_point`) places a `<-
+//!    (`brink_frontend_native::choice::lower_choice_point`) places a `<-
 //!    flow(args)` splice's `ThreadStart` in exactly two legal positions:
 //!    immediately preceding the `ChoiceSet` it preambles (a splice reached
 //!    before any choice line), or as the trailing statement(s) of a
@@ -123,7 +123,7 @@ fn diag(file: FileId, range: TextRange, code: DiagnosticCode) -> Diagnostic {
 }
 
 /// Check 1: `root_content` is either empty, or exactly the synthesized
-/// `flow main()` entry divert `hir::lower_native::entry_root_content`
+/// `flow main()` entry divert `brink_frontend_native::entry_root_content`
 /// produces — see the module doc's documentation note.
 fn check_root_content(file_id: FileId, block: &Block, diags: &mut Vec<Diagnostic>) {
     let legal = match block.stmts.as_slice() {
@@ -210,7 +210,7 @@ fn walk_block(file_id: FileId, block: &Block, in_choice_body: bool, diags: &mut 
 
 /// Legitimate iff the `ThreadStart` at `stmts[i]` either heads a run that
 /// leads straight into a `ChoiceSet` (the splice-preamble position:
-/// `hir::lower_native::choice::lower_choice_point`'s `preamble` field), or
+/// `brink_frontend_native::choice::lower_choice_point`'s `preamble` field), or
 /// `in_choice_body` and every remaining statement from `i` onward is itself
 /// a `ThreadStart` (the splice-after-a-choice-line position: that
 /// function's `choices.last_mut()` append arm).
@@ -241,7 +241,7 @@ fn check_weave_fold(file_id: FileId, cs: &ChoiceSet, diags: &mut Vec<Diagnostic>
 //
 // This crate has no dependency on `brink-syntax-native` (only `brink-ir`
 // does), so tests that need to lower real `.brink` source through
-// `hir::lower_native::lower` before checking it here live as an
+// `brink_frontend_native::lower` before checking it here live as an
 // integration test in `brink-ir/tests/b09_native_accept_list.rs` instead —
 // the same reason `b06_native_declarations.rs`/`b07_native_body.rs`/
 // `b08_native_control_flow.rs` do (see those files' module docs):

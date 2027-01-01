@@ -265,7 +265,7 @@ fn arg_spans(arg_list: Option<brink_syntax::ast::ArgList>) -> (Vec<ArgSpan>, Opt
 
 /// The native (`.brink`) sibling of [`arg_spans`] — native's `ArgList` has
 /// no `.args()` wrapper (its children are bare expression nodes, see
-/// `brink_ir::hir::lower_native::expr::lower_call`), so this reads
+/// `brink_frontend_native::expr::lower_call`), so this reads
 /// `al.syntax().children()` directly.
 fn arg_spans_native(
     arg_list: Option<brink_syntax_native::ast::ArgList>,

@@ -1531,7 +1531,7 @@ impl InputHighlighter for BrinkHighlighter {
         );
         self.faint = read_faint(cx);
 
-        let names = brink_ir::semantic_tokens::token_type_names();
+        let names = brink_source_info::semantic_tokens::token_type_names();
         let index = LineIndex::new(&source);
         let mut runs: Vec<(std::ops::Range<usize>, SharedString)> = Vec::with_capacity(raw.len());
         for token in &raw {

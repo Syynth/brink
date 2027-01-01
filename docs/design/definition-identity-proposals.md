@@ -142,7 +142,7 @@ Three facts fall out, and the tests pin all three:
    translation set had *no* migration path, even though the author did
    declare the rename. (A stitch-level `#@was` *does* work — the
    lowering qualifies the old name at
-   `brink-ir/src/hir/lower/structure/stitch.rs:135-146` — so the gap was
+   `brink-frontend-ink/src/structure/stitch.rs:135-146` — so the gap was
    specifically the ancestor-renamed case. The test file carried that
    positive control.) `push_transitive_aliases`
    (`brink-analyzer/src/manifest.rs`) now mints a bridging alias entry

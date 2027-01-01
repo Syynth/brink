@@ -20,7 +20,7 @@
 //! (`var x = { … }`), since wiring it into `flow`/`fn` declaration bodies
 //! is its own, explicitly deferred slice (issue #1309). The shape
 //! differential tests below call
-//! `lower_native::control_flow::lower_stmt_block` directly (the same `pub`
+//! `brink_frontend_native::control_flow::lower_stmt_block` directly (the same `pub`
 //! entry point `b08_native_control_flow.rs` uses) to inspect the resulting
 //! `Vec<BlockStmt>` tree.
 //!
@@ -31,7 +31,7 @@
 //! pinned it as an honest, unimplemented gap: ink's own grammar
 //! structurally rejects the shape (`~ temp x = obj.field()` is `E104` —
 //! "Direct-call syntax is RULED to a bare variable/temp/param callee only",
-//! `brink-ir/src/hir/lower/expr/references.rs`'s `ast::CallExpr::lower_expr`
+//! `brink-frontend-ink/src/expr/references.rs`'s `ast::CallExpr::lower_expr`
 //! doc, t1c-spec §3/§10), so there was no differential partner to build
 //! against, and no `brink-analyzer` pass resolved a multi-segment
 //! `Expr::Call` path.
@@ -50,7 +50,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_ir::hir::lower_native;
 use brink_ir::{AssignOp, BlockStmt, Expr, FileId, Stmt};
 use brink_syntax_native::ast::{self as native_ast, AstNode as _};
 
@@ -71,7 +70,8 @@ fn native_block_stmts(src: &str) -> (Vec<BlockStmt>, Vec<brink_ir::Diagnostic>) 
     let value = var_decl.value().expect("initializer node");
     let stmt_block = native_ast::StmtBlock::cast(value).expect("STMT_BLOCK");
     let mut diags = Vec::new();
-    let stmts = lower_native::control_flow::lower_stmt_block(FileId(0), &stmt_block, &mut diags);
+    let stmts =
+        brink_frontend_native::control_flow::lower_stmt_block(FileId(0), &stmt_block, &mut diags);
     (stmts, diags)
 }
 
@@ -90,7 +90,7 @@ fn ink_block_stmts(src: &str) -> Vec<BlockStmt> {
         .children()
         .find_map(brink_syntax::ast::KnotDef::cast)
         .expect("ink fixture must contain one knot");
-    let (knot, diags) = brink_ir::hir::lower::lower_single_knot(FileId(0), &knot_ast);
+    let (knot, diags) = brink_frontend_ink::lower_single_knot(FileId(0), &knot_ast);
     assert!(
         diags.is_empty(),
         "unexpected ink lowering diagnostics: {diags:?}"
@@ -141,12 +141,12 @@ fn lower_native_fixture(
         parse.errors()
     );
     let tree = parse.tree();
-    lower_native::lower(FileId(0), &tree)
+    brink_frontend_native::lower(FileId(0), &tree)
 }
 
 /// A single `var` initializer exercising every B0.8 Wave B *tail* addition
 /// (`return e`, `break`, `continue`, plain and compound assignment),
-/// compiled through the real `lower_native::lower` entry point — same
+/// compiled through the real `brink_frontend_native::lower` entry point — same
 /// "the ONLY diagnostic is the outer block's own known E129" posture as
 /// `b08_native_control_flow.rs`'s
 /// `admission_clean_for_a_var_initializer_exercising_every_construct`.
@@ -395,7 +395,7 @@ var x = {
 
 // ─── UFCS: the shape contract the analyzer's pass keys on (module doc) ──
 
-/// Native's `CALL_EXPR` lowering (`lower_native::expr::lower_call`) produces
+/// Native's `CALL_EXPR` lowering (`brink_frontend_native::expr::lower_call`) produces
 /// `Expr::Call` for a multi-segment dotted callee path — `x.foo(y)` lowers
 /// cleanly, keeping every segment, with no rejection.
 ///
@@ -436,11 +436,11 @@ var x = {
 
     // ink's own grammar has no equivalent: the identical call shape
     // (a non-bare-name callee) is a structural E104 in `brink-ir`'s ink
-    // lowering (`hir/lower/expr/references.rs::CallExpr::lower_expr`),
+    // lowering (`brink-frontend-ink/src/expr/references.rs::CallExpr::lower_expr`),
     // not a differential-comparable construct.
     let parse = brink_syntax::parse("== test ==\n~ temp v = x.foo(y)\n-> END\n");
     assert!(parse.errors().is_empty(), "ink fixture must parse cleanly");
-    let (_hir, _manifest, ink_diags) = brink_ir::hir::lower(FileId(0), &parse.tree());
+    let (_hir, _manifest, ink_diags) = brink_frontend_ink::lower(FileId(0), &parse.tree());
     assert!(
         ink_diags
             .iter()

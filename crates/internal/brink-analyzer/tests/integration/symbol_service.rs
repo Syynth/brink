@@ -10,7 +10,7 @@ use brink_ir::{FileId, HirFile, SymbolKind, SymbolManifest};
 /// Parse + lower one source file.
 fn lower(file: FileId, source: &str) -> (HirFile, SymbolManifest) {
     let parsed = brink_syntax::parse(source);
-    let (hir, manifest, diags) = brink_ir::lower(file, &parsed.tree());
+    let (hir, manifest, diags) = brink_frontend_ink::lower(file, &parsed.tree());
     assert!(diags.is_empty(), "lowering diagnostics: {diags:?}");
     (hir, manifest)
 }

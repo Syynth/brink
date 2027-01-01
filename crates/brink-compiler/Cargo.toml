@@ -19,6 +19,7 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+brink-frontend-ink = { workspace = true }
 brink-analyzer = { path = "../internal/brink-analyzer" }
 brink-runtime = { path = "../brink-runtime" }
 brink-syntax = { path = "../internal/brink-syntax" }

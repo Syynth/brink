@@ -11,12 +11,12 @@
 //!
 //! `E014` is not one CST shape and is raised from **fifteen** call sites
 //! across three files, not one shape or a single small cluster:
-//! `hir::lower::content::logic_line`'s `impl LowerBody for ast::LogicLine`
-//! (five: a bare `~` line's own five accessor checks), `hir::lower::content::
+//! `brink_frontend_ink::content::logic_line`'s `impl LowerBody for ast::LogicLine`
+//! (five: a bare `~` line's own five accessor checks), `brink_frontend_ink::content::
 //! logic_block`'s `~ { … }` block-statement lowerers (six: `TempDecl`'s
 //! missing identifier/name and `ForStmt`'s missing identifier/name, two each,
 //! plus `Assignment`'s missing target/value inside a block), and
-//! `hir::lower_native::control_flow` (four, not three, on the native
+//! `brink_frontend_native::control_flow` (four, not three, on the native
 //! surface). Only **one** of the fifteen is "a logic line with no effect" in
 //! the sense this fixer discharges — the trailing catch-all
 //! (`logic_line.rs`'s last statement, `Err(sink.diagnose(range,
@@ -61,7 +61,7 @@
 //! Native's own "nothing after `~`" shape parses differently: `~` with
 //! nothing recognized falls through `parser::stmt::logic_line`'s dispatch to
 //! `expr_stmt_line`, which unconditionally opens an `EXPR_STMT` node; HIR
-//! lowering (`lower_native::body::lower_logic_line_expr_stmt`) then finds
+//! lowering (`brink_frontend_native::body::lower_logic_line_expr_stmt`) then finds
 //! `ll.expr_stmt()` is `Some` but its `.expr()` is empty and raises `E015`
 //! ("expression is missing an operand"), never `E014` — so there is no
 //! native shape this fixer's own diagnostic code is even raised for. Guarded

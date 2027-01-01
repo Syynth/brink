@@ -186,7 +186,7 @@ mod tests {
 
     fn hir_of(src: &str) -> brink_ir::HirFile {
         let parsed = brink_syntax::parse(src);
-        let (hir, _, _) = brink_ir::hir::lower(brink_ir::FileId(0), &parsed.tree());
+        let (hir, _, _) = brink_frontend_ink::lower(brink_ir::FileId(0), &parsed.tree());
         hir
     }
 

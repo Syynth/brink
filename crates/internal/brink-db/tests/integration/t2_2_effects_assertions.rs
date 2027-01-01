@@ -500,14 +500,14 @@ fn user_var_named_rng_shadows_the_cell_name_in_clauses() {
 // ── The native `.brink` surface (issue #1563) ────────────────────────────
 //
 // A per-declaration `@[effects(…)]` above a native `fn`/`flow` used to be a
-// hard `E129` compile failure in `hir::lower_native`, so this whole surface
+// hard `E129` compile failure in `brink_frontend_native`, so this whole surface
 // was unreachable from a `.brink` file. Now that the annotation channel
 // lowers, the *same* frontend-agnostic exceedance check that judges ink
 // assertions judges native ones — these tests are the end-to-end proof that
 // the channel reaches a user through the real salsa pipeline, not just the
 // HIR unit tests in `brink-ir`.
 
-/// `.brink` files route through `lower_native`, and always get these checks.
+/// `.brink` files route through `brink-frontend-native`, and always get these checks.
 fn analyze_native(source: &str) -> Vec<brink_ir::Diagnostic> {
     let mut db = ProjectDb::new();
     db.set_file("main.brink", source.to_owned());

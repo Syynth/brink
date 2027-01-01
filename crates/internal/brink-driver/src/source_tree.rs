@@ -32,7 +32,7 @@ use brink_db::SourceTree;
 use brink_source_tree::Walk;
 
 /// `.brink` is the native surface's source extension (as opposed to ink's
-/// `.ink`) — see `crates/internal/brink-ir/src/hir/lower_native/mod.rs`.
+/// `.ink`) — see `crates/internal/brink-frontend-native/src/lib.rs`.
 const NATIVE_EXTENSION: &str = "brink";
 
 /// Real-filesystem [`SourceTree`]: walks a root directory and enumerates

@@ -121,10 +121,10 @@ pub fn import_edit(
 ) -> Option<(TextSize, String)> {
     let hir = if native {
         let parsed = brink_syntax_native::parse(source);
-        brink_ir::hir::lower_native::lower(FileId(0), &parsed.tree()).0
+        brink_frontend_native::lower(FileId(0), &parsed.tree()).0
     } else {
         let parsed = brink_syntax::parse(source);
-        brink_ir::hir::lower(FileId(0), &parsed.tree()).0
+        brink_frontend_ink::lower(FileId(0), &parsed.tree()).0
     };
 
     // Idempotence: if a bare import already brings this exact name in from

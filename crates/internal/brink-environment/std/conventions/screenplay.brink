@@ -79,7 +79,7 @@
 //   heading with or without an explicit `[slug]`/trailing `#tag`s**
 //   (issue #2077, `docs/decision-log.md` 2026-08-06 "Slug-bearing
 //   headings: strip structure, then match" — before this ruling,
-//   `hir::lower_native::element::candidate`'s literalness rule declined a
+//   `brink_frontend_native::element::candidate`'s literalness rule declined a
 //   heading carrying either, the same way it still declines a
 //   `CONTENT_LINE` carrying interpolation; every worked-page heading in
 //   the spec — `[market]`, `[chapel_found]`, `[alley_escape]` — uses an
@@ -128,7 +128,7 @@
 //   outcome as before #2350, now for the attach-mode reason rather than
 //   the structural one. A `claims`-only, non-`attach` handler (this
 //   preset declares none) WOULD claim it and receive the tags through the
-//   ordinary `Content.tags` channel — see `hir::lower_native::element::
+//   ordinary `Content.tags` channel — see `brink_frontend_native::element::
 //   try_claim`'s own "Issues #2077/#2350" comment.
 // - `parenthetical` — a chain-gated `(delivery)` line (parser-enforced:
 //   only recognized directly after a live cue). **Also migrated to

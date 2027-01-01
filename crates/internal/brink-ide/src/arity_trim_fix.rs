@@ -89,7 +89,7 @@
 //! `onwards_args` field rather than from a `DivertTargetWithArgs`'s own
 //! `ArgList` — true at the HIR level, but the CST underneath it still
 //! parses `->-> target(args)` as a real `DivertTargetWithArgs` (nested in
-//! a `TunnelOnwardsNode`, `brink_ir::hir::lower::divert`'s
+//! a `TunnelOnwardsNode`, `brink_frontend_ink::divert`'s
 //! `lower_divert`), with its `ArgList` intact and its `.path()` range
 //! matching the diagnostic's anchor exactly like a plain divert's. So
 //! `ink_divert_args`'s plain descendants search finds it after all — and

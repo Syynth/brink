@@ -115,7 +115,7 @@ Tracked as **#2006**.
 | Feature | Ruled | Built | Notes |
 |---|---|---|---|
 | Per-line classification metadata | ✅ | ✅ | **LANDED #2112** (PR #2257, 2026-08-04) — `classify_line` records matched handler, captures, disposition, and shadowed matches |
-| Explain-match query | ✅ | ✅ | **LANDED #2113** (PR #2309, 2026-08-06) — `brink_ir::explain_match`/`ExplainMatchCache`, composing #2112's walk and #2111's projection; wasm binding `EditorSession::explain_match`/`explain_match_doc` |
+| Explain-match query | ✅ | ✅ | **LANDED #2113** (PR #2309, 2026-08-06) — `brink_source_info::explain_match`/`ExplainMatchCache`, composing #2112's walk and #2111's projection; wasm binding `EditorSession::explain_match`/`explain_match_doc` |
 | Hover shows the handler body | ✅ | ❌ | the record a hover consumer would read now exists (#2112/#2113), but no hover call site reads it yet — `crates/internal/brink-ide/src/hover.rs` has no reference to `element_matches`/`ClassifiedMatch` |
 | Capture spans as decoration ranges | ✅ | ❌ | the spans themselves are produced (explain-match's `captures`, raw byte ranges), but nothing renders them as editor decoration — CM6 wiring is the missing half |
 | Harvest index (cues, span kinds) | ✅ | ✅ | **LANDED #2114** — project-wide, sibling of the symbol index |

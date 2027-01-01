@@ -2,7 +2,7 @@
 //! (issue #1161).
 //!
 //! `@[allow]` is the third tenant of the native `@[…]` annotation channel
-//! wired by issue #1563 (`hir::lower_native::annotation`), alongside
+//! wired by issue #1563 (`brink_frontend_native::annotation`), alongside
 //! `effects` and the file-level `was`. It records a
 //! `(declaration span, codes)` scope on `HirFile::allow_scopes`, which
 //! `brink_ir::suppressions::apply_suppressions` — the same filter the
@@ -22,7 +22,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_ir::hir::lower_native;
 use brink_ir::suppressions::AllowScope;
 use brink_ir::{DiagnosticCode, FileId, HirFile};
 
@@ -33,7 +32,7 @@ fn lower(src: &str) -> (HirFile, Vec<brink_ir::Diagnostic>) {
         "fixture must parse cleanly: {:?}",
         parse.errors()
     );
-    let (hir, _manifest, diags) = lower_native::lower(FileId(0), &parse.tree());
+    let (hir, _manifest, diags) = brink_frontend_native::lower(FileId(0), &parse.tree());
     (hir, diags)
 }
 

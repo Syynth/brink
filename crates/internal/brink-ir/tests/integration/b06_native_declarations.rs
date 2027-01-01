@@ -23,7 +23,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_ir::hir::lower_native;
 use brink_ir::{FileId, SymbolKind};
 
 /// Declaration heads only, every kind B0.6 owns touched once: `var`/
@@ -66,7 +65,7 @@ fn lower_fixture(
         parse.errors()
     );
     let tree = parse.tree();
-    lower_native::lower(FileId(0), &tree)
+    brink_frontend_native::lower(FileId(0), &tree)
 }
 
 #[test]
@@ -244,7 +243,7 @@ module npcs {
         "fixture must parse cleanly: {:?}",
         parse.errors()
     );
-    let (hir, manifest, diags) = lower_native::lower(FileId(0), &parse.tree());
+    let (hir, manifest, diags) = brink_frontend_native::lower(FileId(0), &parse.tree());
 
     let codes: Vec<_> = diags.iter().map(|d| d.code).collect();
     assert!(

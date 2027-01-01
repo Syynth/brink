@@ -375,7 +375,7 @@ impl ProjectDb {
     pub fn line_contexts(
         &self,
         id: FileId,
-    ) -> Option<Arc<Vec<brink_ir::hir::line_context::LineContext>>> {
+    ) -> Option<Arc<Vec<brink_source_info::line_context::LineContext>>> {
         let file = *self.files.get(&id)?;
         Some(Arc::clone(
             &crate::queries::line_contexts_query(&self.salsa, self.project, file).0,
@@ -389,7 +389,7 @@ impl ProjectDb {
     pub fn semantic_tokens(
         &self,
         id: FileId,
-    ) -> Option<Arc<Vec<brink_ir::semantic_tokens::RawToken>>> {
+    ) -> Option<Arc<Vec<brink_source_info::semantic_tokens::RawToken>>> {
         let file = *self.files.get(&id)?;
         Some(Arc::clone(
             &crate::queries::semantic_tokens_query(&self.salsa, self.project, file).0,
@@ -440,7 +440,7 @@ impl ProjectDb {
         &self,
         id: FileId,
         key: &str,
-    ) -> Option<Vec<brink_ir::hir::line_context::LineContext>> {
+    ) -> Option<Vec<brink_source_info::line_context::LineContext>> {
         let (file, owned, i) = self.segment_by_key(id, key)?;
         Some(crate::queries::segments::segment_line_contexts_slice(
             &self.salsa,
@@ -459,7 +459,7 @@ impl ProjectDb {
         &self,
         id: FileId,
         key: &str,
-    ) -> Option<Vec<brink_ir::semantic_tokens::RawToken>> {
+    ) -> Option<Vec<brink_source_info::semantic_tokens::RawToken>> {
         let (file, owned, i) = self.segment_by_key(id, key)?;
         Some(crate::queries::segments::segment_semantic_tokens_slice(
             &self.salsa,
@@ -478,7 +478,7 @@ impl ProjectDb {
         &self,
         id: FileId,
         key: &str,
-    ) -> Option<Vec<brink_ir::semantic_tokens::RawToken>> {
+    ) -> Option<Vec<brink_source_info::semantic_tokens::RawToken>> {
         let (file, owned, i) = self.segment_by_key(id, key)?;
         Some(
             crate::queries::segments::segment_semantic_tokens_slice_with(
@@ -1413,7 +1413,7 @@ mod native_seam_tests {
     /// pipeline to `StoryData` — proving the frontend seam in `lowered_query`
     /// dispatches on the `.brink` extension and that everything downstream of
     /// lowering is frontend-agnostic. This flow falls off the end (the
-    /// `lower_native` implicit `-> DONE`), so no explicit terminator is needed.
+    /// `brink-frontend-native` implicit `-> DONE`), so no explicit terminator is needed.
     #[test]
     fn native_brink_file_compiles_through_to_story_data() {
         let mut db = ProjectDb::new();

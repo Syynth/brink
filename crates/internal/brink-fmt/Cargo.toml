@@ -10,6 +10,7 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
+brink-frontend-ink = { workspace = true }
 brink-ir = { workspace = true }
 brink-project-config = { workspace = true }
 brink-syntax = { workspace = true }

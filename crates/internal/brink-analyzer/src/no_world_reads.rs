@@ -298,7 +298,6 @@ impl HirVisitor for CallSiteCollector<'_> {
 
 #[cfg(test)]
 mod tests {
-    use brink_ir::hir::lower_native;
     use brink_ir::{DiagnosticCode, FileId, HostManifest};
 
     use crate::{AnalysisResult, analyze_with};
@@ -311,7 +310,7 @@ mod tests {
     fn analyze(src: &str, host_manifest: Option<&HostManifest>) -> AnalysisResult {
         let parsed = brink_syntax_native::parse(src);
         assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
-        let (hir, manifest, diags) = lower_native::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, diags) = brink_frontend_native::lower(FileId(0), &parsed.tree());
         assert!(diags.is_empty(), "{diags:?}");
         let checks = crate::test_support::STRICT_INK;
         let host = crate::HostChecks {

@@ -1,9 +1,10 @@
-//! Intermediate representations for the brink ink compiler.
+//! Intermediate representations for the brink compiler.
 //!
-//! This crate owns all intermediate representations between parsing
-//! (`brink-syntax`) and codegen/execution:
+//! This crate owns all intermediate representations between parsing and
+//! codegen/execution. It depends on no parser:
 //!
-//! - **`hir`** — High-level IR: rich semantic tree from AST lowering
+//! - **`hir`** — High-level IR: rich semantic tree, the same for `.ink` and
+//!   `.brink`. `brink-frontend-ink` and `brink-frontend-native` produce it.
 //! - **`symbols`** — Symbol tables shared between HIR, analyzer, and LIR
 //! - **`lir`** — Low-level IR: resolved, container-centric program for codegen
 
@@ -19,8 +20,6 @@ pub mod symbols;
 // Re-export HIR and symbol types at the crate root for convenience.
 // LIR types are accessed via `brink_ir::lir::` to avoid name conflicts.
 mod line_index;
-pub mod semantic_tokens;
-pub mod trivia;
 pub use dialect::{
     DialectError, DialogueDialect, ElementNature, ResolvedDialect, TemplateEntry, Templates,
     TransitionAction, TransitionRow, reserved_structural_kinds, validate_succession,

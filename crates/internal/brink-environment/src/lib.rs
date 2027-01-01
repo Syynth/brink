@@ -1328,7 +1328,7 @@ mod tests {
     // `compile`'s error gate (not just stored inertly on `Environment`).
 
     /// A logic line with no effect (`~` alone) — `DiagnosticCode::E014`,
-    /// `Warning` by default (`brink_ir::hir::lower::tests::
+    /// `Warning` by default (`brink_frontend_ink::tests::
     /// logic_line_emits_diagnostic_on_malformed`).
     const E014_SOURCE: &str = "Hello.\n~\n-> END\n";
 

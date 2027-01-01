@@ -39,7 +39,7 @@ Hello.
     let parsed = brink_syntax::parse(source);
     let tree = parsed.tree();
     let file_id = FileId(0);
-    let (mut hir, manifest, _diags) = brink_ir::hir::lower(file_id, &tree);
+    let (mut hir, manifest, _diags) = brink_frontend_ink::lower(file_id, &tree);
 
     // Stamp provenance onto the tunnel return, simulating a frontend that
     // attaches provenance uniformly. The kind must keep it a tunnel.

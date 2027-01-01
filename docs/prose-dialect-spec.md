@@ -254,7 +254,7 @@ consumes the module, only the value.
   `order` (issue #2164) already makes precedence a static property of the
   `@[convention]` declaration itself — so `brink_db::queries::analysis::
   external_claim_handlers_query` reads the configured conventions module's
-  own declared handlers directly and `hir::lower_native::
+  own declared handlers directly and `brink_frontend_native::
   lower_with_conventions` merges them into every OTHER file's dispatch
   table, sorted by `order` together with that file's own local
   declarations. This is a full replacement of the earlier #1863 design
@@ -335,7 +335,7 @@ fn radio(chan: string, text: content) {
   construction. The first identifier dispatches **by name** to the
   annotated fn (fn name, or an alias given by `@[element(name =
   "alias")]`); the `args` pattern parses only the remainder, binding
-  captures to params (`brink_ir::hir::lower_native::element::
+  captures to params (`brink_frontend_native::element::
   try_dispatch`) — the same wholly-literal-remainder and
   captures-bind-params-by-name mechanics `claims` dispatch already uses.
   Rationale: without a sigil, a user pattern can silently claim natural
@@ -393,7 +393,7 @@ fn radio(chan: string, text: content) {
   to belong to. Claiming reach is project-WIDE, not file-local: the
   configured module's declared handlers claim prose in every file of the
   project, not merely the one that declares them — see item (4)'s own
-  ruling text above and `hir::lower_native::element`'s module doc ("Cross-
+  ruling text above and `brink_frontend_native::element`'s module doc ("Cross-
   file claiming reach") for the mechanism.
 - **Dispatch order (RULED, issue #2164, `docs/decision-log.md`
   2026-08-03).** When a module declares more than one claiming handler
@@ -459,12 +459,12 @@ fn radio(chan: string, text: content) {
   and its name must not collide with one of `args`'/`claims`' own named
   capture groups (a capture and the block receiver cannot be the same
   param) —
-  `crates/internal/brink-ir/src/hir/lower_native/annotation.rs`'s
+  `crates/internal/brink-frontend-native/src/annotation.rs`'s
   `has_block_content_param`.
   **Mutually exclusive with `attach = StructName` (RULED, issue #2264,
   `E186`)** — see the `attach` bullet below for the exclusivity's own
   rationale.
-  The dispatch mechanism itself (`hir::lower_native::element::
+  The dispatch mechanism itself (`brink_frontend_native::element::
   capture_block`, both `try_claim` and `try_dispatch`) builds the internal
   `hir::Expr::Fragment`/`lir::ExprKind::Fragment` node the 2026-08-01
   "Content-as-value" ruling adds (`docs/decision-log.md`) — the same
@@ -485,7 +485,7 @@ fn radio(chan: string, text: content) {
   `element::collect`'s external branch), so an injected handler declared
   `block` in the project's conventions module still captures its block
   receiver when dispatched from another file
-  (`hir::lower_native::element::ClaimHandler::block`'s own doc).
+  (`brink_frontend_native::element::ClaimHandler::block`'s own doc).
   **Empty-capture rendering (RULED, issue #2091):** a `block` receiver
   whose captured run is empty (e.g. a cue immediately followed by a
   parenthetical, terminating the capture at zero interior lines) still
@@ -580,7 +580,7 @@ fn radio(chan: string, text: content) {
   has no `element_matches`/`ClassifiedMatch` reference); that piece stays
   unbuilt, tracked at #2006's "Hover shows the handler body" row.
   **The explain-match query is built**
-  (issue #2113, shipped by PR #2309): `brink_ir::explain_match`/
+  (issue #2113, shipped by PR #2309): `brink_source_info::explain_match`/
   `ExplainMatchCache` compose #2112's classification walk and #2111's
   projection into is/isn't-matched + what bound (patterns attempted on a
   miss, other matches shadowed on a hit), reading this record rather
@@ -898,9 +898,9 @@ when any scanner's escape/markup handling changes.
 | `content::text_run_until` (the engine's own `TEXT`-run sub-scanner) | `content.rs` | N/A directly — it never sees a `BACKSLASH`/`LT`/`HASH`/`GLUE`/`DIVERT`/doc-comment token itself; it unconditionally **breaks** on each so the outer loop above can dispatch them structurally | N/A | N/A (same reason) | Structural only, by design — not a gap; folding these into `TEXT` would silently defeat the outer loop's own dispatch (its own doc comment says so) |
 | `content_line` / `content_line_else_boundary` (a full `CONTENT_LINE`, including the fused remainder a `COMPACT_CUE`/`BANG_DISPATCH` reuses it for) | `content.rs` | **Full**, via the shared engine above | **Full** — the one and only call site of `markup::at_line_start_escape`/`line_start_escape`, checked once as the first item scanned | **Full**, via the shared engine above | Reference implementation |
 | `markup::span` (a span's own body, recursing back into the shared engine with an `expected_close`) | `markup.rs` | **Full** — inherited "for free" by construction, not reimplemented: `span` calls `content::content_items_until` for its body with the *same* `stop` its caller had | N/A (spans never open at a physical line-start; the sigil collision §1744 guards against doesn't arise mid-span) | **Full** — nested spans recurse the same way | Reference implementation, by inheritance |
-| `content::tag` (a `#tag`'s own free-text body — `tag_line_tail`'s per-tag call, and `header_tag_tail`'s header-line variant) | `content.rs` | **Full, as of #2045.** The *parser's* backslash-parity tracking is unchanged from #1738/#1852 (`\{`/`\\{` depth-parity; `\#` suppresses the tag-terminating role) and the raw `TAG` CST node stays a lossless, unstripped copy of the source — there is still no `ESCAPE` sub-node here to strip at parse time. What changed: `ast::Tag::text()` (`ast/nodes.rs`, new) is now the one materialization point every consumer goes through, and it strips a *recognized* escape's backslash there, parity with `markup::escape`. `hir::lower_native::body::lower_tag` was simplified to delegate to it instead of hand-rolling the same HASH-skip + concatenation. `\<`/`\\` get the identical stripping (the full four-member set, uniformly) even though neither has a structural role here — see the Markup column | **Not applicable** — a tag body starts after a `HASH`, not at content-line start; the `@`/`!` sigil collision `\!`/`\@` exist to guard against cannot arise here | **None, ruled** (#1783, RULED 2026-08-01): `<glitch>` inside a `#` tag is intentionally literal text forever — "no spans in tags, ever." Not touched by #2045 | Fixed by #2045 — see `a_tags_text_accessor_strips_a_recognized_escapes_backslash` and its `\{` sibling. A tag also has `\->`, for an arrow, because a divert ends it (§4.7, #3799); so does text (#3809), but not a cue or a scene title |
-| `element::cue_name` (an `@NAME` cue's own free-text name, before `:`/tags/newline) | `element.rs` | **Full, as of #2045** — identical shape to `tag()` above: the parser's own depth/parity tracking (#1738/#1852/#1851) is untouched, and `ast::CueName::text()` now strips a recognized escape's backslash the same way `ast::Tag::text()` does. **A real lowering consumer today (issue #1720):** `hir::lower_native::element::try_claim`'s natural-notation candidate matching reads a `CUE`'s single `CUE_NAME` child's text as a regex-match input — but via `text_node.text()` on the raw `SyntaxNode` directly, **not** through `ast::CueName::text()`, the same divergence `scene_title`'s row below documents and for the same reason (capture-offset provenance, #1838): a claimed `@VEN\#DOR` line passes `VEN\#DOR` — backslash intact — into the handler call, while `CueName::text()` would have stripped it to `VEN#DOR`. So a cue name's *pattern-matching and call-argument* text still carries an unstripped backslash; only a *display*-oriented reader going through `CueName::text()` sees it stripped. This is real, tested, and runtime-observable through the compiler as of #1720 — not gated on #1717 the way it was before that PR landed | **Not applicable** — same reasoning as `tag()` | **None** — by the same reasoning #1783 rules for `tag()` (no active span grammar runs inside a cue name); not separately ruled by number, but no code path here ever calls `markup::span` either | Fixed by #2045 — see `a_cue_names_text_accessor_strips_a_recognized_open_brace_escapes_backslash` (the `\#` case: the pre-existing `a_cue_name_with_an_escaped_hash_does_not_end_the_name_early` test, updated) |
-| `element::scene_title` (a scene heading's display name, before the optional `[slug]`/tags/newline — §3.3/§8b.3) | `element.rs` | **Full, as of #2045** — the parser's own `HASH`-parity carve-out (#1738) is untouched, and `ast::SceneTitle::text()` now strips a recognized escape's backslash the same way. **Three real, if narrow, lowering consumers today (as of #1720, up from one):** `hir::lower_native::element::try_claim`/`try_dispatch`'s natural-notation candidate matching reads a `SCENE_HEADING`'s `SCENE_TITLE` child, a `CUE`'s `CUE_NAME` child (see the `cue_name` row above), and a `PARENTHETICAL`'s own text run, all as a regex-match input — but via `text_node.text()` on the raw `SyntaxNode` directly, **not** through `ast::SceneTitle::text()`, and deliberately left that way by this fix: that raw text's byte offsets are load-bearing for mapping a capture group back to a real source range (`base = text_node.text_range().start() + lead`), and running the stripped, byte-shifted string through that offset math would risk silently corrupting capture provenance for a delicate, unrelated feature (#1838). So a title's *pattern-matching* input still sees an unstripped backslash; only its *display* text (`SceneTitle::text()`) is stripped. Flagged here rather than silently decided — a real, if narrow, residual divergence between two readers of the same node, orthogonal to what #2045 was asked to resolve | **Not applicable** — a scene title starts at the heading's own line-start pattern (`INT.`/`EXT.`), not at content-line start; the `\!`/`\@` sigils this column tracks don't arise here | **None** — same reasoning as `tag()`/`cue_name()`: no code path here ever calls `markup::span`, and headings get no markup carve-out (this module's own doc comment: "a `{` on a heading line is just title text") | Fixed by #2045 — see `a_scene_titles_text_accessor_strips_a_recognized_open_brace_escapes_backslash` (the `\#` case: the pre-existing `a_scene_title_with_an_escaped_hash_does_not_end_the_title_early` test, updated) |
+| `content::tag` (a `#tag`'s own free-text body — `tag_line_tail`'s per-tag call, and `header_tag_tail`'s header-line variant) | `content.rs` | **Full, as of #2045.** The *parser's* backslash-parity tracking is unchanged from #1738/#1852 (`\{`/`\\{` depth-parity; `\#` suppresses the tag-terminating role) and the raw `TAG` CST node stays a lossless, unstripped copy of the source — there is still no `ESCAPE` sub-node here to strip at parse time. What changed: `ast::Tag::text()` (`ast/nodes.rs`, new) is now the one materialization point every consumer goes through, and it strips a *recognized* escape's backslash there, parity with `markup::escape`. `brink_frontend_native::body::lower_tag` was simplified to delegate to it instead of hand-rolling the same HASH-skip + concatenation. `\<`/`\\` get the identical stripping (the full four-member set, uniformly) even though neither has a structural role here — see the Markup column | **Not applicable** — a tag body starts after a `HASH`, not at content-line start; the `@`/`!` sigil collision `\!`/`\@` exist to guard against cannot arise here | **None, ruled** (#1783, RULED 2026-08-01): `<glitch>` inside a `#` tag is intentionally literal text forever — "no spans in tags, ever." Not touched by #2045 | Fixed by #2045 — see `a_tags_text_accessor_strips_a_recognized_escapes_backslash` and its `\{` sibling. A tag also has `\->`, for an arrow, because a divert ends it (§4.7, #3799); so does text (#3809), but not a cue or a scene title |
+| `element::cue_name` (an `@NAME` cue's own free-text name, before `:`/tags/newline) | `element.rs` | **Full, as of #2045** — identical shape to `tag()` above: the parser's own depth/parity tracking (#1738/#1852/#1851) is untouched, and `ast::CueName::text()` now strips a recognized escape's backslash the same way `ast::Tag::text()` does. **A real lowering consumer today (issue #1720):** `brink_frontend_native::element::try_claim`'s natural-notation candidate matching reads a `CUE`'s single `CUE_NAME` child's text as a regex-match input — but via `text_node.text()` on the raw `SyntaxNode` directly, **not** through `ast::CueName::text()`, the same divergence `scene_title`'s row below documents and for the same reason (capture-offset provenance, #1838): a claimed `@VEN\#DOR` line passes `VEN\#DOR` — backslash intact — into the handler call, while `CueName::text()` would have stripped it to `VEN#DOR`. So a cue name's *pattern-matching and call-argument* text still carries an unstripped backslash; only a *display*-oriented reader going through `CueName::text()` sees it stripped. This is real, tested, and runtime-observable through the compiler as of #1720 — not gated on #1717 the way it was before that PR landed | **Not applicable** — same reasoning as `tag()` | **None** — by the same reasoning #1783 rules for `tag()` (no active span grammar runs inside a cue name); not separately ruled by number, but no code path here ever calls `markup::span` either | Fixed by #2045 — see `a_cue_names_text_accessor_strips_a_recognized_open_brace_escapes_backslash` (the `\#` case: the pre-existing `a_cue_name_with_an_escaped_hash_does_not_end_the_name_early` test, updated) |
+| `element::scene_title` (a scene heading's display name, before the optional `[slug]`/tags/newline — §3.3/§8b.3) | `element.rs` | **Full, as of #2045** — the parser's own `HASH`-parity carve-out (#1738) is untouched, and `ast::SceneTitle::text()` now strips a recognized escape's backslash the same way. **Three real, if narrow, lowering consumers today (as of #1720, up from one):** `brink_frontend_native::element::try_claim`/`try_dispatch`'s natural-notation candidate matching reads a `SCENE_HEADING`'s `SCENE_TITLE` child, a `CUE`'s `CUE_NAME` child (see the `cue_name` row above), and a `PARENTHETICAL`'s own text run, all as a regex-match input — but via `text_node.text()` on the raw `SyntaxNode` directly, **not** through `ast::SceneTitle::text()`, and deliberately left that way by this fix: that raw text's byte offsets are load-bearing for mapping a capture group back to a real source range (`base = text_node.text_range().start() + lead`), and running the stripped, byte-shifted string through that offset math would risk silently corrupting capture provenance for a delicate, unrelated feature (#1838). So a title's *pattern-matching* input still sees an unstripped backslash; only its *display* text (`SceneTitle::text()`) is stripped. Flagged here rather than silently decided — a real, if narrow, residual divergence between two readers of the same node, orthogonal to what #2045 was asked to resolve | **Not applicable** — a scene title starts at the heading's own line-start pattern (`INT.`/`EXT.`), not at content-line start; the `\!`/`\@` sigils this column tracks don't arise here | **None** — same reasoning as `tag()`/`cue_name()`: no code path here ever calls `markup::span`, and headings get no markup carve-out (this module's own doc comment: "a `{` on a heading line is just title text") | Fixed by #2045 — see `a_scene_titles_text_accessor_strips_a_recognized_open_brace_escapes_backslash` (the `\#` case: the pre-existing `a_scene_title_with_an_escaped_hash_does_not_end_the_title_early` test, updated) |
 | `element::parenthetical` (a `(hushed)` delivery line's literal text, between the parens) | `element.rs` | **None, and not a bug** — a free-text raw scan with zero escape treatment of any kind. Confirmed no `\#`-shaped defect: `(hushed \# quiet)` stays one `PARENTHETICAL` (it stops only on `EOF`/`NEWLINE`, and paren depth for `(`/`)` — `HASH` plays no terminating role here at all, unlike `tag()`/`cue_name()`/`scene_title`, so there was never a `\#` boundary to escape) | **Not applicable** — a parenthetical starts mid-line, after a cue, never at content-line start | **None** — free text only, same reasoning as the other raw scanners above; not separately ruled by number | Included for the audit's own completeness claim ("enumerate every prose scanner"); no fix needed |
 
 **What this PR changed:** `#` is one of the ruled four-character inline
@@ -916,7 +916,7 @@ scope. Fixed by extending the existing `backslash_count` parity mechanism
 to `#`'s tag/name-terminating role, mirroring the established
 non-stripping `\{` precedent exactly (the backslash stays in the emitted
 text) rather than introducing new "strip the backslash" semantics these
-two raw-text scanners have never had. `hir::lower_native::body::lower_tag`
+two raw-text scanners have never had. `brink_frontend_native::body::lower_tag`
 needed a paired fix — it used to skip *every* `HASH` token in the node
 (safe only because an interior one was structurally impossible before this
 fix); now it skips only the tag's own leading delimiter.
@@ -1626,7 +1626,7 @@ unless marked:
    carrier (#2077, pending #474):** until the per-flow tag API exists,
    a claimed scene heading's stripped trailing tags are delivered
    through the ordinary per-line `Content.tags` channel
-   (`hir::lower_native::element::try_claim`) rather than left
+   (`brink_frontend_native::element::try_claim`) rather than left
    undelivered — this is explicitly NOT the container-level semantic
    ruled above, only the closest existing mechanism. Re-route once
    #474 lands.
@@ -1725,7 +1725,7 @@ The *grammar* half of §8b/§8d is built, in `brink-syntax-native`
 **Four shapes lower; the rest deliberately do not.** Issue #1838 landed
 natural-notation dispatch, so a **scene heading** whose text an
 `@[convention(claims = "…", order = N)]` handler matches lowers to exactly one call on
-that handler (`brink_ir::hir::lower_native::element`) — the first time any
+that handler (`brink_frontend_native::element`) — the first time any
 of this grammar reached output. Issue #1720 (the built-in screenplay
 preset) widened `element::candidate` to the two remaining literal-line
 grammar shapes this section names — a real `CUE`'s name and a chain-gated
@@ -1779,7 +1779,7 @@ the `block` capture mechanism (issue #1839, landed) rather than a separate
 concept; per-flow tag *APIs* are #474, whose iceboxed authoring surface
 this grammar supplies. (The conventions `lower:` column this paragraph
 used to name is **dissolved** — see `docs/decision-log.md` 2026-07-31.)
-`hir::lower_native` still reports every *unclaimed* shape as
+`brink_frontend_native` still reports every *unclaimed* shape as
 not-yet-lowered (`E129`) rather than reading it as ordinary prose or
 dropping it.
 

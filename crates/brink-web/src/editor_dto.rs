@@ -1031,7 +1031,7 @@ pub(crate) struct ExplainAttemptedJs {
 /// attempted, or — on a hit — what else matched but was shadowed.
 /// `winner`/`shadowed` are populated only when `matched` is `true`;
 /// `attempted` only when it is `false` — the two are mutually exclusive by
-/// construction (`brink_ir::LineExplanation`'s own shape), not by
+/// construction (`brink_source_info::LineExplanation`'s own shape), not by
 /// convention here.
 #[derive(Serialize)]
 pub(crate) struct ExplainMatchJs {
@@ -1051,7 +1051,7 @@ fn explain_handler_to_js(name: &brink_ir::Name) -> ExplainHandlerJs {
 }
 
 fn explain_classified_match_to_js(
-    m: brink_ir::ClassifiedMatch,
+    m: brink_source_info::ClassifiedMatch,
     kind: Option<brink_ir::ElementKind>,
 ) -> ExplainClassifiedMatchJs {
     ExplainClassifiedMatchJs {
@@ -1085,18 +1085,18 @@ fn explain_attempted_to_js(entry: brink_ir::ConventionProjectionEntry) -> Explai
     }
 }
 
-/// Convert [`brink_ir::LineExplanation`] into its wasm-facing JSON shape —
+/// Convert [`brink_source_info::LineExplanation`] into its wasm-facing JSON shape —
 /// see `ExplainMatchJs`'s own doc for the contract. `kind` is the caller's
 /// own [`brink_ir::ElementKind`] composition (issue #2310,
 /// `editor::explain_match`'s own module doc) — `None` whenever the caller
 /// has no compiled kind to report; ignored entirely on the `Unmatched` arm,
 /// which never has one.
 pub(crate) fn explain_match_to_js(
-    explanation: brink_ir::LineExplanation,
+    explanation: brink_source_info::LineExplanation,
     kind: Option<brink_ir::ElementKind>,
 ) -> ExplainMatchJs {
     match explanation {
-        brink_ir::LineExplanation::Matched { winner, shadowed } => ExplainMatchJs {
+        brink_source_info::LineExplanation::Matched { winner, shadowed } => ExplainMatchJs {
             matched: true,
             winner: Some(explain_classified_match_to_js(winner, kind)),
             shadowed: shadowed
@@ -1105,7 +1105,7 @@ pub(crate) fn explain_match_to_js(
                 .collect(),
             attempted: Vec::new(),
         },
-        brink_ir::LineExplanation::Unmatched { attempted } => ExplainMatchJs {
+        brink_source_info::LineExplanation::Unmatched { attempted } => ExplainMatchJs {
             matched: false,
             winner: None,
             shadowed: Vec::new(),
@@ -1137,7 +1137,7 @@ mod explain_match_to_js_tests {
     /// carries a `kind` key at all.
     #[test]
     fn matched_arm_serializes_winner_and_shadowed_with_attempted_empty() {
-        let winner = brink_ir::ClassifiedMatch {
+        let winner = brink_source_info::ClassifiedMatch {
             handler: name("interior", 0, 8),
             order: 10,
             mode: brink_ir::ConventionMode::Attach,
@@ -1149,13 +1149,13 @@ mod explain_match_to_js_tests {
                     ty: brink_ir::SchemaTypeShape::Named("string".to_owned()),
                 }],
             }),
-            captures: vec![brink_ir::ClassifiedCapture {
+            captures: vec![brink_source_info::ClassifiedCapture {
                 name: "place".to_owned(),
                 text: "MARKET SQUARE".to_owned(),
                 range: TextRange::new(105.into(), 118.into()),
             }],
         };
-        let shadowed = brink_ir::ClassifiedMatch {
+        let shadowed = brink_source_info::ClassifiedMatch {
             handler: name("any_line", 20, 28),
             order: 20,
             mode: brink_ir::ConventionMode::Wrap,
@@ -1163,7 +1163,7 @@ mod explain_match_to_js_tests {
             attach: None,
             captures: Vec::new(),
         };
-        let explanation = brink_ir::LineExplanation::Matched {
+        let explanation = brink_source_info::LineExplanation::Matched {
             winner,
             shadowed: vec![shadowed],
         };
@@ -1210,7 +1210,7 @@ mod explain_match_to_js_tests {
     /// `editor::explain_match`'s own module doc).
     #[test]
     fn a_supplied_kind_serializes_on_winner_only_never_on_shadowed() {
-        let winner = brink_ir::ClassifiedMatch {
+        let winner = brink_source_info::ClassifiedMatch {
             handler: name("cue", 0, 3),
             order: 10,
             mode: brink_ir::ConventionMode::Attach,
@@ -1218,7 +1218,7 @@ mod explain_match_to_js_tests {
             attach: None,
             captures: Vec::new(),
         };
-        let shadowed = brink_ir::ClassifiedMatch {
+        let shadowed = brink_source_info::ClassifiedMatch {
             handler: name("any_line", 20, 28),
             order: 20,
             mode: brink_ir::ConventionMode::Wrap,
@@ -1226,7 +1226,7 @@ mod explain_match_to_js_tests {
             attach: None,
             captures: Vec::new(),
         };
-        let explanation = brink_ir::LineExplanation::Matched {
+        let explanation = brink_source_info::LineExplanation::Matched {
             winner,
             shadowed: vec![shadowed],
         };
@@ -1283,7 +1283,7 @@ mod explain_match_to_js_tests {
                 attach: None,
             },
         ];
-        let explanation = brink_ir::LineExplanation::Unmatched { attempted };
+        let explanation = brink_source_info::LineExplanation::Unmatched { attempted };
 
         let json =
             serde_json::to_value(explain_match_to_js(explanation, None)).expect("serializes");

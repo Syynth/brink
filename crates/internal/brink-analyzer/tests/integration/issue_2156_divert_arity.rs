@@ -29,14 +29,13 @@
 
 use brink_ir::{DiagnosticCode, FileId, SymbolManifest};
 
-/// Lower one native (`.brink`) source through `hir::lower_native` and run
+/// Lower one native (`.brink`) source through `brink_frontend_native` and run
 /// the analyzer's per-file `resolve` query, returning every diagnostic
 /// `resolve` itself produces (arity/unknown-name — not lowering
 /// diagnostics, which the caller asserts empty separately).
 fn resolve_diags_native(src: &str) -> Vec<brink_ir::Diagnostic> {
     let parse = brink_syntax_native::parse(src);
-    let (_hir, manifest, lower_diags) =
-        brink_ir::hir::lower_native::lower(FileId(0), &parse.tree());
+    let (_hir, manifest, lower_diags) = brink_frontend_native::lower(FileId(0), &parse.tree());
     assert!(
         lower_diags.is_empty(),
         "fixture must lower cleanly: {lower_diags:?}"
@@ -47,7 +46,7 @@ fn resolve_diags_native(src: &str) -> Vec<brink_ir::Diagnostic> {
 /// The ink counterpart of [`resolve_diags_native`].
 fn resolve_diags_ink(src: &str) -> Vec<brink_ir::Diagnostic> {
     let parsed = brink_syntax::parse(src);
-    let (_hir, manifest, lower_diags) = brink_ir::lower(FileId(0), &parsed.tree());
+    let (_hir, manifest, lower_diags) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
     assert!(
         lower_diags.is_empty(),
         "fixture must lower cleanly: {lower_diags:?}"
@@ -130,7 +129,7 @@ fn native_return_redirect_with_wrong_arity_emits_e176() {
     // tunnel-call ones pinned above, and one the generic `Expr::DivertTarget`
     // walk can never see the arg count for (the args live in
     // `Return::onwards_args`, not on the `DivertTarget` expression itself).
-    // Pinned by `brink_ir::hir::lower_native::tests::
+    // Pinned by `brink_frontend_native::tests::
     // return_redirect_target_call_args_are_wired_through_not_dropped`.
     let diags =
         resolve_diags_native("flow b(x, y) {\n  Bye.\n}\nflow a() {\n  return -> b(1)\n}\n");

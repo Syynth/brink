@@ -13,7 +13,7 @@
 //! declare a `flow start()` with an identically-named labeled choice
 //! nested inside a `{if …}` conditional embedded mid-line in prose (making
 //! it a `ContentPart::InlineConditional`, per
-//! `hir::lower_native::cond`'s module doc: native disambiguates
+//! `brink_frontend_native::cond`'s module doc: native disambiguates
 //! inline-vs-block placement *positionally*, so the exact same choice/label
 //! grammar that works at block level also nests inside a content-embedded
 //! conditional). That reproduced the *exact* #2197 symptom — `[E060]
@@ -69,7 +69,6 @@ use crate::analysis_fixture;
 
 use brink_analyzer::{ModuleMap, ResolvedModule};
 use brink_format::DefinitionId;
-use brink_ir::hir::lower_native;
 use brink_ir::{Choice, ContentPart, FileId, HirFile, Stmt, SymbolManifest};
 
 const FILE_A: FileId = FileId(0);
@@ -124,7 +123,7 @@ fn lower(file: FileId, source: &str) -> (HirFile, SymbolManifest) {
         "fixture must parse cleanly: {:?}",
         parsed.errors()
     );
-    let (hir, manifest, diags) = lower_native::lower(file, &parsed.tree());
+    let (hir, manifest, diags) = brink_frontend_native::lower(file, &parsed.tree());
     assert!(
         diags.is_empty(),
         "unexpected lowering diagnostics: {diags:?}"

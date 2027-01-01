@@ -13,7 +13,7 @@
 //!   unlike the B5-symmetric `Array { … }` spelling the same ruling
 //!   rejected (`brink_ir::hir::construct`'s registry is never consulted).
 //! - It is the exact same HIR shape the brink dialect's `#[…]` sigil
-//!   literal already produces (`hir::lower::expr::sigils`), so every
+//!   literal already produces (`brink_frontend_ink::expr::sigils`), so every
 //!   dialect-agnostic analyzer pass that already generalizes over
 //!   `Ty::Array`/`Expr::ArrayLiteral` picks this up with zero changes.
 //! - The empty form `[]` and nesting both construct real values, not just
@@ -21,7 +21,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_ir::hir::lower_native;
 use brink_ir::{Diagnostic, Expr, FileId, HirFile, SymbolManifest};
 
 fn lower_fixture(src: &str) -> (HirFile, SymbolManifest, Vec<Diagnostic>) {
@@ -31,11 +30,11 @@ fn lower_fixture(src: &str) -> (HirFile, SymbolManifest, Vec<Diagnostic>) {
         "fixture must parse cleanly: {:?}",
         parse.errors()
     );
-    lower_native::lower(FileId(0), &parse.tree())
+    brink_frontend_native::lower(FileId(0), &parse.tree())
 }
 
 /// The initializer expression of the fixture's single `var` declaration —
-/// the shortest real `.brink` path from source to `lower_native::expr`.
+/// the shortest real `.brink` path from source to `brink_frontend_native::expr`.
 fn var_initializer(src: &str) -> (Expr, Vec<Diagnostic>) {
     let (hir, _manifest, diags) = lower_fixture(src);
     let value = hir

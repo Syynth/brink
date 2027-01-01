@@ -56,7 +56,7 @@ fn resolve_native(src: &str) -> brink_ir::ResolutionMap {
         "fixture must parse cleanly: {:?}",
         parse.errors()
     );
-    let (_hir, manifest, _diag) = brink_ir::hir::lower_native::lower(FileId(0), &parse.tree());
+    let (_hir, manifest, _diag) = brink_frontend_native::lower(FileId(0), &parse.tree());
     let (index, _diag) = brink_analyzer::symbol_index(&[(FileId(0), &manifest)]);
     let (resolutions, _diag) =
         brink_analyzer::resolve(FileId(0), &manifest, &index, &ImportScope::default());
@@ -212,7 +212,7 @@ flow main() {
     );
 
     let parse = brink_syntax_native::parse(src);
-    let (hir, manifest, _diag) = brink_ir::hir::lower_native::lower(FileId(0), &parse.tree());
+    let (hir, manifest, _diag) = brink_frontend_native::lower(FileId(0), &parse.tree());
     let opts = AnalysisOptions {
         dialect: Dialect::Brink,
         types: Some(TypePolicy::Strict),

@@ -17,10 +17,10 @@
 //! `{ }` on a `fn` (its per-keyword default) or `~{ }` on a `flow` (the
 //! "Compound guard" override) both parse+lower through this same
 //! `STMT_BLOCK` grammar (`parser/decl.rs::decl_body`). `var`/`const`
-//! initializers were wired into the real `lower_native::lower` pipeline
+//! initializers were wired into the real `brink_frontend_native::lower` pipeline
 //! first (`decl::lower_var_decl` → `expr::lower_expr`), and
 //! `expr::lower_expr`'s `STMT_BLOCK` arm calls
-//! `lower_native::control_flow::lower_stmt_block` for real — so
+//! `brink_frontend_native::control_flow::lower_stmt_block` for real — so
 //! `admission_clean_for_a_var_initializer_exercising_every_construct`
 //! below proves the four control-flow constructs are lowered by that
 //! production entry point on a real `.brink` file, not just a differential
@@ -39,7 +39,7 @@
 //! `ink_block_stmts` below).
 //!
 //! The **shape** differential tests further down call
-//! `lower_native::control_flow::lower_stmt_block` directly (a small `pub`
+//! `brink_frontend_native::control_flow::lower_stmt_block` directly (a small `pub`
 //! entry point mirroring `hir::lower_single_knot`'s "lower one construct in
 //! isolation" precedent) so they can inspect the resulting `Vec<BlockStmt>`
 //! tree — something the pipeline test can't do, since the outer
@@ -49,7 +49,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_ir::hir::lower_native;
 use brink_ir::{BlockStmt, ElseBranch, FileId, Stmt};
 use brink_syntax_native::ast::{self as native_ast, AstNode as _};
 
@@ -69,13 +68,13 @@ fn lower_native_fixture(
         parse.errors()
     );
     let tree = parse.tree();
-    lower_native::lower(FileId(0), &tree)
+    brink_frontend_native::lower(FileId(0), &tree)
 }
 
 /// A single `var` initializer exercising every B0.8 Wave B construct group
 /// (`let`/assignment/expression statements from Wave A, plus `if`/`else`,
 /// `while`, `for … in …`, `until`), compiled through the real
-/// `lower_native::lower` entry point. The ONLY diagnostic is the known,
+/// `brink_frontend_native::lower` entry point. The ONLY diagnostic is the known,
 /// expected E129 on the outer `STMT_BLOCK` itself (blocks-as-values isn't
 /// representable yet) — every construct *inside* it lowers with zero
 /// further diagnostics, proving the control-flow lowering is exercised for
@@ -233,7 +232,7 @@ fn heal(hp) {
 
 // ─── Shape differential: native vs. brink-dialect T1b `~ { … }` ────────
 //
-// `lower_native::control_flow::lower_stmt_block` is `pub` (mirrors
+// `brink_frontend_native::control_flow::lower_stmt_block` is `pub` (mirrors
 // `hir::lower_single_knot`'s "lower one construct in isolation" precedent)
 // specifically so tests like these can inspect the `Vec<BlockStmt>` shape
 // the pipeline test above can't reach (its result is thrown away, since
@@ -254,7 +253,8 @@ fn native_block_stmts(src: &str) -> (Vec<BlockStmt>, Vec<brink_ir::Diagnostic>) 
     let value = var_decl.value().expect("initializer node");
     let stmt_block = native_ast::StmtBlock::cast(value).expect("STMT_BLOCK");
     let mut diags = Vec::new();
-    let stmts = lower_native::control_flow::lower_stmt_block(FileId(0), &stmt_block, &mut diags);
+    let stmts =
+        brink_frontend_native::control_flow::lower_stmt_block(FileId(0), &stmt_block, &mut diags);
     (stmts, diags)
 }
 
@@ -273,7 +273,7 @@ fn ink_block_stmts(src: &str) -> Vec<BlockStmt> {
         .children()
         .find_map(brink_syntax::ast::KnotDef::cast)
         .expect("ink fixture must contain one knot");
-    let (knot, diags) = brink_ir::hir::lower::lower_single_knot(FileId(0), &knot_ast);
+    let (knot, diags) = brink_frontend_ink::lower_single_knot(FileId(0), &knot_ast);
     assert!(
         diags.is_empty(),
         "unexpected ink lowering diagnostics: {diags:?}"

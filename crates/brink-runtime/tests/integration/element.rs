@@ -31,7 +31,7 @@ fn story_from_source(src: &str) -> Story<FastRng> {
 
 /// Compile native (`.brink`) source — the `.brink` extension is what routes
 /// `brink_compiler::compile_path` through the native dialect
-/// (`brink_syntax_native` + `hir::lower_native`), the only frontend
+/// (`brink_syntax_native` + `brink_frontend_native`), the only frontend
 /// `@[convention]`/attach-mode dispatch exists in today.
 ///
 /// Native compilation goes through `brink_compiler::compile_path` rather
@@ -241,7 +241,7 @@ flow main() {
 /// attached run rather than being flattened into the matched text.
 ///
 /// Confirmed to fail without the fix (rule 20a): reverting the
-/// `N::COMPACT_CUE` arm in `hir::lower_native::element::candidate` (and
+/// `N::COMPACT_CUE` arm in `brink_frontend_native::element::candidate` (and
 /// its `try_claim` desugar) reproduces the pre-#2079 state — this exact
 /// source fails to *compile* at all (`E169`/`E129`: `COMPACT_CUE` is
 /// invisible to `candidate()`, so nothing claims `@KID: …` and it falls to

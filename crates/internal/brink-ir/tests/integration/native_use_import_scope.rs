@@ -1,7 +1,7 @@
 //! A native `use` actually *resolves* through the qualified-import path
 //! (issue #1581) — not through `lookup_by_name`'s bare-name fallback.
 //!
-//! `lower_native::import` lowers `use story::market::barter::haggle;` to
+//! `brink_frontend_native::import` lowers `use story::market::barter::haggle;` to
 //! `Import { module: "story::market::barter", items: [haggle], bare: true }`.
 //! That string is matched by **equality** against a real module name, so the
 //! only way to prove the lowering is right is to run a whole-project
@@ -14,7 +14,7 @@
 //! **Why the two defining modules are `.ink` files.** The referencing side
 //! is the real native `use` under test. The defining side needs *public*
 //! symbols in *declared* modules; at the time this fixture was written,
-//! native had no visibility syntax of its own — `lower_native` left every
+//! native had no visibility syntax of its own — `brink-frontend-native` left every
 //! declaration's `visibility` at `None`, and a declared module defaults
 //! `Private` (decision-log 2026-07-23, "Native visibility: top-level flows
 //! default to Private"), which `E087` blocks from crossing a module
@@ -84,7 +84,7 @@ fn lower_ink(file: FileId, src: &str) -> (HirFile, SymbolManifest) {
         "ink fixture must parse cleanly: {:?}",
         parsed.errors()
     );
-    let (hir, manifest, diags) = brink_ir::hir::lower(file, &parsed.tree());
+    let (hir, manifest, diags) = brink_frontend_ink::lower(file, &parsed.tree());
     assert!(diags.is_empty(), "ink fixture lowering: {diags:?}");
     (hir, manifest)
 }
@@ -96,7 +96,7 @@ fn lower_brink(file: FileId, src: &str) -> (HirFile, SymbolManifest) {
         "native fixture must parse cleanly: {:?}",
         parsed.errors()
     );
-    let (hir, manifest, diags) = brink_ir::hir::lower_native::lower(file, &parsed.tree());
+    let (hir, manifest, diags) = brink_frontend_native::lower(file, &parsed.tree());
     assert!(diags.is_empty(), "native fixture lowering: {diags:?}");
     (hir, manifest)
 }

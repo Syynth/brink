@@ -34,7 +34,7 @@ pub(crate) fn lower_ink_with_type_mode(
     let parsed = brink_syntax::parse(source);
     let tree = parsed.tree();
     let file_id = FileId(0);
-    let (mut hir, manifest, _diags) = brink_ir::hir::lower(file_id, &tree);
+    let (mut hir, manifest, _diags) = brink_frontend_ink::lower(file_id, &tree);
 
     // Normalize HIR (lift inline sequences/conditionals) — mirrors what
     // `lower_to_program` does internally so the test pipeline is consistent.
@@ -67,7 +67,7 @@ pub(crate) fn lower_native(source: &str) -> (Option<lir::Program>, Vec<brink_ir:
     let parsed = brink_syntax_native::parse(source);
     let tree = parsed.tree();
     let file_id = FileId(0);
-    let (mut hir, manifest, _diags) = brink_ir::hir::lower_native::lower(file_id, &tree);
+    let (mut hir, manifest, _diags) = brink_frontend_native::lower(file_id, &tree);
 
     // Same normalize step `lower_ink_with_type_mode` does — dialect-agnostic.
     brink_ir::hir::normalize_file(&mut hir);
@@ -107,7 +107,7 @@ pub(crate) fn lower_ink_files(sources: &[&str]) -> lir::Program {
             // `usize as u32`: test sources, never more than a handful.
             let file_id = FileId(u32::try_from(i).unwrap());
             let parsed = brink_syntax::parse(source);
-            let (mut hir, manifest, _diags) = brink_ir::hir::lower(file_id, &parsed.tree());
+            let (mut hir, manifest, _diags) = brink_frontend_ink::lower(file_id, &parsed.tree());
             brink_ir::hir::normalize_file(&mut hir);
             (file_id, hir, manifest)
         })
@@ -150,7 +150,7 @@ pub(crate) fn lower_ink_files_with_paths(sources: &[(&str, &str)]) -> lir::Progr
             // `usize as u32`: test sources, never more than a handful.
             let file_id = FileId(u32::try_from(i).unwrap());
             let parsed = brink_syntax::parse(source);
-            let (mut hir, manifest, _diags) = brink_ir::hir::lower(file_id, &parsed.tree());
+            let (mut hir, manifest, _diags) = brink_frontend_ink::lower(file_id, &parsed.tree());
             brink_ir::hir::normalize_file(&mut hir);
             (file_id, hir, manifest)
         })
@@ -196,8 +196,7 @@ pub(crate) fn lower_native_files_with_paths(sources: &[(&str, &str)]) -> lir::Pr
             // `usize as u32`: test sources, never more than a handful.
             let file_id = FileId(u32::try_from(i).unwrap());
             let parsed = brink_syntax_native::parse(source);
-            let (mut hir, manifest, _diags) =
-                brink_ir::hir::lower_native::lower(file_id, &parsed.tree());
+            let (mut hir, manifest, _diags) = brink_frontend_native::lower(file_id, &parsed.tree());
             brink_ir::hir::normalize_file(&mut hir);
             (file_id, hir, manifest)
         })
@@ -247,7 +246,7 @@ pub(crate) fn lower_native_with_real_tables(
     let parsed = brink_syntax_native::parse(source);
     let tree = parsed.tree();
     let file_id = FileId(0);
-    let (mut hir, manifest, _diags) = brink_ir::hir::lower_native::lower(file_id, &tree);
+    let (mut hir, manifest, _diags) = brink_frontend_native::lower(file_id, &tree);
     brink_ir::hir::normalize_file(&mut hir);
 
     let files_for_analysis: Vec<(FileId, &HirFile, &SymbolManifest)> =

@@ -6,7 +6,7 @@
 //! from. Each case under `tests/tier1-native/<name>/` is `story.brink`
 //! (the native surface grammar) plus a hand-authored `expected.txt`
 //! derived from tracing the case's own semantics against the shipped
-//! native pipeline (parser → `hir::lower_native` → analyzer → LIR →
+//! native pipeline (parser → `brink_frontend_native` → analyzer → LIR →
 //! codegen → `brink_runtime::Story`), not against the C# runtime. A
 //! passing case here proves "the compiler still produces what we
 //! previously decided it should produce for this native construct," never
@@ -300,7 +300,7 @@ fn annotations_element_block() {
 /// ALL-CAPS **`CONTENT_LINE`** that happens to look like a cue name
 /// (`VENDOR` with no `@`) — a real `@VENDOR` line was structurally
 /// invisible to `claims` dispatch before this issue
-/// (`hir::lower_native::element::candidate` recognized only
+/// (`brink_frontend_native::element::candidate` recognized only
 /// `CONTENT_LINE`/`SCENE_HEADING`), always falling to the loud `E129`
 /// default regardless of what any project or preset declared.
 ///
@@ -677,7 +677,7 @@ fn inline_tag_embedded_brace_reaches_story_data() {
 /// pipeline with #1903's `root_content` walk active.
 ///
 /// ⚠ **This case does NOT exercise #1903's type checking, and cannot.**
-/// `hir::lower_native::entry_root_content` makes a `.brink` file's
+/// `brink_frontend_native::entry_root_content` makes a `.brink` file's
 /// `root_content` either empty or a *single synthesized `Divert`* to
 /// `main` — never user statements — so native root content holds nothing
 /// type-bearing for the strict walk to check. #1903's fix only does real
@@ -748,9 +748,9 @@ fn directive_like_tag_warns_e172() {
 /// `DiagnosticCode::E172`'s doc comment, in `severity()`'s comment, in the
 /// issue's changeset, and in `docs/diagnostics/E172.md`'s Fix section, but
 /// nothing exercised it — suppression is applied downstream of
-/// `hir::lower_native` (`brink_ir::suppressions::apply_suppressions` via
+/// `brink_frontend_native` (`brink_ir::suppressions::apply_suppressions` via
 /// `brink-db::partition_diagnostics` merging `HirFile::allow_scopes`),
-/// invisible to the `lower_native` unit tests, which only see diagnostics
+/// invisible to the `brink-frontend-native` unit tests, which only see diagnostics
 /// as raised, pre-suppression. Writes a scratch `.brink` file (not the
 /// on-disk `directive-like-tag` fixture, which has no `@[allow(…)]`) and
 /// compiles it through `compile_path`, the same entry point
@@ -909,14 +909,14 @@ fn prose_line_escape() {
 /// to a phantom `AssignTarget::Global`) are covered by one case. Confirmed
 /// to fail — E082 misdiagnosis / wrong or panicking output — with
 /// `mark_split_logic_block_scopes` and `lower_logic_block`'s scope-aware
-/// push/pop (`brink-ir/src/hir/lower_native/body.rs`,
+/// push/pop (`brink-frontend-native/src/body.rs`,
 /// `brink-ir/src/lir/lower/blocks.rs`) reverted.
 #[test]
 fn prose_line_escape_shares_scope_across_the_split() {
     assert_case("prose-line-escape-scope");
 }
 
-/// Issue #2136: `hir::lower_native::body::lower_divert_target` used to
+/// Issue #2136: `brink_frontend_native::body::lower_divert_target` used to
 /// discard `-> knot(args)` call args entirely and emit a hard `E129`
 /// ("parses but has no HIR lowering yet") instead of wiring them into
 /// `DivertTarget::args` — so a native `.brink` divert or tunnel call with
@@ -953,7 +953,7 @@ fn divert_target_args_reach_the_target_knots_params() {
 /// each carrying a trailing tag extension (§8d.4, `@VENDOR #(v.o.)`,
 /// `(hushed) #whisper`) now claim end to end against plain `claims`
 /// handlers, the same way a slug/tag-carrying `SCENE_HEADING` already does
-/// (issue #2077). Before this issue, `hir::lower_native::element::
+/// (issue #2077). Before this issue, `brink_frontend_native::element::
 /// candidate`'s literalness rule declined either shape outright on a
 /// trailing tag — this fixture would have failed to *compile*, with one
 /// `E129` per claimed line, not merely rendered a wrong transcript.
@@ -963,7 +963,7 @@ fn divert_target_args_reach_the_target_knots_params() {
 /// claim still declines a tag-bearing line under the separate "attach mode
 /// has nowhere to carry a claim's tags" rule (pinned at the HIR level by
 /// `an_attach_mode_cue_with_a_tag_extension_still_declines` and its
-/// parenthetical sibling in `brink-ir`'s `hir::lower_native::tests`) — this
+/// parenthetical sibling in `brink-ir`'s `brink_frontend_native::tests`) — this
 /// fixture's own two handlers prove the OTHER half: a `claims`-only
 /// handler with no `attach` clause claims a tag-bearing line and delivers
 /// the tag through the existing `Content.tags` channel, invisible to this

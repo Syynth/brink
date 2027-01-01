@@ -6,7 +6,7 @@
 //! interpolation already does.
 //!
 //! Full pipeline (unlike `b07_native_body.rs`, which stops at HIR): native
-//! parse → `lower_native::lower` → `normalize_file` → `brink_analyzer::analyze`
+//! parse → `brink_frontend_native::lower` → `normalize_file` → `brink_analyzer::analyze`
 //! → `lir::lower_to_program_with_type_mode` → walk the resulting
 //! `lir::Program` for the `EmitLine`/`RecognizedLine::Template` this fixture's
 //! one content line produces.
@@ -25,7 +25,7 @@
     reason = "always-empty file_paths map, no order to leak — see file doc"
 )]
 
-use brink_ir::{FileId, HirFile, SymbolManifest, hir::lower_native, lir};
+use brink_ir::{FileId, HirFile, SymbolManifest, lir};
 
 fn lower_native_to_program(source: &str) -> lir::Program {
     let parse = brink_syntax_native::parse(source);
@@ -36,7 +36,7 @@ fn lower_native_to_program(source: &str) -> lir::Program {
     );
     let tree = parse.tree();
     let file_id = FileId(0);
-    let (mut hir, manifest, diags) = lower_native::lower(file_id, &tree);
+    let (mut hir, manifest, diags) = brink_frontend_native::lower(file_id, &tree);
     assert!(diags.is_empty(), "fixture must lower cleanly: {diags:?}");
     brink_ir::hir::normalize_file(&mut hir);
 

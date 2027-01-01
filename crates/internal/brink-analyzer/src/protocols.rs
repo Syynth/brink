@@ -872,7 +872,7 @@ mod tests {
     fn lower(src: &str) -> (HirFile, SymbolManifest) {
         let parsed = brink_syntax::parse(src);
         let tree = parsed.tree();
-        let (hir, manifest, diags) = brink_ir::hir::lower(FileId(0), &tree);
+        let (hir, manifest, diags) = brink_frontend_ink::lower(FileId(0), &tree);
         assert!(diags.is_empty(), "lowering diagnostics: {diags:?}");
         (hir, manifest)
     }
@@ -883,7 +883,7 @@ mod tests {
     }
 
     /// Native-frontend twin of [`reserved_diags`] — `Expr::Lambda` is minted
-    /// only by `hir::lower_native` (the ink/brink-compat frontend has no
+    /// only by `brink_frontend_native` (the ink/brink-compat frontend has no
     /// lambda grammar), so a fixture exercising a lambda param must go
     /// through the native parser, mirroring `coalesce.rs`/
     /// `comparator_contract.rs`'s `build_native` test helpers.
@@ -895,7 +895,7 @@ mod tests {
             parse.errors()
         );
         let tree = parse.tree();
-        let (hir, _manifest, diags) = brink_ir::hir::lower_native::lower(FileId(0), &tree);
+        let (hir, _manifest, diags) = brink_frontend_native::lower(FileId(0), &tree);
         assert!(diags.is_empty(), "lowering diagnostics: {diags:?}");
         check_reserved_names(&[(FileId(0), &hir)])
     }

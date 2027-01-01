@@ -12,7 +12,7 @@
 //! default is redundant. Deleting the override changes nothing about the
 //! *effective* visibility — the default takes over and computes the same
 //! [`brink_ir::Visibility`] the override already named — and a `#@…`
-//! tag-directive is static, compile-time-only text: `hir::lower::directive`'s
+//! tag-directive is static, compile-time-only text: `brink_frontend_ink::directive`'s
 //! own module doc says every directive "is consumed at compile time and
 //! erased from runtime tag output", so removing one can never change a
 //! line's `tags`/`element` payload either. Both halves of the `Safe`
@@ -27,7 +27,7 @@
 //! The issue's own fix description ("remove the tag, and the line if the tag
 //! was alone on it; keep other tags on the line") reads as if a directive
 //! could share a `TAG_LINE` with something else. It cannot, for exactly the
-//! declarations this diagnostic reaches: `hir::lower::directive::scan_tag_line`
+//! declarations this diagnostic reaches: `brink_frontend_ink::directive::scan_tag_line`
 //! classifies a `TAG_LINE` as `Directives` (the only classification
 //! `directives_before`/`leading_body_directives` ever collect from) **only**
 //! when the line carries exactly one tag and it is directive-shaped — a
@@ -49,7 +49,7 @@
 //! # Scope — ink only
 //!
 //! `#@private`/`#@public` is an ink-dialect-only tag-channel directive
-//! (`hir::lower::directive`'s own module doc: "riding the tag channel
+//! (`brink_frontend_ink::directive`'s own module doc: "riding the tag channel
 //! (`#@…`)"). The native `.brink` surface has no such channel — its
 //! visibility marker is the `pub` keyword (issue #1582) instead, and there
 //! is no "tag" and no "line" there for the issue's fix shape ("remove the
@@ -61,10 +61,10 @@
 //! always qualifies `DefinitionId`"), and a declared module defaults
 //! `Private` — so native's own visibility mark
 //! (`Some(VisibilityMark::Public)`, the only non-`None` value native
-//! lowering ever produces, per `hir::emit_native::pub_prefix`'s doc) is
+//! lowering ever produces, per `brink_frontend_native::emit_native::pub_prefix`'s doc) is
 //! always a real override, never a redundant restatement. (A narrower
-//! harness road — direct `lower_native::lower` over a single file with no
-//! `module { }` wrapper, as `hir::emit_native`'s and `brink-respell`'s own
+//! harness road — direct `brink_frontend_native::lower` over a single file with no
+//! `module { }` wrapper, as `brink_frontend_native::emit_native`'s and `brink-respell`'s own
 //! round-trip tests use — *can* raise `E092` on native source: that harness
 //! always sees an undeclared module, so a top-level `pub` there is a real
 //! redundant restatement. Neither the editor nor `brink compile` reach that
@@ -85,11 +85,11 @@
 //! re-derives the directive's location from the CST itself rather than the
 //! diagnostic's own range: it finds the `ast::Identifier` whose range
 //! matches `d.range`, then walks to that identifier's owning declaration and
-//! replays the same two attachment rules `hir::lower::directive` uses
+//! replays the same two attachment rules `brink_frontend_ink::directive` uses
 //! (`directives_before` for `VAR`/`CONST`/`LIST`/`EXTERNAL`/`STRUCT`;
 //! `leading_body_directives` for a knot/stitch's own body) — reimplemented
 //! locally against `brink_syntax`'s public AST rather than reusing those
-//! functions, which are `pub(super)` inside `brink-ir::hir::lower` and
+//! functions, which are `pub(super)` inside `brink_frontend_ink` and
 //! unreachable from this crate.
 //!
 //! To stay unambiguous, the fixer requires **exactly one**
@@ -194,7 +194,7 @@ fn find_directive_to_remove(source: &str, target_range: TextRange) -> Option<Tex
 }
 
 /// Whether `kind` is whitespace/comment trivia or a bare newline — the two
-/// token kinds `hir::lower::directive`'s own lookback treats as invisible
+/// token kinds `brink_frontend_ink::directive`'s own lookback treats as invisible
 /// when walking between declaration and directive.
 fn is_trivia_token(kind: SyntaxKind) -> bool {
     kind.is_trivia() || kind == SyntaxKind::NEWLINE
@@ -217,7 +217,7 @@ fn classify_tag_line(tl: &ast::TagLine) -> LineKind {
     let all: Vec<ast::Tag> = tags.tags().collect();
     if all.len() != 1 {
         // Two-or-more tags on one line is never a valid single directive
-        // (`hir::lower::directive::scan_tag_line`'s `Mixed` arm) — never
+        // (`brink_frontend_ink::directive::scan_tag_line`'s `Mixed` arm) — never
         // attached, never the source of a redundant mark.
         return LineKind::NotDirective;
     }
@@ -259,7 +259,7 @@ fn line_range_including_indent(tl: &ast::TagLine) -> TextRange {
     }
 }
 
-/// [`hir::lower::directive::directives_before`]'s backward lookback,
+/// [`brink_frontend_ink::directive::directives_before`]'s backward lookback,
 /// reimplemented against public `brink_syntax` AST: walk `decl`'s preceding
 /// siblings, skipping trivia and `EMPTY_LINE`s, collecting consecutive
 /// single-directive `TAG_LINE`s until something else is hit. Returns the
@@ -300,7 +300,7 @@ fn find_visibility_before(decl: &SyntaxNode) -> Option<TextRange> {
     (count == 1).then_some(found).flatten()
 }
 
-/// [`hir::lower::directive::leading_body_directives`]'s forward scan,
+/// [`brink_frontend_ink::directive::leading_body_directives`]'s forward scan,
 /// reimplemented the same way: walk `body`'s children from the start,
 /// skipping trivia and `EMPTY_LINE`s, and collecting consecutive
 /// single-directive `TAG_LINE`s (a plain or `Mixed` tag line does *not* end
@@ -348,7 +348,7 @@ fn find_visibility_in_leading_run(body: &SyntaxNode) -> Option<TextRange> {
                     };
                     if tag_line_claimed_by_declaration(tl.syntax()) {
                         // Belongs to a following declaration's own lookback
-                        // (`hir::lower::directive::attached_declaration`),
+                        // (`brink_frontend_ink::directive::attached_declaration`),
                         // not this leading run — excluded, not counted.
                         continue;
                     }
@@ -369,7 +369,7 @@ fn find_visibility_in_leading_run(body: &SyntaxNode) -> Option<TextRange> {
 
 /// Is `al` a bare `@[public]`/`@[private]` annotation line — the annotation
 /// channel's counterpart of a visibility-shaped `#@public`/`#@private` tag
-/// line? `hir::lower::directive::leading_body_directives` collects an
+/// line? `brink_frontend_ink::directive::leading_body_directives` collects an
 /// `ANNOTATION_LINE`'s parsed directive into the *same* list a tag-channel
 /// directive lands in, and `visibility_from_directives` matches by name
 /// alone — so `@[public]`/`@[private]` can become the `chosen` visibility
@@ -385,7 +385,7 @@ fn is_bare_visibility_annotation(al: &ast::AnnotationLine) -> bool {
         .is_some_and(|t| matches!(t.text(), "private" | "public"))
 }
 
-/// `hir::lower::directive::attached_declaration`'s forward walk,
+/// `brink_frontend_ink::directive::attached_declaration`'s forward walk,
 /// reimplemented against public `brink_syntax` AST: from `tag_line`, walk
 /// forward through trivia, `EMPTY_LINE`s, and further single-directive
 /// `TAG_LINE`s (mirroring the real `is_directive_line`'s "transparent" set)
@@ -394,7 +394,7 @@ fn is_bare_visibility_annotation(al: &ast::AnnotationLine) -> bool {
 /// knot/stitch's own leading run because it belongs to that declaration's
 /// own `directives_before` lookback instead. (Not `STRUCT_DECL`: the real
 /// `is_attachable_decl` has no such arm either — a pre-existing
-/// `hir::lower::directive` inconsistency, out of this fixer's scope.)
+/// `brink_frontend_ink::directive` inconsistency, out of this fixer's scope.)
 fn tag_line_claimed_by_declaration(tag_line: &SyntaxNode) -> bool {
     let mut cursor = tag_line.next_sibling_or_token();
     while let Some(el) = cursor {

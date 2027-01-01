@@ -116,7 +116,7 @@ impl ExternalFnHandler for RecordingHandler {
 #[test]
 fn scene_entered_fires_with_the_claimed_title_and_an_empty_slug() {
     // `compile_and_explore_from_brink_native` runs the real native pipeline
-    // (parse → hir::lower_native → analyzer → LIR → codegen → link →
+    // (parse → brink_frontend_native → analyzer → LIR → codegen → link →
     // explore) and hands back the compiled `StoryData` alongside its own
     // `FallbackHandler`-driven episodes (which this test discards) — link
     // and drive the `StoryData` a second time here with a handler that can

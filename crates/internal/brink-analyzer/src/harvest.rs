@@ -309,7 +309,7 @@ mod tests {
             "parse errors: {:?}",
             parse.errors()
         );
-        let (hir, _manifest, _diags) = brink_ir::hir::lower_native::lower(FileId(0), &parse.tree());
+        let (hir, _manifest, _diags) = brink_frontend_native::lower(FileId(0), &parse.tree());
         hir
     }
 
@@ -320,7 +320,7 @@ mod tests {
             "parse errors: {:?}",
             parse.errors()
         );
-        let (hir, _manifest, _diags) = brink_ir::hir::lower_native::lower(file, &parse.tree());
+        let (hir, _manifest, _diags) = brink_frontend_native::lower(file, &parse.tree());
         hir
     }
 
@@ -399,7 +399,7 @@ mod tests {
     #[test]
     fn cue_names_are_never_harvested_from_the_ink_frontend() {
         let parse = brink_syntax::parse("=== knot ===\nHello.\n-> END\n");
-        let (hir, _manifest, _diags) = brink_ir::hir::lower(FileId(0), &parse.tree());
+        let (hir, _manifest, _diags) = brink_frontend_ink::lower(FileId(0), &parse.tree());
         assert!(hir.cue_names.is_empty(), "ink grammar has no cue channel");
         let index = harvest(&[(FileId(0), &hir)], None);
         assert!(index.cues.is_empty(), "{index:?}");

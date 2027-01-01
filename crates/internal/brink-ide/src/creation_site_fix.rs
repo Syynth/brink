@@ -34,7 +34,7 @@
 //! E025 fixer: the diagnostic pass, not this module, owns the rule.
 //!
 //! `#fn(...)` is ink-frontend-only syntax (there is no native-dialect
-//! spelling — `brink_ir::hir::lower_native` never lowers a `FnLiteral`), so
+//! spelling — `brink_frontend_native` never lowers a `FnLiteral`), so
 //! this module parses with `brink_syntax` unconditionally and skips native
 //! files via [`brink_db::ProjectDb::is_native`], mirroring the dialect
 //! branch [`crate::import_fix::import_edit`] takes for the same reason.

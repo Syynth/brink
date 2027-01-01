@@ -150,7 +150,7 @@ fn perf_scales_linearly_with_file_size() {
         let src = synthetic_source(knots);
         let parsed = brink_syntax::parse(&src);
         let tree = parsed.tree();
-        let (hir, manifest, _diags) = brink_ir::hir::lower(brink_ir::FileId(0), &tree);
+        let (hir, manifest, _diags) = brink_frontend_ink::lower(brink_ir::FileId(0), &tree);
         let file_len = parsed.syntax().text_range().end();
 
         // Warm up (page faults, allocator) then take the min of several

@@ -2,7 +2,7 @@
 //! #1719's remaining scope.
 //!
 //! `StyleToken`/`StyleAnnotation` (`brink_ir::hir::types`) are produced by
-//! `hir::lower_native::annotation` but, before this module, were read by
+//! `brink_frontend_native::annotation` but, before this module, were read by
 //! **nothing** downstream: no analyzer pass, no IDE query, no LSP or web
 //! consumer (`docs/prose-dialect-spec.md` §3.5b addenda 3–4 rules the
 //! surface; the struct's own doc comment says as much: "nothing in the
@@ -73,7 +73,7 @@ fn render_entries(style: &StyleAnnotation) -> String {
 }
 
 /// The value half of one `key = "value"` clause, reproducing exactly the
-/// spelling `parse_style_token` (`hir::lower_native::annotation`) accepted
+/// spelling `parse_style_token` (`brink_frontend_native::annotation`) accepted
 /// — the closed vocabulary's own name for a built-in token, or the raw
 /// hex/custom string it fell back to. Never invents a spelling outside what
 /// was actually written in source.

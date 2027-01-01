@@ -222,7 +222,7 @@ The `@[…]` line is the native surface's *only* annotation channel — there
 is no tag-directive spelling to alias, since `#` is the tag sigil there
 too, so a native `#@name` tag is never consumed as a directive and never
 erases: it always lowers as ordinary runtime tag content. That silence
-used to be total (issue #1835): before `E172` (`hir::lower_native::
+used to be total (issue #1835): before `E172` (`brink_frontend_native::
 body::lower_tag`), a `#@name` tag compiled clean with no signal at all,
 so an author porting a line from ink's tag-directive spelling got no hint
 their `#@was(…)`/`#@local`/… had quietly become inert content. `E172` is

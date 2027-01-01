@@ -128,7 +128,7 @@ pub struct LanguageOptions {
     /// `analysis_inputs_for`'s `lowered_query` a hardcoded `None`
     /// regardless of what `brink.toml` configured, so a native project's
     /// `@[convention]` handlers never claimed prose across files in the
-    /// background pass, and unclaimed scene headings hit `lower_native`'s
+    /// background pass, and unclaimed scene headings hit `brink-frontend-native`'s
     /// `E129` arm and dropped their scene bodies from the LSP's view. Since
     /// issue #2335, `analyze_with_modules` (which this loop calls directly,
     /// with no `ProjectDb` in between) also runs the confinement/
@@ -3256,7 +3256,7 @@ pub async fn analysis_loop(
         // cross-file claiming — with it hardcoded `None`, a configured
         // conventions module's `@[convention]` handlers claimed nothing
         // outside their own file, so unclaimed scene headings elsewhere fell
-        // to `lower_native`'s loud `E129` arm and dropped their scene bodies
+        // to `brink-frontend-native`'s loud `E129` arm and dropped their scene bodies
         // from the LSP's view. `analyze_with_modules` below also reads this
         // field directly to run the confinement/unconfigured `E169` check
         // itself now (issue #2335).

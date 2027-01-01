@@ -235,7 +235,7 @@ data it renders.**
 
 ⚠ **The explain-match query itself is no longer part of this gate.** This
 section pre-dates the #2006 decomposition: the explain-match query is a
-compiler-side read (`brink_ir::explain_match`, issue #2113, PR #2309), not a
+compiler-side read (`brink_source_info::explain_match`, issue #2113, PR #2309), not a
 Track-1-gated renderer consumer, and it shipped 2026-08-06 — see
 `docs/native-feature-status.md`'s "Editor side" table for the current,
 per-slice status of #2006's six seams. What remains gated here is CM6/the

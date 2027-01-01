@@ -24,7 +24,7 @@ use crate::manifest::local_definition_id;
 /// # Dual-reading a bare item's trailing segment (issue #1592)
 ///
 /// `use story::market::barter;` lowers to a bare import whose sole item is
-/// `barter` "from" module `story::market` (`lower_native::import`'s
+/// `barter` "from" module `story::market` (`brink_frontend_native::import`'s
 /// item-is-the-leaf reading) — but Rust's `use`, which charter §13.2
 /// commits to lifting verbatim, dual-reads that trailing segment: `barter`
 /// may be an *item* `story::market` exports, or it may itself name the
@@ -2650,7 +2650,7 @@ mod tests {
     /// the dotted/bare reference under test.
     fn build_real(src: &str) -> (SymbolIndex, ResolutionMap) {
         let parsed = brink_syntax::parse(src);
-        let (_hir, manifest, _diag) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+        let (_hir, manifest, _diag) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
         let (index, _diag) = merge_manifests(&[(FileId(0), &manifest)]);
         let (resolutions, _diag) = resolve_file(
             &index,
@@ -2770,7 +2770,7 @@ mod tests {
     fn struct_literal_unresolved_shape_name_is_e068() {
         let src = "=== main ===\n~ p = Bogus#{x: 1}\n-> DONE\n";
         let parsed = brink_syntax::parse(src);
-        let (_hir, manifest, _diag) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+        let (_hir, manifest, _diag) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
         let (index, _diag) = merge_manifests(&[(FileId(0), &manifest)]);
         let (resolutions, diags) = resolve_file(
             &index,

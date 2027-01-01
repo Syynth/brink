@@ -169,7 +169,7 @@ Consequences that follow from "bare name, no sigil":
     With that fixed, the *cross-file* half of #1901's question still
     closes empirically, for two independent reasons: native
     `VAR`/`CONST`/`LIST` have no publicity mechanism at all
-    (`lower_native::decl` hard-codes `visibility: None`), so a same-named
+    (`brink_frontend_native::decl` hard-codes `visibility: None`), so a same-named
     global in a *different* file can never be legitimately referenced —
     the cross-module privacy gate (`E087`) fails the whole compile before
     the guard's decision could matter; and, independently,

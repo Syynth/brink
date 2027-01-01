@@ -170,10 +170,11 @@ pub(crate) fn segment_lowered_query<'db>(
 
     let knot_entries: Vec<_> = tree
         .knots()
-        .map(|knot_ast| brink_ir::lower_single_knot(file_id, &knot_ast))
+        .map(|knot_ast| brink_frontend_ink::lower_single_knot(file_id, &knot_ast))
         .collect();
-    let (root_content, top_level_knots, content_diags) = brink_ir::lower_top_level(file_id, &tree);
-    let (decl_hir, decl_diags) = brink_ir::lower_declarations(file_id, &tree);
+    let (root_content, top_level_knots, content_diags) =
+        brink_frontend_ink::lower_top_level(file_id, &tree);
+    let (decl_hir, decl_diags) = brink_frontend_ink::lower_declarations(file_id, &tree);
     let parse_errors = parse
         .errors()
         .iter()
@@ -557,8 +558,9 @@ pub(crate) fn segment_line_contexts_query<'db>(
     project: super::ProjectInput,
     file: SourceFile,
     segment: FileSegment<'db>,
-) -> super::NoEqArc<Vec<brink_ir::hir::line_context::LineContext>> {
-    use brink_ir::hir::{line_context as lc, projection as proj};
+) -> super::NoEqArc<Vec<brink_source_info::line_context::LineContext>> {
+    use brink_ir::hir::projection as proj;
+    use brink_source_info::line_context as lc;
 
     let product = segment_lowered_query(db, file, segment);
     let text = segment.text(db);
@@ -605,8 +607,8 @@ pub(crate) fn line_contexts_query(
     db: &dyn salsa::Database,
     project: super::ProjectInput,
     file: SourceFile,
-) -> super::NoEqArc<Vec<brink_ir::hir::line_context::LineContext>> {
-    use brink_ir::hir::line_context as lc;
+) -> super::NoEqArc<Vec<brink_source_info::line_context::LineContext>> {
+    use brink_source_info::line_context as lc;
 
     let source = file.text(db);
 
@@ -692,7 +694,7 @@ pub(crate) fn segment_semantic_tokens_query<'db>(
     project: super::ProjectInput,
     file: SourceFile,
     segment: FileSegment<'db>,
-) -> super::NoEqArc<Vec<brink_ir::semantic_tokens::RawToken>> {
+) -> super::NoEqArc<Vec<brink_source_info::semantic_tokens::RawToken>> {
     let text = segment.text(db);
     let parse = brink_syntax::parse(text);
     let root = parse.syntax();
@@ -701,9 +703,9 @@ pub(crate) fn segment_semantic_tokens_query<'db>(
             .iter()
             .filter_map(|(s, e, k)| brink_ir::SymbolKind::from_u32(*k).map(|k| ((*s, *e), k)))
             .collect();
-    super::NoEqArc(Arc::new(brink_ir::semantic_tokens::tokens_with_kinds(
-        text, &root, &kinds,
-    )))
+    super::NoEqArc(Arc::new(
+        brink_source_info::semantic_tokens::tokens_with_kinds(text, &root, &kinds),
+    ))
 }
 
 /// One segment's CLASSIFIER-ONLY semantic tokens (#3064 micro): the
@@ -719,15 +721,15 @@ pub(crate) fn segment_semantic_tokens_classifier_query<'db>(
     db: &'db dyn salsa::Database,
     file: SourceFile,
     segment: FileSegment<'db>,
-) -> super::NoEqArc<Vec<brink_ir::semantic_tokens::RawToken>> {
+) -> super::NoEqArc<Vec<brink_source_info::semantic_tokens::RawToken>> {
     let _ = file;
     let text = segment.text(db);
     let parse = brink_syntax::parse(text);
     let root = parse.syntax();
     let kinds = std::collections::BTreeMap::new();
-    super::NoEqArc(Arc::new(brink_ir::semantic_tokens::tokens_with_kinds(
-        text, &root, &kinds,
-    )))
+    super::NoEqArc(Arc::new(
+        brink_source_info::semantic_tokens::tokens_with_kinds(text, &root, &kinds),
+    ))
 }
 
 /// The assembled whole-file semantic tokens (#3064 B4). Assembly is
@@ -748,7 +750,7 @@ pub(crate) fn semantic_tokens_query(
     db: &dyn salsa::Database,
     project: super::ProjectInput,
     file: SourceFile,
-) -> super::NoEqArc<Vec<brink_ir::semantic_tokens::RawToken>> {
+) -> super::NoEqArc<Vec<brink_source_info::semantic_tokens::RawToken>> {
     let source = file.text(db);
 
     if super::file_language(file.path(db)) != super::Language::Ink {
@@ -761,12 +763,16 @@ pub(crate) fn semantic_tokens_query(
                 .filter_map(|((s, e), k)| brink_ir::SymbolKind::from_u32(*k).map(|k| ((*s, *e), k)))
                 .collect();
         return super::NoEqArc(Arc::new(
-            brink_ir::semantic_tokens::tokens_with_kinds_native(source, &parse.syntax(), &kinds),
+            brink_source_info::semantic_tokens::tokens_with_kinds_native(
+                source,
+                &parse.syntax(),
+                &kinds,
+            ),
         ));
     }
 
     let owned = segment_owned_lines(db, file);
-    let mut out: Vec<brink_ir::semantic_tokens::RawToken> = Vec::new();
+    let mut out: Vec<brink_source_info::semantic_tokens::RawToken> = Vec::new();
     for i in 0..owned.segments.len() {
         let owned_from = owned.segments[i].owned_from;
         for mut t in segment_semantic_tokens_slice(db, project, file, &owned, i) {
@@ -814,7 +820,7 @@ pub(crate) fn segment_owned_lines(db: &dyn salsa::Database, file: SourceFile) ->
             line_starts.push(u32::try_from(i + 1).unwrap_or(u32::MAX));
         }
     }
-    let total_lines = brink_ir::hir::line_context::line_count_for(source);
+    let total_lines = brink_source_info::line_context::line_count_for(source);
     let line_of = |offset: u32| -> usize {
         match line_starts.binary_search(&offset) {
             Ok(l) => l,
@@ -852,7 +858,7 @@ pub(crate) fn segment_line_contexts_slice(
     file: SourceFile,
     owned: &OwnedLines<'_>,
     i: usize,
-) -> Vec<brink_ir::hir::line_context::LineContext> {
+) -> Vec<brink_source_info::line_context::LineContext> {
     let sl = &owned.segments[i];
     let ctxs = &segment_line_contexts_query(db, project, file, sl.seg).0;
     (sl.owned_from..owned.owned_to(i))
@@ -878,7 +884,7 @@ pub(crate) fn segment_semantic_tokens_slice(
     file: SourceFile,
     owned: &OwnedLines<'_>,
     i: usize,
-) -> Vec<brink_ir::semantic_tokens::RawToken> {
+) -> Vec<brink_source_info::semantic_tokens::RawToken> {
     segment_semantic_tokens_slice_with(db, project, file, owned, i, false)
 }
 
@@ -892,11 +898,11 @@ pub(crate) fn segment_semantic_tokens_slice_with(
     owned: &OwnedLines<'_>,
     i: usize,
     classifier_only: bool,
-) -> Vec<brink_ir::semantic_tokens::RawToken> {
+) -> Vec<brink_source_info::semantic_tokens::RawToken> {
     let sl = &owned.segments[i];
     let owned_from = sl.owned_from;
     let owned_to = owned.owned_to(i);
-    let mut out: Vec<brink_ir::semantic_tokens::RawToken> = Vec::new();
+    let mut out: Vec<brink_source_info::semantic_tokens::RawToken> = Vec::new();
 
     let push_from = |sl: &SegmentLines<'_>, merge_boundary_only: bool, out: &mut Vec<_>| {
         let tokens = if classifier_only {
@@ -1122,7 +1128,7 @@ Gamma body.
         // Line-context parity (#3064 B3): assembled per-segment contexts
         // must equal the whole-file classification.
         {
-            use brink_ir::hir::line_context as lc;
+            use brink_source_info::line_context as lc;
             let root = brink_syntax::parse(source).syntax();
             let projection = db.projection(id).expect("projection");
             let oracle_contexts = lc::line_contexts(source, &root, &projection);
@@ -1147,7 +1153,8 @@ Gamma body.
                 }
             }
             let root = brink_syntax::parse(source).syntax();
-            let oracle_tokens = brink_ir::semantic_tokens::tokens_with_kinds(source, &root, &kinds);
+            let oracle_tokens =
+                brink_source_info::semantic_tokens::tokens_with_kinds(source, &root, &kinds);
             let assembled_tokens = db.semantic_tokens(id).expect("tokens");
             assert_eq!(
                 *assembled_tokens, oracle_tokens,
@@ -1249,7 +1256,7 @@ Gamma body.
     /// whole-file dialect pass — chains, hidden geometry, carry attrs.
     #[test]
     fn dialect_line_contexts_agree_with_whole_file() {
-        use brink_ir::hir::line_context as lc;
+        use brink_source_info::line_context as lc;
 
         // The `@Name:<>` at-cue preset — the same default the studio
         // registers (reproduces the hardcoded screenplay behavior).

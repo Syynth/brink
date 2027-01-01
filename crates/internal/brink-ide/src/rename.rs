@@ -222,7 +222,7 @@ pub fn rename(
     //
     // Review finding on #1838 (blocking): a `ResolvedRef` targeting a
     // natural-notation element-dispatch handler may be the compiler's own
-    // *synthesized* call (issue #1838) — `hir::lower_native::element::
+    // *synthesized* call (issue #1838) — `brink_frontend_native::element::
     // try_claim` stamps the call's `Path`/`Name` range to the entire
     // claimed prose line, not any real occurrence of the handler's name.
     // Unfiltered, this loop would emit an edit replacing that whole prose
@@ -438,7 +438,7 @@ fn insert_native_record(
 }
 
 /// Insert `#@was(old_name)` as the first line of a knot/stitch body — the
-/// "leading tag-line run" placement `hir::lower::directive::in_leading_body_run`
+/// "leading tag-line run" placement `brink_frontend_ink::directive::in_leading_body_run`
 /// requires. `node_range` is the whole `KNOT_DEF`/`STITCH_DEF` provenance
 /// range; its header line (`== name ==` / `= name`) is single-line by
 /// grammar, so the first newline at or after the range's start ends it.
@@ -460,7 +460,7 @@ fn insert_after_header_line(
 
 /// Insert `#@was(old_name)` on its own line immediately above a
 /// `VAR`/`CONST`/`LIST` declaration — the "directive line immediately above
-/// a declaration" placement `hir::lower::directive::attached_declaration`
+/// a declaration" placement `brink_frontend_ink::directive::attached_declaration`
 /// requires. `decl_range` is the whole declaration node's provenance range;
 /// the insertion point is the start of the line it begins on, walked back
 /// over any contiguous run of `///` doc-comment lines and pre-existing
@@ -468,7 +468,7 @@ fn insert_after_header_line(
 ///
 /// Review finding on #1672 (blocking): inserting at the declaration's own
 /// line landed `#@was` *between* a `///` doc block and the declaration it
-/// documents (`hir::lower::doc_comment::collect_doc_lines` only walks a
+/// documents (`brink_frontend_ink::doc_comment::collect_doc_lines` only walks a
 /// *contiguous* run of doc-comment lines back from the declaration, so a
 /// directive spliced in between breaks that contiguity) — the doc block
 /// silently vanished from `SymbolManifest::docs` with no diagnostic. Walking

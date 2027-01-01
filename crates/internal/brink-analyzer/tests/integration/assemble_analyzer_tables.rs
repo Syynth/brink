@@ -34,7 +34,6 @@
 use std::sync::Arc;
 
 use brink_analyzer::{ModuleMap, ResolutionMap, assemble_analyzer_tables};
-use brink_ir::hir::lower_native;
 use brink_ir::{Diagnostic, FileId, HirFile, SymbolIndex, SymbolManifest};
 
 /// A `.brink` fixture with a resolvable UFCS `FreeFnDesugar` call
@@ -71,7 +70,7 @@ fn lower(src: &str) -> (HirFile, SymbolManifest) {
         "fixture must parse cleanly: {:?}",
         parse.errors()
     );
-    let (hir, manifest, diags) = lower_native::lower(FileId(0), &parse.tree());
+    let (hir, manifest, diags) = brink_frontend_native::lower(FileId(0), &parse.tree());
     assert!(diags.is_empty(), "lowering diagnostics: {diags:?}");
     (hir, manifest)
 }

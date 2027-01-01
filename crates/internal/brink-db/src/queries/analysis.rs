@@ -892,7 +892,7 @@ pub(crate) fn conventions_projection_query(
     // file's own `hir.dispatch_handlers` is a real, documented LIMITATION,
     // not a design choice that makes this query honestly complete: `!name`
     // dispatch is itself file-local at the LANGUAGE level
-    // (`hir::lower_native::element`'s own module doc, "Deliberately not
+    // (`brink_frontend_native::element`'s own module doc, "Deliberately not
     // here" — a `!name` handler is reachable only from lines in the SAME
     // file it's declared in, wherever that file is), so this projection —
     // which only ever reads the ONE configured conventions module's file —

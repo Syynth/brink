@@ -10,14 +10,14 @@
 //! `if`/`while`/`for`/`until` to slot in as real branches rather than a
 //! stub. B0.8 Wave B (issue #1177) is that slice: `control_flow.rs`'s four
 //! constructs are dispatched from `statement()` below, and (unlike Wave A)
-//! this wave also lowers to HIR (`brink-ir::hir::lower_native::
+//! this wave also lowers to HIR (`brink_frontend_native::
 //! control_flow`) — see that module's doc for the NF-2 fence. B0.8 Wave B
 //! *tail* (issue #1322) fills in the rest of the ruled surface #1177
 //! didn't cover: `return e`/`break`/`continue` (below, this module) and
 //! compound/RMW assignment (`at_assignment`/`assign_stmt`, below) — `#fn`
 //! function values remain out of scope, and UFCS *resolution* is the
 //! analyzer's (issue #1482), not this layer's; see
-//! `hir::lower_native::expr`'s module doc. Rides `expr.rs`'s expression
+//! `brink_frontend_native::expr`'s module doc. Rides `expr.rs`'s expression
 //! skeleton — this is the statement *layer* over it, not a replacement.
 //!
 //! **Reached through the expression grammar**: a statement-block is itself
@@ -484,7 +484,7 @@ fn expr_stmt_line(p: &mut Parser<'_, '_>) {
 // everywhere a `STMT_BLOCK` statement is parsed: a `fn`'s default body, a
 // `flow`'s `~{ }` "Compound guard" override, and every nested `if`/`while`/
 // `for` body (all of which reuse `stmt_block`/`statement()` verbatim for
-// their own braced body). HIR lowering (`hir::lower_native`) only wires the
+// their own braced body). HIR lowering (`brink_frontend_native`) only wires the
 // **top-level** case through to real content emission today — the same
 // scope the issue's own repro exercises; the nested-body case still parses
 // clean (this escape needs no case-by-case grammar restriction — it is

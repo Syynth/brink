@@ -1,43 +1,28 @@
-//! HIR (High-level Intermediate Representation) types and per-file lowering.
+//! HIR (High-level Intermediate Representation) types.
 //!
-//! The HIR is a rich semantic tree produced by lowering the untyped AST from
-//! `brink-syntax`. It preserves the full structure of the source — expressions
+//! The HIR is a rich semantic tree, one per source file, that a frontend makes
+//! from the file's syntax. It preserves the full structure of the source — expressions
 //! stay as trees, choices and conditionals keep their branch structure, diverts
 //! are semantic nodes — with weave nesting resolved and syntactic sugar stripped.
 
-mod classify;
 pub mod construct;
 mod diagnostic_explanations;
 mod diagnostics;
-pub(crate) mod doc_block;
-pub mod emit_native;
-mod explain;
+pub mod doc_block;
 pub mod frame_shape;
-mod ink_provenance;
-mod integer;
-pub mod line_context;
-pub mod lower;
-pub mod lower_native;
+pub mod integer;
 mod normalize;
 pub mod projection;
 pub mod rebase;
+pub mod spacing;
 mod spans;
 mod stamp;
 mod types;
 pub mod visit;
 
-pub use classify::{
-    ClassifiedCapture, ClassifiedMatch, LineClassification, classify_line,
-    nearest_element_candidate,
-};
 pub use construct::{ConstructForm, ConstructTarget};
 pub use diagnostics::*;
-pub use explain::{ExplainMatchCache, LineExplanation, explain_match, explain_match_node};
 pub use frame_shape::{AwaitFrameShape, ContinuationSite, compute_frame_shapes};
-pub use ink_provenance::{InkProvenanceResolver, ink_provenance};
-pub use lower::{
-    WeaveItem, fold_weave, lower, lower_declarations, lower_single_knot, lower_top_level,
-};
 pub(crate) use normalize::extend_with_branch;
 pub use normalize::{SYNTHETIC_TEMP_PREFIX, is_synthetic_temp_name, normalize_file};
 pub use spans::expr_span;

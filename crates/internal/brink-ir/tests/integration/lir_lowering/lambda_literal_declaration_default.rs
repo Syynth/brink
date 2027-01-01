@@ -10,7 +10,7 @@ use brink_ir::lir;
 // synthesized function value, reusing `lower::lambda::lower_lambda`
 // verbatim — just handed an *empty* enclosing frame, since file scope has
 // none. Native-only feature (lambdas and bare-name fn references are both
-// native-surface constructs), hence `lower_native` rather than the sibling
+// native-surface constructs), hence `brink-frontend-native` rather than the sibling
 // files' `lower_ink*` helpers. Top-level `var`/`const` decls take no
 // trailing `;` on the native surface (unlike a `let` inside a body).
 

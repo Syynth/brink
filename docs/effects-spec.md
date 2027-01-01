@@ -91,7 +91,7 @@ nested pass. That reuse is exactly where PR #1750's first attempt leaked:
 `infer_block_stmt` mutates several fields that are conceptually the
 **lambda's own frame**, not the enclosing def's — the module doc's own
 words are "`return` leaves the lambda"
-(`crates/internal/brink-ir/src/hir/lower_native/lambda.rs`), and the very
+(`crates/internal/brink-frontend-native/src/lambda.rs`), and the very
 next clause is the reason a lambda-body walk needs a frame boundary at
 all: "*which* frame it returns from is a resolution fact for the layer
 that gives the lambda a frame, not a shape this lowering can express".

@@ -274,7 +274,7 @@ mod tests {
             "parse errors: {:?}",
             parse.errors()
         );
-        let (hir, _manifest, diags) = brink_ir::hir::lower_native::lower(FileId(0), &parse.tree());
+        let (hir, _manifest, diags) = brink_frontend_native::lower(FileId(0), &parse.tree());
         assert!(diags.is_empty(), "lowering diagnostics: {diags:?}");
         hir
     }

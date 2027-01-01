@@ -60,7 +60,7 @@ fn lower_ink(source: &str, path: &str) -> lir::Program {
     let parsed = brink_syntax::parse(source);
     let tree = parsed.tree();
     let file_id = FileId(0);
-    let (mut hir, manifest, diags) = brink_ir::hir::lower(file_id, &tree);
+    let (mut hir, manifest, diags) = brink_frontend_ink::lower(file_id, &tree);
     assert!(
         diags.is_empty(),
         "unexpected ink lowering diagnostics: {diags:?}"
@@ -91,7 +91,7 @@ fn lower_native(source: &str, path: &str) -> lir::Program {
         parsed.errors()
     );
     let file_id = FileId(0);
-    let (hir, manifest, diags) = brink_ir::hir::lower_native::lower(file_id, &parsed.tree());
+    let (hir, manifest, diags) = brink_frontend_native::lower(file_id, &parsed.tree());
     assert!(
         diags.is_empty(),
         "unexpected native lowering diagnostics: {diags:?}"

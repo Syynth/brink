@@ -30,7 +30,7 @@
 //! [`lir::CallArg::Value`], so the `is_ref` bit the runtime validates on
 //! rehydration is `false` for every capture by construction. (Writing to a
 //! captured binding is `E156`: an assignment at HIR lowering, in
-//! `hir::lower_native::lambda::check_capture_writes`, and a mutator or a
+//! `brink_frontend_native::lambda::check_capture_writes`, and a mutator or a
 //! `ref` argument here, through `LowerCtx::captured_slots`.)
 //!
 //! ## Where the synthesized function lives
@@ -343,7 +343,7 @@ fn value_return(value: lir::Expr, provenance: crate::Provenance) -> lir::Stmt {
 /// function/knot name is a static reference. Both resolve identically from
 /// inside the lifted function, so leaving them alone is correct, not a
 /// simplification. This mirrors the rule
-/// `hir::lower_native::lambda::check_capture_writes` already enforces
+/// `brink_frontend_native::lambda::check_capture_writes` already enforces
 /// lexically for `E156`.
 ///
 /// A free name that fails `ctx.temp_slot` is not automatically "not a
@@ -641,7 +641,7 @@ impl FreeScan {
             }
             // Block capture (issue #1839) only ever produces a `Fragment`
             // as a weave-level `Stmt::Content` call argument
-            // (`hir::lower_native::element`), never inside a lambda's own
+            // (`brink_frontend_native::element`), never inside a lambda's own
             // expression tree — this walker is scoped to exactly that
             // tree, so `Fragment` is structurally unreachable here, same
             // posture as the no-local-reads leaves it's grouped with.
@@ -662,7 +662,6 @@ mod tests {
 
     use super::*;
     use crate::FileId;
-    use crate::hir::visit::{self, HirVisitor};
     use crate::lir::lower::context::{
         self, AnalyzerTables, CoalesceLookup, IdAllocator, NameTable, ResolutionLookup, StructCtx,
         UfcsLookup,
@@ -670,41 +669,128 @@ mod tests {
     use crate::lir::lower::make_ctx;
     use crate::lir::lower::structs::{GlobalShapeMap, ShapeTable};
     use crate::symbols::{ParamInfo, ResolvedRef, SymbolIndex, SymbolInfo, Visibility};
+    use crate::{Name, NodeClass, Provenance};
 
     const FILE: FileId = FileId(0);
 
-    fn first_lambda(hir: &hir::HirFile) -> hir::LambdaExpr {
-        struct Find(Option<hir::LambdaExpr>);
-        impl HirVisitor for Find {
-            fn visit_exprs(&self) -> bool {
-                true
-            }
-            fn enter_expr(&mut self, e: &hir::Expr) {
-                if let hir::Expr::Lambda(l) = e
-                    && self.0.is_none()
-                {
-                    self.0 = Some((**l).clone());
-                }
-            }
-        }
-        let mut find = Find(None);
-        visit::visit_with_decl_initializers(hir, &mut find);
-        find.0.expect("a lambda in the fixture")
+    /// A lambda that uses one of the locals around it.
+    struct Fixture {
+        /// How it is written.
+        source: &'static str,
+        /// The path that starts at the local, as in `p.n`.
+        uses: &'static str,
+        body: hir::LambdaBody,
     }
 
-    /// Lower `lambda` inside a function whose locals `v` and `p` are of kind
+    impl Fixture {
+        fn local(&self) -> &'static str {
+            self.uses.split('.').next().unwrap_or(self.uses)
+        }
+
+        /// Whether it changes the local. The ones with a block body all do.
+        fn writes(&self) -> bool {
+            matches!(self.body, hir::LambdaBody::Block { .. })
+        }
+    }
+
+    /// `text`, at a place in the source that no other path in its fixture is.
+    fn path(start: u32, text: &str) -> hir::Path {
+        let mut end = start;
+        let segments: Vec<_> = text
+            .split('.')
+            .map(|segment| {
+                let from = end;
+                end += u32::try_from(segment.len()).expect("a short name");
+                Name {
+                    text: segment.to_owned(),
+                    range: TextRange::new(from.into(), end.into()),
+                }
+            })
+            .collect();
+        hir::Path {
+            segments,
+            range: TextRange::new(start.into(), end.into()),
+            crosses_module_wall: false,
+            bare_function: crate::BareFunction::Value,
+        }
+    }
+
+    fn variable(text: &str) -> hir::Expr {
+        hir::Expr::Path(path(100, text))
+    }
+
+    /// `{ callee(args); 0 }`
+    fn calls(callee: &str, args: Vec<hir::Expr>) -> hir::LambdaBody {
+        let call = hir::Expr::Call(path(0, callee), args);
+        hir::LambdaBody::Block {
+            stmts: vec![hir::BlockStmt::ExprStmt(call)],
+            tail: Some(Box::new(hir::Expr::Int(0))),
+        }
+    }
+
+    /// `{ target = 1; 0 }`
+    fn assigns(target: &str) -> hir::LambdaBody {
+        let assignment = hir::Assignment {
+            ptr: Provenance::synthetic(NodeClass::Assignment, TextRange::default()),
+            target: variable(target),
+            op: hir::AssignOp::Set,
+            value: hir::Expr::Int(1),
+        };
+        hir::LambdaBody::Block {
+            stmts: vec![hir::BlockStmt::Assignment(assignment)],
+            tail: Some(Box::new(hir::Expr::Int(0))),
+        }
+    }
+
+    fn fixtures() -> Vec<Fixture> {
+        let is = |expr| hir::LambdaBody::Expr(Box::new(expr));
+        let interpolated = hir::Expr::String(hir::StringExpr {
+            parts: vec![hir::StringPart::Interpolation(Box::new(variable("v")))],
+        });
+        let one = hir::Expr::Int(1);
+        [
+            ("|x| v", "v", is(variable("v"))),
+            ("|x| \"{v}\"", "v", is(interpolated)),
+            ("|x| p.n", "p.n", is(variable("p.n"))),
+            (
+                "|x| { bump(v); 0 }",
+                "v",
+                calls("bump", vec![variable("v")]),
+            ),
+            ("|x| { v = 1; 0 }", "v", assigns("v")),
+            (
+                "|x| { push(v, 1); 0 }",
+                "v",
+                calls("push", vec![variable("v"), one.clone()]),
+            ),
+            ("|x| { p.n = 1; 0 }", "p.n", assigns("p.n")),
+            (
+                "|x| { push(p.items, 1); 0 }",
+                "p.items",
+                calls("push", vec![variable("p.items"), one]),
+            ),
+        ]
+        .into_iter()
+        .map(|(source, uses, body)| Fixture { source, uses, body })
+        .collect()
+    }
+
+    /// Lower `fixture` inside a function whose locals `v` and `p` are of kind
     /// `kind`, and return what it reports. With `drop_captures`, the lifted
     /// body is lowered as if the capture scan had found nothing.
-    fn lower_with(lambda: &str, kind: SymbolKind, drop_captures: bool) -> Vec<Diagnostic> {
-        let parsed =
-            brink_syntax_native::parse(&format!("fn t(v, p) {{\n  let f = {lambda};\n}}\n"));
-        assert!(
-            parsed.errors().is_empty(),
-            "{lambda}: {:?}",
-            parsed.errors()
-        );
-        let (hir, manifest, _) = hir::lower_native::lower(FILE, &parsed.tree());
-        let l = first_lambda(&hir);
+    fn lower_with(fixture: &Fixture, kind: SymbolKind, drop_captures: bool) -> Vec<Diagnostic> {
+        let l = hir::LambdaExpr {
+            ptr: Provenance::synthetic(NodeClass::Lambda, TextRange::default()),
+            params: vec![hir::Param {
+                name: path(200, "x").segments.remove(0),
+                is_ref: false,
+                is_divert: false,
+                annotation: None,
+            }],
+            return_type: None,
+            body: fixture.body.clone(),
+            container_id: None,
+        };
 
         // `bump` takes its argument by `ref`. Everything else a fixture names
         // is a local, or a builtin that must stay unresolved.
@@ -730,19 +816,15 @@ mod tests {
             symbol("p", kind, DefinitionTag::LocalVar),
             symbol("bump", SymbolKind::Knot, DefinitionTag::Address),
         ];
-        let resolved: Vec<ResolvedRef> = manifest
-            .unresolved
-            .iter()
-            .filter_map(|r| {
-                let head = r.path.split('.').next()?;
-                let target = symbols.iter().find(|s| s.name == head)?.id;
-                Some(ResolvedRef {
-                    file: FILE,
-                    range: r.range,
-                    target,
-                })
-            })
-            .collect();
+        let resolve = |path: hir::Path, name: &str| ResolvedRef {
+            file: FILE,
+            range: path.range,
+            target: symbols.iter().find(|s| s.name == name).expect("listed").id,
+        };
+        let mut resolved = vec![resolve(path(100, fixture.uses), fixture.local())];
+        if fixture.source.contains("bump(") {
+            resolved.push(resolve(path(0, "bump"), "bump"));
+        }
         let mut index = SymbolIndex::default();
         for info in symbols {
             index.symbols.insert(info.id, info);
@@ -797,18 +879,10 @@ mod tests {
     /// nothing) at runtime.
     #[test]
     fn a_missed_capture_is_an_internal_compiler_error() {
-        for (lambda, name) in [
-            ("|x| v", "v"),
-            ("|x| \"{v}\"", "v"),
-            ("|x| p.n", "p"),
-            ("|x| { bump(v); 0 }", "v"),
-            ("|x| { v = 1; 0 }", "v"),
-            ("|x| { push(v, 1); 0 }", "v"),
-            ("|x| { p.n = 1; 0 }", "p"),
-            ("|x| { push(p.items, 1); 0 }", "p"),
-        ] {
+        for fixture in fixtures() {
+            let (lambda, name) = (fixture.source, fixture.local());
             for kind in [SymbolKind::Temp, SymbolKind::Param] {
-                let found = lower_with(lambda, kind, true);
+                let found = lower_with(&fixture, kind, true);
                 assert_eq!(found.len(), 1, "{lambda} ({kind:?}): {found:?}");
                 assert_eq!(found[0].code, DiagnosticCode::E060, "{lambda} ({kind:?})");
                 assert!(
@@ -818,10 +892,13 @@ mod tests {
                 );
 
                 // Captured, a read is fine and a write is refused (#3760).
-                let captured = lower_with(lambda, kind, false);
+                let captured = lower_with(&fixture, kind, false);
                 let codes: Vec<_> = captured.iter().map(|d| d.code).collect();
-                let writes = lambda.contains("; 0 }");
-                let expected: &[_] = if writes { &[DiagnosticCode::E156] } else { &[] };
+                let expected: &[_] = if fixture.writes() {
+                    &[DiagnosticCode::E156]
+                } else {
+                    &[]
+                };
                 assert_eq!(codes, expected, "{lambda} ({kind:?}): {captured:?}");
             }
         }

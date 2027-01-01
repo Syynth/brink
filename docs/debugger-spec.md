@@ -439,7 +439,7 @@ deliberately split, with its own doc stating the contract —
 
 There are exactly two `ProvenanceResolver` impls (`InkProvenanceResolver`
 at `hir/ink_provenance.rs`, `NativeProvenanceResolver` at
-`hir/lower_native/provenance.rs`), each with independent `u16` numbering
+`brink-frontend-native/src/provenance.rs`), each with independent `u16` numbering
 for `raw`. A `KindToken` stored without knowing which surface parsed the
 file it came from is uninterpretable on read: handed to the wrong
 resolver, `raw` mostly returns `None` — a legitimate answer under the

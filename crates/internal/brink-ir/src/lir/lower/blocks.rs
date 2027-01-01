@@ -46,7 +46,7 @@ use super::lir;
 /// the block's own `temp` declarations on entry, pop it on return), except
 /// when a code-ground body's `> text` prose-line escape has split it into
 /// several sibling `LogicBlock`s (issue #1992 review finding F1,
-/// `hir::lower_native::body::mark_split_logic_block_scopes`'s doc): those
+/// `brink_frontend_native::body::mark_split_logic_block_scopes`'s doc): those
 /// siblings share one scope, so only the first (`Opens`) pushes; a
 /// `Continues` sibling neither pushes nor pops. **Neither `Opens` nor
 /// `Continues` pops here** — the matching pop is the enclosing block's

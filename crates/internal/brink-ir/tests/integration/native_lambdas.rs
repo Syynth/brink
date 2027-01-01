@@ -3,7 +3,7 @@
 //!
 //! The 2026-07-19 airport sitting ruled the whole lambda surface
 //! (`docs/decision-log.md`, "Lambdas ruled: Rust pipes under the `RustScript`
-//! north star"), but `hir::lower_native::expr` kept an `E129` fence saying
+//! north star"), but `brink_frontend_native::expr` kept an `E129` fence saying
 //! it was waiting for that sitting. These tests pin each half of the ruling
 //! against the real lowering:
 //!
@@ -18,7 +18,7 @@
 //! - and, negatively, that `E129` no longer fires anywhere near a lambda.
 //!
 //! Reachability: every fixture is lowered through the production
-//! `lower_native::lower` entry point over a whole `.brink` source file —
+//! `brink_frontend_native::lower` entry point over a whole `.brink` source file —
 //! the same call the `.brink` compile path makes (`brink-compiler`'s
 //! `driver::prepare_driver` → `brink-db`'s lowering query), never a
 //! hand-built node. Most fixtures put their lambda where an author would:
@@ -26,7 +26,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_ir::hir::lower_native;
 use brink_ir::{
     BlockStmt, Diagnostic, DiagnosticCode, Expr, FileId, HirFile, LambdaBody, LambdaExpr, RefKind,
     Stmt, TypeExpr,
@@ -39,7 +38,7 @@ fn lower(src: &str) -> (HirFile, Vec<Diagnostic>) {
         "native fixture must parse cleanly: {:?}",
         parse.errors()
     );
-    let (hir, _manifest, diags) = lower_native::lower(FileId(0), &parse.tree());
+    let (hir, _manifest, diags) = brink_frontend_native::lower(FileId(0), &parse.tree());
     (hir, diags)
 }
 
@@ -448,7 +447,7 @@ fn lambda_params_are_recorded_as_locals_in_the_symbol_manifest() {
     // Without this, a reference to `g` inside `|g| g.awake` would resolve
     // to nothing and the analyzer would report it as unknown.
     let parse = brink_syntax_native::parse("fn f() {\n  let h = |g| g.awake;\n}\n");
-    let (_hir, manifest, _diags) = lower_native::lower(FileId(0), &parse.tree());
+    let (_hir, manifest, _diags) = brink_frontend_native::lower(FileId(0), &parse.tree());
     assert!(
         manifest.locals.iter().any(|l| l.name == "g"),
         "lambda param `g` must be a recorded local: {:?}",
@@ -469,7 +468,7 @@ fn lambda_param_and_return_annotations_register_ref_kind_type() {
         "struct Guest {\n  name: string\n}\n\nfn make() {\n  let f = |g: Guest|: Guest { g };\n}\n",
     );
     assert!(parse.errors().is_empty(), "{:?}", parse.errors());
-    let (_hir, manifest, diags) = lower_native::lower(FileId(0), &parse.tree());
+    let (_hir, manifest, diags) = brink_frontend_native::lower(FileId(0), &parse.tree());
     assert_eq!(codes(&diags), Vec::<&str>::new(), "{diags:?}");
     let guest_type_refs = manifest
         .unresolved

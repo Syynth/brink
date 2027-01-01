@@ -652,7 +652,7 @@ fn error_as_with_no_name_does_not_panic() {
 // and the statement text both printed verbatim as story prose, and the
 // statement itself never executed. These tests pin the fix at the CST
 // level; `tests/tier1-native/logic-line-escape/` pins it end-to-end
-// through a real compile+run, and `hir::lower_native::tests` pins the HIR
+// through a real compile+run, and `brink_frontend_native::tests` pins the HIR
 // lowering.
 
 #[test]

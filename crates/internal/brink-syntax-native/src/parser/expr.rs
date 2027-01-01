@@ -14,7 +14,7 @@
 //! shared expression *skeleton*, not the statement grammar itself. UFCS
 //! *resolution* is deliberately not here: the call shape parses
 //! (`path_or_call` below) and structurally lowers
-//! (`brink_ir::hir::lower_native::expr::lower_call`), and the
+//! (`brink_frontend_native::expr::lower_call`), and the
 //! field-access-wins/free-fn verdict — being type-directed — is settled by
 //! `brink-analyzer::ufcs` (issue #1482, B3a); see that lowering module's
 //! doc.
@@ -270,7 +270,7 @@ fn paren_expr(p: &mut Parser<'_, '_>) {
 
 /// `|x, y| expr` / `|g: Guest|: bool { … }` — lambda pipes. This grammar
 /// (including the NG-A annotations, issue #1487) has a real lowering since
-/// issue #1685: `hir::lower_native::lambda` turns the node into
+/// issue #1685: `brink_frontend_native::lambda` turns the node into
 /// `hir::Expr::Lambda`, params, colon return and all. The `E129` fence that
 /// used to swallow every `LAMBDA_EXPR` is gone.
 ///

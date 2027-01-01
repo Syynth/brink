@@ -4,7 +4,7 @@
 `#@was` → delete". `#@was(town)` here names the file's own declared module
 name (`#@module(town)`) — a self-alias that migrates nothing.
 
-`crates/internal/brink-ir/src/hir/lower/structure/mod.rs`'s own doc: a
+`crates/internal/brink-frontend-ink/src/structure/mod.rs`'s own doc: a
 self-aliasing `#@was` is diagnosed and its payload is **never stored** —
 `ModuleDecl.was` stays `None` for this occurrence, so no compiled artifact
 (bytecode, alias table, exported line table) was ever built from *the

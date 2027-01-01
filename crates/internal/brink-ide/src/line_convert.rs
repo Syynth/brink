@@ -188,13 +188,13 @@ fn build_sigils(sigil: &str, depth: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brink_ir::{FileId, hir};
+    use brink_ir::FileId;
 
     fn do_convert(source: &str, offset: u32, target: ConvertTarget) -> Option<TextEdit> {
         let parse = brink_syntax::parse(source);
         let file_id = FileId(0);
         let ast = parse.tree();
-        let (hir, _, _) = hir::lower(file_id, &ast);
+        let (hir, _, _) = brink_frontend_ink::lower(file_id, &ast);
         convert_element(source, &hir, &parse.syntax(), offset, target)
     }
 

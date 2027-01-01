@@ -61,7 +61,7 @@ fn lower_hir(source: &str) -> (HirFile, SymbolManifest) {
     let parsed = brink_syntax::parse(source);
     let tree = parsed.tree();
     let file_id = FileId(0);
-    let (hir, manifest, diags) = brink_ir::hir::lower(file_id, &tree);
+    let (hir, manifest, diags) = brink_frontend_ink::lower(file_id, &tree);
     assert!(
         diags.is_empty(),
         "HIR lowering should produce no diagnostics, got: {diags:?}"
@@ -199,7 +199,7 @@ fn lower_lir(source: &str) -> lir::Program {
     let parsed = brink_syntax::parse(source);
     let tree = parsed.tree();
     let file_id = FileId(0);
-    let (hir, manifest, _) = brink_ir::hir::lower(file_id, &tree);
+    let (hir, manifest, _) = brink_frontend_ink::lower(file_id, &tree);
 
     let files_for_analysis: Vec<(FileId, &HirFile, &SymbolManifest)> =
         vec![(file_id, &hir, &manifest)];

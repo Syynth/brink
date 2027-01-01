@@ -1143,7 +1143,7 @@ fn unexpected_token_in_param_list_recovers() {
     // `start_node` on a bad lookahead) — so the zero-progress attempt
     // still leaves behind a real, zero-width, nameless `PARAM` sibling
     // ahead of the well-formed one and the `ERROR`-wrapped comma. That
-    // reaches the typed AST as a nameless `Param` `hir::lower_native`
+    // reaches the typed AST as a nameless `Param` `brink_frontend_native`
     // would iterate over; filtering it out of `params()` here (as a prior
     // version of this test did) would hide the artifact instead of
     // asserting it, so both params — and their exact text — are asserted
@@ -1892,7 +1892,7 @@ fn an_annotation_line_precedes_a_pub_prefixed_declaration() {
     // `annotation::annotation_line`, never a child of the declaration it
     // precedes — see `SyntaxKind::ANNOTATION_LINE`'s doc), so this is a
     // parse-order fact, not a nesting one: the annotation line is left as
-    // a preceding sibling for `hir::lower_native::annotation` to attach
+    // a preceding sibling for `brink_frontend_native::annotation` to attach
     // positionally, exactly as it already does today for a bare `fn`
     // (issue #1563).
     let src = "@[effects(pure)]\npub fn heal() {\n  return 1;\n}\n";

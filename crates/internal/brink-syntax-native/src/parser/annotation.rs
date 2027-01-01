@@ -179,7 +179,7 @@ fn annotation_arg(p: &mut Parser<'_, '_>) {
 /// `{…}` interpolation is deliberately **not** accepted here (unlike
 /// `expr::string_lit`): an annotation value is never dialogue text, so
 /// there is no locale-resolution reason to parse an interpolation node —
-/// and the lowering-side reader (`hir::lower_native::annotation::
+/// and the lowering-side reader (`brink_frontend_native::annotation::
 /// eq_value_text`) only folds tokens, not nodes, so a `{…}` silently
 /// vanished from the value (and from a regex pattern, silently truncated
 /// it) when this was accepted. Hitting `{` here just ends the loop, the

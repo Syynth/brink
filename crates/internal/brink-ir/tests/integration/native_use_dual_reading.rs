@@ -106,7 +106,7 @@ fn lower_ink(file: FileId, src: &str) -> (HirFile, SymbolManifest) {
         "ink fixture must parse cleanly: {:?}",
         parsed.errors()
     );
-    let (hir, manifest, diags) = brink_ir::hir::lower(file, &parsed.tree());
+    let (hir, manifest, diags) = brink_frontend_ink::lower(file, &parsed.tree());
     assert!(diags.is_empty(), "ink fixture lowering: {diags:?}");
     (hir, manifest)
 }
@@ -118,7 +118,7 @@ fn lower_brink(file: FileId, src: &str) -> (HirFile, SymbolManifest) {
         "native fixture must parse cleanly: {:?}",
         parsed.errors()
     );
-    let (hir, manifest, diags) = brink_ir::hir::lower_native::lower(file, &parsed.tree());
+    let (hir, manifest, diags) = brink_frontend_native::lower(file, &parsed.tree());
     assert!(diags.is_empty(), "native fixture lowering: {diags:?}");
     (hir, manifest)
 }
@@ -340,7 +340,7 @@ flow start() {
 /// a trailing segment that resolves as a **module** has no sound `Import`
 /// representation (aliasing a whole export set, not one name) and must
 /// diagnose `E129` end to end through the real pipeline — mirroring
-/// `lower_native::import::lower_use_decl`'s `E129` for the single-segment
+/// `brink_frontend_native::import::lower_use_decl`'s `E129` for the single-segment
 /// `use a as m;` module-alias shape, just decided one pipeline stage later
 /// once whole-project module data resolves the dual-reading.
 #[test]

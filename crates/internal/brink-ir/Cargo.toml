@@ -14,8 +14,6 @@ description = "Intermediate representations for inkle's ink narrative scripting 
 build = "build.rs"
 
 [dependencies]
-brink-syntax = { workspace = true }
-brink-syntax-native = { workspace = true }
 brink-format = { workspace = true }
 rowan.workspace = true
 bitflags.workspace = true
@@ -23,9 +21,12 @@ tracing.workspace = true
 serde = { workspace = true }
 thiserror.workspace = true
 regex.workspace = true
-regex-syntax.workspace = true
 
 [dev-dependencies]
+brink-syntax = { workspace = true }
+brink-syntax-native = { workspace = true }
+brink-frontend-ink = { path = "../brink-frontend-ink" }
+brink-frontend-native = { path = "../brink-frontend-native" }
 brink-analyzer = { path = "../brink-analyzer" }
 brink-codegen-inkb = { path = "../brink-codegen-inkb" }
 insta.workspace = true

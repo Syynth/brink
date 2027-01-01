@@ -1,4 +1,4 @@
-//! Semantic tokens — re-exported from `brink_ir::semantic_tokens` since
+//! Semantic tokens — re-exported from `brink_source_info::semantic_tokens` since
 //! #3064 B4 (see that module's doc). The `AnalysisResult`-taking entry
 //! points stay here: the IR crate deliberately doesn't know the
 //! analyzer's types.
@@ -10,7 +10,7 @@ use brink_ir::hir::projection::range_key;
 use brink_ir::{FileId, SymbolKind};
 use brink_syntax::SyntaxNode;
 
-pub use brink_ir::semantic_tokens::*;
+pub use brink_source_info::semantic_tokens::*;
 
 /// Range-keyed resolution-kind map for one file — the identity join the
 /// classifiers refine `IDENT` tokens with.

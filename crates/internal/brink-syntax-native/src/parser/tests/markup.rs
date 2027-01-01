@@ -10,7 +10,7 @@ fn first_node(root: &SyntaxNode, kind: SyntaxKind) -> SyntaxNode {
 }
 
 /// The literal character an `ESCAPE` node produces — its second token's
-/// text (mirrors `hir::lower_native::body::push_escape`'s own reading of
+/// text (mirrors `brink_frontend_native::body::push_escape`'s own reading of
 /// the node, minus the `assert_lossless` ceremony this test module uses
 /// instead of full lowering).
 fn escape_literal(escape: &SyntaxNode) -> String {

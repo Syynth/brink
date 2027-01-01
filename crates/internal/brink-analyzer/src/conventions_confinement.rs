@@ -177,12 +177,11 @@ pub fn conventions_unconfigured_diagnostics(file_id: FileId, hir: &HirFile) -> V
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brink_ir::hir::lower_native;
 
     fn build_native(src: &str) -> HirFile {
         let parsed = brink_syntax_native::parse(src);
         assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
-        let (hir, _manifest, _diags) = lower_native::lower(FileId(0), &parsed.tree());
+        let (hir, _manifest, _diags) = brink_frontend_native::lower(FileId(0), &parsed.tree());
         hir
     }
 

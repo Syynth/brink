@@ -408,7 +408,7 @@ path.
   `construct` protocol registry (`brink_ir::hir::construct`), std-only.
 - **Lambdas** — ~~ruled but unlowered~~ **LOWERED** (issue #1685). The
   anonymous-body node this entry was waiting on exists: `hir::Expr::Lambda`
-  / `LambdaBody`, lowered by `hir::lower_native::lambda` per the 2026-07-19
+  / `LambdaBody`, lowered by `brink_frontend_native::lambda` per the 2026-07-19
   ruling (pipes, colon returns, optional param annotations, expression or
   braced-block bodies with the tail as the value, by-value capture with
   `E156` for a write to a captured binding). `FnLiteral` remains what it

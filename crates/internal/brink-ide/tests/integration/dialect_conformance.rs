@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 
 use brink_ide::line_context::line_contexts_with_dialect;
-use brink_ir::{DialogueDialect, FileId, ResolvedDialect, hir};
+use brink_ir::{DialogueDialect, FileId, ResolvedDialect};
 use serde_json::Value;
 
 fn fixtures_path() -> PathBuf {
@@ -55,7 +55,7 @@ fn classify_case(
     let parse = brink_syntax::parse(&source);
     let file_id = FileId(0);
     let ast = parse.tree();
-    let (hir, _, _) = hir::lower(file_id, &ast);
+    let (hir, _, _) = brink_frontend_ink::lower(file_id, &ast);
     let projection = brink_ide::hir_projection::project_hir_structural(&hir, &source);
     let ctx = line_contexts_with_dialect(&source, &parse.syntax(), &projection, dialect);
 

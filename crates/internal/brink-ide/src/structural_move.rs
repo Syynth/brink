@@ -1011,7 +1011,7 @@ mod tests {
     /// Analysis for a single file, for ops that need reference edits.
     fn analyzed(src: &str) -> AnalysisResult {
         let parsed = brink_syntax::parse(src);
-        let (hir, manifest, _) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, _) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
         brink_analyzer::analyze(&[(FileId(0), &hir, &manifest)])
     }
 

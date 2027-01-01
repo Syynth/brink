@@ -378,7 +378,7 @@ impl Provenance {
 /// answer, not an error) for anything foreign, synthetic, or stale.
 ///
 /// The ink frontend's implementation is
-/// [`crate::hir::InkProvenanceResolver`]; the native frontend (B0.5+)
+/// `brink_frontend_ink::InkProvenanceResolver`; the native frontend (B0.5+)
 /// supplies its own.
 pub trait ProvenanceResolver {
     /// The frontend's live syntax-node type.

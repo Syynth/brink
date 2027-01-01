@@ -8,7 +8,7 @@
 //! # Why the argument list needs translating, not copying
 //!
 //! The two spellings do not share an argument grammar. `#@effects(…)`
-//! freezes the legacy colon shape forever (`brink_ir::hir::lower::directive`'s
+//! freezes the legacy colon shape forever (`brink_frontend_ink::directive`'s
 //! `parse_effects_clauses` — "the E110-warned surface does not evolve"),
 //! while `@[effects(…)]` uses the amended Rust-meta-item paren-clause shape
 //! (`parse_effects_paren_clauses`, stdlib-spec §9.2, 2026-07-19). A byte-for-byte
@@ -24,8 +24,7 @@
 //! [`brink_ir::EffectsAssertion`] carries, then re-renders it as paren
 //! clauses. [`parse_legacy_effects`] below is an independently-tested port
 //! of `parse_effects_clauses`'s algorithm — it cannot call the original
-//! directly (that function is `pub(super)` to `brink-ir`'s lowering
-//! internals, not part of this crate's dependency surface) — but it is
+//! directly (that function is private to `brink-frontend-ink`) — but it is
 //! never trusted to *certify* the fix on its own: it only decides whether a
 //! translation is safe to offer and what text to write. The actual proof
 //! that the rewritten annotation is the same assertion is
@@ -45,13 +44,13 @@
 //! # Scope: ink only, knot/stitch leading run only
 //!
 //! `#@effects(…)` is a `brink-syntax` (ink) tag-channel directive; the
-//! native `.brink` surface has no such alias — `brink_ir::hir::lower_native::
+//! native `.brink` surface has no such alias — `brink_frontend_native::
 //! annotation` recognizes only the `@[effects(…)]` spelling — so `E110`
 //! never fires there, and this fixer bails immediately on a native file.
 //!
 //! `effects_assertion_from_directives` (the only place `E110` is raised) is
-//! called from exactly three sites — `hir::lower::structure::knot::lower_knot`
-//! (knot.rs), and `hir::lower::structure::stitch`'s two functions,
+//! called from exactly three sites — `brink_frontend_ink::structure::knot::lower_knot`
+//! (knot.rs), and `brink_frontend_ink::structure::stitch`'s two functions,
 //! `lower_top_level_stitch` (the promoted top-level `= name` stitch) and
 //! `lower_stitch` (a nested `= name` under a `== knot ==`) — all three
 //! feeding it `leading_body_directives(b.syntax())`, which collects
@@ -247,7 +246,7 @@ enum ClauseKind {
 }
 
 /// A plain identifier (letter/underscore start, alphanumeric/underscore
-/// rest) — mirrors `brink_ir::hir::lower::directive::is_effects_ident`
+/// rest) — mirrors `brink_frontend_ink::directive::is_effects_ident`
 /// exactly (the only legal shape for a clause value on either spelling).
 fn is_effects_ident(s: &str) -> bool {
     let mut chars = s.chars();
@@ -277,7 +276,7 @@ fn push_clause(
 }
 
 /// Parse a `#@effects(…)` argument list under the legacy colon grammar —
-/// an independently-tested port of `brink_ir::hir::lower::directive::
+/// an independently-tested port of `brink_frontend_ink::directive::
 /// parse_effects_clauses` (that function is private to `brink-ir`'s
 /// lowering internals, so it cannot be called from here; see this module's
 /// doc for why a port, not a diagnostics-emitting reuse, is what is needed,
@@ -575,7 +574,7 @@ mod tests {
     /// The actual translation-identity proof: the HIR's own parsed
     /// `#@effects`/`@[effects(…)]` assertion for `greet` is the identical
     /// shape before and after, read off both sides through the real
-    /// production parsers (`brink_ir::hir::lower::directive::
+    /// production parsers (`brink_frontend_ink::directive::
     /// parse_effects_clauses` for the legacy tag, the paren-clause
     /// annotation parser for the rewrite) — not by trusting
     /// [`parse_legacy_effects`]/[`render_annotation_args`] in isolation. A
@@ -785,7 +784,7 @@ mod tests {
         // `E176`'s own sibling coverage rule: check the structurally
         // parallel shape (stitch, not just knot) rather than assuming it
         // behaves the same — `effects_assertion_from_directives` is called
-        // separately from `hir::lower::structure::stitch`.
+        // separately from `brink_frontend_ink::structure::stitch`.
         let src = "-> greet.hello\n\n=== greet ===\n= hello\n#@effects(pure)\nHi!\n-> END\n";
         let session = session_with("test.ink", src);
         let file = session.file_id("test.ink").expect("file id");

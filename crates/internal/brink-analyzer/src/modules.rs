@@ -124,7 +124,7 @@ fn file_modules_and_exports(
 /// `use story::market::barter;` naming that container as `import.module`
 /// could never be validated at all (neither confirmed nor refuted), and
 /// `E088` stayed silent forever. `#@module(...)` accepts any non-empty
-/// string, `::`-joined or not (`hir::lower::directive::module_directive_name`
+/// string, `::`-joined or not (`brink_frontend_ink::directive::module_directive_name`
 /// places no structural constraint on it, and this crate's own
 /// `native_use_dual_reading.rs` fixture declares
 /// `#@module(story::market::barter)` from an `.ink` file), so this closure is
@@ -244,7 +244,7 @@ fn symbol_visible_bare_in_file(
 /// Every (file, range) the project's cross-file conventions injection
 /// (issue #2289) rewrote into a call against a handler declared in
 /// *another* file — [`brink_ir::ElementMatch::injected`], keyed by the
-/// exact range `brink_ir::hir::lower_native::element::try_claim` gives the
+/// exact range `brink_frontend_native::element::try_claim` gives the
 /// rewritten `Expr::Call`'s `Path`, which by the `ResolvedRef::range`
 /// contract (issue #1561, `brink_ir::symbols::index::ResolvedRef`'s own
 /// doc) is also the resulting resolved reference's own range — so this map
@@ -536,7 +536,7 @@ pub fn check(
                     // about aliases at all), while `b` bound
                     // nothing — with no diagnostic anywhere. This is the
                     // same "no `Import` shape for aliasing a whole module"
-                    // gap `lower_native::import::lower_use_decl` already
+                    // gap `brink_frontend_native::import::lower_use_decl` already
                     // rejects loudly for the single-segment form
                     // (`use a as m;` → `E129`); reused here because it is
                     // structurally the same defect, only knowable once
@@ -1270,7 +1270,7 @@ mod tests {
     /// access under their own name (the phantom module candidate ignores
     /// aliases) while `b` bound nothing, with no diagnostic anywhere.
     /// Mirrors
-    /// `lower_native::import::lower_use_decl`'s `E129` for the
+    /// `brink_frontend_native::import::lower_use_decl`'s `E129` for the
     /// single-segment `use a as m;` module-alias shape.
     #[test]
     fn aliased_trailing_segment_resolving_to_a_submodule_is_e129() {

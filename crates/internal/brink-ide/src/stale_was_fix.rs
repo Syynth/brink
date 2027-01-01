@@ -5,7 +5,7 @@
 //!
 //! # Why this is mechanically `Safe` — WITH one narrowing guard
 //!
-//! `#@was(old_name)` is `brink_ir::hir::lower::directive::was_from_directives`'s
+//! `#@was(old_name)` is `brink_frontend_ink::directive::was_from_directives`'s
 //! rename-migration record (M-3, `docs/modules-spec.md` §5/§7): every call
 //! site that reads it (`structure::knot::lower_knot`,
 //! `structure::stitch::{lower_top_level_stitch,lower_stitch}`,
@@ -54,7 +54,7 @@
 //! is a flat, name-blind syntactic sweep (it records every `#@was` tag's
 //! range, self-alias or not) that feeds `hir.was_directives`, which
 //! `brink_analyzer::dialect_gate` flags one `E051` per occurrence under
-//! `StrictInk`, and which `brink_ir::hir::emit_native`'s
+//! `StrictInk`, and which `brink_frontend_native::emit_native`'s
 //! `refuse_unsupported_file_channels` treats as an unsupported file-level
 //! channel when re-emitting to the native surface. Those two passes *do*
 //! read a self-aliasing occurrence. What they never do is feed it into a
@@ -70,10 +70,8 @@
 //! # Reachability
 //!
 //! Reachable on the **ink-compat surface only**: every `E095` call site
-//! above lives under `brink_ir::hir::lower` (the `.ink` lowering road, see
-//! that module's own `pub mod lower;` / `pub mod lower_native;` split in
-//! `hir/mod.rs`). The native surface's own rename record is a different
-//! directive spelled `@[was("old::path")]` (`hir::lower_native::module`),
+//! above lives in `brink-frontend-ink`. The native surface's own rename record is a different
+//! directive spelled `@[was("old::path")]` (`brink_frontend_native::module`),
 //! diagnosing a different code (`E132`) for a different malformed shape —
 //! it has no self-alias check at all, so `E095` cannot fire there. This
 //! fixer still checks [`brink_db::ProjectDb::is_native`] and refuses rather
@@ -211,7 +209,7 @@ fn was_tag_line(source: &str, target_range: TextRange) -> Option<brink_syntax::a
 
 /// A tag line's directive name and balanced-`(…)` argument text, trimmed —
 /// the same text extraction
-/// `brink_ir::hir::lower::directive::parse_directive_tag` does (that
+/// `brink_frontend_ink::directive::parse_directive_tag` does (that
 /// function is `pub(super)` inside `brink-ir` and unreachable from this
 /// crate), restricted to the two fields this module's narrowing needs. Only
 /// meaningful for a pure single-tag line whose tag starts with `@`.

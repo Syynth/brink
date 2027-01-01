@@ -1,0 +1,25 @@
+[package]
+name = "brink-source-info"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "What an editor shows about ink and brink source lines: colours, line roles and convention matches"
+
+[dependencies]
+brink-frontend-native = { workspace = true }
+brink-ir = { workspace = true }
+brink-syntax = { workspace = true }
+brink-syntax-native = { workspace = true }
+regex.workspace = true
+rowan.workspace = true
+serde = { workspace = true }
+
+[dev-dependencies]
+brink-frontend-ink = { workspace = true }
+
+[lints]
+workspace = true

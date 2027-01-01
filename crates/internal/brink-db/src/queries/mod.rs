@@ -108,7 +108,7 @@ use brink_ir::suppressions::{Suppressions, apply_suppressions, parse_suppression
 use brink_ir::symbols::project_manifest;
 use brink_ir::{
     Diagnostic, DiagnosticCode, FileId, HirFile, ResolutionMap, Severity, SymbolIndex, SymbolKind,
-    SymbolManifest, lower_declarations, lower_single_knot, lower_top_level,
+    SymbolManifest,
 };
 use brink_syntax::Parse;
 use brink_syntax_native::Parse as NativeParse;
@@ -563,7 +563,7 @@ pub(crate) struct LoweredFile {
 /// which file the conventions module is); this raw query now has exactly
 /// two callers: [`suppressions_query`] (whose `allow_scopes` are a pure
 /// CST scan, unaffected by which handlers a line ends up claimed by — see
-/// `brink_ir::hir::lower_native::annotation::allow_scopes`) and
+/// `brink_frontend_native::annotation::allow_scopes`) and
 /// [`external_claim_handlers_query`] (reading the conventions module's OWN
 /// declared handlers, which are likewise invariant to whatever `external`
 /// set that file itself was lowered with — [`Elements::handler_decls`]
@@ -629,7 +629,7 @@ pub(crate) fn raw_lowered_query(db: &dyn salsa::Database, file: SourceFile) -> A
 /// set merged in, so a `claims`-declared handler in that one module claims
 /// prose across the WHOLE project (issue #2289, correcting the file-local
 /// claiming defect the 2026-08-05 ruling names — see `brink_ir::hir::
-/// lower_native::element`'s module doc, "Cross-file claiming reach").
+/// brink_frontend_native::element`'s module doc, "Cross-file claiming reach").
 ///
 /// `Arc`-wrapped (issue #2289 review finding): before this, the pass-through
 /// arms below (every ink file, and every native file with no injection to
@@ -714,7 +714,7 @@ pub(crate) fn file_language(path: &str) -> Language {
 /// [`brink_ir::HirFile::allow_scopes`] — always empty for an ink file, whose
 /// annotation channel has no `allow` tenant. Reads [`raw_lowered_query`],
 /// not the project-aware [`lowered_query`] (issue #2289): `allow_scopes`
-/// is a pure CST scan (`brink_ir::hir::lower_native::annotation::
+/// is a pure CST scan (`brink_frontend_native::annotation::
 /// allow_scopes`), unaffected by which handlers a claiming rewrite ends up
 /// using, so the project-independent lowering is exactly as correct here
 /// and avoids this query depending on project identity at all.
@@ -1067,7 +1067,7 @@ pub(crate) fn module_map_query(
     // `was` (rename migration, so a moved file's old saves still resolve) is
     // read from the file's own `@[was("old::path")]` annotation via its HIR,
     // exactly as the ink path reads `#@was` — never hard-dropped (issue #1286
-    // wired the native parse/lower; `lower_native::module`). `None` when the
+    // wired the native parse/lower; `brink_frontend_native::module`). `None` when the
     // file authored no `@[was]`.
     // The key handed to `native_module_path` is the file's path made
     // root-relative to the project's registered `native_root` (issue #1572) —
@@ -3433,16 +3433,17 @@ fn lower_file(file_id: FileId, parse: &Parse) -> LoweredFile {
     // Per-knot lowering (document order).
     let knot_entries: Vec<_> = tree
         .knots()
-        .map(|knot_ast| lower_single_knot(file_id, &knot_ast))
+        .map(|knot_ast| brink_frontend_ink::lower_single_knot(file_id, &knot_ast))
         .collect();
 
     // Top-level content lowering (stitches, root weave, top-level notes).
-    let (root_content, top_level_knots, top_diagnostics) = lower_top_level(file_id, &tree);
+    let (root_content, top_level_knots, top_diagnostics) =
+        brink_frontend_ink::lower_top_level(file_id, &tree);
 
     // Declaration surface: values + diagnostics from one walk, plus module
     // identity, imports, and directive collections. Knots and root content
     // land in the skeleton below.
-    let (mut hir, decl_diagnostics) = lower_declarations(file_id, &tree);
+    let (mut hir, decl_diagnostics) = brink_frontend_ink::lower_declarations(file_id, &tree);
     hir.knots = knot_entries
         .iter()
         .filter_map(|(knot, _)| knot.clone())
@@ -3498,7 +3499,7 @@ fn lower_file(file_id: FileId, parse: &Parse) -> LoweredFile {
 /// codegen) is byte-for-byte frontend-agnostic.
 ///
 /// Unlike ink, native lowering is a single whole-file entry point
-/// (`lower_native::lower`) — there is no per-knot / top-level split to
+/// (`brink_frontend_native::lower`) — there is no per-knot / top-level split to
 /// reassemble, and it returns its own [`project_manifest`]-derived manifest
 /// (B0.4) already, so this composes rather than re-deriving. Error-severity
 /// syntax errors are surfaced as the same non-suppressible `E037` compile
@@ -3513,7 +3514,7 @@ fn lower_file(file_id: FileId, parse: &Parse) -> LoweredFile {
 /// conventions module, resolved by [`external_claim_handlers_query`] and
 /// threaded through by [`lowered_query`] — `None` for [`raw_lowered_query`]
 /// (project-independent lowering) and for the conventions module's own
-/// file. See `brink_ir::hir::lower_native::lower_with_conventions`'s own
+/// file. See `brink_frontend_native::lower_with_conventions`'s own
 /// doc for what merging it in changes.
 fn lower_native_file(
     file_id: FileId,
@@ -3523,7 +3524,7 @@ fn lower_native_file(
     let tree = parse.tree();
 
     let (hir, manifest, mut diagnostics) =
-        brink_ir::hir::lower_native::lower_with_conventions(file_id, &tree, external);
+        brink_frontend_native::lower_with_conventions(file_id, &tree, external);
 
     // Surface parser diagnostics as compile diagnostics, split by severity:
     // `Error` becomes the non-suppressible `E037` (malformed source fails

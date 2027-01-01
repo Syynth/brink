@@ -324,7 +324,7 @@ fn check_escapes(
                     annotations::def_id_for(index, file, SymbolKind::Stitch, &qualified)
                 {
                     // `is_function` stays `false` (stitches never carry it,
-                    // per `lower_native::container`'s module doc) — the
+                    // per `brink_frontend_native::container`'s module doc) — the
                     // real `return_type` (#1509) is forwarded regardless,
                     // since #1551 made `check_def`'s return-value checks
                     // (escape + fall-through) fire off a declared
@@ -1760,7 +1760,8 @@ fn path_display(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brink_ir::{Diagnostic, DiagnosticCode, ResolutionMap, hir::lower};
+    use brink_frontend_ink::lower;
+    use brink_ir::{Diagnostic, DiagnosticCode, ResolutionMap};
 
     /// [`super::check`] for sources that use every local where it is visible.
     fn check(
@@ -1898,7 +1899,7 @@ mod tests {
             parsed.errors()
         );
         let tree = parsed.tree();
-        let (hir, manifest, _diag) = brink_ir::hir::lower_native::lower(FileId(0), &tree);
+        let (hir, manifest, _diag) = brink_frontend_native::lower(FileId(0), &tree);
         let (index, _diag) = crate::symbol_index(&[(FileId(0), &manifest)]);
         let (resolutions, _diag) =
             crate::resolve(FileId(0), &manifest, &index, &crate::ImportScope::default());
@@ -2111,7 +2112,7 @@ mod tests {
     /// The enclosing `let t;` has no type, and the lambda's own `t: string`
     /// doesn't give it one: it must still escape, as the only diagnostic.
     /// (A lambda may declare a `t` of its own. `check_capture_writes`
-    /// (`crates/internal/brink-ir/src/hir/lower_native/lambda.rs`) fires
+    /// (`crates/internal/brink-frontend-native/src/lambda.rs`) fires
     /// `E156` only on writes to *captured* outers.)
     #[test]
     fn native_shadowed_lambda_local_temp_does_not_exempt_enclosing_temp() {
@@ -2775,7 +2776,7 @@ mod tests {
     // that declares a return type must produce a value... falling through
     // without a value is a checker error" — these prove the checker
     // diagnostic that ruling promised (deferred at the time, per
-    // `hir::lower_native::container`'s "not built by this slice" comment)
+    // `brink_frontend_native::container`'s "not built by this slice" comment)
     // now fires, for both a top-level flow (knot) and a nested flow
     // (stitch), and that it is a distinct code (`E150`) from Unknown-escape
     // (`E065`) — the annotation-fallback in `infer::body::infer_def_body`
@@ -4082,7 +4083,7 @@ mod tests {
             "=== function noop(): void ===\n~ return\n\
              === main ===\n~ temp x = noop()\n-> DONE\n",
         );
-        let (hir, manifest, _diag) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, _diag) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
         // These tests TEST gradual behavior — explicit opt-out knob
         // (#1127: the brink dialect's implicit default is now strict).
         let checks = crate::test_support::GRADUAL_EXTENDED_INK;
@@ -4322,7 +4323,7 @@ mod tests {
         // `strict::check` under `types = strict` — gradual stays advisory
         // (the §3 runtime fault is its backstop).
         let parsed = brink_syntax::parse("=== main ===\n~ temp n = 5\n~ temp r = n(1)\n-> DONE\n");
-        let (hir, manifest, _diag) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, _diag) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
         // These tests TEST gradual behavior — explicit opt-out knob
         // (#1127: the brink dialect's implicit default is now strict).
         let checks = crate::test_support::GRADUAL_EXTENDED_INK;
@@ -4347,7 +4348,7 @@ mod tests {
              VAR player_hp = 10\n\
              === main ===\n~ temp f = #fn(heal, player_hp)\n~ temp r: int = f(\"x\")\n-> DONE\n",
         );
-        let (hir, manifest, _diag) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, _diag) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
         let checks = crate::test_support::EXTENDED_INK;
         let host = crate::HostChecks::default();
         let result = crate::analyze_with(&[(FileId(0), &hir, &manifest)], checks, host);
@@ -4473,7 +4474,7 @@ mod tests {
         let parsed = brink_syntax::parse(&format!(
             "{HEAL_GLOBAL}=== main ===\n~ temp r: int = heal_player(5, 6)\n-> DONE\n"
         ));
-        let (hir, manifest, _diag) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, _diag) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
         // These tests TEST gradual behavior — explicit opt-out knob
         // (#1127: the brink dialect's implicit default is now strict).
         let checks = crate::test_support::GRADUAL_EXTENDED_INK;
@@ -4498,7 +4499,7 @@ mod tests {
         let parsed = brink_syntax::parse(&format!(
             "{HEAL_GLOBAL}=== main ===\n~ temp r: int = heal_player(\"x\")\n-> DONE\n"
         ));
-        let (hir, manifest, _diag) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, _diag) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
         let checks = crate::test_support::EXTENDED_INK;
         let host = crate::HostChecks::default();
         let result = crate::analyze_with(&[(FileId(0), &hir, &manifest)], checks, host);
@@ -4552,7 +4553,7 @@ mod tests {
              VAR weather = (sunny)\n\
              === main ===\n~ temp w = weather\n-> DONE\n",
         );
-        let (hir, manifest, _diag) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, _diag) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
         let checks = crate::test_support::EXTENDED_INK;
         let host = crate::HostChecks::default();
         let result = crate::analyze_with(&[(FileId(0), &hir, &manifest)], checks, host);
@@ -4729,7 +4730,7 @@ mod tests {
             "{HEAL}=== main ===\n~ temp f = #fn(heal, player_hp)\n\
              ~ temp r: int = call(f, 5, 6)\n~ temp g = bind(f, \"lots\")\n-> DONE\n"
         ));
-        let (hir, manifest, _diag) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, _diag) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
         // These tests TEST gradual behavior — explicit opt-out knob
         // (#1127: the brink dialect's implicit default is now strict).
         let checks = crate::test_support::GRADUAL_EXTENDED_INK;
@@ -4753,7 +4754,7 @@ mod tests {
             "{HEAL}=== main ===\n~ temp f = #fn(heal, player_hp)\n\
              ~ temp r: int = call(f, \"x\")\n-> DONE\n"
         ));
-        let (hir, manifest, _diag) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, _diag) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
         let checks = crate::test_support::EXTENDED_INK;
         let host = crate::HostChecks::default();
         let result = crate::analyze_with(&[(FileId(0), &hir, &manifest)], checks, host);
@@ -4773,7 +4774,7 @@ mod tests {
             "{HEAL}=== main ===\n~ temp f = #fn(heal, player_hp)\n\
              ~ temp g = bind(f, 5, 6)\n-> DONE\n"
         ));
-        let (hir, manifest, _diag) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, _diag) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
         let checks = crate::test_support::EXTENDED_INK;
         let host = crate::HostChecks::default();
         let result = crate::analyze_with(&[(FileId(0), &hir, &manifest)], checks, host);
@@ -4799,7 +4800,7 @@ mod tests {
             "STRUCT Point = #{x: float, y: float}\n\
              === main ===\n~ p = Point#{x: 1.0}\n-> DONE\n",
         );
-        let (hir, manifest, _diag) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, _diag) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
         let checks = crate::test_support::EXTENDED_INK;
         let host = crate::HostChecks::default();
         let result = crate::analyze_with(&[(FileId(0), &hir, &manifest)], checks, host);
@@ -4825,7 +4826,7 @@ mod tests {
              === function heal(ref hp, k) ===\n~ hp = hp + k\n\n\
              === main ===\n~ heal(ref npc.mana, 5)\n-> DONE\n",
         );
-        let (hir, manifest, _diag) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, _diag) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
         let checks = crate::test_support::EXTENDED_INK;
         let host = crate::HostChecks::default();
         let result = crate::analyze_with(&[(FileId(0), &hir, &manifest)], checks, host);
@@ -4847,7 +4848,7 @@ mod tests {
              === function heal(ref hp, k) ===\n~ hp = hp + k\n\n\
              === main ===\n~ heal(ref npc.mana, 5)\n-> DONE\n",
         );
-        let (hir, manifest, _diag) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, _diag) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
         // These tests TEST gradual behavior — explicit opt-out knob
         // (#1127: the brink dialect's implicit default is now strict).
         let checks = crate::test_support::GRADUAL_EXTENDED_INK;
@@ -4869,7 +4870,7 @@ mod tests {
             "STRUCT Point = #{x: float, y: float}\n\
              === main ===\n~ p = Point#{x: 1.0}\n-> DONE\n",
         );
-        let (hir, manifest, _diag) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, _diag) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
         // These tests TEST gradual behavior — explicit opt-out knob
         // (#1127: the brink dialect's implicit default is now strict).
         let checks = crate::test_support::GRADUAL_EXTENDED_INK;
@@ -4909,7 +4910,7 @@ mod tests {
              VAR i = 3\n\
              === main ===\n~ scale(i, 2)\n-> DONE\n",
         );
-        let (hir, manifest, _diag) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, _diag) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
         let checks = crate::test_support::EXTENDED_INK;
         let host = crate::HostChecks::default();
         let result = crate::analyze_with(&[(FileId(0), &hir, &manifest)], checks, host);
@@ -5013,7 +5014,7 @@ mod tests {
              ~ x = x * k\n~ return x\n\
              === main ===\n~ temp i: int = 3\n~ scale(i, 2)\n-> DONE\n",
         );
-        let (hir, manifest, _diag) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, _diag) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
         let checks = crate::test_support::EXTENDED_INK;
         let host = crate::HostChecks::default();
         let result = crate::analyze_with(&[(FileId(0), &hir, &manifest)], checks, host);
@@ -5050,7 +5051,7 @@ mod tests {
              VAR i = 3\n\
              === main ===\n~ temp f = #fn(scale, i)\n~ temp r: float = f(2)\n-> DONE\n",
         );
-        let (hir, manifest, _diag) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, _diag) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
         let checks = crate::test_support::EXTENDED_INK;
         let host = crate::HostChecks::default();
         let result = crate::analyze_with(&[(FileId(0), &hir, &manifest)], checks, host);
@@ -5111,7 +5112,7 @@ mod tests {
              VAR i = 3\n\
              === main ===\n-> scale(i, 2)\n",
         );
-        let (hir, manifest, _diag) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, _diag) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
         let checks = crate::test_support::EXTENDED_INK;
         let host = crate::HostChecks::default();
         let result = crate::analyze_with(&[(FileId(0), &hir, &manifest)], checks, host);
@@ -5149,7 +5150,7 @@ mod tests {
              ~ x = x * k\n-> DONE\n\
              === main ===\n~ temp i: int = 3\n-> scale(i, 2)\n",
         );
-        let (hir, manifest, _diag) = brink_ir::hir::lower(FileId(0), &parsed.tree());
+        let (hir, manifest, _diag) = brink_frontend_ink::lower(FileId(0), &parsed.tree());
         let checks = crate::test_support::EXTENDED_INK;
         let host = crate::HostChecks::default();
         let result = crate::analyze_with(&[(FileId(0), &hir, &manifest)], checks, host);
@@ -5230,7 +5231,7 @@ mod tests {
         );
     }
 
-    /// Issue #2136: before native's `hir::lower_native::body::lower_
+    /// Issue #2136: before native's `brink_frontend_native::body::lower_
     /// divert_target` wired `-> knot(args)` call args into
     /// `DivertTarget::args`, this exact fixture failed to *compile* at all
     /// (a hard `E129`, "parses but has no HIR lowering yet") — PR #2128's
@@ -5327,7 +5328,7 @@ mod tests {
     /// violation written at file root was silently unchecked.
     ///
     /// ⚠ **Note the dialect.** This fixture is ink, not native, and that is
-    /// load-bearing rather than incidental: `lower_native::entry_root_content`
+    /// load-bearing rather than incidental: `brink_frontend_native::entry_root_content`
     /// makes a `.brink` file's `root_content` either empty or a *single
     /// synthesized `Divert`* to `main`, never user statements. So native
     /// root content holds nothing type-bearing and cannot exercise this path

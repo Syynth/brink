@@ -4114,8 +4114,8 @@ mod tests {
     ///
     /// Reproducing issue #1779's exact hazard requires combining a fn-value
     /// *creation* site (`#fn(target)`, produced only by the ink frontend's
-    /// `hir::lower::expr::sigils`) with a lambda (`|…| …`, produced only by
-    /// the native frontend's `hir::lower_native::lambda`) in the same body —
+    /// `brink_frontend_ink::expr::sigils`) with a lambda (`|…| …`, produced only by
+    /// the native frontend's `brink_frontend_native::lambda`) in the same body —
     /// no single frontend can parse both together today (confirmed against
     /// `origin/main`: `brink_syntax_native::parse` rejects `#fn(...)` with a
     /// `HASH`-unexpected parse error, and `brink-syntax`'s ink grammar has
