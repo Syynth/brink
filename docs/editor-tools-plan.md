@@ -80,12 +80,13 @@ line and all three editors call one `format`, which covers both languages.
 
 *Behaviour:* `brink fmt` and the editors' format command work on `.brink`.
 
-**3. Calls and their arguments.** Inlay hints, colour pickers and argument widgets
-each look for calls in a syntax tree, once per language: six versions of one
-search. Replace them with one per language. This comes before extract because both
-languages already have tests for it.
+**3. Calls and their arguments.** *Done.* Inlay hints, colour pickers and argument
+widgets each looked for calls in a syntax tree, once per language: six versions of
+one search. Now there is one per language, and both read the tree that `brink-db`
+already has, as a type that belongs to neither language.
 
-*Behaviour:* unchanged.
+*Behaviour:* unchanged, except that the native studio shows colour pickers in
+`.brink` files. It used to read those as ink.
 
 **4. Extract to knot, extract to function.** The first tool that writes. The name
 check, the edit and the breakage check are shared. Fixes #3856.

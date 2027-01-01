@@ -1,12 +1,12 @@
 //! The parts of the editor tools that read and write `.ink` text
-//! (`docs/editor-tools-plan.md`). So far that is the formatter.
+//! (`docs/editor-tools-plan.md`).
 //!
-//! The formatter parses the input with `brink_syntax::parse`, lowers to HIR for structural
+//! The formatter ([`format`]) parses the input with `brink_syntax::parse`, lowers to HIR for structural
 //! nesting information, then walks the CST to classify each source line and
 //! reformats according to consistent rules. HIR provides the correct
 //! indentation depth for every source line.
 //!
-//! The pipeline is three stages, one module each:
+//! Its pipeline is three stages, one module each:
 //! - [`depth`] — build a line → indentation-depth map from the lowered HIR.
 //! - [`classify`] — walk the CST and tag every physical line with a
 //!   [`classify::LineKind`], carrying whatever CST node the renderer needs.
@@ -14,16 +14,22 @@
 //!
 //! [`format`] is a thin orchestrator that runs the three stages in order.
 
+mod calls;
 mod classify;
 mod depth;
 mod render;
 
-use brink_ir::source_tools::{FormatError, SourceTools};
+use brink_ir::source_tools::{CallSite, FormatError, SourceTools};
+use rowan::{GreenNode, TextRange};
 
 /// The editor tools' text side for `.ink`.
 pub struct InkTools;
 
 impl SourceTools for InkTools {
+    fn calls(&self, tree: &GreenNode, range: TextRange) -> Vec<CallSite> {
+        calls::calls(tree, range)
+    }
+
     fn format(&self, source: &str, indent: &str) -> Result<String, FormatError> {
         Ok(format(source, indent))
     }

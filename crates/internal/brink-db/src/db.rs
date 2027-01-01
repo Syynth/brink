@@ -592,6 +592,17 @@ impl ProjectDb {
         Some(parse_native_query(&self.salsa, *file))
     }
 
+    /// The syntax tree of a file, parsed as the language it is in, as a type that
+    /// belongs to neither language. What can read it is that language's tools
+    /// (`brink_ir::source_tools::SourceTools`).
+    pub fn syntax_tree(&self, id: FileId) -> Option<&rowan::GreenNode> {
+        if self.is_native(id) {
+            self.parse_native(id).map(NativeParse::green)
+        } else {
+            self.parse(id).map(Parse::green)
+        }
+    }
+
     /// Get the HIR for a file. `None` for an unknown file id, or for a
     /// tracked file [`is_source_file`] excludes (issue #2329 review
     /// finding): this per-file accessor reads `lowered_query` directly, so

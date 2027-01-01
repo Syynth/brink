@@ -8,8 +8,17 @@
 
 use std::fmt;
 
+use rowan::{GreenNode, TextRange, TextSize};
+
 /// The text side of the editor tools, for one language.
+///
+/// `tree` is the file's syntax tree from `brink_db::ProjectDb::syntax_tree`, in
+/// the form that no language owns.
 pub trait SourceTools: Sync {
+    /// Every call that touches `range`: of a function, and of a knot or flow that
+    /// a divert passes arguments to. A divert without arguments counts too.
+    fn calls(&self, tree: &GreenNode, range: TextRange) -> Vec<CallSite>;
+
     /// `source`, laid out the standard way. `indent` is one level of
     /// indentation.
     ///
@@ -17,6 +26,25 @@ pub trait SourceTools: Sync {
     ///
     /// [`FormatError`] if `source` can't be laid out without guessing.
     fn format(&self, source: &str, indent: &str) -> Result<String, FormatError>;
+}
+
+/// A call, and where its parts are in the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallSite {
+    /// What is called, as the symbol index spells it (`knot.stitch`).
+    pub callee: String,
+    /// Where the callee is written.
+    pub name: TextRange,
+    pub args: Vec<Argument>,
+    /// Just inside the opening parenthesis, if there is one.
+    pub inside: Option<TextSize>,
+}
+
+/// An argument as it is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Argument {
+    pub text: String,
+    pub range: TextRange,
 }
 
 /// Why a file was not formatted.

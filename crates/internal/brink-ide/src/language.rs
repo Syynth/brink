@@ -1,12 +1,22 @@
 //! The one place in this crate that picks a language's own code for a file.
 
-use brink_db::Language;
-use brink_ir::source_tools::SourceTools;
+use brink_db::{Language, ProjectDb};
+use brink_ir::FileId;
+use brink_ir::source_tools::{CallSite, SourceTools};
+use rowan::TextRange;
 
 /// The text side of the editor tools, for the file at `path`.
 pub(crate) fn source_tools(path: &str) -> &'static dyn SourceTools {
     match Language::of(path) {
         Language::Ink => &brink_tools_ink::InkTools,
         Language::Native => &brink_tools_native::NativeTools,
+    }
+}
+
+/// Every call in `file` that touches `range`. None if the file isn't loaded.
+pub(crate) fn calls(db: &ProjectDb, file: FileId, range: TextRange) -> Vec<CallSite> {
+    match (db.file_path(file), db.syntax_tree(file)) {
+        (Some(path), Some(tree)) => source_tools(path).calls(tree, range),
+        _ => Vec::new(),
     }
 }

@@ -1,8 +1,10 @@
+use std::collections::HashSet;
+
 use brink_analyzer::AnalysisResult;
 use brink_db::ProjectDb;
-use brink_ir::FileId;
-use brink_syntax::SyntaxNode;
-use brink_syntax::ast::AstNode;
+use brink_ir::hir::visit::{HirVisitor, visit_with_decl_initializers};
+use brink_ir::source_tools::Argument;
+use brink_ir::{FileId, SymbolKind, TempDecl};
 use rowan::{TextRange, TextSize};
 
 use crate::inferred_types::local_type;
@@ -29,243 +31,79 @@ pub struct InlayHint {
     pub padding_right: bool,
 }
 
-/// Compute inlay hints for the given syntax tree within the requested range.
+/// Compute inlay hints for `file` within the requested range, in the order they
+/// appear.
 ///
 /// `host_values` (Tier 3, #174) supplies labels for `host`-source semantic
 /// types from the pushed cache; pass `None` when no host is attached (static
-/// value labels still resolve from the manifest). `db`/`file_id` back the
-/// TM-5 (#621) inferred-type hints on unannotated `temp` declarations —
-/// `db` is the same `ProjectDb` `analysis` was computed from/against.
+/// value labels still resolve from the manifest). `analysis` is the one computed
+/// from `db`.
 pub fn inlay_hints(
-    root: &SyntaxNode,
     analysis: &AnalysisResult,
     db: &ProjectDb,
-    file_id: FileId,
+    file: FileId,
     range: TextRange,
     host_values: Option<&crate::HostValues>,
 ) -> Vec<InlayHint> {
     let mut hints = Vec::new();
-
-    for node in root.descendants() {
-        let node_range = node.text_range();
-        // Skip nodes entirely outside the requested range
-        if node_range.end() < range.start() || node_range.start() > range.end() {
-            continue;
-        }
-
-        if let Some(call) = brink_syntax::ast::FunctionCall::cast(node.clone()) {
-            if let Some(name) = call.name() {
-                collect_param_hints(&name, call.arg_list(), analysis, host_values, &mut hints);
-            }
-        } else if let Some(target) = brink_syntax::ast::DivertTargetWithArgs::cast(node.clone())
-            && let Some(path_node) = target.path()
-        {
-            let name = path_node.full_name();
-            collect_param_hints(&name, target.arg_list(), analysis, host_values, &mut hints);
-        } else if let Some(temp_decl) = brink_syntax::ast::TempDecl::cast(node.clone()) {
-            collect_inferred_type_hint(&temp_decl, analysis, db, file_id, &mut hints);
-        }
+    for call in crate::language::calls(db, file, range) {
+        build_param_hints(&call.callee, &call.args, analysis, host_values, &mut hints);
     }
-
+    inferred_type_hints(analysis, db, file, range, &mut hints);
+    hints.sort_by_key(|hint| hint.offset);
     hints
 }
 
-/// The native (`.brink`) sibling of [`inlay_hints`] (issue #2359): the same
-/// three surfaces (call-arg parameter hints, divert-with-args parameter
-/// hints, unannotated-`temp` inferred-type hints), driven off
-/// `brink_syntax_native::SyntaxKind` nodes (`CallExpr`/`DivertTarget`/
-/// `LetStmt`) instead of ink's typed AST, which has no native equivalent to
-/// cast into (#2291's `syntax_root` failure mode). Never pass a
-/// `brink_syntax::SyntaxNode` root parsed from native source text here —
-/// use [`crate::session::IdeSession::syntax_root_native`].
-pub fn inlay_hints_native(
-    root: &brink_syntax_native::SyntaxNode,
+/// TM-5 (#621): the inferred type after the name of a `temp` or `let` that has no
+/// written type (`temp x = …` -> `temp x: int = …` as a ghost label, never
+/// inserted into the source). None when inference can't pin down a concrete type:
+/// showing `Unknown` would be noise, not information.
+fn inferred_type_hints(
     analysis: &AnalysisResult,
     db: &ProjectDb,
-    file_id: FileId,
+    file: FileId,
     range: TextRange,
-    host_values: Option<&crate::HostValues>,
-) -> Vec<InlayHint> {
-    use brink_syntax_native::ast::AstNode as _;
-    let mut hints = Vec::new();
-
-    for node in root.descendants() {
-        let node_range = node.text_range();
-        if node_range.end() < range.start() || node_range.start() > range.end() {
-            continue;
+    hints: &mut Vec<InlayHint>,
+) {
+    #[derive(Default)]
+    struct Untyped(HashSet<TextRange>);
+    impl HirVisitor for Untyped {
+        // A lambda's `let`s are inside an expression.
+        fn visit_exprs(&self) -> bool {
+            true
         }
 
-        if let Some(call) = brink_syntax_native::ast::CallExpr::cast(node.clone()) {
-            if let Some(callee) = call.callee() {
-                collect_param_hints_native(
-                    &crate::color::native_path_name(&callee),
-                    call.arg_list(),
-                    analysis,
-                    host_values,
-                    &mut hints,
-                );
+        fn enter_temp_decl(&mut self, temp: &TempDecl) {
+            if temp.annotation.is_none() && !temp.synthetic {
+                self.0.insert(temp.name.range);
             }
-        } else if let Some(target) = brink_syntax_native::ast::DivertTarget::cast(node.clone())
-            && let Some(path_node) = target.path()
-        {
-            collect_param_hints_native(
-                &crate::color::native_path_name(&path_node),
-                target.call_args(),
-                analysis,
-                host_values,
-                &mut hints,
-            );
-        } else if let Some(let_stmt) = brink_syntax_native::ast::LetStmt::cast(node.clone()) {
-            collect_inferred_type_hint_native(&let_stmt, analysis, db, file_id, &mut hints);
         }
     }
 
-    hints
-}
-
-/// TM-5 (#621): an inferred-type inlay after an *unannotated* `temp`
-/// declaration's name (`~ temp x = …` -> `~ temp x: int = …` as a ghost
-/// label, never inserted into the source). Silently does nothing when the
-/// author already wrote a `: type` ascription, the temp doesn't resolve to
-/// its own declaration symbol, or inference can't pin down a concrete type
-/// (`Unknown` — showing that would be noise, not information).
-fn collect_inferred_type_hint(
-    temp_decl: &brink_syntax::ast::TempDecl,
-    analysis: &AnalysisResult,
-    db: &ProjectDb,
-    file_id: FileId,
-    hints: &mut Vec<InlayHint>,
-) {
-    if temp_decl.type_annotation().is_some() {
-        return;
+    let Some(hir) = db.hir(file) else { return };
+    let mut untyped = Untyped::default();
+    visit_with_decl_initializers(hir, &mut untyped);
+    for info in analysis.index.symbols.values() {
+        if info.file == file
+            && info.kind == SymbolKind::Temp
+            && info.range.intersect(range).is_some()
+            && untyped.0.contains(&info.range)
+            && let Some(ty) = local_type(analysis, db, info)
+        {
+            hints.push(InlayHint {
+                offset: info.range.end(),
+                label: format!(": {}", ty.display()),
+                kind: InlayHintKind::InferredType,
+                padding_right: false,
+            });
+        }
     }
-    let Some(identifier) = temp_decl.identifier() else {
-        return;
-    };
-    let ident_range = identifier.syntax().text_range();
-
-    // Resolve to this temp's own declaration-site `SymbolInfo` so its
-    // `Scope` gives us the body that declares it.
-    let Some(info) = analysis.index.symbols.values().find(|info| {
-        info.file == file_id && info.kind == brink_ir::SymbolKind::Temp && info.range == ident_range
-    }) else {
-        return;
-    };
-
-    let Some(ty) = local_type(analysis, db, info) else {
-        return;
-    };
-
-    hints.push(InlayHint {
-        offset: ident_range.end(),
-        label: format!(": {}", ty.display()),
-        kind: InlayHintKind::InferredType,
-        padding_right: false,
-    });
 }
 
-/// The native (`.brink`) sibling of [`collect_inferred_type_hint`] (issue
-/// #2359) — same TM-5 join, over a native `~ let name = expr` binding
-/// (`ast::LetStmt`) instead of ink's `ast::TempDecl`. Both lower to the same
-/// `Stmt::TempDecl`/`SymbolKind::Temp` HIR shape
-/// (`brink_frontend_native::control_flow::lower_temp_decl`), so the
-/// analysis-side join (`local_type`) is identical;
-/// only the syntax accessors differ.
-fn collect_inferred_type_hint_native(
-    let_stmt: &brink_syntax_native::ast::LetStmt,
-    analysis: &AnalysisResult,
-    db: &ProjectDb,
-    file_id: FileId,
-    hints: &mut Vec<InlayHint>,
-) {
-    if let_stmt.type_annotation().is_some() {
-        return;
-    }
-    let Some(name_token) = let_stmt.name_token() else {
-        return;
-    };
-    let ident_range = name_token.text_range();
-
-    // Resolve to this temp's own declaration-site `SymbolInfo` so its
-    // `Scope` gives us the body that declares it.
-    let Some(info) = analysis.index.symbols.values().find(|info| {
-        info.file == file_id && info.kind == brink_ir::SymbolKind::Temp && info.range == ident_range
-    }) else {
-        return;
-    };
-
-    let Some(ty) = local_type(analysis, db, info) else {
-        return;
-    };
-
-    hints.push(InlayHint {
-        offset: ident_range.end(),
-        label: format!(": {}", ty.display()),
-        kind: InlayHintKind::InferredType,
-        padding_right: false,
-    });
-}
-
-/// Collect parameter name inlay hints for a call with the given callee name.
-fn collect_param_hints(
-    callee_name: &str,
-    arg_list: Option<brink_syntax::ast::ArgList>,
-    analysis: &AnalysisResult,
-    host_values: Option<&crate::HostValues>,
-    hints: &mut Vec<InlayHint>,
-) {
-    let Some(arg_list) = arg_list else { return };
-    let spans: Vec<ArgSpan> = arg_list
-        .args()
-        .map(|a| ArgSpan {
-            text: a.syntax().text().to_string(),
-            start: a.syntax().text_range().start(),
-            end: a.syntax().text_range().end(),
-        })
-        .collect();
-    build_param_hints(callee_name, &spans, analysis, host_values, hints);
-}
-
-/// The native (`.brink`) sibling of [`collect_param_hints`] — same join,
-/// over `brink_syntax_native::ast::ArgList`'s raw child expression nodes
-/// (native has no `ast::Arg`/`ast::Expr` wrapper to call `.args()` on; an
-/// `ARG_LIST`'s children are bare expression nodes, the same idiom
-/// `brink_frontend_native::expr::lower_call` reads them with).
-fn collect_param_hints_native(
-    callee_name: &str,
-    arg_list: Option<brink_syntax_native::ast::ArgList>,
-    analysis: &AnalysisResult,
-    host_values: Option<&crate::HostValues>,
-    hints: &mut Vec<InlayHint>,
-) {
-    use brink_syntax_native::ast::AstNode as _;
-    let Some(arg_list) = arg_list else { return };
-    let spans: Vec<ArgSpan> = arg_list
-        .syntax()
-        .children()
-        .map(|a| ArgSpan {
-            text: a.text().to_string(),
-            start: a.text_range().start(),
-            end: a.text_range().end(),
-        })
-        .collect();
-    build_param_hints(callee_name, &spans, analysis, host_values, hints);
-}
-
-/// One argument's source text and span — the frontend-agnostic shape
-/// [`build_param_hints`] needs, so it never depends on which CST an argument
-/// node came from.
-struct ArgSpan {
-    text: String,
-    start: TextSize,
-    end: TextSize,
-}
-
-/// The shared body of [`collect_param_hints`]/[`collect_param_hints_native`]
-/// — parameter-name + value-label hints for a resolved callee's arguments.
+/// Parameter-name and value-label hints for a resolved callee's arguments.
 fn build_param_hints(
     callee_name: &str,
-    args: &[ArgSpan],
+    args: &[Argument],
     analysis: &AnalysisResult,
     host_values: Option<&crate::HostValues>,
     hints: &mut Vec<InlayHint>,
@@ -326,7 +164,7 @@ fn build_param_hints(
         };
 
         hints.push(InlayHint {
-            offset: arg.start,
+            offset: arg.range.start(),
             label,
             kind: InlayHintKind::Parameter,
             padding_right: true,
@@ -349,7 +187,7 @@ fn build_param_hints(
             let literal = arg_text.trim_matches('"');
             if let Some(item) = items.iter().find(|it| it.value == literal) {
                 hints.push(InlayHint {
-                    offset: arg.end,
+                    offset: arg.range.end(),
                     // Leading space separates it from the literal (no padding_left).
                     label: format!(" \u{27e8}{}\u{27e9}", item.label),
                     kind: InlayHintKind::Value,
@@ -364,7 +202,7 @@ fn build_param_hints(
 mod tests {
     use rowan::{TextRange, TextSize};
 
-    use super::{InlayHintKind, inlay_hints, inlay_hints_native};
+    use super::{InlayHintKind, inlay_hints};
     use crate::session::IdeSession;
 
     #[test]
@@ -384,9 +222,7 @@ mod tests {
         let file_id = session.update_and_analyze("test.ink", src.to_string());
         let analysis = session.analysis().expect("analysis");
 
-        let parsed = brink_syntax::parse(src);
         let hints = inlay_hints(
-            &parsed.syntax(),
             analysis,
             session.db(),
             file_id,
@@ -437,9 +273,7 @@ mod tests {
         });
         let analysis = session.analysis().expect("analysis");
 
-        let parsed = brink_syntax::parse(src);
         let hints = inlay_hints(
-            &parsed.syntax(),
             analysis,
             session.db(),
             file_id,
@@ -505,9 +339,7 @@ EXTERNAL set_switch(id, on)
         });
         let analysis = session.analysis().expect("analysis");
 
-        let parsed = brink_syntax::parse(src);
         let hints = inlay_hints(
-            &parsed.syntax(),
             analysis,
             session.db(),
             file_id,
@@ -572,12 +404,10 @@ EXTERNAL set_switch(id, on)
         )]));
         let analysis = session.analysis().expect("analysis");
 
-        let parsed = brink_syntax::parse(src);
         let range = TextRange::new(TextSize::new(0), TextSize::of(src));
 
         // The pushed cache resolves the host literal's label.
         let hints = inlay_hints(
-            &parsed.syntax(),
             analysis,
             session.db(),
             file_id,
@@ -592,14 +422,7 @@ EXTERNAL set_switch(id, on)
         );
 
         // Without the cache (no host attached), no host label.
-        let bare = inlay_hints(
-            &parsed.syntax(),
-            analysis,
-            session.db(),
-            file_id,
-            range,
-            None,
-        );
+        let bare = inlay_hints(analysis, session.db(), file_id, range, None);
         assert!(
             !bare.iter().any(|h| matches!(h.kind, InlayHintKind::Value)),
             "no host label without the cache",
@@ -635,9 +458,7 @@ EXTERNAL set_switch(id, on)
         });
         let analysis = session.analysis().expect("analysis");
 
-        let parsed = brink_syntax::parse(src);
         let hints = inlay_hints(
-            &parsed.syntax(),
             analysis,
             session.db(),
             file_id,
@@ -689,9 +510,7 @@ EXTERNAL set_switch(id, on)
         });
         let analysis = session.analysis().expect("analysis");
 
-        let parsed = brink_syntax::parse(src);
         let hints = inlay_hints(
-            &parsed.syntax(),
             analysis,
             session.db(),
             file_id,
@@ -717,9 +536,7 @@ EXTERNAL set_switch(id, on)
         let file_id = session.update_and_analyze("test.ink", src.to_string());
         let analysis = session.analysis().expect("analysis");
 
-        let parsed = brink_syntax::parse(src);
         let hints = inlay_hints(
-            &parsed.syntax(),
             analysis,
             session.db(),
             file_id,
@@ -750,9 +567,7 @@ EXTERNAL set_switch(id, on)
         let file_id = session.update_and_analyze("test.ink", src.to_string());
         let analysis = session.analysis().expect("analysis");
 
-        let parsed = brink_syntax::parse(src);
         let hints = inlay_hints(
-            &parsed.syntax(),
             analysis,
             session.db(),
             file_id,
@@ -778,9 +593,7 @@ EXTERNAL set_switch(id, on)
         let file_id = session.update_and_analyze("test.ink", src.to_string());
         let analysis = session.analysis().expect("analysis");
 
-        let parsed = brink_syntax::parse(src);
         let hints = inlay_hints(
-            &parsed.syntax(),
             analysis,
             session.db(),
             file_id,
@@ -799,14 +612,32 @@ EXTERNAL set_switch(id, on)
         );
     }
 
-    // ── #2359: `inlay_hints_native` — the native (`.brink`) sibling ────────
+    #[test]
+    fn hints_come_in_order_and_stay_inside_the_range() {
+        let src = "=== function f(a) ===\n~ temp x = f(1)\n~ temp y = f(2)\n~ return a\n";
+        let mut session = IdeSession::new();
+        let file = session.update_and_analyze("test.ink", src.to_string());
+        let analysis = session.analysis().expect("analysis");
+        let offsets = |from: &str| {
+            let start = TextSize::try_from(src.find(from).expect("in the source")).expect("small");
+            let range = TextRange::new(start, TextSize::of(src));
+            inlay_hints(analysis, session.db(), file, range, None)
+                .iter()
+                .map(|hint| u32::from(hint.offset))
+                .collect::<Vec<_>>()
+        };
+        let all = offsets("===");
+        assert!(all.is_sorted(), "{all:?}");
+        let second = u32::try_from(src.find("~ temp y").expect("there")).expect("small");
+        let later: Vec<u32> = all.iter().copied().filter(|at| *at > second).collect();
+        assert_eq!(offsets("~ temp y"), later);
+        assert!(!later.is_empty() && later.len() < all.len(), "{all:?}");
+    }
+
+    // ── The same in `.brink` (#2359) ────────────────────────────────────
 
     #[test]
     fn native_typed_param_hints_include_type_untyped_keep_colon() {
-        // A regression test that fails with `inlay_hints_native` deleted and
-        // `inlay_hints_impl` in `crates/brink-web` back on the pre-#2359
-        // `is_native` early-return: both call sites below would silently
-        // get zero inlay hints instead of the parameter labels asserted.
         let src = "\
 /// @param weapon {int}
 fn damage(weapon) {
@@ -824,9 +655,7 @@ flow main() {
         let file_id = session.update_and_analyze("test.brink", src.to_string());
         let analysis = session.analysis().expect("analysis");
 
-        let parsed = brink_syntax_native::parse(src);
-        let hints = inlay_hints_native(
-            &parsed.syntax(),
+        let hints = inlay_hints(
             analysis,
             session.db(),
             file_id,
@@ -875,9 +704,7 @@ flow main() {
         });
         let analysis = session.analysis().expect("analysis");
 
-        let parsed = brink_syntax_native::parse(src);
-        let hints = inlay_hints_native(
-            &parsed.syntax(),
+        let hints = inlay_hints(
             analysis,
             session.db(),
             file_id,
@@ -896,9 +723,7 @@ flow main() {
         let file_id = session.update_and_analyze("test.brink", src.to_string());
         let analysis = session.analysis().expect("analysis");
 
-        let parsed = brink_syntax_native::parse(src);
-        let hints = inlay_hints_native(
-            &parsed.syntax(),
+        let hints = inlay_hints(
             analysis,
             session.db(),
             file_id,
@@ -940,8 +765,7 @@ flow main() {
         let file_id = session.update_and_analyze("test.brink", src.to_string());
         let analysis = session.analysis().expect("analysis");
 
-        let hints = inlay_hints_native(
-            &brink_syntax_native::parse(src).syntax(),
+        let hints = inlay_hints(
             analysis,
             session.db(),
             file_id,
@@ -970,9 +794,7 @@ flow main() {
         let file_id = session.update_and_analyze("test.brink", src.to_string());
         let analysis = session.analysis().expect("analysis");
 
-        let parsed = brink_syntax_native::parse(src);
-        let hints = inlay_hints_native(
-            &parsed.syntax(),
+        let hints = inlay_hints(
             analysis,
             session.db(),
             file_id,

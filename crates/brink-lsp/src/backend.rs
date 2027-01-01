@@ -6,7 +6,6 @@ use brink_analyzer::AnalysisResult;
 use brink_db::{AnalysisOptions, Dialect, LintLevel, LintPolicy, TypePolicy};
 use brink_ide::fix::{FixPolicy, Select, hidden_codes};
 use brink_source_tree::Language;
-use brink_syntax::ast::AstNode;
 use tokio::sync::{Notify, watch};
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::{
@@ -3093,37 +3092,8 @@ impl LanguageServer for Backend {
         // TM-5 (#621): `db` stays locked through this call — inlay hints now
         // also read `db.infer_body` for unannotated `temp` decls.
         //
-        // #2360: route a `.brink` document through `inlay_hints_native` off
-        // `db.parse_native` — `db.parse` always runs the ink frontend
-        // regardless of extension, the same class of bug #1350 fixed for
-        // semantic tokens.
-        let domain_hints = if db.is_native(file_id) {
-            let Some(parse) = db.parse_native(file_id) else {
-                return Ok(None);
-            };
-            let root = parse.syntax();
-            brink_ide::inlay_hints::inlay_hints_native(
-                &root,
-                &snap.analysis,
-                db,
-                file_id,
-                request_range,
-                None,
-            )
-        } else {
-            let Some(parse) = db.parse(file_id) else {
-                return Ok(None);
-            };
-            let root = parse.tree();
-            brink_ide::inlay_hints::inlay_hints(
-                root.syntax(),
-                &snap.analysis,
-                db,
-                file_id,
-                request_range,
-                None,
-            )
-        };
+        let domain_hints =
+            brink_ide::inlay_hints::inlay_hints(&snap.analysis, db, file_id, request_range, None);
         drop(projects);
 
         if domain_hints.is_empty() {

@@ -625,10 +625,6 @@ pub struct Symbol {
 
 /// Every `hex_color` argument literal in a file — the swatch the editor
 /// draws beside it, and the value its picker edits.
-///
-/// Both surfaces, because both have the construct: `brink-ide` computes
-/// the ink hints from the ink CST and the native ones from the native
-/// CST, and a file is one or the other.
 fn document_colors(
     session: &brink_ide::session::IdeSession,
     path: &str,
@@ -639,16 +635,8 @@ fn document_colors(
     let Some(analysis) = session.analysis() else {
         return Vec::new();
     };
-    let hints = if let Some(root) = session.syntax_root(id) {
-        let range = root.text_range();
-        brink_ide::color::color_hints(&root, analysis, range)
-    } else if let Some(root) = session.syntax_root_native(id) {
-        let range = root.text_range();
-        brink_ide::color::color_hints_native(&root, analysis, range)
-    } else {
-        Vec::new()
-    };
-    hints
+    let whole = rowan::TextRange::up_to(rowan::TextSize::new(u32::MAX));
+    brink_ide::color::color_hints(analysis, session.db(), id, whole)
         .into_iter()
         .map(|hint| (hint.start.into(), hint.end.into(), hint.value))
         .collect()
@@ -1183,16 +1171,7 @@ fn inlay_hints(session: &brink_ide::session::IdeSession, path: &str) -> Option<V
         rowan::TextSize::from(0),
         rowan::TextSize::from(u32::try_from(source.len()).unwrap_or(u32::MAX)),
     );
-    // The native and ink frontends are distinct nominal trees, so the
-    // dispatch is on the file's own language — feeding an ink-parsed root to
-    // the native query would silently reproduce #2280.
-    let hints = if session.is_native(id) {
-        let root = session.syntax_root_native(id)?;
-        brink_ide::inlay_hints::inlay_hints_native(&root, analysis, session.db(), id, whole, None)
-    } else {
-        let root = session.syntax_root(id)?;
-        brink_ide::inlay_hints::inlay_hints(&root, analysis, session.db(), id, whole, None)
-    };
+    let hints = brink_ide::inlay_hints::inlay_hints(analysis, session.db(), id, whole, None);
     Some(
         hints
             .into_iter()
@@ -2059,6 +2038,16 @@ mod tests {
             "the literal carries a swatch: {colours:?}"
         );
         assert_eq!(colours[0].2, "#ff0000");
+
+        // A call in a `fn` is only a call when the file is read as `.brink`.
+        session.update_source(
+            "code.brink",
+            "extern tint(c)\nfn go() {\n  tint(\"#00ff00\");\n}\n".to_owned(),
+        );
+        session.refresh_analysis();
+        let colours = document_colors(&session, "code.brink");
+        assert_eq!(colours.len(), 1, "{colours:?}");
+        assert_eq!(colours[0].2, "#00ff00");
     }
 
     /// An argument whose type has values in the host manifest completes

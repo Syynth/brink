@@ -3615,7 +3615,7 @@ fn hand_renaming_a_knot_under_strict_ink_dialect_surfaces_no_rename_suspicion() 
 // tokens, inlay hints, and code-transform requests over a native project
 // (VS Code, Zed, any real LSP client) got ink-misclassified or ink-only
 // output instead of the native analysis that already existed
-// (`brink_ide::semantic_tokens_native`, `inlay_hints_native`, and the
+// (`brink_ide::semantic_tokens_native`, `inlay_hints`, and the
 // dialect-generic HIR-based `folding`/diagnostics paths). These tests drive
 // the real LSP session over stdio, the way an editor does.
 
@@ -3816,7 +3816,7 @@ fn native_document_diagnostics_stay_clean_when_valid() {
 }
 
 /// #2360: `textDocument/inlayHint` over a `.brink` document must route
-/// through `inlay_hints_native` off `db.parse_native`, not silently come
+/// through the native tree, not silently come
 /// back empty because `db.parse` (ink) cast-fails on every native node.
 ///
 /// `damage`'s doc-tagged `@param weapon {int}` gives the parameter hint a
@@ -3882,7 +3882,7 @@ flow main() {
     assert!(
         labels.iter().any(|l| l.contains("weapon: int")),
         "a .brink call site's inlay hints must route through \
-         inlay_hints_native (#2360), got: {resp:?}"
+         the native tree (#2360), got: {resp:?}"
     );
 }
 
