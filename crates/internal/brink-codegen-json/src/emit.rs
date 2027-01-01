@@ -1111,7 +1111,19 @@ fn emit_builtin(
     out: &mut Vec<Element>,
 ) {
     for arg in args {
-        emit_expr(arg, lookups, out);
+        match &arg.kind {
+            // `Mood(2)`: ink gives the name of the list, and brink the list.
+            lir::ExprKind::ListLiteral { items, origins }
+                if builtin == lir::BuiltinFn::ListFromInt && items.is_empty() =>
+            {
+                let name = origins.first().and_then(|&id| lookups.list_name(id));
+                let Some(name) = name else {
+                    return lookups.broken("a list that isn't there");
+                };
+                out.push(Element::Value(InkValue::String(name)));
+            }
+            _ => emit_expr(arg, lookups, out),
+        }
     }
     let native = match builtin {
         lir::BuiltinFn::TurnsSince => {
