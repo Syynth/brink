@@ -129,7 +129,7 @@ fn index_by_choice_path(episodes: &[Episode]) -> HashMap<&[usize], &Episode> {
 /// 2026-12-29 (#1564): 5629 -> 5636. An `INCLUDE`d file's content plays
 /// where its `INCLUDE` stands, and its choices join the main file's. CASES
 /// 386 -> 389 pass, 4 -> 1 fail of 414.
-const RATCHET_EPISODE_COUNT: usize = 5636;
+const RATCHET_EPISODE_COUNT: usize = 6636;
 
 #[test]
 #[expect(clippy::too_many_lines)]

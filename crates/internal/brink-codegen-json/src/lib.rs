@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use brink_format::DefinitionId;
 use brink_ir::layout::NESTED_WEAVE;
-use brink_ir::lir;
+use brink_ir::{Provenance, lir};
 use brink_json::{
     Container, ContainerFlags, ControlCommand, Element, InkJson, InkList, InkValue, OrderedItems,
     VariableAssignment,
@@ -36,7 +36,12 @@ pub enum EmitError {
 /// See [`EmitError`].
 pub fn emit(program: &lir::Program) -> Result<InkJson, EmitError> {
     let lookups = Lookups::build(program);
-    let mut root = build_root(&program.root, program, &lookups);
+    let mut root = build_root(&program.root, &lookups);
+    let global_decl = build_global_decl_container(program, &lookups);
+    if !global_decl.contents.is_empty() {
+        root.named_content
+            .insert("global decl".into(), Element::Container(global_decl));
+    }
     let list_defs = build_list_defs(program, &lookups);
     // Before the paths: what's missing from the tree can't be found in it.
     if let Some(error) = lookups.error.take() {
@@ -54,6 +59,36 @@ pub fn emit(program: &lir::Program) -> Result<InkJson, EmitError> {
     })
 }
 
+/// The path ink gives each shuffle in `program`, next to where it was written.
+///
+/// `program` can be part of a story: a path only depends on the knot it's in,
+/// or on all of the root's content.
+///
+/// # Errors
+///
+/// See [`EmitError`].
+pub fn shuffle_paths(program: &lir::Program) -> Result<Vec<(Provenance, String)>, EmitError> {
+    let lookups = Lookups::build(program);
+    let mut root = build_root(&program.root, &lookups);
+    if let Some(error) = lookups.error.take() {
+        return Err(error);
+    }
+    let paths = resolve::paths(&mut root, &lookups.skipped.borrow())?;
+    let mut found = Vec::new();
+    let mut rest = vec![&program.root];
+    while let Some(c) = rest.pop() {
+        rest.extend(&c.children);
+        let shuffles = c.body.iter().any(|stmt| match &stmt.kind {
+            lir::StmtKind::Sequence(seq) => seq.kind.contains(brink_ir::SequenceType::SHUFFLE),
+            _ => false,
+        });
+        if shuffles && let Some(path) = paths.get(&container_token(c.id)) {
+            found.push((c.provenance, path.clone()));
+        }
+    }
+    Ok(found)
+}
+
 // ─── Container tree emission ────────────────────────────────────────
 
 /// Build the root container with inklecate's special wrapping.
@@ -65,8 +100,8 @@ pub fn emit(program: &lir::Program) -> Result<InkJson, EmitError> {
 /// - `inner_container`: anonymous container with root body + non-knot children
 ///   (gathers, choice targets) as inline indexed elements
 /// - `"done"`: root-level done
-/// - metadata object: knots as named content, plus `"global decl"` if present
-fn build_root(root: &lir::Container, program: &lir::Program, lookups: &Lookups) -> Container {
+/// - metadata object: knots as named content; [`emit`] adds `"global decl"`
+fn build_root(root: &lir::Container, lookups: &Lookups) -> Container {
     find_root_end(root, lookups);
     let mut inner = build_flow(root, lookups, true);
     let mut top = BTreeMap::new();
@@ -80,10 +115,6 @@ fn build_root(root: &lir::Container, program: &lir::Program, lookups: &Lookups) 
         }
     }
     resolve::tag(&mut inner.named_content, &container_token(root.id));
-    let global_decl = build_global_decl_container(program, lookups);
-    if !global_decl.contents.is_empty() {
-        top.insert("global decl".into(), Element::Container(global_decl));
-    }
     Container {
         flags: None,
         name: None,

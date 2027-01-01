@@ -658,7 +658,7 @@ The same `path_hash + loop_index` combination always produces the same permutati
 
 ### Container path hash (`path_hash`)
 
-Each `LinkedContainer` carries a `path_hash: i32` — the sum of the Unicode code points of the container's ink path string (e.g., `"knot.stitch"` → sum of char values). This provides a container-specific seed component for shuffle sequences, ensuring different containers produce different random orderings even with the same story seed.
+Each `LinkedContainer` carries a `path_hash: i32` — the sum of the Unicode code points of a path string (e.g., `"knot.stitch"` → sum of char values). For a shuffle it is the path the container has in ink's own layout, so brink picks what ink picks; the compiler lays the story out a second time to find it (#3538, `ProjectDb`'s `shuffle_paths`). Any other container has brink's own path, and nothing at runtime uses its hash. This provides a container-specific seed component for shuffle sequences, ensuring different containers produce different random orderings even with the same story seed.
 
 ## Deterministic RNG
 

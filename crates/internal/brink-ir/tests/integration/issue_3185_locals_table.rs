@@ -100,6 +100,7 @@ fn emit_with_debug_info(program: &lir::Program) -> StoryData {
         program,
         EmitOptions {
             debug_files: Some(&files),
+            ..EmitOptions::default()
         },
     )
     .expect("emit_with_options(debug_info: true) succeeds")

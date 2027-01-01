@@ -2,7 +2,6 @@
 name = "brink-json"
 description = "Types for ink JSON, the format ink's own compiler writes"
 version.workspace = true
-publish = false
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

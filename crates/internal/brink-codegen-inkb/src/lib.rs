@@ -7,7 +7,7 @@ mod debug_info;
 mod expr;
 
 pub use chunk::{ContainerChunk, NameRef, Relocation, UNRESOLVED_NAME_ID};
-pub use debug_info::{DebugFile, EmitOptions};
+pub use debug_info::{DebugFile, EmitOptions, ShufflePaths};
 
 use std::collections::HashMap;
 
@@ -134,6 +134,7 @@ pub fn emit_with_options(
         debug: options
             .debug_files
             .map(|_| debug_info::DebugCollector::new()),
+        shuffle_paths: options.shuffle_paths,
     };
 
     // Build the name index from the existing name table for dedup.
@@ -251,7 +252,7 @@ fn build_struct_shapes(shapes: &[lir::StructShapeDef]) -> Vec<StructShapeDef> {
 
 // ─── Emission state ─────────────────────────────────────────────────
 
-struct EmitState {
+struct EmitState<'a> {
     /// Per-container codegen chunks (FG-4b): each holds a `ContainerDef`
     /// whose bytecode carries [`UNRESOLVED_NAME_ID`] placeholders at every
     /// name-reference site, plus the symbolic relocation table the link
@@ -303,6 +304,8 @@ struct EmitState {
     /// allocation) on the default `emit()` path — the byte-identical
     /// guarantee this section's whole design depends on.
     debug: Option<debug_info::DebugCollector>,
+    /// See [`EmitOptions::shuffle_paths`].
+    shuffle_paths: Option<&'a ShufflePaths>,
 }
 
 /// Intern a string into a story name table, deduping against entries already
@@ -652,7 +655,7 @@ fn walk_container(
     path: &str,
     scope_author_path: &str,
     scope_id: DefinitionId,
-    state: &mut EmitState,
+    state: &mut EmitState<'_>,
 ) {
     // #1673 codegen-boundary uniqueness guard: two containers must never
     // share a `DefinitionId`. This should be structurally impossible — every
@@ -698,6 +701,7 @@ fn walk_container(
     // its own, carrying the container's provenance because no `lir::Stmt`
     // stood behind it.)
     let debug_enabled = state.debug.is_some();
+    let shuffle_paths = state.shuffle_paths;
     let raw_entries: Vec<debug_info::RawDebugEntry> = Vec::new();
 
     // §2.4: which statement in `container.body` (by position) is the
@@ -818,7 +822,12 @@ fn walk_container(
         Vec::new()
     };
 
-    let path_hash: i32 = path.chars().map(|c| c as i32).sum();
+    let hashed = if container.kind == lir::ContainerKind::Sequence {
+        shuffle_paths.and_then(|paths| paths.get(&container.provenance))
+    } else {
+        None
+    };
+    let path_hash: i32 = hashed.map_or(path, |p| p).chars().map(|c| c as i32).sum();
 
     // Scope-owning containers get a human-readable name for the intl pipeline.
     let name = if is_scope_kind(container.kind) {
