@@ -2669,6 +2669,7 @@ version = "0.0.17"
 dependencies = [
  "brink-analyzer",
  "brink-codegen-inkb",
+ "brink-codegen-json",
  "brink-compiler",
  "brink-db",
  "brink-driver",
@@ -2679,6 +2680,7 @@ dependencies = [
  "brink-ide",
  "brink-intl",
  "brink-ir",
+ "brink-json",
  "brink-opt",
  "brink-project-config",
  "brink-runtime",

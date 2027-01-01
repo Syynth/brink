@@ -6692,3 +6692,12 @@
 - **SCOPE:** minor/local
 - **WHAT:** Both release-plz jobs make a token from a GitHub App at the start of each run, with `actions/create-github-app-token`. The App is installed on this repo only, with write access to contents and pull requests. It replaces the `RELEASE_PLZ_TOKEN` personal access token.
 - **WHY:** The personal token expired every three months, and crate releases stopped until someone noticed: the last one expired in October 2026 and was replaced in January 2027. A personal token that never expires would also have worked, but if it leaked it would stay valid until someone revoked it.
+
+## ink's container layout is an option of lowering, used beside brink's own (#3538)
+- **WHEN:** 2027-01-01
+- **PROJECT:** brink
+- **SYSTEM:** brink-ir (`Layout`), brink-frontend-ink, brink-db (`queries/ink_layout.rs`), brink-codegen-json, brink-json; `.ink` and `.brink`
+- **SCOPE:** moderate
+- **WHAT:** Lowering takes a `Layout`. `Layout::Brink` is what every compile uses, and its output doesn't change. `Layout::Ink` builds the containers that ink's compiler would, and `brink-codegen-json` turns those into ink JSON, so the layout can be compared with inkjs's. `brink-codegen-json` and `brink-json`, removed in #548, are back for that. They aren't published, and there is no command that writes ink JSON. Seeding shuffles from this layout is the next step.
+- **WHY:** The approved plan. The ruling above ("Container path hashes stay ink-compatible on both surfaces") left open how to work out ink's paths. A path counts everything ink wrote before it, so it takes the whole layout, and a real second lowering can be checked against ink where a formula for the path can't.
+- **NOT A GLOBAL SWITCH:** the editor keeps results between compiles, so the layout has to be part of what identifies a result.

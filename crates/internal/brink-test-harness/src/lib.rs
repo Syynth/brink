@@ -11,6 +11,7 @@ pub mod explorer;
 pub mod fence;
 pub mod fix;
 pub mod ground_truth;
+pub mod ink_json;
 pub mod inkjs;
 pub mod mutate;
 pub mod opt_fence;
