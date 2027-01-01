@@ -40,6 +40,7 @@
 
 use std::ops::Range;
 
+use brink_db::Language;
 use brink_ir::{LineIndex, SymbolKind};
 use brink_source_info::semantic_tokens::RawToken;
 
@@ -84,7 +85,7 @@ impl TokenCache {
     #[must_use]
     pub fn new(path: &str) -> Self {
         Self {
-            native: !path.ends_with(".ink"),
+            native: Language::of(path) == Language::Native,
             entries: Vec::new(),
             last_recomputed: 0,
             last_segments: 0,

@@ -468,7 +468,7 @@ mod tests {
     /// `hir_spans_doc` entry point end to end, not a code-reading claim.
     ///
     /// `brink-db`'s `projection_query` (`crates/internal/brink-db/src/
-    /// queries/segments.rs`) dispatches on `file_language`: a segment-based
+    /// queries/segments.rs`) dispatches on `Language::of`: a segment-based
     /// walk for `Language::Ink`, a whole-file walk for native — both
     /// composed into the same `Projection` shape `hir_spans_impl` reads.
     /// This test proves that dispatch actually reaches an `.ink` file at

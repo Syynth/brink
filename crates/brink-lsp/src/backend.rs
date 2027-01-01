@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use brink_analyzer::AnalysisResult;
 use brink_db::{AnalysisOptions, Dialect, LintLevel, LintPolicy, TypePolicy};
 use brink_ide::fix::{FixPolicy, Select, hidden_codes};
+use brink_source_tree::Language;
 use brink_syntax::ast::AstNode;
 use tokio::sync::{Notify, watch};
 use tower_lsp::jsonrpc::Result;
@@ -1026,14 +1027,10 @@ fn collect_source_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 /// file watchers register, and the same axis `brink-db`'s own frontend
 /// dispatch splits on (`.brink` → native parser, everything else → ink).
 ///
-/// Delegates to [`brink_db::has_recognized_source_extension`] (issue #2368)
-/// rather than a local, case-sensitive `ext == "ink" || ext == "brink"`
-/// check — a real ink/native file spelled `story.INK`/`main.BRINK` (reachable
-/// on a case-insensitive filesystem, macOS/Windows default) must classify as
-/// source the same as its lowercase spelling.
+/// Upper and lower case mean the same (issue #2368), as on a file system that
+/// ignores case.
 fn is_source_path(path: &std::path::Path) -> bool {
-    path.to_str()
-        .is_some_and(brink_db::has_recognized_source_extension)
+    Language::from_extension(path).is_some()
 }
 
 /// The files an `INCLUDE` path in `path` can name (#3731), each an edit over
@@ -1086,12 +1083,9 @@ fn include_completion_items(
 /// #2134, minor) to tell "an ink prose line that happens to start with `@`"
 /// apart from a real native cue position.
 ///
-/// Delegates to [`brink_db::is_native_source_path`] (issue #2368) — the
-/// shared, case-insensitive seam `brink-db`'s own `file_language` already
-/// implements correctly, rather than a local, case-sensitive `ext ==
-/// "brink"` copy that silently misclassified `.BRINK` as non-native.
+/// Upper and lower case mean the same (issue #2368).
 fn is_native_path(path: &str) -> bool {
-    brink_db::is_native_source_path(path)
+    Language::of(path) == Language::Native
 }
 
 fn lock_db(db: &Arc<Mutex<NativeProjects>>) -> std::sync::MutexGuard<'_, NativeProjects> {

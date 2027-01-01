@@ -368,7 +368,7 @@ fn check_cross_module_refs(
                         // Deliberately dialect-blind (issue #1590 companion
                         // finding): this pass reads only HIR, which never
                         // carries a native/ink frontend tag ("no dialect tag
-                        // near HIR" — see `brink-db`'s `file_language` doc),
+                        // near HIR" — see `brink_source_tree::Language`),
                         // so the message never spells out a concrete import
                         // statement — ink's `IMPORT { name } FROM mod` and
                         // native's `use mod::name;` differ. A consumer that

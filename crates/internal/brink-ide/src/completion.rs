@@ -449,11 +449,7 @@ pub fn include_path_completions<'a>(
         .collect();
     let mut paths: Vec<String> = files
         .into_iter()
-        .filter(|file| {
-            std::path::Path::new(file)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("ink"))
-        })
+        .filter(|file| brink_db::Language::from_extension(file) == Some(brink_db::Language::Ink))
         .filter(|file| *file != including && !file.starts_with("std/"))
         .filter(|file| !included.contains(*file))
         .map(|file| brink_db::compute_relative_path(main, file))

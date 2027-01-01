@@ -13,7 +13,7 @@
 //!
 //! **Dialect** (issue #1590 companion finding): the diagnostic that gates this
 //! offer is dialect-blind (`brink-analyzer` never tags a `.brink` file — see
-//! `brink-db`'s `file_language` doc, "no dialect tag near HIR"), so which
+//! `brink_source_tree::Language`, "no dialect tag near HIR"), so which
 //! syntax to *render* is decided here, the presentation layer, from
 //! [`brink_db::ProjectDb::is_native`] — the same sanctioned per-file signal
 //! `compilation_closure_files`/`per_file_diagnostics_query` already use for

@@ -9,6 +9,7 @@ use std::io::{BufRead, IsTerminal, Write as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use brink_source_tree::Language;
 use clap::{Parser, Subcommand};
 
 /// brink — an Ink compiler and runtime
@@ -752,8 +753,7 @@ type DebuggableProgram = (brink_runtime::Program, Vec<Vec<brink_format::LineEntr
 fn load_program_with_debug_info(
     input: &std::path::Path,
 ) -> Result<DebuggableProgram, Box<dyn std::error::Error>> {
-    let ext = input.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let data = if ext == "ink" || ext == "brink" {
+    let data = if Language::from_extension(input).is_some() {
         let out = compile_entry(
             input,
             None,
@@ -777,7 +777,7 @@ fn load_story_data(
     input: &std::path::Path,
 ) -> Result<brink_format::StoryData, Box<dyn std::error::Error>> {
     let ext = input.extension().and_then(|e| e.to_str()).unwrap_or("");
-    if ext == "ink" || ext == "brink" {
+    if Language::from_extension(input).is_some() {
         // Raw .ink or .brink source — compile in-memory via the native
         // pipeline (no temp artifact written to disk; the `StoryData` goes
         // straight from `compile_entry` to the runtime, exactly like `brink
@@ -1035,10 +1035,7 @@ fn run_fmt(files: &[PathBuf], check: bool, stdin: bool) -> Result<(), Box<dyn st
     // refused run changes nothing.
     let native: Vec<String> = files
         .iter()
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("brink"))
-        })
+        .filter(|path| Language::of(path) == Language::Native)
         .map(|path| path.display().to_string())
         .collect();
     if !native.is_empty() {

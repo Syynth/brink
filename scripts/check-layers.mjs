@@ -29,6 +29,7 @@ export const LANGUAGE_CRATES = [
   "brink-frontend-ink",
   "brink-frontend-native",
   "brink-source-info",
+  "brink-source-tree",
   "brink-project-config",
   "brink-db",
 ];

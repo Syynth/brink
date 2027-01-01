@@ -59,7 +59,7 @@ use brink_compiler::{CompileError, CompileOutput, ResolvedDiagnostic};
 use brink_driver::{AnalysisOptions, Dialect, Driver, LintLevel, TypePolicy};
 use brink_ir::{Diagnostic, HostManifest};
 use brink_project_config::{ConfigError, ProjectConfig, discover_from_entry_in_tree, parse_str_at};
-use brink_source_tree::SourceTree;
+use brink_source_tree::{Language, SourceTree};
 
 // ── Content addressing ───────────────────────────────────────────────
 
@@ -363,7 +363,7 @@ impl Project {
 
         if manifest
             .keys()
-            .any(|key| brink_driver::is_native(Path::new(key)))
+            .any(|key| Language::of(key) == Language::Native)
         {
             mount_stdlib(&mut manifest, &mut inline);
         }
@@ -469,9 +469,6 @@ fn is_dotdot_polluted(key: &str) -> bool {
     key.split('/').any(|segment| segment == "..")
 }
 
-/// The `.brink` native source extension.
-const NATIVE_EXTENSION: &str = "brink";
-
 /// Collect the compilation universe for `entry` as a key→source map.
 ///
 /// Native (`.brink`): the tree *is* the universe — every `.brink` key it
@@ -482,13 +479,10 @@ fn collect_sources(
     tree: &dyn SourceTree,
     entry: &str,
 ) -> Result<BTreeMap<String, String>, LoadError> {
-    if brink_driver::is_native(Path::new(entry)) {
+    if Language::of(entry) == Language::Native {
         let mut map = BTreeMap::new();
         for key in tree.list()? {
-            if Path::new(&key)
-                .extension()
-                .is_none_or(|ext| ext != NATIVE_EXTENSION)
-            {
+            if Language::of(&key) != Language::Native {
                 continue;
             }
             if is_dotdot_polluted(&key) {

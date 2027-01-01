@@ -9,6 +9,7 @@ use brink_analyzer::{
 use brink_format::DefinitionId;
 use brink_ir::suppressions::Suppressions;
 use brink_ir::{Diagnostic, FileId, HirFile, ResolutionMap, SymbolIndex, SymbolManifest};
+use brink_source_tree::Language;
 use brink_syntax::Parse;
 use brink_syntax_native::Parse as NativeParse;
 use salsa::Setter as _;
@@ -759,14 +760,13 @@ impl ProjectDb {
     /// `pub` (issue #1562 review finding) so per-root callers —
     /// `brink-lsp`, which needs the "does this project's dialect axis even
     /// apply" answer for a project root — can ask it of a `FileId` without
-    /// rederiving [`crate::queries::file_language`] themselves. (The
+    /// rederiving [`brink_source_tree::Language`] themselves. (The
     /// off-db `analyze_with_modules` pass this originally served retired
     /// with option A, 2026-08-24; per-root analysis now runs
     /// [`Self::analysis_for_members`].)
     pub fn is_native(&self, id: FileId) -> bool {
-        self.file_path(id).is_some_and(|path| {
-            crate::queries::file_language(path) == crate::queries::Language::Native
-        })
+        self.file_path(id)
+            .is_some_and(|path| Language::of(path) == Language::Native)
     }
 
     /// Which set of rules a file follows. `None` for a file that isn't here.

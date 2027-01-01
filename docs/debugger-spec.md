@@ -49,7 +49,7 @@ until now. It is stated once, here, rather than repeated per ticket:
   too, not only the native studio fixture.
 - **Verified by D9 (#3187), not just assumed**: the studio editor DOES give
   `.ink` files the same HIR-overlay `def_id`-carrying treatment as `.brink`
-  — `brink-db`'s `projection_query` dispatches on `file_language` and both
+  — `brink-db`'s `projection_query` dispatches on `Language::of` and both
   surfaces produce container spans with a `def_id`, proven end to end
   through `EditorSession::hir_spans_doc` for both surfaces in the same test
   (`crates/brink-web/src/editor/spans.rs::ink_files_get_def_id_carrying_hir_spans_like_native_files_do`).
@@ -1003,7 +1003,7 @@ neither invented an answer for here:
    implementing the step-control hooks it needs.
 2. **Whether the studio editor gives `.ink` files the same HIR-overlay
    treatment as `.brink`** (§0) — **verified, not just read, by D9
-   (#3187)**: `brink-db`'s `projection_query` dispatches on `file_language`
+   (#3187)**: `brink-db`'s `projection_query` dispatches on `Language::of`
    and both surfaces produce container spans with a `def_id`, proven end
    to end through `EditorSession::hir_spans_doc` for both surfaces in the
    same test

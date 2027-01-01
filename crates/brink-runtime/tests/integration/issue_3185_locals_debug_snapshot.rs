@@ -255,7 +255,7 @@ flow inner(n: int) {\n\
 /// `brink_compiler::compile*` (the `read_file`-callback entry points) only
 /// drive the `.ink`-surface frontend (`brink-syntax`); the `.brink` native
 /// surface dispatches on the entry path's own extension
-/// (`brink_driver::is_native`) and discovers via `RealFs` off real disk —
+/// (`brink_source_tree::Language`) and discovers via `RealFs` off real disk —
 /// `read_file` is unused for a native entry (`driver.rs`'s own doc) — so,
 /// like `crates/brink-cli/tests/integration/debug_info_flag_cli.rs`'s
 /// `project_dir`/`fs::write` pattern, the fixture is written to a real temp

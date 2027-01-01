@@ -101,6 +101,7 @@ use std::sync::Arc;
 
 use brink_db::AnalysisOptions;
 use brink_ir::{Diagnostic, FileId, HirFile, SymbolManifest, suppressions::Suppressions};
+use brink_source_tree::Language;
 use brink_syntax::Parse;
 use brink_syntax_native::Parse as NativeParse;
 
@@ -220,13 +221,9 @@ impl NativeRootsContext {
 /// files always resolve to [`NativeProjectKey::Default`] (ink's own project
 /// extent is INCLUDE-reachability, out of this issue's scope).
 ///
-/// Delegates to [`brink_db::is_native_source_path`] (issue #2368) rather
-/// than its own, case-sensitive `ext == "brink"` copy — the same fix as
-/// `backend.rs`'s function of the same name, so a native root-discovery
-/// classification and the top-level tracking classification never disagree
-/// on a differently-cased path.
+/// Upper and lower case mean the same (issue #2368).
 fn is_native_path(path: &str) -> bool {
-    brink_db::is_native_source_path(path)
+    Language::of(path) == Language::Native
 }
 
 /// Every `brink.toml` reachable by walking `roots` **downward** (siblings,

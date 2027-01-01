@@ -53,6 +53,26 @@ const GREETING_ENTRY: &str = "flow main() {\n  Hello, native world. -> END\n}\n"
 /// admits this file as part of the project universe, the compile fails.
 const UNPARSEABLE: &str = "flow ( this is not valid brink syntax at all {{{\n";
 
+/// A file system that ignores case can list `scene.brink` as `SCENE.BRINK`.
+/// That used to be compiled as ink, so its code became story text (#3870).
+#[test]
+fn an_upper_case_extension_is_still_brink() {
+    let dir = project_dir("upper-case");
+    let entry = write(&dir, "SCENE.BRINK", GREETING_ENTRY);
+    let input = write(&dir, "choices.txt", "");
+    let out = brink()
+        .arg("play")
+        .arg(&entry)
+        .arg("--input")
+        .arg(&input)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{out:?}");
+    assert!(said.contains("Hello, native world."), "{said}");
+    assert!(!said.contains("flow main"), "{said}");
+}
+
 /// Regression for issue #1949: `brink play scene.brink` must compile and run
 /// directly — no `brink compile … -o … && brink play …` two-step. An empty
 /// `--input` choices file drives batch mode without needing a live terminal,

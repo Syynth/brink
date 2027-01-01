@@ -14,6 +14,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
+use brink_db::Language;
 use brink_gpui_model::binder_order::{self, BinderOrder};
 use brink_gpui_model::cues::CueLine;
 use brink_gpui_model::play::{PlayCommand, PlayOutcome};
@@ -1116,11 +1117,7 @@ impl Project {
     /// `.brink` one, like the session's own (`ProjectDb::set_library`).
     #[must_use]
     pub fn library(&self) -> &'static [(&'static str, &'static str)] {
-        let is_native = |path: &String| {
-            Path::new(path)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("brink"))
-        };
+        let is_native = |path: &String| Language::of(path) == Language::Native;
         if self.files.iter().any(is_native) {
             brink_gpui_model::library_sources()
         } else {

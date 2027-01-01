@@ -67,12 +67,12 @@ crate, and a new `if` on the language.
 
 Each step is a pull request and leaves everything working.
 
-**1. One answer to "which language is this file?"** `brink-db` has the right test,
-but it is private. `brink-driver`, `brink-cli`, `brink-web` and `brink-gpui` have
-their own. Make one public and use it everywhere. Fixes #3870 and the tools' part
-of #3859.
+**1. One answer to "which language is this file?"** *Done.*
+`brink_source_tree::Language` is the only test of a path in the Rust crates.
+`brink-driver`, `brink-cli` and `brink-gpui` had their own, and some minded upper
+case. The TypeScript packages still look at file names themselves (#3859).
 
-*Behaviour:* `.BRINK` is compiled as `.brink`.
+*Behaviour:* `.BRINK` is compiled as `.brink` (#3870).
 
 **2. The two tools crates, and a `.brink` formatter.** `brink-fmt` becomes part of
 `brink-tools-ink`. The new formatter only changes indentation (#3858). The command

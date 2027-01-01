@@ -30,6 +30,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use brink_db::Language;
 use brink_ide::session::IdeSession;
 
 use crate::cues::CueLine;
@@ -1111,8 +1112,7 @@ fn collect_sources(dir: &Path, root: &Path, out: &mut Vec<String>) {
             }
             continue;
         }
-        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-        if (ext == "brink" || ext == "ink")
+        if Language::from_extension(&path).is_some()
             && let Ok(rel) = path.strip_prefix(root)
         {
             out.push(rel.to_string_lossy().replace('\\', "/"));

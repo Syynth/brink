@@ -11,6 +11,8 @@ use brink_analyzer::{ExternalCheckSeverity, HostChecks, SemanticTypeDiagnosticSe
 use brink_ir::{DiagnosticCode, HostManifest};
 use brink_project_config::{ConfigWarning, Dialect, LintLevel, ProjectConfig, TypePolicy};
 
+use brink_source_tree::Language;
+
 use crate::{LintPolicy, resolve_type_policy};
 
 /// Tooling options for analysis: the registered host manifest and the
@@ -554,9 +556,7 @@ fn validate_conventions_preset(pointer: &str, presets: &[&str]) -> Result<(), Co
 pub fn is_path_shaped_conventions_pointer(pointer: &str) -> bool {
     pointer.contains('/')
         || pointer.contains('\\')
-        || std::path::Path::new(pointer)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("brink"))
+        || Language::from_extension(pointer) == Some(Language::Native)
 }
 
 #[cfg(test)]

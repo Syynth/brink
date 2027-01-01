@@ -25,6 +25,7 @@
 //! parse puts the form out of action, with the reason; fixing the file is
 //! the way back.
 
+use brink_db::Language;
 use brink_gpui_model::worker::DraftGlob;
 use brink_gpui_shell::settings_modal::{setting_group, setting_row};
 use brink_project_config::edit::{ConfigDocument, EditError};
@@ -364,7 +365,7 @@ impl GeneralSection {
         };
         let brink_files: Vec<String> = files
             .iter()
-            .filter(|f| f.ends_with(".brink"))
+            .filter(|f| Language::of(f) == Language::Native)
             .cloned()
             .collect();
         self.syncing = true;

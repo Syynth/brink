@@ -4214,7 +4214,7 @@ mod tests {
     // ³ Outline and navigation have no `is_native` branch in the brink-web
     //   layer at all: they read `hir`/`manifest`/`analysis`, whose native
     //   dispatch happens one layer down in `brink_db::queries`'
-    //   `raw_lowered_query` (`file_language(..)` selecting
+    //   `raw_lowered_query` (`Language::of(..)` selecting
     //   `lower_native_file` over `lower_file`). The handle-level risk #2501
     //   names — a `.brink` file opened through a document handle silently
     //   falling back to ink-only parsing — is therefore real but not
