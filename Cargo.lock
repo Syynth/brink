@@ -2529,6 +2529,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "brink-json"
+version = "0.0.17"
+dependencies = [
+ "bitflags 2.13.0",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "brink-lsp"
 version = "0.0.17"
 dependencies = [
