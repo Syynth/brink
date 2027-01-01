@@ -143,8 +143,8 @@ flowchart TD
   too. #3859; symptoms: #3857, #3870.
 - **`brink-ide` treats ink as the default.** Functions that parse text as ink
   accept `.brink` text too. #3860; symptoms: #3852, #3856.
-- **`brink-fmt` only knows ink**, and `brink fmt` runs it on `.brink` files
-  anyway. #3855 (stop the damage), #3858 and #1730 (a native formatter).
+- **`brink-fmt` only knows ink**, so `brink fmt` refuses `.brink` files.
+  #3858 and #1730 (a native formatter).
 - **`bevy-brink` can load `.ink` source files but not `.brink`.** Its source
   loader registers only the `ink` extension.
 - **`brink-ir` contains more than the IR.** #3861.
