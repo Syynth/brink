@@ -332,6 +332,9 @@ fn classify_node(
                     } else {
                         mark_logic_block_span(&child, line_starts, lines);
                     }
+                } else if spans_lines(&child) {
+                    // A block in a string: `render()` writes one line here.
+                    mark_verbatim_span(&child, line_starts, lines);
                 } else if line_idx < lines.len() {
                     lines[line_idx].kind = LineKind::Logic;
                     // Single-line `~ expr` form (issue #858): carry the
