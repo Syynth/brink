@@ -2456,6 +2456,7 @@ name = "brink-gen"
 version = "0.0.17"
 dependencies = [
  "brink-compiler",
+ "brink-format",
  "brink-opt",
  "brink-respell",
  "brink-runtime",
