@@ -2435,6 +2435,7 @@ name = "brink-frontend-ink"
 version = "0.0.17"
 dependencies = [
  "brink-ir",
+ "brink-source-tree",
  "brink-syntax",
  "rowan",
 ]
@@ -2456,6 +2457,7 @@ name = "brink-gen"
 version = "0.0.17"
 dependencies = [
  "brink-compiler",
+ "brink-format",
  "brink-opt",
  "brink-respell",
  "brink-runtime",

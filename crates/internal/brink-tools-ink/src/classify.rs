@@ -9,7 +9,7 @@
 use brink_syntax::ParseError;
 use brink_syntax::syntax_kind::SyntaxKind;
 use brink_syntax::{SyntaxNode, SyntaxToken};
-use rowan::NodeOrToken;
+use rowan::{NodeOrToken, TextSize};
 
 use crate::depth::{build_line_starts, line_for_offset};
 
@@ -68,20 +68,15 @@ pub(crate) struct ClassifiedLine {
     pub(crate) start: usize,
     /// Byte offset one past the end of this line (excluding newline).
     pub(crate) end: usize,
+    /// [`end`](Self::end) without the spaces at the end of the line, unless the
+    /// story prints them.
+    pub(crate) text_end: usize,
     /// Indentation depth from HIR structure.
     pub(crate) depth: u32,
-    /// Nothing but spaces and comments follows the `]` of a choice. A space
-    /// at the end of such a line prints an empty line when it's chosen.
-    pub(crate) ends_with_bracket: bool,
     /// The `LOGIC_LINE` CST node for a [`LineKind::LogicBlock`] or
     /// single-line [`LineKind::Logic`] line, or the `STRUCT_DECL` CST node
     /// for a [`LineKind::StructDecl`] line — `None` for every other kind.
     pub(crate) cst_node: Option<SyntaxNode>,
-}
-
-/// What ink skips around a line. Other Unicode spaces are text.
-pub(crate) fn is_space(c: char) -> bool {
-    matches!(c, ' ' | '\t')
 }
 
 /// Classify every line in the source by walking the CST, using HIR depth map.
@@ -117,8 +112,8 @@ pub(crate) fn classify_lines(
                 kind: LineKind::Blank,
                 start,
                 end,
+                text_end: text_end(source, root, start, end),
                 depth: depth_map.get(i).copied().unwrap_or(0),
-                ends_with_bracket: false,
                 cst_node: None,
             }
         })
@@ -130,13 +125,11 @@ pub(crate) fn classify_lines(
     // Walk CST to classify line kinds (but depth comes from HIR).
     classify_node(root, &line_starts, errors, &mut lines);
 
-    mark_bracket_ends(root, &line_starts, &mut lines);
-
     // Check for lines that are still Blank but have non-whitespace content.
     for line in &mut lines {
         if line.kind == LineKind::Blank {
             let text = &source[line.start..line.end];
-            if !text.trim_matches(is_space).is_empty() {
+            if !text.trim().is_empty() {
                 line.kind = LineKind::Other;
             }
         }
@@ -145,35 +138,31 @@ pub(crate) fn classify_lines(
     lines
 }
 
-/// Set [`ClassifiedLine::ends_with_bracket`].
-fn mark_bracket_ends(root: &SyntaxNode, line_starts: &[usize], lines: &mut [ClassifiedLine]) {
-    for bracket in root.descendants() {
-        if bracket.kind() != SyntaxKind::CHOICE_BRACKET_CONTENT {
-            continue;
-        }
-        let Some(close) = bracket.last_token() else {
-            continue;
-        };
-        if close.kind() != SyntaxKind::R_BRACKET {
-            continue;
-        }
-        let mut last = close;
-        let mut next = last.next_token();
-        while let Some(token) = next.take_if(|token| {
-            matches!(
-                token.kind(),
-                SyntaxKind::WHITESPACE | SyntaxKind::BLOCK_COMMENT
-            )
-        }) {
-            next = token.next_token();
-            last = token;
-        }
-        if next.is_none_or(|token| token.kind() == SyntaxKind::NEWLINE) {
-            let line = line_for_offset(line_starts, last.text_range().end().into());
-            if let Some(line) = lines.get_mut(line) {
-                line.ends_with_bracket = true;
-            }
-        }
+/// Where the line from `start` to `end` ends without the spaces at its end.
+/// Two kinds of those are printed and have to stay (#3908): the ones after a
+/// choice's text or its `]`, and an escaped one (`\\ `).
+fn text_end(source: &str, root: &SyntaxNode, start: usize, end: usize) -> usize {
+    let trimmed = start + source[start..end].trim_end().len();
+    let printed = || {
+        let last = root
+            .token_at_offset(TextSize::try_from(end).ok()?)
+            .left_biased()?;
+        let text = last.parent()?;
+        let printed = last.kind() == SyntaxKind::WHITESPACE
+            && match text.kind() {
+                SyntaxKind::ESCAPE => true,
+                SyntaxKind::TEXT => matches!(
+                    text.parent()?.kind(),
+                    SyntaxKind::CHOICE_START_CONTENT | SyntaxKind::CHOICE_INNER_CONTENT
+                ),
+                _ => false,
+            };
+        Some(printed)
+    };
+    if trimmed < end && printed() == Some(true) {
+        end
+    } else {
+        trimmed
     }
 }
 
@@ -292,6 +281,11 @@ fn classify_node(
             }
             continue;
         }
+        // So is the space or the comment after a header or a line of text, and
+        // the parser takes the end of that line for an empty one.
+        if child.kind() == SyntaxKind::EMPTY_LINE && !starts_line(&child) {
+            continue;
+        }
 
         match child.kind() {
             SyntaxKind::KNOT_HEADER => {
@@ -401,10 +395,8 @@ fn classify_node(
                     mark_struct_decl_span(&child, line_starts, lines);
                 }
             }
-            // It can also be the end of a line with text, as in `- {x} ` with
-            // a space at the end.
             SyntaxKind::EMPTY_LINE => {
-                if line_idx < lines.len() && starts_line(&child) {
+                if line_idx < lines.len() {
                     lines[line_idx].kind = LineKind::Blank;
                 }
             }
@@ -488,6 +480,7 @@ fn mark_verbatim_span(node: &SyntaxNode, line_starts: &[usize], lines: &mut [Cla
     // indentation (review finding on #610).
     lines[start_line].start = line_starts[start_line];
     lines[start_line].end = range.end().into();
+    lines[start_line].text_end = lines[start_line].end;
     lines[start_line].cst_node = None;
     let last = end_line.min(lines.len() - 1);
     for line in &mut lines[start_line + 1..=last] {

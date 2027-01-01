@@ -7,11 +7,10 @@
 use brink_syntax::SyntaxElement;
 use brink_syntax::SyntaxNode;
 use brink_syntax::syntax_kind::SyntaxKind;
-use rowan::NodeOrToken;
+use rowan::{NodeOrToken, TextSize};
 
 use crate::classify::ClassifiedLine;
 use crate::classify::LineKind;
-use crate::classify::is_space;
 
 #[expect(clippy::too_many_lines)]
 pub(crate) fn render(source: &str, lines: &[ClassifiedLine], indent: &str) -> String {
@@ -19,7 +18,7 @@ pub(crate) fn render(source: &str, lines: &[ClassifiedLine], indent: &str) -> St
     let mut consecutive_blanks: u32 = 0;
 
     for (i, line) in lines.iter().enumerate() {
-        let raw = &source[line.start..line.end];
+        let raw = &source[line.start..line.text_end];
 
         match &line.kind {
             LineKind::Blank => {
@@ -31,7 +30,7 @@ pub(crate) fn render(source: &str, lines: &[ClassifiedLine], indent: &str) -> St
             }
             LineKind::BlockComment => {
                 consecutive_blanks = 0;
-                out.push_str(trim_line_end(raw, line.ends_with_bracket));
+                out.push_str(raw);
                 out.push('\n');
                 continue;
             }
@@ -58,29 +57,26 @@ pub(crate) fn render(source: &str, lines: &[ClassifiedLine], indent: &str) -> St
         }
 
         consecutive_blanks = 0;
-        let text = trim_line_end(raw, line.ends_with_bracket).trim_start_matches(is_space);
 
         match &line.kind {
             LineKind::KnotHeader => {
-                out.push_str(&format_knot_header(raw));
-                out.push('\n');
+                push_header(raw, format_knot_header, &mut out);
             }
             LineKind::StitchHeader => {
                 let indent = indent.repeat(line.depth as usize);
                 out.push_str(&indent);
-                out.push_str(&format_stitch_header(raw));
-                out.push('\n');
+                push_header(raw, format_stitch_header, &mut out);
             }
             LineKind::Choice { depth } => {
                 let indent = indent.repeat(line.depth as usize);
                 out.push_str(&indent);
-                out.push_str(&format_choice(text, *depth));
+                out.push_str(&format_choice(raw, *depth));
                 out.push('\n');
             }
             LineKind::Gather { .. } => {
                 let indent = indent.repeat(line.depth as usize);
                 out.push_str(&indent);
-                out.push_str(&format_gather(text));
+                out.push_str(&format_gather(raw));
                 out.push('\n');
             }
             LineKind::Logic => {
@@ -102,7 +98,7 @@ pub(crate) fn render(source: &str, lines: &[ClassifiedLine], indent: &str) -> St
             LineKind::Content | LineKind::Tag | LineKind::Comment | LineKind::Other => {
                 let indent = indent.repeat(line.depth as usize);
                 out.push_str(&indent);
-                out.push_str(text);
+                out.push_str(raw.trim_start());
                 out.push('\n');
             }
             LineKind::Declaration => {
@@ -198,20 +194,6 @@ pub(crate) fn render(source: &str, lines: &[ClassifiedLine], indent: &str) -> St
 
 // ── Per-line formatters ─────────────────────────────────────────────
 
-/// `raw` without the spaces at its end, except one that changes what the
-/// story prints: an escaped one, or one after a choice's `]`
-/// ([`ClassifiedLine::ends_with_bracket`]).
-fn trim_line_end(raw: &str, ends_with_bracket: bool) -> &str {
-    let text = raw.trim_end_matches(is_space);
-    let backslashes = text.len() - text.trim_end_matches('\\').len();
-    if text.len() < raw.len() && (ends_with_bracket || backslashes % 2 == 1) {
-        // Spaces and tabs are one byte each.
-        &raw[..=text.len()]
-    } else {
-        text
-    }
-}
-
 /// Format a module `IMPORT` statement (M-4, docs/modules-spec.md §2/§9) with
 /// canonical inner spacing.
 ///
@@ -264,6 +246,18 @@ fn normalize_import_code(code: &str) -> Option<String> {
         }
         Some(format!("IMPORT {rest}"))
     }
+}
+
+/// Write the line of a knot or stitch header. `format` gets it without the
+/// comment after it, which stays as it is.
+fn push_header(raw: &str, format: fn(&str) -> String, out: &mut String) {
+    let header = raw.find("//").unwrap_or(raw.len());
+    out.push_str(&format(&raw[..header]));
+    if header < raw.len() {
+        out.push(' ');
+        out.push_str(&raw[header..]);
+    }
+    out.push('\n');
 }
 
 /// Format a knot header: `=== name ===` or `=== function name(params) ===`
@@ -332,8 +326,10 @@ fn format_stitch_header(raw: &str) -> String {
 }
 
 /// Format a choice line: `{bullets} {rest}`
-fn format_choice(text: &str, depth: u32) -> String {
-    let mut chars = text.chars().peekable();
+fn format_choice(raw: &str, depth: u32) -> String {
+    let trimmed = raw.trim_start();
+
+    let mut chars = trimmed.chars().peekable();
     let mut bullet_count = 0u32;
     let mut bullet_char = '*';
     while let Some(&c) = chars.peek() {
@@ -341,10 +337,10 @@ fn format_choice(text: &str, depth: u32) -> String {
             bullet_char = c;
             bullet_count += 1;
             chars.next();
-        } else if is_space(c) && bullet_count > 0 {
+        } else if c.is_whitespace() && bullet_count > 0 {
             // Peek ahead: if the next non-whitespace is another bullet, skip.
             let rest: String = chars.clone().collect();
-            let next_non_ws = rest.trim_start_matches(is_space).chars().next();
+            let next_non_ws = rest.trim_start().chars().next();
             if next_non_ws == Some('*') || next_non_ws == Some('+') {
                 chars.next();
             } else {
@@ -360,7 +356,7 @@ fn format_choice(text: &str, depth: u32) -> String {
     }
 
     let rest: String = chars.collect();
-    let rest = rest.trim_start_matches(is_space);
+    let rest = rest.trim_start();
 
     let bullets: String = std::iter::repeat_n(bullet_char, bullet_count as usize).collect();
 
@@ -372,15 +368,17 @@ fn format_choice(text: &str, depth: u32) -> String {
 }
 
 /// Format a gather line: `{dashes} {rest}`
-fn format_gather(text: &str) -> String {
+fn format_gather(raw: &str) -> String {
+    let trimmed = raw.trim_start();
+
     // The last dash of `-->k` belongs to the divert.
-    let run = text.len() - text.trim_start_matches('-').len();
-    let dash_count = if text[run..].starts_with('>') {
+    let run = trimmed.len() - trimmed.trim_start_matches('-').len();
+    let dash_count = if trimmed[run..].starts_with('>') {
         run.saturating_sub(1)
     } else {
         run
     };
-    let rest = text[dash_count..].trim_start_matches(is_space);
+    let rest = trimmed[dash_count..].trim_start();
     let dashes = "-".repeat(dash_count.max(1));
 
     if rest.is_empty() {
@@ -395,7 +393,7 @@ fn format_gather(text: &str) -> String {
 /// retokenizes through the CST instead of passing the source text through
 /// unchanged.
 fn format_logic(raw: &str) -> String {
-    let trimmed = raw.trim();
+    let trimmed = raw.trim_start();
     let rest = trimmed.strip_prefix('~').unwrap_or(trimmed).trim();
 
     if rest.is_empty() {
@@ -473,6 +471,9 @@ fn block_indent(base_indent: &str, level: u32) -> String {
 /// parenthesized expression) are kept verbatim with a single space on each
 /// side. Node boundaries are transparent; only tokens contribute text.
 ///
+/// A string is emitted as it is written, with the logic in it: every space
+/// in there can end up in the story (#3908).
+///
 /// Two exceptions to the "collapse to one space" rule:
 /// - Whitespace directly touching a `.` field-access dot, or a `[`/`]` index
 ///   bracket, collapses to *zero* space instead — `party [ leader ] . hp`
@@ -489,31 +490,27 @@ fn block_indent(base_indent: &str, level: u32) -> String {
 ///   and one space after, regardless of source spacing. This canonicalizes
 ///   `name:type` to `name: type` uniformly across parameters, declarations,
 ///   and logic lines.
-///
-/// A string is copied whole, logic in it included: its spaces are printed.
 fn join_token_text(elems: impl Iterator<Item = SyntaxElement>) -> String {
     let mut out = String::new();
     let mut pending_space = false;
     let mut last_kind: Option<SyntaxKind> = None;
-    let mut string_end = None;
+    let mut string_end = TextSize::new(0);
     for elem in elems {
-        // What's in a string that is already copied.
-        if string_end.is_some_and(|end| elem.text_range().end() <= end) {
+        if elem.text_range().start() < string_end {
             continue;
         }
         let tok = match elem {
             NodeOrToken::Token(tok) => tok,
             NodeOrToken::Node(node) => {
                 if node.kind() == SyntaxKind::STRING_LIT {
-                    let after_dot_or_bracket =
-                        matches!(last_kind, Some(SyntaxKind::DOT | SyntaxKind::L_BRACKET));
-                    if pending_space && !after_dot_or_bracket {
+                    let after = matches!(last_kind, Some(SyntaxKind::DOT | SyntaxKind::L_BRACKET));
+                    if pending_space && !after {
                         out.push(' ');
                     }
                     pending_space = false;
                     out.push_str(&node.text().to_string());
                     last_kind = Some(SyntaxKind::STRING_LIT);
-                    string_end = Some(node.text_range().end());
+                    string_end = node.text_range().end();
                 }
                 continue;
             }
@@ -787,10 +784,31 @@ fn render_header_stmt(
     out.push_str("}\n");
 }
 
+/// Render a STRUCT declaration and the comments after its `}`.
+pub(crate) fn render_struct_decl(node: &SyntaxNode, base_indent: &str, indent: &str) -> String {
+    let mut out = render_struct_body(node, base_indent, indent);
+    let comments = node
+        .children_with_tokens()
+        .skip_while(|e| e.kind() != SyntaxKind::R_BRACE)
+        .filter(|e| {
+            matches!(
+                e.kind(),
+                SyntaxKind::LINE_COMMENT | SyntaxKind::BLOCK_COMMENT
+            )
+        });
+    for comment in comments {
+        out.truncate(out.trim_end().len());
+        out.push(' ');
+        out.push_str(comment.to_string().trim_end());
+        out.push('\n');
+    }
+    out
+}
+
 /// Render a STRUCT declaration (TM-4b, docs/typed-mode-spec.md §6). For
 /// single-line structs, output as-is; for multiline structs, format like
 /// blocks with proper field indentation and trailing commas on each field.
-pub(crate) fn render_struct_decl(node: &SyntaxNode, base_indent: &str, indent: &str) -> String {
+fn render_struct_body(node: &SyntaxNode, base_indent: &str, indent: &str) -> String {
     // Collect field declarations to determine multiline status and content.
     let fields: Vec<SyntaxNode> = node
         .children()
@@ -886,8 +904,8 @@ fn struct_decl_name(node: &SyntaxNode) -> String {
 /// comments.
 fn render_struct_body_multiline(
     node: &SyntaxNode,
-    open_offset: rowan::TextSize,
-    close_offset: rowan::TextSize,
+    open_offset: TextSize,
+    close_offset: TextSize,
     field_indent: &str,
     out: &mut String,
 ) {

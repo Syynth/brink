@@ -6708,3 +6708,11 @@
 - **SCOPE:** moderate
 - **WHAT:** `Ty::List` holds the id of the declaration, as `Ty::Struct` does, so the `Mood` of two files are two types. The `Mood` in `List<Mood>` has to be one that the file can use: a private one is `E087`, one that isn't imported `E025`. In the compiled story a list value names the list that declares its items, and `Mood(2)` carries the list instead of its name.
 - **WHY:** The approved plan. One file's `Mood` was accepted as the other's, and `Mood(2)` gave an item of whichever `Mood` came first.
+
+## Formatting never changes what a story prints
+- **WHEN:** 2027-01-01
+- **PROJECT:** brink
+- **SYSTEM:** brink-tools-ink (`brink fmt`); `.ink`; #3908
+- **SCOPE:** moderate
+- **WHAT:** **(1)** RULED: `brink fmt` keeps the space at the end of a choice, so a formatted line can end in one. The same goes for an escaped space, and for everything in a string. **(2)** Every ink story in `tests/` must compile to the same story after formatting, and formatting it again must change nothing (`formatted_corpus.rs` in brink-gen).
+- **WHY:** The ruling is the maintainer's. The space shows when the player picks the choice, so removing it ran words together. The formatter used to change what about a dozen of the stories in `tests/` print, and a second pass changed 215 files again.

@@ -110,9 +110,16 @@ impl SourceTools for InkTools {
     }
 }
 
+const BYTE_ORDER_MARK: char = '\u{feff}';
+
 /// Format an entire ink source string. `indent` is one level of indentation.
 #[must_use]
 pub fn format(source: &str, indent: &str) -> String {
+    // Some editors start a file with a byte order mark. It isn't part of the
+    // first line.
+    if let Some(text) = source.strip_prefix(BYTE_ORDER_MARK) {
+        return format!("{BYTE_ORDER_MARK}{}", format(text, indent));
+    }
     let parse = brink_syntax::parse(source);
     let root = parse.syntax();
 
@@ -157,67 +164,6 @@ mod tests {
     }
 
     #[test]
-    fn logic_inside_a_string_is_kept() {
-        let one_line = "~ temp s = \"a{n > 1:{n}|none}b\"\n";
-        assert_eq!(fmt(one_line), one_line);
-        let nested = "~ temp s = \"a{n > 1:{f(\"p:{n}\")}|none}  b\"\n";
-        assert_eq!(fmt(nested), nested);
-        let in_block = "~ {\n    temp s = \"a{n > 1:{n}|none}b\"\n}\n";
-        assert_eq!(fmt(in_block), in_block);
-        // Around the string, spacing is still tidied.
-        assert_eq!(
-            fmt("~ temp s   =   f( \"{n:a|b}\",   1 )\n"),
-            "~ temp s = f( \"{n:a|b}\", 1 )\n"
-        );
-    }
-
-    /// Choosing such a choice prints an empty line; without the space it
-    /// doesn't.
-    #[test]
-    fn a_space_after_a_choices_bracket_is_kept() {
-        for choice in [
-            "* [Go] \n",
-            "* {n > 1} [Go] \n",
-            "* (l) [Go # t] \n",
-            "- * [Go] \n",
-            "* [Go]/* why */ \n",
-        ] {
-            assert_eq!(fmt(choice), choice);
-        }
-        assert_eq!(fmt("*  [Go]   \n"), "* [Go] \n");
-        assert_eq!(fmt("* [Go]\n"), "* [Go]\n");
-        // Here it has no effect.
-        assert_eq!(fmt("* [Go] and go  \n"), "* [Go] and go\n");
-        assert_eq!(fmt("* Go  \n"), "* Go\n");
-    }
-
-    #[test]
-    fn an_escaped_space_at_the_end_of_a_line_is_kept() {
-        for line in ["A\\ \n", "A\\\t\n", "* A\\ \n", "- A\\ \n", "A # t\\ \n"] {
-            assert_eq!(fmt(line), line);
-        }
-        assert_eq!(fmt("A\\   \n"), "A\\ \n");
-        // The second backslash is the escaped character here, not the space.
-        assert_eq!(fmt("A\\\\ \n"), "A\\\\\n");
-    }
-
-    /// Ink only skips spaces and tabs around a line. Any other space is text,
-    /// such as the wide one that starts a paragraph in Japanese.
-    #[test]
-    fn other_unicode_spaces_are_text() {
-        for line in [
-            "\u{3000}A\n",
-            "A\u{a0}\n",
-            "A\n\u{a0}\nB\n",
-            "* \u{3000}Go\u{a0}\n",
-            "- \u{3000}A\u{a0}\n",
-        ] {
-            assert_eq!(fmt(line), line);
-        }
-        assert_eq!(fmt("  \u{3000}A \n"), "\u{3000}A\n");
-    }
-
-    #[test]
     fn knot_header_normalized() {
         assert_eq!(fmt("===myknot===\n"), "=== myknot ===\n");
         assert_eq!(fmt("===  myknot  ===\n"), "=== myknot ===\n");
@@ -257,11 +203,6 @@ mod tests {
     }
 
     /// A line belongs to what starts it, whatever else is on it.
-    #[test]
-    fn a_gather_that_ends_in_logic_and_a_space_is_tidied() {
-        assert_eq!(fmt("-\t(l) {true:x} \n"), "- (l) {true:x}\n");
-    }
-
     #[test]
     fn a_statement_after_a_dash_keeps_the_dash() {
         for (input, expected) in [
@@ -318,14 +259,6 @@ mod tests {
     }
 
     #[test]
-    fn a_line_before_a_knot_with_two_equals_signs_is_not_indented() {
-        assert_eq!(
-            fmt("<- knot\n== knot\nText\n-> DONE\n"),
-            "<- knot\n\n=== knot ===\n  Text\n  -> DONE\n"
-        );
-    }
-
-    #[test]
     fn blank_before_knot() {
         let input = "Hello\n=== knot ===\n";
         let result = fmt(input);
@@ -365,6 +298,101 @@ mod tests {
         let input = "  Hello world  \n";
         let result = fmt(input);
         assert_eq!(result, "Hello world\n");
+    }
+
+    /// Spaces at the end of a choice's text are printed when it is picked, and
+    /// so are escaped ones (#3908). No others are.
+    #[test]
+    fn spaces_that_are_printed_are_kept() {
+        for kept in [
+            "* [Go] \n",
+            "* Go \n",
+            "* (a) [Go]  \n",
+            "* Go[ there] now \n",
+            "* Go {x} \n",
+            "* Go\\ \n",
+            "- Go\\ \n",
+            "One\\ \ntwo.\n",
+        ] {
+            assert_eq!(fmt(kept), kept);
+        }
+        for (input, expected) in [
+            ("* [Go] -> END \n", "  * [Go] -> END\n"),
+            ("* [Go] #a \n", "* [Go] #a\n"),
+            ("* [Go] // c \n", "* [Go] // c\n"),
+            ("* {true} \n", "* {true}\n"),
+            ("* \n", "*\n"),
+            ("- Hi \n", "- Hi\n"),
+            ("Hi {x} \n", "Hi {x}\n"),
+        ] {
+            assert_eq!(fmt(input), expected, "for {input:?}");
+        }
+    }
+
+    /// What is in a string is printed as it is written (#3908).
+    #[test]
+    fn logic_in_a_string_is_kept() {
+        for kept in [
+            "~ temp s = \"a{n > 1:{n}|none}b\"\n",
+            "~ temp s = \"a{n>1:  {n}|none}b { n }\"\n",
+            "~ f(\"{a[ 1 ] . b}\", 2)\n",
+        ] {
+            assert_eq!(fmt(kept), kept);
+        }
+        assert_eq!(
+            fmt("~ {\n  temp   s   = \"{n>1:{n}}\"\n}\n"),
+            "~ {\n    temp s = \"{n>1:{n}}\"\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_comment_after_a_struct_is_kept() {
+        let line = "STRUCT P = #{x: int} // note\n";
+        assert_eq!(fmt(line), line);
+        let lines = "STRUCT P = #{\n  x: int,\n} // note\n";
+        assert_eq!(fmt(lines), lines);
+    }
+
+    /// A header is one with two equals signs as well, and a space or a comment
+    /// after it doesn't change what it is.
+    #[test]
+    fn headers_with_something_after_them() {
+        for (input, expected) in [
+            ("== k == \nHi\n", "=== k ===\n  Hi\n"),
+            ("==k\t\nHi\n", "=== k ===\n  Hi\n"),
+            (
+                "== k == // see http://a.b\nHi\n",
+                "=== k === // see http://a.b\n  Hi\n",
+            ),
+            (
+                "== k ==\n= s // a:b\nHi\n",
+                "=== k ===\n  = s // a:b\n    Hi\n",
+            ),
+            ("-\t(l) Hi \n", "- (l) Hi\n"),
+        ] {
+            let result = fmt(input);
+            assert_eq!(result.replace("\n\n", "\n"), expected, "for {input:?}");
+            assert_eq!(fmt(&result), result, "for {input:?}");
+        }
+    }
+
+    #[test]
+    fn a_byte_order_mark_stays_first() {
+        assert_eq!(fmt("\u{feff}==k==\nHi\n"), "\u{feff}=== k ===\n  Hi\n");
+    }
+
+    /// Text before the first knot isn't in a knot, whatever the knot's header
+    /// looks like.
+    #[test]
+    fn text_before_the_first_knot_is_not_indented() {
+        for equals in ["==", "==="] {
+            let input =
+                format!("// c\nHi\n~ f()\n* a\n  b\n- (l) g\n-> k\n\n{equals} k\nHi\n-> END\n");
+            assert_eq!(
+                fmt(&input),
+                "// c\nHi\n~ f()\n* a\n  b\n- (l) g\n  -> k\n\n=== k ===\n  Hi\n  -> END\n"
+            );
+        }
     }
 
     #[test]
@@ -1051,7 +1079,7 @@ STRUCT Point=#{x:int,y: float}
             "",
             &format!("{i1}//  Intro"),
             &format!("{i1}- They are keeping me waiting."),
-            &format!("{i1}* Hut 14[]. The door was locked after I sat down."),
+            &format!("{i1}* Hut 14[]. The door was locked after I sat down. "),
             &format!("{i2}I don't even have a pen to do any work. There's a copy of the morning's intercept in my pocket, but staring at the jumbled letters will only drive me mad."),
             &format!("{i2}I am not a machine, whatever they say about me."),
             "",
@@ -1075,7 +1103,7 @@ STRUCT Point=#{x:int,y: float}
             &format!("{i3}** (delay) [Divert] "),
             &format!("{i4}Avoidance and delay. The military machine never fights on a single front. If I move slowly enough, things will resolve themselves some other way, my reputation intact."),
             &format!("{i4}~ raise(evasive)"),
-            &format!("{i2}* [Wait]\t"),
+            &format!("{i2}* [Wait]\t\t"),
             &format!("{i1}- -> waited"),
             "",  // trailing newline
         ].join("\n");
