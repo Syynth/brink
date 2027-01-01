@@ -702,7 +702,8 @@ pub(super) fn apply_scope_directives(
 /// `#@was` is present. `dynamic` is `E046`; a missing/empty argument is
 /// `E094`; a second `#@was` on the same target is `E048` (the same
 /// duplicate-directive code `apply_scope_directives` uses for a repeated
-/// `#@local`) — the first valid occurrence wins. The self-alias check
+/// `#@local`) — the first valid occurrence wins. An `@[was(…)]` line, which
+/// `apply_scope_directives` reports (`E111`), does nothing. The self-alias check
 /// (`old_name` equals the target's own current name, `E095`) is the
 /// caller's job: this function doesn't know what it's attached to.
 pub(super) fn was_from_directives(
@@ -711,7 +712,7 @@ pub(super) fn was_from_directives(
 ) -> Option<(String, TextRange)> {
     let mut chosen: Option<(String, TextRange)> = None;
     for d in dirs {
-        if d.name != "was" {
+        if d.name != "was" || d.from_annotation {
             continue;
         }
         if d.dynamic {
@@ -747,7 +748,8 @@ pub(super) fn was_from_directives(
 /// non-identifier value, or a bare value with no clause open yet is `E101`;
 /// a second `#@effects` on the same target is `E048` (the same
 /// duplicate-directive code `apply_scope_directives` uses for a repeated
-/// `#@local`) — the first valid occurrence wins. Resolving the declared
+/// `#@local`) — the first valid occurrence wins. An `@[was(…)]` line, which
+/// `apply_scope_directives` reports (`E111`), does nothing. Resolving the declared
 /// names against the project symbol index, and the exceedance check
 /// itself, are `brink-analyzer`'s job — this function only parses the
 /// directive's own grammar.
@@ -1075,14 +1077,15 @@ fn is_effects_ident(s: &str) -> bool {
 /// `#@private` and `#@public`, or repeating one, is a conflict (`E093`) —
 /// the first wins. Validity of the override against the module default
 /// (redundant-override warning `E092`) is checked later by the analyzer,
-/// which knows the file's declared-ness.
+/// which knows the file's declared-ness. An `@[private]` line, which
+/// `apply_scope_directives` reports (`E111`), does nothing.
 pub(super) fn visibility_from_directives(
     dirs: &[ParsedDirective],
     sink: &mut impl LowerSink,
 ) -> Option<brink_ir::VisibilityMark> {
     use brink_ir::VisibilityMark;
     let mut chosen: Option<VisibilityMark> = None;
-    for d in dirs {
+    for d in dirs.iter().filter(|d| !d.from_annotation) {
         let mark = match d.name.as_str() {
             "private" => VisibilityMark::Private,
             "public" => VisibilityMark::Public,

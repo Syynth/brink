@@ -102,11 +102,11 @@ fn redundant_visibility(root: &SyntaxNode, name: TextRange) -> Option<TextRange>
     };
     let mut visibility = directives
         .iter()
-        .filter(|it| it.bare && matches!(it.name.as_str(), "private" | "public"));
+        .filter(|it| it.bare && !it.from_annotation)
+        .filter(|it| matches!(it.name.as_str(), "private" | "public"));
     let (only, None) = (visibility.next()?, visibility.next()) else {
         return None;
     };
-    // `@[public]` isn't a tag.
     Some(whole_line(&tag_line(root, only.range)?.0))
 }
 
