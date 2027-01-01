@@ -1462,13 +1462,7 @@ fn lower_block_with_children(
                 // branches form a single logical ChoiceSet, and the runtime
                 // auto-presents pending choices on frame/container exhaustion
                 // (vm.rs handle_frame_exhaustion), so no explicit `Done` is needed.
-                let kind = match &cond.kind {
-                    hir::CondKind::InitialCondition => lir::CondKind::InitialCondition,
-                    hir::CondKind::IfElse => lir::CondKind::IfElse,
-                    hir::CondKind::Switch(expr) => {
-                        lir::CondKind::Switch(expr::lower_expr(expr, ctx))
-                    }
-                };
+                let kind = content::lower_cond_kind(&cond.kind, ctx);
 
                 let cond_idx = ctx.ids.next_seq_index();
 
@@ -2474,12 +2468,7 @@ fn collect_counting_refs(
                 }
             }
             lir::StmtKind::Conditional(cond) => {
-                for branch in &cond.branches {
-                    if let Some(ref e) = branch.condition {
-                        collect_counting_refs_expr(e, visit_ids, turns_ids);
-                    }
-                    collect_counting_refs(&branch.body, visit_ids, turns_ids);
-                }
+                collect_counting_refs_conditional(cond, visit_ids, turns_ids);
             }
             lir::StmtKind::Sequence(seq) => {
                 for branch in &seq.branches {
@@ -2509,6 +2498,22 @@ fn collect_counting_refs(
     }
 }
 
+fn collect_counting_refs_conditional(
+    cond: &lir::Conditional,
+    visit_ids: &mut Vec<brink_format::DefinitionId>,
+    turns_ids: &mut Vec<brink_format::DefinitionId>,
+) {
+    if let lir::CondKind::Switch(e) = &cond.kind {
+        collect_counting_refs_expr(e, visit_ids, turns_ids);
+    }
+    for branch in &cond.branches {
+        if let Some(ref e) = branch.condition {
+            collect_counting_refs_expr(e, visit_ids, turns_ids);
+        }
+        collect_counting_refs(&branch.body, visit_ids, turns_ids);
+    }
+}
+
 fn collect_counting_refs_content(
     content: &lir::Content,
     visit_ids: &mut Vec<brink_format::DefinitionId>,
@@ -2520,12 +2525,7 @@ fn collect_counting_refs_content(
                 collect_counting_refs_expr(e, visit_ids, turns_ids);
             }
             lir::ContentPart::InlineConditional(cond) => {
-                for branch in &cond.branches {
-                    if let Some(ref e) = branch.condition {
-                        collect_counting_refs_expr(e, visit_ids, turns_ids);
-                    }
-                    collect_counting_refs(&branch.body, visit_ids, turns_ids);
-                }
+                collect_counting_refs_conditional(cond, visit_ids, turns_ids);
             }
             lir::ContentPart::InlineSequence(seq) => {
                 for branch in &seq.branches {

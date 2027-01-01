@@ -79,3 +79,32 @@ fn a_block_of_conditions_in_text_is_kept() {
         &[],
     );
 }
+
+#[test]
+fn a_switch_in_text_picks_the_branch_that_matches() {
+    let switch = "{e:\n  - 1: one\n  - 2: two\n  - else: other\n  }";
+    for (e, word) in [(1, "one"), (2, "two"), (7, "other")] {
+        plays(
+            &format!("VAR e = {e}\n* C {switch}\n- -> END\n"),
+            &format!("C\n{word}\n"),
+            &[&format!("C \n{word}\n")],
+        );
+        plays(
+            &format!("VAR e = {e}\n~ temp s = \"a{switch}\"\n{{s}}\n-> END\n"),
+            &format!("a\n{word}\n"),
+            &[],
+        );
+    }
+}
+
+/// The turns since a knot have to be counted when only a switch asks for them.
+#[test]
+fn a_switch_can_be_on_the_turns_since_a_knot() {
+    let switch = "{TURNS_SINCE(-> a):\n  - 0: now\n  - else: never\n  }";
+    plays(&format!("-> a\n== a\n{switch}\n-> END\n"), "now\n", &[]);
+    plays(
+        &format!("-> a\n== a\n* C[ {switch}]\n- -> END\n"),
+        "C\n",
+        &["C \nnow\n"],
+    );
+}
