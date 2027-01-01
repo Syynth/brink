@@ -109,11 +109,9 @@ pub(crate) fn build(
 /// whatever origins the new value arrived with — so `~ l = m - m` on an
 /// `l` declared from `LIST l` still enumerates `l`'s items under
 /// `LIST_ALL`, and `~ l = m - m` on an `l` currently holding `(c)` from
-/// `LIST m` enumerates `m`'s. Applies to globals and to `SetTemp`
-/// (directly or through a `ref` pointer); `DeclareTemp` is left alone —
-/// ink retains there too when a same-named temp already exists, but a
-/// brink temp slot is reused across the knots of one frame, so the slot's
-/// previous value is not evidence of a same-named temp.
+/// `LIST m` enumerates `m`'s. Applies to globals, to temps (directly or
+/// through a `ref` pointer), and to a declaration of a temp or parameter
+/// whose name the call frame already has.
 pub(crate) fn retain_origins_on_assign(program: &Program, old: &Value, new: &mut Value) {
     if let Value::List(new_lv) = new
         && new_lv.items.is_empty()
