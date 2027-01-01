@@ -546,6 +546,9 @@ pub struct StructCtx<'a> {
     pub shapes: &'a ShapeTable,
     pub global_shapes: &'a GlobalShapeMap,
     pub type_mode: TypeMode,
+    /// Not about structs, but chosen once for the whole program, like
+    /// `type_mode`.
+    pub layout: crate::Layout,
 }
 
 // ─── Lower context ──────────────────────────────────────────────────

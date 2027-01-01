@@ -125,7 +125,9 @@ impl LowerChoice for ast::Choice {
         let mut start_content = self.start_content().map(|sc| {
             let ptr = content_region_ptr(scope, sc.syntax());
             let mut parts = lower_content_node_children(sc.syntax(), scope, sink);
-            replace_trailing_ws_with_spring(&mut parts);
+            if !scope.layout.is_ink() {
+                replace_trailing_ws_with_spring(&mut parts);
+            }
             Content {
                 ptr,
                 parts,
@@ -268,7 +270,7 @@ impl LowerChoice for ast::Choice {
 /// children (content lines, logic lines, inline logic) are dispatched through
 /// the accumulator.
 fn lower_choice_body(choice: &ast::Choice, scope: &LowerScope, sink: &mut impl LowerSink) -> Block {
-    let mut acc = ContentAccumulator::new(DirectBackend::new(), scope.file_id);
+    let mut acc = ContentAccumulator::new(DirectBackend::new(), scope);
 
     for child in choice.syntax().children() {
         match classify_body_child(&child) {
@@ -328,7 +330,7 @@ pub fn lower_gather_to_block(
     if let Some(Stmt::Content(last)) = stmts.last_mut() {
         keep_space_before_tags(&mut last.parts, gather.tags().as_ref().map(AstNode::syntax));
     }
-    let needs_eol = line_needs_eol(&stmts, &diverts);
+    let needs_eol = line_needs_eol(&stmts, &diverts, scope.layout);
     if !diverts.is_empty()
         && let Some(Stmt::Content(last)) = stmts.last()
     {

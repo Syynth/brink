@@ -14,7 +14,7 @@
 
 use rowan::TextRange;
 
-use brink_ir::{Diagnostic, DiagnosticCode, FileId};
+use brink_ir::{Diagnostic, DiagnosticCode, FileId, Layout};
 
 // ─── Read-only scope ────────────────────────────────────────────────
 
@@ -24,6 +24,7 @@ pub struct LowerScope {
     pub file_id: FileId,
     pub current_knot: Option<String>,
     pub current_stitch: Option<String>,
+    pub layout: Layout,
 }
 
 impl LowerScope {
@@ -32,7 +33,13 @@ impl LowerScope {
             file_id,
             current_knot: None,
             current_stitch: None,
+            layout: Layout::Brink,
         }
+    }
+
+    #[must_use]
+    pub fn with_layout(self, layout: Layout) -> Self {
+        Self { layout, ..self }
     }
 
     /// Stamp ink-frontend [`brink_ir::Provenance`] for `syntax` in this file.

@@ -1712,14 +1712,15 @@ Content.
         .map(|d| d.message.clone())
         .collect();
 
-    let (_block, _knots, top_diags) = crate::lower_top_level(FileId(0), &tree);
+    let (_block, _knots, top_diags) =
+        crate::lower_top_level(FileId(0), &tree, brink_ir::Layout::Brink);
     let mut split: Vec<_> = top_diags
         .iter()
         .filter(|d| d.code == DiagnosticCode::E189)
         .map(|d| d.message.clone())
         .collect();
     for knot in tree.knots() {
-        let (_k, knot_diags) = crate::lower_single_knot(FileId(0), &knot);
+        let (_k, knot_diags) = crate::lower_single_knot(FileId(0), &knot, brink_ir::Layout::Brink);
         split.extend(
             knot_diags
                 .iter()

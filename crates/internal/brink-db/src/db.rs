@@ -21,10 +21,10 @@ use crate::queries::{
     SourceFile, analysis_query, call_site_diagnostics_query, call_site_metas_query,
     conventions_projection_query, diagnostics_query, effects_query, harvest_completion_index_query,
     harvest_index_query, has_errors_query, include_graph_query, infer_body_query,
-    inferred_signature_query, is_source_file, lir_knot_chunk_query, lir_prelude_decls_query,
-    lir_query, local_signature_query, lowered_query, module_map_query, parse_native_query,
-    parse_query, per_file_diagnostics_query, resolutions_index_query, resolve_query,
-    signature_query, story_data_query, suppressions_query, symbol_index_query,
+    inferred_signature_query, ink_layout_query, is_source_file, lir_knot_chunk_query,
+    lir_prelude_decls_query, lir_query, local_signature_query, lowered_query, module_map_query,
+    parse_native_query, parse_query, per_file_diagnostics_query, resolutions_index_query,
+    resolve_query, signature_query, story_data_query, suppressions_query, symbol_index_query,
     type_diagnostics_query, type_inference_query, ufcs_resolution_query, value_meta_query,
 };
 
@@ -1181,6 +1181,14 @@ impl ProjectDb {
     pub fn lir_product(&self) -> Option<&LirProduct> {
         self.project.entry(&self.salsa)?;
         Some(lir_query(&self.salsa, self.project))
+    }
+
+    /// The entry's program with its containers laid out as ink's compiler does
+    /// it, for working out ink's paths. Not for running: brink's codegen
+    /// expects [`lir_product`](Self::lir_product). `None` without an entry.
+    pub fn ink_layout(&self) -> Option<&LirProduct> {
+        self.project.entry(&self.salsa)?;
+        Some(ink_layout_query(&self.salsa, self.project))
     }
 
     /// Whether the project has at least one Error-severity diagnostic after

@@ -12,6 +12,7 @@ pub(crate) mod determinism;
 pub mod dialect;
 pub mod hir;
 pub mod host_manifest;
+pub mod layout;
 pub mod lir;
 pub mod provenance;
 pub mod source_tools;
@@ -27,6 +28,7 @@ pub use dialect::{
 };
 pub use hir::*;
 pub use host_manifest::*;
+pub use layout::Layout;
 pub use line_index::{LineIndex, doc_extended_start};
 pub use provenance::{KindToken, NodeClass, Provenance, ProvenanceResolver};
 /// Re-exported so a consumer can construct the [`Provenance`] ranges this

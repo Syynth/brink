@@ -47,7 +47,7 @@
 
 use std::sync::Arc;
 
-use brink_ir::{Block, Diagnostic, HirFile, Knot};
+use brink_ir::{Block, Diagnostic, HirFile, Knot, Layout};
 use brink_source_tree::Language;
 use rowan::TextSize;
 
@@ -171,10 +171,10 @@ pub(crate) fn segment_lowered_query<'db>(
 
     let knot_entries: Vec<_> = tree
         .knots()
-        .map(|knot_ast| brink_frontend_ink::lower_single_knot(file_id, &knot_ast))
+        .map(|knot_ast| brink_frontend_ink::lower_single_knot(file_id, &knot_ast, Layout::Brink))
         .collect();
     let (root_content, top_level_knots, content_diags) =
-        brink_frontend_ink::lower_top_level(file_id, &tree);
+        brink_frontend_ink::lower_top_level(file_id, &tree, Layout::Brink);
     let (decl_hir, decl_diags) = brink_frontend_ink::lower_declarations(file_id, &tree);
     let parse_errors = parse
         .errors()

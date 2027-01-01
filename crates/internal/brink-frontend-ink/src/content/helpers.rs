@@ -1,7 +1,7 @@
 use brink_syntax::ast::{self, AstNode};
 
 use brink_ir::provenance::NodeClass;
-use brink_ir::{Content, ContentPart, DiagnosticCode, KindToken, Provenance, Stmt, Tag};
+use brink_ir::{Content, ContentPart, DiagnosticCode, KindToken, Layout, Provenance, Stmt, Tag};
 
 use super::super::conditional::{lower_inline_logic_into_parts, lower_multiline_block_from_inline};
 use super::super::context::{LowerScope, LowerSink};
@@ -107,10 +107,15 @@ fn lower_run(
 /// text (#3534, #3794). The break is never reached after `-> k`. A tunnel call
 /// or a thread comes back to it (#3800), and ink leaves it out only when the
 /// line has nothing before the call.
-pub fn line_needs_eol(content: &[Stmt], diverts: &[Stmt]) -> bool {
+///
+/// In ink's own layout, the break stays even where nothing reaches it.
+pub fn line_needs_eol(content: &[Stmt], diverts: &[Stmt], layout: Layout) -> bool {
     let only_tags = matches!(content, [Stmt::Content(c)] if c.parts.is_empty());
     if only_tags {
         return false;
+    }
+    if layout.is_ink() {
+        return !content.is_empty();
     }
     match diverts.last() {
         None => match content.last() {
@@ -271,7 +276,17 @@ pub(super) fn lower_tag(tag: &ast::Tag, scope: &LowerScope, sink: &mut impl Lowe
             }
         }
     }
-    let remaining = text_buf.trim_end().to_string();
+    // ink takes the space off a tag only at the end of the line.
+    let mid_line = scope.layout.is_ink()
+        && std::iter::successors(tag.syntax().last_token(), rowan::SyntaxToken::next_token)
+            .skip(1)
+            .find(|t| !t.text().trim_matches([' ', '\t']).is_empty())
+            .is_some_and(|t| !t.text().starts_with(['\n', '\r']));
+    let remaining = if mid_line {
+        text_buf
+    } else {
+        text_buf.trim_end().to_string()
+    };
     if !remaining.is_empty() {
         parts.push(ContentPart::Text(remaining));
     }

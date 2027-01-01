@@ -20,7 +20,8 @@ use brink_ir::{
 fn stamped(src: &str) -> hir::HirFile {
     let parse = brink_syntax::parse(src);
     let tree = parse.tree();
-    let (root_content, _top_knots, _d1) = brink_frontend_ink::lower_top_level(FileId(0), &tree);
+    let (root_content, _top_knots, _d1) =
+        brink_frontend_ink::lower_top_level(FileId(0), &tree, brink_ir::Layout::Brink);
     let (mut hir_file, _d2) = brink_frontend_ink::lower_declarations(FileId(0), &tree);
     hir_file.root_content = root_content;
 

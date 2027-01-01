@@ -17,6 +17,7 @@ use rowan::TextRange;
 use crate::FileId;
 use crate::determinism::{LookupMap, LookupSet};
 use crate::hir;
+use crate::layout::Layout;
 use crate::provenance::{NodeClass, Provenance};
 use crate::symbols::{ResolutionMap, SymbolIndex};
 
@@ -163,7 +164,7 @@ pub fn lower_to_program_with_type_mode(
     // individually, per `DefinitionId`, instead.
     let prelude = build_prelude(files, index, resolutions, file_paths, type_mode, tables);
     let resolutions = ResolutionLookup::build(resolutions);
-    let struct_ctx = prelude.struct_ctx();
+    let struct_ctx = prelude.struct_ctx(Layout::Brink);
 
     // Root content (all files, one shared frame) then each knot, collected in
     // the exact interleaved walk order the assembler dedups names against.
@@ -261,11 +262,12 @@ impl LirPrelude {
         self.root_id
     }
 
-    fn struct_ctx(&self) -> context::StructCtx<'_> {
+    fn struct_ctx(&self, layout: Layout) -> context::StructCtx<'_> {
         context::StructCtx {
             shapes: &self.shape_table,
             global_shapes: &self.global_shapes,
             type_mode: self.type_mode,
+            layout,
         }
     }
 }
@@ -400,6 +402,7 @@ pub fn build_prelude_decls(
         shapes: &shape_table,
         global_shapes: &global_shapes,
         type_mode,
+        layout: Layout::Brink,
     };
     // The real, caller-supplied UFCS/`or`-coalescing verdict tables (issue
     // #1774 review) — a decl-default lambda body is lowered through the same
@@ -778,11 +781,13 @@ pub fn lower_knot_chunk_incremental(
     ctx: &ChunkLoweringCtx,
     file_id: FileId,
     tables: context::AnalyzerTables<'_>,
+    layout: Layout,
 ) -> (chunk::ScopeChunk, Vec<crate::Diagnostic>) {
     let struct_ctx = context::StructCtx {
         shapes: &ctx.shapes,
         global_shapes: &ctx.global_shapes,
         type_mode: ctx.type_mode,
+        layout,
     };
     lower_knot_chunk(
         knot,
@@ -814,9 +819,10 @@ pub fn lower_root_content_for_prelude(
     file_paths: &LookupMap<FileId, String>,
     tables: context::AnalyzerTables<'_>,
     include_targets: &IncludeTargets,
+    layout: Layout,
 ) -> (Vec<LoweredChunk>, Vec<Option<String>>) {
     let resolutions = ResolutionLookup::build(resolutions);
-    let struct_ctx = prelude.struct_ctx();
+    let struct_ctx = prelude.struct_ctx(layout);
     lower_root_content_chunks(
         &prelude.files(),
         &resolutions,
@@ -827,6 +833,25 @@ pub fn lower_root_content_for_prelude(
         tables,
         include_targets,
     )
+}
+
+/// Put a program's globals in the order ink declares them: variables and lists
+/// together, as written.
+pub fn order_globals_as_written(program: &mut lir::Program, files: &[(FileId, &hir::HirFile)]) {
+    let mut written = std::collections::BTreeMap::new();
+    for (i, (_, file)) in files.iter().enumerate() {
+        let variables = file.variables.iter().map(|v| &v.name);
+        for name in variables.chain(file.lists.iter().map(|l| &l.name)) {
+            written
+                .entry(name.text.as_str())
+                .or_insert((i, name.range.start()));
+        }
+    }
+    let names = &program.name_table;
+    program.globals.sort_by_key(|g| {
+        let name = names.get(usize::from(g.name.0))?;
+        written.get(name.as_str()).copied()
+    });
 }
 
 /// Assemble the per-chunk lowering products into a finished [`lir::Program`]
@@ -1140,6 +1165,9 @@ fn try_lower_variant_line(
     ctx: &mut LowerCtx<'_>,
     stmt_prov: Provenance,
 ) -> Option<(lir::StmtKind, Vec<lir::Container>)> {
+    if ctx.structs.layout.is_ink() {
+        return None;
+    }
     let en = match recognize::enumerate_variant_contents(content) {
         Ok(Some(en)) => en,
         Ok(None) => return None,
