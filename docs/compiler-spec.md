@@ -35,6 +35,7 @@ This pass runs two stages per file:
 - Typed AST layer with 140+ zero-cost newtype wrappers over CST nodes
 - Pratt expression parser with ink's own precedence levels (`2 * 7 / 2` is `2 * (7 / 2)`, #3888)
 - String interpolation with nesting depth tracking
+- Words such as `once`, `and`, `ref` and `END` are names, except where ink reads them as keywords (#3911). The parser sees an `IDENT`, and asks with `Parser::keyword` where a keyword can stand; the tree then has the keyword's own kind there
 
 Covers all ink constructs: knots, stitches, choices, gathers, diverts, tunnels, threads, variables, lists, externals, inline logic, sequences, tags, content extensions markup.
 

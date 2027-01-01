@@ -35,7 +35,10 @@ block-statement mirrors (`TempDecl`/`Assignment`/`ForStmt`) in
 `let`/`assign`/`for` mirrors missing their name, place, or value in
 `hir::lower_native::control_flow`. Those are error-recovery diagnostics
 over a real, if broken, construct — not an empty line — and the auto-fix
-below is careful to tell the two apart.",
+below is careful to tell the two apart.
+
+In `.ink`, a missing value after `=` is also a parse error (`E037`), and
+so is anything left over on the line after a statement, as in `~ x = 2 4`.",
     ),
     (
         DiagnosticCode::E024,
