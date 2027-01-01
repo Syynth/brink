@@ -17,7 +17,7 @@ use brink_ir::hir::spacing::{keep_space_before_tags, spring_before_divert};
 fn lead_with_spring(mut parts: Vec<ContentPart>) -> Vec<ContentPart> {
     let alone = parts.len() == 1;
     if let Some(ContentPart::Text(text)) = parts.first_mut() {
-        let rest = text.trim_start();
+        let rest = text.trim_start_matches(brink_ir::hir::spacing::is_spacing);
         if rest.len() < text.len() && !(alone && rest.is_empty()) {
             if rest.is_empty() {
                 parts[0] = ContentPart::Spring;

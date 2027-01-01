@@ -67,6 +67,7 @@ pub use inkb::{
 pub use inkl::{read_inkl, write_inkl};
 pub use line::{
     LineContent, LineFlags, LinePart, LineTemplate, PluralCategory, PluralResolver, SelectKey,
+    is_blank, is_spacing,
 };
 pub use opcode::{
     BinaryKind, ChoiceFlags, CollectOp, DecodeError, GlobalKind, Opcode, SeqVerbOp, SequenceKind,

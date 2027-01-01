@@ -584,8 +584,10 @@ pub(crate) fn extend_with_branch(parts: &mut Vec<ContentPart>, branch: &[Content
 fn extend_merging_text(parts: &mut Vec<ContentPart>, extra: &[ContentPart]) {
     for part in extra {
         if let (Some(ContentPart::Text(last)), ContentPart::Text(next)) = (parts.last_mut(), part) {
-            if last.ends_with(char::is_whitespace) && next.starts_with(char::is_whitespace) {
-                last.push_str(next.trim_start());
+            if last.ends_with(brink_format::is_spacing)
+                && next.starts_with(brink_format::is_spacing)
+            {
+                last.push_str(next.trim_start_matches(brink_format::is_spacing));
             } else {
                 last.push_str(next);
             }

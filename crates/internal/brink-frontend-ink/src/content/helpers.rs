@@ -54,7 +54,7 @@ pub fn lower_line_content(
             if let Some(Stmt::Content(content)) = &mut before
                 && let [.., ContentPart::Glue, last @ ContentPart::Text(_)] =
                     content.parts.as_mut_slice()
-                && matches!(last, ContentPart::Text(t) if t.trim().is_empty())
+                && matches!(last, ContentPart::Text(t) if brink_ir::hir::spacing::is_blank(t))
             {
                 *last = ContentPart::Spring;
             }
@@ -208,7 +208,7 @@ fn lower_content_elements(
 pub(super) fn push_glue(parts: &mut Vec<ContentPart>, ws_before_glue: bool) {
     let ends_in_word = matches!(
         parts.last(),
-        Some(ContentPart::Text(text)) if !text.ends_with(char::is_whitespace)
+        Some(ContentPart::Text(text)) if !text.ends_with(brink_ir::hir::spacing::is_spacing)
     );
     if ws_before_glue && (ends_in_word || is_inline_construct(parts.last())) {
         parts.push(ContentPart::Spring);
@@ -280,18 +280,22 @@ pub(super) fn lower_tag(tag: &ast::Tag, scope: &LowerScope, sink: &mut impl Lowe
     let mid_line = scope.layout.is_ink()
         && std::iter::successors(tag.syntax().last_token(), rowan::SyntaxToken::next_token)
             .skip(1)
-            .find(|t| !t.text().trim_matches([' ', '\t']).is_empty())
+            .find(|t| !brink_ir::hir::spacing::is_blank(t.text()))
             .is_some_and(|t| !t.text().starts_with(['\n', '\r']));
     let remaining = if mid_line {
         text_buf
     } else {
-        text_buf.trim_end().to_string()
+        text_buf
+            .trim_end_matches(brink_ir::hir::spacing::is_spacing)
+            .to_string()
     };
     if !remaining.is_empty() {
         parts.push(ContentPart::Text(remaining));
     }
     if let Some(ContentPart::Text(t)) = parts.first_mut() {
-        *t = t.trim_start().to_string();
+        *t = t
+            .trim_start_matches(brink_ir::hir::spacing::is_spacing)
+            .to_string();
         if t.is_empty() {
             parts.remove(0);
         }

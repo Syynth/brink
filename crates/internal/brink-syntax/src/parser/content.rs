@@ -51,6 +51,9 @@ pub(crate) fn mixed_content(p: &mut Parser<'_, '_>) {
     p.start_node(MIXED_CONTENT);
 
     loop {
+        if matches!(p.current(), DIVERT | TUNNEL_ONWARDS | THREAD | HASH) {
+            p.skip_comments_before_space();
+        }
         match p.current() {
             // A space between a `{…}` and a divert is text: ink prints
             // `3 there` for `{n} -> k`. After text it is already taken.

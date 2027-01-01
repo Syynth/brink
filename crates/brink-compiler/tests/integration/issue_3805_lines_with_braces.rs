@@ -517,3 +517,65 @@ fn an_escaped_space_at_the_end_of_a_line_is_dropped() {
         assert_eq!(ink(line), shown, "{line:?}");
     }
 }
+
+/// Issue #3923: only a space and a tab are spacing. Any other kind of space is
+/// text, such as the wide space that starts a paragraph in Japanese.
+#[test]
+fn other_kinds_of_spaces_are_text() {
+    for space in ["\u{3000}", "\u{a0}", "\u{2003}"] {
+        for (line, shown) in [
+            ("_a_", &["_a_", "w"][..]),
+            (" _a_ ", &["_a_", "w"]),
+            ("_", &["_", "w"]),
+            ("_{n}_", &["_1_", "w"]),
+            ("{\"_a_\"}", &["_a_", "w"]),
+            ("a_<>\n_b", &["a__b", "w"]),
+            ("a #_t_", &["a #_t_", "w"]),
+            ("a_-> k", &["a_ K."]),
+        ] {
+            let (line, shown) = (
+                line.replace('_', space),
+                shown
+                    .iter()
+                    .map(|s| s.replace('_', space))
+                    .collect::<Vec<_>>(),
+            );
+            assert_eq!(ink(&line), shown, "{line:?}");
+            assert_eq!(brink(&line), shown, "{line:?}");
+        }
+        let line = format!("{{true:{space}a{space}}}b");
+        assert_eq!(ink(&line), [&format!("{space}a{space}b"), "w"]);
+    }
+}
+
+/// A translated line can have such spaces where the original has none.
+#[test]
+fn a_wide_space_in_a_translated_line_is_kept() {
+    let mut data = compile_ink("a");
+    for entry in data.line_tables.iter_mut().flat_map(|t| &mut t.lines) {
+        if let brink_format::LineContent::Plain(text) = &mut entry.content
+            && text == "a"
+        {
+            *text = " \u{3000}a\u{3000} ".to_owned();
+        }
+    }
+    assert_eq!(lines(&data), ["\u{3000}a\u{3000}", "w"]);
+}
+
+/// ink takes comments out before it reads a line, so a space after one is a
+/// space on that line.
+#[test]
+fn a_space_after_a_comment_is_text() {
+    for (line, shown) in [
+        ("{n}/* c */ -> k", &["1 K."][..]),
+        ("{n}/* c *//* d */ -> k", &["1 K."]),
+        ("{n}/* c */ # t -> k", &["1 K. #t"]),
+        ("x{true:/* c */ -> k}", &["x K."]),
+        ("x{true:{n}/* c */ }y", &["x1 y", "w"]),
+        ("* a/* c */ -> k", &["<a>", "a K."]),
+        ("* [a]/* c */ ", &["<a>", "", "w"]),
+        ("* [a]/* c */", &["<a>", "w"]),
+    ] {
+        assert_eq!(ink(line), shown, "{line:?}");
+    }
+}
