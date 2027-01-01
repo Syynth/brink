@@ -353,9 +353,46 @@ mod tests {
         assert_eq!(fmt(lines), lines);
     }
 
+    /// A header is one with two equals signs as well, and a space or a comment
+    /// after it doesn't change what it is.
+    #[test]
+    fn headers_with_something_after_them() {
+        for (input, expected) in [
+            ("== k == \nHi\n", "=== k ===\n  Hi\n"),
+            ("==k\t\nHi\n", "=== k ===\n  Hi\n"),
+            (
+                "== k == // see http://a.b\nHi\n",
+                "=== k === // see http://a.b\n  Hi\n",
+            ),
+            (
+                "== k ==\n= s // a:b\nHi\n",
+                "=== k ===\n  = s // a:b\n    Hi\n",
+            ),
+            ("-\t(l) Hi \n", "- (l) Hi\n"),
+        ] {
+            let result = fmt(input);
+            assert_eq!(result.replace("\n\n", "\n"), expected, "for {input:?}");
+            assert_eq!(fmt(&result), result, "for {input:?}");
+        }
+    }
+
     #[test]
     fn a_byte_order_mark_stays_first() {
-        assert_eq!(fmt("\u{feff}=== k ===\nHi\n"), "\u{feff}=== k ===\n  Hi\n");
+        assert_eq!(fmt("\u{feff}==k==\nHi\n"), "\u{feff}=== k ===\n  Hi\n");
+    }
+
+    /// Text before the first knot isn't in a knot, whatever the knot's header
+    /// looks like.
+    #[test]
+    fn text_before_the_first_knot_is_not_indented() {
+        for equals in ["==", "==="] {
+            let input =
+                format!("// c\nHi\n~ f()\n* a\n  b\n- (l) g\n-> k\n\n{equals} k\nHi\n-> END\n");
+            assert_eq!(
+                fmt(&input),
+                "// c\nHi\n~ f()\n* a\n  b\n- (l) g\n  -> k\n\n=== k ===\n  Hi\n  -> END\n"
+            );
+        }
     }
 
     #[test]

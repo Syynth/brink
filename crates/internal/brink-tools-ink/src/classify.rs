@@ -281,6 +281,11 @@ fn classify_node(
             }
             continue;
         }
+        // So is the space or the comment after a header or a line of text, and
+        // the parser takes the end of that line for an empty one.
+        if child.kind() == SyntaxKind::EMPTY_LINE && !starts_line(&child) {
+            continue;
+        }
 
         match child.kind() {
             SyntaxKind::KNOT_HEADER => {
