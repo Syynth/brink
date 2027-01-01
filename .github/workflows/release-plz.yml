@@ -68,14 +68,26 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      # A GitHub App token instead of a personal access token: it is made fresh
+      # for each run and lasts an hour, so nothing here expires and stops
+      # releases. See docs/releasing.md.
+      - name: Create the release App token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       - name: release-plz release
         uses: release-plz/action@e8792575c7f2366cf6ff3ccc33ead9ace5b691c7 # v0.5
         with:
           command: release
         env:
-          # A PAT (not the default GITHUB_TOKEN) so the tags release-plz pushes
-          # can trigger the cargo-dist `release.yml` workflow. See docs/releasing.md.
-          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+          # The App token (not the default GITHUB_TOKEN) so the tags release-plz
+          # pushes can trigger the cargo-dist `release.yml` workflow. See
+          # docs/releasing.md.
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
           # Publishing authenticates via crates.io Trusted Publishing (OIDC) using
           # the `id-token: write` permission above — no stored registry token.
 
@@ -107,13 +119,24 @@ jobs:
         with:
           fetch-depth: 0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # A GitHub App token instead of a personal access token: it is made fresh
+      # for each run and lasts an hour, so nothing here expires and stops
+      # releases. See docs/releasing.md.
+      - name: Create the release App token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       - name: release-plz release-pr
         id: release-pr
         uses: release-plz/action@e8792575c7f2366cf6ff3ccc33ead9ace5b691c7 # v0.5
         with:
           command: release-pr
         env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
       # A version bump changes every crates/*/Cargo.toml `version`, which
       # stales the Cargo.lock of any workspace-excluded crate that takes a
       # `path` dependency on a bumped crate (Cargo.lock still lists the old
@@ -136,7 +159,7 @@ jobs:
       - name: Refresh workspace-excluded lockfiles for the release PR
         if: steps.release-pr.outputs.prs_created == 'true'
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           # Passed via env (not inlined as `${{ ... }}` in the script body) so
           # the JSON can't be interpreted as shell syntax.
           RELEASE_PR_JSON: ${{ steps.release-pr.outputs.pr }}
@@ -172,7 +195,7 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add "${lockfiles[@]}"
           git commit -m "chore: refresh workspace-excluded lockfiles for this release"
-          # RELEASE_PLZ_TOKEN (a PAT), not the default GITHUB_TOKEN: pushes made
+          # The release App token, not the default GITHUB_TOKEN: pushes made
           # with GITHUB_TOKEN don't trigger other workflow runs, so
           # benchmarks.yml would never re-check this branch (same
           # reasoning as the release job's GITHUB_TOKEN override, see
@@ -183,7 +206,7 @@ jobs:
           # `Authorization: basic <GITHUB_TOKEN>` for github.com that takes
           # precedence over the x-access-token userinfo above — the push
           # would silently authenticate as GITHUB_TOKEN and defeat the whole
-          # point of using RELEASE_PLZ_TOKEN. Clear it before pushing.
+          # point of using the App token. Clear it before pushing.
           git config --local --unset-all http.https://github.com/.extraheader || true
           git push origin "HEAD:$branch"
 

@@ -71,15 +71,39 @@ one environment variable.
 
 Add these in the repo settings (Settings → Secrets and variables → Actions):
 
-- **`RELEASE_PLZ_TOKEN`** — a GitHub Personal Access Token (fine-grained: this
-  repo, `contents: read/write`, `pull-requests: read/write`). **Required** —
-  the default `GITHUB_TOKEN` cannot trigger another workflow, so tags pushed
-  with it would *not* fire the cargo-dist `release.yml`. A PAT (or GitHub App
-  token) makes the binary release fire.
+- **`RELEASE_APP_PRIVATE_KEY`** (secret) and **`RELEASE_APP_CLIENT_ID`**
+  (variable) — the private key and client ID of the GitHub App that
+  release-plz runs as. **Required** — the default `GITHUB_TOKEN` cannot trigger
+  another workflow, so tags pushed with it would *not* fire the cargo-dist
+  `release.yml`. See "The release App" below.
 - **`CARGO_REGISTRY_TOKEN`** — a crates.io API token (scope: publish-update /
   publish-new). Generate at <https://crates.io/settings/tokens>. **Needed only
   for the first release** (see below) — once Trusted Publishing is configured,
   delete this secret and the `CARGO_REGISTRY_TOKEN` line in `release-plz.yml`.
+
+#### The release App
+
+`release-plz.yml` makes a token from the App at the start of each release job.
+The token covers only this repo and lasts an hour. The App's private key does
+not expire, so there is nothing to renew. This replaced a personal access token
+(`RELEASE_PLZ_TOKEN`), which stopped every release each time it expired.
+
+To set it up again, for example after losing the key:
+
+1. Create a GitHub App (Settings → Developer settings → GitHub Apps) with the
+   repository permissions `contents: read/write` and
+   `pull-requests: read/write`, no webhook, installable only on this account.
+2. On the App's **Install App** page, install it on this repo only.
+3. Set `RELEASE_APP_CLIENT_ID` to the client ID on the App's page.
+4. On the same page, generate a private key. Set `RELEASE_APP_PRIVATE_KEY` from
+   the downloaded file, then delete the file:
+
+   ```sh
+   gh secret set RELEASE_APP_PRIVATE_KEY -R Syynth/brink < path/to/key.pem
+   ```
+
+If the key leaks, delete it on the App's page. That stops it from making new
+tokens.
 
 ### 2. First release + Trusted Publishing (OIDC)
 
