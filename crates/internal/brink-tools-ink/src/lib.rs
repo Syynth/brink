@@ -258,6 +258,11 @@ mod tests {
 
     /// A line belongs to what starts it, whatever else is on it.
     #[test]
+    fn a_gather_that_ends_in_logic_and_a_space_is_tidied() {
+        assert_eq!(fmt("-\t(l) {true:x} \n"), "- (l) {true:x}\n");
+    }
+
+    #[test]
     fn a_statement_after_a_dash_keeps_the_dash() {
         for (input, expected) in [
             ("-   ~ x = 5\n", "- ~ x = 5\n"),

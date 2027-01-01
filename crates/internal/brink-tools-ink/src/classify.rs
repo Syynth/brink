@@ -401,8 +401,10 @@ fn classify_node(
                     mark_struct_decl_span(&child, line_starts, lines);
                 }
             }
+            // It can also be the end of a line with text, as in `- {x} ` with
+            // a space at the end.
             SyntaxKind::EMPTY_LINE => {
-                if line_idx < lines.len() {
+                if line_idx < lines.len() && starts_line(&child) {
                     lines[line_idx].kind = LineKind::Blank;
                 }
             }
