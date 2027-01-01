@@ -238,6 +238,22 @@ mod tests {
         assert_eq!(fmt(input), input);
     }
 
+    /// It used to be deleted, as if it was the last line of the block.
+    #[test]
+    fn a_comment_after_a_block_is_kept() {
+        for block in [
+            "~ {\n  x = 1\n}",
+            "~ {\n  x =\n  ) y\n}",
+            "- ~ {\n  x = 1\n}",
+            "LIST l =\n    a,\n    b",
+            "STRUCT P = #{\n  x: int\n}",
+        ] {
+            let result = fmt(&format!("{block}\n// comment\ntext\n"));
+            assert!(result.contains("// comment\n"), "{result}");
+            assert_eq!(fmt(&result), result);
+        }
+    }
+
     #[test]
     fn a_code_block_after_a_dash_is_kept() {
         let input = "- ~ {\n    x = 1\n  }\n";
