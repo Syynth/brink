@@ -25,8 +25,9 @@ impl LowerBlock for ast::BranchlessCondBody {
         // text before a `{…}` or an escape (#3782). Indentation isn't kept.
         let mut ws_before: Option<(String, TextRange)> = None;
         let mut mid_line = false;
-        // `text -> tunnel ->`: the line's break comes after the call.
-        let mut after_call = false;
+        // `text -> tunnel ->`: the line's break comes after the call. ink also
+        // has one after a block or a jump, which brink has no use for.
+        let mut line_goes_on = false;
 
         for child in self.syntax().children_with_tokens() {
             let classified = classify_branch_child(&child);
@@ -74,12 +75,14 @@ impl LowerBlock for ast::BranchlessCondBody {
                 BranchChild::DivertNode(dn) => {
                     let has_text = acc.has_buffered_parts();
                     acc.handle(&dn, scope, sink);
-                    after_call = has_text && acc.last_returns_to_line();
+                    line_goes_on =
+                        has_text && (scope.layout.is_ink() || acc.last_returns_to_line());
                 }
                 BranchChild::InlineLogic(il) => {
                     let range = il.syntax().text_range();
-                    if acc.handle(&il, scope, sink) == HandleResult::Inline {
-                        acc.note_range(range);
+                    match acc.handle(&il, scope, sink) {
+                        HandleResult::Block => line_goes_on = scope.layout.is_ink(),
+                        HandleResult::Inline => acc.note_range(range),
                     }
                 }
                 BranchChild::Text(t) => {
@@ -110,16 +113,16 @@ impl LowerBlock for ast::BranchlessCondBody {
                 BranchChild::Stop => break,
 
                 BranchChild::Newline => {
-                    let ends_call = std::mem::take(&mut after_call);
+                    let goes_on = std::mem::take(&mut line_goes_on);
                     let was_multiline = is_multiline;
                     is_multiline = true;
                     if acc.has_buffered_parts() {
-                        let ends_glue = acc.ends_with_glue();
+                        let ends_glue = acc.ends_with_glue() && !scope.layout.is_ink();
                         acc.flush();
                         if !ends_glue {
                             acc.push_eol();
                         }
-                    } else if acc.last_was_content() || ends_call || !was_multiline {
+                    } else if acc.last_was_content() || goes_on || !was_multiline {
                         acc.push_eol();
                     }
                 }
@@ -127,7 +130,7 @@ impl LowerBlock for ast::BranchlessCondBody {
         }
 
         acc.flush();
-        if is_multiline && acc.last_was_content() {
+        if is_multiline && (acc.last_was_content() || line_goes_on) {
             acc.push_eol();
         }
         Ok(acc.finish())

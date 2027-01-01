@@ -892,6 +892,11 @@ fn emit_expr(expr: &lir::Expr, lookups: &Lookups, out: &mut Vec<Element>) {
                         out.push(Element::Value(InkValue::String(t.clone())));
                     }
                     lir::StringPart::Interpolation(e) => {
+                        // An alternative or a conditional goes straight in.
+                        if let lir::ExprKind::Fragment(stmts) = &e.kind {
+                            emit_fragment(stmts, lookups, out);
+                            continue;
+                        }
                         out.push(ev());
                         emit_expr(e, lookups, out);
                         out.push(Element::ControlCommand(ControlCommand::Output));
@@ -944,18 +949,10 @@ fn emit_expr(expr: &lir::Expr, lookups: &Lookups, out: &mut Vec<Element>) {
             out.push(crate::list_value(items, origins, lookups));
         }
 
-        lir::ExprKind::Prefix(brink_ir::PrefixOp::Negate, inner)
-            if matches!(inner.kind, lir::ExprKind::Int(_) | lir::ExprKind::Float(_)) =>
-        {
-            emit_expr(inner, lookups, out);
-            match out.last_mut() {
-                Some(Element::Value(InkValue::Integer(n))) => *n = -*n,
-                Some(Element::Value(InkValue::Float(f))) => *f = -*f,
-                _ => {}
-            }
-        }
-
         lir::ExprKind::Prefix(op, inner) => {
+            if let Some(value) = folded(expr) {
+                return out.push(Element::Value(value));
+            }
             emit_expr(inner, lookups, out);
             match op {
                 brink_ir::PrefixOp::Negate => {
@@ -1031,16 +1028,39 @@ fn emit_expr(expr: &lir::Expr, lookups: &Lookups, out: &mut Vec<Element>) {
         }
         lir::ExprKind::Fragment(stmts) => {
             out.push(Element::ControlCommand(ControlCommand::BeginStringEval));
-            let (body, named) = emit_stmts(stmts, lookups);
-            if !named.is_empty() {
-                lookups.broken("named content inside a fragment");
-            }
-            out.extend(body);
+            emit_fragment(stmts, lookups, out);
             out.push(Element::ControlCommand(ControlCommand::EndStringEval));
         }
 
         _ => lookups.unsupported("an expression that only brink has"),
     }
+}
+
+/// A number or a bool, which is one value in ink even with `-` or `not`
+/// before it.
+fn folded(expr: &lir::Expr) -> Option<InkValue> {
+    Some(match &expr.kind {
+        lir::ExprKind::Int(n) => InkValue::Integer((*n).into()),
+        lir::ExprKind::Float(x) => InkValue::Float((*x).into()),
+        lir::ExprKind::Bool(b) => InkValue::Bool(*b),
+        lir::ExprKind::Prefix(op, inner) => match (op, folded(inner)?) {
+            (brink_ir::PrefixOp::Negate, InkValue::Integer(n)) => InkValue::Integer(-n),
+            (brink_ir::PrefixOp::Negate, InkValue::Float(x)) => InkValue::Float(-x),
+            (brink_ir::PrefixOp::Not, InkValue::Integer(n)) => InkValue::Bool(n == 0),
+            (brink_ir::PrefixOp::Not, InkValue::Float(x)) => InkValue::Bool(x == 0.0),
+            (brink_ir::PrefixOp::Not, InkValue::Bool(b)) => InkValue::Bool(!b),
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+fn emit_fragment(stmts: &[lir::Stmt], lookups: &Lookups, out: &mut Vec<Element>) {
+    let (body, named) = emit_stmts(stmts, lookups);
+    if !named.is_empty() {
+        lookups.broken("named content inside a fragment");
+    }
+    out.extend(body);
 }
 
 fn emit_call_arg(arg: &lir::CallArg, lookups: &Lookups, out: &mut Vec<Element>) {
