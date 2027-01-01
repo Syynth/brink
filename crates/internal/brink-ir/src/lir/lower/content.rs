@@ -202,7 +202,7 @@ fn lower_inline_sequence(seq: &hir::Sequence, ctx: &mut LowerCtx<'_>) -> lir::Co
         children: Vec::new(),
         counting_flags: sequence_counting_flags(seq),
         temp_slot_count: 0,
-        labeled: false,
+        label: None,
         inline: false,
         is_function: false,
         local: false,

@@ -221,10 +221,6 @@ pub enum ConstMapKey {
 ///
 /// Containers form a tree: the root contains knots, knots contain stitches
 /// and choice/gather children, etc. The `children` vec holds nested containers.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent structural flags, not a state machine"
-)]
 #[derive(Clone)]
 pub struct Container {
     pub id: DefinitionId,
@@ -257,11 +253,14 @@ pub struct Container {
     /// roots (knots/functions). Child containers share the parent's
     /// call frame and use slots from this same pool.
     pub temp_slot_count: u16,
-    /// Whether this container originated from a source-level label
-    /// (e.g. `- (loop)` gather or `* (firstOpt) [text]` choice).
-    /// Used by counting flags: labeled containers with visit references
-    /// get `COUNT_START_ONLY` so self-goto loops increment correctly.
-    pub labeled: bool,
+    /// The author's label, when the container has one: `loop` in `- (loop)`,
+    /// `ask` in `* (ask) …`. A gather's `name` is the same text; a choice's
+    /// `name` is its number.
+    ///
+    /// A labelled container can be jumped to by this name, and it gets
+    /// `COUNT_START_ONLY` if its visits are read, so that a divert back to it
+    /// from inside counts.
+    pub label: Option<String>,
     /// When true, this container is emitted inline in the parent's body
     /// contents rather than as a named entry in `named_content`. Used by
     /// the first container in a gather-choice chain (`- * hello`).

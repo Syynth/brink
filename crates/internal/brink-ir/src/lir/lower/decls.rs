@@ -485,22 +485,19 @@ pub fn collect_externals(
 /// function at all; a struct field's own nested-type lookup
 /// (`build_shape_table`/`build_struct_shape_data`) made the identical move.
 ///
-/// **Two other call sites here were audited against the same "does this
-/// need a `RefKind`?" question and found NOT to fit it (issue #2249):**
-/// `collect_externals`' fallback-fn lookup and `context::LowerCtx::
-/// lookup_address_id` are both genuine **self-declaration** lookups in the
-/// sense the paragraph above already describes — an `extern foo`'s
-/// same-named `fn` fallback and a locally-declared label's own address are
-/// never something the *user* wrote a textual reference to at this exact
-/// call site; the pairing/existence check is inferred by the compiler from
-/// two declarations' matching names (or a scope-qualified label's own
-/// declaration), not resolved from a written path the way a divert target,
-/// a variable read, or a type annotation is. There is no HIR reference to
-/// register a `RefKind` for at either site — inventing a synthetic one with
-/// no real source span would be exactly the "second scoped-resolution
-/// implementation" issue #2249 warns against growing, not a reduction of
-/// one. Both sites already get this function's std-exclusion for free, as
-/// every other caller does; they are a genuinely different shape of gap
+/// **Another call site here was audited against the same "does this need a
+/// `RefKind`?" question and found NOT to fit it (issue #2249):**
+/// `collect_externals`' fallback-fn lookup is a genuine **self-declaration**
+/// lookup in the sense the paragraph above already describes — an `extern
+/// foo`'s same-named `fn` fallback is never something the *user* wrote a
+/// textual reference to at this exact call site; the pairing is inferred by
+/// the compiler from two declarations' matching names, not resolved from a
+/// written path the way a divert target, a variable read, or a type annotation
+/// is. There is no HIR reference to register a `RefKind` for — inventing a
+/// synthetic one with no real source span would be exactly the "second
+/// scoped-resolution implementation" issue #2249 warns against growing, not a
+/// reduction of one. The site already gets this function's std-exclusion for
+/// free, as every other caller does; it is a genuinely different shape of gap
 /// than the four `RefKind::Type` sites, not an oversight.
 ///
 /// The unscoped fallback (no same-file entry) **excludes any candidate
