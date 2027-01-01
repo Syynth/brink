@@ -53,6 +53,7 @@ import {
   extractActionsExtension,
   extractCodeActions,
   isExtractAction,
+  extractSelection,
   startExtractPrompt,
   EXTRACT_TO_KNOT_ACTION,
   type ExtractKind,
@@ -567,11 +568,7 @@ export function brinkStudio(options: BrinkStudioOptions): Extension {
               action.data.action === EXTRACT_TO_KNOT_ACTION
                 ? "knot"
                 : "function";
-            const sel = view.state.selection.main;
-            // Snap to whole lines so the prompt anchor + wasm op agree.
-            const start = view.state.doc.lineAt(sel.from).from;
-            const end = view.state.doc.lineAt(sel.to).to;
-            startExtractPrompt(view, kind, { start, end });
+            startExtractPrompt(view, kind, extractSelection(view.state));
             return;
           }
           applyCodeAction?.(action);

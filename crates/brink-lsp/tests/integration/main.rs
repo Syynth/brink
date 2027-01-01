@@ -3615,7 +3615,7 @@ fn hand_renaming_a_knot_under_strict_ink_dialect_surfaces_no_rename_suspicion() 
 // tokens, inlay hints, and code-transform requests over a native project
 // (VS Code, Zed, any real LSP client) got ink-misclassified or ink-only
 // output instead of the native analysis that already existed
-// (`brink_ide::semantic_tokens_native`, `inlay_hints_native`, and the
+// (`semantic_tokens`, `inlay_hints`, and the
 // dialect-generic HIR-based `folding`/diagnostics paths). These tests drive
 // the real LSP session over stdio, the way an editor does.
 
@@ -3816,7 +3816,7 @@ fn native_document_diagnostics_stay_clean_when_valid() {
 }
 
 /// #2360: `textDocument/inlayHint` over a `.brink` document must route
-/// through `inlay_hints_native` off `db.parse_native`, not silently come
+/// through the native tree, not silently come
 /// back empty because `db.parse` (ink) cast-fails on every native node.
 ///
 /// `damage`'s doc-tagged `@param weapon {int}` gives the parameter hint a
@@ -3882,32 +3882,21 @@ flow main() {
     assert!(
         labels.iter().any(|l| l.contains("weapon: int")),
         "a .brink call site's inlay hints must route through \
-         inlay_hints_native (#2360), got: {resp:?}"
+         the native tree (#2360), got: {resp:?}"
     );
 }
 
-/// #2360: `textDocument/codeAction` over a `.brink` document must never
-/// offer an ink-only structural action (`Sort knots alphabetically`, …) —
-/// `brink_ide::code_actions::code_actions` unconditionally ink-parses the
-/// source, and this exact content (two `=== name ===`-shaped narrative
-/// lines, out of alphabetical order) is real ink `Knot` syntax when
-/// misparsed that way, so before the `is_native` gate this fixture reliably
-/// produced a bogus "Sort knots alphabetically" quick-fix on a native file
-/// that has no knots at all.
+/// A `.brink` document is offered actions on its own flows, not on what would be
+/// knots if it was read as ink (#2360).
 #[test]
-fn native_document_code_action_never_offers_ink_only_knot_actions() {
+fn native_document_code_actions_are_about_its_flows() {
     const MAX_MESSAGES: u64 = 2000;
 
     let root = unique_tmp_dir("native-code-action");
     std::fs::create_dir_all(&root).unwrap();
 
-    // Parses cleanly (zero errors) under the *native* frontend regardless of
-    // extension — the LSP admits it purely by `.brink` extension either way.
-    // But it happens to be real, out-of-order ink `Knot` header syntax if
-    // (mis)parsed with the ink grammar instead (verified directly against
-    // `brink_ide::code_actions::code_actions`, which reliably offers "Sort
-    // knots alphabetically" for this exact text before the `is_native` gate).
-    let src = "=== zeta ===\n=== alpha ===\n";
+    // The text in the flows is a knot header, if it's read as ink.
+    let src = "flow zeta() {\n    === b ===\n}\n\nflow alpha() {\n    === a ===\n}\n";
     let (mut child, mut stdin, mut stdout) = start_server_at(&root, Some("brink"));
     let uri = format!("file://{}", root.join("main.brink").display());
     did_open_native(&mut stdin, &uri, src);
@@ -3942,21 +3931,13 @@ fn native_document_code_action_never_offers_ink_only_knot_actions() {
         .filter_map(|a| a["title"].as_str().map(str::to_owned))
         .collect();
 
-    assert!(
-        !titles.iter().any(|t| t.contains("Sort knots")),
-        "a .brink file must never be offered an ink-only 'Sort knots' quick-fix \
-         (#2360), got: {titles:?}"
-    );
+    assert_eq!(titles, ["Sort flows alphabetically"]);
 }
 
-/// #2360 (formatting): `brink_fmt::format` is ink-only — it unconditionally
-/// ink-parses its input — so `textDocument/formatting` on a `.brink` document
-/// must decline (`null`) rather than return edits computed from a misparse.
-/// The fixture's indentation is deliberately shaped so the ink formatter
-/// WOULD rewrite it (verified red before the `is_native` gate in
-/// `Backend::formatting`: the pre-gate server answered with edits).
+/// A `.brink` document is formatted by its own rules, not read as ink (#2360),
+/// and its indent comes from the project, not from the client's `tabSize`.
 #[test]
-fn native_document_formatting_declines_instead_of_ink_formatting() {
+fn native_document_formatting_follows_its_brackets() {
     const MAX_MESSAGES: u64 = 2000;
 
     let root = unique_tmp_dir("native-formatting");
@@ -3965,7 +3946,7 @@ fn native_document_formatting_declines_instead_of_ink_formatting() {
     let src = "\
 flow main() {
       ~ let x = 1
-          ~ let y = 2
+    ~ let y = 2
 }
 ";
     let (mut child, mut stdin, mut stdout) = start_server_at(&root, Some("brink"));
@@ -3992,10 +3973,9 @@ flow main() {
     let _ = child.wait();
     std::fs::remove_dir_all(&root).unwrap();
 
-    assert!(
-        resp["result"].is_null(),
-        "formatting a .brink document must decline (null) until a native \
-         formatter path exists (#2360), got: {resp:?}"
+    assert_eq!(
+        resp["result"][0]["newText"], "flow main() {\n    ~ let x = 1\n    ~ let y = 2\n}\n",
+        "{resp:?}"
     );
 }
 

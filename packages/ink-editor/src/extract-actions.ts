@@ -113,6 +113,19 @@ export function extractCodeActions(state: EditorView["state"]): CodeAction[] {
   ];
 }
 
+/**
+ * The selection widened to whole lines, so the prompt anchor and the wasm op
+ * agree. A selection that ends at the start of a line doesn't include that line.
+ */
+export function extractSelection(state: EditorView["state"]): ExtractSelection {
+  const sel = state.selection.main;
+  const last = state.doc.lineAt(sel.to);
+  return {
+    start: state.doc.lineAt(sel.from).from,
+    end: !sel.empty && sel.to === last.from ? sel.to : last.to,
+  };
+}
+
 // ── Name-prompt widget + plugin ─────────────────────────────────────
 
 /** Effect: open the extract name prompt for `kind` over `[start, end)` (view

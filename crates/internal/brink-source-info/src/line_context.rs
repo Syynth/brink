@@ -188,7 +188,7 @@ pub fn line_contexts(source: &str, root: &SyntaxNode, projection: &Projection) -
 /// comment scan, so the native sibling differs only in which `line_trivia`
 /// variant it calls. Never pass a `brink_syntax::SyntaxNode` root parsed
 /// from native source text here (ink's grammar over native text, #2280's
-/// failure mode) — use [`brink_ir::session::IdeSession::syntax_root_native`].
+/// failure mode).
 pub fn line_contexts_native(
     source: &str,
     root: &brink_syntax_native::SyntaxNode,

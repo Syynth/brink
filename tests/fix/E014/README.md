@@ -1,7 +1,7 @@
 # E014 — bare `~` with no expression
 
 `docs/autofix-spec.md` §9 names "E014 bare `~` → delete the line" as a
-first-wave **Safe** fixer, now `brink_ide::empty_logic_line_fix::EmptyLogicLineFixer`
+first-wave **Safe** fixer, now in `crates/internal/brink-tools-ink/src/fix.rs`
 (issue #3423). This fixture predates that fixer by design (it was written
 ahead of it so `assert_safe_fix`, `brink_test_harness::fix`, had one on-disk
 pair that genuinely cleared the §3 Safe bar before a fixer existed to

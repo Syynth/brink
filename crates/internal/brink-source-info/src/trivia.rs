@@ -72,8 +72,7 @@ pub fn line_trivia(source: &str, root: &SyntaxNode, line_count: usize) -> Vec<Li
 /// `SyntaxKind`s), but block comments are read from
 /// `brink_syntax_native::SyntaxKind::BLOCK_COMMENT` tokens in the *native*
 /// CST rather than ink's. Never feed this a `brink_syntax::SyntaxNode` root
-/// parsed from native text (ink's grammar over native source) — see
-/// `IdeSession::syntax_root`'s doc comment.
+/// parsed from native text (ink's grammar over native source).
 #[must_use]
 pub fn line_trivia_native(
     source: &str,

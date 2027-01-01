@@ -145,13 +145,7 @@ impl EditorSession {
         // `None` (falling back to the pre-#2351 raw-text walk, unchanged)
         // for a file with no compiled `FileId` at all, or a line that
         // structurally is not one of those five shapes (a knot/stitch
-        // header, a logic line, blank text). It is NOT `None` merely
-        // because `path` is an ink-dialect file: `db.parse_native` runs the
-        // native parser regardless of the file's extension and returns
-        // `Some` for any known `FileId` (`brink-db`'s own doc on that
-        // query) — an ink file's `ConventionsProjection` is simply always
-        // empty (documented elsewhere), so the two paths agree trivially,
-        // not because this branch declined.
+        // header, a logic line, blank text), or that is in an `.ink` file.
         //
         // #2356 review: probe from the line's own first non-whitespace
         // byte, never from the caret's own `abs_offset`. `nearest_element_
@@ -192,15 +186,15 @@ impl EditorSession {
     /// offset). `None` whenever there is nothing to hand
     /// `ExplainMatchCache::explain`'s node-aware path: an unknown path, or
     /// an offset that lands on a line outside the five shapes
-    /// [`brink_source_info::nearest_element_candidate`] recognizes. `db.parse_native`
-    /// runs the native parser regardless of `path`'s own extension and
-    /// returns `Some` for any known `FileId`, so an ink-dialect file does
-    /// not itself cause a `None` here.
+    /// [`brink_source_info::nearest_element_candidate`] recognizes, or an `.ink` file,
+    /// which has no such shapes.
     fn claim_candidate_node_at(&self, path: &str, probe_offset: u32) -> Option<SyntaxNode> {
         let db = self.session.db();
         let file_id = db.file_id(path)?;
-        let parse = db.parse_native(file_id)?;
-        let root = parse.syntax();
+        if !db.is_native(file_id) {
+            return None;
+        }
+        let root = SyntaxNode::new_root(db.syntax_tree(file_id)?.clone());
         let token = root
             .token_at_offset(TextSize::from(probe_offset))
             .right_biased()?;

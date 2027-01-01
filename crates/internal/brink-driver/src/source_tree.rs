@@ -29,11 +29,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use brink_db::SourceTree;
-use brink_source_tree::Walk;
-
-/// `.brink` is the native surface's source extension (as opposed to ink's
-/// `.ink`) — see `crates/internal/brink-frontend-native/src/lib.rs`.
-const NATIVE_EXTENSION: &str = "brink";
+use brink_source_tree::{Language, Walk};
 
 /// Real-filesystem [`SourceTree`]: walks a root directory and enumerates
 /// `.brink` keys, keyed by root-relative path. Enumeration goes through the
@@ -94,10 +90,10 @@ impl SourceTree for RealFs {
         let mut keys = Vec::new();
         let mut walk = Walk::new(&self.root)
             .allow(unprune_dirs(&self.root))
-            .warn_on_pruned_sources([NATIVE_EXTENSION]);
+            .warn_on_pruned_sources([Language::Native.extension()]);
         for entry in walk.by_ref() {
             let entry = entry?;
-            if !entry.is_file() || !is_native(entry.path()) {
+            if !entry.is_file() || Language::of(entry.path()) != Language::Native {
                 continue;
             }
             let rel = entry
@@ -121,7 +117,7 @@ impl SourceTree for RealFs {
         for pruned in walk.pruned_with_sources() {
             let name = pruned.file_name().unwrap_or_default().to_string_lossy();
             tracing::warn!(
-                "discovery pruned {} — it contains .{NATIVE_EXTENSION} file(s) that were not \
+                "discovery pruned {} — it contains .brink file(s) that were not \
                  loaded. If this is intentional source, add `unprune-dirs = [\"{name}\"]` under \
                  `[project]` in {CONFIG_FILE_NAME}.",
                 pruned.display(),
@@ -177,19 +173,6 @@ fn to_key(rel: &Path) -> String {
         .map(|c| c.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()
         .join("/")
-}
-
-/// Whether `path` is a native `.brink` source file — an extension test only,
-/// matching `brink-db`'s internal `file_language` classification. This is
-/// the dispatch every discovery caller (`brink-compiler`'s `prepare_driver`,
-/// `brink-cli`'s `load_git_baseline`) uses to pick [`discover_native`] +
-/// [`RealFs`]/[`GitRev`] (native) over [`crate::Driver::discover`] (ink,
-/// `INCLUDE` BFS).
-///
-/// [`discover_native`]: crate::discover_native::discover_native
-#[must_use]
-pub fn is_native(path: &Path) -> bool {
-    path.extension().is_some_and(|ext| ext == NATIVE_EXTENSION)
 }
 
 /// Resolve a project's source root from an entry file's path: the directory
@@ -433,7 +416,7 @@ impl SourceTree for GitRev {
         };
         let mut keys: Vec<String> = text
             .lines()
-            .filter(|line| line.ends_with(&format!(".{NATIVE_EXTENSION}")))
+            .filter(|line| Language::of(line) == Language::Native)
             .map(|line| line.strip_prefix(&prefix).unwrap_or(line).to_string())
             .collect();
         keys.sort();
@@ -948,16 +931,6 @@ mod tests {
         assert_eq!(tree.read("a.brink").expect("read succeeds"), "-- sub/a --");
 
         fs::remove_dir_all(&repo_dir).expect("cleanup temp dir");
-    }
-
-    // ── is_native ────────────────────────────────────────────────────
-
-    #[test]
-    fn is_native_matches_brink_extension_only() {
-        assert!(is_native(Path::new("foo.brink")));
-        assert!(is_native(Path::new("nested/foo.brink")));
-        assert!(!is_native(Path::new("foo.ink")));
-        assert!(!is_native(Path::new("foo")));
     }
 
     // ── native_source_root ──────────────────────────────────────────────

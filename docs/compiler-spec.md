@@ -357,7 +357,7 @@ Implemented features:
 - Folding ranges
 - Inlay hints (parameter names at call sites)
 - Code actions (sort knots/stitches, format region)
-- Document formatting (via brink-fmt)
+- Document formatting (via `brink_ide::format`)
 - Workspace file discovery and file watcher registration
 
 ## Ink semantics (compiler perspective)

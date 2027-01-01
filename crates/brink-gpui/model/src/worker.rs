@@ -30,6 +30,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use brink_db::Language;
 use brink_ide::session::IdeSession;
 
 use crate::cues::CueLine;
@@ -1111,8 +1112,7 @@ fn collect_sources(dir: &Path, root: &Path, out: &mut Vec<String>) {
             }
             continue;
         }
-        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-        if (ext == "brink" || ext == "ink")
+        if Language::from_extension(&path).is_some()
             && let Ok(rel) = path.strip_prefix(root)
         {
             out.push(rel.to_string_lossy().replace('\\', "/"));
@@ -2513,7 +2513,7 @@ mod tests {
     }
 
     #[test]
-    fn refactors_are_ink_only_and_resolve_to_new_text() {
+    fn refactors_resolve_to_new_text_for_both_languages() {
         let tree = Tree::new(
             "refactor",
             &[
@@ -2521,48 +2521,43 @@ mod tests {
                     "main.ink",
                     "=== zeta ===\nZ.\n-> DONE\n=== alpha ===\nA.\n-> DONE\n",
                 ),
-                ("mod.brink", "flow main {\n  Hello.\n}\n"),
+                (
+                    "mod.brink",
+                    "flow zeta() {\n  Z.\n}\n\nflow alpha() {\n  A.\n}\n",
+                ),
             ],
         );
         let (mut session, _) = open_tree(&tree);
         let _ = analyze(&mut session, &ConfigState::default(), 1);
-        let QueryResult::Refactors(native) = answer(
-            &mut session,
-            &QueryKind::Refactors {
-                path: "mod.brink".to_owned(),
-                offset: 0,
-            },
-        ) else {
-            panic!("refactors must answer");
-        };
-        assert!(native.is_empty(), "no ink structure in a .brink file");
-        let QueryResult::Refactors(ink) = answer(
-            &mut session,
-            &QueryKind::Refactors {
-                path: "main.ink".to_owned(),
-                offset: 4,
-            },
-        ) else {
-            panic!("refactors must answer");
-        };
-        let sort = ink
-            .iter()
-            .find(|r| r.title.to_lowercase().contains("sort"))
-            .expect("two unsorted knots offer a sort");
-        let QueryResult::ResolvedRefactor(Some(text)) = answer(
-            &mut session,
-            &QueryKind::ResolveRefactor {
-                path: "main.ink".to_owned(),
-                data: sort.data.clone(),
-            },
-        ) else {
-            panic!("the sort must resolve");
-        };
-        assert!(text.find("=== alpha").expect("alpha") < text.find("=== zeta").expect("zeta"));
+        for (path, offset) in [("main.ink", 4), ("mod.brink", 5)] {
+            let QueryResult::Refactors(found) = answer(
+                &mut session,
+                &QueryKind::Refactors {
+                    path: path.to_owned(),
+                    offset,
+                },
+            ) else {
+                panic!("refactors must answer");
+            };
+            let sort = found
+                .iter()
+                .find(|r| r.title.to_lowercase().contains("sort"))
+                .expect("two unsorted knots offer a sort");
+            let QueryResult::ResolvedRefactor(Some(text)) = answer(
+                &mut session,
+                &QueryKind::ResolveRefactor {
+                    path: path.to_owned(),
+                    data: sort.data.clone(),
+                },
+            ) else {
+                panic!("the sort must resolve");
+            };
+            assert!(text.find("alpha").expect("alpha") < text.find("zeta").expect("zeta"));
+        }
     }
 
     #[test]
-    fn format_answers_the_formatter_output_for_ink_and_none_for_native() {
+    fn format_answers_the_formatter_output_for_both_languages() {
         let messy = "=== start ===\n  Hello.\n* [Go]\n        Went.\n-> DONE\n";
         let tree = Tree::new(
             "format",
@@ -2585,7 +2580,7 @@ mod tests {
         // The same answer `brink fmt` gives, with the project's indent.
         assert_eq!(
             text,
-            brink_fmt::format(messy, &brink_fmt::FormatConfig::default())
+            brink_ide::format("main.ink", messy, None).expect("ink always formats")
         );
         // Formatting is idempotent, and an unchanged file answers None.
         session.update_source("main.ink", text.clone());
@@ -2598,16 +2593,15 @@ mod tests {
             ),
             QueryResult::Formatted(None)
         ));
-        // The ink formatter never touches a native file.
-        assert!(matches!(
-            answer(
-                &mut session,
-                &QueryKind::Format {
-                    path: "mod.brink".to_owned()
-                }
-            ),
-            QueryResult::Formatted(None)
-        ));
+        let QueryResult::Formatted(Some(text)) = answer(
+            &mut session,
+            &QueryKind::Format {
+                path: "mod.brink".to_owned(),
+            },
+        ) else {
+            panic!("messy brink must format");
+        };
+        assert_eq!(text, "flow main {\n    Hello.\n}\n");
     }
 
     #[test]

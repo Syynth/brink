@@ -229,10 +229,10 @@ fn interaction_cost_over_real_stories() {
 /// in order, after a real edit, to find where the other ~11 ms goes.
 ///
 /// **The obvious answer is wrong, and this test is what ruled it out.** The
-/// hypothesis was the whole-file ink parse (`syntax_root`), which every edit
+/// hypothesis was the whole-file ink parse (`syntax_tree`), which every edit
 /// invalidates and which `line_contexts` avoids by going through the
 /// assembled per-segment query (#3064 B3/B5). It is real — ~4 ms — but
-/// forcing it first barely moves the hint number. With `syntax_root`,
+/// forcing it first barely moves the hint number. With `syntax_tree`,
 /// `analysis()` and `host_values()` all pulled warm beforehand,
 /// `inlay_hints` still costs ~12.6 ms. So the cost is not a shared input at
 /// all: it is inside the hint walk, which is cheap to repeat on an
@@ -269,7 +269,7 @@ fn what_an_edit_invalidates() {
         // goes through the assembled per-segment query, #3064 B3/B5), which
         // is why it stays cheap while its neighbour does not.
         let file_id = session.session.file_id("story.ink").expect("file id");
-        std::hint::black_box(session.session.syntax_root(file_id));
+        std::hint::black_box(session.session.db().syntax_tree(file_id));
         let t2 = crate::perf::now_ms();
         std::hint::black_box(session.session.analysis());
         let t3 = crate::perf::now_ms();
@@ -290,7 +290,7 @@ fn what_an_edit_invalidates() {
          priced with every row above it already warm:"
     );
     println!("  update_file (write + analyze)  {:>7.2} ms", analyze / n);
-    println!("  syntax_root  (whole-file parse) {:>6.2} ms", root / n);
+    println!("  syntax_tree  (whole-file parse) {:>6.2} ms", root / n);
     println!("  analysis()   (project bundle)   {:>6.2} ms", analysis / n);
     println!("  host_values()                   {:>6.2} ms", host / n);
     println!("  inlayHints   (everything warm)  {:>6.2} ms", hints / n);
@@ -457,15 +457,18 @@ fn code_actions_decomposition() {
     let n = N as f64;
 
     let src = read(LARGE);
+    let mut session = brink_ide::session::IdeSession::new();
+    session.update_and_analyze("main.ink", src.clone());
+    let file = session.open_file("main.ink").expect("just added");
 
     let (mut parse_ms, mut fmt_ms, mut whole_ms) = (0.0, 0.0, 0.0);
     for _ in 0..N {
         let t0 = crate::perf::now_ms();
         std::hint::black_box(brink_syntax::parse(&src));
         let t1 = crate::perf::now_ms();
-        std::hint::black_box(brink_fmt::format(&src, &brink_fmt::FormatConfig::default()));
+        std::hint::black_box(brink_tools_ink::format(&src, "    "));
         let t2 = crate::perf::now_ms();
-        std::hint::black_box(brink_ide::code_actions::code_actions(&src, src.len() / 2));
+        std::hint::black_box(brink_ide::code_actions::code_actions(file, src.len() / 2));
         whole_ms += crate::perf::now_ms() - t2;
         parse_ms += t1 - t0;
         fmt_ms += t2 - t1;
@@ -487,7 +490,7 @@ fn code_actions_decomposition() {
     // byte offsets in both texts. That compares like with like only if
     // formatting preserves offsets, which is precisely what a formatter does
     // not promise. Record the drift so the claim is measured, not asserted.
-    let formatted = brink_fmt::format(&src, &brink_fmt::FormatConfig::default());
+    let formatted = brink_tools_ink::format(&src, "    ");
     #[expect(
         clippy::cast_possible_wrap,
         reason = "source sizes are far under i64::MAX"
@@ -524,7 +527,7 @@ fn code_actions_decomposition() {
 /// same query's doc says the road "deliberately does NOT read `parse_query`
 /// … IDE consumers that want the whole-file tree still pull `parse_query`
 /// themselves" — and `inlay_hints`/`argument_widgets` are exactly those
-/// consumers (`hints.rs` pulls `syntax_root`, i.e. `db.parse(id)`, a
+/// consumers (`hints.rs` pulls `db.syntax_tree`, a
 /// whole-file parse keyed on the file). So the queries that dominate the
 /// keystroke bill are the ones that opt out of the incremental road.
 #[derive(Clone, Copy)]

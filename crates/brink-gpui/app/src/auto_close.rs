@@ -13,6 +13,7 @@
 
 use std::rc::Rc;
 
+use brink_db::Language;
 use brink_gpui_model::scope::{Scope, scope_at};
 use brink_gpui_shell::settings::{AppSettings, AutoClose};
 use gpui::App;
@@ -37,11 +38,10 @@ pub fn install(cx: &mut App) {
 }
 
 /// Answer `state`'s syntax context from brink's own parse. `path` decides
-/// the surface: `.ink` is ink, anything else native, as the highlighter's
-/// token cache has it.
+/// the language, as it does for the highlighter's token cache.
 pub fn attach(state: &mut EditorState, path: &str) {
     state.set_syntax_context_provider(Some(Rc::new(BrinkScopes {
-        native: !path.ends_with(".ink"),
+        native: Language::of(path) == Language::Native,
     })));
 }
 

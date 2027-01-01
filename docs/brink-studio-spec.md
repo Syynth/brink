@@ -527,11 +527,13 @@ mirror production's resolution rather than by adding a special case:
   them. The mock now does the same (`rewriteFirstHeader`), which fixes the
   function-knot header *and* the parameterised-stitch header at once, rather
   than adding a `function` case to a name-based regex.
-- **`extract_to_*` modelled three of `ExtractError`'s eight variants.**
+- **`extract_to_*` left out most of production's refusals.**
   `extractImpl` now runs production's own sequence — validate name, empty
   selection, snap to lines (`snapToLines` mirrors `snap_to_lines`, including
   its "`hi` already at a line start" rule), header crossing, knot collision,
-  global collision, whitespace-only selection, then the function-body check.
+  global collision, whitespace-only selection, returns, then the function-body
+  check. It leaves out the refusals that need a syntax tree: a selection that
+  cuts through a block or a set of choices.
   The order is production's, so an input that trips two checks gets the same
   answer on both sides.
 
@@ -683,111 +685,21 @@ and `payloads`'s `reorder_knots:alt-fences`.) This closes the boundary for the
 seven `dispatchSymbolAction` ops, which all rearrange whole `parseOutline`
 regions.
 
-**Not closed by `full_start` alone — `promote_stitch`'s own newline guard,
-driven and fixed (#2721).** Promoting `ALT_STITCHES`'s indented `  = b`
-leaves the source knot `one`'s remainder — its last surviving stitch, `c` —
-ending in the bare `"  "` that used to be `b`'s own leading indent, glued
-onto `c`'s trailing trivia by the `full_start` fix above, rather than in a
-newline. The mock's `renderKnots` concatenated the promoted header directly
-onto that non-newline-terminated tail, answering `"...C.\n  === b ==="`,
-where production inserts a separating newline first
-(`structural_move.rs`'s `promote_stitch_to_knot`: `if !new_source
-.ends_with('\n') { new_source.push('\n'); }`), answering `"...C.\n
-\n=== b ==="`. So `full_start` closing the region boundary was necessary but
-not sufficient on its own — `promote_stitch` needed its own guard too, and
-(per #2730 below) it was not the only op that did. Fixed by mirroring the
-same guard in `packages/brink-studio/src
-/__mocks__/brink-web.ts`'s `promote_stitch`; pinned by
-`payloads["promote_stitch:alt-stitch-indented"]`.
+**An indent goes with its own header (#2720, #2694).** `full_start` is where the
+symbol starts in the outline, after the indent. The structural ops and
+`delete_symbol` start a knot or stitch at the beginning of its header's line
+instead, in production (`region` in `brink-tools-ink`) and in the mock
+(`ownedStart`). So an indented header that is moved, sorted, promoted or deleted
+takes its indent along and leaves none behind, also when it is the first thing in
+the file. Pinned by `payloads`'s `*:alt-stitch-indented`,
+`*:alt-fence-three-boundary` and `reorder_knots:indented-first-knot`, and by
+`regions`'s `delete_symbol:alt-stitch-indented` and
+`delete_symbol:indented-first-knot`.
 
-**The same gap, still open in `move_stitch`/`demote_knot` (#2730, follow-up
-from #2725's review).** `structural_move.rs` carries this "insert a
-separating newline before appended content when the destination doesn't
-already end in `\n`" shape in exactly three places: `promote_stitch_to_knot`
-(closed above, #2721), `move_stitch`'s `needs_newline_before`, and
-`demote_knot_to_stitch`'s `needs_nl` — and the mock's `move_stitch`/
-`demote_knot` still lacked it. `ALT_STITCHES`'s indented `  = b`, the input
-the existing `move_stitch`/`demote_knot` coverage from #2721 already drove,
-cannot exercise either guard: its insertion point always lands right after a
-byte that is already `\n`, so the guard is a no-op whether or not the mock
-has it. `ALT_FENCES`'s `three` is where it shows instead — `four`'s indented
-`  ==== four ====` header glues its own leading whitespace onto `three`'s
-trailing trivia (same #2703 mechanism as above), leaving `three`'s region
-ending in a bare `"  "` with no trailing newline, so inserting into `three`
-is where a missing guard would actually change `new_source`. Fixed by
-mirroring the same guard in both mock ops; driven end-to-end and pinned by
-`payloads["move_stitch:alt-fence-three-boundary"]` /
-`payloads["demote_knot:alt-fence-three-boundary"]`.
-
-**The same shape has a TRAILING half too, and it was down to one gap, not
-three (#2739).** The "exactly three places" sentence above scopes to the
-LEADING half only — `structural_move.rs` carries a second, TRAILING
-`needs_newline_after` shape at `move_stitch` (`structural_move.rs:666`),
-`promote_stitch_to_knot` (`:791`) and `demote_knot_to_stitch` (`:874`), and
-unlike the leading half its three sites are not uniform: `move_stitch`'s is
-**conditional** (skipped when the moved text already ends in `\n`, the
-insertion point is EOF, or the following byte is already `\n`), while
-`promote_stitch_to_knot`'s and `demote_knot_to_stitch`'s are both
-**unconditional**. Checked rather than assumed, driving all three against a
-new fixture built for the shape: `promote_stitch_to_knot`'s mock line has
-matched production's unconditional form since #2721, and
-`demote_knot_to_stitch`'s equivalent line was already exercised (green) by
-the pre-existing `demote_knot:alt-fence-knot` payload from #2706. Only
-`move_stitch`'s mock had no trailing-guard code at all. A new
-`NO_TRAILING_NEWLINE` fixture (`"=== one ===\nFirst.\n=== two
-===\nSecond.\n= b\nB."`, no trailing newline — no existing fixture had this
-shape, the same reason #2730's own gap above stayed invisible) drives
-`move_stitch`/`promote_stitch` end-to-end and pins the fix at
-`payloads["move_stitch:no-trailing-newline"]` /
-`payloads["promote_stitch:no-trailing-newline"]`.
-
-**The indented-FIRST-knot header answer, driven (#2706).** #2703 left one
-shape of this boundary undriven on both sides: an indented header with no
-PRECEDING symbol for the "glue the indent to the predecessor's trailing
-trivia" rule to attach to, because it is the file's very first symbol. A new
-`INDENTED_FIRST_KNOT` fixture (`"  === one ===\nFirst.\n= a\nA.\n\n=== two
-===\nSecond.\n"`) drives the answer: `source_file`'s own parse loop calls
-`p.skip_ws()` before dispatching to `knot_definition`, so the indent is
-consumed as `SOURCE_FILE`'s own leading trivia — never reaching `KNOT_DEF`'s
-range — the same general mechanism as the non-first case, just with the root
-node doing the swallowing instead of a knot body. `outlines.INDENTED_FIRST_KNOT`
-pins `full_start` for knot `one` at `2`; `payloads`'s
-`reorder_knots:indented-first-knot` drives the end-to-end consequence —
-moving `one` out of first place — and confirms the indent stays behind as
-untouched file preamble, agreeing with both `structural_move.rs`'s
-`decl_region_start` and the mock's `renderKnots` preamble-slicing model.
-
-**Not covered, and checked rather than assumed (#2703):** `delete_symbol`
-does **not** read `parseOutline`'s ranges — it is its own independent
-line-based scan (`lines.findIndex` + `opensHeader`) that deletes the WHOLE
-physical line an indented header sits on, indent included, so the
-`full_start` fix above does not reach it. Driven and confirmed: production's
-own answer for `delete_symbol("one", "b")` on `ALT_STITCHES` keeps the
-indented stitch's two-space indent behind, glued onto the *following* line
-(`...C.\n  === two ===\n...`, since production's regions are CST node
-ranges and that whitespace belongs to the PRECEDING stitch `c`, not to `b`)
-— the mock, deleting a whole line at a time, answers `...C.\n=== two ===\n...`
-instead. `regions` still carries only the flush-left `delete_symbol:alt-
-stitch-plain` control; an `alt-stitch-indented` entry was tried and reverted
-once driving it showed the mismatch above, rather than left unattempted.
-
-**A second instance of the same class, on `INDENTED_FIRST_KNOT` (#2721).**
-The divergence above is not specific to a stitch header — it recurs on an
-indented *knot* header with the same shape. On `INDENTED_FIRST_KNOT`
-(`"  === one ===\n..."`), `decl_region_start` places knot `one`'s region at
-`[2, 29)`, so production's `delete_symbol("one", "")` keeps the two-space
-indent behind, glued onto the FOLLOWING knot's header —
-`"  === two ===\nSecond.\n"` — while the mock's `delete_symbol`, still
-deleting whole physical lines (`lines.findIndex` matches line 0, `"
-=== one ==="`, tolerated by `KNOT_HEADER_RE`), splices out the entire line
-indent included: `"=== two ===\nSecond.\n"`. Driven and recorded rather than
-decided, per the same discipline as the `  = b` case: `acceptance` is pinned
-(`delete_symbol:indented-first-knot`, both sides agree `ok: true`) but the
-`new_source` half is deliberately left out of `payloads`/`regions`, since
-pinning it would pin a mismatch as a match. This instance's driven evidence
-lives in a `#[cfg(test)]` doc comment on `driven_stitch_regions`
-(`crates/brink-web/src/editor_refactor.rs`) rather than here; #2694 is still
-the open ruling for both instances of the class.
+**What was last in the file gets a line break (#2739).** When something ends up
+after the last knot or stitch of a file without a final line break, a line break is
+added between them. Pinned by `payloads`'s `move_stitch:no-trailing-newline` and
+`promote_stitch:no-trailing-newline`.
 
 (`parser/knot.rs`'s grammar comment used to spell `stitch_header` with
 `INLINE_WS+` — required whitespace — contradicting the optional-whitespace

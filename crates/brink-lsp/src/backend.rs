@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use brink_analyzer::AnalysisResult;
 use brink_db::{AnalysisOptions, Dialect, LintLevel, LintPolicy, TypePolicy};
 use brink_ide::fix::{FixPolicy, Select, hidden_codes};
-use brink_syntax::ast::AstNode;
+use brink_source_tree::Language;
 use tokio::sync::{Notify, watch};
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::{
@@ -37,8 +37,8 @@ use brink_ide::{
 };
 
 use crate::backend::adapters::{
-    diff_to_lsp_edits, domain_symbol_to_lsp, format_config_for_request, make_completion_item,
-    make_stdlib_completion_item, ranges_overlap,
+    diff_to_lsp_edits, domain_symbol_to_lsp, make_completion_item, make_stdlib_completion_item,
+    ranges_overlap,
 };
 use crate::backend::projects::{AnalysisSnapshot, NativeProjects};
 use crate::convert::{self, LineIndex};
@@ -145,7 +145,7 @@ pub struct LanguageOptions {
     host_manifest: Arc<Mutex<Option<brink_ir::HostManifest>>>,
     /// The project's formatter settings (#3149), or `None` before the first
     /// config load.
-    format: Arc<Mutex<Option<brink_fmt::FormatConfig>>>,
+    indent: Arc<Mutex<Option<u8>>>,
     /// The project's `[fix]` policy (#3489).
     fix: Arc<Mutex<FixPolicy>>,
 }
@@ -158,15 +158,15 @@ impl LanguageOptions {
             lints: Arc::new(Mutex::new(LintPolicy::default())),
             conventions: Arc::new(Mutex::new(None)),
             host_manifest: Arc::new(Mutex::new(None)),
-            format: Arc::new(Mutex::new(None)),
+            indent: Arc::new(Mutex::new(None)),
             fix: Arc::new(Mutex::new(FixPolicy::new())),
         }
     }
 
     /// Keep what a config load found that isn't an analysis option.
     fn store_config(&self, outcome: &ConfigLoadOutcome) {
-        if let Ok(mut guard) = self.format.lock() {
-            *guard = Some(outcome.format.clone());
+        if let Ok(mut guard) = self.indent.lock() {
+            *guard = outcome.indent;
         }
         if let Ok(mut guard) = self.fix.lock() {
             guard.clone_from(&outcome.fix);
@@ -582,12 +582,18 @@ impl Backend {
             .map(|p| p.to_string_lossy().into_owned())
     }
 
-    /// The project's resolved formatter settings (#3149), or `None` before
-    /// the initial config load has completed. A request never re-reads
+    /// The project's `[project] indent` (#3149), or `None` if it is unset or the
+    /// initial config load hasn't completed. A request never re-reads
     /// `brink.toml`, and an edit to `[project] indent` takes effect through the
     /// same reload as every other key.
-    fn project_format_config(&self) -> Option<brink_fmt::FormatConfig> {
-        self.language.format.lock().ok()?.clone()
+    ///
+    /// A client's `FormattingOptions::tab_size` is deliberately ignored: ruled
+    /// 2026-08-27, indentation comes from `[project] indent` in `brink.toml` and
+    /// nowhere else, so that the formatter, the editor and the indent guides
+    /// cannot disagree. A client sends `tabSize` on every request, whether the
+    /// user set it or not.
+    fn project_indent(&self) -> Option<u8> {
+        *self.language.indent.lock().ok()?
     }
 
     /// The project's `[fix]` policy.
@@ -1026,14 +1032,10 @@ fn collect_source_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 /// file watchers register, and the same axis `brink-db`'s own frontend
 /// dispatch splits on (`.brink` → native parser, everything else → ink).
 ///
-/// Delegates to [`brink_db::has_recognized_source_extension`] (issue #2368)
-/// rather than a local, case-sensitive `ext == "ink" || ext == "brink"`
-/// check — a real ink/native file spelled `story.INK`/`main.BRINK` (reachable
-/// on a case-insensitive filesystem, macOS/Windows default) must classify as
-/// source the same as its lowercase spelling.
+/// Upper and lower case mean the same (issue #2368), as on a file system that
+/// ignores case.
 fn is_source_path(path: &std::path::Path) -> bool {
-    path.to_str()
-        .is_some_and(brink_db::has_recognized_source_extension)
+    Language::from_extension(path).is_some()
 }
 
 /// The files an `INCLUDE` path in `path` can name (#3731), each an edit over
@@ -1086,12 +1088,9 @@ fn include_completion_items(
 /// #2134, minor) to tell "an ink prose line that happens to start with `@`"
 /// apart from a real native cue position.
 ///
-/// Delegates to [`brink_db::is_native_source_path`] (issue #2368) — the
-/// shared, case-insensitive seam `brink-db`'s own `file_language` already
-/// implements correctly, rather than a local, case-sensitive `ext ==
-/// "brink"` copy that silently misclassified `.BRINK` as non-native.
+/// Upper and lower case mean the same (issue #2368).
 fn is_native_path(path: &str) -> bool {
-    brink_db::is_native_source_path(path)
+    Language::of(path) == Language::Native
 }
 
 fn lock_db(db: &Arc<Mutex<NativeProjects>>) -> std::sync::MutexGuard<'_, NativeProjects> {
@@ -1328,15 +1327,12 @@ impl ConfigOverrides {
 struct ConfigLoadOutcome {
     path: Option<PathBuf>,
     diagnostic: Option<tower_lsp::lsp_types::Diagnostic>,
-    /// The formatter settings this `brink.toml` resolves to (#3149).
+    /// This `brink.toml`'s `[project] indent` (#3149).
     ///
-    /// Carried here rather than in `AnalysisOptions` because indentation is
-    /// a FORMATTING concern and that struct is about analysis — but resolved
-    /// on the same pass, so the LSP never re-reads the file to answer a
-    /// format request. Defaults when no config was found or it set no
-    /// `indent`, which is the shared `DEFAULT_INDENT`, not a default of this
-    /// crate's own (ruled 2026-08-27).
-    format: brink_fmt::FormatConfig,
+    /// Carried here rather than in `AnalysisOptions` because indentation is a
+    /// formatting concern, but read on the same pass, so the server never
+    /// re-reads the file to answer a format request.
+    indent: Option<u8>,
     /// What this `brink.toml`'s `[fix]` table says about each code's fix
     /// (#3489).
     fix: FixPolicy,
@@ -1529,7 +1525,7 @@ fn resolve_language_options(
                             for warning in &warnings {
                                 tracing::warn!("[{}] {warning}", path.display());
                             }
-                            outcome.format = brink_fmt::FormatConfig::from_project_config(&config);
+                            outcome.indent = config.indent;
                             outcome.fix = FixPolicy::from_table(&config.fix, None);
                             let lint_warnings = options.apply_project_config(
                                 &config,
@@ -2614,12 +2610,6 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
 
-        // #1350: a `.brink` document must be classified from the *native*
-        // CST (`db.parse_native`/`semantic_tokens_native`), not ink's —
-        // `db.parse` always runs the ink frontend regardless of extension
-        // (the dispatch on `db.is_native` lives only in `lowered_query`),
-        // so calling it unconditionally here reproduced #2280's bug one
-        // layer up, for every real editor talking to this server over LSP.
         let data = {
             let projects = self.analysis_rx.borrow().clone();
             let db = lock_db(&self.db);
@@ -2630,22 +2620,13 @@ impl LanguageServer for Backend {
             let Some(analysis) = analysis else {
                 return Ok(None);
             };
-            let Some(source) = db.source(file_id).map(str::to_owned) else {
+            let tokens = db
+                .project_for_file(file_id)
+                .and_then(|db| brink_ide::semantic_tokens::semantic_tokens(db, &analysis, file_id));
+            let Some(tokens) = tokens else {
                 return Ok(None);
             };
-            if db.is_native(file_id) {
-                let Some(parse) = db.parse_native(file_id) else {
-                    return Ok(None);
-                };
-                let root = parse.syntax();
-                semantic_tokens::compute_semantic_tokens_native(&source, &root, &analysis, file_id)
-            } else {
-                let Some(parse) = db.parse(file_id) else {
-                    return Ok(None);
-                };
-                let root = parse.syntax();
-                semantic_tokens::compute_semantic_tokens(&source, &root, &analysis, file_id)
-            }
+            semantic_tokens::encode(&tokens)
         };
 
         Ok(Some(SemanticTokensResult::Tokens(SemanticTokens {
@@ -2666,7 +2647,6 @@ impl LanguageServer for Backend {
 
         let range = params.range;
 
-        // #1350: same native-CST routing as `semantic_tokens_full` above.
         let data = {
             let projects = self.analysis_rx.borrow().clone();
             let db = lock_db(&self.db);
@@ -2677,36 +2657,19 @@ impl LanguageServer for Backend {
             let Some(analysis) = analysis else {
                 return Ok(None);
             };
-            let Some(source) = db.source(file_id).map(str::to_owned) else {
+            let tokens = db.project_for_file(file_id).and_then(|db| {
+                brink_ide::semantic_tokens::semantic_tokens_range(
+                    db,
+                    &analysis,
+                    file_id,
+                    range.start.line,
+                    range.end.line,
+                )
+            });
+            let Some(tokens) = tokens else {
                 return Ok(None);
             };
-            if db.is_native(file_id) {
-                let Some(parse) = db.parse_native(file_id) else {
-                    return Ok(None);
-                };
-                let root = parse.syntax();
-                semantic_tokens::compute_semantic_tokens_range_native(
-                    &source,
-                    &root,
-                    &analysis,
-                    file_id,
-                    range.start.line,
-                    range.end.line,
-                )
-            } else {
-                let Some(parse) = db.parse(file_id) else {
-                    return Ok(None);
-                };
-                let root = parse.syntax();
-                semantic_tokens::compute_semantic_tokens_range(
-                    &source,
-                    &root,
-                    &analysis,
-                    file_id,
-                    range.start.line,
-                    range.end.line,
-                )
-            }
+            semantic_tokens::encode(&tokens)
         };
 
         Ok(Some(SemanticTokensRangeResult::Tokens(SemanticTokens {
@@ -2826,7 +2789,7 @@ impl LanguageServer for Backend {
         let lints = self.lints();
         let policy = self.fix_policy();
 
-        let (source, is_native, mut lsp_actions) = {
+        let (domain_actions, mut lsp_actions) = {
             let projects = lock_db(&self.db);
             let Some(db) = projects.project_for_path(&path) else {
                 return Ok(Some(vec![]));
@@ -2834,10 +2797,10 @@ impl LanguageServer for Backend {
             let Some(file_id) = db.file_id(&path) else {
                 return Ok(Some(vec![]));
             };
-            let Some(source) = db.source(file_id).map(String::from) else {
+            let Some(source) = db.source(file_id) else {
                 return Ok(Some(vec![]));
             };
-            let idx = LineIndex::new(&source);
+            let idx = LineIndex::new(source);
             let offset: u32 = idx
                 .offset(params.range.start.line, params.range.start.character)
                 .into();
@@ -2851,27 +2814,14 @@ impl LanguageServer for Backend {
                 let select = Select::all().excluding_codes(hidden_codes(&lints));
                 actions.extend(fix_all_action(db, &select, &policy));
             }
-            (source, db.is_native(file_id), actions)
-        };
-
-        let idx = LineIndex::new(&source);
-        let cursor_offset: usize = idx
-            .offset(params.range.start.line, params.range.start.character)
-            .into();
-
-        // #2360: `brink_ide::code_actions::code_actions` unconditionally
-        // parses `source` with `brink_syntax::parse` and offers actions over
-        // ink-only structure (`tree.knots()`/`tree.stitches()` — sort/format
-        // knot/stitch) that has no native analog at all: a `.brink` file has
-        // no `=== knot ===`/stitch headers for the ink parser to ever match,
-        // so this is a coincidental no-op today rather than a guaranteed
-        // one — the exact "gate explicitly, don't rely on the coincidence"
-        // lesson PRs #2286/#2358 already applied to `sort_knots_in_source`
-        // and `convert_element` in `crates/brink-web`'s `EditorSession`.
-        let domain_actions = if is_native {
-            Vec::new()
-        } else {
-            brink_ide::code_actions::code_actions(&source, cursor_offset)
+            let file = brink_ide::OpenFile {
+                db,
+                file: file_id,
+                indent: self.project_indent(),
+            };
+            let offset = usize::try_from(offset).unwrap_or(usize::MAX);
+            let refactors = brink_ide::code_actions::code_actions(file, offset);
+            (refactors, actions)
         };
 
         let uri = params.text_document.uri.as_str();
@@ -2915,25 +2865,28 @@ impl LanguageServer for Backend {
             return Ok(action);
         };
 
-        let source = {
-            let db = lock_db(&self.db);
-            let Some(file_id) = db.file_id(&path) else {
-                return Ok(action);
-            };
-            db.source(file_id).map(String::from)
-        };
-
-        let Some(source) = source else {
-            return Ok(action);
-        };
-
         let Some(action_data) = code_action_data_from_json(kind, &data) else {
             return Ok(action);
         };
 
-        let Some(new_source) = brink_ide::code_actions::resolve_code_action(&source, &action_data)
-        else {
-            return Ok(action);
+        let (source, new_source) = {
+            let projects = lock_db(&self.db);
+            let Some(db) = projects.project_for_path(&path) else {
+                return Ok(action);
+            };
+            let Some(file) = db.file_id(&path) else {
+                return Ok(action);
+            };
+            let file = brink_ide::OpenFile {
+                db,
+                file,
+                indent: self.project_indent(),
+            };
+            let Some(new_source) = brink_ide::code_actions::resolve_code_action(file, &action_data)
+            else {
+                return Ok(action);
+            };
+            (file.source().to_owned(), new_source)
         };
 
         let edits = diff_to_lsp_edits(&source, &new_source);
@@ -2962,12 +2915,6 @@ impl LanguageServer for Backend {
             let Some(file_id) = db.file_id(&path) else {
                 return Ok(None);
             };
-            // #2360: `brink_fmt::format` is ink-only (it unconditionally
-            // ink-parses), so formatting a native document would rewrite it
-            // from a misparse. Decline until a native formatter path exists.
-            if db.is_native(file_id) {
-                return Ok(None);
-            }
             db.source(file_id).map(String::from)
         };
 
@@ -2975,9 +2922,9 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
 
-        let config =
-            format_config_for_request(&params.options, self.project_format_config().as_ref());
-        let formatted = brink_fmt::format(&source, &config);
+        let Ok(formatted) = brink_ide::format(&path, &source, self.project_indent()) else {
+            return Ok(None);
+        };
 
         if formatted == source {
             return Ok(None);
@@ -3001,10 +2948,6 @@ impl LanguageServer for Backend {
             let Some(file_id) = db.file_id(&path) else {
                 return Ok(None);
             };
-            // #2360: same native gate as `formatting` above.
-            if db.is_native(file_id) {
-                return Ok(None);
-            }
             db.source(file_id).map(String::from)
         };
 
@@ -3012,9 +2955,9 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
 
-        let config =
-            format_config_for_request(&params.options, self.project_format_config().as_ref());
-        let formatted = brink_fmt::format(&source, &config);
+        let Ok(formatted) = brink_ide::format(&path, &source, self.project_indent()) else {
+            return Ok(None);
+        };
 
         if formatted == source {
             return Ok(None);
@@ -3106,37 +3049,8 @@ impl LanguageServer for Backend {
         // TM-5 (#621): `db` stays locked through this call — inlay hints now
         // also read `db.infer_body` for unannotated `temp` decls.
         //
-        // #2360: route a `.brink` document through `inlay_hints_native` off
-        // `db.parse_native` — `db.parse` always runs the ink frontend
-        // regardless of extension, the same class of bug #1350 fixed for
-        // semantic tokens.
-        let domain_hints = if db.is_native(file_id) {
-            let Some(parse) = db.parse_native(file_id) else {
-                return Ok(None);
-            };
-            let root = parse.syntax();
-            brink_ide::inlay_hints::inlay_hints_native(
-                &root,
-                &snap.analysis,
-                db,
-                file_id,
-                request_range,
-                None,
-            )
-        } else {
-            let Some(parse) = db.parse(file_id) else {
-                return Ok(None);
-            };
-            let root = parse.tree();
-            brink_ide::inlay_hints::inlay_hints(
-                root.syntax(),
-                &snap.analysis,
-                db,
-                file_id,
-                request_range,
-                None,
-            )
-        };
+        let domain_hints =
+            brink_ide::inlay_hints::inlay_hints(&snap.analysis, db, file_id, request_range, None);
         drop(projects);
 
         if domain_hints.is_empty() {

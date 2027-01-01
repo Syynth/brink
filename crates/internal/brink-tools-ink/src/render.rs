@@ -2,30 +2,18 @@
 //!
 //! This is the third and final stage of the [`crate::format`] pipeline — it
 //! consumes the [`crate::classify::ClassifiedLine`] stream produced by
-//! [`crate::classify`] and the caller's [`FormatConfig`].
+//! [`crate::classify`] and the caller's indent.
 
 use brink_syntax::SyntaxElement;
 use brink_syntax::SyntaxNode;
 use brink_syntax::syntax_kind::SyntaxKind;
 use rowan::NodeOrToken;
 
-use crate::FormatConfig;
-use crate::IndentStyle;
 use crate::classify::ClassifiedLine;
 use crate::classify::LineKind;
 
-fn indent_str(config: &FormatConfig, depth: u32) -> String {
-    if depth == 0 {
-        return String::new();
-    }
-    match &config.indent {
-        IndentStyle::Tabs => "\t".repeat(depth as usize),
-        IndentStyle::Spaces(n) => " ".repeat((depth * n) as usize),
-    }
-}
-
 #[expect(clippy::too_many_lines)]
-pub(crate) fn render(source: &str, lines: &[ClassifiedLine], config: &FormatConfig) -> String {
+pub(crate) fn render(source: &str, lines: &[ClassifiedLine], indent: &str) -> String {
     let mut out = String::with_capacity(source.len());
     let mut consecutive_blanks: u32 = 0;
 
@@ -76,25 +64,25 @@ pub(crate) fn render(source: &str, lines: &[ClassifiedLine], config: &FormatConf
                 out.push('\n');
             }
             LineKind::StitchHeader => {
-                let indent = indent_str(config, line.depth);
+                let indent = indent.repeat(line.depth as usize);
                 out.push_str(&indent);
                 out.push_str(&format_stitch_header(raw));
                 out.push('\n');
             }
             LineKind::Choice { depth } => {
-                let indent = indent_str(config, line.depth);
+                let indent = indent.repeat(line.depth as usize);
                 out.push_str(&indent);
                 out.push_str(&format_choice(raw, *depth));
                 out.push('\n');
             }
             LineKind::Gather { .. } => {
-                let indent = indent_str(config, line.depth);
+                let indent = indent.repeat(line.depth as usize);
                 out.push_str(&indent);
                 out.push_str(&format_gather(raw));
                 out.push('\n');
             }
             LineKind::Logic => {
-                let indent = indent_str(config, line.depth);
+                let indent = indent.repeat(line.depth as usize);
                 out.push_str(&indent);
                 // Retokenize through the CST when available (issue #858) so
                 // a single-line `~ expr` gets the same canonical spacing as
@@ -110,7 +98,7 @@ pub(crate) fn render(source: &str, lines: &[ClassifiedLine], config: &FormatConf
                 out.push('\n');
             }
             LineKind::Content | LineKind::Tag | LineKind::Comment | LineKind::Other => {
-                let indent = indent_str(config, line.depth);
+                let indent = indent.repeat(line.depth as usize);
                 out.push_str(&indent);
                 out.push_str(raw.trim());
                 out.push('\n');
@@ -166,7 +154,7 @@ pub(crate) fn render(source: &str, lines: &[ClassifiedLine], config: &FormatConf
             // computing indentation independently of `raw`.
             LineKind::LogicBlock => {
                 if let Some(node) = &line.cst_node {
-                    let base_indent = indent_str(config, line.depth);
+                    let base_indent = indent.repeat(line.depth as usize);
                     out.push_str(&render_logic_block(node, &base_indent));
                 }
             }
@@ -184,8 +172,8 @@ pub(crate) fn render(source: &str, lines: &[ClassifiedLine], config: &FormatConf
             // the body with proper formatting (TM-4b, docs/typed-mode-spec.md §6).
             LineKind::StructDecl => {
                 if let Some(node) = &line.cst_node {
-                    let base_indent = indent_str(config, line.depth);
-                    out.push_str(&render_struct_decl(node, &base_indent, config));
+                    let base_indent = indent.repeat(line.depth as usize);
+                    out.push_str(&render_struct_decl(node, &base_indent, indent));
                 }
             }
             LineKind::Blank | LineKind::BlockComment | LineKind::Skip => unreachable!(),
@@ -453,7 +441,7 @@ fn format_logic_line(node: &SyntaxNode) -> String {
 // T1b blocks are dialect-gated before lowering ever sees them.
 //
 // The nesting step is a fixed 4 spaces per level regardless of the file's
-// configured `FormatConfig::indent` (which continues to govern the *outer*
+// configured `indent` (which continues to govern the *outer*
 // placement of the `~` line itself, e.g. inside a knot or choice body) — the
 // ruled acceptance criteria for #573 specifies "4-space indent per nesting
 // level" for block internals as its own convention, distinct from the
@@ -461,7 +449,7 @@ fn format_logic_line(node: &SyntaxNode) -> String {
 
 /// One nesting step inside a `~ { … }` block, appended to the block's own
 /// outer `base_indent` (which already accounts for knot/choice/gather depth
-/// via `FormatConfig::indent`).
+/// via `indent`).
 fn block_indent(base_indent: &str, level: u32) -> String {
     format!("{base_indent}{}", " ".repeat((level * 4) as usize))
 }
@@ -769,11 +757,7 @@ fn render_header_stmt(
 /// Render a STRUCT declaration (TM-4b, docs/typed-mode-spec.md §6). For
 /// single-line structs, output as-is; for multiline structs, format like
 /// blocks with proper field indentation and trailing commas on each field.
-pub(crate) fn render_struct_decl(
-    node: &SyntaxNode,
-    base_indent: &str,
-    config: &FormatConfig,
-) -> String {
+pub(crate) fn render_struct_decl(node: &SyntaxNode, base_indent: &str, indent: &str) -> String {
     // Collect field declarations to determine multiline status and content.
     let fields: Vec<SyntaxNode> = node
         .children()
@@ -827,7 +811,7 @@ pub(crate) fn render_struct_decl(
 
     // Field indent is base_indent + one level of the file's configured
     // indent (unlike logic blocks which use hardcoded 4 spaces).
-    let field_indent = format!("{base_indent}{}", indent_str(config, 1));
+    let field_indent = format!("{base_indent}{indent}");
     let (Some(open_offset), Some(close_offset)) = (opening_brace, closing_brace) else {
         out.push_str(base_indent);
         out.push_str("}\n");

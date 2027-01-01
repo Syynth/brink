@@ -21,6 +21,7 @@ use brink_ide::session::IdeSession;
 use brink_ide::structural_result::StructuralResult;
 use brink_ir::symbols::{SymbolInfo, SymbolKind};
 use brink_ir::{Diagnostic, FileId};
+use brink_source_tree::Language;
 use rowan::TextRange;
 
 use super::commands::{Address, Format, KindFilter, MutOpts, kind_name};
@@ -200,7 +201,7 @@ pub(crate) fn discover_fix_project_config(
 /// != cwd`) would write the bare key literally, landing on a phantom path
 /// under cwd instead of the real file.
 pub(crate) fn resolve_fs_path(entry: &Path, key: &str) -> PathBuf {
-    if brink_driver::is_native(entry) {
+    if Language::of(entry) == Language::Native {
         brink_driver::native_source_root(entry).join(key)
     } else {
         PathBuf::from(key)
@@ -255,6 +256,8 @@ pub(crate) struct Project {
     /// the identical policy without needing its own copy of the raw CLI
     /// flags.
     lint_overrides: LintOverrides,
+    /// The project's `[project] indent`.
+    indent: Option<u8>,
 }
 
 impl Project {
@@ -285,7 +288,7 @@ impl Project {
         let mut driver = Driver::new();
         driver.set_analysis_options(resolve_analysis_options(&tree, &root, &entry_key, lints)?);
 
-        let entry_key = if brink_driver::is_native(entry) {
+        let entry_key = if Language::of(entry) == Language::Native {
             // Reuse the same `SourceTree` config resolution just probed —
             // the "tree it already builds" issue #1403 asks for.
             driver.discover_native(&tree).map_err(|e| format!("{e}"))?;
@@ -312,6 +315,7 @@ impl Project {
             analysis,
             entry_id,
             lint_overrides: lints.clone(),
+            indent: crate::project_indent(entry),
         })
     }
 
@@ -533,7 +537,7 @@ impl Project {
             &self.lint_overrides,
         )?);
 
-        let entry_key = if brink_driver::is_native(entry) {
+        let entry_key = if Language::of(entry) == Language::Native {
             let tree = EditOverlay {
                 inner: RealFs::new(&root),
                 edited,
@@ -798,6 +802,15 @@ impl Project {
         Ok((id, src))
     }
 
+    /// The file `id`, for an editor tool to work on.
+    pub(super) fn open_file(&self, id: FileId) -> brink_ide::OpenFile<'_> {
+        brink_ide::OpenFile {
+            db: self.driver.db(),
+            file: id,
+            indent: self.indent,
+        }
+    }
+
     /// Resolve a knot name to the file that declares it (and that file's source).
     pub(super) fn knot_file(&self, knot: &str) -> Result<(FileId, String), String> {
         let sym = self.resolve_unique(knot, Some(KindFilter::Knot))?;
@@ -940,7 +953,7 @@ pub(super) fn load_git_baseline(
         lints,
     )?);
 
-    let entry_key = if brink_driver::is_native(entry) {
+    let entry_key = if Language::of(entry) == Language::Native {
         let repo_dir = Path::new(".");
         ensure_repo_dir_is_toplevel(repo_dir, &root)?;
         let tree = GitRev::new(repo_dir, rev, &root);
@@ -966,6 +979,7 @@ pub(super) fn load_git_baseline(
         analysis,
         entry_id,
         lint_overrides: lints.clone(),
+        indent: crate::project_indent(entry),
     })
 }
 

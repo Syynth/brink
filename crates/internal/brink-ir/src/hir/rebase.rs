@@ -1186,6 +1186,7 @@ impl Rebase for ExternalDecl {
 
 impl Rebase for IncludeSite {
     fn rebase(&mut self, delta: TextSize, file: FileId) {
+        self.path_range += delta;
         self.ptr.rebase(delta, file);
     }
 }

@@ -416,7 +416,7 @@ pub(crate) fn e025_ink_fixture() -> FixFixture {
 }
 
 /// E025 on the **native** surface — the `use module::name;` rendering, which
-/// the ink fixture cannot reach (`import_fix`'s dialect branch, #1590).
+/// the ink fixture cannot reach (#1590).
 pub(crate) fn e025_native_fixture() -> FixFixture {
     let barter = "flow start() {\n  -> ambush\n}\n".to_owned();
     let at = offset_of(&barter, "ambush");
@@ -488,7 +488,7 @@ pub(crate) fn e031_fixture() -> FixFixture {
 }
 
 /// E110: a knot's leading `#@effects(reads: mood)` deprecated tag spelling
-/// (`effects_tag_fix`'s own module doc). The cursor sits inside the tag —
+/// (`brink-tools-ink`'s `fix.rs`). The cursor sits inside the tag —
 /// `d.range` is the whole tag's own range (`parse_directive_tag`), so any
 /// offset the tag covers finds it.
 pub(crate) fn e110_fixture() -> FixFixture {
@@ -540,8 +540,7 @@ pub(crate) fn e092_fixture() -> FixFixture {
 
 /// E095: a knot's `#@was(greet)` names its own current name (`greet`) —
 /// nothing to migrate, and this line attaches to no following declaration
-/// (`crate::stale_was_fix`'s narrowing guard doesn't apply). `crate::stale_was_fix`'s
-/// own module doc: every call site that reads a `#@was` compares the old
+/// (so `stale_was`'s narrowing guard in `brink-tools-ink` doesn't apply). Every call site that reads a `#@was` compares the old
 /// name against the current one *before* storing anything, so a
 /// self-aliasing occurrence never reaches *that owner's* alias-table
 /// codegen — deleting the tag removes a value that codegen path never
@@ -558,7 +557,7 @@ pub(crate) fn e095_fixture() -> FixFixture {
 }
 
 /// E014: a bare `~` line resolves to no statement and no expression at all
-/// (`empty_logic_line_fix`'s own module doc). Mirrors
+/// (`brink-tools-ink`'s `fix.rs`). Mirrors
 /// `tests/fix/E014/before.ink`'s shape, not a copy of it — the on-disk
 /// fixture is what `every_fixture_matches_its_fixer`/`assert_safe_fix` pin
 /// against; this one only needs to carry the diagnostic at a known cursor

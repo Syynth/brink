@@ -47,10 +47,13 @@
 //! Expression descent is opt-in ([`HirVisitor::visit_exprs`]): structural
 //! walkers that never look at expressions pay nothing for the expression tree.
 
+use crate::Provenance;
+
 use super::types::{
-    Block, BlockStmt, Choice, ChoiceSet, CondKind, Conditional, ConstDecl, Content, ContentPart,
-    DivertTarget, ElseBranch, Expr, ForStmt, HirFile, IfStmt, Knot, LambdaBody, LambdaExpr,
-    LogicBlock, Sequence, Stitch, Stmt, StringPart, TempDecl, VarDecl, WhileStmt,
+    Assignment, Block, BlockStmt, Choice, ChoiceSet, CondKind, Conditional, ConstDecl, Content,
+    ContentPart, DivertTarget, ElseBranch, Expr, ForStmt, HirFile, IfStmt, Knot, LambdaBody,
+    LambdaExpr, LogicBlock, Return, Sequence, Stitch, Stmt, StringPart, TempDecl, VarDecl,
+    WhileStmt,
 };
 
 /// Where a visited [`Content`] sits in the tree.
@@ -110,6 +113,16 @@ pub trait HirVisitor {
     /// A `temp`/`let` is about to be walked, in the weave or in a block.
     /// `enter_stmt` only sees the ones in the weave.
     fn enter_temp_decl(&mut self, _temp: &TempDecl) {}
+    /// An assignment is about to be walked, in the weave or in a block.
+    fn enter_assignment(&mut self, _assignment: &Assignment) {}
+    /// A `return` is about to be walked, in the weave, in a block or in a lambda.
+    fn enter_return(&mut self, _ret: &Return) {}
+    /// A `while` or `for` loop at `_ptr` is about to be walked.
+    fn enter_loop(&mut self, _ptr: Provenance) {}
+    /// The loop at `_ptr` has been walked.
+    fn exit_loop(&mut self, _ptr: Provenance) {}
+    /// A `break` or `continue`.
+    fn visit_loop_exit(&mut self, _ptr: Provenance) {}
 
     /// A content line is about to be walked. `ctx` gives its immediate position
     /// (body vs a choice's inline slots). The full [`Content`] (including its
@@ -273,10 +286,12 @@ fn walk_stmt(stmt: &Stmt, ctx: ContentContext, v: &mut impl HirVisitor) {
             }
         }
         Stmt::Assignment(a) => {
+            v.enter_assignment(a);
             walk_expr(&a.target, v);
             walk_expr(&a.value, v);
         }
         Stmt::Return(r) => {
+            v.enter_return(r);
             if let Some(e) = &r.value {
                 walk_expr(e, v);
             }
@@ -321,10 +336,12 @@ fn walk_block_stmt(bs: &BlockStmt, v: &mut impl HirVisitor) {
             }
         }
         BlockStmt::Assignment(a) => {
+            v.enter_assignment(a);
             walk_expr(&a.target, v);
             walk_expr(&a.value, v);
         }
         BlockStmt::Return(r) => {
+            v.enter_return(r);
             if let Some(e) = &r.value {
                 walk_expr(e, v);
             }
@@ -335,7 +352,7 @@ fn walk_block_stmt(bs: &BlockStmt, v: &mut impl HirVisitor) {
         BlockStmt::If(i) => walk_if_stmt(i, v),
         BlockStmt::While(w) => walk_while_stmt(w, v),
         BlockStmt::For(f) => walk_for_stmt(f, v),
-        BlockStmt::Break(_) | BlockStmt::Continue(_) => {}
+        BlockStmt::Break(ptr) | BlockStmt::Continue(ptr) => v.visit_loop_exit(*ptr),
         BlockStmt::ExprStmt(e) => walk_expr(e, v),
         BlockStmt::Await(a) => {
             if let Some(e) = &a.condition {
@@ -362,17 +379,21 @@ fn walk_if_stmt(i: &IfStmt, v: &mut impl HirVisitor) {
 }
 
 fn walk_while_stmt(w: &WhileStmt, v: &mut impl HirVisitor) {
+    v.enter_loop(w.ptr);
     walk_expr(&w.condition, v);
     for s in &w.body {
         walk_block_stmt(s, v);
     }
+    v.exit_loop(w.ptr);
 }
 
 fn walk_for_stmt(f: &ForStmt, v: &mut impl HirVisitor) {
+    v.enter_loop(f.ptr);
     walk_expr(&f.iterable, v);
     for s in &f.body {
         walk_block_stmt(s, v);
     }
+    v.exit_loop(f.ptr);
 }
 
 fn walk_target(target: &DivertTarget, v: &mut impl HirVisitor) {
@@ -453,7 +474,8 @@ fn walk_sequence(seq: &Sequence, ctx: ContentContext, v: &mut impl HirVisitor) {
     }
 }
 
-fn walk_expr(expr: &Expr, v: &mut impl HirVisitor) {
+/// Walk an expression and everything in it, if `v` visits expressions at all.
+pub fn walk_expr(expr: &Expr, v: &mut impl HirVisitor) {
     if !v.visit_exprs() {
         return;
     }

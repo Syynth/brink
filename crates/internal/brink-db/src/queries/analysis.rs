@@ -50,6 +50,8 @@ use brink_ir::{
     Diagnostic, DocBlock, FileId, HirFile, ResolutionMap, SymbolIndex, SymbolKind, SymbolManifest,
 };
 
+use brink_source_tree::Language;
+
 use crate::determinism::LookupSet;
 
 use super::{
@@ -1581,7 +1583,7 @@ pub(crate) fn subset_analysis_query<'db>(
     let mut resolutions = brink_ir::ResolutionMap::new();
     let mut scopes: BTreeMap<FileId, brink_analyzer::ImportScope> = BTreeMap::new();
     for ((source, _), &(file_id, hir, manifest, _)) in lowered.iter().zip(&files) {
-        let is_ink = super::file_language(source.path(db)) == super::Language::Ink;
+        let is_ink = Language::of(source.path(db)) == Language::Ink;
         let declared_module = match module_map.get(&file_id) {
             Some(resolved) => resolved.declared.then(|| resolved.name.clone()),
             None => hir.module.as_ref().map(|m| m.name.clone()),

@@ -9,6 +9,7 @@ use std::io::{BufRead, IsTerminal, Write as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use brink_source_tree::Language;
 use clap::{Parser, Subcommand};
 
 /// brink — an Ink compiler and runtime
@@ -205,9 +206,9 @@ enum Commands {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
-    /// Format .ink source files (.brink files are refused)
+    /// Format .ink and .brink source files
     Fmt {
-        /// .ink files to format
+        /// .ink and .brink files to format
         files: Vec<PathBuf>,
         /// Check formatting without writing (exit 1 if unformatted)
         #[arg(long)]
@@ -752,8 +753,7 @@ type DebuggableProgram = (brink_runtime::Program, Vec<Vec<brink_format::LineEntr
 fn load_program_with_debug_info(
     input: &std::path::Path,
 ) -> Result<DebuggableProgram, Box<dyn std::error::Error>> {
-    let ext = input.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let data = if ext == "ink" || ext == "brink" {
+    let data = if Language::from_extension(input).is_some() {
         let out = compile_entry(
             input,
             None,
@@ -777,7 +777,7 @@ fn load_story_data(
     input: &std::path::Path,
 ) -> Result<brink_format::StoryData, Box<dyn std::error::Error>> {
     let ext = input.extension().and_then(|e| e.to_str()).unwrap_or("");
-    if ext == "ink" || ext == "brink" {
+    if Language::from_extension(input).is_some() {
         // Raw .ink or .brink source — compile in-memory via the native
         // pipeline (no temp artifact written to disk; the `StoryData` goes
         // straight from `compile_entry` to the runtime, exactly like `brink
@@ -988,40 +988,30 @@ fn run_migrate_xliff(
     Ok(())
 }
 
-/// The formatter settings that apply to `path`, from the `brink.toml`
+/// The `[project] indent` that applies to `path`, from the `brink.toml`
 /// discovered by walking up from its directory (#3149).
 ///
 /// Per file rather than once for the whole run: `brink fmt a/x.ink b/y.ink`
 /// can legitimately span two projects, and formatting one of them with the
 /// other's indent width would be a silent, whole-file diff.
 ///
-/// Every failure here — no config found, unreadable, malformed — falls back
-/// to [`brink_fmt::FormatConfig::default`], which is the shared
-/// `DEFAULT_INDENT` rather than a default of the CLI's own. A malformed
-/// `brink.toml` is reported by `brink check`, and refusing to format over
-/// it would make the formatter the messenger for an unrelated problem.
-fn format_config_for(path: &std::path::Path) -> brink_fmt::FormatConfig {
+/// Every failure here (no config found, unreadable, malformed) counts as unset.
+/// A malformed `brink.toml` is reported by `brink check`, and refusing to format
+/// over it would make the formatter the messenger for an unrelated problem.
+fn project_indent(path: &std::path::Path) -> Option<u8> {
     let dir = path.parent().unwrap_or(std::path::Path::new("."));
-    let Some(config_path) = brink_project_config::find_config(dir) else {
-        return brink_fmt::FormatConfig::default();
-    };
-    let Ok(text) = std::fs::read_to_string(&config_path) else {
-        return brink_fmt::FormatConfig::default();
-    };
-    match brink_project_config::parse_str(&text) {
-        Ok((config, _)) => brink_fmt::FormatConfig::from_project_config(&config),
-        Err(_) => brink_fmt::FormatConfig::default(),
-    }
+    let config_path = brink_project_config::find_config(dir)?;
+    let text = std::fs::read_to_string(config_path).ok()?;
+    brink_project_config::parse_str(&text).ok()?.0.indent
 }
 
 fn run_fmt(files: &[PathBuf], check: bool, stdin: bool) -> Result<(), Box<dyn std::error::Error>> {
     if stdin {
-        // Nothing to discover from: stdin has no path, so no project. The
-        // shared default applies.
-        let config = brink_fmt::FormatConfig::default();
+        // Text from stdin has no path, so it is read as ink, with the default
+        // indent.
         let mut source = String::new();
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut source)?;
-        let formatted = brink_fmt::format(&source, &config);
+        let formatted = brink_ide::format("stdin", &source, None)?;
         std::io::Write::write_all(&mut std::io::stdout().lock(), formatted.as_bytes())?;
         return Ok(());
     }
@@ -1030,27 +1020,20 @@ fn run_fmt(files: &[PathBuf], check: bool, stdin: bool) -> Result<(), Box<dyn st
         return Err("no files specified; use --stdin to read from stdin".into());
     }
 
-    // The formatter reads its input as ink, so it would damage these. Refuse
-    // before anything is written.
-    let native: Vec<String> = files
-        .iter()
-        .filter(|path| {
-            let extension = path.extension();
-            extension.is_some_and(|ext| ext.eq_ignore_ascii_case("brink"))
-        })
-        .map(|path| path.display().to_string())
-        .collect();
-    if !native.is_empty() {
-        let native = native.join(", ");
-        return Err(format!("can't format `.brink` files yet, only `.ink`: {native}").into());
-    }
-
     let mut any_unformatted = false;
+    let mut any_left_alone = false;
 
     for path in files {
-        let config = format_config_for(path);
         let source = std::fs::read_to_string(path)?;
-        let formatted = brink_fmt::format(&source, &config);
+        let formatted =
+            match brink_ide::format(&path.to_string_lossy(), &source, project_indent(path)) {
+                Ok(formatted) => formatted,
+                Err(why) => {
+                    tracing::error!("{}: left as it was, because {why}", path.display());
+                    any_left_alone = true;
+                    continue;
+                }
+            };
 
         if check {
             if formatted != source {
@@ -1062,7 +1045,10 @@ fn run_fmt(files: &[PathBuf], check: bool, stdin: bool) -> Result<(), Box<dyn st
         }
     }
 
-    if check && any_unformatted {
+    if any_left_alone {
+        return Err("some files could not be formatted".into());
+    }
+    if any_unformatted {
         return Err("some files are not formatted".into());
     }
 

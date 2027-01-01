@@ -74,7 +74,8 @@ test.describe("extract to knot code action (#315 H)", () => {
       .toContain("=== prologue ===");
 
     const text = await editorText(page);
-    expect(text).toContain("-> prologue ->"); // selection replaced by the tunnel call
+    // The selection is replaced by the tunnel call, and the line after it stays.
+    expect(text).toContain("-> prologue ->\n-> interrogation.evidence\n");
     expect(text).toContain("The lights dim."); // content preserved (now in the new knot)
     // The moved content lives under the new knot, not before its old call site.
     const knotIdx = text.indexOf("=== prologue ===");

@@ -1,5 +1,5 @@
-//! `brink fmt` formats `.ink` files only. The formatter reads its input as
-//! ink, so it used to damage a `.brink` file (#3855).
+//! `brink fmt` lays out each file by the rules of its own language. It used to
+//! read a `.brink` file as ink and write the result back over it (issue #3855).
 
 use std::fs;
 use std::io::Write as _;
@@ -7,76 +7,81 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 const NATIVE: &str = "flow main() {\n    Hi.\n  -> END\n}\n";
-const INK: &str = "===k===\nHi.\n-> END\n";
+const UNFORMATTED_INK: &str = "===  start\nHi.\n->  END\n";
 
-/// A new folder with these files.
+/// A fresh directory holding `a.ink` and the native file `name`.
 #[expect(clippy::unwrap_used, reason = "test fixture setup")]
-fn folder(tag: &str, files: &[(&str, &str)]) -> PathBuf {
+fn project(tag: &str, name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("brink-fmt-cli-{}-{tag}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    for (name, text) in files {
-        fs::write(dir.join(name), text).unwrap();
-    }
+    fs::write(dir.join("a.ink"), UNFORMATTED_INK).unwrap();
+    fs::write(dir.join(name), NATIVE).unwrap();
     dir
 }
 
-#[expect(clippy::unwrap_used, reason = "test helper")]
+#[expect(clippy::unwrap_used, reason = "test fixture setup")]
 fn fmt(dir: &PathBuf, args: &[&str]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_brink"));
-    command.arg("fmt").args(args).current_dir(dir);
-    command.output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_brink"))
+        .arg("fmt")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap()
+}
+
+#[expect(clippy::unwrap_used, reason = "test fixture")]
+fn read(dir: &std::path::Path, name: &str) -> String {
+    fs::read_to_string(dir.join(name)).unwrap()
 }
 
 #[test]
-fn a_brink_file_is_refused_and_left_alone() {
-    for name in ["story.brink", "STORY.BRINK"] {
-        for args in [vec![name], vec!["--check", name]] {
-            let dir = folder("native", &[(name, NATIVE)]);
-            let output = fmt(&dir, &args);
-            // The command's log goes to stdout.
-            let log = String::from_utf8_lossy(&output.stdout);
-            assert!(!output.status.success(), "{args:?}: {log}");
-            assert!(log.contains(name), "{args:?}: {log}");
-            assert_eq!(fs::read_to_string(dir.join(name)).unwrap(), NATIVE);
-            fs::remove_dir_all(&dir).unwrap();
-        }
+fn each_file_is_formatted_in_its_own_language() {
+    for (tag, name) in [("lower", "b.brink"), ("upper", "b.BRINK")] {
+        let dir = project(tag, name);
+        let out = fmt(&dir, &["a.ink", name]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(read(&dir, "a.ink"), "=== start ===\n    Hi.\n    ->  END\n");
+        assert_eq!(read(&dir, name), "flow main() {\n    Hi.\n    -> END\n}\n");
+        assert!(fmt(&dir, &["--check", "a.ink", name]).status.success());
     }
 }
 
-/// Nothing is written if one of the files is refused.
 #[test]
-fn a_brink_file_among_ink_files() {
-    let dir = folder("mixed", &[("a.ink", INK), ("b.brink", NATIVE)]);
-    let output = fmt(&dir, &["a.ink", "b.brink"]);
-    assert!(!output.status.success());
-    assert_eq!(fs::read_to_string(dir.join("a.ink")).unwrap(), INK);
-    assert_eq!(fs::read_to_string(dir.join("b.brink")).unwrap(), NATIVE);
-    fs::remove_dir_all(&dir).unwrap();
+fn a_brink_file_uses_the_projects_indent() {
+    let dir = project("indent", "b.brink");
+    fs::write(dir.join("brink.toml"), "[project]\nindent = 2\n").unwrap();
+    assert!(fmt(&dir, &["b.brink"]).status.success());
+    assert_eq!(read(&dir, "b.brink"), "flow main() {\n  Hi.\n  -> END\n}\n");
 }
 
 #[test]
-fn an_ink_file_is_formatted() {
-    let dir = folder("ink", &[("a.ink", INK)]);
-    let output = fmt(&dir, &["a.ink"]);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{stderr}");
-    let formatted = fs::read_to_string(dir.join("a.ink")).unwrap();
-    assert!(formatted.starts_with("=== k ==="), "{formatted}");
+fn a_brink_file_with_syntax_errors_is_left_alone_and_the_others_are_not() {
+    let broken = "flow main() {\n      Hi.\n";
+    let dir = project("broken", "b.brink");
+    fs::write(dir.join("b.brink"), broken).unwrap();
+    let out = fmt(&dir, &["b.brink", "a.ink"]);
+    let said = String::from_utf8_lossy(&out.stderr) + String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains("b.brink: left as it was"), "{said}");
+    assert_eq!(read(&dir, "b.brink"), broken);
+    assert_ne!(read(&dir, "a.ink"), UNFORMATTED_INK);
+}
 
+#[test]
+fn stdin_is_formatted_as_ink() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_brink"))
         .args(["fmt", "--stdin"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(INK.as_bytes())
-        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"===k===\nHi.\n-> END\n").unwrap();
+    drop(stdin);
     let output = child.wait_with_output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&output.stdout), formatted);
-    fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "=== k ===\n    Hi.\n    -> END\n"
+    );
 }

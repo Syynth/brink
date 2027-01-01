@@ -9,8 +9,9 @@
 //! semantic-type join as inlay hints; tooling-only, never touches the program.
 
 use brink_analyzer::AnalysisResult;
-use brink_syntax::SyntaxNode;
-use brink_syntax::ast::AstNode;
+use brink_db::ProjectDb;
+use brink_ir::FileId;
+use brink_ir::source_tools::{Argument, CallSite};
 use rowan::TextSize;
 
 /// A call site with a per-parameter widget slot.
@@ -126,188 +127,29 @@ pub enum SlotState {
     Expr,
 }
 
-/// Argument-widget sites for every call within `range`.
+/// Argument-widget sites for every call in `file` within `range`.
 #[must_use]
 pub fn argument_widgets(
-    root: &SyntaxNode,
     analysis: &AnalysisResult,
+    db: &ProjectDb,
+    file: FileId,
     range: rowan::TextRange,
     host_values: Option<&crate::HostValues>,
 ) -> Vec<CallWidgetSite> {
-    let mut sites = Vec::new();
-    for node in root.descendants() {
-        let node_range = node.text_range();
-        if node_range.end() < range.start() || node_range.start() > range.end() {
-            continue;
-        }
-        if let Some(call) = brink_syntax::ast::FunctionCall::cast(node.clone()) {
-            if let Some(name) = call.name()
-                && let Some(id) = call.identifier()
-                && let Some(site) = collect(
-                    &name,
-                    id.syntax().text_range(),
-                    arg_spans(call.arg_list()),
-                    open_paren_inside(&node),
-                    analysis,
-                    host_values,
-                )
-            {
-                sites.push(site);
-            }
-        } else if let Some(target) = brink_syntax::ast::DivertTargetWithArgs::cast(node.clone())
-            && let Some(path_node) = target.path()
-        {
-            let full = path_node.full_name();
-            if let Some(site) = collect(
-                &full,
-                path_node.syntax().text_range(),
-                arg_spans(target.arg_list()),
-                open_paren_inside(&node),
-                analysis,
-                host_values,
-            ) {
-                sites.push(site);
-            }
-        }
-    }
-    sites
+    crate::language::calls(db, file, range)
+        .iter()
+        .filter_map(|call| site(call, analysis, host_values))
+        .collect()
 }
 
-/// The native (`.brink`) sibling of [`argument_widgets`] (issue #2359) —
-/// same call-site → semantic-type join, over `brink_syntax_native`'s
-/// `CallExpr`/`DivertTarget` instead of ink's typed AST, which has no
-/// native equivalent to cast into (#2291's `syntax_root` failure mode).
-/// Never pass a `brink_syntax::SyntaxNode` root parsed from native source
-/// text here — use [`crate::session::IdeSession::syntax_root_native`].
-#[must_use]
-pub fn argument_widgets_native(
-    root: &brink_syntax_native::SyntaxNode,
-    analysis: &AnalysisResult,
-    range: rowan::TextRange,
-    host_values: Option<&crate::HostValues>,
-) -> Vec<CallWidgetSite> {
-    use brink_syntax_native::ast::AstNode as _;
-    let mut sites = Vec::new();
-    for node in root.descendants() {
-        let node_range = node.text_range();
-        if node_range.end() < range.start() || node_range.start() > range.end() {
-            continue;
-        }
-        if let Some(call) = brink_syntax_native::ast::CallExpr::cast(node.clone()) {
-            if let Some(callee) = call.callee()
-                && let Some(site) = collect(
-                    &crate::color::native_path_name(&callee),
-                    callee.range(),
-                    arg_spans_native(call.arg_list()),
-                    open_paren_inside_native(&node),
-                    analysis,
-                    host_values,
-                )
-            {
-                sites.push(site);
-            }
-        } else if let Some(target) = brink_syntax_native::ast::DivertTarget::cast(node.clone())
-            && let Some(path_node) = target.path()
-        {
-            let full = crate::color::native_path_name(&path_node);
-            if let Some(site) = collect(
-                &full,
-                path_node.range(),
-                arg_spans_native(target.call_args()),
-                open_paren_inside_native(&node),
-                analysis,
-                host_values,
-            ) {
-                sites.push(site);
-            }
-        }
-    }
-    sites
-}
-
-/// One argument's source text and span — the frontend-agnostic shape
-/// [`collect`]/[`build_group`] need, so neither depends on which CST an
-/// argument node came from.
-struct ArgSpan {
-    text: String,
-    start: TextSize,
-    end: TextSize,
-}
-
-/// `()` can yield a single empty/whitespace arg node — drop it so an empty
-/// call reads as zero args (an Empty slot, not a phantom Expr). Returns the
-/// filtered arg spans plus the position just inside `(` (the `ArgList`'s own
-/// `arg_list_inner` — the empty-call fallback insert point when there are no
-/// args yet but the parens themselves parsed as a real node).
-fn arg_spans(arg_list: Option<brink_syntax::ast::ArgList>) -> (Vec<ArgSpan>, Option<TextSize>) {
-    match arg_list {
-        Some(al) => {
-            let inner = al.syntax().text_range().start() + TextSize::from(1);
-            let args = al
-                .args()
-                .filter_map(|a| {
-                    let text = a.syntax().text().to_string();
-                    if text.trim().is_empty() {
-                        return None;
-                    }
-                    Some(ArgSpan {
-                        text,
-                        start: a.syntax().text_range().start(),
-                        end: a.syntax().text_range().end(),
-                    })
-                })
-                .collect();
-            (args, Some(inner))
-        }
-        None => (Vec::new(), None),
-    }
-}
-
-/// The native (`.brink`) sibling of [`arg_spans`] — native's `ArgList` has
-/// no `.args()` wrapper (its children are bare expression nodes, see
-/// `brink_frontend_native::expr::lower_call`), so this reads
-/// `al.syntax().children()` directly.
-fn arg_spans_native(
-    arg_list: Option<brink_syntax_native::ast::ArgList>,
-) -> (Vec<ArgSpan>, Option<TextSize>) {
-    use brink_syntax_native::ast::AstNode as _;
-    match arg_list {
-        Some(al) => {
-            let inner = al.syntax().text_range().start() + TextSize::from(1);
-            let args = al
-                .syntax()
-                .children()
-                .filter_map(|a| {
-                    let text = a.text().to_string();
-                    if text.trim().is_empty() {
-                        return None;
-                    }
-                    Some(ArgSpan {
-                        text,
-                        start: a.text_range().start(),
-                        end: a.text_range().end(),
-                    })
-                })
-                .collect();
-            (args, Some(inner))
-        }
-        None => (Vec::new(), None),
-    }
-}
-
-/// The join point [`argument_widgets`]/[`argument_widgets_native`] share:
-/// resolve `callee_name` to a signature, then build its slots/groups from
-/// the already-CST-agnostic `args`. `open_paren_fallback` is the insert
-/// point for a zero-arg call whose parens produced no `ArgList` node at all
-/// (each frontend's own [`open_paren_inside`]/[`open_paren_inside_native`]).
-fn collect(
-    callee_name: &str,
-    name_range: rowan::TextRange,
-    (args, arg_list_inner): (Vec<ArgSpan>, Option<TextSize>),
-    open_paren_fallback: Option<TextSize>,
+/// Resolve the callee to a signature, then build its slots and groups.
+fn site(
+    call: &CallSite,
     analysis: &AnalysisResult,
     host_values: Option<&crate::HostValues>,
 ) -> Option<CallWidgetSite> {
+    let callee_name = call.callee.as_str();
+    let args = &call.args;
     // Resolve the callee symbol by name (the most-params callable wins, so a
     // partially-typed call still maps onto the full signature).
     // The external over a same-named ink fallback (`callee_named`); among
@@ -329,13 +171,8 @@ fn collect(
     let meta = analysis.symbol_meta.get(&info.id);
 
     // The append point for trailing-empty slots: after the last arg, or just
-    // inside `(` when the call has no arguments yet. Empty parens produce no
-    // `ArgList` node, so fall back to scanning the call node for `(`.
-    let append_at = if let Some(last) = args.last() {
-        Some(last.end)
-    } else {
-        arg_list_inner.or(open_paren_fallback)
-    };
+    // inside `(` when the call has no arguments yet.
+    let append_at = args.last().map(|last| last.range.end()).or(call.inside);
 
     // The authoring state of param `i` (a literal → Filled, no arg → Empty, a
     // non-literal → Expr).
@@ -343,8 +180,8 @@ fn collect(
         match args.get(i) {
             Some(arg) => match literal_value(&arg.text) {
                 Some(value) => SlotState::Filled {
-                    start: arg.start,
-                    end: arg.end,
+                    start: arg.range.start(),
+                    end: arg.range.end(),
                     value,
                 },
                 None => SlotState::Expr,
@@ -368,7 +205,7 @@ fn collect(
     let mut declared_groups = Vec::new();
     if let Some(meta) = meta {
         for gw in &meta.group_widgets {
-            if let Some(site) = build_group(gw, info, &args, append_at, &state_for) {
+            if let Some(site) = build_group(gw, info, args, append_at, &state_for) {
                 groups.push(site);
             }
             if let Some(declared) = declare_group(gw, info) {
@@ -379,8 +216,8 @@ fn collect(
 
     Some(CallWidgetSite {
         callee: callee_name.to_string(),
-        name_start: name_range.start(),
-        name_end: name_range.end(),
+        name_start: call.name.start(),
+        name_end: call.name.end(),
         slots,
         groups,
         declared_groups,
@@ -450,7 +287,7 @@ fn declare_group(
 fn build_group(
     gw: &brink_ir::ArgGroupWidget,
     info: &brink_ir::SymbolInfo,
-    args: &[ArgSpan],
+    args: &[Argument],
     append_at: Option<TextSize>,
     state_for: &impl Fn(usize) -> SlotState,
 ) -> Option<GroupWidgetSite> {
@@ -512,30 +349,8 @@ fn build_group(
     })
 }
 
-/// The position just inside the call's `(` — the insert point for an empty
-/// call whose parens produced no `ArgList` node. `None` if the call has no `(`.
-fn open_paren_inside(node: &SyntaxNode) -> Option<TextSize> {
-    node.descendants_with_tokens()
-        .filter_map(rowan::NodeOrToken::into_token)
-        .find(|t| t.text() == "(")
-        .map(|t| t.text_range().start() + TextSize::from(1))
-}
-
-/// The native (`.brink`) sibling of [`open_paren_inside`] — identical
-/// token-text scan, over `brink_syntax_native::SyntaxNode`. Never depends on
-/// which CST it's walking beyond the node type itself.
-fn open_paren_inside_native(node: &brink_syntax_native::SyntaxNode) -> Option<TextSize> {
-    node.descendants_with_tokens()
-        .filter_map(rowan::NodeOrToken::into_token)
-        .find(|t| t.text() == "(")
-        .map(|t| t.text_range().start() + TextSize::from(1))
-}
-
 /// The literal value of an argument's trimmed source text (quotes stripped
 /// for strings), or `None` when the argument is a non-literal expression.
-/// Takes the arg's own text rather than a typed AST node — shared by
-/// [`collect`] (ink and native args alike, via [`ArgSpan`]) and
-/// [`build_group`]'s inter-arg context resolution.
 fn literal_value(arg_text: &str) -> Option<String> {
     let t = arg_text.trim();
     if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
@@ -692,10 +507,11 @@ mod tests {
         session.update_and_analyze("test.ink", src.to_string());
         session.set_host_manifest(manifest());
         let analysis = session.analysis().expect("analysis");
-        let parsed = brink_syntax::parse(src);
+        let file = session.file_id("test.ink").expect("loaded");
         argument_widgets(
-            &parsed.syntax(),
             analysis,
+            session.db(),
+            file,
             rowan::TextRange::new(0.into(), rowan::TextSize::of(src)),
             None,
         )
@@ -831,7 +647,7 @@ mod tests {
         session.update_and_analyze("test.ink", src.to_string());
         session.set_host_manifest(manifest());
         let analysis = session.analysis().expect("analysis");
-        let parsed = brink_syntax::parse(src);
+        let file = session.file_id("test.ink").expect("loaded");
         let range = rowan::TextRange::new(0.into(), rowan::TextSize::of(src));
         let host_values: crate::HostValues = std::collections::HashMap::from([(
             "region_id".to_string(),
@@ -842,7 +658,7 @@ mod tests {
             }],
         )]);
 
-        let with = argument_widgets(&parsed.syntax(), analysis, range, Some(&host_values));
+        let with = argument_widgets(analysis, session.db(), file, range, Some(&host_values));
         let call = with.iter().find(|c| c.callee == "go_region").expect("call");
         let labels: Vec<_> = call.slots[0]
             .values
@@ -856,7 +672,7 @@ mod tests {
         );
 
         // Without the cache, a `host` value-list surfaces nothing.
-        let without = argument_widgets(&parsed.syntax(), analysis, range, None);
+        let without = argument_widgets(analysis, session.db(), file, range, None);
         let call = without
             .iter()
             .find(|c| c.callee == "go_region")
@@ -896,10 +712,11 @@ mod tests {
             }],
         });
         let analysis = session.analysis().expect("analysis");
-        let parsed = brink_syntax::parse(src);
+        let file = session.file_id("test.ink").expect("loaded");
         let sites = argument_widgets(
-            &parsed.syntax(),
             analysis,
+            session.db(),
+            file,
             rowan::TextRange::new(0.into(), rowan::TextSize::of(src)),
             None,
         );
@@ -949,10 +766,11 @@ mod tests {
             }],
         });
         let analysis = session.analysis().expect("analysis");
-        let parsed = brink_syntax::parse(src);
+        let file = session.file_id("test.ink").expect("loaded");
         let sites = argument_widgets(
-            &parsed.syntax(),
             analysis,
+            session.db(),
+            file,
             rowan::TextRange::new(0.into(), rowan::TextSize::of(src)),
             None,
         );
@@ -979,19 +797,18 @@ mod tests {
         assert_eq!(g.context_params, vec![("map".to_string(), 0)]);
     }
 
-    // ── #2359: `argument_widgets_native` — the native (`.brink`) sibling ────
-
-    use super::argument_widgets_native;
+    // ── The same in `.brink` (#2359) ────────────────────────────────────
 
     fn native_sites(src: &str) -> Vec<super::CallWidgetSite> {
         let mut session = IdeSession::new();
         session.update_and_analyze("test.brink", src.to_string());
         session.set_host_manifest(manifest());
         let analysis = session.analysis().expect("analysis");
-        let parsed = brink_syntax_native::parse(src);
-        argument_widgets_native(
-            &parsed.syntax(),
+        let file = session.file_id("test.brink").expect("loaded");
+        argument_widgets(
             analysis,
+            session.db(),
+            file,
             rowan::TextRange::new(0.into(), rowan::TextSize::of(src)),
             None,
         )
@@ -999,10 +816,6 @@ mod tests {
 
     #[test]
     fn native_filled_color_literal_is_edit() {
-        // A regression test that fails with `argument_widgets_native` deleted
-        // and `argument_widgets_impl` in `crates/brink-web` back on the
-        // pre-#2359 `is_native` early-return: this exact call site would
-        // silently get zero widget sites instead of one Filled color slot.
         let s =
             native_sites("extern set_tint(color)\nflow main() {\n  ~ set_tint(\"#FF8800\")\n}\n");
         let call = s.iter().find(|c| c.callee == "set_tint").expect("call");

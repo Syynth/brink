@@ -101,8 +101,7 @@ use std::sync::Arc;
 
 use brink_db::AnalysisOptions;
 use brink_ir::{Diagnostic, FileId, HirFile, SymbolManifest, suppressions::Suppressions};
-use brink_syntax::Parse;
-use brink_syntax_native::Parse as NativeParse;
+use brink_source_tree::Language;
 
 use super::ConfigLoadOutcome;
 
@@ -220,13 +219,9 @@ impl NativeRootsContext {
 /// files always resolve to [`NativeProjectKey::Default`] (ink's own project
 /// extent is INCLUDE-reachability, out of this issue's scope).
 ///
-/// Delegates to [`brink_db::is_native_source_path`] (issue #2368) rather
-/// than its own, case-sensitive `ext == "brink"` copy — the same fix as
-/// `backend.rs`'s function of the same name, so a native root-discovery
-/// classification and the top-level tracking classification never disagree
-/// on a differently-cased path.
+/// Upper and lower case mean the same (issue #2368).
 fn is_native_path(path: &str) -> bool {
-    brink_db::is_native_source_path(path)
+    Language::of(path) == Language::Native
 }
 
 /// Every `brink.toml` reachable by walking `roots` **downward** (siblings,
@@ -558,7 +553,7 @@ impl NativeProjects {
 
     /// The project db that owns an already-minted `FileId` (disjoint id
     /// ranges — see [`ID_STRIDE`]).
-    fn project_for_file(&self, id: FileId) -> Option<&brink_db::ProjectDb> {
+    pub(crate) fn project_for_file(&self, id: FileId) -> Option<&brink_db::ProjectDb> {
         let idx = (id.0 / ID_STRIDE) as usize;
         self.entries.get(idx).map(|e| &e.db)
     }
@@ -577,32 +572,6 @@ impl NativeProjects {
 
     pub(crate) fn manifest(&self, id: FileId) -> Option<&SymbolManifest> {
         self.project_for_file(id)?.manifest(id)
-    }
-
-    pub(crate) fn parse(&self, id: FileId) -> Option<&Parse> {
-        self.project_for_file(id)?.parse(id)
-    }
-
-    /// The native (`.brink`) parse tree for `id` (issue #1350) — the
-    /// `NativeProjects`-level proxy of [`brink_db::ProjectDb::parse_native`],
-    /// mirroring [`parse`](Self::parse)'s own shape so a caller routing on
-    /// [`is_native`](Self::is_native) can reach either tree through this one
-    /// multi-project wrapper.
-    pub(crate) fn parse_native(&self, id: FileId) -> Option<&NativeParse> {
-        self.project_for_file(id)?.parse_native(id)
-    }
-
-    /// Whether `id` is a native (`.brink`) module rather than an ink file
-    /// (issue #1350) — the `NativeProjects`-level proxy of
-    /// [`brink_db::ProjectDb::is_native`], the routing signal every
-    /// dialect-branching editor surface (semantic tokens, inlay hints, code
-    /// actions) reads to pick [`parse_native`](Self::parse_native) over
-    /// [`parse`](Self::parse). `false` for an unknown `id` — matching
-    /// `ProjectDb::is_native`'s own `file_path(id).is_some_and(..)` default,
-    /// since "not found" and "not native" both mean "don't route to the
-    /// native frontend".
-    pub(crate) fn is_native(&self, id: FileId) -> bool {
-        self.project_for_file(id).is_some_and(|db| db.is_native(id))
     }
 
     pub(crate) fn suppressions(&self, id: FileId) -> Option<&Suppressions> {

@@ -48,6 +48,7 @@
 use std::sync::Arc;
 
 use brink_ir::{Block, Diagnostic, HirFile, Knot};
+use brink_source_tree::Language;
 use rowan::TextSize;
 
 use super::SourceFile;
@@ -421,7 +422,7 @@ pub(crate) fn projection_query(
         *handle_offset += parts.handle_count;
     };
 
-    if super::file_language(file.path(db)) == super::Language::Ink {
+    if Language::of(file.path(db)) == Language::Ink {
         let segs = file_segments_query(db, file);
         for pass_stitches in [false, true] {
             for seg in segs {
@@ -612,7 +613,7 @@ pub(crate) fn line_contexts_query(
 
     let source = file.text(db);
 
-    if super::file_language(file.path(db)) != super::Language::Ink {
+    if Language::of(file.path(db)) != Language::Ink {
         // Native: whole-file composition (the pre-B3 shape), using the
         // assembled projection.
         let projection = &projection_query(db, project, file).0;
@@ -753,7 +754,7 @@ pub(crate) fn semantic_tokens_query(
 ) -> super::NoEqArc<Vec<brink_source_info::semantic_tokens::RawToken>> {
     let source = file.text(db);
 
-    if super::file_language(file.path(db)) != super::Language::Ink {
+    if Language::of(file.path(db)) != Language::Ink {
         // Native: whole-file walk against the absolute kind map.
         let parse = super::parse_native_query(db, file);
         let kinds: std::collections::BTreeMap<(u32, u32), brink_ir::SymbolKind> =

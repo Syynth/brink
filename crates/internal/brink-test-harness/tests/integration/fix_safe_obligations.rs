@@ -32,7 +32,7 @@ use brink_test_harness::fix::{
 /// What each fixture directory is expected to prove today.
 ///
 /// `E014` is the positive case — `docs/autofix-spec.md` §9's first-wave
-/// `Safe` candidate, deleting a bare `~` (`brink_ide::empty_logic_line_fix`,
+/// `Safe` candidate, deleting a bare `~` (`brink-tools-ink`'s `fix.rs`,
 /// issue #3423). Its fixture predates that fixer by design (see
 /// `tests/fix/E014/README.md`) so the sweep always had one pair that
 /// genuinely clears the bar, and so a regression in the oracle cannot hide

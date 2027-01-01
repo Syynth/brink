@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 
 use brink_analyzer::{ModuleMap, ResolvedModule};
 use brink_ir::{Diagnostic, DiagnosticCode, FileId, RESERVED_ROOTS, STORY_ROOT};
+use brink_source_tree::Language;
 use rowan::TextRange;
 
 use crate::include_graph::IncludeGraph;
@@ -44,7 +45,7 @@ pub(crate) struct FileModuleInput {
 /// `.ink` extension removed. `src/quest_3.ink` → `quest_3`.
 pub(crate) fn file_stem(path: &str) -> &str {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    name.strip_suffix(".ink").unwrap_or(name)
+    Language::Ink.strip_extension(name)
 }
 
 /// The **root-relative key** a path's identity is derived from, given a
@@ -204,9 +205,7 @@ pub(crate) fn native_module_path(relative_path: &str) -> String {
 /// for `std`") without mutating a `pub const`. `native_module_path` is the
 /// only production caller, always with `RESERVED_ROOTS`.
 fn native_module_path_in(roots: &[&str], relative_path: &str) -> String {
-    let without_ext = relative_path
-        .strip_suffix(".brink")
-        .unwrap_or(relative_path);
+    let without_ext = Language::Native.strip_extension(relative_path);
     let mut segments = without_ext
         .split(['/', '\\'])
         .filter(|segment| !segment.is_empty() && *segment != ".");

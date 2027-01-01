@@ -28,7 +28,7 @@ use brink_ir::DiagnosticCode;
 
 /// A parsed `@…` directive from a single tag.
 #[derive(Debug, Clone)]
-pub(super) struct ParsedDirective {
+pub struct ParsedDirective {
     /// Name after the `@`, up to the first `(` or whitespace.
     pub name: String,
     /// `true` when the tag is exactly `@name` — no arguments, no
@@ -170,7 +170,7 @@ fn is_directive_line(node: &SyntaxNode) -> bool {
 /// The declaration this directive line attaches to, if any: the next
 /// significant sibling (skipping trivia and further directive lines) is
 /// a `VAR`/`CONST`/`LIST`/`EXTERNAL` declaration.
-pub(super) fn attached_declaration(tl: &ast::TagLine) -> Option<SyntaxNode> {
+pub fn attached_declaration(tl: &ast::TagLine) -> Option<SyntaxNode> {
     let mut cursor = tl.syntax().next_sibling_or_token();
     while let Some(el) = cursor {
         match el {
@@ -291,7 +291,7 @@ pub(super) fn is_consumed_position(tl: &ast::TagLine) -> bool {
 
 /// The single directive on a pure-directive line, if the line carries
 /// exactly one.
-fn sole_directive(tl: &ast::TagLine) -> Option<ParsedDirective> {
+pub fn sole_directive(tl: &ast::TagLine) -> Option<ParsedDirective> {
     match scan_tag_line(tl) {
         TagLineClass::Directives(mut dirs) if dirs.len() == 1 => dirs.pop(),
         _ => None,
@@ -306,7 +306,7 @@ fn sole_directive(tl: &ast::TagLine) -> Option<ParsedDirective> {
 /// This is the one file-level directive placement M-1 recognizes
 /// (docs/modules-spec.md §1); every other file-level directive stays an
 /// `E045` misplacement error, per the reserved-`@`-namespace rule.
-pub(super) fn is_file_module_line(tl: &ast::TagLine) -> bool {
+pub fn is_file_module_line(tl: &ast::TagLine) -> bool {
     is_file_leading_line(tl, "module")
 }
 
@@ -319,7 +319,7 @@ pub(super) fn is_file_module_line(tl: &ast::TagLine) -> bool {
 /// `#@module` is also present — but the placement itself is recognized
 /// either way, so a stray `#@was` with no `#@module` gets the *targeted*
 /// M-3 diagnostic rather than a generic `E045` misplacement.
-pub(super) fn is_file_was_line(tl: &ast::TagLine) -> bool {
+pub fn is_file_was_line(tl: &ast::TagLine) -> bool {
     is_file_leading_line(tl, "was")
 }
 
@@ -544,7 +544,7 @@ fn module_directive_name(tl: &ast::TagLine) -> Option<String> {
 /// Collect the directives from the directive lines immediately
 /// preceding a declaration node (consecutive, skipping trivia), in
 /// source order.
-pub(super) fn directives_before(node: &SyntaxNode) -> Vec<ParsedDirective> {
+pub fn directives_before(node: &SyntaxNode) -> Vec<ParsedDirective> {
     let mut collected: Vec<ParsedDirective> = Vec::new();
     let mut cursor = node.prev_sibling_or_token();
     while let Some(el) = cursor {
@@ -580,7 +580,7 @@ pub(super) fn directives_before(node: &SyntaxNode) -> Vec<ParsedDirective> {
 /// Collect the directives in the leading tag-line run of a knot/stitch
 /// body that do *not* attach to a following declaration (those belong
 /// to the declaration's own lookback).
-pub(super) fn leading_body_directives(body: &SyntaxNode) -> Vec<ParsedDirective> {
+pub fn leading_body_directives(body: &SyntaxNode) -> Vec<ParsedDirective> {
     let mut collected = Vec::new();
     for el in body.children_with_tokens() {
         match el {
@@ -787,7 +787,13 @@ pub(super) fn effects_assertion_from_directives(
             // the legacy colon grammar FROZEN.
             parse_effects_paren_clauses(trimmed, d.range, sink)
         } else {
-            parse_effects_clauses(trimmed, d.range, sink)
+            match parse_effects_clauses(trimmed, d.range) {
+                Ok(assertion) => Some(assertion),
+                Err(code) => {
+                    sink.diagnose(d.range, code);
+                    None
+                }
+            }
         };
         let Some(parsed) = parsed else {
             continue; // already diagnosed
@@ -938,14 +944,16 @@ fn split_top_level_commas(text: &str) -> Vec<&str> {
 /// spelling uses [`parse_effects_paren_clauses`] instead): a
 /// comma-separated sequence of `reads:`/`writes:`/`calls:` clause openers,
 /// each optionally followed by identifier values (more values continue as
-/// bare, comma-separated tokens until the next `key:` opener). Diagnoses
-/// `E101` (at the whole directive's range — the raw argument text carries no
-/// per-token sub-spans) and returns `None` on any malformed piece.
-fn parse_effects_clauses(
+/// bare, comma-separated tokens until the next `key:` opener).
+///
+/// # Errors
+///
+/// The problem to report, at the whole directive's `range`: the argument text has
+/// no positions of its own.
+pub fn parse_effects_clauses(
     text: &str,
     range: TextRange,
-    sink: &mut impl LowerSink,
-) -> Option<brink_ir::EffectsAssertion> {
+) -> Result<brink_ir::EffectsAssertion, DiagnosticCode> {
     let mut pure = false;
     let mut silent = false;
     let mut total = false;
@@ -1029,14 +1037,12 @@ fn parse_effects_clauses(
         ok = false;
     }
     if !ok {
-        sink.diagnose(range, DiagnosticCode::E101);
-        return None;
+        return Err(DiagnosticCode::E101);
     }
     if !pure && !silent && !total && reads.is_empty() && writes.is_empty() && calls.is_empty() {
-        sink.diagnose(range, DiagnosticCode::E100);
-        return None;
+        return Err(DiagnosticCode::E100);
     }
-    Some(brink_ir::EffectsAssertion {
+    Ok(brink_ir::EffectsAssertion {
         pure,
         silent,
         total,

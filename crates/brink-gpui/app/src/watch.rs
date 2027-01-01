@@ -24,6 +24,7 @@ use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use brink_db::Language;
 use gpui::{App, Entity, Subscription};
 use notify::{RecursiveMode, Watcher};
 
@@ -95,10 +96,7 @@ pub fn is_watched(path: &str) -> bool {
     if path.starts_with('.') || path.contains("/.") {
         return false;
     }
-    matches!(
-        path.rsplit('.').next(),
-        Some("ink" | "brink" | "toml") if !path.ends_with(".ink.json")
-    )
+    Language::from_extension(path).is_some() || path.ends_with(".toml")
 }
 
 /// The watch on a project: dropping it stops it.

@@ -1,5 +1,4 @@
-// Repo-wide guard: the compiler steps that both languages share can't name a
-// language.
+// Repo-wide guard: the code that both languages share can't name a language.
 //
 // `.ink` and `.brink` files are lowered to the same HIR. The passes after that
 // must not ask which language they are looking at (docs/decision-log.md, "Shared
@@ -12,7 +11,13 @@
 // to make HIR. It can't see a `bool` that secretly means "native", or a crate
 // re-exporting a parser's types; both stay a matter for review.
 //
-// docs/frontend-split-plan.md is how the code got this way.
+// `brink-ide`, which decides what the editor tools do, has to know which language
+// a file is in, to pick its tools crate. But it can't have a parser or a frontend:
+// what it needs from a file's text goes through
+// `brink_ir::source_tools::SourceTools`.
+//
+// docs/frontend-split-plan.md and docs/editor-tools-plan.md are how the code got
+// this way.
 
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -22,22 +27,45 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 export const REPO_ROOT = resolve(here, "..");
 
-/** The crates that name a language, or sit above the ones that do. */
-export const LANGUAGE_CRATES = [
+/** The crates that read one language's text. */
+export const PARSER_CRATES = [
   "brink-syntax",
   "brink-syntax-native",
   "brink-frontend-ink",
   "brink-frontend-native",
+];
+
+/** The crates that name a language, or sit above the ones that do. */
+export const LANGUAGE_CRATES = [
+  ...PARSER_CRATES,
+  "brink-tools-ink",
+  "brink-tools-native",
   "brink-source-info",
+  "brink-source-tree",
   "brink-project-config",
   "brink-db",
 ];
 
-/** The shared steps, as repo-relative crate directories. */
-export const SHARED_CRATES = [
-  "crates/internal/brink-ir",
-  "crates/internal/brink-analyzer",
-  "crates/internal/brink-codegen-inkb",
+/** What each crate that both languages share can't depend on, by its directory. */
+export const RULES = [
+  {
+    crates: [
+      "crates/internal/brink-ir",
+      "crates/internal/brink-analyzer",
+      "crates/internal/brink-codegen-inkb",
+    ],
+    forbidden: LANGUAGE_CRATES,
+    instead:
+      "This step is shared by .ink and .brink, so it can't know the language. " +
+      "Pass what it needs in from brink-db, or record it in the HIR.",
+  },
+  {
+    crates: ["crates/internal/brink-ide"],
+    forbidden: PARSER_CRATES,
+    instead:
+      "The editor tools are shared by .ink and .brink, so they can't read either one's text. " +
+      "Use the HIR, or add what is missing to brink_ir::source_tools::SourceTools.",
+  },
 ];
 
 /**
@@ -68,17 +96,16 @@ export function dependencyNames(manifest) {
   return names;
 }
 
-/** One message for each dependency that breaks the rule. */
-export function findLayerViolations(root, crates = SHARED_CRATES) {
+/** One message for each dependency that breaks a rule. */
+export function findLayerViolations(root, rules = RULES) {
   const problems = [];
-  for (const crate of crates) {
-    const manifest = readFileSync(join(root, crate, "Cargo.toml"), "utf8");
-    for (const name of dependencyNames(manifest)) {
-      if (LANGUAGE_CRATES.includes(name)) {
-        problems.push(
-          `${crate}/Cargo.toml depends on ${name}. This step is shared by .ink and .brink, ` +
-            `so it can't know the language. Pass what it needs in from brink-db, or record it in the HIR.`,
-        );
+  for (const { crates, forbidden, instead } of rules) {
+    for (const crate of crates) {
+      const manifest = readFileSync(join(root, crate, "Cargo.toml"), "utf8");
+      for (const name of dependencyNames(manifest)) {
+        if (forbidden.includes(name)) {
+          problems.push(`${crate}/Cargo.toml depends on ${name}. ${instead}`);
+        }
       }
     }
   }
@@ -91,5 +118,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     for (const problem of problems) console.error(`error: ${problem}`);
     process.exit(1);
   }
-  console.log(`ok - ${SHARED_CRATES.length} shared crates don't depend on a language`);
+  const count = RULES.flatMap((rule) => rule.crates).length;
+  console.log(`ok - ${count} shared crates don't depend on a language's text`);
 }

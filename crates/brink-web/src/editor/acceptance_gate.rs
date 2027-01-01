@@ -344,7 +344,7 @@ fn gate_project_wide_symbols_reach_completions() {
 /// added: structural folds come from `brink_ide::folding::folding_ranges`,
 /// which reads only `hir`/`source`/`projection` (already dialect-correct
 /// via `IdeSession::hir`/`projection`'s own `is_native` dispatch through
-/// `lowered_query`) and never touches `syntax_root`/`syntax_root_native` —
+/// `lowered_query`) and never touches a syntax tree —
 /// the machinery/narrative fold-run pass this PR gated is off by default
 /// (`fold_runs_enabled`) and this gate never opts in. That routing's own
 /// reachability coverage lives in

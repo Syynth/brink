@@ -572,6 +572,52 @@ fn refactor_promote_writes_cleanly_without_unsafe() {
     fs::remove_file(&f).ok();
 }
 
+/// `brink ide` with `args` on a project of one file, `main.brink`. Gives what it
+/// printed, and the file afterwards.
+fn in_brink_project(
+    tag: &str,
+    source: &str,
+    args: &[&str],
+) -> std::io::Result<(std::process::Output, String)> {
+    let dir = std::env::temp_dir().join(format!("brink-ide-{}-{tag}", std::process::id()));
+    fs::create_dir_all(&dir)?;
+    let file = dir.join("main.brink");
+    fs::write(&file, source)?;
+    let out = brink()
+        .current_dir(&dir)
+        .arg("ide")
+        .args(args)
+        .args(["-e", "main.brink"])
+        .output()?;
+    let after = fs::read_to_string(&file)?;
+    fs::remove_dir_all(&dir).ok();
+    Ok((out, after))
+}
+
+/// `.brink` has no markers that make a line a choice (#3907).
+#[test]
+fn a_line_of_brink_is_not_converted() {
+    let source = "flow main() {\n  Hello.\n}\n";
+    let args = ["refactor", "convert-line", "--at", "main.brink:2:3"];
+    let args = [&args[..], &["choice", "--write"]].concat();
+    let (out, after) = in_brink_project("convert", source, &args).unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("cannot be converted"), "{stderr}");
+    assert_eq!(after, source);
+}
+
+/// A `.brink` file is read as `.brink`, and not as ink with odd lines.
+#[test]
+fn lines_reads_a_brink_file_as_brink() {
+    let source = "flow main() {\n  /* a\n  b */\n  Hello.\n}\n";
+    let (out, _) = in_brink_project("lines", source, &["lines"]).unwrap();
+    let lines = String::from_utf8(out.stdout).unwrap();
+    for expected in ["1: KnotHeader", "2: Comment", "3: Comment", "4: Narrative"] {
+        assert!(lines.contains(expected), "no {expected:?} in: {lines}");
+    }
+}
+
 #[test]
 fn refactor_convert_line_changes_a_lines_sigil() {
     let f = write("rf-convert", REFAC);

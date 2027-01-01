@@ -11,10 +11,7 @@
 use std::collections::BTreeMap;
 
 use brink_db::{compute_relative_path, resolve_include_path};
-use brink_frontend_ink::InkProvenanceResolver;
-use brink_ir::{FileId, Provenance};
-use brink_syntax::SyntaxNode;
-use brink_syntax::ast::{AstNode as _, IncludeStmt};
+use brink_ir::FileId;
 use rowan::TextRange;
 
 use crate::rename::FileEdit;
@@ -72,11 +69,7 @@ fn include_edits(
     let mains = db.main_paths_after(after);
     let mut edits: BTreeMap<FileId, Vec<(TextRange, String)>> = BTreeMap::new();
     for file in db.file_ids() {
-        let (Some(hir), Some(root), Some(main)) = (
-            session.hir(file),
-            session.syntax_root(file),
-            mains.get(&file),
-        ) else {
+        let (Some(hir), Some(main)) = (session.hir(file), mains.get(&file)) else {
             continue;
         };
         for site in hir
@@ -91,10 +84,8 @@ fn include_edits(
             if resolve_include_path(main, &site.file_path) == target {
                 continue;
             }
-            if let Some(range) = include_path_range(file, site.ptr, &root) {
-                let path = compute_relative_path(main, &target);
-                edits.entry(file).or_default().push((range, path));
-            }
+            let path = compute_relative_path(main, &target);
+            edits.entry(file).or_default().push((site.path_range, path));
         }
     }
     edits
@@ -113,16 +104,9 @@ fn introduced(
     let db = session.db();
     let entry = db.entry().and_then(|entry| db.file_path(entry));
     let entry = entry.map(|entry| moved.get(entry).map_or(entry, String::as_str));
-    let (analysis, db) = session.analyze_projection(projection, entry);
+    let (analysis, moved_db) = session.analyze_projection(projection, entry);
     let options = session.analysis_options();
-    introduced_diagnostics(baseline, &analysis, &db, &options.lints)
-}
-
-/// The exact range of an `INCLUDE`'s path, resolved against the file's parse
-/// root.
-fn include_path_range(file: FileId, ptr: Provenance, root: &SyntaxNode) -> Option<TextRange> {
-    let statement: IncludeStmt = InkProvenanceResolver::new(file, root).resolve_ast(ptr)?;
-    Some(statement.file_path()?.syntax().text_range())
+    introduced_diagnostics((baseline, db), (&analysis, &moved_db), &options.lints)
 }
 
 /// `source` with `edits` made, which are in order and don't overlap.

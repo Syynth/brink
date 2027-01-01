@@ -25,7 +25,6 @@ brink-ir = { workspace = true }
 brink-analyzer = { workspace = true }
 brink-project-config = { workspace = true }
 brink-source-tree = { workspace = true }
-brink-fmt = { workspace = true }
 brink-format = { workspace = true, features = ["inkt"] }
 brink-intl = { workspace = true }
 # `debug-hooks` (D8, #3186): the `brink debug` subcommand (#3248) IS a

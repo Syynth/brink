@@ -3742,10 +3742,8 @@ mod tests {
     fn native_folding_ranges_reach_the_native_cst_path() {
         // #2291: `folding_ranges()` on a native (`.brink`) file must route
         // the machinery/narrative fold-run pass through
-        // `IdeSession::syntax_root_native` +
-        // `line_context::line_contexts_native`, never `syntax_root`'s
-        // always-ink parse (`IdeSession::syntax_root`'s own doc comment,
-        // #2280's failure mode) — reachability proved by exercising the
+        // `line_context::line_contexts_native`, never ink's parser (#2280's
+        // failure mode) — reachability proved by exercising the
         // real `EditorSession::folding_ranges()` entry point end to end on
         // a `.brink` file, the same way a host would.
         //
@@ -3836,10 +3834,10 @@ mod tests {
         //
         // Honest limitation, checked rather than assumed: this fold-run pass
         // (`fold_runs_enabled`'s `machinery_and_narrative_folds`) does *not*
-        // itself discriminate `syntax_root_native` vs `syntax_root` for this
+        // itself discriminate the native tree vs an ink one for this
         // fixture (or the block-comment-only fixture the sibling test above
         // uses) — forcing `folding_ranges_impl`'s `is_native` branch to the
-        // ink `syntax_root` arm and rerunning both tests produced
+        // ink arm it then had and rerunning both tests produced
         // byte-identical JSON output, then restored. That's expected, not a
         // gap this test can close: structural/machinery/narrative
         // classification here is driven by `IdeSession::projection` (already
@@ -3912,7 +3910,7 @@ mod tests {
         // document-handle entry point executes the same native-CST-aware code
         // path as the session-level query, not an alternative path or empty
         // fallback. Like the sibling test above, the byte-identical output
-        // to forcing ink's `syntax_root` arm means this cannot prove
+        // to forcing ink's parser means this cannot prove
         // routing discrimination (only the layer's own unit tests in
         // `brink-ide` can); it proves reachability only.
         let mut s = EditorSession::new();
@@ -4080,9 +4078,8 @@ mod tests {
     }
 
     // ── #2291/#2359: inlay hints / color hints / argument widgets now route
-    // through the native-CST-aware path (`IdeSession::syntax_root_native` +
-    // native-typed AST casts) rather than gating a `.brink` file to empty
-    // or computing garbage from `syntax_root`'s always-ink parse. Unlike
+    // through the native-CST-aware path rather than gating a `.brink` file
+    // to empty or computing garbage from ink's parser. Unlike
     // folding, these passes previously classified by casting
     // `root.descendants()` to *ink-only* typed AST nodes
     // (`ast::FunctionCall`, `ast::DivertTargetWithArgs`); they now have a
@@ -4208,13 +4205,12 @@ mod tests {
     //
     // ² `signature_help_impl` reads `analysis` + the raw `source` text plus
     //   `self.dialect`; it never touches a CST, so there is no
-    //   `syntax_root`/`syntax_root_native` arm for a handle to route wrongly
-    //   into. Recorded here rather than tested, per #2501's own allowance.
+    //   language arm for a handle to route wrongly into. Recorded here rather than tested, per #2501's own allowance.
     //
     // ³ Outline and navigation have no `is_native` branch in the brink-web
     //   layer at all: they read `hir`/`manifest`/`analysis`, whose native
     //   dispatch happens one layer down in `brink_db::queries`'
-    //   `raw_lowered_query` (`file_language(..)` selecting
+    //   `raw_lowered_query` (`Language::of(..)` selecting
     //   `lower_native_file` over `lower_file`). The handle-level risk #2501
     //   names — a `.brink` file opened through a document handle silently
     //   falling back to ink-only parsing — is therefore real but not
@@ -4385,18 +4381,9 @@ mod tests {
 
     #[test]
     fn native_convert_element_is_gated_to_null_not_a_corrupting_ink_sigil_edit() {
-        // #2291: `line_convert::convert_element`'s classification of *which*
-        // lines are convertible (`LineElement::Narrative`/`Choice`/`Gather`/
-        // `Blank`) comes from the projection, which is already
-        // dialect-correct (`IdeSession::projection` dispatches on
-        // `is_native` independently of which CST feeds `line_contexts`'s
-        // trivia facet) — so a plain narrative line in a `.brink` file
-        // classifies correctly as `Narrative` even through the buggy
-        // always-ink `syntax_root`. The actual bug is downstream: the
-        // rewrite itself inserts an ink-only `*`/`+`/`-` bare-line sigil,
-        // which is not valid native syntax at all (native choices only
-        // exist inside an explicit `{? ... }` choice point) — a native file
-        // must get no conversion, not one that corrupts it.
+        // #2291: an ink `*`, `+` or `-` at the start of a line is not valid in a
+        // `.brink` file, which only has choices in a `{? ... }` choice point. So
+        // there must be no conversion, rather than one that corrupts the file.
         let mut s = EditorSession::new();
         let src = "flow main() {\n  Some narrative text.\n  -> END\n}\n";
         s.update_file("main.brink", src);
@@ -4412,28 +4399,27 @@ mod tests {
     }
 
     #[test]
-    fn native_format_document_is_gated_to_a_no_op() {
-        // #2291: `sort_knots_in_source` always calls `brink_syntax::parse`
-        // and reorders by ink `Knot` (`=== name ===`) nodes. Realistic
-        // native source has no such header, so this is already a silent
-        // no-op for `.brink` files without any gate — this fixture is the
-        // worst case, not realistic content: text that spells ink's own
-        // `=== ===` header syntax verbatim (confirmed by a throwaway probe
-        // against `brink_ide::sort_knots_in_source` directly: it genuinely
-        // reorders this exact text when parsed as ink). The gate's value is
-        // making that safety explicit rather than relying on native syntax
-        // coincidentally never colliding with ink's header spelling.
+    fn format_document_uses_the_files_own_language() {
         let mut s = EditorSession::new();
-        let src = "=== zeta ===\nprints stuff\n\n=== alpha ===\nprints other stuff\n";
-        s.update_file("main.brink", src);
-        assert!(s.set_active_file("main.brink"));
-
-        assert_eq!(
-            s.format_document(),
-            serde_json::to_string(src).expect("source serializes"),
-            "a native file's `format_document` must return the source \
-             unchanged, not ink's knot-reordered rewrite of it"
-        );
+        s.update_file("main.ink", "== zeta\nHi.\n== alpha\nHi.\n");
+        s.update_file("main.brink", "flow main() {\nHi.\n}\n");
+        s.update_file("broken.brink", "flow main() {\nHi.\n");
+        for (path, formatted) in [
+            // Knots stay in the order they were written (#2291).
+            (
+                "main.ink",
+                "=== zeta ===\n    Hi.\n\n=== alpha ===\n    Hi.\n",
+            ),
+            ("main.brink", "flow main() {\n    Hi.\n}\n"),
+            ("broken.brink", "flow main() {\nHi.\n"),
+        ] {
+            assert!(s.set_active_file(path));
+            assert_eq!(
+                s.format_document(),
+                serde_json::to_string(formatted).expect("text serializes"),
+                "{path}"
+            );
+        }
     }
 
     #[test]

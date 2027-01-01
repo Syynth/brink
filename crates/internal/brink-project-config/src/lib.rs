@@ -1459,6 +1459,16 @@ fn parse_fix_policy(path: &str, key: &str, value: &Value) -> Result<FixPolicy, C
 /// Every element must itself be a string — a non-string element (`[1, 2]`,
 /// `[true]`) is [`ConfigError::WrongType`], matching the treatment every
 /// other recognized-but-wrong-shaped value gets.
+/// One level of indentation as text, for a `[project] indent` that may be
+/// unset. Everything that writes indentation gets it from here.
+///
+/// Always spaces: `[project] indent` is a size, and tabs or spaces is a
+/// separate question (#3149).
+#[must_use]
+pub fn indent_unit(indent: Option<u8>) -> String {
+    " ".repeat(usize::from(indent.unwrap_or(DEFAULT_INDENT)))
+}
+
 /// The indent width applied when `[project] indent` is unset.
 pub const DEFAULT_INDENT: u8 = 4;
 
@@ -2100,6 +2110,12 @@ mod tests {
     }
 
     // ── indent (issue #3149) ────────────────────────────────────────────
+
+    #[test]
+    fn an_unset_indent_is_the_default_width() {
+        assert_eq!(indent_unit(None).len(), usize::from(DEFAULT_INDENT));
+        assert_eq!(indent_unit(Some(8)), "        ");
+    }
 
     #[test]
     fn parses_indent() {

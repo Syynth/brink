@@ -386,14 +386,9 @@ the same half for every `dispatchSymbolAction` op — `reorder_knots`/`reorder_s
 (#2706), plus the two extract editor commands `extract_to_function`/`extract_to_knot` (#2675 Gap C, \
 #2685 Gap 3) — an indented-FIRST-knot header's end-to-end preamble behavior \
 (`reorder_knots:indented-first-knot`, #2706), plus `rename_symbol`'s own answer on that same \
-source and `move_stitch`/`promote_stitch`/`demote_knot` driven on ALT_STITCHES's indented \
-`  = b` (#2721), plus `move_stitch`/`demote_knot` driven on ALT_FENCES's \
-non-newline-terminated `three` boundary — the input shape that stresses their own \
-`needs_newline_before`/`needs_nl` guards, which ALT_STITCHES's `  = b` does not (#2730), plus \
-`move_stitch`/`promote_stitch` driven on NO_TRAILING_NEWLINE — a source with no trailing `\\n` \
-at all — the input shape that stresses their own TRAILING `needs_newline_after`/\
-`!promoted_text.ends_with('\\n')` guards, which ALT_FENCES's `three` boundary does not, since \
-`three` is only ever the destination there, never the thing moved (#2739); \
+source, plus `move_stitch`/`promote_stitch`/`demote_knot` next to indented headers, which keep \
+their own indent (#2720, #2721, #2730), and on NO_TRAILING_NEWLINE, whose last stitch has no \
+line break to take along (#2739); \
 `call_forms` are the exact call-site LINE `extract_to_function` chooses — \
 `{name()}` vs `~ name()` — the half `acceptance` cannot see because both forms answer \
 `ok: true` (#2675 Gap A); `defaults` are session-seed values a fresh production session \
@@ -509,6 +504,9 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
     /// declared variable/const/list, a check nothing in the outline model sees.
     const VAR_AND_KNOT: &str = "VAR score = 0\n\n=== one ===\nFirst.\nSecond.\n";
 
+    /// A knot body that is a statement, then a divert.
+    const STATEMENT: &str = "VAR score = 0\n\n=== one ===\n~ score = 1\n-> END\n";
+
     /// A knot body with a blank line in it, so a selection can be non-empty in
     /// offsets yet whitespace-only in content.
     const BLANK_BODY: &str = "=== one ===\nFirst.\n\nLast.\n";
@@ -622,26 +620,8 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
     /// over here.
     const ALT_STITCHES: &str = "=== one ===\nFirst.\n= a\nA.\n=> x\nStill a.\n= > y\nStill a too.\n=c\nC.\n  = b\nB.\n\n=== two ===\nSecond.\n";
 
-    /// A file with NO trailing newline at all — every other source fixture in
-    /// this module ends in `\n` (`#2730`'s own doc noted this is "structurally
-    /// why this gap ... stayed invisible"), so nothing here previously
-    /// exercised the shape that `crates/internal/brink-ide/src/
-    /// structural_move.rs`'s `move_stitch` names `needs_newline_after`
-    /// (`structural_move.rs:653/666`) and `promote_stitch_to_knot` names `if
-    /// !promoted_text.ends_with('\n')` (`structural_move.rs:791`) for: a
-    /// stitch that is the file's own LAST byte, with no `\n` to its name.
-    /// (Path corrected here per #2739's review finding on #2730/#2734: the
-    /// production ops live under `crates/internal/brink-ide/src/`, not
-    /// `crates/brink-web/src/` as those two PRs' own descriptions said.)
-    ///
-    /// #2739 (follow-up from #2734's review — the TRAILING half of #2730,
-    /// which named only the LEADING `needs_newline_before`/`needs_nl` guard):
-    /// moving `two`'s stitch `b` into `one` lands it right before `two`'s own
-    /// header, which does not start with `\n` either — production inserts a
-    /// separating newline (`"...First.\n= b\nB.\n=== two ===..."`) that the
-    /// mock, having no trailing guard on `move_stitch` at all, drops
-    /// (`"...First.\n= b\nB.=== two ===..."`) — empirically confirmed during
-    /// #2734's review, reproduced here as a driven pin.
+    /// A file with NO trailing newline at all: `two`'s stitch `b` is its last byte,
+    /// so moving or promoting it has to add a line break after it (#2739).
     const NO_TRAILING_NEWLINE: &str = "=== one ===\nFirst.\n=== two ===\nSecond.\n= b\nB.";
 
     /// A file whose very FIRST knot header is itself indented (#2706) — the
@@ -665,10 +645,8 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
     /// lesson that a symbol's ownership boundary can be WRONG in a way no
     /// `ok`/`error` flag sees: [`driven_outlines`] pins `full_start` for
     /// `one` against `document_symbols`'s `doc_extended_start`, and
-    /// [`driven_payloads`]'s `reorder_knots:indented-first-knot` pins the
-    /// end-to-end consequence — whether the leading indent stays behind as
-    /// untouched file preamble (like `structural_move.rs`'s
-    /// `decl_region_start`) when knot `one` is moved out of first place.
+    /// [`driven_payloads`]'s `reorder_knots:indented-first-knot` pins that the
+    /// indent still goes with `one` when that is moved (#2720).
     const INDENTED_FIRST_KNOT: &str = "  === one ===\nFirst.\n= a\nA.\n\n=== two ===\nSecond.\n";
 
     /// Every named source the drivers run against, shipped INTO the fixture.
@@ -696,6 +674,7 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
             "STITCH_SHADOWS_FUNCTION": STITCH_SHADOWS_FUNCTION,
             "TWO_KNOTS": TWO_KNOTS,
             "VAR_AND_KNOT": VAR_AND_KNOT,
+            "STATEMENT": STATEMENT,
         })
     }
 
@@ -1236,42 +1215,11 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
     /// on [`ALT_STITCHES`]'s indented `  = b`, the input shape #2703's fix
     /// was made for, though the other four `dispatchSymbolAction` ops were.
     ///
-    /// Gap 3 (#2730, follow-up from #2725's review): `ALT_STITCHES`'s `  = b`
-    /// lands `move_stitch`/`demote_knot`'s insertion point right after a byte
-    /// that is already `\n` (see [`driven_payloads`]'s doc), so Gap 2's two
-    /// cases above cannot exercise either op's `needs_newline_before`/
-    /// `needs_nl` guard (`structural_move.rs`'s `move_stitch` and
-    /// `demote_knot_to_stitch`) at all — only `promote_stitch_to_knot`'s
-    /// analogous guard got driven somewhere that mattered, by
-    /// `promote_stitch:alt-stitch-indented` on the SAME source. [`ALT_FENCES`]'s
-    /// indented `  ==== four ====` is the input that does stress it: it glues
-    /// its own leading whitespace onto knot `three`'s trailing trivia (same
-    /// mechanism, #2703), leaving `three`'s region ending in a bare `"  "`
-    /// with no trailing newline — so inserting INTO `three` is where a missing
-    /// guard would show. This is acceptance only (`ok`/`error`, both sides
-    /// agree here); [`driven_payloads`]'s pair of the same name carries the
-    /// `new_source` byte-level answer the guard actually changes.
+    /// Gap 3 (#2730): [`ALT_FENCES`]'s `three` has the indented header of `four`
+    /// after it, and that indent has to stay with `four`.
     ///
-    /// Gap 4 (#2739, the TRAILING half of #2730's Gap 3 — #2730 named only
-    /// the LEADING `needs_newline_before`/`needs_nl` guard, and review on
-    /// #2734 found the TRAILING counterpart, `structural_move.rs`'s
-    /// `move_stitch:653/666` (`needs_newline_after`), was still unmirrored.
-    /// [`ALT_FENCES`]'s `three` (used for the leading guard above) cannot
-    /// stress it: its region ends in a bare `"  "`, which is not the file's
-    /// last byte, so nothing inserted there ever needs the TRAILING check —
-    /// only the LEADING one. [`NO_TRAILING_NEWLINE`] is the shape that does:
-    /// the moved stitch `b` is the file's actual last byte, with no `\n`
-    /// after it at all. `demote_knot_to_stitch`'s own trailing guard
-    /// (`structural_move.rs:874`) is unconditional on its own text ending —
-    /// it does not branch on what follows, unlike `move_stitch`'s — and is
-    /// already exercised (and confirmed passing) by the pre-existing
-    /// `demote_knot:alt-fence-knot` payload (#2706): demoting `three` forces
-    /// the identical trailing `\n` onto that same bare `"  "` this fixture's
-    /// doc references. `promote_stitch_to_knot`'s own trailing guard
-    /// (`structural_move.rs:791`) is *also* unconditional the same way, so
-    /// this fixture's `promote_stitch:no-trailing-newline` case below is
-    /// confirmation, not a fix — see [`driven_payloads`]'s doc for why only
-    /// `move_stitch` needed one.
+    /// Gap 4 (#2739): the last stitch of [`NO_TRAILING_NEWLINE`] has no line break
+    /// to take along. Acceptance only; [`driven_payloads`] has what comes out.
     fn driven_indent_acceptance() -> serde_json::Value {
         let delete_indented_first = session_with(&[("main.ink", INDENTED_FIRST_KNOT)]);
         let rename_indented_first = session_with(&[("main.ink", INDENTED_FIRST_KNOT)]);
@@ -1305,13 +1253,12 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
                 &demote_indented_stitch.demote_knot("main.ink", "two", "one"),
             ),
             "move_stitch:alt-fence-three-boundary": outcome(
-                "move_stitch (moving `one`'s stitch `a` into `three`, whose region ends \
-                 in a bare two-space indent glued from `four`'s header)",
+                "move_stitch (moving `one`'s stitch `a` into `three`, in front of \
+                 `four`'s indented header)",
                 &move_into_alt_fence_boundary.move_stitch("main.ink", "one", "a", "three"),
             ),
             "demote_knot:alt-fence-three-boundary": outcome(
-                "demote_knot (demoting `two` into `three`, whose region ends in a bare \
-                 two-space indent glued from `four`'s header)",
+                "demote_knot (demoting `two` into `three`, in front of `four`'s indented header)",
                 &demote_into_alt_fence_boundary.demote_knot("main.ink", "two", "three"),
             ),
             "move_stitch:no-trailing-newline": outcome(
@@ -1329,9 +1276,9 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
 
     /// `extract_to_knot` / `extract_to_function` acceptance (#2661).
     ///
-    /// `brink_ide::extract::ExtractError` has EIGHT variants; the studio mock
-    /// modelled three of them, so five production refusals answered `ok: true`
-    /// under test. Offsets are derived from the (fixture-shipped) source text
+    /// The studio mock has to refuse what `brink_ide::extract::ExtractError` refuses
+    /// in the cases here. It doesn't have the refusals that need a syntax tree
+    /// (`ExtractError::Cut` other than for a header). Offsets are derived from the (fixture-shipped) source text
     /// via [`at`] so the TypeScript mirror can compute the same window without
     /// a hand-typed number.
     fn driven_extract_acceptance() -> serde_json::Value {
@@ -1344,6 +1291,8 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
         let hi = at(MAIN, "Hi.");
         let end_divert = at(MAIN, "-> END");
         let first = at(VAR_AND_KNOT, "First.");
+        let function = session_with(&[("main.ink", FUNCTION_KNOT)]);
+        let ret = at(FUNCTION_KNOT, "~ return");
         // The blank line sits immediately after the first `\n\n`.
         let blank_line = at(BLANK_BODY, "\n\n") + 1;
 
@@ -1388,6 +1337,10 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
                 "extract_to_function (selection contains a divert)",
                 &main.extract_to_function("main.ink", end_divert, end_divert + 6, "lifted"),
             ),
+            "extract_to_function:returns": outcome(
+                "extract_to_function (selection returns from its function)",
+                &function.extract_to_function("main.ink", ret, ret + 3, "lifted"),
+            ),
             "extract_to_function:invalid-name": outcome(
                 "extract_to_function (name is not an identifier)",
                 &main.extract_to_function("main.ink", hi, hi + 3, "1bad"),
@@ -1407,8 +1360,8 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
     /// see (#2675 Gap A).
     ///
     /// Both cases below answer `ok: true` on both sides — `acceptance`'s
-    /// `outcome()` is structurally blind to them. `extract.rs::
-    /// is_value_expression` picks `{name()}` for a single inline value
+    /// `outcome()` is structurally blind to them. `extract.rs`
+    /// picks `{name()}` for a single inline value
     /// expression and `~ name()` for anything else (a statement, a multi-line
     /// selection, ...), but the studio mock ALWAYS emitted `~ name()`. The
     /// value-expression case reuses `extract_to_function:accepted`'s own
@@ -1418,10 +1371,10 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
     /// invisible only because nothing looked past `ok`.
     fn driven_call_forms() -> serde_json::Value {
         let main = session_with(&[("main.ink", MAIN)]);
-        let mixed = session_with(&[("main.ink", KNOT_AND_FUNCTION)]);
+        let statement = session_with(&[("main.ink", STATEMENT)]);
         let hi = at(MAIN, "Hi.");
-        let stmt = at(KNOT_AND_FUNCTION, "~ return");
-        let stmt_end = stmt + u32::try_from("~ return \"hi\"".len()).expect("fixture is tiny");
+        let stmt = at(STATEMENT, "~ score");
+        let divert = at(STATEMENT, "-> END");
 
         serde_json::json!({
             "extract_to_function:value-expression": call_line(
@@ -1431,14 +1384,47 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
             ),
             "extract_to_function:statement": call_line(
                 "extract_to_function (`~`-statement selection)",
-                &mixed.extract_to_function("main.ink", stmt, stmt_end, "lifted2"),
+                &statement.extract_to_function("main.ink", stmt, stmt + 3, "lifted2"),
                 "lifted2",
+            ),
+            "extract_to_knot:comes-back": call_line(
+                "extract_to_knot (a statement)",
+                &statement.extract_to_knot("main.ink", stmt, stmt + 3, "lifted3"),
+                "lifted3",
+            ),
+            "extract_to_knot:goes-elsewhere": call_line(
+                "extract_to_knot (ends with a divert)",
+                &statement.extract_to_knot("main.ink", stmt, divert + 3, "lifted4"),
+                "lifted4",
             ),
         })
     }
 
+    /// Extract writes the language of the file it is in, through the session the
+    /// studio uses.
+    #[test]
+    fn extract_writes_brink_in_a_brink_file() {
+        let source = "flow main() {\n  One.\n  Two.\n  -> END\n}\n";
+        let session = session_with(&[("main.brink", source)]);
+        let two = at(source, "Two.");
+        let knot = parse(&session.extract_to_knot("main.brink", two, two + 1, "lifted"));
+        assert_eq!(
+            knot["new_source"],
+            "flow main() {\n  One.\n  -> lifted ->\n  -> END\n}\n\n\
+             flow lifted() {\n    Two.\n    return\n}\n"
+        );
+        assert_eq!(knot["safe"], true);
+        let function = parse(&session.extract_to_function("main.brink", two, two + 1, "lifted"));
+        assert_eq!(
+            function["new_source"],
+            "flow main() {\n  One.\n  {lifted()}\n  -> END\n}\n\n\
+             fn lifted() >{\n    Two.\n}\n"
+        );
+        assert_eq!(function["safe"], true);
+    }
+
     /// The single line of a successful extraction's `new_source` that calls
-    /// `name` — `{name()}` or `~ name()` — the call-form half
+    /// `name` — `{name()}`, `~ name()`, `-> name ->` or `-> name` — the call-form half
     /// [`driven_call_forms`] pins.
     fn call_line(site: &str, json: &str, name: &str) -> String {
         let value = parse(json);
@@ -1452,10 +1438,16 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
         // otherwise double-match the appended declaration.
         let value_form = format!("{{{name}()}}");
         let stmt_form = format!("~ {name}()");
+        let tunnel_form = format!("-> {name} ->");
+        let divert_form = format!("-> {name}");
         let lines: Vec<&str> = source
             .lines()
             .map(str::trim)
-            .filter(|l| *l == value_form || *l == stmt_form)
+            .filter(|l| {
+                [&value_form, &stmt_form, &tunnel_form, &divert_form]
+                    .iter()
+                    .any(|form| *form == l)
+            })
             .collect();
         assert!(
             lines.len() == 1,
@@ -1489,9 +1481,7 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
     /// `new_source` pin for `demote_knot:alt-fence-knot` (previously pinned
     /// only on its header line, in [`driven_header_rewrites`]). It also adds
     /// `reorder_knots:indented-first-knot`, driving [`INDENTED_FIRST_KNOT`]'s
-    /// leading-indent-on-the-first-knot question end-to-end: whether that
-    /// indent stays behind as untouched preamble when the knot it visually
-    /// belongs to moves out of first place.
+    /// leading indent, which goes with the knot when that moves (#2720).
     ///
     /// #2721 closes two coverage gaps #2713 left: `rename_symbol:indented-
     /// first-knot` (the sibling of `reorder_knots:indented-first-knot`, on
@@ -1504,38 +1494,10 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
     /// `delete_symbol:indented-first-knot` is deliberately NOT among them —
     /// see [`driven_stitch_regions`]'s doc for why.
     ///
-    /// #2730 (follow-up from #2725's review) adds
-    /// `move_stitch:alt-fence-three-boundary` / `demote_knot:alt-fence-three-
-    /// boundary`: #2725 found and fixed `promote_stitch_to_knot`'s missing
-    /// `needs_newline_before`-style guard, and review found the SAME gap
-    /// still open in `structural_move.rs`'s `move_stitch`
-    /// (`needs_newline_before`) and `demote_knot_to_stitch` (`needs_nl`) —
-    /// but the two `ALT_STITCHES` cases above happen to land right after a
-    /// byte that is already `\n`, so neither exercises either guard. Moving
-    /// INTO `three` does: `three`'s region ends in the bare `"  "` left
-    /// behind by `four`'s indented header (same #2703 mechanism), so the
-    /// byte immediately before the insertion point is a space, not `\n`.
-    ///
-    /// #2739 (the TRAILING half of #2730, per that fixture's own doc): adds
-    /// `move_stitch:no-trailing-newline` and `promote_stitch:no-trailing-
-    /// newline` on [`NO_TRAILING_NEWLINE`]. `ALT_FENCES`'s `three` above
-    /// stresses `move_stitch`/`demote_knot`'s LEADING guard (inserting INTO a
-    /// region lacking `\n`); it cannot stress either op's TRAILING guard,
-    /// because `three`'s own bare-`"  "` boundary is never itself the thing
-    /// being MOVED — only ever the destination. `NO_TRAILING_NEWLINE`'s
-    /// stitch `b` is the file's actual last byte with no `\n`, so moving (or
-    /// promoting) IT is what exercises `structural_move.rs`'s
-    /// `needs_newline_after` (`move_stitch:653/666`) and its unconditional
-    /// counterpart (`promote_stitch_to_knot:791`). Confirmed by hand against
-    /// `structural_move.rs` and by running this driver: `move_stitch` was
-    /// missing the guard entirely in the mock (no code at all, not merely a
-    /// wrong condition) and is fixed here; `promote_stitch_to_knot`'s mock
-    /// counterpart (`if (!promoted.endsWith("\n")) promoted += "\n";`,
-    /// present since #2721) already matches — this pin is new coverage
-    /// confirming that, not a fix. `demote_knot_to_stitch`'s own trailing
-    /// guard needs no new case: `demote_knot:alt-fence-knot` above already
-    /// drives it (demoting `three` forces the same unconditional trailing
-    /// `\n` onto its bare `"  "` boundary) and is already green.
+    /// The `alt-fence-three-boundary` pair moves something in front of `four`'s
+    /// indented header, which keeps its indent (#2730). The `no-trailing-newline`
+    /// pair moves the file's last stitch, which has no line break to take along
+    /// (#2739).
     #[expect(
         clippy::too_many_lines,
         reason = "driven fixture table — one block per (op, input) pair; splitting it would scatter cases that are read together"
@@ -1544,7 +1506,6 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
         let alt_fences = session_with(&[("main.ink", ALT_FENCES)]);
         let alt_stitches = session_with(&[("main.ink", ALT_STITCHES)]);
         let two = session_with(&[("main.ink", TWO_KNOTS)]);
-        let mixed = session_with(&[("main.ink", KNOT_AND_FUNCTION)]);
         let function_only = session_with(&[("main.ink", FUNCTION_KNOT)]);
         let indented_first = session_with(&[("main.ink", INDENTED_FIRST_KNOT)]);
         let no_trailing_newline_move = session_with(&[("main.ink", NO_TRAILING_NEWLINE)]);
@@ -1588,10 +1549,6 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
                 "demote_knot (source knot fenced with four `=`, into `one`)",
                 &alt_fences.demote_knot("main.ink", "three", "one"),
             ),
-            "demote_knot:function-knot-source": payload_source(
-                "demote_knot (demoting a function knot)",
-                &mixed.demote_knot("main.ink", "greet", "one"),
-            ),
             "promote_stitch:alt-fence-terse": payload_source(
                 "promote_stitch (stitch under a `==`-fenced knot)",
                 &alt_fences.promote_stitch("main.ink", "one", "a"),
@@ -1616,13 +1573,7 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
                 "reorder_stitch (ordinary success)",
                 &two.reorder_stitch("main.ink", "one", "a", 1),
             ),
-            // #2706: the indented-FIRST-knot question, driven end-to-end.
-            // `one`'s two-space indent has no preceding SYMBOL to glue to
-            // (unlike `ALT_FENCES`'s `four`/`ALT_STITCHES`'s `b`) — moving
-            // `one` out of first place is the only way to see whether the
-            // indent stayed behind as untouched file preamble (matching
-            // `structural_move.rs`'s `decl_region_start`) or moved with the
-            // knot.
+            // The indent goes with the knot (#2706, #2720).
             "reorder_knots:indented-first-knot": payload_source(
                 "reorder_knots (source's FIRST knot header is itself indented)",
                 &indented_first
@@ -1664,21 +1615,8 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
                 "demote_knot (demoting `two` into `one`, landing after the indented `  = b`)",
                 &alt_stitches.demote_knot("main.ink", "two", "one"),
             ),
-            // #2730 (follow-up from #2725's review): `move_stitch`/
-            // `demote_knot` on ALT_STITCHES's `  = b` above both land right
-            // after a byte that is already `\n`, so neither case can exercise
-            // `structural_move.rs`'s `needs_newline_before` (`move_stitch`) /
-            // `needs_nl` (`demote_knot_to_stitch`) guard — the exact defect
-            // class #2725 found and fixed for `promote_stitch_to_knot`'s own
-            // guard. `ALT_FENCES`'s indented `  ==== four ====` glues its
-            // leading whitespace onto knot `three`'s trailing trivia (#2703),
-            // leaving `three`'s region ending in a bare `"  "` with no
-            // trailing newline — inserting INTO `three` is where a missing
-            // guard would actually show up in `new_source`. Hand-verified
-            // against `structural_move.rs`: both guards fire here (the byte
-            // before the insertion point is a space, not `\n`), so production
-            // inserts a separating `\n` that a mock without the matching
-            // guard would drop.
+            // `three` has the indented header of `four` after it, and that indent
+            // has to stay with `four` (#2703, #2720, #2730).
             "move_stitch:alt-fence-three-boundary": payload_source(
                 "move_stitch (moving `one`'s stitch `a` into `three`'s non-newline-\
                  terminated region)",
@@ -1689,11 +1627,7 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
                  region)",
                 &alt_fences.demote_knot("main.ink", "two", "three"),
             ),
-            // #2739 (the TRAILING half of #2730): `two`'s stitch `b` is the
-            // file's own last byte, with no `\n` after it at all — the shape
-            // that stresses `move_stitch`/`promote_stitch_to_knot`'s own
-            // TRAILING guard (`needs_newline_after` /
-            // `!promoted_text.ends_with('\n')`), which nothing above does.
+            // The file's last stitch has no line break to take along (#2739).
             "move_stitch:no-trailing-newline": payload_source(
                 "move_stitch (moving `two`'s non-newline-terminated stitch `b` into `one`)",
                 &no_trailing_newline_move.move_stitch("main.ink", "two", "b", "one"),
@@ -1905,49 +1839,24 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
     /// skips trivia stops at `= > y`. Only the correct vocabulary produces the
     /// pinned string, so the widening cannot be bought by making everything
     /// (or nothing) match.
-    ///
-    /// ⚠ Only a boundary where a LINE start and a CST NODE start coincide can
-    /// be pinned here — see [`ALT_STITCHES`]'s note on the indented `  = b`.
     fn driven_stitch_regions() -> serde_json::Value {
         let spans_arrow = session_with(&[("main.ink", ALT_STITCHES)]);
+        let indented_first = session_with(&[("main.ink", INDENTED_FIRST_KNOT)]);
 
         serde_json::json!({
             "delete_symbol:alt-stitch-plain": deleted_source(
                 "delete_symbol (stitch `a`: body carries `=> x`, boundary is `=c`)",
                 &spans_arrow.delete_symbol("main.ink", "one", "a"),
             ),
-            // NOT `delete_symbol:alt-stitch-indented` (review finding on
-            // #2685 Gap 3, checked rather than assumed): `parseOutline`'s
-            // `full_start` fix reattributes an indented header's leading
-            // whitespace to the PRECEDING symbol's trailing trivia — which
-            // fixes every op built ON `parseOutline` (the seven
-            // `dispatchSymbolAction` ops, pinned in `outlines`/`payloads`) —
-            // but the mock's `delete_symbol` does NOT go through
-            // `parseOutline`'s ranges at all; it is its own independent
-            // line-based scan (`lines.findIndex` + `opensHeader`) that
-            // deletes the WHOLE physical line `  = b` sits on, indent
-            // included. Driven and confirmed, not assumed: production's
-            // answer for this exact call keeps the two-space indent behind,
-            // glued onto the following line — `...C.\n  === two ===\n...` —
-            // while the mock answers `...C.\n=== two ===\n...`. Pinning this
-            // here would pin a mismatch as a match. The divergence stays
-            // open — see the spec's "Not covered" note.
-            //
-            // NOT `delete_symbol:indented-first-knot` either (#2721 Gap 1,
-            // same check rather than assumption): on `INDENTED_FIRST_KNOT`
-            // (`"  === one ===\n..."`), `decl_region_start` — the same
-            // function `full_start` is built from — places knot `one`'s
-            // region at [2, 29), so production's `delete_symbol("one", "")`
-            // keeps the two-space indent behind, glued onto the FOLLOWING
-            // knot's header: `"  === two ===\nSecond.\n"`. The mock's
-            // `delete_symbol` still deletes whole physical LINES — `lines
-            // .findIndex` matches line 0 (`"  === one ==="`, `KNOT_HEADER_RE`
-            // tolerates the indent), so the entire line, indent included, is
-            // spliced out: `"=== two ===\nSecond.\n"`, no leading indent at
-            // all. Same divergence class as the `  = b` case above, a
-            // SECOND instance of it rather than a new one — driven and
-            // recorded per #2721's ask, not decided; #2694 is still the open
-            // ruling for both.
+            // An indented header goes with its indent (#2694).
+            "delete_symbol:alt-stitch-indented": deleted_source(
+                "delete_symbol (the indented stitch `  = b`)",
+                &spans_arrow.delete_symbol("main.ink", "one", "b"),
+            ),
+            "delete_symbol:indented-first-knot": deleted_source(
+                "delete_symbol (the indented first knot)",
+                &indented_first.delete_symbol("main.ink", "one", ""),
+            ),
         })
     }
 
@@ -2074,23 +1983,14 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
     /// rewrite that silently left the header alone (or mangled it) is a
     /// successful answer with wrong content. Production's two rewrites are
     /// name-agnostic — they strip the `=` fences and keep whatever is between
-    /// them — which is why a function knot keeps its `function` segment and a
-    /// parameterised stitch keeps its `(n)` inside the new fences.
-    ///
-    /// The mock interpolated the declared name into a regex instead, so
-    /// `=== function greet() ===` matched nothing (header left untouched) and
+    /// them — which is why a parameterised stitch keeps its `(n)` inside the new
+    /// fences. The mock interpolated the declared name into a regex instead, so
     /// `= deal(n)` promoted to `=== deal ===(n)`.
     fn driven_header_rewrites() -> serde_json::Value {
-        let mixed = session_with(&[("main.ink", KNOT_AND_FUNCTION)]);
         let params = session_with(&[("main.ink", PARAM_STITCH)]);
         let alt_fences = session_with(&[("main.ink", ALT_FENCES)]);
 
         serde_json::json!({
-            "demote_knot:function-knot": rewritten_header(
-                "demote_knot (function knot)",
-                &mixed.demote_knot("main.ink", "greet", "one"),
-                "greet",
-            ),
             "promote_stitch:parameterised": rewritten_header(
                 "promote_stitch (stitch with parameters)",
                 &params.promote_stitch("main.ink", "one", "deal"),
