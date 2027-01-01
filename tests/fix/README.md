@@ -63,12 +63,8 @@ its own sub-issue of #3374 — and the registry obligation runs the other way
 round, so a fixture without a fixer is fine while a `Safe` fixer without a
 fixture is not. The other four each have both: `E031`/`E176`'s
 `CallArityTrimFixer`/`DivertArityTrimFixer` (issue #3428, see
-`crates/internal/brink-ide/src/arity_trim_fix.rs`'s module doc); `E095`'s,
-whose fixture is the one shape where deletion is
-unconditionally safe (no attached declaration to read the same line
-differently) — see `tests/fix/E095/README.md` and
-`crates/internal/brink-tools-ink/src/fix.rs` for the
-narrowing that withholds the fix in the shapes that aren't; and `E110`'s
+`crates/internal/brink-ide/src/arity_trim_fix.rs`'s module doc); `E095`'s (see
+`tests/fix/E095/README.md`); and `E110`'s
 (issue #3426, see
 `crates/internal/brink-tools-ink/src/fix.rs` for the
 grammar-translation narrowing).

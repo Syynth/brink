@@ -6744,3 +6744,12 @@
 - **COST:** nothing without a shuffle. A 742-line story with 49 shuffles in five knots compiles in 21 ms instead of 16, and again after an edit in 13 ms instead of 10. Each knot is kept between compiles.
 - **WITHOUT A PATH, A SHUFFLE STILL WORKS.** A `.brink` knot can use what ink doesn't have, such as a struct, and then has no ink layout. Its shuffles keep brink's own seed, and so would those that a bug in the layout loses. The compile succeeds and logs it. `every_shuffle_is_found_in_the_layout` makes sure the corpus has none of the second kind.
 - **PUBLISHED AGAIN:** `brink-codegen-json` and `brink-json`, because the published `brink-db` depends on them.
+
+## Each `#@was` line in `.ink` has one owner (#3477)
+- **WHEN:** 2027-01-01
+- **PROJECT:** brink
+- **SYSTEM:** brink-frontend-ink (`directive.rs`), the fix for `E095`
+- **SCOPE:** minor/local
+- **WHAT:** At the top of a file, the `#@was` on the line right below `#@module` is the module's. Any other one above a `VAR`, `CONST`, `LIST` or `EXTERNAL` is that declaration's, also when it stands above `#@module`. One without a declaration below it is the module's, as before. The maintainer's call.
+- **WHY:** One line counted for both, so old saves got wrong matches, and a later rename of the declaration wasn't recorded because it seemed to have a record already. The book shows the module's record right below `#@module`, and a rename in the editor writes a declaration's above `#@module`, so both keep working.
+- **REPLACES:** the guard in the fix for `E095` ("E095 Safe fix needs exactly one narrowing guard", 2026-09-02). There is no line with two owners left to guard against.

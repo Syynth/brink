@@ -137,12 +137,6 @@ fn={g}
 /// longer matches any current slot can't be reasoned about from the bare
 /// name string alone; `SaveState::global_ids` round-trips the save-time
 /// `DefinitionId` so the miss path can consult the alias table directly.
-/// `anchor` is declared first specifically so `#@was(score)` (directly
-/// above the renamed `points` declaration) sits *after* a real declaration
-/// in the file, not in the file's pure leading directive run — otherwise
-/// it would be mis-scanned as a file-level `#@was` (a module rename) rather
-/// than a definition-level one (modules-spec §5's `is_file_leading_line`
-/// placement rule).
 #[test]
 fn declared_module_var_rename_rebinds_by_saved_id() {
     let v1_src = r"
@@ -504,6 +498,31 @@ fn a_save_from_before_two_renames_still_loads() {
          -> DONE\n",
     );
     assert_eq!(output, "7 1 true\n");
+}
+
+/// The first variable of a file and its module each have their own record,
+/// wherever the other one stands (#3477).
+#[test]
+fn a_renamed_module_and_its_first_variable_both_load() {
+    let before = "#@module(village)\n\
+                  VAR hp = 7\n\
+                  VAR village = 3\n\
+                  -> camp\n\
+                  === camp ===\n\
+                  {READ_COUNT(-> camp)}\n\
+                  -> DONE\n";
+    let story = "VAR village = 0\n\
+                 {health} {village} {READ_COUNT(-> camp)}\n\
+                 -> END\n\
+                 === camp ===\n\
+                 -> DONE\n";
+    for records in [
+        "#@was(hp)\n#@module(town)\n#@was(village)\nVAR health = 1\n",
+        "#@module(town)\n#@was(village)\n#@was(hp)\nVAR health = 1\n",
+        "#@module(town)\n#@was(village)\n\n#@was(hp)\nVAR health = 1\n",
+    ] {
+        assert_eq!(reload(before, &(records.to_owned() + story)), "7 3 1\n");
+    }
 }
 
 // ── `@[was(old_name)]` in `.brink` ──────────────────────────────────

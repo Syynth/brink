@@ -235,41 +235,22 @@ fn no_fixes_at(session: &IdeSession, path: &str, needle: &str, src: &str) {
     );
 }
 
+/// The line right below `#@module` is only the module's (#3477).
 #[test]
-fn no_fix_when_the_module_self_alias_line_also_feeds_a_differently_named_declaration() {
-    // #3425 review finding 1(A): `#@was(town)` self-aliases the file's
-    // `#@module(town)` — E095 fires at the module level — but the very
-    // same physical line is ALSO read by `VAR gold`'s own
-    // `directives_before` lookback as a live `town -> gold` rename.
-    // Deleting the line would drop that declaration's real
-    // `AliasEntry`, not just the redundant module-level self-alias.
+fn a_stale_record_of_the_module_is_removed_above_a_declaration() {
     let src = "#@module(town)\n#@was(town)\nVAR gold = 0\nHello.\n-> DONE\n";
     let session = session_with("test.ink", src);
-    let file = session.file_id("test.ink").expect("file id");
-    let diags = session.db().diagnostics(file).expect("diagnostics");
-    assert!(
-        diags.iter().any(|d| d.code == DiagnosticCode::E095),
-        "{diags:?}"
-    );
-    no_fixes_at(&session, "test.ink", "#@was(town)", src);
+    let fix = one_fix_at(&session, "test.ink", "#@was(town)", src);
+    let patched = applied(src, &fix);
+    assert_eq!(patched, src.replace("#@was(town)\n", ""));
+    assert_clears_e095("test.ink", &patched);
 }
 
+/// The module was called `gold`, not the variable.
 #[test]
-fn no_fix_when_the_declaration_self_alias_line_also_feeds_a_differently_named_module() {
-    // Mirror shape (#3425 review finding 1(B)): `#@was(gold)`
-    // self-aliases `VAR gold` — E095 fires at the declaration level —
-    // but the file's `#@module(town)` reads the same physical line as
-    // a live `gold -> town` module rename. Deleting the line would
-    // drop the module's real `AliasEntry` instead.
+fn the_name_of_a_declaration_below_the_modules_record_is_not_stale() {
     let src = "#@module(town)\n#@was(gold)\nVAR gold = 0\nHello.\n-> DONE\n";
-    let session = session_with("test.ink", src);
-    let file = session.file_id("test.ink").expect("file id");
-    let diags = session.db().diagnostics(file).expect("diagnostics");
-    assert!(
-        diags.iter().any(|d| d.code == DiagnosticCode::E095),
-        "{diags:?}"
-    );
-    no_fixes_at(&session, "test.ink", "#@was(gold)", src);
+    assert_clears_e095("test.ink", src);
 }
 
 #[test]

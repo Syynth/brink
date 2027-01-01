@@ -2,8 +2,8 @@
 //! it was, and offers nothing when that isn't certain.
 
 use brink_frontend_ink::{
-    ParsedDirective, attached_declaration, directives_before, is_file_module_line,
-    is_file_was_line, leading_body_directives, parse_effects_clauses, sole_directive,
+    ParsedDirective, directives_before, leading_body_directives, parse_effects_clauses,
+    sole_directive,
 };
 use brink_ir::source_tools::{Rewrite, line_start};
 use brink_ir::{Diagnostic, DiagnosticCode, EffectsAssertion};
@@ -111,26 +111,8 @@ fn redundant_visibility(root: &SyntaxNode, name: TextRange) -> Option<TextRange>
 }
 
 /// The line of a `#@was` that gives something the name it already has.
-///
-/// At the top of a file the same line can also be about something else: the module
-/// and the first declaration both read it. `None` if one of them had another name.
 fn stale_was(root: &SyntaxNode, at: TextRange) -> Option<TextRange> {
-    let (line, was) = tag_line(root, at)?;
-    if is_file_was_line(&line) {
-        let declaration = attached_declaration(&line)
-            .and_then(|it| it.children().find_map(Identifier::cast))
-            .and_then(|it| it.name());
-        let module = root
-            .children()
-            .filter_map(TagLine::cast)
-            .find(is_file_module_line)
-            .and_then(|line| sole_directive(&line)?.arg);
-        let has_other_name = |name: &String| was.arg.as_ref() != Some(name);
-        if declaration.iter().chain(&module).any(has_other_name) {
-            return None;
-        }
-    }
-    Some(whole_line(&line))
+    Some(whole_line(&tag_line(root, at)?.0))
 }
 
 /// A `#@effects(…)` tag, without a comment after it, and the annotation that says
