@@ -238,6 +238,44 @@ mod tests {
         assert_eq!(fmt(input), input);
     }
 
+    /// It used to be deleted, as if it was the last line of the block.
+    #[test]
+    fn a_comment_after_a_block_is_kept() {
+        for block in [
+            "~ {\n  x = 1\n}",
+            "~ {\n  x =\n  ) y\n}",
+            "- ~ {\n  x = 1\n}",
+            "LIST l =\n    a,\n    b",
+            "STRUCT P = #{\n  x: int\n}",
+        ] {
+            let result = fmt(&format!("{block}\n// comment\ntext\n"));
+            assert!(result.contains("// comment\n"), "{result}");
+            assert_eq!(fmt(&result), result);
+        }
+    }
+
+    /// Its later lines used to be written twice.
+    #[test]
+    fn a_logic_line_over_several_lines_is_kept() {
+        let string = "\"a {x:\n      - 1: one\n    - 2: two\n  }\"";
+        for statement in [
+            format!("~ temp s = {string}"),
+            format!("~  s = {string}"),
+            format!("~ f({string}, 2)"),
+            format!("~ return {string}"),
+        ] {
+            for after in ["text", "", "// comment", "* a", "~ y = 1", "=== k ==="] {
+                let input = format!("before\n{statement}\n{after}\nend\n");
+                let result = fmt(&input);
+                assert!(result.contains(&format!("{statement}\n")), "{result}");
+                assert_eq!(result.matches("one").count(), 1, "{result}");
+                assert!(result.contains(after), "{result}");
+                assert!(result.trim_end().ends_with("end"), "{result}");
+                assert_eq!(fmt(&result), result);
+            }
+        }
+    }
+
     #[test]
     fn a_code_block_after_a_dash_is_kept() {
         let input = "- ~ {\n    x = 1\n  }\n";
