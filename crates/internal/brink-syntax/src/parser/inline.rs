@@ -216,10 +216,21 @@ fn conditional_body(p: &mut Parser<'_, '_>) {
 // ── Sequence with annotation ────────────────────────────────────────
 
 fn at_sequence_annotation(p: &Parser<'_, '_>) -> bool {
-    matches!(
-        p.current(),
-        AMP | BANG | TILDE | DOLLAR | KW_STOPPING | KW_CYCLE | KW_SHUFFLE | KW_ONCE
-    )
+    matches!(p.current(), AMP | BANG | TILDE | DOLLAR) || at_sequence_words(p)
+}
+
+/// `once:`, `shuffle once:` and the like. Without the `:` they're ordinary
+/// words, as in `{once|twice}`, or names, as in `{cycle > 2: …}`.
+fn at_sequence_words(p: &Parser<'_, '_>) -> bool {
+    let mut words = 0;
+    while is_sequence_word(p.nth_keyword(words)) {
+        words += 1;
+    }
+    words > 0 && p.nth(words) == COLON
+}
+
+fn is_sequence_word(kind: SyntaxKind) -> bool {
+    matches!(kind, KW_STOPPING | KW_CYCLE | KW_SHUFFLE | KW_ONCE)
 }
 
 /// Parse a sequence with annotation.
@@ -239,18 +250,12 @@ fn sequence_with_annotation(p: &mut Parser<'_, '_>) {
             }
             p.finish_node();
         }
-        KW_STOPPING | KW_CYCLE | KW_SHUFFLE | KW_ONCE => {
+        _ if at_sequence_words(p) => {
             p.start_node(SEQUENCE_WORD_ANNOTATION);
-            p.bump(); // first keyword
-            loop {
+            while is_sequence_word(p.keyword()) {
+                p.bump_keyword();
                 p.skip_ws();
-                if matches!(p.current(), KW_STOPPING | KW_CYCLE | KW_SHUFFLE | KW_ONCE) {
-                    p.bump();
-                } else {
-                    break;
-                }
             }
-            p.skip_ws();
             p.expect(COLON);
             p.finish_node();
         }
@@ -466,7 +471,7 @@ fn branchless_cond_body(p: &mut Parser<'_, '_>) {
             // stops at an unmatched `R_BRACE` too, so `TODO: fix }` on the
             // block's last line doesn't swallow the closing brace (PR
             // #3367 review).
-            KW_TODO if at_line_start => {
+            _ if at_line_start && p.keyword() == KW_TODO => {
                 super::story::author_warning_in_branch(p);
                 p.skip_ws();
                 at_line_start = true;
@@ -627,7 +632,7 @@ fn multiline_branch_body(p: &mut Parser<'_, '_>) {
             // on its own — `multiline_branch_text` doesn't stop on
             // `KW_TODO` — so without this guard the arm fires mid-sentence
             // too; the guard, not the text scanner, is what keeps it out).
-            KW_TODO if at_line_start => {
+            _ if at_line_start && p.keyword() == KW_TODO => {
                 super::story::author_warning_in_branch(p);
                 at_line_start = true;
             }

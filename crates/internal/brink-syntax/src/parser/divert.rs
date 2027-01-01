@@ -136,7 +136,7 @@ fn divert_chain(p: &mut Parser<'_, '_>) {
 
 /// Returns `true` if we're at a divert target (DONE, END, or identifier).
 fn at_divert_target(p: &Parser<'_, '_>) -> bool {
-    p.current() == KW_DONE || p.current() == KW_END || p.at_ident_or_keyword()
+    p.at_ident_or_keyword()
 }
 
 /// Parse a divert target with optional arguments.
@@ -149,9 +149,9 @@ fn divert_target_with_args(p: &mut Parser<'_, '_>) {
     p.start_node(DIVERT_TARGET_WITH_ARGS);
 
     // divert_path: DONE, END, or path
-    match p.current() {
+    match p.keyword() {
         KW_DONE | KW_END => {
-            p.bump();
+            p.bump_keyword();
         }
         _ if p.at_ident_or_keyword() => {
             path(p);

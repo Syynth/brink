@@ -61,7 +61,7 @@ fn top_level_statement(p: &mut Parser<'_, '_>) {
 ///        | choice | gather_line | stray_closing_brace | tag_line | content_line }
 /// ```
 pub(crate) fn line(p: &mut Parser<'_, '_>) {
-    match p.current() {
+    match p.keyword() {
         NEWLINE => {
             p.start_node(EMPTY_LINE);
             p.bump();
@@ -180,7 +180,7 @@ fn annotation_line(p: &mut Parser<'_, '_>) {
 /// share the line.
 pub(crate) fn author_warning(p: &mut Parser<'_, '_>) {
     p.start_node(AUTHOR_WARNING);
-    p.bump(); // KW_TODO
+    p.bump_keyword(); // KW_TODO
     // Consume everything until newline
     while !p.at_eof() && p.nth_raw(0) != NEWLINE {
         p.bump();
@@ -207,7 +207,7 @@ pub(crate) fn author_warning(p: &mut Parser<'_, '_>) {
 /// hit the block boundary identically (PR #3367 review).
 pub(crate) fn author_warning_in_branch(p: &mut Parser<'_, '_>) {
     p.start_node(AUTHOR_WARNING);
-    p.bump(); // KW_TODO
+    p.bump_keyword(); // KW_TODO
     while !p.at_eof() && !matches!(p.nth_raw(0), NEWLINE | R_BRACE) {
         p.bump();
     }

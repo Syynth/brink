@@ -31,7 +31,7 @@ pub(crate) fn gather_line(p: &mut Parser<'_, '_>) {
 
     // A statement on the same line (`- ~ x = 1`) is parsed next, as if it
     // stood on a line of its own.
-    if matches!(p.current(), TILDE | KW_TODO) || super::declaration::at_declaration(p) {
+    if matches!(p.keyword(), TILDE | KW_TODO) || super::declaration::at_declaration(p) {
         p.finish_node();
         return;
     }
