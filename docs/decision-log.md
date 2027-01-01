@@ -6716,3 +6716,11 @@
 - **SCOPE:** moderate
 - **WHAT:** **(1)** RULED: `brink fmt` keeps the space at the end of a choice, so a formatted line can end in one. The same goes for an escaped space, and for everything in a string. **(2)** Every ink story in `tests/` must compile to the same story after formatting, and formatting it again must change nothing (`formatted_corpus.rs` in brink-gen).
 - **WHY:** The ruling is the maintainer's. The space shows when the player picks the choice, so removing it ran words together. The formatter used to change what about a dozen of the stories in `tests/` print, and a second pass changed 215 files again.
+
+## Only a space and a tab are spacing in a story's text
+- **WHEN:** 2027-01-01
+- **PROJECT:** brink
+- **SYSTEM:** brink-format, brink-runtime, brink-ir, both frontends, both formatters; #3923
+- **SCOPE:** moderate
+- **WHAT:** **(1)** A line loses only the spaces and tabs at its edges. Any other kind of space is text: a non-breaking space, or the wide space that starts a paragraph in Japanese. `brink_format::is_spacing` is the one place that says so (it also counts line breaks, which a value can hold), and code that handles a story's text uses it instead of `trim` or `char::is_whitespace`. It holds for `.ink`, `.brink` and translated lines, and for the text that a convention's pattern is matched with. **(2)** In `.ink`, a space after a comment is a space on the line, since ink takes comments out first.
+- **WHY:** The approved plan: ink does both, and `.brink` spaces match ink (#3811, #3839). Stories lost those spaces without a word about it.
