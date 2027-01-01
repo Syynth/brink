@@ -929,16 +929,15 @@ fn check_value_calls(
                         index,
                         expected,
                         found,
-                    } => (
-                        format!(
-                            "argument {} of call through `{callee}` has type `{}` but its \
-                             known type expects `{}`",
+                    } => {
+                        let (found, expected) = found.display_apart(expected);
+                        let message = format!(
+                            "argument {} of call through `{callee}` has type `{found}` but its \
+                             known type expects `{expected}`",
                             index + 1,
-                            found.display(),
-                            expected.display()
-                        ),
-                        brink_ir::DiagnosticCode::E063,
-                    ),
+                        );
+                        (message, brink_ir::DiagnosticCode::E063)
+                    }
                     ValueCallKind::OverBind { available, got } => (
                         format!(
                             "`bind` through `{callee}` supplies {got} argument(s) but only \
@@ -997,16 +996,15 @@ fn check_direct_call_args(
                 continue;
             };
             for fact in &body.direct_call_arg_mismatches {
+                let (found, expected) = fact.found.display_apart(&fact.expected);
                 out.push(brink_ir::Diagnostic {
                     file,
                     range: fact.range,
                     message: format!(
-                        "argument {} of call to `{}` has type `{}` but its known \
-                         type expects `{}`",
+                        "argument {} of call to `{}` has type `{found}` but its known \
+                         type expects `{expected}`",
                         fact.index + 1,
                         fact.callee,
-                        fact.found.display(),
-                        fact.expected.display()
                     ),
                     code: brink_ir::DiagnosticCode::E063,
                 });
@@ -1184,14 +1182,13 @@ fn check_typed_assign_mismatches(
                 continue;
             };
             for fact in &body.typed_assign_mismatches {
+                let (found, expected) = fact.found.display_apart(&fact.expected);
                 out.push(brink_ir::Diagnostic {
                     file,
                     range: fact.range,
                     message: format!(
-                        "`{}` has type `{}` but its declared type is `{}`",
+                        "`{}` has type `{found}` but its declared type is `{expected}`",
                         fact.target,
-                        fact.found.display(),
-                        fact.expected.display()
                     ),
                     code: brink_ir::DiagnosticCode::E063,
                 });
@@ -1225,22 +1222,17 @@ fn check_lambda_annotation_mismatches(
                 continue;
             };
             for fact in &body.lambda_annotation_mismatches {
+                let (expected, found) = fact.expected.display_apart(&fact.found);
                 let message = match &fact.param_name {
                     Some(name) if fact.from_declaration => format!(
-                        "lambda parameter `{name}` is `{}` in the type its variable is declared \
-                         with, but its body infers `{}`",
-                        fact.expected.display(),
-                        fact.found.display()
+                        "lambda parameter `{name}` is `{expected}` in the type its variable is \
+                         declared with, but its body infers `{found}`"
                     ),
                     Some(name) => format!(
-                        "lambda parameter `{name}` is annotated `{}` but its body infers `{}`",
-                        fact.expected.display(),
-                        fact.found.display()
+                        "lambda parameter `{name}` is annotated `{expected}` but its body infers `{found}`"
                     ),
                     None => format!(
-                        "lambda return type is annotated `{}` but its body infers `{}`",
-                        fact.expected.display(),
-                        fact.found.display()
+                        "lambda return type is annotated `{expected}` but its body infers `{found}`"
                     ),
                 };
                 out.push(brink_ir::Diagnostic {
@@ -1338,13 +1330,13 @@ fn check_one_global_initializer(
     if lit_ty.is_unresolved() || crate::infer::assignable(&ann_ty, &lit_ty) {
         return;
     }
+    let (declared, initial) = ann_ty.display_apart(&lit_ty);
     out.push(brink_ir::Diagnostic {
         file,
         range: te.range(),
         message: format!(
-            "`{name}`'s declared type `{}` disagrees with its initializer's type (`{}`)",
-            ann_ty.display(),
-            lit_ty.display()
+            "`{name}`'s declared type `{declared}` disagrees with its initializer's type \
+             (`{initial}`)"
         ),
         code: brink_ir::DiagnosticCode::E063,
     });

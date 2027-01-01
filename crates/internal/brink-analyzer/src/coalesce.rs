@@ -535,13 +535,14 @@ fn coalesce_error_message(err: &CoalesceError) -> String {
             DiagnosticCode::E066.title(),
             ty.display(),
         ),
-        CoalesceError::Mismatch { element, fallback } => format!(
-            "{}: `or`-coalescing's fallback type disagrees with the `Option`'s element type \
-             (docs/stdlib-spec.md §1.6a) — `{}` vs `{}`",
-            DiagnosticCode::E066.title(),
-            element.display(),
-            fallback.display(),
-        ),
+        CoalesceError::Mismatch { element, fallback } => {
+            let (element, fallback) = element.display_apart(fallback);
+            format!(
+                "{}: `or`-coalescing's fallback type disagrees with the `Option`'s element type \
+                 (docs/stdlib-spec.md §1.6a) — `{element}` vs `{fallback}`",
+                DiagnosticCode::E066.title(),
+            )
+        }
     }
 }
 

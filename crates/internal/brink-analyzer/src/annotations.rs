@@ -752,13 +752,13 @@ fn report_if_mismatched(
     if crate::infer::assignable(ann_ty, body_ty) {
         return;
     }
+    let (annotated, inferred) = ann_ty.display_apart(body_ty);
     out.push(Diagnostic {
         file,
         range: te.range(),
         message: format!(
-            "annotated type `{}` disagrees with the type inferred from usage (`{}`)",
-            ann_ty.display(),
-            body_ty.display()
+            "annotated type `{annotated}` disagrees with the type inferred from usage \
+             (`{inferred}`)"
         ),
         code: DiagnosticCode::E063,
     });

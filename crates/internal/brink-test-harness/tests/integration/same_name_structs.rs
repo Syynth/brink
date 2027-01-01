@@ -157,15 +157,17 @@ fn a_field_has_the_type_it_has_in_its_own_file() {
 fn the_struct_of_another_file_is_a_type_of_its_own() {
     fails(
         &with_own("h, show", "  ~ g = h\n  A {show()}"),
-        &["E063 `g` has type `Guest` but its declared type is `Guest`"],
+        &["E063 `g` has type `story::OTHER::Guest` but its declared type is `story::main::Guest`"],
     );
     fails(
         &with_own("h, show", "  A {hit(h)} {show()}"),
-        &["E063 argument 1 of call to `hit` has type `Guest` but its known type expects `Guest`"],
+        &[
+            "E063 argument 1 of call to `hit` has type `story::OTHER::Guest` but its known type expects `story::main::Guest`",
+        ],
     );
     fails(
         &with_own("make, show", "  ~ let k: Guest = make()\n  A {show()}"),
-        &["E063 `k` has type `Guest` but its declared type is `Guest`"],
+        &["E063 `k` has type `story::OTHER::Guest` but its declared type is `story::main::Guest`"],
     );
     // The same struct, by way of a value, a function and a literal.
     plays(
@@ -225,7 +227,7 @@ fn a_struct_can_be_imported_under_another_name() {
     );
     fails(
         &own("  ~ let k: Other = g\n  A {show()}"),
-        &["E063 `k` has type `Guest` but its declared type is `Guest`"],
+        &["E063 `k` has type `story::main::Guest` but its declared type is `story::OTHER::Guest`"],
     );
 }
 
@@ -237,4 +239,49 @@ fn an_imported_struct_is_the_one_of_its_file() {
                 flow main() {\n  ~ h.hp = \"z\"\n  ~ let k = Guest { hp: \"k\", bed: 1 }\n  \
                 A {name(h)} {h.boost()} {k.boost()} {show()}\n  -> END\n}\n";
     plays(main, "A z z! k! z!?");
+}
+
+/// Every message that compares two types says which is which.
+#[test]
+fn messages_name_the_module_when_the_names_are_the_same() {
+    let fails_in_body = |body: &str, error: &str| {
+        fails(
+            &with_own("h, make, show", &format!("{body}\n  A {{show()}}")),
+            &[error],
+        );
+    };
+    fails_in_body(
+        "  ~ let a = [g]\n  ~ a.push(h)",
+        "E063 argument 2 of call to `push` has type `story::OTHER::Guest` but has to be \
+         `story::main::Guest`",
+    );
+    fails_in_body(
+        "  ~ let a: Array<Guest> = [h]",
+        "E063 `a` has type `Array<story::OTHER::Guest>` but its declared type is \
+         `Array<story::main::Guest>`",
+    );
+    fails_in_body(
+        "  ~ let f = hit\n  A {f(h)}",
+        "E063 argument 1 of call through `f` has type `story::OTHER::Guest` but its known type \
+         expects `story::main::Guest`",
+    );
+    fails_in_body(
+        "  A {h.hit()}",
+        "E063 argument 1 of call to `hit` has type `story::OTHER::Guest` but its known type \
+         expects `story::main::Guest`",
+    );
+    let with_declaration = |declaration: &str, error: &str| {
+        let main = with_own("Guest as Other, h, make, show", "  A {show()}") + declaration;
+        fails(&main, &[error]);
+    };
+    with_declaration(
+        "fn same(x: Guest): Other { return x; }\n",
+        "E063 annotated type `story::OTHER::Guest` disagrees with the type inferred from usage \
+         (`story::main::Guest`)",
+    );
+    with_declaration(
+        "var v: Guest = Other { hp: \"v\", bed: 1 }\n",
+        "E063 `v`'s declared type `story::main::Guest` disagrees with its initializer's type \
+         (`story::OTHER::Guest`)",
+    );
 }

@@ -576,14 +576,13 @@ fn field_call_arg_mismatch_diagnostic(
     field: &str,
     mismatch: &UfcsArgMismatch,
 ) -> Diagnostic {
+    let (found, expected) = mismatch.found.display_apart(&mismatch.expected);
     Diagnostic {
         file: key.file,
         range: TextRange::new(key.range.0.into(), key.range.1.into()),
         message: format!(
-            "argument {} of call through `{field}` has type `{}` but its known type expects `{}`",
+            "argument {} of call through `{field}` has type `{found}` but its known type expects `{expected}`",
             mismatch.index + 1,
-            mismatch.found.display(),
-            mismatch.expected.display(),
         ),
         code: DiagnosticCode::E063,
     }
@@ -621,14 +620,13 @@ fn ufcs_arg_mismatch_diagnostic(
     name: &str,
     mismatch: &UfcsArgMismatch,
 ) -> Diagnostic {
+    let (found, expected) = mismatch.found.display_apart(&mismatch.expected);
     Diagnostic {
         file: key.file,
         range: TextRange::new(key.range.0.into(), key.range.1.into()),
         message: format!(
-            "argument {} of call to `{name}` has type `{}` but its known type expects `{}`",
+            "argument {} of call to `{name}` has type `{found}` but its known type expects `{expected}`",
             mismatch.index + 1,
-            mismatch.found.display(),
-            mismatch.expected.display(),
         ),
         code: DiagnosticCode::E063,
     }

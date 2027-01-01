@@ -325,11 +325,11 @@ impl OperatorMismatch {
                 left,
                 right: Some(right),
             } => {
-                let (left, right) = (left.display(), right.display());
+                let (left, right) = left.display_apart(right);
                 format!("`{op}` can't be used on `{left}` and `{right}`")
             }
             OperatorProblem::Result { target, from, to } => {
-                let (from, to) = (from.display(), to.display());
+                let (from, to) = from.display_apart(to);
                 format!("`{op}` would turn `{target}` from `{from}` into `{to}`")
             }
         }
@@ -346,7 +346,8 @@ pub struct BuiltinMismatch {
     pub index: usize,
     /// What the argument has to be, in words.
     pub wants: String,
-    pub found: Ty,
+    /// What type it has.
+    pub found: String,
 }
 
 impl BuiltinMismatch {
@@ -356,7 +357,7 @@ impl BuiltinMismatch {
             "argument {} of call to `{}` has type `{}` but has to be {}",
             self.index + 1,
             self.name,
-            self.found.display(),
+            self.found,
             self.wants,
         )
     }

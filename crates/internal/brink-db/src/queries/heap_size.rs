@@ -507,7 +507,7 @@ fn body_types_heap(b: &BodyTypes) -> usize {
         + vec_heap(&b.builtin_mismatches)
         + b.builtin_mismatches
             .iter()
-            .map(|m| string_heap(&m.name) + string_heap(&m.wants) + ty_heap(&m.found))
+            .map(|m| string_heap(&m.name) + string_heap(&m.wants) + string_heap(&m.found))
             .sum::<usize>()
         + b.expr_types
             .values()

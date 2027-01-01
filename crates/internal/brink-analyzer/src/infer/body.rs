@@ -3595,12 +3595,20 @@ impl InferPass<'_, '_> {
             // which `observe` leads to.
             let is_observed = inferred && ty.is_some();
             if !is_observed && !wants.accepts(&written) {
+                let found = wants.fill_in(found);
+                let (found, wants) = match &wants {
+                    Wants::Type(ty) => {
+                        let (found, ty) = found.display_apart(ty);
+                        (found, format!("`{ty}`"))
+                    }
+                    wants => (found.display(), wants.describe()),
+                };
                 self.builtin_mismatches.push(BuiltinMismatch {
                     range,
                     name: name.to_owned(),
                     index,
-                    wants: wants.describe(),
-                    found: wants.fill_in(found),
+                    wants,
+                    found,
                 });
                 continue;
             }

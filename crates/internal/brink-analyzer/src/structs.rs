@@ -475,14 +475,13 @@ fn check_field_assign_mismatch(
     let dotted: Vec<&str> = std::iter::once(fact.root.as_str())
         .chain(fact.path.iter().map(|n| n.text.as_str()))
         .collect();
+    let (found, declared) = found.display_apart(&current);
     out.push(Diagnostic {
         file,
         range: last.range,
         message: format!(
-            "`{}` has type `{}` but its declared type is `{}`",
+            "`{}` has type `{found}` but its declared type is `{declared}`",
             dotted.join("."),
-            found.display(),
-            current.display()
         ),
         code: DiagnosticCode::E063,
     });
@@ -756,15 +755,14 @@ fn check_literal(
         // creation target, so rows must not decide this comparison — see
         // `infer::assignable`.
         if !crate::infer::assignable(declared_ty, &actual_ty) {
+            let (declared, actual) = declared_ty.display_apart(&actual_ty);
             out.push(Diagnostic {
                 file,
                 range: name.range,
                 message: format!(
-                    "{}: field `{}` declared `{}` but initialized with `{}`",
+                    "{}: field `{}` declared `{declared}` but initialized with `{actual}`",
                     DiagnosticCode::E071.title(),
                     name.text,
-                    declared_ty.display(),
-                    actual_ty.display()
                 ),
                 code: DiagnosticCode::E071,
             });
