@@ -131,8 +131,6 @@ pub enum RefKind {
     /// meant to resolve here at all (`brink_ir::TypeExpr::Named`'s own doc).
     /// A miss is therefore never diagnosed by this reference's own
     /// resolution — `brink_analyzer::annotations::check` (`E061`) is the
-    /// annotation-content diagnostic, run separately and project-flat (not
-    /// referrer-scoped; issue #2249 leaves that asymmetry unresolved, same
-    /// posture as issue #2233's `lookup_unique_by_name`).
+    /// annotation-content diagnostic, run separately.
     Type,
 }

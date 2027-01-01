@@ -254,10 +254,15 @@ fn check_escapes(
     manifest: Option<&brink_ir::HostManifest>,
     hidden_locals: &HiddenLocals,
 ) -> Vec<brink_ir::Diagnostic> {
-    let names = annotations::TypeNames::new(index, manifest);
+    let scopes = crate::import_scopes(files, index);
     let mut out = Vec::new();
     let mut root_temps = root_temps(files, inference);
     for &(file, hir) in files {
+        let names = annotations::TypeNames {
+            index,
+            scope: &scopes[&file],
+            manifest,
+        };
         // Whether a mistake in this body leaves something without a type. The
         // mistake has its own error: a field that doesn't exist (`E185`), or a
         // local where it isn't visible (`E082`, `E158`).
@@ -480,7 +485,7 @@ fn check_def(
     is_function: bool,
     return_type: Option<&TypeExpr>,
     params: &[brink_ir::Param],
-    names: &annotations::TypeNames,
+    names: &annotations::TypeNames<'_>,
     inference: &InferenceResult,
     // The has-value-return fact for the `E150` fall-through check below,
     // read over "the body" as issue #1591 defines it (the caller's job —
@@ -1273,7 +1278,7 @@ fn check_global_initializers(
     index: &SymbolIndex,
     manifest: Option<&brink_ir::HostManifest>,
 ) -> Vec<brink_ir::Diagnostic> {
-    let names = annotations::TypeNames::new(index, manifest);
+    let scopes = crate::import_scopes(files, index);
     let file_with_id = |id| files.iter().find(|&&(f, _)| f == id).map(|&(_, hir)| hir);
     let values = crate::signature::FirstValues::new(index, &file_with_id, manifest);
     let first_value = |name: &str, value: &Expr, file: FileId, hir: &HirFile| {
@@ -1286,6 +1291,11 @@ fn check_global_initializers(
     };
     let mut out = Vec::new();
     for &(file, hir) in files {
+        let names = annotations::TypeNames {
+            index,
+            scope: &scopes[&file],
+            manifest,
+        };
         for v in &hir.variables {
             check_one_global_initializer(
                 &v.name.text,
@@ -1315,7 +1325,7 @@ fn check_one_global_initializer(
     value: Option<Ty>,
     annotation: Option<&TypeExpr>,
     file: FileId,
-    names: &annotations::TypeNames,
+    names: &annotations::TypeNames<'_>,
     out: &mut Vec<brink_ir::Diagnostic>,
 ) {
     let Some(te) = annotation else { return };

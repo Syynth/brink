@@ -25,8 +25,21 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use brink_format::DefinitionId;
+
+/// Which struct a [`Ty::Struct`] is. Two files can each declare a `Guest`, and
+/// those are two types, so `def` is what tells them apart. `name` and `module`
+/// are only for messages, and are the declaration's own: a struct that is
+/// imported as `Other` is still called `Guest`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct StructTy {
+    /// `None` for a struct literal whose name means nothing (`E068`).
+    pub def: Option<DefinitionId>,
+    pub name: String,
+    pub module: Option<String>,
+}
 
 /// A type in the checker's universe (typed-mode-spec §2).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -60,11 +73,9 @@ pub enum Ty {
     Array(Box<Ty>),
     /// `#{...}` map sigil literal key/value types.
     Map(Box<Ty>, Box<Ty>),
-    /// A struct value, nominal per the declaring `STRUCT` name (TM-4b,
-    /// docs/typed-mode-spec.md §6 — mirrors `List`'s "nominal per LIST
-    /// declaration" precedent). Carries only the shape name: the declared
-    /// field types live in `structs::ShapeTable`.
-    Struct(String),
+    /// A struct value, by its declaration (docs/typed-mode-spec.md §6). The
+    /// field types are in `structs::ShapeTable`.
+    Struct(Arc<StructTy>),
     /// A function value's type, `fn(T…): R` (T1c, docs/t1c-spec.md §4;
     /// typed-mode-spec §3 reserved the written form). The param row is
     /// **val-only by construction**: every `ref` param of the target is
@@ -330,7 +341,7 @@ impl Ty {
             Ty::List(name) => format!("List<{name}>"),
             Ty::Array(elem) => format!("Array<{}>", elem.display()),
             Ty::Map(k, v) => format!("Map<{}, {}>", k.display(), v.display()),
-            Ty::Struct(name) => name.clone(),
+            Ty::Struct(shape) => shape.name.clone(),
             // The effect row is deliberately absent: `display` renders the
             // *written* type language (what an annotation can spell, what a
             // diagnostic quotes back), and there is no surface syntax for a
@@ -418,9 +429,8 @@ impl Ord for Ty {
             }
         }
         match (self, other) {
-            (Ty::List(a), Ty::List(b))
-            | (Ty::Struct(a), Ty::Struct(b))
-            | (Ty::Handle(a), Ty::Handle(b)) => a.cmp(b),
+            (Ty::List(a), Ty::List(b)) | (Ty::Handle(a), Ty::Handle(b)) => a.cmp(b),
+            (Ty::Struct(a), Ty::Struct(b)) => a.cmp(b),
             (Ty::Array(a), Ty::Array(b))
             | (Ty::Option(a), Ty::Option(b))
             | (Ty::Weighted(a), Ty::Weighted(b)) => a.cmp(b),
@@ -1159,7 +1169,11 @@ mod tests {
             Ty::String,
             Ty::Divert,
             Ty::List("Weathers".into()),
-            Ty::Struct("Vec2".into()),
+            Ty::Struct(Arc::new(StructTy {
+                def: None,
+                name: "Vec2".into(),
+                module: None,
+            })),
             Ty::Handle("AudioInstance".into()),
             Ty::Range { non_empty: true },
             Ty::Range { non_empty: false },

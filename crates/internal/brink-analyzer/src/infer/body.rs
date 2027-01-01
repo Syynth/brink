@@ -26,11 +26,14 @@ use brink_format::DefinitionId;
 use brink_ir::hir::expr_span;
 use brink_ir::{
     AssignOp, Assignment, Block, BlockStmt, Choice, ChoiceSet, CondKind, Conditional, Content,
-    ContentPart, DivertPath, DivertTarget, ElseBranch, Expr, IfStmt, IndexExpr, InfixExpr, InfixOp,
-    LogicBlock, MapLiteral, Name, Path as HirPath, PostfixOp, PrefixOp, Stmt, StringPart,
-    SymbolIndex, SymbolKind,
+    ContentPart, DivertPath, DivertTarget, ElseBranch, Expr, HostManifest, IfStmt, IndexExpr,
+    InfixExpr, InfixOp, LogicBlock, MapLiteral, Name, Path as HirPath, PostfixOp, PrefixOp, Stmt,
+    StringPart, SymbolIndex, SymbolKind,
 };
 use rowan::TextRange;
+
+use crate::annotations::TypeNames;
+use crate::resolve::ImportScope;
 
 use super::builtins::{self, Wants};
 use super::effects::FnArgOrigins;
@@ -64,35 +67,12 @@ pub(super) struct BodyCtx<'a> {
     /// Defs with an inferable body (knots/stitches) — used to decide whether
     /// a resolved call target is worth recording as a call-graph edge.
     pub inferable: &'a BTreeSet<DefinitionId>,
-    /// Declared `LIST`/`STRUCT` names (from `ProjectCtx`) — needed to
-    /// resolve param/return/temp annotations for the T1c firewall overlay
-    /// and the call-position annotated-callee fallback.
-    pub list_names: &'a BTreeSet<String>,
-    pub struct_names: &'a BTreeSet<String>,
     /// Declared struct field types, so `p.n` can be typed as the field.
     pub shapes: &'a crate::structs::ShapeTable,
-    /// Declared handle-kind names from the registered `HostManifest`
-    /// (T1d-2b, issue #774, docs/t1d-spec.md §3) — the manifest mirror of
-    /// `list_names`/`struct_names`'s ink-source-declared vocabularies.
-    /// Threaded from `ProjectCtx::new`'s `manifest` parameter through
-    /// `infer_project`/`solve_scc`/`call_edges`/`referenced_globals`; empty
-    /// when no manifest is registered, same degrade posture as every other
-    /// manifest-driven check.
-    pub handle_names: &'a BTreeSet<String>,
-    /// The declared module of the def whose body this is (`None` for an
-    /// undeclared stem-module referrer — the same value
-    /// [`crate::resolve::ImportScope::file_module`] would carry for this
-    /// same file, since a def's own [`brink_ir::SymbolInfo::module`] is
-    /// always its declaring file's declared module). Issue #2233: threaded so
-    /// [`crate::resolve::lookup_unique_by_name`] — which has no
-    /// [`ImportScope`](crate::resolve::ImportScope) to consult — can still
-    /// reproduce [`crate::resolve::lookup_by_name`]'s `InScope` tier for the
-    /// one case that matters to it: a referrer declared *inside* the std
-    /// tree looking up a sibling declared in that same std module. Every
-    /// other tier (`Imported`, cross-module `Other`) still needs the full
-    /// scope this field deliberately does not carry — this is a hint, not a
-    /// scope.
-    pub referrer_module: Option<&'a str>,
+    /// The host manifest, which declares the kinds `Handle<K>` can name.
+    pub manifest: Option<&'a HostManifest>,
+    /// The module and imports of the file this body is in.
+    pub scope: &'a ImportScope,
 }
 
 impl BodyCtx<'_> {
@@ -102,27 +82,12 @@ impl BodyCtx<'_> {
         self.resolution_by_range.get(&range_key(range)).copied()
     }
 
-    /// This body's view of the declared struct field types.
-    fn field_types(&self) -> crate::structs::FieldTypes<'_> {
-        crate::structs::FieldTypes {
-            shapes: self.shapes,
+    /// What the names in this body's type annotations can mean.
+    fn type_names(&self) -> TypeNames<'_> {
+        TypeNames {
             index: self.index,
-            referrer_module: self.referrer_module,
-        }
-    }
-
-    /// A [`crate::annotations::TypeNames`] bundle for this ctx's
-    /// annotation-resolution call sites — `handles` now carries the real
-    /// registered handle-kind vocabulary (T1d-2b, issue #774), so a
-    /// `Handle<K>` annotation on a param/return/temp resolves to
-    /// `Ty::Handle(K)` during body inference whenever `K` is declared in the
-    /// registered manifest, exactly like `List<L>`/`STRUCT` already do
-    /// against their own declared-name sets.
-    fn type_names(&self) -> crate::annotations::TypeNames {
-        crate::annotations::TypeNames {
-            lists: self.list_names.clone(),
-            structs: self.struct_names.clone(),
-            handles: self.handle_names.clone(),
+            scope: self.scope,
+            manifest: self.manifest,
         }
     }
 }
@@ -2162,7 +2127,7 @@ impl InferPass<'_, '_> {
                 for (_name, val) in &sl.fields {
                     self.infer_expr(val);
                 }
-                Ty::Struct(sl.shape.text.clone())
+                self.ctx.type_names().struct_literal(&sl.shape.text)
             }
             // The spelling a field read takes after an index (`a[0].n`); a
             // read from a name is an `Expr::Path`.
@@ -2329,7 +2294,7 @@ impl InferPass<'_, '_> {
         fields: &[brink_ir::Name],
         inferred_temp: Option<DefinitionId>,
     ) -> Ty {
-        let missing = match self.ctx.field_types().walk(head, fields) {
+        let missing = match self.ctx.shapes.walk(head, fields) {
             Ok(ty) => return ty,
             Err(missing) => missing,
         };
@@ -2617,18 +2582,10 @@ impl InferPass<'_, '_> {
         };
         // A field that doesn't exist is reported by `ufcs`.
         let fields = receiver.get(1..).unwrap_or_default();
-        let receiver_ty = self
-            .ctx
-            .field_types()
-            .walk(head_ty, fields)
-            .unwrap_or(Ty::Unknown);
+        let receiver_ty = self.ctx.shapes.walk(head_ty, fields).unwrap_or(Ty::Unknown);
         let kinds = [SymbolKind::Knot, SymbolKind::External];
-        let target = crate::resolve::lookup_unique_by_name(
-            self.ctx.index,
-            &method.text,
-            &kinds,
-            self.ctx.referrer_module,
-        );
+        let target =
+            crate::resolve::lookup_by_name(self.ctx.index, self.ctx.scope, &method.text, &kinds);
         // Too many or too few arguments are an `E031`.
         let takes = target.and_then(|target| self.ctx.index.symbols.get(&target));
         let fits = takes.is_some_and(|info| info.params.len() == args.len() + 1);
@@ -2641,24 +2598,15 @@ impl InferPass<'_, '_> {
         let field = match &receiver_ty {
             Ty::Struct(_) => self
                 .ctx
-                .field_types()
+                .shapes
                 .walk(receiver_ty.clone(), std::slice::from_ref(method))
                 .ok(),
             _ => None,
         };
         let is_builtin = crate::resolve::is_t1b_stdlib_name(&method.text)
             || crate::resolve::is_builtin_function(&method.text);
-        let functions = self.ctx.index.by_name.get(&method.text);
-        let several = target.is_none()
-            && functions.into_iter().flatten().any(|id| {
-                self.ctx.index.symbols.get(id).is_some_and(|info| {
-                    let module = info.module.as_deref();
-                    kinds.contains(&info.kind)
-                        && !module.is_some_and(brink_ir::is_reserved_root_module)
-                })
-            });
         // Only a field is left if there is no such function.
-        if field.is_some() || (target.is_none() && !several && !is_builtin) {
+        if field.is_some() || (target.is_none() && !is_builtin) {
             self.pending_value_calls.push(ValueCallOrigin::Unknown);
             self.effect_faults = true;
             self.effect_faults_refined = true;
@@ -2667,7 +2615,7 @@ impl InferPass<'_, '_> {
                 _ => Ty::Unknown,
             };
         }
-        if several || (target.is_some() && !fits) {
+        if target.is_some() && !fits {
             return Ty::Unknown;
         }
 
@@ -4251,20 +4199,16 @@ mod tests {
         let globals = BTreeMap::new();
         let known_sigs = BTreeMap::new();
         let inferable: BTreeSet<DefinitionId> = [bar_id].into_iter().collect();
-        let list_names = BTreeSet::new();
-        let struct_names = BTreeSet::new();
-        let handle_names = BTreeSet::new();
+        let scope = ImportScope::default();
         let ctx = BodyCtx {
             resolution_by_range: &resolution_by_range,
             index: &index,
             globals: &globals,
             known_sigs: &known_sigs,
             inferable: &inferable,
-            list_names: &list_names,
-            struct_names: &struct_names,
             shapes: crate::structs::ShapeTable::EMPTY,
-            handle_names: &handle_names,
-            referrer_module: None,
+            manifest: None,
+            scope: &scope,
         };
         let mut pass = empty_pass(&ctx);
         // Stands in for the enclosing `~ temp f = #fn(bar)` this pass would
@@ -4349,20 +4293,16 @@ mod tests {
         let globals = BTreeMap::new();
         let known_sigs = BTreeMap::new();
         let inferable: BTreeSet<DefinitionId> = [bar_id].into_iter().collect();
-        let list_names = BTreeSet::new();
-        let struct_names = BTreeSet::new();
-        let handle_names = BTreeSet::new();
+        let scope = ImportScope::default();
         let ctx = BodyCtx {
             resolution_by_range: &resolution_by_range,
             index: &index,
             globals: &globals,
             known_sigs: &known_sigs,
             inferable: &inferable,
-            list_names: &list_names,
-            struct_names: &struct_names,
             shapes: crate::structs::ShapeTable::EMPTY,
-            handle_names: &handle_names,
-            referrer_module: None,
+            manifest: None,
+            scope: &scope,
         };
         let mut pass = empty_pass(&ctx);
         pass.local_fn_origins.insert(
@@ -4434,9 +4374,7 @@ mod tests {
         let globals = BTreeMap::new();
         let known_sigs = BTreeMap::new();
         let inferable = BTreeSet::new();
-        let list_names = BTreeSet::new();
-        let struct_names = BTreeSet::new();
-        let handle_names = BTreeSet::new();
+        let scope = ImportScope::default();
         let x_id = DefinitionId::new(DefinitionTag::LocalVar, 1);
         let lambda_x_id = DefinitionId::new(DefinitionTag::LocalVar, 2);
         let resolution_by_range = BTreeMap::from([(range_key(range(10, 11)), lambda_x_id)]);
@@ -4446,11 +4384,9 @@ mod tests {
             globals: &globals,
             known_sigs: &known_sigs,
             inferable: &inferable,
-            list_names: &list_names,
-            struct_names: &struct_names,
             shapes: crate::structs::ShapeTable::EMPTY,
-            handle_names: &handle_names,
-            referrer_module: None,
+            manifest: None,
+            scope: &scope,
         };
         let mut pass = empty_pass(&ctx);
 
@@ -4601,20 +4537,16 @@ mod tests {
         let globals = BTreeMap::new();
         let known_sigs = BTreeMap::new();
         let inferable = BTreeSet::new();
-        let list_names = BTreeSet::new();
-        let struct_names = BTreeSet::new();
-        let handle_names = BTreeSet::new();
+        let scope = ImportScope::default();
         let ctx = BodyCtx {
             resolution_by_range: &resolution_by_range,
             index: &index,
             globals: &globals,
             known_sigs: &known_sigs,
             inferable: &inferable,
-            list_names: &list_names,
-            struct_names: &struct_names,
             shapes: crate::structs::ShapeTable::EMPTY,
-            handle_names: &handle_names,
-            referrer_module: None,
+            manifest: None,
+            scope: &scope,
         };
         let mut pass = empty_pass(&ctx);
         // Enclosing def state before the lambda walk: `x` already traced to
@@ -4691,9 +4623,7 @@ mod tests {
         let globals = BTreeMap::new();
         let known_sigs = BTreeMap::new();
         let inferable = BTreeSet::new();
-        let list_names = BTreeSet::new();
-        let struct_names = BTreeSet::new();
-        let handle_names = BTreeSet::new();
+        let scope = ImportScope::default();
         let t_id = DefinitionId::new(DefinitionTag::LocalVar, 1);
         let resolution_by_range = BTreeMap::from([
             (range_key(range(10, 11)), t_id),
@@ -4705,11 +4635,9 @@ mod tests {
             globals: &globals,
             known_sigs: &known_sigs,
             inferable: &inferable,
-            list_names: &list_names,
-            struct_names: &struct_names,
             shapes: crate::structs::ShapeTable::EMPTY,
-            handle_names: &handle_names,
-            referrer_module: None,
+            manifest: None,
+            scope: &scope,
         };
         let mut pass = empty_pass(&ctx);
 
@@ -4760,9 +4688,7 @@ mod tests {
         let globals = BTreeMap::new();
         let known_sigs = BTreeMap::new();
         let inferable = BTreeSet::new();
-        let list_names = BTreeSet::new();
-        let struct_names = BTreeSet::new();
-        let handle_names = BTreeSet::new();
+        let scope = ImportScope::default();
         let t_id = DefinitionId::new(DefinitionTag::LocalVar, 1);
         let resolution_by_range = BTreeMap::from([
             (range_key(range(10, 11)), t_id),
@@ -4774,11 +4700,9 @@ mod tests {
             globals: &globals,
             known_sigs: &known_sigs,
             inferable: &inferable,
-            list_names: &list_names,
-            struct_names: &struct_names,
             shapes: crate::structs::ShapeTable::EMPTY,
-            handle_names: &handle_names,
-            referrer_module: None,
+            manifest: None,
+            scope: &scope,
         };
         let mut pass = empty_pass(&ctx);
 
@@ -4835,9 +4759,7 @@ mod tests {
         let globals = BTreeMap::new();
         let known_sigs = BTreeMap::new();
         let inferable = BTreeSet::new();
-        let list_names = BTreeSet::new();
-        let struct_names = BTreeSet::new();
-        let handle_names = BTreeSet::new();
+        let scope = ImportScope::default();
         let t_id = DefinitionId::new(DefinitionTag::LocalVar, 1);
         let resolution_by_range = BTreeMap::from([
             (range_key(range(10, 11)), t_id),
@@ -4849,11 +4771,9 @@ mod tests {
             globals: &globals,
             known_sigs: &known_sigs,
             inferable: &inferable,
-            list_names: &list_names,
-            struct_names: &struct_names,
             shapes: crate::structs::ShapeTable::EMPTY,
-            handle_names: &handle_names,
-            referrer_module: None,
+            manifest: None,
+            scope: &scope,
         };
         let mut pass = empty_pass(&ctx);
         // Enclosing frame: a same-named `t` already ascribed `string` (e.g.
@@ -4915,9 +4835,7 @@ mod tests {
         let globals = BTreeMap::new();
         let known_sigs = BTreeMap::new();
         let inferable = BTreeSet::new();
-        let list_names = BTreeSet::new();
-        let struct_names = BTreeSet::new();
-        let handle_names = BTreeSet::new();
+        let scope = ImportScope::default();
         let resolution_by_range = BTreeMap::new();
         let ctx = BodyCtx {
             resolution_by_range: &resolution_by_range,
@@ -4925,11 +4843,9 @@ mod tests {
             globals: &globals,
             known_sigs: &known_sigs,
             inferable: &inferable,
-            list_names: &list_names,
-            struct_names: &struct_names,
             shapes: crate::structs::ShapeTable::EMPTY,
-            handle_names: &handle_names,
-            referrer_module: None,
+            manifest: None,
+            scope: &scope,
         };
         let mut pass = empty_pass(&ctx);
 
@@ -4991,20 +4907,16 @@ mod tests {
         let globals = BTreeMap::new();
         let known_sigs = BTreeMap::new();
         let inferable = BTreeSet::new();
-        let list_names = BTreeSet::new();
-        let struct_names = BTreeSet::new();
-        let handle_names = BTreeSet::new();
+        let scope = ImportScope::default();
         let ctx = BodyCtx {
             resolution_by_range: &resolution_by_range,
             index: &index,
             globals: &globals,
             known_sigs: &known_sigs,
             inferable: &inferable,
-            list_names: &list_names,
-            struct_names: &struct_names,
             shapes: crate::structs::ShapeTable::EMPTY,
-            handle_names: &handle_names,
-            referrer_module: None,
+            manifest: None,
+            scope: &scope,
         };
         let mut pass = empty_pass(&ctx);
 
@@ -5094,20 +5006,16 @@ mod tests {
         let globals = BTreeMap::new();
         let known_sigs = BTreeMap::new();
         let inferable = BTreeSet::new();
-        let list_names = BTreeSet::new();
-        let struct_names = BTreeSet::new();
-        let handle_names = BTreeSet::new();
+        let scope = ImportScope::default();
         let ctx = BodyCtx {
             resolution_by_range: &resolution_by_range,
             index: &index,
             globals: &globals,
             known_sigs: &known_sigs,
             inferable: &inferable,
-            list_names: &list_names,
-            struct_names: &struct_names,
             shapes: crate::structs::ShapeTable::EMPTY,
-            handle_names: &handle_names,
-            referrer_module: None,
+            manifest: None,
+            scope: &scope,
         };
         let mut pass = empty_pass(&ctx);
 

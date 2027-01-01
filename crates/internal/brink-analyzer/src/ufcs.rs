@@ -115,7 +115,7 @@ use rowan::TextRange;
 use crate::body_scope::BodyScope;
 use crate::infer::{InferenceResult, InferredSig, Ty, assignable, ref_assignable};
 use crate::resolve::{ImportScope, import_scopes};
-use crate::structs::{ShapeTable, declared_shapes, walk_fields};
+use crate::structs::{ShapeTable, declared_shapes};
 
 // ─── The side table (D2) ─────────────────────────────────────────────
 
@@ -841,12 +841,12 @@ impl UfcsVisitor<'_> {
     ) -> bool {
         let receiver_ty = &receiver.ty;
         let receiver_text = &receiver.text;
-        let Ty::Struct(shape_name) = receiver_ty else {
+        let Ty::Struct(shape) = receiver_ty else {
             return false;
         };
         let Some(field_ty) = self
             .shapes
-            .resolve(shape_name, self.scope, self.index)
+            .of(shape)
             .and_then(|shape| shape.field_ty(&method.text))
         else {
             return false;
@@ -870,10 +870,11 @@ impl UfcsVisitor<'_> {
                 .insert(NodeKey::new(self.file, path.range), verdict);
         } else {
             let message = format!(
-                "field `{field}` on `{shape_name}` is not callable (its type is `{found}`) — \
+                "field `{field}` on `{shape}` is not callable (its type is `{found}`) — \
                  field access wins over a free function of the same name, so this is never \
                  re-read as `{field}({receiver_text}, …)`",
                 field = method.text,
+                shape = shape.name,
                 found = field_ty.display(),
             );
             self.push(path.range, DiagnosticCode::E140, &message);
@@ -1295,10 +1296,7 @@ impl UfcsVisitor<'_> {
     /// conflicted type — the D3 case.
     fn receiver_ty(&self, head_def: DefinitionId, segments: &[brink_ir::Name]) -> Option<Ty> {
         let (_, rest) = segments.split_first()?;
-        let ty = walk_fields(self.head_ty(head_def)?, rest, |name| {
-            self.shapes.resolve(name, self.scope, self.index)
-        })
-        .ok()?;
+        let ty = self.shapes.walk(self.head_ty(head_def)?, rest).ok()?;
         (!ty.is_unknown() && ty != Ty::Conflicted).then_some(ty)
     }
 

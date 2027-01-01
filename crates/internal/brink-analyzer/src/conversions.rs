@@ -78,7 +78,8 @@ pub fn check(
     // note — a global's `Handle<K>` annotation resolving isn't in this
     // check's scope any more than a struct field's is.
     let globals = crate::infer::collect_globals(files, index, None);
-    let field_types = structs::ProjectFieldTypes::new(files, index);
+    let shapes = structs::declared_shapes(files, index, None);
+    let scopes = crate::import_scopes(files, index);
     let mut out = Vec::new();
     for &(file, hir) in files {
         let resolution_by_range = resolution_index(resolutions, file);
@@ -88,7 +89,8 @@ pub fn check(
             globals: &globals,
             signatures: &inference.signatures,
             resolution_by_range: &resolution_by_range,
-            field_types: field_types.for_file(file),
+            shapes: &shapes,
+            import_scope: &scopes[&file],
             scope: BodyScope::new(file, index, &inference.bodies),
             diagnostics: &mut out,
         };
@@ -109,7 +111,8 @@ struct ConversionVisitor<'a> {
     globals: &'a BTreeMap<DefinitionId, Ty>,
     signatures: &'a BTreeMap<DefinitionId, InferredSig>,
     resolution_by_range: &'a BTreeMap<(u32, u32), DefinitionId>,
-    field_types: structs::FieldTypes<'a>,
+    shapes: &'a structs::ShapeTable,
+    import_scope: &'a crate::ImportScope,
     scope: BodyScope<'a>,
     diagnostics: &'a mut Vec<Diagnostic>,
 }
@@ -153,7 +156,8 @@ impl HirVisitor for ConversionVisitor<'_> {
             globals: self.globals,
             signatures: self.signatures,
             resolution_by_range: self.resolution_by_range,
-            field_types: self.field_types,
+            shapes: self.shapes,
+            import_scope: self.import_scope,
             body: self.scope.body(),
         };
         check_call(expr, self.file, &ctx, self.diagnostics);

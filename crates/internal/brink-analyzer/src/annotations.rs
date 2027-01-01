@@ -25,10 +25,10 @@
 //! [`check_reserved_type_names`] is the fourth job (issue #1865): a
 //! declaration-site diagnostic (`E188`) for a `STRUCT` whose own name
 //! collides with one of [`resolve`]'s builtin-leaf/tower-kind names — the
-//! reserved set [`resolve`] itself checks before ever consulting
-//! `names.structs`.
+//! reserved set [`resolve`] itself checks before it looks for a struct.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use brink_format::DefinitionId;
 use brink_ir::hir::visit::{HirVisitor, visit_with_decl_initializers};
@@ -37,8 +37,8 @@ use brink_ir::{
     LambdaExpr, Param, Stitch, SymbolIndex, SymbolKind, TempDecl, VarDecl,
 };
 
-use crate::infer::{InferenceResult, Ty};
-use crate::resolve::ImportScope;
+use crate::infer::{InferenceResult, StructTy, Ty};
+use crate::resolve::{ImportScope, import_scopes};
 
 /// Recognized bare nominal leaf names (typed-mode-spec §3): everything except
 /// the generic heads (`List`/`Array`/`Map`/`Option`/`Weighted`/`Handle`) and
@@ -72,53 +72,55 @@ fn is_known_leaf(name: &str) -> bool {
     )
 }
 
-/// The three name vocabularies a type annotation resolves nominal generics
-/// against — `List<L>`/`STRUCT` names come from ink source (the project's
-/// `SymbolIndex`), `Handle<K>` kinds come from the registered host manifest
-/// (T1d-2, docs/t1d-spec.md §3: "Handle kinds live in the external manifest
-/// — the existing host semantic-type vocabulary the analyzer already
-/// polices — not in the format"). Bundled together because every existing
-/// call site already threads `list_names`/`struct_names` as an inseparable
-/// pair; `handles` joins that pair rather than becoming a fourth parameter
-/// sprinkled through every signature in this crate.
-#[derive(Debug, Clone, Default)]
-pub struct TypeNames {
-    pub lists: BTreeSet<String>,
-    pub structs: BTreeSet<String>,
-    pub handles: BTreeSet<String>,
+/// What the names in a type annotation can mean, as seen from one file.
+#[derive(Debug, Clone, Copy)]
+pub struct TypeNames<'a> {
+    /// The project's declared `LIST`s and `STRUCT`s.
+    pub index: &'a SymbolIndex,
+    /// The module and imports of the file the annotation is in.
+    pub scope: &'a ImportScope,
+    /// What declares the kinds `Handle<K>` can name (docs/t1d-spec.md §3).
+    /// Without it there are none.
+    pub manifest: Option<&'a HostManifest>,
 }
 
-impl TypeNames {
-    /// Build the full bundle for a project: declared `LIST`/`STRUCT` names
-    /// from the symbol index, declared handle kinds from the registered host
-    /// manifest (`None` when no manifest is registered — an empty
-    /// vocabulary, matching how an unregistered manifest degrades every
-    /// other manifest-driven check).
-    #[must_use]
-    pub fn new(index: &SymbolIndex, manifest: Option<&HostManifest>) -> Self {
-        Self {
-            lists: declared_list_names(index),
-            structs: declared_struct_names(index),
-            handles: declared_handle_kinds(manifest),
-        }
+impl TypeNames<'_> {
+    /// The type that `name` has as a struct, where this file can see one.
+    pub(crate) fn structure(&self, name: &str) -> Option<Ty> {
+        let kinds = [SymbolKind::Struct];
+        let def = crate::resolve::lookup_by_name(self.index, self.scope, name, &kinds)?;
+        let info = self.index.symbols.get(&def)?;
+        Some(Ty::Struct(Arc::new(StructTy {
+            def: Some(def),
+            name: info.name.clone(),
+            module: info.module.clone(),
+        })))
     }
-}
 
-/// Every declared handle-kind name in the registered host manifest (T1d-2):
-/// a [`brink_ir::SemanticTypeDef`] whose `base` is [`BaseType::Handle`] — its
-/// `name` field *is* the kind name `Handle<K>` annotations resolve `K`
-/// against (`host_manifest.rs`'s `BaseType::Handle` doc). Empty when no
-/// manifest is registered, same degrade-gracefully posture as
-/// `external_check`'s semantic-type resolution (issue #339).
-#[must_use]
-pub fn declared_handle_kinds(manifest: Option<&HostManifest>) -> BTreeSet<String> {
-    manifest.map_or_default(|m| {
-        m.types
-            .iter()
-            .filter(|t| t.base == BaseType::Handle)
-            .map(|t| t.name.clone())
-            .collect()
-    })
+    /// The type of the struct literal `name { … }`. If the name means nothing,
+    /// that is an `E068`, and the value still isn't of an unknown type.
+    pub(crate) fn struct_literal(&self, name: &str) -> Ty {
+        self.structure(name).unwrap_or_else(|| {
+            Ty::Struct(Arc::new(StructTy {
+                def: None,
+                name: name.to_owned(),
+                module: None,
+            }))
+        })
+    }
+
+    fn is_list(&self, name: &str) -> bool {
+        let ids = self.index.by_name.get(name).into_iter().flatten();
+        ids.filter_map(|id| self.index.symbols.get(id))
+            .any(|info| info.kind == SymbolKind::List)
+    }
+
+    fn is_handle_kind(&self, name: &str) -> bool {
+        self.manifest.is_some_and(|manifest| {
+            let mut types = manifest.types.iter();
+            types.any(|t| t.base == BaseType::Handle && t.name == name)
+        })
+    }
 }
 
 /// Resolve a parsed type annotation into the checker's `Ty` universe.
@@ -134,17 +136,12 @@ pub fn declared_handle_kinds(manifest: Option<&HostManifest>) -> BTreeSet<String
 /// universe has no void — the whole annotation resolves `None`, i.e. is
 /// treated as absent, same contract as any other unresolvable component).
 ///
-/// `names.structs` (TM-4b, docs/typed-mode-spec.md §6): a bare `Named` type
-/// whose name is a declared `STRUCT` resolves to `Ty::Struct` — "declared
-/// struct names join the TM-2 annotation type grammar", the same join
-/// `names.lists` gives `List<L>`. Checked after the fixed scalar-keyword set
-/// so a struct can never shadow `int`/`float`/etc. (those names aren't
-/// legal `STRUCT` identifiers by convention, but this ordering is the
-/// unambiguous choice regardless).
+/// A bare name that the file sees as a `STRUCT` is that struct
+/// (docs/typed-mode-spec.md §6). The fixed names come first, so a struct can't
+/// take over `int`.
 ///
-/// `names.handles` (T1d-2, docs/t1d-spec.md §3): `Handle<K>` resolves to
-/// `Ty::Handle(K)` when `K` names a declared handle kind — the manifest
-/// mirror of `List<L>`'s ink-source-declared vocabulary.
+/// `Handle<K>` (docs/t1d-spec.md §3) needs `K` to be a handle kind that the
+/// host manifest declares, as `List<L>` needs a declared `LIST`.
 ///
 /// `Option<T>`/`Weighted<T>` (issue #1552, `docs/decision-log.md`
 /// 2026-07-27 "Type-name surface ruled"): the annotation mirror of
@@ -152,7 +149,7 @@ pub fn declared_handle_kinds(manifest: Option<&HostManifest>) -> BTreeSet<String
 /// surface at all — resolve pointwise on the single element, exactly like
 /// `Array<T>`.
 #[must_use]
-pub fn resolve(te: &brink_ir::TypeExpr, names: &TypeNames) -> Option<Ty> {
+pub fn resolve(te: &brink_ir::TypeExpr, names: &TypeNames<'_>) -> Option<Ty> {
     match te {
         brink_ir::TypeExpr::Named { name, .. } => match name.as_str() {
             "int" => Some(Ty::Int),
@@ -170,18 +167,17 @@ pub fn resolve(te: &brink_ir::TypeExpr, names: &TypeNames) -> Option<Ty> {
             _ if crate::infer::TowerTy::from_name(name).is_some() => {
                 crate::infer::TowerTy::from_name(name).map(Ty::Tower)
             }
-            _ if names.structs.contains(name) => Some(Ty::Struct(name.clone())),
-            _ => None, // "void", or an unrecognized/unknown name
+            _ => names.structure(name), // not for "void" or an unknown name
         },
         brink_ir::TypeExpr::Generic { name, args, .. } => match name.as_str() {
             "List" if args.len() == 1 => match &args[0] {
-                brink_ir::TypeExpr::Named { name: l, .. } if names.lists.contains(l) => {
+                brink_ir::TypeExpr::Named { name: l, .. } if names.is_list(l) => {
                     Some(Ty::List(l.clone()))
                 }
                 _ => None,
             },
             "Handle" if args.len() == 1 => match &args[0] {
-                brink_ir::TypeExpr::Named { name: k, .. } if names.handles.contains(k) => {
+                brink_ir::TypeExpr::Named { name: k, .. } if names.is_handle_kind(k) => {
                     Some(Ty::Handle(k.clone()))
                 }
                 _ => None,
@@ -222,7 +218,7 @@ pub fn resolve(te: &brink_ir::TypeExpr, names: &TypeNames) -> Option<Ty> {
 
 /// The type a parameter declares: its annotation, or `divert` for `-> x`.
 #[must_use]
-pub(crate) fn param_type(param: &Param, names: &TypeNames) -> Option<Ty> {
+pub(crate) fn param_type(param: &Param, names: &TypeNames<'_>) -> Option<Ty> {
     match &param.annotation {
         Some(te) => resolve(te, names),
         None => param.is_divert.then_some(Ty::Divert),
@@ -230,9 +226,8 @@ pub(crate) fn param_type(param: &Param, names: &TypeNames) -> Option<Ty> {
 }
 
 /// The exact name set `resolve`'s `TypeExpr::Named` arm resolves *before* it
-/// ever consults `names.structs` (issue #1865) — every name here always wins
-/// a bare type-annotation resolution, no matter what `names.structs`
-/// declares. Kept as its own function (rather than inlined at
+/// ever looks for a struct (issue #1865) — every name here always wins
+/// a bare type-annotation resolution, no matter what the story declares. Kept as its own function (rather than inlined at
 /// [`check_reserved_type_names`]'s one call site) so its doc can carry the
 /// full "what's deliberately NOT included and why" accounting in one place.
 ///
@@ -250,14 +245,14 @@ pub(crate) fn param_type(param: &Param, names: &TypeNames) -> Option<Ty> {
 ///   `Handle`): these are special-cased only inside
 ///   `TypeExpr::Generic`'s own `name` dispatch (`Array<T>`) — a *bare*
 ///   `Named` reference to a struct sharing one of those names (`f: Array`,
-///   no `<...>`) still falls through to the ordinary
-///   `names.structs.contains(name)` arm and resolves correctly (pinned by
+///   no `<...>`) still falls through to the struct lookup and resolves
+///   correctly (pinned by
 ///   `struct_named_array_stays_reachable_and_is_not_flagged`) — again, no
 ///   real collision.
-/// - **Declared `LIST` names / registered `Handle<K>` kinds**: `names.lists`/
-///   `names.handles` are only ever consulted inside `List<L>`/`Handle<K>`'s
+/// - **Declared `LIST` names / registered `Handle<K>` kinds**:
+///   these are only ever consulted inside `List<L>`/`Handle<K>`'s
 ///   own generic-argument position, never against a bare `Named`
-///   annotation — a different namespace from `names.structs`, so a struct
+///   annotation — a different namespace from structs, so a struct
 ///   sharing a `LIST`/handle-kind name has nothing to collide with here.
 fn is_reserved_before_struct_lookup(name: &str) -> bool {
     matches!(
@@ -267,7 +262,7 @@ fn is_reserved_before_struct_lookup(name: &str) -> bool {
 }
 
 /// Issue #1865: `resolve`'s `TypeExpr::Named` arm checks the builtin-leaf/
-/// tower-kind name set BEFORE it ever consults `names.structs` (see that
+/// tower-kind name set BEFORE it ever looks for a struct (see that
 /// function's own doc — "the same ordering that keeps int/float
 /// unshadowable"). That ordering stays exactly as it is; this check does
 /// not re-order resolution. What it adds is the missing diagnostic: a
@@ -314,31 +309,6 @@ pub fn check_reserved_type_names(files: &[(FileId, &HirFile)]) -> Vec<Diagnostic
     out
 }
 
-/// Every declared `LIST` name in the project — `List<L>` is nominal per the
-/// declaring `LIST` (spec §2/§3), so validating/resolving it needs project-
-/// wide knowledge, same as every other cross-file lookup in this crate.
-pub(crate) fn declared_list_names(index: &SymbolIndex) -> BTreeSet<String> {
-    index
-        .symbols
-        .values()
-        .filter(|s| s.kind == SymbolKind::List)
-        .map(|s| s.name.clone())
-        .collect()
-}
-
-/// Every declared `STRUCT` name in the project (TM-4b, docs/typed-mode-spec.md
-/// §6) — mirrors [`declared_list_names`] exactly for the same reason: a
-/// struct name is nominal, and joining the annotation grammar needs
-/// project-wide knowledge.
-pub(crate) fn declared_struct_names(index: &SymbolIndex) -> BTreeSet<String> {
-    index
-        .symbols
-        .values()
-        .filter(|s| s.kind == SymbolKind::Struct)
-        .map(|s| s.name.clone())
-        .collect()
-}
-
 /// Semantic diagnostics on annotation content: unknown type names (`E061`),
 /// wherever a type can be written. Not for `strict-ink` (see module doc). `manifest`: the registered host
 /// manifest, if any — T1d-2's `Handle<K>` vocabulary source (`None` degrades
@@ -348,12 +318,7 @@ pub(crate) fn declared_struct_names(index: &SymbolIndex) -> BTreeSet<String> {
 /// Issue #2272: a bare `Named` annotation's struct-name check is
 /// **referrer-scoped**, mirroring `resolve::resolve_type_ref`'s own
 /// `ImportScope`/`Candidacy` semantics (this file's `NameCheck::type_expr`'s own doc
-/// has the detail) — `names.structs` itself stays the project-flat set
-/// [`TypeNames::new`] always built (unchanged consumer: [`resolve`]'s
-/// `Ty::Struct` resolution and `structs::declared_shapes`'s field-type
-/// resolution both still want "declared anywhere", not "visible from
-/// here" — see [`NameCheck::type_expr`]'s doc for the full accounting of which
-/// consumer gets which view).
+/// has the detail).
 ///
 /// `scope`: the referrer's own **declared-module** [`ImportScope`], caller-
 /// supplied rather than derived here from `hir.module`/`hir.imports` in
@@ -394,9 +359,11 @@ pub fn check(
     scope: &ImportScope,
 ) -> Vec<Diagnostic> {
     let mut check = NameCheck {
-        names: &TypeNames::new(index, manifest),
-        index,
-        scope,
+        names: TypeNames {
+            index,
+            scope,
+            manifest,
+        },
         file,
         out: Vec::new(),
     };
@@ -410,9 +377,7 @@ pub fn check(
 
 /// The walk behind [`check`]: every place a type can be written.
 struct NameCheck<'a> {
-    names: &'a TypeNames,
-    index: &'a SymbolIndex,
-    scope: &'a ImportScope,
+    names: TypeNames<'a>,
     file: FileId,
     out: Vec<Diagnostic>,
 }
@@ -495,17 +460,9 @@ impl NameCheck<'_> {
     /// The `Named` arm's struct-name check is referrer-scoped (issue #2272):
     /// `index`/`scope` route through [`crate::resolve::lookup_by_name`] — the
     /// exact `ImportScope`/`Candidacy` machinery `resolve::resolve_type_ref`
-    /// already applies to the underlying `RefKind::Type` resolution — rather
-    /// than consulting `names.structs` (project-flat, no referrer-scoping or
-    /// std-exclusion) the way this arm used to. Before this fix, an unimported
-    /// std-only struct name (e.g. `~ temp c: Cue` with `Cue` unimported) read
-    /// as "recognized" here even though `resolve_type_ref` silently missed it
-    /// by design — raising no diagnostic anywhere (issue #2272's own
-    /// "compounding gap", left open by PR #2271). `names.lists`/`names.handles`
-    /// (the `List<L>`/`Handle<K>` arms below) are deliberately **not** touched
-    /// by this fix — `resolve_type_ref` only ever resolves `SymbolKind::Struct`
-    /// candidates, so there is no referrer-scoping precedent for those two
-    /// vocabularies to mirror; scoping them is out of this issue's fence.
+    /// applies to the underlying `RefKind::Type` resolution, and that gives
+    /// the annotation its type ([`TypeNames::structure`]). `LIST`s and handle
+    /// kinds aren't scoped: any the project has will do.
     fn type_expr(&mut self, te: &brink_ir::TypeExpr) {
         match te {
             brink_ir::TypeExpr::Named { name, range } => {
@@ -514,16 +471,8 @@ impl NameCheck<'_> {
                 // for a declared name" — narrowed by #2272: "declared" now
                 // means declared AND reachable from this referrer, not merely
                 // declared somewhere in the project.
-                if !is_known_leaf(name)
-                    && crate::resolve::lookup_by_name(
-                        self.index,
-                        self.scope,
-                        name,
-                        &[SymbolKind::Struct],
-                    )
-                    .is_none()
-                {
-                    let message = match declared_struct_modules_hint(self.index, name) {
+                if !is_known_leaf(name) && self.names.structure(name).is_none() {
+                    let message = match declared_struct_modules_hint(self.names.index, name) {
                         // Dialect-blind wording (review finding — mirrors
                         // `modules::check`'s own E025 precedent, see that call
                         // site's comment): this arm runs identically for both
@@ -546,7 +495,7 @@ impl NameCheck<'_> {
                          reachable from this file yet (see #1582, #2167) — check the spelling, \
                          or declare/use it from a module this file can see"
                         ),
-                        None if self.names.lists.contains(name) => {
+                        None if self.names.is_list(name) => {
                             format!("`{name}` is a list — write `List<{name}>` for a value of it")
                         }
                         None => format!(
@@ -567,9 +516,7 @@ impl NameCheck<'_> {
             brink_ir::TypeExpr::Generic { name, args, range } => match name.as_str() {
                 "List" => {
                     let bad = match args.as_slice() {
-                        [brink_ir::TypeExpr::Named { name: l, .. }] => {
-                            !self.names.lists.contains(l)
-                        }
+                        [brink_ir::TypeExpr::Named { name: l, .. }] => !self.names.is_list(l),
                         _ => true,
                     };
                     if bad {
@@ -586,12 +533,11 @@ impl NameCheck<'_> {
                 }
                 // T1d-2 (docs/t1d-spec.md §3): `Handle<K>` is a legal type form
                 // whose kind vocabulary lives in the registered host manifest,
-                // not ink source — the `List<L>` pattern above, mirrored against
-                // `self.names.handles` instead of `self.names.lists`.
+                // not ink source.
                 "Handle" => {
                     let bad = match args.as_slice() {
                         [brink_ir::TypeExpr::Named { name: k, .. }] => {
-                            !self.names.handles.contains(k)
+                            !self.names.is_handle_kind(k)
                         }
                         _ => true,
                     };
@@ -669,9 +615,14 @@ pub fn mismatches(
     inference: &InferenceResult,
     manifest: Option<&HostManifest>,
 ) -> Vec<Diagnostic> {
-    let names = TypeNames::new(index, manifest);
+    let scopes = import_scopes(files, index);
     let mut out = Vec::new();
     for &(file, hir) in files {
+        let names = TypeNames {
+            index,
+            scope: &scopes[&file],
+            manifest,
+        };
         for knot in &hir.knots {
             check_def_mismatch(knot, file, index, &names, inference, &mut out);
             for stitch in &knot.stitches {
@@ -713,7 +664,7 @@ fn check_def_mismatch(
     knot: &Knot,
     file: FileId,
     index: &SymbolIndex,
-    names: &TypeNames,
+    names: &TypeNames<'_>,
     inference: &InferenceResult,
     out: &mut Vec<Diagnostic>,
 ) {
@@ -745,7 +696,7 @@ fn check_stitch_mismatch(
     knot_name: &str,
     file: FileId,
     index: &SymbolIndex,
-    names: &TypeNames,
+    names: &TypeNames<'_>,
     inference: &InferenceResult,
     out: &mut Vec<Diagnostic>,
 ) {
@@ -828,15 +779,25 @@ mod tests {
         (hir, (*index).clone())
     }
 
-    /// Build a [`TypeNames`] bundle for a `resolve()` test call — pre-T1d-2
-    /// tests only ever needed `lists`/`structs`; `handles` stays empty
-    /// (no manifest in these fixtures).
-    fn tn(lists: &BTreeSet<String>, structs: &BTreeSet<String>) -> TypeNames {
+    /// What names mean in a project with one file.
+    fn names(index: &SymbolIndex) -> TypeNames<'_> {
+        static NO_IMPORTS: ImportScope = ImportScope::NONE;
         TypeNames {
-            lists: lists.clone(),
-            structs: structs.clone(),
-            handles: BTreeSet::new(),
+            index,
+            scope: &NO_IMPORTS,
+            manifest: None,
         }
+    }
+
+    /// The type of the struct `name`.
+    fn struct_ty(index: &SymbolIndex, name: &str) -> Ty {
+        let def = def_id_for(index, FileId(0), SymbolKind::Struct, name);
+        assert!(def.is_some(), "`{name}` isn't declared");
+        Ty::Struct(Arc::new(StructTy {
+            def,
+            name: name.to_string(),
+            module: None,
+        }))
     }
 
     /// Like [`build`], but also computes real resolutions — needed by the
@@ -856,14 +817,13 @@ mod tests {
 
     #[test]
     fn resolve_recognizes_scalar_leaves() {
-        let (hir, _index) = build("VAR a: int = 1\nVAR b: float = 1.0\nVAR c: bool = true\n");
+        let (hir, index) = build("VAR a: int = 1\nVAR b: float = 1.0\nVAR c: bool = true\n");
         let a = hir.variables[0].annotation.as_ref().expect("a annotation");
         let b = hir.variables[1].annotation.as_ref().expect("b annotation");
         let c = hir.variables[2].annotation.as_ref().expect("c annotation");
-        let empty = BTreeSet::new();
-        assert_eq!(resolve(a, &tn(&empty, &empty)), Some(Ty::Int));
-        assert_eq!(resolve(b, &tn(&empty, &empty)), Some(Ty::Float));
-        assert_eq!(resolve(c, &tn(&empty, &empty)), Some(Ty::Bool));
+        assert_eq!(resolve(a, &names(&index)), Some(Ty::Int));
+        assert_eq!(resolve(b, &names(&index)), Some(Ty::Float));
+        assert_eq!(resolve(c, &names(&index)), Some(Ty::Bool));
     }
 
     /// Issue #1846, `docs/prose-dialect-spec.md` §3.5b's capture contract:
@@ -872,52 +832,44 @@ mod tests {
     /// `Handle<K>` do.
     #[test]
     fn resolve_recognizes_content_leaf() {
-        let (hir, _index) = build("VAR v: content = 0\n");
+        let (hir, index) = build("VAR v: content = 0\n");
         let te = hir.variables[0].annotation.as_ref().expect("annotation");
-        let empty = BTreeSet::new();
-        assert_eq!(resolve(te, &tn(&empty, &empty)), Some(Ty::Content));
+        assert_eq!(resolve(te, &names(&index)), Some(Ty::Content));
     }
 
     #[test]
     fn resolve_array_and_map_generics() {
-        let (hir, _index) = build("VAR a: Array<int> = 0\nVAR m: Map<string, int> = 0\n");
+        let (hir, index) = build("VAR a: Array<int> = 0\nVAR m: Map<string, int> = 0\n");
         let a = hir.variables[0].annotation.as_ref().expect("a");
         let m = hir.variables[1].annotation.as_ref().expect("m");
-        let empty = BTreeSet::new();
         assert_eq!(
-            resolve(a, &tn(&empty, &empty)),
+            resolve(a, &names(&index)),
             Some(Ty::Array(Box::new(Ty::Int)))
         );
         assert_eq!(
-            resolve(m, &tn(&empty, &empty)),
+            resolve(m, &names(&index)),
             Some(Ty::Map(Box::new(Ty::String), Box::new(Ty::Int)))
         );
     }
 
     #[test]
     fn resolve_list_generic_needs_declared_list_name() {
-        let (hir, _index) = build("VAR w: List<Weathers> = 0\n");
+        let (_, without) = build("");
+        let (hir, index) = build("LIST Weathers = sunny\nVAR w: List<Weathers> = 0\n");
         let te = hir.variables[0].annotation.as_ref().expect("annotation");
-        let empty = BTreeSet::new();
+        assert_eq!(resolve(te, &names(&without)), None);
         assert_eq!(
-            resolve(te, &tn(&empty, &empty)),
-            None,
-            "Weathers isn't declared here"
-        );
-        let declared: BTreeSet<String> = ["Weathers".to_string()].into_iter().collect();
-        assert_eq!(
-            resolve(te, &tn(&declared, &empty)),
+            resolve(te, &names(&index)),
             Some(Ty::List("Weathers".to_string()))
         );
     }
 
     #[test]
     fn resolve_void_and_unknown_are_none() {
-        let (hir, _index) = build("VAR v: void = 0\nVAR u: Frobnicator = 0\n");
-        let empty = BTreeSet::new();
+        let (hir, index) = build("VAR v: void = 0\nVAR u: Frobnicator = 0\n");
         for v in &hir.variables {
             let te = v.annotation.as_ref().expect("annotation");
-            assert_eq!(resolve(te, &tn(&empty, &empty)), None, "{v:?}");
+            assert_eq!(resolve(te, &names(&index)), None, "{v:?}");
         }
     }
 
@@ -925,12 +877,11 @@ mod tests {
 
     #[test]
     fn resolve_fn_type_form() {
-        let (hir, _index) = build("VAR cb: fn(int, string): bool = 0\nVAR z: fn(): int = 0\n");
-        let empty = BTreeSet::new();
+        let (hir, index) = build("VAR cb: fn(int, string): bool = 0\nVAR z: fn(): int = 0\n");
         let cb = hir.variables[0].annotation.as_ref().expect("cb");
         let z = hir.variables[1].annotation.as_ref().expect("z");
         assert_eq!(
-            resolve(cb, &tn(&empty, &empty)),
+            resolve(cb, &names(&index)),
             Some(Ty::Fn(
                 vec![Ty::Int, Ty::String],
                 Box::new(Ty::Bool),
@@ -938,7 +889,7 @@ mod tests {
             ))
         );
         assert_eq!(
-            resolve(z, &tn(&empty, &empty)),
+            resolve(z, &names(&index)),
             Some(Ty::Fn(
                 Vec::new(),
                 Box::new(Ty::Int),
@@ -950,13 +901,12 @@ mod tests {
     #[test]
     fn resolve_nested_fn_type_forms() {
         // fn types compose with the generic heads in both directions.
-        let (hir, _index) =
+        let (hir, index) =
             build("VAR a: Array<fn(int): int> = 0\nVAR b: fn(Array<int>): fn(int): bool = 0\n");
-        let empty = BTreeSet::new();
         let a = hir.variables[0].annotation.as_ref().expect("a");
         let b = hir.variables[1].annotation.as_ref().expect("b");
         assert_eq!(
-            resolve(a, &tn(&empty, &empty)),
+            resolve(a, &names(&index)),
             Some(Ty::Array(Box::new(Ty::Fn(
                 vec![Ty::Int],
                 Box::new(Ty::Int),
@@ -964,7 +914,7 @@ mod tests {
             ))))
         );
         assert_eq!(
-            resolve(b, &tn(&empty, &empty)),
+            resolve(b, &names(&index)),
             Some(Ty::Fn(
                 vec![Ty::Array(Box::new(Ty::Int))],
                 Box::new(Ty::Fn(
@@ -981,46 +931,37 @@ mod tests {
     fn resolve_fn_type_with_void_return_is_none_in_this_slice() {
         // The checker's type universe has no void — a fn type whose return
         // is void resolves as absent (documented T1c-1 limitation).
-        let (hir, _index) = build("VAR cb: fn(int): void = 0\n");
+        let (hir, index) = build("VAR cb: fn(int): void = 0\n");
         let te = hir.variables[0].annotation.as_ref().expect("annotation");
-        let empty = BTreeSet::new();
-        assert_eq!(resolve(te, &tn(&empty, &empty)), None);
+        assert_eq!(resolve(te, &names(&index)), None);
     }
 
     #[test]
     fn resolve_recognizes_declared_struct_name() {
         // TM-4b: "declared struct names join the TM-2 annotation type
         // grammar" — a bare `Named` type whose name is a declared `STRUCT`
-        // resolves to `Ty::Struct`, same join `list_names` gives `List<L>`.
-        let (hir, _index) = build("STRUCT Point = #{x: float}\nVAR p: Point = 0\n");
+        // resolves to `Ty::Struct`, same as a `LIST` in `List<L>`.
+        let (_, without) = build("");
+        let (hir, index) = build("STRUCT Point = #{x: float}\nVAR p: Point = 0\n");
         let te = hir.variables[0].annotation.as_ref().expect("annotation");
-        let empty = BTreeSet::new();
-        assert_eq!(
-            resolve(te, &tn(&empty, &empty)),
-            None,
-            "Point isn't in struct_names here"
-        );
-        let declared: BTreeSet<String> = ["Point".to_string()].into_iter().collect();
-        assert_eq!(
-            resolve(te, &tn(&empty, &declared)),
-            Some(Ty::Struct("Point".to_string()))
-        );
+        assert_eq!(resolve(te, &names(&without)), None);
+        let point = struct_ty(&index, "Point");
+        assert_eq!(resolve(te, &names(&index)), Some(point));
     }
 
     // ── #1552 Option<T>/Weighted<T> annotatable ──────────────────────
 
     #[test]
     fn resolve_option_and_weighted_generics() {
-        let (hir, _index) = build("VAR o: Option<int> = 0\nVAR w: Weighted<string> = 0\n");
+        let (hir, index) = build("VAR o: Option<int> = 0\nVAR w: Weighted<string> = 0\n");
         let o = hir.variables[0].annotation.as_ref().expect("o");
         let w = hir.variables[1].annotation.as_ref().expect("w");
-        let empty = BTreeSet::new();
         assert_eq!(
-            resolve(o, &tn(&empty, &empty)),
+            resolve(o, &names(&index)),
             Some(Ty::Option(Box::new(Ty::Int)))
         );
         assert_eq!(
-            resolve(w, &tn(&empty, &empty)),
+            resolve(w, &names(&index)),
             Some(Ty::Weighted(Box::new(Ty::String)))
         );
     }
@@ -1064,12 +1005,10 @@ mod tests {
             lower("List"),
         );
         let (hir, index) = build(&source);
-        let empty = BTreeSet::new();
-        let declared: BTreeSet<String> = ["Weathers".to_string()].into_iter().collect();
         for v in &hir.variables {
             let te = v.annotation.as_ref().expect("annotation");
             assert_eq!(
-                resolve(te, &tn(&declared, &empty)),
+                resolve(te, &names(&index)),
                 None,
                 "{v:?} should no longer resolve under the old lowercase spelling"
             );
@@ -1097,7 +1036,7 @@ mod tests {
     }
 
     #[test]
-    fn declared_handle_kinds_reads_only_handle_based_semantic_types() {
+    fn handle_kinds_are_only_handle_based_semantic_types() {
         let manifest = HostManifest {
             markup: Vec::new(),
             types: vec![
@@ -1118,9 +1057,15 @@ mod tests {
             ],
             ..Default::default()
         };
-        let kinds = declared_handle_kinds(Some(&manifest));
-        assert_eq!(kinds, ["AudioInstance".to_string()].into_iter().collect());
-        assert!(declared_handle_kinds(None).is_empty());
+        let (_, index) = build("");
+        let without = names(&index);
+        let with = TypeNames {
+            manifest: Some(&manifest),
+            ..without
+        };
+        assert!(with.is_handle_kind("AudioInstance"));
+        assert!(!with.is_handle_kind("switch_id"));
+        assert!(!without.is_handle_kind("AudioInstance"));
     }
 
     #[test]
@@ -1128,13 +1073,17 @@ mod tests {
         let (hir, index) = build("VAR h: Handle<AudioInstance> = 0\n");
         let te = hir.variables[0].annotation.as_ref().expect("annotation");
         assert_eq!(
-            resolve(te, &TypeNames::new(&index, None)),
+            resolve(te, &names(&index)),
             None,
             "AudioInstance isn't declared without a manifest"
         );
         let manifest = audio_instance_manifest();
+        let names = TypeNames {
+            manifest: Some(&manifest),
+            ..names(&index)
+        };
         assert_eq!(
-            resolve(te, &TypeNames::new(&index, Some(&manifest))),
+            resolve(te, &names),
             Some(Ty::Handle("AudioInstance".to_string()))
         );
     }
@@ -1279,8 +1228,7 @@ mod tests {
 
     /// RED characterization (issue #2272's own "compounding gap"): before
     /// this fix, a std-only struct name unreachable through this file's
-    /// `ImportScope` still read as "recognized" by E061's project-flat
-    /// `names.structs` — even though `resolve::resolve_type_ref` (PR #2271)
+    /// `ImportScope` still read as "recognized" by E061 — even though `resolve::resolve_type_ref` (PR #2271)
     /// already silently excludes exactly this candidate from the
     /// `RefKind::Type` resolution feeding lowering. Net effect before this
     /// fix: `~ temp`/`VAR`-shaped reference to an unimported std-only
@@ -1558,9 +1506,9 @@ mod tests {
     #[test]
     fn red_annotation_named_content_resolves_to_builtin_not_the_colliding_struct() {
         let (hir, index) = build("STRUCT content = #{x: int}\nVAR v: content = 0\n");
-        let names = TypeNames::new(&index, None);
+        let names = names(&index);
         assert!(
-            names.structs.contains("content"),
+            names.structure("content").is_some(),
             "fixture sanity check: the struct must actually be declared"
         );
         let te = hir.variables[0].annotation.as_ref().expect("annotation");
@@ -1595,7 +1543,7 @@ mod tests {
     fn red_annotation_named_vec3_resolves_to_tower_kind_not_the_colliding_struct() {
         let (hir, index) =
             build("STRUCT vec3 = #{x: float, y: float, z: float}\nVAR v: vec3 = 0\n");
-        let names = TypeNames::new(&index, None);
+        let names = names(&index);
         let te = hir.variables[0].annotation.as_ref().expect("annotation");
         assert!(
             !matches!(resolve(te, &names), Some(Ty::Struct(_))),
@@ -1636,11 +1584,11 @@ mod tests {
             "`void` has no collision to report: {diags:?}"
         );
 
-        let names = TypeNames::new(&index, None);
+        let names = names(&index);
         let te = hir.variables[0].annotation.as_ref().expect("annotation");
         assert_eq!(
             resolve(te, &names),
-            Some(Ty::Struct("void".to_string())),
+            Some(struct_ty(&index, "void")),
             "a STRUCT named `void` must resolve fine — `resolve`'s Named arm has no \
              explicit void case, so it falls through to the struct lookup"
         );
@@ -1662,11 +1610,11 @@ mod tests {
              inside TypeExpr::Generic, never TypeExpr::Named: {diags:?}"
         );
 
-        let names = TypeNames::new(&index, None);
+        let names = names(&index);
         let te = hir.variables[0].annotation.as_ref().expect("annotation");
         assert_eq!(
             resolve(te, &names),
-            Some(Ty::Struct("Array".to_string())),
+            Some(struct_ty(&index, "Array")),
             "a bare `Array` annotation must resolve to the struct, not silently fail"
         );
     }

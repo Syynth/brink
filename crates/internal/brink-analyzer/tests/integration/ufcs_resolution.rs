@@ -133,6 +133,11 @@ fn verdicts(hir: &HirFile, manifest: &SymbolManifest) -> Vec<UfcsVerdict> {
     table.iter().map(|(_key, v)| v.clone()).collect()
 }
 
+/// Whether `ty` is the `Guest` that the story declares.
+fn is_guest(ty: &brink_analyzer::Ty) -> bool {
+    matches!(ty, brink_analyzer::Ty::Struct(shape) if shape.name == "Guest" && shape.def.is_some())
+}
+
 fn codes(diags: &[Diagnostic]) -> Vec<DiagnosticCode> {
     diags.iter().map(|d| d.code).collect()
 }
@@ -169,7 +174,7 @@ fn a_free_function_in_scope_resolves_and_is_recorded_as_a_desugar() {
         panic!("expected a free-fn desugar verdict, got {:?}", verdicts[0]);
     };
     assert_eq!(name, "greet");
-    assert_eq!(*receiver, brink_analyzer::Ty::Struct("Guest".into()));
+    assert!(is_guest(receiver), "{receiver:?}");
 }
 
 /// The resolution replaces the pre-#1482 behavior outright: a UFCS-shaped
@@ -461,7 +466,7 @@ fn main() {
     else {
         panic!("expected a field-call verdict, got {:?}", verdicts[0]);
     };
-    assert_eq!(*receiver, brink_analyzer::Ty::Struct("Guest".into()));
+    assert!(is_guest(receiver), "{receiver:?}");
     assert_eq!(field, "greet");
     assert!(matches!(field_ty, brink_analyzer::Ty::Fn(..)));
     // Issue #1918: `g.greet(3)` matches `greet: fn(int): int`'s one
@@ -555,7 +560,7 @@ fn caller() {
         &analysis.index,
         &brink_analyzer::ResolutionsByFile::new(&analysis.resolutions, &[(FileId(0), &manifest)]),
         &inferable,
-        &brink_analyzer::IndexNames::from_index(&analysis.index),
+        &brink_analyzer::import_scopes(&hir_inputs, &analysis.index),
         None,
     );
     assert!(
@@ -687,7 +692,7 @@ fn main(g: Guest) {
         panic!("expected a free-fn desugar verdict, got {:?}", verdicts[0]);
     };
     assert_eq!(name, "greet");
-    assert_eq!(*receiver, brink_analyzer::Ty::Struct("Guest".into()));
+    assert!(is_guest(receiver), "{receiver:?}");
 
     let diags = diagnostics(&hir, &manifest);
     assert!(
@@ -1142,9 +1147,8 @@ fn a_dotted_fn_literal_target_is_not_claimed_as_a_ufcs_callee() {
 // ─── issue #2253 review finding F3: UFCS field-call resolution must use ───
 // ─── the referrer's own shape under a std/project name collision ─────────
 
-/// F3 (blocking, PR #2253 review): `ufcs::try_field_call`/`receiver_ty` walk
-/// `ShapeTable::resolve`, the same lookup `structs`/`ref_projection` use —
-/// but until this fix landed nothing in the suite exercised it under a
+/// F3 (blocking, PR #2253 review): `ufcs::try_field_call`/`receiver_ty` read
+/// a receiver's fields, but nothing in the suite exercised that under a
 /// same-named struct declared by two coexisting modules (the stdlib mount,
 /// #2080's M-2d scenario). This is that missing UFCS case.
 ///
@@ -1157,11 +1161,6 @@ fn a_dotted_fn_literal_target_is_not_claimed_as_a_ufcs_callee() {
 /// `UfcsVerdict::FieldCall` — the same "wrong struct's fields" failure mode
 /// #2241 describes, exercised through this consumer specifically (the one
 /// F3 named as under-covered).
-///
-/// Rule 20a: verified this test FAILS (E140 fires, zero `FieldCall`
-/// verdicts) against a `ShapeTable::resolve` that ignores its `scope`
-/// argument and always prefers a std-declared candidate when one exists —
-/// restored before committing.
 #[test]
 fn ufcs_field_call_resolves_the_referrers_own_shape_when_std_and_project_share_a_name() {
     let project_src = "\
@@ -1258,7 +1257,7 @@ fn noop() {}
     else {
         panic!("expected a field-call verdict, got {:?}", verdicts[0]);
     };
-    assert_eq!(*receiver, brink_analyzer::Ty::Struct("Guest".into()));
+    assert!(is_guest(receiver), "{receiver:?}");
     assert_eq!(field, "greet");
     assert!(
         matches!(field_ty, brink_analyzer::Ty::Fn(..)),
@@ -1327,7 +1326,7 @@ fn main() {}
         panic!("expected a free-fn desugar verdict, got {:?}", verdicts[0]);
     };
     assert_eq!(name, "greet");
-    assert_eq!(*receiver, brink_analyzer::Ty::Struct("Guest".into()));
+    assert!(is_guest(receiver), "{receiver:?}");
 
     let diags = diagnostics(&hir, &manifest);
     assert!(
@@ -1426,7 +1425,7 @@ fn main() {}
         panic!("expected a free-fn desugar verdict, got {:?}", verdicts[0]);
     };
     assert_eq!(name, "greet");
-    assert_eq!(*receiver, brink_analyzer::Ty::Struct("Guest".into()));
+    assert!(is_guest(receiver), "{receiver:?}");
 
     let diags = diagnostics(&hir, &manifest);
     assert!(

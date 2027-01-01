@@ -73,12 +73,12 @@ fn play(main: &str, other: &str, other_source: &str) -> Played {
         "{main}"
     );
     let product = db.story_data();
-    let compiled = product.map(|p| errors(&p.errors)).unwrap_or_default();
+    let compiled = product.map_or_default(|p| errors(&p.errors));
     assert_eq!(panel, compiled, "{main}");
 
     let story = product.and_then(|p| p.story.as_ref());
     Played {
-        text: story.map(|data| run(data)).unwrap_or_default(),
+        text: story.map_or_default(|data| run(data)),
         errors: panel,
     }
 }
@@ -151,4 +151,90 @@ fn a_field_has_the_type_it_has_in_its_own_file() {
         &with_own("show", "  ~ g.hp = \"no\"\n  A {show()}"),
         &["E063 `g.hp` has type `string` but its declared type is `int`"],
     );
+}
+
+#[test]
+fn the_struct_of_another_file_is_a_type_of_its_own() {
+    fails(
+        &with_own("h, show", "  ~ g = h\n  A {show()}"),
+        &["E063 `g` has type `Guest` but its declared type is `Guest`"],
+    );
+    fails(
+        &with_own("h, show", "  A {hit(h)} {show()}"),
+        &["E063 argument 1 of call to `hit` has type `Guest` but its known type expects `Guest`"],
+    );
+    fails(
+        &with_own("make, show", "  ~ let k: Guest = make()\n  A {show()}"),
+        &["E063 `k` has type `Guest` but its declared type is `Guest`"],
+    );
+    // The same struct, by way of a value, a function and a literal.
+    plays(
+        &with_own(
+            "show",
+            "  ~ let k = Guest { hp: 4 }\n  ~ k.hp = 5\n  ~ g = k\n  A {hit(g)} {show()}",
+        ),
+        "A 5 x!?",
+    );
+}
+
+#[test]
+fn a_value_from_another_file_keeps_its_own_fields() {
+    plays(
+        &with_own(
+            "h, show",
+            "  ~ h.bed = 7\n  ~ h.hp = \"y\"\n  A {h.bed} {show()}",
+        ),
+        "A 7 y!?",
+    );
+    plays(
+        &with_own(
+            "make",
+            "  ~ let k = make()\n  ~ k.bed = 7\n  A {k.bed} {k.hp}",
+        ),
+        "A 7 m",
+    );
+    fails(
+        &with_own("h, show", "  ~ h.hp = 7\n  A {show()}"),
+        &["E063 `h.hp` has type `int` but its declared type is `string`"],
+    );
+    fails(
+        &with_own("h, show", "  ~ g.bed = 7\n  A {show()}"),
+        &["E185 path names a field that the value does not have: `Guest` has no field `bed`"],
+    );
+}
+
+#[test]
+fn a_struct_can_be_imported_under_another_name() {
+    let own = |body: &str| with_own("Guest as Other, h, make, show", body);
+    plays(
+        &own("  ~ let k: Other = make()\n  ~ k.bed = 7\n  A {k.bed} {k.hp}"),
+        "A 7 m",
+    );
+    plays(
+        &own("  ~ let k = Other { hp: \"n\", bed: 1 }\n  ~ k.hp = \"o\"\n  ~ h = k\n  A {show()}"),
+        "A o!?",
+    );
+    let uses = "fn count(x: Other): int { return x.bed; }\n\
+                fn all(x: Array<Other>): int { return x.len(); }\n\
+                struct Room { guest: Other, own: Guest }\n\
+                var r = Room { guest: Other { hp: \"r\", bed: 6 }, own: Guest { hp: 2 } }\n\
+                var v: Other = Other { hp: \"v\", bed: 8 }\n";
+    plays(
+        &(own("  A {count(h)} {h.count()} {all([h])} {r.guest.bed} {r.own.hp} {v.bed}") + uses),
+        "A 2 2 1 6 2 8",
+    );
+    fails(
+        &own("  ~ let k: Other = g\n  A {show()}"),
+        &["E063 `k` has type `Guest` but its declared type is `Guest`"],
+    );
+}
+
+/// A file without a `Guest` of its own sees the one that it imports.
+#[test]
+fn an_imported_struct_is_the_one_of_its_file() {
+    let main = "use story::OTHER::{Guest, boost, h, show};\n\
+                fn name(x: Guest): string { return x.hp; }\n\
+                flow main() {\n  ~ h.hp = \"z\"\n  ~ let k = Guest { hp: \"k\", bed: 1 }\n  \
+                A {name(h)} {h.boost()} {k.boost()} {show()}\n  -> END\n}\n";
+    plays(main, "A z z! k! z!?");
 }

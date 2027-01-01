@@ -60,7 +60,7 @@ use crate::body_scope::BodyScope;
 use crate::external_check::infer_literal_type;
 use crate::infer::{
     BodyTypes, FieldAssignMismatch, FnRow, InferenceResult, InferredSig, OperatorMismatch,
-    OperatorProblem, Ty, builtins, operators, unify_all,
+    OperatorProblem, StructTy, Ty, builtins, operators, unify_all,
 };
 use crate::resolve::{ImportScope, import_scopes};
 
@@ -97,29 +97,9 @@ impl ShapeInfo {
     }
 }
 
-/// Every declared `STRUCT` shape in the project — a referrer-scoped lookup
-/// table (issue #2241).
-///
-/// A bare struct name is **not** a unique key: the stdlib mount (#2080) lets
-/// a project's own `struct Cue { … }` coexist with a same-named
-/// `struct Cue { … }` a mounted std preset declares (M-2d module
-/// coexistence, `manifest::is_cross_declared_module_collision`) — both are
-/// genuinely distinct `Struct` symbols with distinct `DefinitionId`s, the
-/// same shape `brink_ir::lir::lower::structs::ShapeTable` already handles one
-/// layer down (issue #2238). This table used to be a flat
-/// `BTreeMap<String, ShapeInfo>` populated by plain last-`insert`-wins —
-/// whichever file's declaration was iterated last silently overwrote every
-/// earlier same-named one, with no per-caller scope to break the tie.
-/// [`ShapeTable::resolve`] is the fix: every caller with an [`ImportScope`]
-/// in hand resolves the *right* candidate through the same
-/// `Candidacy`-based module scoping [`crate::resolve::lookup_by_name`]
-/// already applies to every other symbol kind — instead of a global winner
-/// or a second, diverging std-exclusion policy (2026-08-04 peer-root
-/// ruling, `docs/decision-log.md`). [`ShapeTable::get_by_def`] is for
-/// callers that already hold an exact `DefinitionId` (e.g. a construction
-/// literal's shape name, resolved with full module-scope `Candidacy` by
-/// `resolve::resolve_struct_ref` and recorded in the project's
-/// `ResolutionMap` — see [`check`]).
+/// The fields of every declared `STRUCT`, by declaration. A name isn't enough:
+/// two files can each have a `Cue` (#2241, #3914), and so can the standard
+/// library.
 ///
 /// Public (issue #858) so tooling outside `brink-analyzer` can resolve a
 /// `STRUCT`'s declared fields — e.g. offering field-name completions after
@@ -135,9 +115,9 @@ pub fn declared_shapes(
     index: &SymbolIndex,
     manifest: Option<&HostManifest>,
 ) -> ShapeTable {
-    let names = annotations::TypeNames::new(index, manifest);
     let mut by_def = BTreeMap::new();
     for &(file, hir) in files {
+        let mut scope = None;
         for s in &hir.structs {
             // NOT actually an invariant (review finding on #2240/#2258):
             // `annotations::def_id_for` is exact-file-only, with no
@@ -160,6 +140,16 @@ pub fn declared_shapes(
             if by_def.contains_key(&def_id) {
                 continue;
             }
+            // Every struct of a file has the file's module.
+            let scope = scope.get_or_insert_with(|| {
+                let info = index.symbols.get(&def_id);
+                ImportScope::new(info.and_then(|info| info.module.clone()), &hir.imports)
+            });
+            let names = annotations::TypeNames {
+                index,
+                scope,
+                manifest,
+            };
             let fields = s
                 .fields
                 .iter()
@@ -174,12 +164,9 @@ pub fn declared_shapes(
     ShapeTable { by_def }
 }
 
-/// [`declared_shapes`]' referrer-scoped lookup table — see that function's
-/// doc for the coexistence story this exists to resolve correctly.
+/// Every declared struct's fields, by declaration.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ShapeTable {
-    /// Every shape by its own symbol-index identity — the canonical store,
-    /// unambiguous by construction.
     by_def: BTreeMap<DefinitionId, ShapeInfo>,
 }
 
@@ -202,39 +189,40 @@ impl ShapeTable {
         self.by_def.is_empty()
     }
 
-    /// Resolve a shape already pinned to an exact `DefinitionId` — no
-    /// referrer ambiguity possible, since the identity was already resolved
-    /// once, correctly, by whatever recorded it (e.g. a construction
-    /// literal's `RefKind::Struct` resolution, `resolve::resolve_struct_ref`).
+    /// The fields of the struct that `def` declares.
     #[must_use]
-    pub fn get_by_def(&self, id: DefinitionId) -> Option<&ShapeInfo> {
-        self.by_def.get(&id)
+    pub fn get(&self, def: DefinitionId) -> Option<&ShapeInfo> {
+        self.by_def.get(&def)
     }
 
-    /// Scope-aware lookup (issue #2241, corrected per #2245/#2246's
-    /// peer-root ruling — `docs/decision-log.md`, 2026-08-04): when more
-    /// than one declared `STRUCT` shares `name`, resolve through the same
-    /// `Candidacy`-based module scoping every other symbol kind uses —
-    /// [`crate::resolve::lookup_by_name`], the exact function
-    /// `resolve::resolve_struct_ref` already calls for `SymbolKind::Struct`.
-    /// This used to hand-roll its own `find(info.file == referrer)
-    /// .or_else(find(!is_reserved_root_module))` fallback — a bolt-on std
-    /// gate the ruling calls out by name as one of the five symptom gates
-    /// to unwind, not a second, diverging implementation of the same
-    /// policy. Returns
-    /// `None` when `name` names no declared `STRUCT` at all, or
-    /// [`crate::resolve::lookup_by_name`] itself resolves to none (e.g.
-    /// every candidate sharing the name is std-declared and out of
-    /// `scope`).
-    #[must_use]
-    pub fn resolve(
-        &self,
-        name: &str,
-        scope: &ImportScope,
-        index: &SymbolIndex,
-    ) -> Option<&ShapeInfo> {
-        let def_id = crate::resolve::lookup_by_name(index, scope, name, &[SymbolKind::Struct])?;
-        self.by_def.get(&def_id)
+    /// The fields of a value of type `ty`. `None` if it isn't a struct, or its
+    /// declaration isn't known.
+    pub(crate) fn of(&self, ty: &StructTy) -> Option<&ShapeInfo> {
+        self.get(ty.def?)
+    }
+
+    /// The type reached by reading `fields` in turn from a value of type `ty`.
+    ///
+    /// `Ty::Unknown` whenever a step can't be followed, because the value's
+    /// type or the struct's declaration isn't known. `Err` only when the type
+    /// is known and has no such field.
+    pub(crate) fn walk<'n>(&self, mut ty: Ty, fields: &'n [Name]) -> Result<Ty, MissingField<'n>> {
+        for field in fields {
+            let found = match &ty {
+                _ if ty.is_unresolved() => return Ok(Ty::Unknown),
+                Ty::Struct(shape) => match self.of(shape) {
+                    Some(shape) => shape.field_ty(&field.text).cloned(),
+                    None => return Ok(Ty::Unknown),
+                },
+                Ty::Tower(kind) => kind.component(&field.text),
+                _ => None,
+            };
+            let Some(field_ty) = found else {
+                return Err(MissingField { on: ty, field });
+            };
+            ty = field_ty;
+        }
+        Ok(ty)
     }
 }
 
@@ -244,87 +232,6 @@ pub(crate) struct MissingField<'n> {
     /// The value's type: a struct without this field, or something else.
     pub(crate) on: Ty,
     pub(crate) field: &'n Name,
-}
-
-/// The type reached by reading `fields` in turn from a value of type `ty`.
-///
-/// `Ty::Unknown` whenever a step can't be followed: the value's type isn't
-/// known, or `shape_of` can't tell which declaration a struct's name means.
-/// `Err` only when the type is known and has no such field.
-pub(crate) fn walk_fields<'s, 'n>(
-    mut ty: Ty,
-    fields: &'n [Name],
-    shape_of: impl Fn(&str) -> Option<&'s ShapeInfo>,
-) -> Result<Ty, MissingField<'n>> {
-    for field in fields {
-        let found = match &ty {
-            _ if ty.is_unresolved() => return Ok(Ty::Unknown),
-            Ty::Struct(name) => match shape_of(name) {
-                Some(shape) => shape.field_ty(&field.text).cloned(),
-                None => return Ok(Ty::Unknown),
-            },
-            Ty::Tower(kind) => kind.component(&field.text),
-            _ => None,
-        };
-        let Some(field_ty) = found else {
-            return Err(MissingField { on: ty, field });
-        };
-        ty = field_ty;
-    }
-    Ok(ty)
-}
-
-/// Declared field types as seen from one file, for a reader that has no
-/// [`ImportScope`]. A struct name with more than one candidate resolves to
-/// nothing ([`crate::resolve::lookup_unique_by_name`]), so a field of it is
-/// `Ty::Unknown` rather than a guess.
-#[derive(Clone, Copy)]
-pub(crate) struct FieldTypes<'a> {
-    pub(crate) shapes: &'a ShapeTable,
-    pub(crate) index: &'a SymbolIndex,
-    /// The reading file's declared module.
-    pub(crate) referrer_module: Option<&'a str>,
-}
-
-impl FieldTypes<'_> {
-    /// [`walk_fields`] through these shapes.
-    pub(crate) fn walk<'n>(&self, ty: Ty, fields: &'n [Name]) -> Result<Ty, MissingField<'n>> {
-        walk_fields(ty, fields, |name| {
-            let def = crate::resolve::lookup_unique_by_name(
-                self.index,
-                name,
-                &[SymbolKind::Struct],
-                self.referrer_module,
-            )?;
-            self.shapes.get_by_def(def)
-        })
-    }
-}
-
-/// [`FieldTypes`] for every file of a project: what each check that types
-/// expressions after inference builds once.
-pub(crate) struct ProjectFieldTypes<'a> {
-    shapes: ShapeTable,
-    index: &'a SymbolIndex,
-    modules: BTreeMap<FileId, Option<String>>,
-}
-
-impl<'a> ProjectFieldTypes<'a> {
-    pub(crate) fn new(files: &[(FileId, &HirFile)], index: &'a SymbolIndex) -> Self {
-        Self {
-            shapes: declared_shapes(files, index, None),
-            index,
-            modules: crate::infer::index_module_by_file(index),
-        }
-    }
-
-    pub(crate) fn for_file(&self, file: FileId) -> FieldTypes<'_> {
-        FieldTypes {
-            shapes: &self.shapes,
-            index: self.index,
-            referrer_module: self.modules.get(&file).and_then(Option::as_deref),
-        }
-    }
 }
 
 /// Strict-mode construction checks over every struct literal in the
@@ -345,7 +252,7 @@ pub fn check(
     resolutions: &ResolutionMap,
 ) -> Vec<Diagnostic> {
     let shapes = declared_shapes(files, index, None);
-    let field_types = ProjectFieldTypes::new(files, index);
+    let scopes = import_scopes(files, index);
     // No manifest access at this call site, same as `declared_shapes` above
     // — a global's own annotation resolving against `Handle<K>` isn't in
     // this check's scope any more than a struct field's is.
@@ -356,7 +263,7 @@ pub fn check(
         let mut v = ConstructionVisitor {
             file,
             shapes: &shapes,
-            field_types: field_types.for_file(file),
+            import_scope: &scopes[&file],
             index,
             globals: &globals,
             signatures: &inference.signatures,
@@ -408,7 +315,6 @@ pub fn check_assignments(
     inference: &InferenceResult,
 ) -> Vec<Diagnostic> {
     let shapes = declared_shapes(files, index, None);
-    let scopes = import_scopes(files, index);
     let nameless: BTreeMap<DefinitionId, FileId> = files
         .iter()
         .flat_map(|&(file, _)| {
@@ -428,11 +334,8 @@ pub fn check_assignments(
                 None => continue,
             },
         };
-        let Some(scope) = scopes.get(&file) else {
-            continue;
-        };
         for fact in &body.field_assign_mismatches {
-            check_field_assign_mismatch(fact, file, scope, index, &shapes, &mut out);
+            check_field_assign_mismatch(fact, file, &shapes, &mut out);
         }
         let mut reported = BTreeSet::new();
         for read in &body.unknown_field_reads {
@@ -484,8 +387,6 @@ fn unknown_field(file: FileId, range: TextRange, on: &Ty, field: &str) -> Diagno
 fn check_field_assign_mismatch(
     fact: &FieldAssignMismatch,
     file: FileId,
-    scope: &ImportScope,
-    index: &SymbolIndex,
     shapes: &ShapeTable,
     out: &mut Vec<Diagnostic>,
 ) {
@@ -493,7 +394,7 @@ fn check_field_assign_mismatch(
     for segment in &fact.path {
         let field_ty = match &current {
             _ if current.is_unresolved() => return,
-            Ty::Struct(name) => match shapes.resolve(name, scope, index) {
+            Ty::Struct(shape) => match shapes.of(shape) {
                 Some(shape) => shape.field_ty(&segment.text),
                 None => return,
             },
@@ -641,14 +542,16 @@ pub(crate) struct MistypeCtx<'a> {
     pub(crate) globals: &'a BTreeMap<DefinitionId, Ty>,
     pub(crate) signatures: &'a BTreeMap<DefinitionId, InferredSig>,
     pub(crate) resolution_by_range: &'a BTreeMap<(u32, u32), DefinitionId>,
-    pub(crate) field_types: FieldTypes<'a>,
+    pub(crate) shapes: &'a ShapeTable,
+    /// The module and imports of the file the expression is in.
+    pub(crate) import_scope: &'a ImportScope,
     pub(crate) body: Option<&'a BodyTypes>,
 }
 
 struct ConstructionVisitor<'a> {
     file: FileId,
     shapes: &'a ShapeTable,
-    field_types: FieldTypes<'a>,
+    import_scope: &'a ImportScope,
     index: &'a SymbolIndex,
     globals: &'a BTreeMap<DefinitionId, Ty>,
     signatures: &'a BTreeMap<DefinitionId, InferredSig>,
@@ -696,7 +599,8 @@ impl HirVisitor for ConstructionVisitor<'_> {
                 globals: self.globals,
                 signatures: self.signatures,
                 resolution_by_range: self.resolution_by_range,
-                field_types: self.field_types,
+                shapes: self.shapes,
+                import_scope: self.import_scope,
                 body: self.scope.body(),
             };
             check_literal(sl, self.file, self.shapes, &ctx, self.diagnostics);
@@ -793,7 +697,7 @@ fn check_literal(
     let Some(shape) = ctx
         .resolution_by_range
         .get(&range_key(sl.shape.range))
-        .and_then(|def_id| shapes.get_by_def(*def_id))
+        .and_then(|def_id| shapes.get(*def_id))
     else {
         return;
     };
@@ -888,7 +792,14 @@ pub(crate) fn classify_expr_ty(expr: &Expr, ctx: &MistypeCtx<'_>) -> Option<Ty> 
         Expr::String(_) => Some(Ty::String),
         Expr::DivertTarget(_) => Some(Ty::Divert),
         Expr::ListLiteral(_) => infer_literal_type(expr, ctx.index).map(Ty::from),
-        Expr::StructLiteral(sl) => Some(Ty::Struct(sl.shape.text.clone())),
+        Expr::StructLiteral(sl) => {
+            let names = annotations::TypeNames {
+                index: ctx.index,
+                scope: ctx.import_scope,
+                manifest: None,
+            };
+            Some(names.struct_literal(&sl.shape.text))
+        }
         // Whether a range written here can be empty is `range_refinement`'s
         // question.
         Expr::Range(_) => Some(Ty::Range { non_empty: true }),
@@ -949,7 +860,7 @@ pub(crate) fn classify_expr_ty(expr: &Expr, ctx: &MistypeCtx<'_>) -> Option<Ty> 
         Expr::FieldAccess(fa) => {
             let base_ty = classify_expr_ty(&fa.base, ctx)?;
             let ty = ctx
-                .field_types
+                .shapes
                 .walk(base_ty, std::slice::from_ref(&fa.field))
                 .ok()?;
             (!ty.is_unresolved()).then_some(ty)
@@ -979,7 +890,7 @@ fn resolved_path_ty(path: &HirPath, ctx: &MistypeCtx<'_>) -> Option<Ty> {
     // `p.n` resolves to `p`; the rest of the path is field names.
     let read_fields = |head: Ty| {
         let fields = path.segments.get(1..).unwrap_or_default();
-        ctx.field_types.walk(head, fields).ok()
+        ctx.shapes.walk(head, fields).ok()
     };
     let ty = match info.kind {
         SymbolKind::Param | SymbolKind::Temp => read_fields(ctx.body?.local_type(def)?.clone())?,
@@ -1953,28 +1864,9 @@ mod tests {
         );
     }
 
-    /// F2 review finding (#2253): [`ShapeTable::resolve`] is the path
-    /// [`check_assignments`]/[`check_field_assign_mismatch`] (E063) uses —
-    /// unlike [`check`]/[`check_literal`] above, which never calls
-    /// `resolve` at all (it goes through [`ShapeTable::get_by_def`] with an
-    /// identity already resolved by `resolve::resolve_struct_ref`). This
-    /// exercises the multi-candidate branch `resolve` exists to handle,
-    /// through its own dedicated consumer rather than a proxy.
-    ///
-    /// Project and std each declare their own `STRUCT Cue`, deliberately
-    /// with *different* declared types for the same field name (`x: float`
-    /// vs `x: string`) so a wrong resolution doesn't just report the wrong
-    /// message — it silently reports NOTHING: assigning the string
-    /// `"wrong"` to `p.x` disagrees with the project's own `float`, but
-    /// would agree with std's `string`. If `resolve` ever picked std's
-    /// `Cue` for a reference inside the project file, this regresses to an
-    /// empty `diags` exactly like the pre-fix last-insert-wins bug did for
-    /// E069 above.
-    ///
-    /// Rule 20a: verified this test FAILS (empty `diags` instead of one
-    /// `E063`) against `ShapeTable::resolve` reverted to always return the
-    /// std candidate (i.e. simulating a resolution that ignores the
-    /// referrer's own module) — restored before committing.
+    /// The same for a field that is assigned (#2253). Here the two `Cue`s
+    /// disagree about the type of `x`, so with the wrong one there would be no
+    /// error at all.
     #[test]
     fn check_assignments_resolves_the_referrers_own_shape_when_std_and_project_share_a_name() {
         let project_src = "STRUCT Cue = #{x: float}\n\

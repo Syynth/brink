@@ -45,8 +45,8 @@ use std::sync::Arc;
 
 use brink_analyzer::{
     BodyTypes, DirectCallArgMismatch, FieldAssignMismatch, InferredSig, LambdaAnnotationMismatch,
-    LambdaEscapeSlot, OperatorMismatch, OperatorProblem, Sig, TempSlot, Ty, TypedAssignMismatch,
-    UfcsCallArgs, ValueCallFact,
+    LambdaEscapeSlot, OperatorMismatch, OperatorProblem, Sig, StructTy, TempSlot, Ty,
+    TypedAssignMismatch, UfcsCallArgs, ValueCallFact,
 };
 use brink_format::DefinitionId;
 use brink_ir::{
@@ -111,7 +111,10 @@ fn ty_heap(ty: &Ty) -> usize {
         | Ty::Tower(_)
         | Ty::Unknown
         | Ty::Conflicted => 0,
-        Ty::List(name) | Ty::Struct(name) | Ty::Handle(name) => string_heap(name),
+        Ty::List(name) | Ty::Handle(name) => string_heap(name),
+        Ty::Struct(shape) => {
+            size_of::<StructTy>() + string_heap(&shape.name) + shape.module.as_ref().map_or(0, string_heap)
+        }
         Ty::Array(inner) | Ty::Option(inner) | Ty::Weighted(inner) => {
             size_of::<Ty>() + ty_heap(inner)
         }
