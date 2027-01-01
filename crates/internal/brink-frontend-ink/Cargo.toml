@@ -15,6 +15,7 @@ build = "build.rs"
 
 [dependencies]
 brink-ir = { workspace = true }
+brink-source-tree = { workspace = true }
 brink-syntax = { workspace = true }
 rowan.workspace = true
 

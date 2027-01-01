@@ -372,7 +372,7 @@ Key semantics from the reference C# ink implementation relevant to compilation:
 
 ## Diagnostic Codes
 
-Every diagnostic the compiler can emit has a stable code (`E001`–`E200`, with
+Every diagnostic the compiler can emit has a stable code (`E001`–`E201`, with
 `E177` reserved and unused) and a
 per-code reference file under [`docs/diagnostics/`](diagnostics/) with a summary,
 explanation, minimal repro, and fix guidance. `DiagnosticCode::as_str` /
@@ -605,6 +605,7 @@ through the real native driver.
 | [`E198`](diagnostics/E198.md) | An `INCLUDE` inside a knot or a `{…}` block, of a file with text outside its knots. As in ink, the text never plays (#1564). Raised when files are linked (`lir::lower::includes`). Warning, `[lints]`-overridable. |
 | [`E199`](diagnostics/E199.md) | An `INCLUDE` under a choice, of a file with anything outside its knots. As in ink, the file's content belongs to the choice, and what follows the `INCLUDE` plays before the choices are offered (#1564). Raised with E198. Warning, `[lints]`-overridable. |
 | [`E200`](diagnostics/E200.md) | A whole number that doesn't fit in 32 bits, in an expression or as a `LIST` item's value, in `.ink` and `.brink`. The compiler used to cut it down to another number. Numbers that a story works out while it plays still wrap around. |
+| [`E201`](diagnostics/E201.md) | An `INCLUDE` of a `.brink` file in an `.ink` file |
 
 ## Compat-deny diagnostics
 

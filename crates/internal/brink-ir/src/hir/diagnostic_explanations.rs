@@ -878,4 +878,10 @@ This is about the numbers you write: in an expression, or as the value of a
 `LIST` item. A number that the story works out while it plays, such as
 `2147483647 + 1`, still wraps around to the other end of the range.",
     ),
+    (
+        DiagnosticCode::E201,
+        "An `INCLUDE` puts another file's text, knots and variables into the story, and
+it only works for `.ink` files. `.brink` is a different language, where every
+file is a module of its own, so its contents can't be put into an ink story.",
+    ),
 ];

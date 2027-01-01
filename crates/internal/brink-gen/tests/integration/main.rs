@@ -6,6 +6,7 @@
 //! compiles; `scripts/check-integration-tests.mjs` fails on one.
 
 mod equivalence;
+mod formatted_corpus;
 mod inkjs_differential;
 mod opt_equivalence;
 mod smoke;
