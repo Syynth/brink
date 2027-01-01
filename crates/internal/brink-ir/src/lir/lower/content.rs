@@ -89,6 +89,7 @@ fn lower_content_part(part: &hir::ContentPart, ctx: &mut LowerCtx<'_>) -> lir::C
             lir::ContentPart::Interpolation(lower_expr(expr, ctx))
         }
         hir::ContentPart::InlineConditional(cond) => {
+            let kind = lower_cond_kind(&cond.kind, ctx);
             let branches = cond
                 .branches
                 .iter()
@@ -113,10 +114,7 @@ fn lower_content_part(part: &hir::ContentPart, ctx: &mut LowerCtx<'_>) -> lir::C
                     lir::CondBranch { condition, body }
                 })
                 .collect();
-            lir::ContentPart::InlineConditional(lir::Conditional {
-                kind: lir::CondKind::InitialCondition,
-                branches,
-            })
+            lir::ContentPart::InlineConditional(lir::Conditional { kind, branches })
         }
         hir::ContentPart::InlineSequence(seq) => lower_inline_sequence(seq, ctx),
         // `lower_content_part_into` intercepts every `Span` before it
@@ -125,6 +123,14 @@ fn lower_content_part(part: &hir::ContentPart, ctx: &mut LowerCtx<'_>) -> lir::C
         // only caller. Mirrors `try_recognize_template`'s own
         // already-validated `unreachable!` a few files over.
         hir::ContentPart::Span(_) => unreachable!("Span is intercepted by lower_content_part_into"),
+    }
+}
+
+pub(super) fn lower_cond_kind(kind: &hir::CondKind, ctx: &mut LowerCtx<'_>) -> lir::CondKind {
+    match kind {
+        hir::CondKind::InitialCondition => lir::CondKind::InitialCondition,
+        hir::CondKind::IfElse => lir::CondKind::IfElse,
+        hir::CondKind::Switch(expr) => lir::CondKind::Switch(lower_expr(expr, ctx)),
     }
 }
 

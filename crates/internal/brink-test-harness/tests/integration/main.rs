@@ -23,6 +23,7 @@ mod b04_manifest_burn_in;
 mod b3a_ufcs_e2e;
 mod b5_construction_e2e;
 mod block_local_ids;
+mod blocks_in_text;
 mod book_fences;
 mod book_function_values_examples;
 mod book_path_projections_examples;

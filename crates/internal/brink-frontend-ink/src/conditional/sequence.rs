@@ -25,11 +25,15 @@ impl LowerSequence for ast::SequenceWithAnnotation {
         } else if let Some(ml_branches) = self.multiline_branches() {
             ml_branches
                 .branches()
-                .map(|b| SequenceBranch {
-                    ptr: scope.prov(NodeClass::SequenceBranch, b.syntax()),
-                    body: b.body().map_or_else(Block::default, |body| {
+                .map(|b| {
+                    let ptr = scope.prov(NodeClass::SequenceBranch, b.syntax());
+                    let mut body = b.body().map_or_else(Block::default, |body| {
                         lower_branch_body(body.syntax(), scope, sink)
-                    }),
+                    });
+                    // Every branch on its own line starts with a line break,
+                    // as in a multi-line condition.
+                    body.stmts.insert(0, Stmt::EndOfLine);
+                    SequenceBranch { ptr, body }
                 })
                 .collect()
         } else {
@@ -64,37 +68,6 @@ impl LowerSequence for ast::ImplicitSequence {
             container_id: None,
             counter_id: None,
         })
-    }
-}
-
-// ─── Block-level sequence ───────────────────────────────────────────
-
-/// Lower a `SequenceWithAnnotation` as a block-level sequence (leading
-/// `EndOfLine` per branch). Used by multiline block promotion.
-pub fn lower_block_sequence(
-    seq: &ast::SequenceWithAnnotation,
-    scope: &LowerScope,
-    sink: &mut impl LowerSink,
-) -> Sequence {
-    let kind = lower_sequence_type(seq);
-    let branches = seq.multiline_branches().map_or_else(Vec::new, |ml| {
-        ml.branches()
-            .map(|b| {
-                let ptr = scope.prov(NodeClass::SequenceBranch, b.syntax());
-                let mut block = b.body().map_or_else(Block::default, |body| {
-                    lower_branch_body(body.syntax(), scope, sink)
-                });
-                block.stmts.insert(0, Stmt::EndOfLine);
-                SequenceBranch { ptr, body: block }
-            })
-            .collect()
-    });
-    Sequence {
-        ptr: scope.prov(NodeClass::Sequence, seq.syntax()),
-        kind,
-        branches,
-        container_id: None,
-        counter_id: None,
     }
 }
 

@@ -63,7 +63,7 @@ fn lower_if_else_branches(
                 lower_branch_body(body.syntax(), scope, sink)
             });
             // Every multi-line arm starts with a newline in inklecate's
-            // output (issue #3523), as in `lower_block_sequence`.
+            // output (issue #3523), as in a multi-line sequence.
             body.stmts.insert(0, Stmt::EndOfLine);
             CondBranch {
                 ptr: branch_ptr,
