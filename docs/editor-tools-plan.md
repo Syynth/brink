@@ -1,6 +1,6 @@
 # Plan: editor tools that work in both languages
 
-**Status: draft, waiting for the maintainer's approval.** It follows
+**Status: approved on 2027-01-01.** It follows
 [`frontend-split-plan.md`](frontend-split-plan.md), which did the same for the
 compiler. Issues: #3859, #3860, #3856, #3858.
 
@@ -113,18 +113,16 @@ After step 4, and again during step 5, look at what a language has to provide. I
 each tool adds its own entry, the decisions are ending up on the wrong side. Then
 stop and rethink, rather than move the rest.
 
-## Questions, with my suggestion
-
-Approving the plan accepts the suggestions, unless you say otherwise.
+## Decided with the plan
 
 1. **Two brackets opened on one line** (`{? {`, a lambda inside a call): indent
-   once or twice? *Once.*
-2. **Lines after a scene heading:** indent them? *No, same level as the heading.*
-   No bracket says where the scene ends.
-3. **Formatting a `.brink` file with syntax errors:** *leave the whole file alone.*
+   once.
+2. **Lines after a scene heading:** same level as the heading. No bracket says where
+   the scene ends.
+3. **Formatting a `.brink` file with syntax errors:** leave the whole file alone.
    Counting brackets in a broken file guesses wrong.
-4. **`brink-fmt` is published.** Keep it? *No, stop publishing it.* Nothing outside
-   this repo is meant to use it directly (`docs/releasing.md`).
+4. **`brink-fmt` is published.** It moves into `brink-tools-ink` and is no
+   longer published on its own. Nothing outside this repo is meant to use it directly (`docs/releasing.md`).
 
 ## To check along the way
 
@@ -137,7 +135,6 @@ Approving the plan accepts the suggestions, unless you say otherwise.
 
 ## What needs you
 
-- Answers to the questions above, if my suggestions are wrong.
 - After step 2, publishing `brink-tools-ink` and `brink-tools-native` by hand once,
   as with the frontends.
 
