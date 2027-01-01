@@ -1948,7 +1948,7 @@ pub enum DiagnosticCode {
     // ── TM-2 reserved-type-name shadowing (issue #1865) ───────────────
     /// A declared `STRUCT`'s own name collides with one of the fixed names
     /// `annotations::resolve`'s `TypeExpr::Named` arm resolves *before* it
-    /// ever consults `names.structs` — a builtin leaf
+    /// ever looks for a struct — a builtin leaf
     /// (`int`/`float`/`bool`/`string`/`content`/`divert`) or an NS-A8 tower
     /// kind (`vec2`/`vec3`/`vec4`/`quat`/`mat2`/`mat3`/`mat4`). That
     /// ordering is deliberate and unchanged by this code (`resolve`'s own
@@ -1964,13 +1964,12 @@ pub enum DiagnosticCode {
     /// special-cased only inside `TypeExpr::Generic`'s own dispatch (e.g.
     /// `Array<T>`) — a *bare* `Named` reference to a struct sharing one of
     /// those names (`f: Array`, no `<...>`) still falls through to the
-    /// ordinary `names.structs` lookup and resolves to the struct
-    /// correctly; there is no actual collision to diagnose for those names.
+    /// ordinary struct lookup and resolves to the struct correctly; there is no actual collision to diagnose for those names.
     /// Also does not cover `void` — unlike the leaves above, `resolve`'s
     /// `Named` arm has no explicit `"void"` case at all, so a struct named
     /// `void` resolves fine too. Also does not cover a name shared with a
-    /// declared `LIST` or a registered `Handle<K>` kind: `names.lists`/
-    /// `names.handles` are only ever consulted inside `List<L>`/`Handle<K>`'s
+    /// declared `LIST` or a registered `Handle<K>` kind:
+    /// those are only ever consulted inside `List<L>`/`Handle<K>`'s
     /// own generic-argument position, never against a bare `Named`
     /// annotation — a different namespace, no collision.
     ///

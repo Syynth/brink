@@ -237,7 +237,8 @@ pub fn resolve(
     resolutions: &ResolutionMap,
 ) -> (CoalesceTable, Vec<Diagnostic>) {
     let globals = crate::infer::collect_globals(files, index, None);
-    let field_types = structs::ProjectFieldTypes::new(files, index);
+    let shapes = structs::declared_shapes(files, index, None);
+    let scopes = crate::import_scopes(files, index);
     let mut out = Vec::new();
     let mut table = CoalesceTable::new();
     for &(file, hir) in files {
@@ -248,7 +249,8 @@ pub fn resolve(
             globals: &globals,
             signatures: &inference.signatures,
             resolution_by_range: &resolution_by_range,
-            field_types: field_types.for_file(file),
+            shapes: &shapes,
+            import_scope: &scopes[&file],
             scope: BodyScope::new(file, index, &inference.bodies),
             fallback: TextRange::new(0.into(), 0.into()),
             spine: BTreeSet::new(),
@@ -286,7 +288,8 @@ struct CoalesceVisitor<'a> {
     globals: &'a BTreeMap<DefinitionId, Ty>,
     signatures: &'a BTreeMap<DefinitionId, InferredSig>,
     resolution_by_range: &'a BTreeMap<(u32, u32), DefinitionId>,
-    field_types: structs::FieldTypes<'a>,
+    shapes: &'a structs::ShapeTable,
+    import_scope: &'a crate::ImportScope,
     scope: BodyScope<'a>,
     /// Diagnostic anchor of last resort: the nearest enclosing statement's
     /// (or content line's, or choice's) own `Provenance` range, updated as
@@ -385,7 +388,8 @@ impl HirVisitor for CoalesceVisitor<'_> {
             globals: self.globals,
             signatures: self.signatures,
             resolution_by_range: self.resolution_by_range,
-            field_types: self.field_types,
+            shapes: self.shapes,
+            import_scope: self.import_scope,
             body: self.scope.body(),
         };
         analyze_chain(
@@ -531,13 +535,14 @@ fn coalesce_error_message(err: &CoalesceError) -> String {
             DiagnosticCode::E066.title(),
             ty.display(),
         ),
-        CoalesceError::Mismatch { element, fallback } => format!(
-            "{}: `or`-coalescing's fallback type disagrees with the `Option`'s element type \
-             (docs/stdlib-spec.md §1.6a) — `{}` vs `{}`",
-            DiagnosticCode::E066.title(),
-            element.display(),
-            fallback.display(),
-        ),
+        CoalesceError::Mismatch { element, fallback } => {
+            let (element, fallback) = element.display_apart(fallback);
+            format!(
+                "{}: `or`-coalescing's fallback type disagrees with the `Option`'s element type \
+                 (docs/stdlib-spec.md §1.6a) — `{element}` vs `{fallback}`",
+                DiagnosticCode::E066.title(),
+            )
+        }
     }
 }
 

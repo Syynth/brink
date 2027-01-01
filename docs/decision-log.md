@@ -6676,3 +6676,11 @@
 - **SCOPE:** moderate
 - **WHAT:** **(1)** (#3895) `if a.first()`, `P { n: k + "x" }` and `a.map(f)` with an `f` that changes a global are the errors that `if first(a)`, `P { n: "x" }` and `map(a, f)` already were. Inference records the type of each call, and the later checks read it instead of working it out again. A key that no map can have is `E063` in a map literal too, unless it is a literal, which stays the warning `E106`. **(2)** (#3887) A global that starts with a constant, a list item or an operator has that value's type. The type still depends only on declarations, never on a body, but it can now depend on a declaration in another file.
 - **WHY:** The approved plan. Which mistakes were reported depended on the spelling, and most of the missed ones stopped the story. One correct program stopped too: with unknown types, `a.first() or b.first()` was compiled as if the second were a plain value.
+
+## A struct type is its declaration, not its name
+- **WHEN:** 2027-01-01
+- **PROJECT:** brink
+- **SYSTEM:** brink-analyzer (`infer/ty.rs`, `annotations.rs`, `structs.rs`, strict types); `.brink`
+- **SCOPE:** moderate
+- **WHAT:** **(1)** (#3914) `Ty::Struct` holds the id of the declaration, so the `Guest` of `main.brink` and the one of `inn.brink` are two types, and one can't be used as the other. **(2)** (#2990, #2991) The type checker looks up the structs in type annotations and struct literals, and the function of a method call, from the file they are written in, its `use` lines included, as the resolver does for every other name. A struct of the standard library that the file doesn't import is an unknown type there. **(3)** An error about two types with the same name writes their modules.
+- **WHY:** The approved plan. With two structs of one name, which fields and which function were used depended on the names of the files: `g.boost()` could call the other file's `boost` without an error.

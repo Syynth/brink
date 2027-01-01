@@ -86,7 +86,8 @@ pub(crate) fn check(
     // No manifest access, mirroring `conversions::check`'s own note — an
     // Option type never originates from a `Handle<K>` manifest vocabulary.
     let globals = crate::infer::collect_globals(files, index, None);
-    let field_types = structs::ProjectFieldTypes::new(files, index);
+    let shapes = structs::declared_shapes(files, index, None);
+    let scopes = crate::import_scopes(files, index);
     let mut out = Vec::new();
     for &(file, hir) in files {
         let resolution_by_range = resolution_index(resolutions, file);
@@ -103,7 +104,8 @@ pub(crate) fn check(
             globals: &globals,
             signatures: &inference.signatures,
             resolution_by_range: &resolution_by_range,
-            field_types: field_types.for_file(file),
+            shapes: &shapes,
+            import_scope: &scopes[&file],
             body: inference
                 .bodies
                 .get(&crate::infer::declared_lambdas_def_id(file)),
@@ -142,7 +144,8 @@ pub(crate) fn check(
             globals: &globals,
             signatures: &inference.signatures,
             resolution_by_range: &resolution_by_range,
-            field_types: field_types.for_file(file),
+            shapes: &shapes,
+            import_scope: &scopes[&file],
             body: root_body,
         };
         check_block(&hir.root_content, file, &root_ctx, &mut out);
@@ -155,7 +158,8 @@ pub(crate) fn check(
                 globals: &globals,
                 signatures: &inference.signatures,
                 resolution_by_range: &resolution_by_range,
-                field_types: field_types.for_file(file),
+                shapes: &shapes,
+                import_scope: &scopes[&file],
                 body: knot_body,
             };
             check_block(&knot.body, file, &ctx, &mut out);
@@ -169,7 +173,8 @@ pub(crate) fn check(
                     globals: &globals,
                     signatures: &inference.signatures,
                     resolution_by_range: &resolution_by_range,
-                    field_types: field_types.for_file(file),
+                    shapes: &shapes,
+                    import_scope: &scopes[&file],
                     body,
                 };
                 check_block(&stitch.body, file, &ctx, &mut out);
@@ -1068,11 +1073,8 @@ mod tests {
             globals: &parts.globals,
             signatures: &parts.signatures,
             resolution_by_range: &parts.resolution_by_range,
-            field_types: structs::FieldTypes {
-                shapes: structs::ShapeTable::EMPTY,
-                index: parts.index.as_ref(),
-                referrer_module: None,
-            },
+            shapes: structs::ShapeTable::EMPTY,
+            import_scope: &crate::ImportScope::default(),
             body: None,
         };
         let range = TextRange::new(0.into(), 1.into());
@@ -1095,11 +1097,8 @@ mod tests {
             globals: &parts.globals,
             signatures: &parts.signatures,
             resolution_by_range: &parts.resolution_by_range,
-            field_types: structs::FieldTypes {
-                shapes: structs::ShapeTable::EMPTY,
-                index: parts.index.as_ref(),
-                referrer_module: None,
-            },
+            shapes: structs::ShapeTable::EMPTY,
+            import_scope: &crate::ImportScope::default(),
             body: None,
         };
         let range = TextRange::new(0.into(), 1.into());

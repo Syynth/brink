@@ -348,7 +348,7 @@ fn issue_1865_ordinary_struct_name_raises_no_e188_on_either_surface() {
 /// A project file naming the mounted stdlib's `std::conventions::screenplay`
 /// `Cue` struct as a param type, with no `use`/`IMPORT` bringing it into
 /// scope at all — the exact "compounding gap" issue #2272 fixes: before
-/// this fix, `annotations::check`'s `names.structs` was project-flat, so
+/// this fix, `annotations::check`'s set of struct names was project-flat, so
 /// this read as "a recognized declared struct name" even though nothing in
 /// this file ever imports it.
 const HEALER_WITH_UNIMPORTED_STD_CUE: &str = "\
