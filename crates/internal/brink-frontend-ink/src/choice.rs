@@ -328,7 +328,9 @@ pub fn lower_gather_to_block(
         sink,
     );
     if let Some(Stmt::Content(last)) = stmts.last_mut() {
-        keep_space_before_tags(&mut last.parts, gather.tags().as_ref().map(AstNode::syntax));
+        let tags = gather.tags();
+        let tags = tags.as_ref().map(AstNode::syntax);
+        keep_space_before_tags(&mut last.parts, tags, scope.layout);
     }
     let needs_eol = line_needs_eol(&stmts, &diverts, scope.layout);
     if !diverts.is_empty()

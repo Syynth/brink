@@ -282,14 +282,10 @@ rules of the model rather than bugs found:
   trips. `strategy::confine_random` strips the draw everywhere but the one
   admissible position.
 
-The tier's differential also re-found one runtime divergence, filed as
-#3538 and carried as a predicate: a shuffle's seed is the sequence
-container's path hash, and brink's container paths are not inklecate's,
-so the two pick different permutations. It predates the tier —
-`tests/tier2/conditional/shuffle` is 0/1 against the C# oracle and
-`tests/tier2/sequences/I107-shuffle-stack-muddying` 0/2 — and fixing it
-means adopting ink's container path scheme for seeding, which wants a
-ruling first.
+Shuffles ran as a known divergence until #3538 was fixed: ink seeds a
+shuffle with the path of its container, and brink used paths of its own.
+brink now works out ink's path (`brink_ir::Layout::Ink`), and the
+differential checks shuffles like everything else.
 
 A third bound is the compiler's, not ink's: a line's sequences enumerate
 into whole-line variants and `lir::lower::recognize` rejects a product

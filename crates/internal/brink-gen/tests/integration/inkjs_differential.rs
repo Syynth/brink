@@ -60,18 +60,7 @@ const KNOWN_DIVERGENCES: &[(&str, SourcePredicate)] = &[
     // condition calls a function: the lift evaluates the condition (and
     // the call's output) before the prefix is emitted.
     ("#3521", prefix_then_conditional_calling_a_function),
-    // A shuffle sequence: its seed is the sequence container's path hash,
-    // and brink's container paths are not inklecate's, so the two pick
-    // different permutations.
-    ("#3538", uses_a_shuffle),
 ];
-
-/// A `{~…}` shuffle anywhere in the story (#3538). Predates this tier:
-/// `tests/tier2/conditional/shuffle` is 0/1 against the C# oracle and
-/// `tests/tier2/sequences/I107-shuffle-stack-muddying` 0/2.
-fn uses_a_shuffle(src: &str) -> bool {
-    src.contains("{~")
-}
 
 /// A content line with content (text or an earlier `{…}`) before a
 /// `{cond:…}` whose condition names a generated function (`f<n>_`).

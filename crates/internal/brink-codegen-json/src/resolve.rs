@@ -40,6 +40,17 @@ pub(crate) fn resolve(
     rewrite(root, &mut Vec::new(), &paths)
 }
 
+/// The path of everything in `root` that has a token.
+pub(crate) fn paths(
+    root: &mut Container,
+    skipped: &HashMap<String, Option<String>>,
+) -> Result<HashMap<String, String>, EmitError> {
+    redirect(root, skipped);
+    let mut paths = HashMap::new();
+    collect(root, "", &mut paths)?;
+    Ok(paths)
+}
+
 /// ink counts a knot or gather if its count is read, or its address taken.
 fn count(c: &Container, counted: &mut HashMap<String, ContainerFlags>) {
     let mut add = |path: &String, flags| {

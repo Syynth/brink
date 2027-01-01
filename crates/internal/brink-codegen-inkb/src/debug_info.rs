@@ -24,7 +24,14 @@ pub struct EmitOptions<'a> {
     /// byte-for-byte — this is what the ship-policy ruling (§1.2) and the
     /// oracle-safety guarantee both depend on.
     pub debug_files: Option<&'a BTreeMap<FileId, DebugFile>>,
+    /// Where ink puts each shuffle, by where it was written. ink seeds a
+    /// shuffle with that path, so one that's missing here doesn't pick what it
+    /// would in ink.
+    pub shuffle_paths: Option<&'a ShufflePaths>,
 }
+
+/// See [`EmitOptions::shuffle_paths`].
+pub type ShufflePaths = HashMap<Provenance, String>;
 
 /// What the `DebugInfo` file table records about one source file, besides its
 /// path.

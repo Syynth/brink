@@ -41,7 +41,7 @@ pub fn wrap_content_as_block(
     let diverts = lower_line_diverts(node, scope, sink);
 
     let tags = node.children().find_map(ast::Tags::cast);
-    keep_space_before_tags(&mut parts, tags.as_ref().map(AstNode::syntax));
+    keep_space_before_tags(&mut parts, tags.as_ref().map(AstNode::syntax), scope.layout);
     let tags = lower_tags(tags, scope, sink);
 
     let mut stmts = Vec::new();

@@ -131,7 +131,7 @@ fn lower_branch_body_from_syntax(
 
             BranchChild::Newline => {
                 if acc.has_buffered_parts() {
-                    let ends_glue = acc.ends_with_glue();
+                    let ends_glue = acc.ends_with_glue() && !scope.layout.is_ink();
                     acc.flush();
                     if !ends_glue {
                         acc.push_eol();
@@ -159,7 +159,7 @@ fn lower_branch_body_from_syntax(
     }
 
     if acc.has_buffered_parts() {
-        let ends_glue = acc.ends_with_glue();
+        let ends_glue = acc.ends_with_glue() && !scope.layout.is_ink();
         acc.flush();
         if !ends_glue {
             acc.push_eol();

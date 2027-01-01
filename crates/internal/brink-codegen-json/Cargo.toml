@@ -2,7 +2,6 @@
 name = "brink-codegen-json"
 description = "Writes brink's LIR as ink JSON, laid out as ink's own compiler does it"
 version.workspace = true
-publish = false
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

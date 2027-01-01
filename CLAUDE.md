@@ -260,7 +260,7 @@ cd packages/brink-desktop/src-tauri && cargo test
 | `brink-analyzer` | `crates/internal/brink-analyzer/` | Cross-file semantic analysis |
 | `brink-codegen-inkb` | `crates/internal/brink-codegen-inkb/` | Bytecode codegen: LIR → StoryData |
 | `brink-opt` | `crates/brink-opt/` | Post-compile `.inkb` → `.inkb` optimizer: the peephole engine + superinstruction passes (`docs/optimizer-peephole.md`); `brink-format`-only dep, `publish = false` |
-| `brink-codegen-json` / `brink-json` | `crates/internal/` | Writes a story as ink JSON in ink's own container layout (`brink_ir::Layout::Ink`), to work out ink's container paths (#3538). Not published, and no compile uses it |
+| `brink-codegen-json` / `brink-json` | `crates/internal/` | Writes a story as ink JSON in ink's own container layout (`brink_ir::Layout::Ink`), to work out ink's container paths. A compile seeds shuffles with them (#3538) |
 | `brink-format` | `crates/internal/brink-format/` | Binary interface between compiler and runtime |
 | `brink-test-harness` | `crates/internal/brink-test-harness/` | Episode exploration, diffing, corpus tests |
 | `bevy-brink` | `crates/bevy-brink/` | Bevy 0.20 integration: plugin, assets, components, external-function bindings |

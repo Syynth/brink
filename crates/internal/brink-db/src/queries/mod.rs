@@ -130,7 +130,7 @@ pub(crate) fn is_ink_file(db: &BrinkDatabase, file: SourceFile) -> bool {
     Language::of(file.path(db)) == Language::Ink
 }
 
-pub(crate) use ink_layout::ink_layout_query;
+pub(crate) use ink_layout::{ink_layout_query, shuffle_paths};
 pub(crate) use segments::{
     FileSegment, file_segments_query, line_contexts_query, projection_query, semantic_tokens_query,
 };
@@ -388,9 +388,11 @@ impl Default for BrinkDatabase {
                 .ingredient::<lir_query>()
                 .ingredient::<lir_in_closure_query>()
                 .ingredient::<ink_layout::ink_segment_query>()
-                .ingredient::<ink_layout::ink_stamped_query>()
+                .ingredient::<ink_layout::ink_root_query>()
                 .ingredient::<ink_layout::ink_knot_chunk_query>()
                 .ingredient::<ink_layout_query>()
+                .ingredient::<ink_layout::knot_shuffle_paths_query>()
+                .ingredient::<ink_layout::root_shuffle_paths_query>()
                 .ingredient::<story_data_query>()
                 .build(),
         }
@@ -2764,7 +2766,12 @@ pub(crate) fn lir_lowering_query(db: &dyn salsa::Database, project: ProjectInput
     link(db, project, Layout::Brink)
 }
 
-/// One file's HIR, ready for lowering in `layout`.
+/// How many knots a file has, in either layout.
+fn knot_count(db: &dyn salsa::Database, project: ProjectInput, file: SourceFile) -> usize {
+    lowered_query(db, project, file).hir.knots.len()
+}
+
+/// One file's HIR, ready for lowering its root content in `layout`.
 fn stamped(
     db: &dyn salsa::Database,
     project: ProjectInput,
@@ -2773,7 +2780,7 @@ fn stamped(
 ) -> &Arc<HirFile> {
     match layout {
         Layout::Brink => normalized_stamped_query(db, project, file),
-        Layout::Ink => ink_layout::ink_stamped_query(db, project, file),
+        Layout::Ink => ink_layout::ink_root_query(db, project, file),
     }
 }
 
@@ -2798,7 +2805,54 @@ fn link(db: &dyn salsa::Database, project: ProjectInput, layout: Layout) -> LirL
     if has_errors_in_closure_query(db, project) {
         return LirLowering::default();
     }
+    let (program, lir_diagnostics) = assemble(db, project, layout, true);
 
+    // Partitions the lowering diagnostics below. A narrow projection (issue
+    // #1160), never the raw `AnalysisOptions` input field.
+    let lints = lint_policy_query(db, project);
+    // LIR lowering itself is total (T1b-2: every construct lowers to a
+    // program regardless of dialect). Error-severity lowering diagnostics
+    // (T1b-3's E055/E056) still gate `program: None` exactly like an
+    // analysis-phase error would.
+    // Three-way, not a partition: `[lints] Exxx = "allow"` suppresses a
+    // diagnostic outright (#3173), and a suppressed one belongs in neither
+    // bucket. Filing it as a warning was the old behaviour and is exactly
+    // what made `allow` a no-op.
+    let mut lir_errors: Vec<Diagnostic> = Vec::new();
+    let mut lir_warnings: Vec<Diagnostic> = Vec::new();
+    for d in lir_diagnostics {
+        match crate::effective_severity(d.code, &lints) {
+            None => {}
+            Some(Severity::Error) => lir_errors.push(d),
+            Some(_) => lir_warnings.push(d),
+        }
+    }
+
+    if lir_errors.is_empty() {
+        LirLowering {
+            program: Some(Arc::new(program)),
+            errors: lir_errors,
+            warnings: lir_warnings,
+        }
+    } else {
+        // A lowering-phase Error-severity diagnostic (E055/E056) blocks
+        // compilation: surface it, never hand back a diagnostically-invalid
+        // program.
+        LirLowering {
+            program: None,
+            errors: lir_errors,
+            warnings: lir_warnings,
+        }
+    }
+}
+
+/// Put the root content together in `layout`, `with_knots` or without.
+fn assemble(
+    db: &dyn salsa::Database,
+    project: ProjectInput,
+    layout: Layout,
+    with_knots: bool,
+) -> (brink_ir::lir::Program, Vec<Diagnostic>) {
     let files = project.files(db);
     let resolved = resolutions_index_query(db, project);
 
@@ -2830,10 +2884,6 @@ fn link(db: &dyn salsa::Database, project: ProjectInput, layout: Layout) -> LirL
             })
         })
         .collect();
-
-    // Partitions the lowering diagnostics below. A narrow projection (issue
-    // #1160), never the raw `AnalysisOptions` input field.
-    let lints = lint_policy_query(db, project);
 
     // Whole-project prelude (issue #839 / FG-4e): declarations + struct
     // shapes + the seeded name table come from [`lir_prelude_decls_query`]
@@ -2874,12 +2924,13 @@ fn link(db: &dyn salsa::Database, project: ProjectInput, layout: Layout) -> LirL
     let mut ordered_chunks: Vec<brink_ir::lir::ScopeChunk> = Vec::new();
     let prelude_files = prelude.files();
     let mut root_iter = root_chunks.into_iter();
-    for (file_id, hir_file) in &prelude_files {
+    for (file_id, _) in &prelude_files {
         if let Some((chunk, diags)) = root_iter.next() {
             ordered_chunks.push(chunk);
             lir_diagnostics.extend(diags);
         }
-        for knot_index in 0..hir_file.knots.len() {
+        let knots = by_id.get(file_id).filter(|_| with_knots);
+        for knot_index in 0..knots.map_or(0, |f| knot_count(db, project, *f)) {
             #[expect(
                 clippy::cast_possible_truncation,
                 reason = "a file won't declare anywhere near u32::MAX knots"
@@ -2901,41 +2952,7 @@ fn link(db: &dyn salsa::Database, project: ProjectInput, layout: Layout) -> LirL
     if layout.is_ink() {
         brink_ir::lir::order_globals_as_written(&mut program, &prelude_files);
     }
-
-    // LIR lowering itself is total (T1b-2: every construct lowers to a
-    // program regardless of dialect). Error-severity lowering diagnostics
-    // (T1b-3's E055/E056) still gate `program: None` exactly like an
-    // analysis-phase error would.
-    // Three-way, not a partition: `[lints] Exxx = "allow"` suppresses a
-    // diagnostic outright (#3173), and a suppressed one belongs in neither
-    // bucket. Filing it as a warning was the old behaviour and is exactly
-    // what made `allow` a no-op.
-    let mut lir_errors: Vec<Diagnostic> = Vec::new();
-    let mut lir_warnings: Vec<Diagnostic> = Vec::new();
-    for d in lir_diagnostics {
-        match crate::effective_severity(d.code, &lints) {
-            None => {}
-            Some(Severity::Error) => lir_errors.push(d),
-            Some(_) => lir_warnings.push(d),
-        }
-    }
-
-    if lir_errors.is_empty() {
-        LirLowering {
-            program: Some(Arc::new(program)),
-            errors: lir_errors,
-            warnings: lir_warnings,
-        }
-    } else {
-        // A lowering-phase Error-severity diagnostic (E055/E056) blocks
-        // compilation: surface it, never hand back a diagnostically-invalid
-        // program.
-        LirLowering {
-            program: None,
-            errors: lir_errors,
-            warnings: lir_warnings,
-        }
-    }
+    (program, lir_diagnostics)
 }
 
 /// Whole-project LIR lowering (slice B: one project query; slice C splits it
@@ -3281,6 +3298,7 @@ pub(crate) fn story_data_query(db: &dyn salsa::Database, project: ProjectInput) 
         });
     let debug_options = brink_codegen_inkb::EmitOptions {
         debug_files: debug_files.as_ref(),
+        shuffle_paths: Some(&shuffle_paths(db, project, program)),
     };
     match brink_codegen_inkb::emit_with_options(program, debug_options) {
         Ok(mut story) => {

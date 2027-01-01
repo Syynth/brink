@@ -1672,9 +1672,11 @@ fn lower_block_with_children(
                 else if let Some(emission) = recognize::try_recognize(content, ctx) {
                     stmts.push(lir::Stmt::new(lir::StmtKind::EmitLine(emission), stmt_prov));
                 }
-                // Try with boundary glue stripping.
-                else if let Some((leading, emission, trailing)) =
-                    recognize::try_recognize_with_glue(content, ctx)
+                // Try with boundary glue stripping. ink has the glue where it
+                // was written.
+                else if !ctx.structs.layout.is_ink()
+                    && let Some((leading, emission, trailing)) =
+                        recognize::try_recognize_with_glue(content, ctx)
                 {
                     if leading {
                         stmts.push(lir::Stmt::new(

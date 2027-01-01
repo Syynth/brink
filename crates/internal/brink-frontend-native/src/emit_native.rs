@@ -1177,15 +1177,19 @@ fn emit_content_line(
     Ok(())
 }
 
-/// The tags after a line's content. The space before them only means
-/// something after glue, where it is there if `parts` say so (#3793).
+/// The tags after a line's content. `parts` say whether there is a space before
+/// them where that matters, which is everywhere but after text (#3793).
 fn emit_tags_after(
     parts: &[ContentPart],
     tags: &[Tag],
     context: &str,
 ) -> Result<String, EmitError> {
     let mut out = emit_tags(tags, context)?;
-    if matches!(parts.last(), Some(ContentPart::Glue)) && !out.is_empty() {
+    let spaced = matches!(
+        parts.last(),
+        None | Some(ContentPart::Text(_) | ContentPart::Spring)
+    );
+    if !spaced && !out.is_empty() {
         out.remove(0);
     }
     Ok(out)
@@ -1255,9 +1259,7 @@ fn emit_content_parts(parts: &[ContentPart], context: &str) -> Result<String, Em
                 s.push(' ');
             }
             // Before a tag: `emit_tags_after` writes it.
-            ContentPart::Spring
-                if i + 1 == parts.len() && matches!(parts[..i].last(), Some(ContentPart::Glue)) => {
-            }
+            ContentPart::Spring if i > 0 && i + 1 == parts.len() => {}
             ContentPart::Spring => return Err(unsupported("word-break spring", context)),
             ContentPart::InlineConditional(_) => {
                 return Err(unsupported("inline conditional in content", context));

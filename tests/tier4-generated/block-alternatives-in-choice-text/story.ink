@@ -1,0 +1,4 @@
+* C {stopping:
+  - y
+  }
+- -> END

@@ -5,11 +5,12 @@
 //! write its `story.ink` and run `node tools/inkjs-oracle/compile.mjs` on it.
 //! `tools/inkjs-oracle/compare-ink-json.mjs` does the same over a whole corpus.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use brink_codegen_json::EmitError;
 use brink_db::ProjectDb;
-use brink_format::StoryData;
+use brink_format::{Opcode, SequenceKind, StoryData};
 use brink_json::InkJson;
 use brink_test_harness::ink_json::{InkJsonError, compile_to_ink_json};
 use serde_json::Value;
@@ -55,6 +56,100 @@ fn small_stories_match_inkjs_exactly() {
     for story in stories(&fixture(""), "story.ink") {
         assert_eq!(actual(&story), expected(&story), "{}", story.display());
     }
+}
+
+/// What ink adds to the seed of each shuffle under `container`: the sum of the
+/// characters in its path.
+fn shuffles_in_json(container: &Value, path: &str, found: &mut BTreeSet<i32>) {
+    let Some(elements) = container.as_array() else {
+        return;
+    };
+    if elements.iter().any(|e| e == "seq") {
+        found.insert(path.bytes().map(i32::from).sum());
+    }
+    let join = |name: &str| match path {
+        "" => name.to_owned(),
+        _ => format!("{path}.{name}"),
+    };
+    let (last, contents) = elements.split_last().unwrap_or((&Value::Null, &[]));
+    for (i, e) in contents.iter().enumerate() {
+        // A container with a name of its own isn't known by its place.
+        let name = e.as_array().and_then(|c| c.last()?.get("#n")?.as_str());
+        shuffles_in_json(e, &join(name.unwrap_or(&i.to_string())), found);
+    }
+    for (name, e) in last.as_object().into_iter().flatten() {
+        shuffles_in_json(e, &join(name), found);
+    }
+}
+
+/// What brink adds to the seed of each shuffle in `story`.
+#[expect(clippy::expect_used, reason = "a test helper")]
+fn shuffles_in_story(story: &StoryData) -> BTreeSet<i32> {
+    let hashes: BTreeMap<_, _> = story
+        .containers
+        .iter()
+        .map(|c| (c.id, c.path_hash))
+        .collect();
+    let mut found = BTreeSet::new();
+    for c in &story.containers {
+        let (mut at, mut pushed) = (0, None);
+        while at < c.bytecode.len() {
+            match Opcode::decode(&c.bytecode, &mut at).expect("valid bytecode") {
+                Opcode::Sequence(SequenceKind::Shuffle, _) => {
+                    found.insert(c.path_hash);
+                }
+                Opcode::PushDivertTarget(id) => pushed = Some(id),
+                Opcode::ShuffleIndexOf => {
+                    found.extend(pushed.and_then(|id| hashes.get(&id)));
+                }
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
+/// ink picks from a shuffle by its place in ink's layout, so brink has to seed
+/// it with that place.
+#[test]
+fn shuffles_have_the_seeds_ink_gives_them() {
+    let mut count = 0;
+    for story in stories(&fixture(""), "story.ink") {
+        let mut inks = BTreeSet::new();
+        shuffles_in_json(&expected(&story)["root"], "", &mut inks);
+        let compiled = brink_compiler::compile_path(&story).expect("compiles");
+        let brinks = shuffles_in_story(&compiled.data);
+        assert_eq!(brinks, inks, "{}", story.display());
+        count += inks.len();
+    }
+    assert!(count > 20, "only {count} shuffles in the fixtures");
+}
+
+/// A shuffle that can't be found in ink's layout keeps a seed of brink's own,
+/// without an error. That mustn't happen where there is a layout.
+#[test]
+fn every_shuffle_is_found_in_the_layout() {
+    let tests = repo().join("tests");
+    let ink = ["tier1", "tier2", "tier3", "tier4-generated"]
+        .map(|tier| stories(&tests.join(tier), "story.ink"));
+    let native = [
+        stories(&tests.join("tier1-native"), "story.brink"),
+        stories(&fixture(""), "story.brink"),
+    ];
+    let mut count = 0;
+    for story in ink.into_iter().chain(native).flatten() {
+        let Ok(json) = compile_to_ink_json(&story) else {
+            continue;
+        };
+        let json = serde_json::to_value(json).expect("serialize");
+        let mut laid_out = BTreeSet::new();
+        shuffles_in_json(&json["root"], "", &mut laid_out);
+        let compiled = brink_compiler::compile_path(&story).expect("compiles");
+        let seeded = shuffles_in_story(&compiled.data);
+        assert_eq!(seeded, laid_out, "{}", story.display());
+        count += seeded.len();
+    }
+    assert!(count > 10, "only {count} shuffles in the corpus");
 }
 
 /// inkjs's JSON has every kind of element these types know, so reading it and
