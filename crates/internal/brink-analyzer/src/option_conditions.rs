@@ -1288,6 +1288,7 @@ mod tests {
             includes: _,
             module: _,
             joins_weave: _,
+            temps_by_name: _,
             imports: _,
             visibility: _,
             was_directives: _,

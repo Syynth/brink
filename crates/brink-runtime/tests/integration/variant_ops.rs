@@ -43,6 +43,7 @@ fn story_with(root_ops: &[Opcode], alts: &[(DefinitionId, i32)]) -> StoryData {
         param_count: 0,
         params: vec![],
         local: false,
+        temp_names: Vec::new(),
     }];
     for (id, path_hash) in alts {
         containers.push(ContainerDef {
@@ -55,6 +56,7 @@ fn story_with(root_ops: &[Opcode], alts: &[(DefinitionId, i32)]) -> StoryData {
             param_count: 0,
             params: vec![],
             local: false,
+            temp_names: Vec::new(),
         });
     }
     StoryData {

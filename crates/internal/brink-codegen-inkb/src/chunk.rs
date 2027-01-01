@@ -150,6 +150,7 @@ mod tests {
                 param_count: 0,
                 params: Vec::new(),
                 local: false,
+                temp_names: Vec::new(),
             },
             relocations,
         }

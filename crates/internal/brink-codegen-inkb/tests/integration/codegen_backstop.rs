@@ -53,7 +53,7 @@ fn program_with_root_body(body: Vec<lir::Stmt>) -> lir::Program {
             body,
             children: Vec::new(),
             counting_flags: CountingFlags::empty(),
-            temp_slot_count: 0,
+            temps: Vec::new(),
             label: None,
             inline: false,
             is_function: false,

@@ -58,6 +58,7 @@ fn push_container_with_bytecode(story: &mut StoryData, hash: u64, ops: &[Opcode]
         param_count: 0,
         params: Vec::new(),
         local: false,
+        temp_names: Vec::new(),
     });
     story.line_tables.push(ScopeLineTable {
         scope_id: id,

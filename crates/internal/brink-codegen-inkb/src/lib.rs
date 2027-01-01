@@ -872,6 +872,7 @@ fn walk_container(
                 is_ref: p.is_ref,
             })
             .collect(),
+        temp_names: container.temps.clone(),
         local: container.local,
     };
     state.chunks.push(ContainerChunk { def, relocations });

@@ -90,7 +90,7 @@ fn visibility_section_omitted_when_empty() {
             .iter()
             .any(|s| s.kind == SectionKind::Visibility)
     );
-    assert_eq!(index.version, 11);
+    assert_eq!(index.version, 12);
 }
 
 // ── v4 collection value encoding (#526) ─────────────────────────────────────
@@ -783,9 +783,9 @@ fn strict_reader_rejects_any_other_version() {
     let data = i001_data();
     let mut buf = Vec::new();
     write_inkb(&data, &mut buf);
-    assert!(read_inkb(&buf).is_ok(), "v11 buffer reads cleanly");
+    assert!(read_inkb(&buf).is_ok(), "v12 buffer reads cleanly");
 
-    for version in [10, 12] {
+    for version in [11, 13] {
         // The on-wire version field is bytes 4..6, LE.
         buf[4] = version;
         buf[5] = 0;
@@ -926,7 +926,7 @@ fn index_parsing() {
     write_inkb(&data, &mut buf);
 
     let index = read_inkb_index(&buf).unwrap();
-    assert_eq!(index.version, 11);
+    assert_eq!(index.version, 12);
     assert_eq!(index.file_size as usize, buf.len());
     assert_eq!(index.sections.len(), 14);
 
@@ -1192,6 +1192,7 @@ fn roundtrip_line_entry_with_audio_ref() {
             param_count: 0,
             params: vec![],
             local: false,
+            temp_names: Vec::new(),
         }],
         line_tables: vec![ScopeLineTable {
             scope_id,
@@ -1289,6 +1290,7 @@ fn roundtrip_line_part_span() {
             param_count: 0,
             params: vec![],
             local: false,
+            temp_names: Vec::new(),
         }],
         line_tables: vec![ScopeLineTable {
             scope_id,
@@ -1376,6 +1378,7 @@ fn roundtrip_line_flags_for_template_content() {
             param_count: 0,
             params: vec![],
             local: false,
+            temp_names: Vec::new(),
         }],
         line_tables: vec![ScopeLineTable {
             scope_id,
@@ -1465,6 +1468,7 @@ fn container_param_count_mismatch_is_a_decode_error() {
             slot: 0,
         }],
         local: false,
+        temp_names: Vec::new(),
     };
 
     let mut buf = Vec::new();

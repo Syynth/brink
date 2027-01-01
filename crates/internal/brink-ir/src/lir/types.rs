@@ -249,10 +249,13 @@ pub struct Container {
     /// Nested child containers (stitches, choice targets, gathers).
     pub children: Vec<Container>,
     pub counting_flags: CountingFlags,
-    /// Total temp slot count for this scope. Only meaningful on scope
-    /// roots (knots/functions). Child containers share the parent's
-    /// call frame and use slots from this same pool.
-    pub temp_slot_count: u16,
+    /// The temps of this scope, by slot: the name that each shares with other
+    /// knots' temps, or `None` for one that is private to this scope
+    /// ([`hir::Knot::temps_by_name`](crate::hir::Knot::temps_by_name)).
+    ///
+    /// Only meaningful on the root and on knots. Child containers, stitches
+    /// included, use the slots of their knot.
+    pub temps: Vec<Option<NameId>>,
     /// The author's label, when the container has one: `loop` in `- (loop)`,
     /// `ask` in `* (ask) …`. A gather's `name` is the same text; a choice's
     /// `name` is its number.

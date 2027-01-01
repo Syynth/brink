@@ -1,0 +1,116 @@
+{
+  "steps": [
+    {
+      "text": "n is 3\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "8 6\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "n is 6, k is k\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "Still 6.\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "n is 7, k is k\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "a 0 a0\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "b 1 b1\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {
+        "steps": 1
+      },
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "a 0 b1\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "b 1 b1\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {
+        "steps": 2
+      },
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "a 0 b1\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "b 1 b1\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {
+        "steps": 3
+      },
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "a 0 b1\n",
+      "tags": [],
+      "outcome": "Ended",
+      "variable_changes": {
+        "steps": 4
+      },
+      "visit_changes": {},
+      "turn_index": 0
+    }
+  ],
+  "outcome": "Ended",
+  "choice_path": [],
+  "initial_state": {
+    "variables": {
+      "steps": 0
+    },
+    "turn_index": 0
+  }
+}
