@@ -199,7 +199,7 @@ pub fn try_recognize_variant(
 ///
 /// Returns `(has_leading_glue, stripped_content, has_trailing_glue)`.
 /// An interior glue is inert only when visible literal text comes before
-/// it in the interior: the runtime's glue walks back over whitespace and
+/// it in the interior, and something other than a last space after it: the runtime's glue walks back over whitespace and
 /// blank values to the previous line's newline (#3535), and visible text
 /// stops it. Any other interior glue is kept (issue #3695: `{e}<> b`, with
 /// `e` empty, joins the line before), which blocks recognition, so the
@@ -227,7 +227,7 @@ pub fn strip_boundary_glue(content: &hir::Content) -> (bool, hir::Content, bool)
     // Any other interior glue is kept (it blocks recognition).
     let interior = &parts[start..end];
     let mut merged_parts: Vec<hir::ContentPart> = Vec::with_capacity(interior.len());
-    for part in interior {
+    for (i, part) in interior.iter().enumerate() {
         match part {
             hir::ContentPart::Glue => {
                 // Pending: whether it is inert is settled when the next part
@@ -237,7 +237,10 @@ pub fn strip_boundary_glue(content: &hir::Content) -> (bool, hir::Content, bool)
             hir::ContentPart::Text(s) => {
                 // A pending glue with visible text before it is inert: drop it
                 // and merge into the text before when there is one.
-                let inert_glue = matches!(merged_parts.last(), Some(hir::ContentPart::Glue))
+                // With only a space after it, it still joins the next line.
+                let ends_line = i + 1 == interior.len() && brink_format::is_blank(s);
+                let inert_glue = !ends_line
+                    && matches!(merged_parts.last(), Some(hir::ContentPart::Glue))
                     && merged_parts.iter().any(
                         |p| matches!(p, hir::ContentPart::Text(t) if !brink_format::is_blank(t)),
                     );

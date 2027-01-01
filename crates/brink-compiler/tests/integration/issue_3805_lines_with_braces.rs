@@ -388,6 +388,31 @@ fn a_branch_entry_has_no_leading_space() {
     }
 }
 
+/// Issue #3937: a space is text in a branch that has nothing else, too.
+#[test]
+fn a_branch_of_only_a_space_shows_it() {
+    for (line, shown) in [
+        ("p{n: }y", &["p y", "w"][..]),
+        ("p{n: |b}y", &["p y", "w"]),
+        ("p{n == 2:b| }y", &["p y", "w"]),
+        ("p{n == 2:b|}y", &["py", "w"]),
+        ("p{& |b}y", &["p y", "w"]),
+        ("p{n: }{n: }y", &["p y", "w"]),
+        ("p {n: } y", &["p y", "w"]),
+        ("p{n: }", &["p", "w"]),
+        ("p{n: }\n<>y", &["p y", "w"]),
+        ("p{n: }-> k", &["p K."]),
+        ("p{n:{n}<> }", &["p1 w"]),
+        ("p{n: # t}y", &["p y #t", "w"]),
+        ("p{n:# t}y", &["py #t", "w"]),
+        ("{n: # t}y", &["y #t", "w"]),
+        ("* go{n: }y", &["<go y>", "go y", "w"]),
+        ("~ temp s = \"a{n: }b\"\n{s}", &["a b", "w"]),
+    ] {
+        assert_eq!(ink(line), shown, "{line}");
+    }
+}
+
 /// Issue #3811: the space at a branch's start shows in `.brink` as in ink.
 #[test]
 fn a_branch_keeps_its_leading_space() {
