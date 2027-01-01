@@ -9,7 +9,7 @@
 use brink_syntax::ParseError;
 use brink_syntax::syntax_kind::SyntaxKind;
 use brink_syntax::{SyntaxNode, SyntaxToken};
-use rowan::NodeOrToken;
+use rowan::{NodeOrToken, TextSize};
 
 use crate::depth::{build_line_starts, line_for_offset};
 
@@ -68,6 +68,9 @@ pub(crate) struct ClassifiedLine {
     pub(crate) start: usize,
     /// Byte offset one past the end of this line (excluding newline).
     pub(crate) end: usize,
+    /// [`end`](Self::end) without the spaces at the end of the line, unless the
+    /// story prints them.
+    pub(crate) text_end: usize,
     /// Indentation depth from HIR structure.
     pub(crate) depth: u32,
     /// The `LOGIC_LINE` CST node for a [`LineKind::LogicBlock`] or
@@ -109,6 +112,7 @@ pub(crate) fn classify_lines(
                 kind: LineKind::Blank,
                 start,
                 end,
+                text_end: text_end(source, root, start, end),
                 depth: depth_map.get(i).copied().unwrap_or(0),
                 cst_node: None,
             }
@@ -132,6 +136,34 @@ pub(crate) fn classify_lines(
     }
 
     lines
+}
+
+/// Where the line from `start` to `end` ends without the spaces at its end.
+/// Two kinds of those are printed and have to stay (#3908): the ones after a
+/// choice's text or its `]`, and an escaped one (`\\ `).
+fn text_end(source: &str, root: &SyntaxNode, start: usize, end: usize) -> usize {
+    let trimmed = start + source[start..end].trim_end().len();
+    let printed = || {
+        let last = root
+            .token_at_offset(TextSize::try_from(end).ok()?)
+            .left_biased()?;
+        let text = last.parent()?;
+        let printed = last.kind() == SyntaxKind::WHITESPACE
+            && match text.kind() {
+                SyntaxKind::ESCAPE => true,
+                SyntaxKind::TEXT => matches!(
+                    text.parent()?.kind(),
+                    SyntaxKind::CHOICE_START_CONTENT | SyntaxKind::CHOICE_INNER_CONTENT
+                ),
+                _ => false,
+            };
+        Some(printed)
+    };
+    if trimmed < end && printed() == Some(true) {
+        end
+    } else {
+        trimmed
+    }
 }
 
 /// Mark lines inside block comments as `BlockComment`.
@@ -443,6 +475,7 @@ fn mark_verbatim_span(node: &SyntaxNode, line_starts: &[usize], lines: &mut [Cla
     // indentation (review finding on #610).
     lines[start_line].start = line_starts[start_line];
     lines[start_line].end = range.end().into();
+    lines[start_line].text_end = lines[start_line].end;
     lines[start_line].cst_node = None;
     let last = end_line.min(lines.len() - 1);
     for line in &mut lines[start_line + 1..=last] {
