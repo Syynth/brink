@@ -14,8 +14,10 @@ mod types;
 use std::collections::HashMap;
 
 use crate::SyntaxKind::{
-    self, BLOCK_COMMENT, COLON, COMMA, EOF, ERROR, FLOAT, IDENT, INTEGER, KW_FALSE, KW_TRUE,
-    L_BRACE, L_PAREN, LINE_COMMENT, NEWLINE, PIPE, QUOTE, R_BRACE, R_PAREN,
+    self, BLOCK_COMMENT, COLON, COMMA, EOF, ERROR, FLOAT, IDENT, INTEGER, KW_AND, KW_CYCLE,
+    KW_DONE, KW_END, KW_EXTERNAL, KW_FALSE, KW_HAS, KW_HASNT, KW_IMPORT, KW_INCLUDE, KW_MOD,
+    KW_ONCE, KW_OR, KW_REF, KW_SHUFFLE, KW_STOPPING, KW_TODO, KW_TRUE, L_BRACE, L_PAREN,
+    LINE_COMMENT, NEWLINE, PIPE, QUOTE, R_BRACE, R_PAREN,
 };
 // `IDENT` above is also used by `at_kw_text`/`nth_text` (soft-keyword lookup).
 use crate::lexer::{self, Mode};
@@ -125,11 +127,43 @@ pub(crate) struct Parser<'t, 'c> {
 
 #[derive(Clone, Copy)]
 struct Token<'t> {
+    /// What the parser sees. `IDENT` for a [contextual keyword](is_contextual).
     kind: SyntaxKind,
+    /// What the lexer found, so a keyword is always that here.
+    lexed: SyntaxKind,
     text: &'t str,
     /// For an `L_BRACE`, which delimiter its `{…}` has: `PIPE`, `COLON` or
     /// `EOF` for neither. See [`build_brace_scan`](Parser::build_brace_scan).
     brace_scan: SyntaxKind,
+}
+
+/// The keywords that ink only reads as such in one place, and that are names
+/// like any other elsewhere: `VAR cycle = 3`, `{once|twice}`, `{and and or}`.
+///
+/// To the parser they're an `IDENT`. Where one can be a keyword, the parser
+/// asks for it with [`Parser::keyword`] and takes it with
+/// [`Parser::bump_keyword`], so the tree has the keyword's own kind only where
+/// it is one.
+fn is_contextual(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        KW_AND
+            | KW_OR
+            | KW_MOD
+            | KW_HAS
+            | KW_HASNT
+            | KW_ONCE
+            | KW_CYCLE
+            | KW_SHUFFLE
+            | KW_STOPPING
+            | KW_DONE
+            | KW_END
+            | KW_REF
+            | KW_TODO
+            | KW_INCLUDE
+            | KW_EXTERNAL
+            | KW_IMPORT
+    )
 }
 
 impl<'t> Parser<'t, 'static> {
@@ -170,7 +204,8 @@ impl<'t, 'c> Parser<'t, 'c> {
                 self.non_trivia.push(self.tokens.len());
             }
             self.tokens.push(Token {
-                kind,
+                kind: if is_contextual(kind) { IDENT } else { kind },
+                lexed: kind,
                 text,
                 brace_scan,
             });
@@ -328,6 +363,17 @@ impl<'t, 'c> Parser<'t, 'c> {
         self.nth_token(n).map_or(EOF, |token| token.kind)
     }
 
+    /// The current token as the keyword it may be. Like [`current`](Self::current),
+    /// but a [contextual keyword](is_contextual) isn't an `IDENT` here.
+    fn keyword(&self) -> SyntaxKind {
+        self.nth_keyword(0)
+    }
+
+    /// [`keyword`](Self::keyword) for the `n`-th token ahead.
+    fn nth_keyword(&self, n: usize) -> SyntaxKind {
+        self.nth_token(n).map_or(EOF, |token| token.lexed)
+    }
+
     fn nth_token(&self, n: usize) -> Option<&Token<'t>> {
         let index = self.non_trivia.len().checked_sub(n + 1)?;
         self.tokens.get(self.non_trivia[index])
@@ -430,6 +476,15 @@ impl<'t, 'c> Parser<'t, 'c> {
         }
     }
 
+    /// [`bump`](Self::bump) a token that is a keyword here.
+    fn bump_keyword(&mut self) {
+        if let Some(mut token) = self.pop_front() {
+            self.mode.advance(token.kind);
+            token.kind = token.lexed;
+            self.emit(token);
+        }
+    }
+
     fn emit(&mut self, token: Token<'t>) {
         self.builder
             .token(rowan::SyntaxKind(token.kind as u16), token.text);
@@ -524,7 +579,8 @@ impl<'t, 'c> Parser<'t, 'c> {
         let (mut braces, mut parens) = (0u32, 0u32);
         let mut previous = L_BRACE;
         for token in self.tokens.iter().rev() {
-            let kind = token.kind;
+            // `and` and the like aren't a value, so a string can follow.
+            let kind = token.lexed;
             if kind.is_trivia() {
                 continue;
             }

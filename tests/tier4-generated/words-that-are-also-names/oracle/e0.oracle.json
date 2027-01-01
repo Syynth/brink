@@ -1,0 +1,82 @@
+{
+  "steps": [
+    {
+      "text": "3 0 20 9 7 seen\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {
+        "ref": 20
+      },
+      "visit_changes": {
+        "once": 1
+      },
+      "turn_index": 0
+    },
+    {
+      "text": "true true true hasnt\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "3 4\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "three\n",
+      "tags": [],
+      "outcome": {
+        "Choices": {
+          "presented": [
+            {
+              "text": "2",
+              "index": 0,
+              "tags": []
+            }
+          ],
+          "selected": 0
+        }
+      },
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "chosen 1\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "gathered 1\n",
+      "tags": [],
+      "outcome": "Ended",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    }
+  ],
+  "outcome": "Ended",
+  "choice_path": [
+    0
+  ],
+  "initial_state": {
+    "variables": {
+      "cycle": 3,
+      "and": true,
+      "mod": 2,
+      "ref": 1,
+      "TODO": 7,
+      "or": "hasnt"
+    },
+    "turn_index": 0
+  }
+}

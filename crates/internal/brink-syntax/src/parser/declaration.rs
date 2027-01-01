@@ -29,7 +29,7 @@ use super::types::{at_type_annotation, type_annotation, type_expr};
 /// `include_no_whitespace_after_keyword` in `tests/declaration/cst.rs`.
 pub(crate) fn include_statement(p: &mut Parser<'_, '_>) {
     p.start_node(INCLUDE_STMT);
-    p.bump(); // KW_INCLUDE
+    p.bump_keyword(); // KW_INCLUDE
     p.skip_ws();
 
     // file_path: everything until the line ends, or a comment starts
@@ -75,7 +75,7 @@ pub(crate) fn include_statement(p: &mut Parser<'_, '_>) {
 /// token with zero whitespace and the zero-ws case can't be driven there.
 pub(crate) fn import_statement(p: &mut Parser<'_, '_>) {
     p.start_node(IMPORT_STMT);
-    p.bump(); // KW_IMPORT
+    p.bump_keyword(); // KW_IMPORT
     p.skip_ws();
 
     if p.at(L_BRACE) {
@@ -171,7 +171,7 @@ fn import_module(p: &mut Parser<'_, '_>) {
 /// `tests/declaration/cst.rs`.
 pub(crate) fn external_declaration(p: &mut Parser<'_, '_>) {
     p.start_node(EXTERNAL_DECL);
-    p.bump(); // KW_EXTERNAL
+    p.bump_keyword(); // KW_EXTERNAL
     p.skip_ws();
     // Ink keywords are contextual — an external may be named after an operator
     // keyword (e.g. `EXTERNAL has(item)`). C# `IdentifierWithMetadata` imposes
@@ -497,7 +497,7 @@ pub(crate) fn at_struct_decl(p: &Parser<'_, '_>) -> bool {
 /// Returns `true` if the current token starts a declaration.
 pub(crate) fn at_declaration(p: &Parser<'_, '_>) -> bool {
     matches!(
-        p.current(),
+        p.keyword(),
         KW_INCLUDE | KW_IMPORT | KW_EXTERNAL | KW_VAR | KW_CONST | KW_LIST
     )
 }
@@ -508,14 +508,14 @@ pub(crate) fn at_declaration(p: &Parser<'_, '_>) -> bool {
 /// them still belongs to the body they're in.
 pub(crate) fn at_inline_declaration(p: &Parser<'_, '_>) -> bool {
     matches!(
-        p.current(),
+        p.keyword(),
         KW_VAR | KW_CONST | KW_LIST | KW_EXTERNAL | KW_INCLUDE
     )
 }
 
 /// Dispatch to the correct declaration parser.
 pub(crate) fn declaration(p: &mut Parser<'_, '_>) {
-    match p.current() {
+    match p.keyword() {
         KW_INCLUDE => include_statement(p),
         KW_IMPORT => import_statement(p),
         KW_EXTERNAL => external_declaration(p),
