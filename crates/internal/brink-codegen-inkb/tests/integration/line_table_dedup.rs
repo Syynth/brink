@@ -80,7 +80,7 @@ fn container(cid: DefinitionId, kind: lir::ContainerKind, body: Vec<lir::Stmt>) 
         children: Vec::new(),
         counting_flags: CountingFlags::VISITS,
         temp_slot_count: 0,
-        labeled: false,
+        label: None,
         inline: false,
         is_function: false,
         local: false,

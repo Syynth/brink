@@ -931,6 +931,10 @@ No re-linking. The `LinkedBinary` is reused. Running story instances that refere
 Key semantics from the reference C# ink implementation relevant to execution:
 
 - **Visit counting:** per-container granularity. Any container (knot, stitch, gather, choice target) can independently track visits and turn indices. `countingAtStartOnly` prevents overcounting on mid-container re-entry.
+  - **A target written in the source** (`-> shop.counter`, a tunnel, a thread, a call): visits the target and every knot and stitch around it that the story isn't already in. So `-> shop.counter` also visits `shop`, and a stitch that diverts to itself isn't visited again. A labelled gather or choice counts each time it's entered at its start, also from inside.
+  - **A target that comes from a value** (`-> x`, `-> x ->`, `<- x`, `->-> a`): visits the target every time, and nothing around it.
+  - **A jump by the host** leaves every knot first, so it always visits the target and what is around it.
+  - Not reproduced: when a labelled gather starts with another label (`- (out)` and then `- - (in)`), ink also counts `out` for a divert to `in`.
 - **Stitch fall-through:** stitches do NOT fall through to each other at execution time. Only the first stitch is reachable via the implicit divert; all others require explicit `-> stitch_name`.
 - **Choices inside conditional blocks:** at runtime, choices inside conditionals participate in the outer choice point via loose end propagation (matching the reference compiler's `Weave.cs` `PassLooseEndsToAncestors`). The HIR keeps conditional blocks opaque; codegen/runtime handles the weave transparency.
 

@@ -337,7 +337,9 @@ fn step_impl<R: crate::rng::StoryRng>(
         Opcode::GotoVariable => {
             let val = flow.pop_value()?;
             if let Value::DivertTarget(id) = val {
-                goto_target(flow, program, context, id)?;
+                let target = program.resolve(id)?;
+                count_visit(program, context, &target);
+                move_to(flow, program, &target)?;
             } else {
                 return Err(RuntimeError::TypeError(
                     "goto_variable requires DivertTarget".into(),
@@ -465,8 +467,13 @@ fn step_impl<R: crate::rng::StoryRng>(
         // ── Logic ───────────────────────────────────────────────────
         Opcode::Not => {
             let val = flow.pop_value()?;
-            flow.value_stack
-                .push(Value::Bool(!value_ops::is_truthy(&val)?));
+            let negated = !value_ops::is_truthy(&val)?;
+            // ink answers with a number for a list, and with a bool otherwise.
+            flow.value_stack.push(if matches!(val, Value::List(_)) {
+                Value::Int(i32::from(negated))
+            } else {
+                Value::Bool(negated)
+            });
         }
         Opcode::And => binary(flow, program, BinaryOp::And)?,
         Opcode::Or => binary(flow, program, BinaryOp::Or)?,
@@ -727,7 +734,17 @@ fn step_impl<R: crate::rng::StoryRng>(
             tunnel_call(flow, program, context, stats, &program.resolve(id)?)?;
         }
         Opcode::ThreadCall(id) => {
-            thread_call(flow, program, stats, &program.resolve(id)?)?;
+            thread_call(flow, program, context, stats, &program.resolve(id)?)?;
+        }
+        Opcode::ThreadCallVariable => {
+            let Value::DivertTarget(id) = flow.pop_value()? else {
+                return Err(RuntimeError::TypeError(
+                    "thread_call_variable requires DivertTarget".into(),
+                ));
+            };
+            let target = program.resolve(id)?;
+            count_visit(program, context, &target);
+            start_thread(flow, program, stats, &target)?;
         }
         Opcode::TunnelCallVariable => {
             let val = flow.pop_value()?;
@@ -994,6 +1011,7 @@ fn step_impl<R: crate::rng::StoryRng>(
                     container_idx: idx,
                     offset,
                 });
+                count_visit(program, context, &program.resolve(id)?);
                 Some((idx, offset))
             } else {
                 None
@@ -3233,7 +3251,7 @@ fn step_target(
         TargetKind::EnterContainer => enter_container(flow, program, context, target)?,
         TargetKind::Call => call_function(flow, program, context, stats, target)?,
         TargetKind::TunnelCall => tunnel_call(flow, program, context, stats, target)?,
-        TargetKind::ThreadCall => thread_call(flow, program, stats, target)?,
+        TargetKind::ThreadCall => thread_call(flow, program, context, stats, target)?,
         TargetKind::BeginChoice(flags) => {
             handle_begin_choice(flow, program, context, stats, flags, target)?;
         }
@@ -3242,6 +3260,11 @@ fn step_target(
 }
 
 /// Count a visit to `target`'s container if it counts visits.
+///
+/// This is ink's rule for a container that the story flows into, and for a
+/// target that comes from a value (`-> x`, `-> x ->`, `->-> a`): only the
+/// target is visited, and always. For a target written in the source, see
+/// [`count_divert`].
 fn count_visit(
     program: &Program,
     context: &mut (impl ContextAccess + ?Sized),
@@ -3251,6 +3274,45 @@ fn count_visit(
     if counting_flags.contains(CountingFlags::VISITS) {
         context.increment_visit(target.id);
         context.set_turn_count(target.id, context.turn_index());
+    }
+}
+
+/// Count the visits of a divert, tunnel, thread or call whose target is written
+/// in the source, before the story moves.
+///
+/// ink visits the target and every knot and stitch around it that the story
+/// isn't already in: `-> shop.counter` visits `shop` too, and a stitch that
+/// diverts to itself isn't visited again. A labelled gather or choice counts
+/// each time it's entered at its start, also from inside.
+fn count_divert(
+    flow: &Flow,
+    program: &Program,
+    context: &mut (impl ContextAccess + ?Sized),
+    target: &LinkedTarget,
+) {
+    let open = flow.current_thread().call_stack.top_containers();
+    let container = program.container(target.container_idx);
+
+    if container.scope_id != target.id {
+        let counts = container
+            .counting_flags
+            .contains(CountingFlags::COUNT_START_ONLY)
+            && target.offset == 0
+            || !open.iter().any(|p| p.container_idx == target.container_idx);
+        if counts {
+            count_visit(program, context, target);
+        }
+    }
+
+    let left = open
+        .last()
+        .map_or([None; 2], |p| program.container(p.container_idx).scopes);
+    for idx in container.scopes.into_iter().flatten() {
+        let scope = program.container(idx);
+        if !left.contains(&Some(idx)) && scope.counting_flags.contains(CountingFlags::VISITS) {
+            context.increment_visit(scope.id);
+            context.set_turn_count(scope.id, context.turn_index());
+        }
     }
 }
 
@@ -3284,7 +3346,7 @@ fn call_function(
     stats: &mut Stats,
     target: &LinkedTarget,
 ) -> Result<(), RuntimeError> {
-    count_visit(program, context, target);
+    count_divert(flow, program, context, target);
     let output_start = flow.output.mark();
     let current_pos = current_position(flow)?;
     let thread = flow.current_thread_mut();
@@ -3312,7 +3374,7 @@ fn tunnel_call(
     stats: &mut Stats,
     target: &LinkedTarget,
 ) -> Result<(), RuntimeError> {
-    count_visit(program, context, target);
+    count_divert(flow, program, context, target);
     let current_pos = current_position(flow)?;
     let thread = flow.current_thread_mut();
     thread.call_stack.push(
@@ -3329,6 +3391,18 @@ fn tunnel_call(
 
 /// `Opcode::ThreadCall`: fork the current thread into the target container.
 fn thread_call(
+    flow: &mut Flow,
+    program: &Program,
+    context: &mut (impl ContextAccess + ?Sized),
+    stats: &mut Stats,
+    target: &LinkedTarget,
+) -> Result<(), RuntimeError> {
+    count_divert(flow, program, context, target);
+    start_thread(flow, program, stats, target)
+}
+
+/// Fork the current thread into `target`, without counting any visits.
+fn start_thread(
     flow: &mut Flow,
     program: &Program,
     stats: &mut Stats,
@@ -3360,11 +3434,10 @@ fn thread_call(
     Ok(())
 }
 
-/// Transfer control to a divert target within the current call frame,
-/// incrementing visit/turn counts per the target container's counting flags.
-/// Used by the `Goto`/`GotoIf`/`GotoVariable` opcodes, and by
-/// `FlowInstance::choose_path_string` so a host-directed jump behaves
-/// exactly like an in-story `-> target` divert.
+/// Transfer control to a divert target within the current call frame, counting
+/// its visits ([`count_divert`]). Used by the `Goto`/`GotoIf` opcodes, and by
+/// `FlowInstance::choose_path_string` so a host-directed jump behaves exactly
+/// like an in-story `-> target` divert.
 pub(crate) fn goto_target(
     flow: &mut Flow,
     program: &Program,
@@ -3382,10 +3455,20 @@ fn goto_resolved(
     context: &mut (impl ContextAccess + ?Sized),
     target: &LinkedTarget,
 ) -> Result<(), RuntimeError> {
+    if flow.current_thread().call_stack.is_empty() {
+        return Err(RuntimeError::CallStackUnderflow);
+    }
+    count_divert(flow, program, context, target);
+    move_to(flow, program, target)
+}
+
+/// The move of a divert: put the current frame at `target`, without counting
+/// any visits.
+fn move_to(flow: &mut Flow, program: &Program, target: &LinkedTarget) -> Result<(), RuntimeError> {
     let LinkedTarget {
         container_idx,
         offset: byte_offset,
-        id,
+        ..
     } = *target;
 
     let stack = &mut flow.current_thread_mut().call_stack;
@@ -3401,11 +3484,6 @@ fn goto_resolved(
     //
     // If the target is NOT on the stack, clear the stack and push it —
     // this handles cross-knot gotos like `-> another_knot`.
-    let already_on_stack = stack
-        .top_containers()
-        .iter()
-        .any(|p| p.container_idx == container_idx);
-
     if let Some(pos) = stack
         .top_containers()
         .iter()
@@ -3417,24 +3495,6 @@ fn goto_resolved(
             container_idx,
             offset: byte_offset,
         });
-    }
-
-    // Increment visit count conditionally:
-    // - New container (not already on stack): always count.
-    // - Already on stack + COUNT_START_ONLY at offset 0: count (gather loops).
-    // - Already on stack without COUNT_START_ONLY: don't count (self-loops
-    //   in VISITS-only knots shouldn't inflate the visit counter).
-    let counting_flags = program.container(container_idx).counting_flags;
-    if counting_flags.contains(CountingFlags::VISITS) {
-        let should_count = if already_on_stack {
-            counting_flags.contains(CountingFlags::COUNT_START_ONLY) && byte_offset == 0
-        } else {
-            true
-        };
-        if should_count {
-            context.increment_visit(id);
-            context.set_turn_count(id, context.turn_index());
-        }
     }
 
     // A divert into a parameterized knot binds its arguments, but only when

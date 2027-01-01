@@ -160,13 +160,13 @@ fn golden_hash(bytes: &[u8]) -> u64 {
 /// not just fail to disagree with itself. Regenerate deliberately (never to
 /// silence a failure without understanding why the bytes changed) by
 /// printing `golden_hash(&buf_a)` and pasting the new value here. Last
-/// regenerated for the `.inkb` v9 header (the optimizer-only superinstruction
-/// opcodes, which codegen never emits — only the version byte moved).
-const EXPECTED_INK_HASH: u64 = 0x9fdc_c5c3_3d3b_e515;
+/// regenerated for the `.inkb` v11 header (`ThreadCallVariable`, which this
+/// fixture doesn't use — only the version byte moved).
+const EXPECTED_INK_HASH: u64 = 0xa8d7_c5ba_7bf8_0d94;
 
 /// Sibling of [`EXPECTED_INK_HASH`] for the native-surface fixture in
 /// `byte_identical_when_debug_info_off_native`.
-const EXPECTED_NATIVE_HASH: u64 = 0x5e0d_81e3_98cf_c727;
+const EXPECTED_NATIVE_HASH: u64 = 0xaa55_d36a_2e10_09c0;
 
 #[test]
 fn byte_identical_when_debug_info_off_ink() {

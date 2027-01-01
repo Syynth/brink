@@ -536,6 +536,7 @@ fn assert_opcode_variants_exhaustive(op: &Opcode) {
         | Opcode::ThreadCall(_)
         | Opcode::ThreadStart
         | Opcode::ThreadDone
+        | Opcode::ThreadCallVariable
         | Opcode::EmitLine(_, _)
         | Opcode::EmitLineNl(_, _)
         | Opcode::BinaryImm(_, _)

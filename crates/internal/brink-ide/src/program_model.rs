@@ -671,6 +671,7 @@ fn format_opcode(op: &Opcode, r: &Resolver) -> String {
         Opcode::ThreadCall(id) => format!("thread_call {}", r.path(*id)),
         Opcode::ThreadStart => "thread_start".to_owned(),
         Opcode::ThreadDone => "thread_done".to_owned(),
+        Opcode::ThreadCallVariable => "thread_call_variable".to_owned(),
 
         // Output
         Opcode::EmitLine(idx, slots) => format!("emit_line #{idx} {slots}"),

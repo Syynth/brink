@@ -590,9 +590,7 @@ fn lower_root_content_chunks(
         // sequence wrappers, the synthesized terminus) restarts per file, so
         // qualify them by the owning file — the same qualifier the stamping
         // pass gave this file's anonymous choice/gather containers. `ctx
-        // .scope_path` deliberately stays empty: it also drives author-label
-        // lookup (`LowerCtx::qualify_label`), and a root-level label is
-        // addressed by its bare name.
+        // .scope_path` stays empty, because the prefix already does its work.
         ids.set_path_prefix(hir::root_content_scope_path(
             file_paths.get(&file_id).map(String::as_str),
         ));
@@ -884,7 +882,7 @@ pub fn assemble_program(
         children: root_children,
         counting_flags: CountingFlags::empty(),
         temp_slot_count: root_temp_slots,
-        labeled: false,
+        label: None,
         inline: false,
         is_function: false,
         local: false,
@@ -1020,7 +1018,7 @@ fn lower_knot(
         children,
         counting_flags: CountingFlags::empty(),
         temp_slot_count: block_slot,
-        labeled: false,
+        label: None,
         inline: false,
         is_function: knot.is_function,
         local: knot.is_local,
@@ -1085,7 +1083,7 @@ fn lower_stitch(
         children,
         counting_flags: CountingFlags::empty(),
         temp_slot_count: 0,
-        labeled: false,
+        label: None,
         inline: false,
         is_function: false,
         local: stitch.is_local,
@@ -1211,7 +1209,7 @@ fn try_lower_variant_line(
                 children: Vec::new(),
                 counting_flags: CountingFlags::VISITS,
                 temp_slot_count: 0,
-                labeled: false,
+                label: None,
                 inline: false,
                 is_function: false,
                 local: false,
@@ -1366,11 +1364,6 @@ fn lower_block_with_children(
                     .as_ref()
                     .map_or_else(|| format!("g-{}", *gather_counter - 1), |l| l.text.clone());
 
-                let labeled_flag = labeled
-                    .label
-                    .as_ref()
-                    .is_some_and(|label| ctx.lookup_address_id(&label.text).is_some());
-
                 // Lower the labeled block's contents
                 let (mut inner_stmts, mut inner_children) =
                     lower_block_with_children(labeled, ctx, choice_counter, gather_counter);
@@ -1391,7 +1384,7 @@ fn lower_block_with_children(
                     children: inner_children,
                     counting_flags: CountingFlags::empty(),
                     temp_slot_count: 0,
-                    labeled: labeled_flag,
+                    label: labeled.label.as_ref().map(|l| l.text.clone()),
                     inline: true,
                     is_function: false,
                     local: false,
@@ -1479,7 +1472,7 @@ fn lower_block_with_children(
                             children: branch_children,
                             counting_flags: CountingFlags::empty(),
                             temp_slot_count: 0,
-                            labeled: false,
+                            label: None,
                             inline: false,
                             is_function: false,
                             local: false,
@@ -1561,7 +1554,7 @@ fn lower_block_with_children(
                             children: branch_children,
                             counting_flags: CountingFlags::empty(),
                             temp_slot_count: 0,
-                            labeled: false,
+                            label: None,
                             inline: false,
                             is_function: false,
                             local: false,
@@ -1594,7 +1587,7 @@ fn lower_block_with_children(
                     children: wrapper_children,
                     counting_flags: content::sequence_counting_flags(seq),
                     temp_slot_count: 0,
-                    labeled: false,
+                    label: None,
                     inline: false,
                     is_function: false,
                     local: false,
@@ -1807,12 +1800,6 @@ fn build_continuation_container(
         .as_ref()
         .map_or_else(|| format!("g-{gather_index}"), |l| l.text.clone());
 
-    // Check if the gather has a source-level label that resolves.
-    let labeled = continuation
-        .label
-        .as_ref()
-        .is_some_and(|label| ctx.lookup_address_id(&label.text).is_some());
-
     if continuation.stmts.is_empty() && continuation.label.is_none() {
         // Empty continuation with no label — the choice set is the last
         // thing in its enclosing block. At the story's root content this
@@ -1859,7 +1846,7 @@ fn build_continuation_container(
             children: Vec::new(),
             counting_flags: CountingFlags::empty(),
             temp_slot_count: 0,
-            labeled: false,
+            label: None,
             inline: false,
             is_function: false,
             local: false,
@@ -1885,7 +1872,7 @@ fn build_continuation_container(
         children,
         counting_flags: CountingFlags::empty(),
         temp_slot_count: 0,
-        labeled,
+        label: continuation.label.as_ref().map(|l| l.text.clone()),
         inline: false,
         is_function: false,
         local: false,
@@ -2119,12 +2106,6 @@ fn lower_choice_with_child(
         }
     }
 
-    // Check if the choice has a source-level label that resolves.
-    let labeled = choice
-        .label
-        .as_ref()
-        .is_some_and(|label| ctx.lookup_address_id(&label.text).is_some());
-
     let child_name = format!("c-{}", *choice_counter - 1);
     let child = lir::Container {
         id: target,
@@ -2140,7 +2121,7 @@ fn lower_choice_with_child(
             CountingFlags::VISITS | CountingFlags::COUNT_START_ONLY
         },
         temp_slot_count: 0,
-        labeled,
+        label: choice.label.as_ref().map(|l| l.text.clone()),
         inline: false,
         is_function: false,
         local: false,
@@ -2358,7 +2339,7 @@ fn apply_counting_flags_tree(
         // Labeled containers (gathers with labels like `- (loop)`) need
         // COUNT_START_ONLY so that self-goto loops correctly increment
         // the visit count in the runtime's goto_target handler.
-        if container.labeled {
+        if container.label.is_some() {
             container.counting_flags |= CountingFlags::COUNT_START_ONLY;
         }
     }
@@ -2698,7 +2679,7 @@ fn attach_root_final_gather(children: &mut Vec<lir::Container>, ids: &mut contex
         children: Vec::new(),
         counting_flags: CountingFlags::empty(),
         temp_slot_count: 0,
-        labeled: false,
+        label: None,
         inline: false,
         is_function: false,
         local: false,

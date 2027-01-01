@@ -105,7 +105,9 @@ pub(crate) const MAGIC: &[u8; 4] = b"INKB";
 /// dangerous direction is a v9 artifact read by a v10 runtime: its prologue
 /// would decode perfectly and re-bind parameters from an empty stack. The
 /// bump is what turns that into a hard rejection.
-pub(crate) const VERSION: u16 = 10;
+/// v11 added `ThreadCallVariable` (`0x5A`) for `<- x`, where `x` is a variable
+/// (#3901). Codegen emits it, where it used to emit `GotoVariable`.
+pub(crate) const VERSION: u16 = 11;
 /// Fixed-size preamble: magic + version + section count + reserved + file size + checksum.
 pub(crate) const HEADER_PREAMBLE: usize = 16;
 /// Each offset table entry: kind(1) + reserved(3) + offset(4)

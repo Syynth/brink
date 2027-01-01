@@ -126,3 +126,24 @@ fn a_speculation_reports_its_own_current_path() -> Res<()> {
     assert_eq!(story.current_path().as_deref(), Some("hall"));
     Ok(())
 }
+
+/// A label can be jumped to wherever it stands, and by the name the author
+/// wrote: inside a choice's body it used to be missing, and a choice was listed
+/// by its number, `hall.c-0` (#3902).
+#[test]
+fn labels_inside_choices_can_be_jumped_to() -> Res<()> {
+    let src = "=== hall ===\n* (ask) Ask\n  - - (again) Asked.\n  * * (deep) Dig\n      Dug.\n      -> DONE\n- -> DONE\n";
+    for (path, line) in [
+        ("hall.ask", "Ask\n"),
+        ("hall.again", "Asked.\n"),
+        ("hall.deep", "Dig\n"),
+    ] {
+        let mut story = story_from_source(src)?;
+        story.choose_path_string(path)?;
+        let Step::Line(first) = story.continue_single()? else {
+            return Err(format!("{path}: no line").into());
+        };
+        assert_eq!(first.text, line, "{path}");
+    }
+    Ok(())
+}

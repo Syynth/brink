@@ -833,10 +833,9 @@ fn walk_container(
     // emitter is alive; the entry is pushed after the emitter is consumed.
     let address_path_id: Option<NameId> = if is_scope_kind(container.kind) {
         name
-    } else if container.labeled {
-        let label = container.name.as_deref().unwrap_or("_anon");
+    } else if let Some(label) = &container.label {
         let qualified = if this_scope_path.is_empty() {
-            label.to_string()
+            label.clone()
         } else {
             format!("{this_scope_path}.{label}")
         };
