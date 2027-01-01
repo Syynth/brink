@@ -2140,6 +2140,10 @@ pub enum DiagnosticCode {
     /// `LIST` item's value, on either surface. A `flags` item's value is
     /// checked by the parser.
     E200,
+    /// An `INCLUDE` of a `.brink` file (#3864). The two languages can't
+    /// include each other (ruled 2026-07-19); in a `.brink` file, an `INCLUDE`
+    /// of anything is `E129`.
+    E201,
 }
 
 impl DiagnosticCode {
@@ -2352,6 +2356,7 @@ impl DiagnosticCode {
         Self::E198,
         Self::E199,
         Self::E200,
+        Self::E201,
     ];
 
     /// The stable string representation (e.g., `"E001"`).
@@ -2561,6 +2566,7 @@ impl DiagnosticCode {
             Self::E198 => "E198",
             Self::E199 => "E199",
             Self::E200 => "E200",
+            Self::E201 => "E201",
         }
     }
 
@@ -2901,6 +2907,7 @@ impl DiagnosticCode {
             Self::E198 => "text of a file included inside a knot or block never plays",
             Self::E199 => "`INCLUDE` under a choice",
             Self::E200 => "a whole number can be from -2147483648 to 2147483647",
+            Self::E201 => "an `.ink` file can't include a `.brink` file",
         }
     }
 
@@ -3323,6 +3330,7 @@ impl DiagnosticCode {
             "E198" => Some(Self::E198),
             "E199" => Some(Self::E199),
             "E200" => Some(Self::E200),
+            "E201" => Some(Self::E201),
             _ => None,
         }
     }

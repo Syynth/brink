@@ -826,6 +826,7 @@ name = "brink-frontend-ink"
 version = "0.0.17"
 dependencies = [
  "brink-ir",
+ "brink-source-tree",
  "brink-syntax",
  "rowan",
 ]

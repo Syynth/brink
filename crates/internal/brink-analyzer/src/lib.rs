@@ -823,6 +823,7 @@ pub fn whole_project_diagnostics(
     if needs_effects {
         let rows = infer::effects_project(&hir_inputs, index, resolutions, host.manifest);
         let scopes = import_scopes(&effects_files, index);
+        let methods = ufcs::to_lir_lookup(&ufcs_table);
         for &(file_id, hir) in &effects_files {
             // Import-scoped resolution (issue #881, the T2 follow-up to
             // M-2d/#790): the assertion's own `reads`/`writes`/`calls` clause
@@ -839,7 +840,14 @@ pub fn whole_project_diagnostics(
             // The `await` purity gate resolves each condition's calls through
             // this file's own resolution records (`resolutions` carries file
             // provenance, filtered inside `await_purity::check`).
-            diagnostics.extend(await_purity::check(file_id, hir, index, resolutions, &rows));
+            diagnostics.extend(await_purity::check(
+                file_id,
+                hir,
+                index,
+                resolutions,
+                &methods,
+                &rows,
+            ));
             // The NS-A4 comparator-contract gate (E119) — same resolution
             // discipline, judging the comparators of `sort_by`/`sorted_by`
             // and the fn-value verb trio's callbacks (`map`/`filter`/

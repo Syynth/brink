@@ -21,7 +21,11 @@
 //! ([`crate::infer::intrinsic_effects`], issue #1128): a draw-bearing
 //! (`await chance(0.5)`) or fault-bearing (`await pop(a)`) intrinsic
 //! directly in the condition is rejected exactly like a callee whose row
-//! carries those atoms. A bare fn-value *reference* used as a dynamic
+//! carries those atoms. A method call (`await xs.pop() == some(1)`) is judged
+//! as the free call that `ufcs` says it stands for (#3896). Passing something
+//! as a `ref` argument counts as a write, as it does in a row. So does calling
+//! a function value, from a variable or a field: nothing says what it does.
+//! A bare fn-value *reference* used as a dynamic
 //! condition (`await some_fn_value`, no call syntax) contributes no call
 //! atom and is read-only by construction — spec §3 lists it as a valid
 //! form, so it is never flagged.
@@ -33,8 +37,9 @@
 use std::collections::BTreeMap;
 
 use brink_format::DefinitionId;
+use brink_ir::lir::{UfcsLookup, UfcsVerdict};
 use brink_ir::{
-    Block, BlockStmt, Diagnostic, DiagnosticCode, Expr, FileId, HirFile, ResolutionMap, Stmt,
+    Block, BlockStmt, Diagnostic, DiagnosticCode, Expr, FileId, HirFile, Path, ResolutionMap, Stmt,
     SymbolIndex, SymbolKind,
 };
 use rowan::TextRange;
@@ -50,20 +55,13 @@ pub fn check(
     hir: &HirFile,
     index: &SymbolIndex,
     resolutions: &ResolutionMap,
+    methods: &UfcsLookup,
     rows: &BTreeMap<DefinitionId, EffectRow>,
 ) -> Vec<Diagnostic> {
-    // This file's use-site → definition map, keyed by range (the same shape
-    // the effect harvester builds).
-    let by_range: BTreeMap<(u32, u32), DefinitionId> = resolutions
-        .iter()
-        .filter(|r| r.file == file)
-        .map(|r| ((r.range.start().into(), r.range.end().into()), r.target))
-        .collect();
-
     let ctx = Ctx {
         index,
         rows,
-        by_range,
+        callees: Callees::new(file, resolutions, methods),
     };
     let mut sites: Vec<AwaitSite<'_>> = Vec::new();
     for knot in &hir.knots {
@@ -124,13 +122,9 @@ pub fn condition_callees(
     file: FileId,
     hir: &HirFile,
     resolutions: &ResolutionMap,
+    methods: &UfcsLookup,
 ) -> std::collections::BTreeSet<DefinitionId> {
-    let by_range: BTreeMap<(u32, u32), DefinitionId> = resolutions
-        .iter()
-        .filter(|r| r.file == file)
-        .map(|r| ((r.range.start().into(), r.range.end().into()), r.target))
-        .collect();
-
+    let callees = Callees::new(file, resolutions, methods);
     let mut sites: Vec<AwaitSite<'_>> = Vec::new();
     for knot in &hir.knots {
         collect_block(&knot.body, &mut sites);
@@ -141,51 +135,47 @@ pub fn condition_callees(
 
     let mut out = std::collections::BTreeSet::new();
     for site in sites {
-        collect_call_callees(site.condition, &by_range, &mut out);
+        for_each_call(site.condition, &mut |path, _| {
+            if let Some(Callee::Def { def, .. }) = callees.of(path) {
+                out.insert(def);
+            }
+        });
     }
     out
 }
 
-fn collect_call_callees(
-    expr: &Expr,
-    by_range: &BTreeMap<(u32, u32), DefinitionId>,
-    out: &mut std::collections::BTreeSet<DefinitionId>,
-) {
+/// Call `f` for every call that evaluating `expr` makes, with its arguments.
+fn for_each_call(expr: &Expr, f: &mut dyn FnMut(&Path, &[Expr])) {
     match expr {
         Expr::Call(path, args) => {
-            let key = (path.range.start().into(), path.range.end().into());
-            if let Some(&def) = by_range.get(&key) {
-                out.insert(def);
-            }
+            f(path, args);
             for a in args {
-                collect_call_callees(a, by_range, out);
+                for_each_call(a, f);
             }
         }
-        Expr::Prefix(_, inner) | Expr::Postfix(inner, _) => {
-            collect_call_callees(inner, by_range, out);
-        }
+        Expr::Prefix(_, inner) | Expr::Postfix(inner, _) => for_each_call(inner, f),
         Expr::Infix(ie) => {
-            collect_call_callees(&ie.lhs, by_range, out);
-            collect_call_callees(&ie.rhs, by_range, out);
+            for_each_call(&ie.lhs, f);
+            for_each_call(&ie.rhs, f);
         }
         Expr::Index(idx) => {
-            collect_call_callees(&idx.base, by_range, out);
-            collect_call_callees(&idx.index, by_range, out);
+            for_each_call(&idx.base, f);
+            for_each_call(&idx.index, f);
         }
-        Expr::FieldAccess(fa) => collect_call_callees(&fa.base, by_range, out),
+        Expr::FieldAccess(fa) => for_each_call(&fa.base, f),
         Expr::Range(r) => {
-            collect_call_callees(&r.start, by_range, out);
-            collect_call_callees(&r.end, by_range, out);
+            for_each_call(&r.start, f);
+            for_each_call(&r.end, f);
         }
         Expr::ArrayLiteral(a) => {
             for e in &a.elements {
-                collect_call_callees(e, by_range, out);
+                for_each_call(e, f);
             }
         }
         Expr::MapLiteral(m) => {
             for (k, v) in &m.entries {
-                collect_call_callees(k, by_range, out);
-                collect_call_callees(v, by_range, out);
+                for_each_call(k, f);
+                for_each_call(v, f);
             }
         }
         // A struct-construction condition (`await Flag#{on: f()}`) evaluates
@@ -194,15 +184,17 @@ fn collect_call_callees(
         // `Name` keys are not expressions.
         Expr::StructLiteral(sl) => {
             for (_, v) in &sl.fields {
-                collect_call_callees(v, by_range, out);
+                for_each_call(v, f);
             }
         }
-        // Neither fn-value shape is recursed: a `FnLiteral`'s target and a
-        // lambda's body (issue #1685) are not invoked during condition
-        // re-evaluation, only the surrounding expression is. `Fragment`
-        // (issue #1839) is never a syntactic part of an `await` condition
-        // either — block capture only ever appears inside a `Stmt::Content`
-        // a claim/dispatch rewrite produces.
+        // A bare `Path`, including a fn-value reference used as a dynamic
+        // condition, is read-only by construction (spec §3). Neither fn-value
+        // shape is recursed: a `FnLiteral`'s target and a lambda's body (issue
+        // #1685) are not invoked during condition re-evaluation, only the
+        // surrounding expression is. `Fragment` (issue #1839) is never a
+        // syntactic part of an `await` condition either — block capture only
+        // ever appears inside a `Stmt::Content` a claim/dispatch rewrite
+        // produces.
         Expr::Int(_)
         | Expr::Float(_)
         | Expr::Bool(_)
@@ -218,6 +210,70 @@ fn collect_call_callees(
     }
 }
 
+/// What a call in a condition calls.
+enum Callee<'a> {
+    /// A definition. `receiver` is 1 for a method call, whose receiver is the
+    /// definition's first argument, and 0 otherwise.
+    Def { def: DefinitionId, receiver: usize },
+    /// A built-in function, with `receiver` as above.
+    BuiltIn { name: &'a str, receiver: usize },
+    /// The function that a struct's field holds.
+    Field,
+}
+
+/// What each call in one file calls.
+struct Callees<'a> {
+    file: FileId,
+    by_range: BTreeMap<(u32, u32), DefinitionId>,
+    methods: &'a UfcsLookup,
+}
+
+impl<'a> Callees<'a> {
+    fn new(file: FileId, resolutions: &ResolutionMap, methods: &'a UfcsLookup) -> Self {
+        let by_range = resolutions
+            .iter()
+            .filter(|r| r.file == file)
+            .map(|r| ((r.range.start().into(), r.range.end().into()), r.target))
+            .collect();
+        Self {
+            file,
+            by_range,
+            methods,
+        }
+    }
+
+    /// `None` for a name that is an error elsewhere.
+    fn of<'p>(&self, path: &'p Path) -> Option<Callee<'p>>
+    where
+        'a: 'p,
+    {
+        let (start, end) = (path.range.start().into(), path.range.end().into());
+        match self.methods.get(self.file, path.range) {
+            Some(UfcsVerdict::FieldCall) => Some(Callee::Field),
+            Some(UfcsVerdict::FreeFnDesugar { target } | UfcsVerdict::FreeFnAutoRef { target }) => {
+                Some(Callee::Def {
+                    def: *target,
+                    receiver: 1,
+                })
+            }
+            Some(UfcsVerdict::PreludeDesugar { name }) => {
+                Some(Callee::BuiltIn { name, receiver: 1 })
+            }
+            None => match (self.by_range.get(&(start, end)), path.segments.as_slice()) {
+                (Some(&def), _) => Some(Callee::Def { def, receiver: 0 }),
+                // A definition of the same name always wins, so this is a
+                // built-in function (`infer::body::infer_intrinsic` goes by
+                // the same rule).
+                (None, [name]) => Some(Callee::BuiltIn {
+                    name: &name.text,
+                    receiver: 0,
+                }),
+                _ => None,
+            },
+        }
+    }
+}
+
 /// One `await`/`while await` site: the statement range (the diagnostic
 /// anchor) and its condition expression.
 struct AwaitSite<'a> {
@@ -228,7 +284,7 @@ struct AwaitSite<'a> {
 struct Ctx<'a> {
     index: &'a SymbolIndex,
     rows: &'a BTreeMap<DefinitionId, EffectRow>,
-    by_range: BTreeMap<(u32, u32), DefinitionId>,
+    callees: Callees<'a>,
 }
 
 impl Ctx<'_> {
@@ -236,121 +292,52 @@ impl Ctx<'_> {
     /// an effectful/opaque call, or a direct `EXTERNAL` call.
     fn condition_is_effectful(&self, cond: &Expr) -> bool {
         let mut effectful = false;
-        self.walk_expr(cond, &mut effectful);
+        for_each_call(cond, &mut |path, args| {
+            effectful = effectful || self.call_is_effectful(path, args.len());
+        });
         effectful
     }
 
-    fn walk_expr(&self, expr: &Expr, effectful: &mut bool) {
-        if *effectful {
-            return; // short-circuit — one violation is enough.
-        }
-        match expr {
-            Expr::Call(path, args) => {
-                if self.call_is_effectful(path, args.len()) {
-                    *effectful = true;
-                    return;
-                }
-                for a in args {
-                    self.walk_expr(a, effectful);
-                }
+    /// Whether a call of `path` with `arg_count` written arguments does
+    /// something that evaluating the condition again would do again.
+    fn call_is_effectful(&self, path: &Path, arg_count: usize) -> bool {
+        match self.callees.of(path) {
+            None => false,
+            Some(Callee::Field) => true,
+            // A draw (`await chance(0.5)`, NS-A6's "draws are writes") or a
+            // function that can stop the story (`await pop(a)`). See issue
+            // #1128.
+            Some(Callee::BuiltIn { name, receiver }) => {
+                let fx = crate::infer::intrinsic_effects(name, arg_count + receiver);
+                fx.rng_write || fx.faults
             }
-            Expr::Prefix(_, inner) | Expr::Postfix(inner, _) => self.walk_expr(inner, effectful),
-            Expr::Infix(ie) => {
-                self.walk_expr(&ie.lhs, effectful);
-                self.walk_expr(&ie.rhs, effectful);
-            }
-            Expr::Index(idx) => {
-                self.walk_expr(&idx.base, effectful);
-                self.walk_expr(&idx.index, effectful);
-            }
-            Expr::FieldAccess(fa) => self.walk_expr(&fa.base, effectful),
-            // Range bounds evaluate on every condition re-check, so a call
-            // nested in one is a real atom of the condition.
-            Expr::Range(r) => {
-                self.walk_expr(&r.start, effectful);
-                self.walk_expr(&r.end, effectful);
-            }
-            Expr::ArrayLiteral(a) => {
-                for e in &a.elements {
-                    self.walk_expr(e, effectful);
-                }
-            }
-            Expr::MapLiteral(m) => {
-                for (k, v) in &m.entries {
-                    self.walk_expr(k, effectful);
-                    self.walk_expr(v, effectful);
-                }
-            }
-            // A struct-construction condition (`await Flag#{on: f()}`)
-            // evaluates each field initializer, so an effectful call nested in
-            // one makes the condition effectful — it must be recursed into (PR
-            // #935 review). The `Name` keys are not expressions.
-            Expr::StructLiteral(sl) => {
-                for (_, v) in &sl.fields {
-                    self.walk_expr(v, effectful);
-                }
-            }
-            // Leaves and other expression kinds carry no call atoms of their
-            // own (a bare `Path` — including a fn-value reference used as a
-            // dynamic condition — is read-only by construction, spec §3).
-            // Neither fn-value shape is recursed: a `FnLiteral`'s target
-            // and a lambda's body (issue #1685) are not invoked during
-            // condition re-evaluation.
-            Expr::Int(_)
-            | Expr::Float(_)
-            | Expr::Bool(_)
-            | Expr::String(_)
-            | Expr::Null
-            | Expr::Path(_)
-            | Expr::DivertTarget(_)
-            | Expr::ListLiteral(_)
-            | Expr::FnLiteral(_)
-            | Expr::Lambda(_)
-            | Expr::RefArg(_)
-            // Internal-only (issue #1839) — see `collect_call_callees`'s
-            // identical arm above for why this can never appear here.
-            | Expr::Fragment(_) => {}
+            Some(Callee::Def { def, receiver }) => self.def_is_effectful(def, arg_count + receiver),
         }
     }
 
-    /// Whether a call whose callee is `path` (with `arg_count` arguments)
-    /// performs a non-read-only effect. Resolves the callee through the
-    /// resolution map: a knot/stitch callee is judged by its (transitively
-    /// closed) effect row; a direct `EXTERNAL` callee is a call-atom and
-    /// therefore not read-only.
-    ///
-    /// An **unresolved single-segment** callee is the stdlib-intrinsic
-    /// shadow-fallback shape (a real def always wins resolution first, the
-    /// same dispatch rule `infer::body::infer_intrinsic` follows) — judged
-    /// against the ONE shared intrinsic effect table (issue #1128,
-    /// [`crate::infer::intrinsic_effects`]): a draw (`await chance(0.5)` —
-    /// an RNG-cell write, NS-A6's "draws are writes") or a fault-bearing
-    /// verb (`await pop(a)`) makes condition re-evaluation observable,
-    /// exactly the class the resolved-callee row check already rejects.
-    /// Before this consult the direct-intrinsic shape silently escaped E105
-    /// because only resolved callees' rows were judged. Any other
-    /// unresolved callee (a multi-segment path — already an error
-    /// elsewhere) or a fn-value call is left to the LIR fence and not
-    /// double-reported here.
-    fn call_is_effectful(&self, path: &brink_ir::Path, arg_count: usize) -> bool {
-        let range = path.range;
-        let key = (range.start().into(), range.end().into());
-        let Some(&def) = self.by_range.get(&key) else {
-            if let [seg] = path.segments.as_slice() {
-                let fx = crate::infer::intrinsic_effects(&seg.text, arg_count);
-                return fx.rng_write || fx.faults;
-            }
-            return false;
-        };
+    fn def_is_effectful(&self, def: DefinitionId, arg_count: usize) -> bool {
+        let info = self.index.symbols.get(&def);
+        // What a function does to its own `ref` parameter isn't in its row: it
+        // is a write of whoever passes something there.
+        if info.is_some_and(|i| i.params.iter().take(arg_count).any(|p| p.is_ref)) {
+            return true;
+        }
         if let Some(row) = self.rows.get(&def) {
             // `is_pessimal`, not the intrinsic `opaque` bit: a row still
             // carrying a §6.1 row variable (issue #1680) is unbounded too.
             return row.is_pessimal() || !row.writes.is_empty() || !row.calls.is_empty();
         }
-        // Not an inferable knot/stitch — is it a declared EXTERNAL?
+        // Not a knot or a stitch: an `EXTERNAL`, or a variable that holds a
+        // function.
         matches!(
-            self.index.symbols.get(&def).map(|s| s.kind),
-            Some(SymbolKind::External)
+            info.map(|s| s.kind),
+            Some(
+                SymbolKind::External
+                    | SymbolKind::Variable
+                    | SymbolKind::Constant
+                    | SymbolKind::Temp
+                    | SymbolKind::Param
+            )
         )
     }
 }

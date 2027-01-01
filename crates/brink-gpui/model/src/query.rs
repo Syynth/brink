@@ -1372,7 +1372,12 @@ fn completions(
         return Some(items);
     }
 
+    let native = session.is_native(id);
     for info in visible_symbols(&analysis.index, &ctx, &scope) {
+        // `.ink` and `.brink` files can't use each other (#3864).
+        if session.is_native(info.file) != native {
+            continue;
+        }
         // A `ref` argument can only take a variable, so nothing else is a
         // legal completion there however visible it is.
         if ref_root.is_some() && info.kind != SymbolKind::Variable {

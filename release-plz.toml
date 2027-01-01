@@ -11,8 +11,8 @@
 [workspace]
 # Generate/refresh CHANGELOG.md files from conventional commits.
 changelog_update = true
-# Create git tags + GitHub releases (the tags are what cargo-dist keys off of to
-# build binaries — see docs/releasing.md).
+# Create git tags + GitHub releases. Binaries are built separately, by hand (see
+# docs/releasing.md).
 git_tag_enable = true
 git_release_enable = true
 # Keep changelog noise down: dependency-only bumps don't warrant an entry.

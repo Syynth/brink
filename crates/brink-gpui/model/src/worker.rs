@@ -2387,6 +2387,34 @@ mod tests {
         assert_eq!(labels[..3], ["lead", "less", "len"], "{labels:?}");
     }
 
+    /// An ink file can't include a `.brink` file (#3864).
+    #[test]
+    fn an_ink_file_completes_nothing_from_a_brink_file() {
+        let main = "-> sho\n";
+        let tree = Tree::new(
+            "ink_beside_brink",
+            &[
+                ("main.ink", main),
+                ("shore.ink", "=== shore ===\nSand.\n-> END\n"),
+                ("shop.brink", "pub flow shop() {\n  Shop.\n  -> END\n}\n"),
+            ],
+        );
+        let (mut session, _, config) = open_tree_with_config(&tree);
+        let _ = analyze(&mut session, &config, 1);
+        let QueryResult::Completions(items) = answer(
+            &mut session,
+            &QueryKind::Completions {
+                path: "main.ink".to_owned(),
+                offset: u32::try_from(main.len() - 1).expect("small"),
+            },
+        ) else {
+            panic!("completions must answer");
+        };
+        let labels: Vec<&str> = items.iter().map(|c| c.label.as_str()).collect();
+        assert!(labels.contains(&"shore"), "{labels:?}");
+        assert!(!labels.contains(&"shop"), "{labels:?}");
+    }
+
     #[test]
     fn an_include_path_completes_the_files_not_yet_included() {
         // #3731: from the main file's folder, not itself, not one it

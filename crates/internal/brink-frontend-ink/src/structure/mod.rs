@@ -8,6 +8,7 @@ mod include;
 mod knot;
 mod stitch;
 
+use brink_source_tree::Language;
 use brink_syntax::ast::{self, AstNode};
 use brink_syntax::{SyntaxKind, SyntaxNode};
 
@@ -208,6 +209,11 @@ fn lower_decl_head(
         .filter_map(|e| e.declare_and_lower(scope, sink).ok())
         .collect();
     let includes: Vec<IncludeSite> = file.includes().map(|i| include_site(scope, &i)).collect();
+    for site in &includes {
+        if Language::from_extension(&site.file_path) == Some(Language::Native) {
+            sink.diagnose(site.path_range, DiagnosticCode::E201);
+        }
+    }
     DeclHead {
         variables,
         constants,

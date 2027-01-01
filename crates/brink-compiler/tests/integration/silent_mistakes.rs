@@ -373,3 +373,63 @@ fn a_field_of_a_value_of_unknown_type_is_not_an_e185() {
     let found = errors(source, ink(source, TypePolicy::Strict));
     assert!(found.iter().all(|(code, _)| *code == "E065"), "{found:?}");
 }
+
+/// The two languages can't include each other (#3864).
+#[test]
+fn an_ink_file_cannot_include_a_brink_file() {
+    for path in ["shop.brink", "shop.BRINK", "\"shop.brink\""] {
+        for story in [
+            format!("INCLUDE {path}\nHello.\n-> END\n"),
+            format!("-> k\n=== k ===\nHello.\nINCLUDE {path}\n-> END\n"),
+        ] {
+            let result = brink_compiler::compile("main.ink", |file| {
+                Ok(match file {
+                    "main.ink" => story.clone(),
+                    _ => "pub flow shop() {\n  Shop.\n  -> END\n}\n".to_owned(),
+                })
+            });
+            assert_eq!(errors(&story, result), [("E201", path)], "{story}");
+        }
+    }
+}
+
+/// The condition of `until` is evaluated again and again, so a method call in
+/// it may not change anything either (#3896).
+#[test]
+fn until_conditions_cannot_change_anything() {
+    let condition = |condition: &str| {
+        let source = format!(
+            "var xs = [1, 2]\n\
+             var n = 0\n\
+             fn note(): int {{ n = 2; return 1; }}\n\
+             fn add(x: int): int {{ n = x; return x; }}\n\
+             fn bump(ref x: int): int {{ x = x + 1; return x; }}\n\
+             fn double(x: int): int {{ return x + x; }}\n\
+             struct Bell {{ ring: fn(): int }}\n\
+             var bell = Bell{{ ring: note }}\n\
+             var ring: fn(): int = note\n\
+             flow start() {{\n  ~ until {condition}\n  Hi.\n  -> END\n}}\n"
+        );
+        let result = brink(&source);
+        errors(&source, result)
+            .iter()
+            .map(|(code, _)| (*code).to_owned())
+            .collect::<Vec<_>>()
+    };
+    for changes in [
+        "pop(xs) == some(1)",
+        "xs.pop() == some(1)",
+        "double(add(n)) > 3",
+        "n.add() > 3",
+        "bump(n) > 3",
+        "n.bump() > 3",
+        "ring() > 3",
+        "bell.ring() > 3",
+    ] {
+        assert_eq!(condition(changes), ["E105"], "{changes}");
+    }
+    // Waiting isn't there yet, which is `E052`.
+    for reads in ["double(n) > 3", "n.double() > 3", "ring == note"] {
+        assert_eq!(condition(reads), ["E052"], "{reads}");
+    }
+}
