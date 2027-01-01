@@ -312,6 +312,32 @@ There is deliberately **no `Thread` frame type** (issue #3561). `<- target` push
 
 The "current container" is always the top of `call_stack.top().container_stack`. Finishing a container (reaching end of its bytecode) pops from the container stack and resumes the parent. Returning from a function/tunnel pops the entire call frame. Diverts replace the current container position. Threads fork the entire call stack (call frames + their container stacks).
 
+### Temps and diverts
+
+A divert to another knot keeps the call frame, and each knot numbers its temps
+from 0. A temp still has to keep its value while the story is in the other knot,
+since `-> shop.paid` can bring it back (#3905).
+
+So a temp has a *slot*, its number within its knot, and a *place*, its index in
+the frame's `temps`:
+
+- In a frame that hasn't left its knot, the two are the same. Most function and
+  tunnel frames stay like this.
+- When a frame with temps moves to another knot (`vm::switch_temps`), it gets a
+  table with the places of each knot it has been in. A knot's temps get new
+  places, except those whose name the frame already knows
+  (`ContainerDef::temp_names`): these share a place. Coming back to a knot finds
+  the places it had.
+- Instructions name slots. A `TempPointer` holds a place, so a `ref` stays valid
+  when the frame moves on.
+
+In `.ink`, two knots with a temp `n` therefore share it, as in ink. In `.brink`
+no names are shared, since each flow's `n` has its own type. A frame never grows
+beyond the temps of the knots in the story, however often it moves.
+
+Diverts, threads (`<- x`) and `->-> x` all move a frame this way. The debugger
+reads and writes temps by slot, so it shows those of the knot the story is in.
+
 ### Uninitialized temp reads
 
 RULED 2026-09-01 (issue #3354, option C; `docs/decision-log.md` "Uninitialized
@@ -945,7 +971,7 @@ Key semantics from the reference C# ink implementation relevant to execution:
 
 ### List origins
 
-A `ListValue` carries `items` and `origins`, but only an **empty** list's stored origins mean anything: a non-empty list's origins are recomputed from its items on every read (`list_ops::effective_origins`, ink's `InkList.originNames`). Producers follow ink's constructors (`list_ops::build`): `^`, `LIST_MIN`/`LIST_MAX`/`LIST_ALL`/`LIST_INVERT` and `list + int` start from a fresh list — **no** origins when the result is empty; `+` and `-` start from a copy of the left operand, so an empty result keeps its origins; `LIST_RANGE` of an empty input is fresh, of a non-empty input keeps the input's origins even when the range empties it. Assigning an empty list to a global or an existing temp — directly or through a `ref` — replaces the new value's origins with the old value's (`retain_origins_on_assign`, ink's `RetainListOriginsForAssignment`), unconditionally: `~ g = m - m` on a `g` holding `(a)` still enumerates `l` under `LIST_ALL`, and on a `g` holding `()` with no origins enumerates nothing. `DeclareTemp` does not retain (ink would when a same-named temp already exists, but a brink temp slot is reused across the knots of one frame, so the slot's previous value is not evidence of a same-named temp). Issue #3532, found by the program generator's lists tier.
+A `ListValue` carries `items` and `origins`, but only an **empty** list's stored origins mean anything: a non-empty list's origins are recomputed from its items on every read (`list_ops::effective_origins`, ink's `InkList.originNames`). Producers follow ink's constructors (`list_ops::build`): `^`, `LIST_MIN`/`LIST_MAX`/`LIST_ALL`/`LIST_INVERT` and `list + int` start from a fresh list — **no** origins when the result is empty; `+` and `-` start from a copy of the left operand, so an empty result keeps its origins; `LIST_RANGE` of an empty input is fresh, of a non-empty input keeps the input's origins even when the range empties it. Assigning an empty list to a global or an existing temp — directly or through a `ref` — replaces the new value's origins with the old value's (`retain_origins_on_assign`, ink's `RetainListOriginsForAssignment`), unconditionally: `~ g = m - m` on a `g` holding `(a)` still enumerates `l` under `LIST_ALL`, and on a `g` holding `()` with no origins enumerates nothing. `DeclareTemp` does not retain (ink does when the frame already has a temp of that name; brink could since #3905, but doesn't yet). Issue #3532, found by the program generator's lists tier.
 
 ### Blank lines at a turn boundary
 

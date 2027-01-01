@@ -700,9 +700,8 @@ Consequences worth stating:
   being bytecode. There are fifteen: the six frame pushes (`Call`, the two
   `CallVariable` sites, function values, `TunnelCall`,
   `TunnelCallVariable`), `EnterContainer`, a divert landing at offset 0,
-  a forked thread, the tunnel-onwards override (`->-> target(args)`, whose
-  binding happens *after* the frame pops, since it rewrites the return
-  address), the external fallback, and the **three** host entry points —
+  a forked thread, the tunnel-onwards override (`->-> target(args)`, which
+  diverts from the caller *after* the frame pops), the external fallback, and the **three** host entry points —
   `begin_function_eval`, `choose_path_string_with_args`, and
   `begin_function_value_eval`, the host-side re-invocation of an opaque
   function value, whose full argument row (a `Closure`'s captured prefix
@@ -715,6 +714,10 @@ Consequences worth stating:
   tunnel-onwards case on its first run over the corpus, and the
   function-value case on the first CI run of a lane
   (`bevy-brink`'s `bench-counters` job) the local sweep had excluded.
+- **A slot is a number within its knot, not an index in the frame.** A frame
+  that has moved between knots has a table between the two (#3905,
+  `docs/runtime-spec.md` "Temps and diverts"), and it must be switched *before*
+  the parameters bind. `move_to` and `start_thread` do both in that order.
 - **A divert binds only when it lands at offset 0.** A break divert or
   gather loop into the middle of a parameterized knot carries no arguments
   and binds nothing — exactly the rule the prologue enforced by sitting at
