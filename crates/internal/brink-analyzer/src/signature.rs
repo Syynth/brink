@@ -116,7 +116,7 @@ fn ty_to_inferred_type(ty: &Ty) -> Option<InferredType> {
         Ty::Bool => Some(InferredType::Bool),
         Ty::String => Some(InferredType::String),
         Ty::Divert => Some(InferredType::Divert),
-        Ty::List(name) => Some(InferredType::List(name.clone())),
+        Ty::List(list) => Some(InferredType::List(Arc::clone(list))),
         // `Conflicted` (#627): a genuine type conflict has no representable
         // `InferredType` any more than `Unknown` does — this stub is a
         // gradual/advisory consumer, so it reads both the same way.
@@ -235,10 +235,7 @@ impl<'a, 'f> FirstValues<'a, 'f> {
         }
         match info.kind {
             SymbolKind::Variable | SymbolKind::Constant => self.constant(id, info),
-            SymbolKind::ListItem => {
-                let (list, _) = info.name.split_once('.')?;
-                Some(Ty::List(list.to_owned()))
-            }
+            SymbolKind::ListItem => Ty::of_list(self.index, info),
             _ => None,
         }
     }

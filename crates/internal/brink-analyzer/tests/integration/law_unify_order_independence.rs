@@ -34,7 +34,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use brink_analyzer::{FnRow, StructTy, Ty, unify, unify_all};
+use brink_analyzer::{DeclaredTy, FnRow, Ty, unify, unify_all};
 use brink_format::{DefinitionId, DefinitionTag};
 use proptest::prelude::*;
 
@@ -55,6 +55,16 @@ fn arb_fn_row() -> impl Strategy<Value = FnRow> {
     ]
 }
 
+fn declared() -> impl Strategy<Value = std::sync::Arc<DeclaredTy>> {
+    "[a-z]{1,4}".prop_map(|name| {
+        std::sync::Arc::new(DeclaredTy {
+            def: None,
+            name,
+            module: None,
+        })
+    })
+}
+
 /// A [`Ty`] value, bounded recursion (typed-mode-spec §2/§4): scalars plus
 /// nominal `list`/`struct`/`handle` (string-keyed) leaves, `Unknown` and
 /// `Conflicted` (the #627 lattice point this suite is about), extended with
@@ -68,14 +78,8 @@ fn arb_ty() -> impl Strategy<Value = Ty> {
         Just(Ty::Bool),
         Just(Ty::String),
         Just(Ty::Divert),
-        "[a-z]{1,4}".prop_map(Ty::List),
-        "[a-z]{1,4}".prop_map(|name| {
-            Ty::Struct(std::sync::Arc::new(StructTy {
-                def: None,
-                name,
-                module: None,
-            }))
-        }),
+        declared().prop_map(Ty::List),
+        declared().prop_map(Ty::Struct),
         "[a-z]{1,4}".prop_map(Ty::Handle),
         Just(Ty::Unknown),
         Just(Ty::Conflicted),

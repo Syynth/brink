@@ -356,10 +356,7 @@ fn signature_list_generic_annotation_resolves_against_declared_list_names() {
     let (hir, _manifest, result) = analyzed(src);
     let def = def_id(&result, SymbolKind::Knot, "pick");
     let sig = signature(def, &result.index, &[(FileId(0), &hir)], None).expect("known def");
-    assert_eq!(
-        sig.param_annotations,
-        vec![Some(brink_analyzer::Ty::List("Weathers".to_string()))]
-    );
+    assert_eq!(sig.param_annotations, vec![Some(weathers(&result))]);
     // `void` has no `Ty` representation in this slice (return-position-only
     // sentinel) — `resolve_annotation` correctly reports it as unresolved.
     assert_eq!(sig.return_annotation, None);
@@ -483,11 +480,24 @@ fn signature_var_struct_annotation_and_literal_both_reach_ty_struct() {
 
 /// The type of a `Point` value.
 fn point(result: &brink_analyzer::AnalysisResult) -> brink_analyzer::Ty {
-    brink_analyzer::Ty::Struct(std::sync::Arc::new(brink_analyzer::StructTy {
-        def: Some(def_id(result, SymbolKind::Struct, "Point")),
-        name: "Point".to_string(),
+    brink_analyzer::Ty::Struct(declared(result, SymbolKind::Struct, "Point"))
+}
+
+/// The type of a value of the list `Weathers`.
+fn weathers(result: &brink_analyzer::AnalysisResult) -> brink_analyzer::Ty {
+    brink_analyzer::Ty::List(declared(result, SymbolKind::List, "Weathers"))
+}
+
+fn declared(
+    result: &brink_analyzer::AnalysisResult,
+    kind: SymbolKind,
+    name: &str,
+) -> std::sync::Arc<brink_analyzer::DeclaredTy> {
+    std::sync::Arc::new(brink_analyzer::DeclaredTy {
+        def: Some(def_id(result, kind, name)),
+        name: name.to_string(),
         module: None,
-    }))
+    })
 }
 
 /// The scalar/`List<L>` domain is unchanged: `value_ty` agrees with what
@@ -501,7 +511,7 @@ fn signature_value_ty_agrees_with_value_type_on_the_scalar_domain() {
     for (name, expected) in [
         ("gold", brink_analyzer::Ty::Int),
         ("ratio", brink_analyzer::Ty::Float),
-        ("w", brink_analyzer::Ty::List("Weathers".to_string())),
+        ("w", weathers(&result)),
     ] {
         let def = def_id(&result, SymbolKind::Variable, name);
         let sig = signature(def, &result.index, &[(FileId(0), &hir)], None).expect("known def");

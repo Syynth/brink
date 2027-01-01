@@ -37,7 +37,7 @@ use brink_ir::{
     LambdaExpr, Param, Stitch, SymbolIndex, SymbolKind, TempDecl, VarDecl,
 };
 
-use crate::infer::{InferenceResult, StructTy, Ty};
+use crate::infer::{DeclaredTy, InferenceResult, Ty};
 use crate::resolve::{ImportScope, import_scopes};
 
 /// Recognized bare nominal leaf names (typed-mode-spec §3): everything except
@@ -90,29 +90,26 @@ impl TypeNames<'_> {
         let kinds = [SymbolKind::Struct];
         let def = crate::resolve::lookup_by_name(self.index, self.scope, name, &kinds)?;
         let info = self.index.symbols.get(&def)?;
-        Some(Ty::Struct(Arc::new(StructTy {
-            def: Some(def),
-            name: info.name.clone(),
-            module: info.module.clone(),
-        })))
+        Some(Ty::Struct(DeclaredTy::of(info)))
+    }
+
+    /// The type of the values of the list `name`, where this file can see one.
+    fn list(&self, name: &str) -> Option<Ty> {
+        let kinds = [SymbolKind::List];
+        let def = crate::resolve::lookup_by_name(self.index, self.scope, name, &kinds)?;
+        Ty::of_list(self.index, self.index.symbols.get(&def)?)
     }
 
     /// The type of the struct literal `name { … }`. If the name means nothing,
     /// that is an `E068`, and the value still isn't of an unknown type.
     pub(crate) fn struct_literal(&self, name: &str) -> Ty {
         self.structure(name).unwrap_or_else(|| {
-            Ty::Struct(Arc::new(StructTy {
+            Ty::Struct(Arc::new(DeclaredTy {
                 def: None,
                 name: name.to_owned(),
                 module: None,
             }))
         })
-    }
-
-    fn is_list(&self, name: &str) -> bool {
-        let ids = self.index.by_name.get(name).into_iter().flatten();
-        ids.filter_map(|id| self.index.symbols.get(id))
-            .any(|info| info.kind == SymbolKind::List)
     }
 
     fn is_handle_kind(&self, name: &str) -> bool {
@@ -171,9 +168,7 @@ pub fn resolve(te: &brink_ir::TypeExpr, names: &TypeNames<'_>) -> Option<Ty> {
         },
         brink_ir::TypeExpr::Generic { name, args, .. } => match name.as_str() {
             "List" if args.len() == 1 => match &args[0] {
-                brink_ir::TypeExpr::Named { name: l, .. } if names.is_list(l) => {
-                    Some(Ty::List(l.clone()))
-                }
+                brink_ir::TypeExpr::Named { name: l, .. } => names.list(l),
                 _ => None,
             },
             "Handle" if args.len() == 1 => match &args[0] {
@@ -461,8 +456,8 @@ impl NameCheck<'_> {
     /// `index`/`scope` route through [`crate::resolve::lookup_by_name`] — the
     /// exact `ImportScope`/`Candidacy` machinery `resolve::resolve_type_ref`
     /// applies to the underlying `RefKind::Type` resolution, and that gives
-    /// the annotation its type ([`TypeNames::structure`]). `LIST`s and handle
-    /// kinds aren't scoped: any the project has will do.
+    /// the annotation its type ([`TypeNames::structure`]). A `LIST` is looked
+    /// up in the same way. Handle kinds aren't scoped: they are the host's.
     fn type_expr(&mut self, te: &brink_ir::TypeExpr) {
         match te {
             brink_ir::TypeExpr::Named { name, range } => {
@@ -495,7 +490,7 @@ impl NameCheck<'_> {
                          reachable from this file yet (see #1582, #2167) — check the spelling, \
                          or declare/use it from a module this file can see"
                         ),
-                        None if self.names.is_list(name) => {
+                        None if self.names.list(name).is_some() => {
                             format!("`{name}` is a list — write `List<{name}>` for a value of it")
                         }
                         None => format!(
@@ -516,7 +511,7 @@ impl NameCheck<'_> {
             brink_ir::TypeExpr::Generic { name, args, range } => match name.as_str() {
                 "List" => {
                     let bad = match args.as_slice() {
-                        [brink_ir::TypeExpr::Named { name: l, .. }] => !self.names.is_list(l),
+                        [brink_ir::TypeExpr::Named { name: l, .. }] => self.names.list(l).is_none(),
                         _ => true,
                     };
                     if bad {
@@ -791,13 +786,13 @@ mod tests {
 
     /// The type of the struct `name`.
     fn struct_ty(index: &SymbolIndex, name: &str) -> Ty {
-        let def = def_id_for(index, FileId(0), SymbolKind::Struct, name);
-        assert!(def.is_some(), "`{name}` isn't declared");
-        Ty::Struct(Arc::new(StructTy {
-            def,
-            name: name.to_string(),
-            module: None,
-        }))
+        Ty::Struct(declared(index, SymbolKind::Struct, name))
+    }
+
+    /// The type that the struct or list `name` is.
+    fn declared(index: &SymbolIndex, kind: SymbolKind, name: &str) -> Arc<DeclaredTy> {
+        let def = def_id_for(index, FileId(0), kind, name).expect("declared");
+        DeclaredTy::of(&index.symbols[&def])
     }
 
     /// Like [`build`], but also computes real resolutions — needed by the
@@ -860,7 +855,7 @@ mod tests {
         assert_eq!(resolve(te, &names(&without)), None);
         assert_eq!(
             resolve(te, &names(&index)),
-            Some(Ty::List("Weathers".to_string()))
+            Some(Ty::List(declared(&index, SymbolKind::List, "Weathers")))
         );
     }
 

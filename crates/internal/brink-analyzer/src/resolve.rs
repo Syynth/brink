@@ -1468,7 +1468,7 @@ fn resolve_struct_ref(
 /// Resolve a TM-2 type annotation's bare nominal leaf name (issue #2249) —
 /// a struct field's declared type, or a `VAR`/`CONST`/`temp` annotation —
 /// against declared `SymbolKind::Struct` symbols, exactly like
-/// [`resolve_struct_ref`]'s lookup.
+/// [`resolve_struct_ref`]'s lookup, or else as the list of a `List<Mood>`.
 ///
 /// **Deliberately no diagnostic on a miss**, unlike `resolve_struct_ref`'s
 /// `E068`: a `RefKind::Type` reference's `path` is not guaranteed to name a
@@ -1489,7 +1489,11 @@ fn resolve_type_ref(
     uref: &brink_ir::UnresolvedRef,
     map: &mut ResolutionMap,
 ) {
-    if let Some(id) = lookup_by_name(index, scope, &uref.path, &[SymbolKind::Struct]) {
+    let found = visible_first(index, scope, |names| {
+        let list = || names.find(&uref.path, &[SymbolKind::List]);
+        names.find(&uref.path, &[SymbolKind::Struct]).or_else(list)
+    });
+    if let Some(id) = found {
         map.push(ResolvedRef {
             file: file_id,
             range: uref.range,

@@ -22,6 +22,7 @@
 //! [`SemanticTypeDiagnosticSeverity`] lever to `Error`. See issue #532.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use brink_format::DefinitionId;
 use brink_ir::hir::{Expr, HirFile, HirVisitor, Path, StringPart};
@@ -30,6 +31,7 @@ use brink_ir::{
     SemanticTypeDef, SymbolIndex, SymbolInfo, SymbolKind, TypeRef,
 };
 
+use crate::infer::DeclaredTy;
 use crate::resolve::{ImportScope, lookup_list_item};
 
 /// Severity policy for manifest-driven external checks. Configurable as a
@@ -100,11 +102,10 @@ pub struct ValueMeta {
 /// the host-manifest `BaseType` vocabulary — `Divert`/`List` are ink runtime
 /// concepts that must not leak into the manifest serialization schema.
 ///
-/// `List` carries the declaring LIST's name (issue #628): a list-literal
+/// `List` carries the declaring LIST (issue #628): a list-literal
 /// initializer's type is nominal (`List<L>`), same as every other list type
 /// in the `Ty` universe (`Ty::List`, TM-2's `List<L>` annotation) — the
 /// scalar/divert variants have no such nominal identity, so they stay bare.
-/// Not `Copy` any more (the `String` payload), unlike before.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InferredType {
     Int,
@@ -112,7 +113,7 @@ pub enum InferredType {
     Bool,
     String,
     Divert,
-    List(String),
+    List(Arc<DeclaredTy>),
 }
 
 impl InferredType {
@@ -126,7 +127,7 @@ impl InferredType {
             Self::Bool => "bool".to_string(),
             Self::String => "string".to_string(),
             Self::Divert => "divert".to_string(),
-            Self::List(list) => format!("List<{list}>"),
+            Self::List(list) => format!("List<{}>", list.name),
         }
     }
 }
@@ -439,7 +440,7 @@ pub(crate) fn infer_literal_type(
         Expr::Bool(_) => Some(InferredType::Bool),
         Expr::String(_) => Some(InferredType::String),
         Expr::DivertTarget(_) => Some(InferredType::Divert),
-        Expr::ListLiteral(items) => list_literal_name(items, index, scope).map(InferredType::List),
+        Expr::ListLiteral(items) => list_literal_ty(items, index, scope),
         Expr::Prefix(brink_ir::hir::PrefixOp::Negate, inner) => match inner.as_ref() {
             Expr::Int(_) | Expr::Float(_) => infer_literal_type(inner, index, scope),
             _ => None,
@@ -448,7 +449,7 @@ pub(crate) fn infer_literal_type(
     }
 }
 
-/// The declaring LIST name for a list literal's items (issue #628), if any
+/// The declaring LIST of a list literal's items (issue #628), if any
 /// item resolves unambiguously. Mirrors `infer::body::infer_list_literal`'s
 /// policy exactly — first-resolved-item wins, so this phase-0 stub and the
 /// real per-body HM inference never disagree: a "mixed" literal whose items
@@ -459,16 +460,16 @@ pub(crate) fn infer_literal_type(
 /// skipped, same "Unknown escape" fallback every other unrepresentable
 /// initializer already gets — not a silent drop, since `None` still surfaces
 /// as "no inferred type" rather than a wrong guess.
-pub(crate) fn list_literal_name(
+fn list_literal_ty(
     items: &[brink_ir::hir::Path],
     index: &SymbolIndex,
     scope: &ImportScope,
-) -> Option<String> {
+) -> Option<InferredType> {
     items.iter().find_map(|item| {
         let segments: Vec<&str> = item.segments.iter().map(|s| s.text.as_str()).collect();
         let id = lookup_list_item(index, scope, &segments.join("."))?;
-        let (list, _) = index.symbols.get(&id)?.name.split_once('.')?;
-        Some(list.to_owned())
+        let list = index.list_of(index.symbols.get(&id)?)?;
+        Some(InferredType::List(DeclaredTy::of(list)))
     })
 }
 
@@ -1474,8 +1475,10 @@ mod tests {
             meta_by_name(&result, SymbolKind::Variable, "w")
                 .value
                 .as_ref()
-                .and_then(|v| v.ty.clone()),
-            Some(InferredType::List("Weathers".to_string()))
+                .and_then(|v| v.ty.as_ref())
+                .map(InferredType::name)
+                .as_deref(),
+            Some("List<Weathers>")
         );
     }
 
@@ -1488,8 +1491,10 @@ mod tests {
             meta_by_name(&result, SymbolKind::Variable, "w")
                 .value
                 .as_ref()
-                .and_then(|v| v.ty.clone()),
-            Some(InferredType::List("Weathers".to_string()))
+                .and_then(|v| v.ty.as_ref())
+                .map(InferredType::name)
+                .as_deref(),
+            Some("List<Weathers>")
         );
     }
 

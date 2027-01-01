@@ -28,6 +28,22 @@ pub struct SymbolIndex {
     pub aliases: Vec<AliasEntry>,
 }
 
+impl SymbolIndex {
+    /// The list that declares `item`, or `item` itself if it is a list.
+    ///
+    /// Two files can each have a list with this name, so that it has the name
+    /// isn't enough.
+    #[must_use]
+    pub fn list_of(&self, item: &SymbolInfo) -> Option<&SymbolInfo> {
+        let ids = self.by_name.get(item.import_name())?;
+        ids.iter()
+            .filter_map(|id| self.symbols.get(id))
+            .filter(|info| info.kind == SymbolKind::List && info.module == item.module)
+            // Files without a module share one.
+            .min_by_key(|info| (info.file != item.file, info.id.to_raw()))
+    }
+}
+
 /// Explicit visibility override on a declaration, from a `#@private` /
 /// `#@public` directive (M-2, docs/modules-spec.md §4).
 ///

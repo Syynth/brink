@@ -1294,7 +1294,10 @@ mod tests {
         );
         assert_eq!(iterate_element_ty(&Ty::Int), None);
         assert_eq!(iterate_element_ty(&Ty::String), None);
-        assert_eq!(iterate_element_ty(&Ty::List("Mood".into())), None);
+        assert_eq!(
+            iterate_element_ty(&Ty::List(crate::infer::DeclaredTy::undeclared("Mood"))),
+            None
+        );
     }
 
     // ─── HirFile field coverage guard (issue #2784) ──────────────────

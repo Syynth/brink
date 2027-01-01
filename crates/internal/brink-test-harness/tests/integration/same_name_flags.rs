@@ -13,6 +13,7 @@ const INN: &str = "pub flags Mood = wild, calm, odd\n\
                    pub var n = calm\n\
                    const double = 5\n\
                    var len = 3\n\
+                   struct Box {\n  size: int\n}\n\
                    pub fn show(): string { return \"{h}{LIST_ALL(h)}\"; }\n\
                    pub fn rank(m: List<Mood>): int { return LIST_VALUE(m); }\n";
 
@@ -216,6 +217,50 @@ fn a_name_that_the_file_can_see_comes_first() {
         &main_with("{Mood, show}", own, "  A {alias(3)} {odd(4)} {Mood.odd}"),
         "A 4 5 odd",
     );
+}
+
+#[test]
+fn the_flags_of_another_file_are_a_type_of_their_own() {
+    fails(
+        &main_with("{h, show}", OWN, "  A {count(h)} {show()}"),
+        &[
+            "E063 argument 1 of call to `count` has type `List<story::OTHER::Mood>` but its known \
+             type expects `List<story::main::Mood>`",
+        ],
+    );
+    fails(
+        &main_with("{h, show}", OWN, "  ~ g = h\n  A {show()}"),
+        &[
+            "E063 `g` has type `List<story::OTHER::Mood>` but its declared type is \
+             `List<story::main::Mood>`",
+        ],
+    );
+    plays(
+        &main_with(
+            "{h, rank}",
+            OWN,
+            "  ~ g = calm\n  A {count(g)} {rank(h)} {g}",
+        ),
+        "A 1 1 calm",
+    );
+}
+
+#[test]
+fn a_written_list_type_has_to_be_visible() {
+    let takes = |list: &str| format!("fn one(m: List<{list}>): int {{ return 1; }}\n");
+    fails(
+        &main_with("{show}", &takes("Tide"), "  A"),
+        &["E087 reference to a `#@private` definition in another module: `Tide`"],
+    );
+    fails(
+        &main_with("{show}", &takes("Mood"), "  A"),
+        &[
+            "E025 unresolved cross-module reference `Mood` — import it from `story::OTHER` (see modules-spec §2)",
+        ],
+    );
+    // A struct in another file has the name of this file's list.
+    let own = format!("flags Box = open, shut\n{}", takes("Box"));
+    plays(&main_with("{show}", &own, "  A {one(open)}"), "A 1");
 }
 
 /// `LIST` in `.ink` with modules works the same way.

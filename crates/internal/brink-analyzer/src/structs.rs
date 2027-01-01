@@ -59,8 +59,8 @@ use crate::annotations;
 use crate::body_scope::BodyScope;
 use crate::external_check::infer_literal_type;
 use crate::infer::{
-    BodyTypes, FieldAssignMismatch, FnRow, InferenceResult, InferredSig, OperatorMismatch,
-    OperatorProblem, StructTy, Ty, builtins, operators, unify_all,
+    BodyTypes, DeclaredTy, FieldAssignMismatch, FnRow, InferenceResult, InferredSig,
+    OperatorMismatch, OperatorProblem, Ty, builtins, operators, unify_all,
 };
 use crate::resolve::{ImportScope, import_scopes};
 
@@ -197,7 +197,7 @@ impl ShapeTable {
 
     /// The fields of a value of type `ty`. `None` if it isn't a struct, or its
     /// declaration isn't known.
-    pub(crate) fn of(&self, ty: &StructTy) -> Option<&ShapeInfo> {
+    pub(crate) fn of(&self, ty: &DeclaredTy) -> Option<&ShapeInfo> {
         self.get(ty.def?)
     }
 
@@ -893,11 +893,7 @@ fn resolved_path_ty(path: &HirPath, ctx: &MistypeCtx<'_>) -> Option<Ty> {
     let ty = match info.kind {
         SymbolKind::Param | SymbolKind::Temp => read_fields(ctx.body?.local_type(def)?.clone())?,
         SymbolKind::Variable | SymbolKind::Constant => read_fields(ctx.globals.get(&def)?.clone())?,
-        SymbolKind::List => Ty::List(info.name.clone()),
-        SymbolKind::ListItem => {
-            let (list, _item) = info.name.split_once('.')?;
-            Ty::List(list.to_string())
-        }
+        SymbolKind::List | SymbolKind::ListItem => Ty::of_list(ctx.index, info)?,
         // The function itself, in `.brink`. In ink this is a visit count.
         SymbolKind::Knot | SymbolKind::Stitch if path.is_function_value(info) => {
             let sig = ctx.signatures.get(&def)?;
