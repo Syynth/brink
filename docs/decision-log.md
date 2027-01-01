@@ -6684,3 +6684,19 @@
 - **SCOPE:** moderate
 - **WHAT:** **(1)** (#3914) `Ty::Struct` holds the id of the declaration, so the `Guest` of `main.brink` and the one of `inn.brink` are two types, and one can't be used as the other. **(2)** (#2990, #2991) The type checker looks up the structs in type annotations and struct literals, and the function of a method call, from the file they are written in, its `use` lines included, as the resolver does for every other name. A struct of the standard library that the file doesn't import is an unknown type there. **(3)** An error about two types with the same name writes their modules.
 - **WHY:** The approved plan. With two structs of one name, which fields and which function were used depended on the names of the files: `g.boost()` could call the other file's `boost` without an error.
+
+## Names that a file can see come first, whatever their kind
+- **WHEN:** 2027-01-01
+- **PROJECT:** brink
+- **SYSTEM:** brink-analyzer (`resolve.rs`, `signature.rs`); `.brink`, and `.ink` with modules
+- **SCOPE:** moderate
+- **WHAT:** **(1)** RULED (#1967): a name is looked up among the file's own definitions, then among the imported ones, and only then in the whole project, as every kind of definition it can be each time. The last round is for the errors about private and not imported names. A name of a built-in function comes before it. **(2)** RULED (#3917): an item is as public as its list, and importing a list also makes the short names of its items work. The file's own item comes before an imported one, and two imported ones are ambiguous. Importing a whole module (`use story::inn;`) still brings in no bare names (#2287). **(3)** A name that is imported with `as` keeps its original name too (#1590), but only where nothing else is imported as it.
+- **WHY:** The two rulings are the maintainer's. A kind used to come before visibility, so a private `const double` of an unrelated file hid the file's own `fn double`. The items of a `pub flags` couldn't be used in another file at all. (3) turned up on the way: with `use a::{Mood}` and `use b::{Mood as Other}`, `Mood` depended on the names of the files.
+
+## A list type is its declaration, not its name
+- **WHEN:** 2027-01-01
+- **PROJECT:** brink
+- **SYSTEM:** brink-analyzer (`infer/ty.rs`, strict types), brink-ir (`lir/lower`); `.brink`, and `.ink` with modules; #3915
+- **SCOPE:** moderate
+- **WHAT:** `Ty::List` holds the id of the declaration, as `Ty::Struct` does, so the `Mood` of two files are two types. The `Mood` in `List<Mood>` has to be one that the file can use: a private one is `E087`, one that isn't imported `E025`. In the compiled story a list value names the list that declares its items, and `Mood(2)` carries the list instead of its name.
+- **WHY:** The approved plan. One file's `Mood` was accepted as the other's, and `Mood(2)` gave an item of whichever `Mood` came first.

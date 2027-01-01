@@ -44,7 +44,18 @@ IMPORT quest_3                                      // qualified: -> quest_3.amb
 - **`AS` is additive, not a rename**: `guard_talk AS gt` binds `gt`
   as a *second* local spelling of `guard_talk` — the source name
   stays resolvable too. This departs from Rust's `use … as`, which
-  drops the original binding (issue #1590).
+  drops the original binding (issue #1590). Where something else is
+  imported as `guard_talk`, that is what `guard_talk` means.
+- **A list brings its items** (issue #3917): an item is as public as
+  its `LIST` or `flags`, and importing the list makes both `Mood.calm`
+  and `calm` work. Two imported lists that both have a `calm` make the
+  short name ambiguous (`E027`). After `Mood as Other`, `Other.calm`
+  works too.
+- **Names that the file can see come first** (RULED 2027-01-01, issue
+  #1967): a name means the file's own definition, or else an imported
+  one, whatever kind of definition it is. Only if there is neither is
+  it looked up in the whole project, for the error that says what is
+  private (`E087`) or what to import (`E025`).
 - A bare `a.b` can only mean module-qualified access if `a` was
   imported as a module *in this file* — the reader checks the file
   header, never guesses.
@@ -239,7 +250,8 @@ mechanism"). Issue #2249 closed that gap the same way #2246 closed the
 construction-literal one: `symbols::project`'s walk now registers a
 `RefKind::Type` reference for a field's/annotation's `Named` leaf, resolved
 by a new `resolve::resolve_type_ref` (identical `lookup_by_name`,
-`ImportScope`-aware machinery — `SymbolKind::Struct` only). Lowering
+`ImportScope`-aware machinery — `SymbolKind::Struct` only, and since
+issue #3915 the list of a `List<Mood>` too). Lowering
 (`build_shape_table`'s field loop, `build_struct_shape_data`'s identical
 loop, `structs::record_global_annotation`,
 `context::LowerCtx::record_temp_annotation`) consumes that recorded

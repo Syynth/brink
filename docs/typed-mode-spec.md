@@ -486,6 +486,9 @@ library that the file doesn't import is an unknown type there (`E061`), even if
 it is the only one of that name. An error about two types with the same name
 writes their modules.
 
+The same goes for lists (#3915): the `Mood` of two files are two types, and the
+`Mood` in `List<Mood>` is looked up from the file it is written in.
+
 ## 7. What strict mode checks in plain-ink content — RULED
 
 A brink-dialect + strict project still contains ordinary ink (knots,
