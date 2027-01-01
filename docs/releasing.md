@@ -95,15 +95,15 @@ To set it up again, for example after losing the key:
    `pull-requests: read/write`, no webhook, installable only on this account.
 2. On the App's **Install App** page, install it on this repo only.
 3. Set `RELEASE_APP_CLIENT_ID` to the client ID on the App's page.
-4. On the same page, generate a private key. Set `RELEASE_APP_PRIVATE_KEY` from
-   the downloaded file, then delete the file:
+4. On the App's **Credentials** page, under **Key pairs**, make a new key. Set
+   `RELEASE_APP_PRIVATE_KEY` from the downloaded file, then delete the file:
 
    ```sh
    gh secret set RELEASE_APP_PRIVATE_KEY -R Syynth/brink < path/to/key.pem
    ```
 
-If the key leaks, delete it on the App's page. That stops it from making new
-tokens.
+If the key leaks, delete it on the **Credentials** page. That stops it from
+making new tokens.
 
 ### 2. First release + Trusted Publishing (OIDC)
 
