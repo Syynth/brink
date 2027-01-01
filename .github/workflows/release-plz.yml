@@ -84,9 +84,8 @@ jobs:
         with:
           command: release
         env:
-          # The App token (not the default GITHUB_TOKEN) so the tags release-plz
-          # pushes can trigger the cargo-dist `release.yml` workflow. See
-          # docs/releasing.md.
+          # The release App token, which makes the git tags and GitHub releases.
+          # See docs/releasing.md.
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
           # Publishing authenticates via crates.io Trusted Publishing (OIDC) using
           # the `id-token: write` permission above — no stored registry token.
@@ -118,6 +117,10 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           fetch-depth: 0
+          # Don't save the default GITHUB_TOKEN login. Git would use it for the
+          # lockfile push below instead of the release App token, and a push made
+          # with it leaves the release PR's checks waiting for approval.
+          persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # A GitHub App token instead of a personal access token: it is made fresh
       # for each run and lasts an hour, so nothing here expires and stops
@@ -201,13 +204,6 @@ jobs:
           # reasoning as the release job's GITHUB_TOKEN override, see
           # docs/releasing.md).
           git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
-          # actions/checkout on this job does NOT set persist-credentials:
-          # false, so git's local http.extraheader carries an
-          # `Authorization: basic <GITHUB_TOKEN>` for github.com that takes
-          # precedence over the x-access-token userinfo above — the push
-          # would silently authenticate as GITHUB_TOKEN and defeat the whole
-          # point of using the App token. Clear it before pushing.
-          git config --local --unset-all http.https://github.com/.extraheader || true
           git push origin "HEAD:$branch"
 
   # Dry-runs scripts/refresh-excluded-lockfiles.sh (the same script the real

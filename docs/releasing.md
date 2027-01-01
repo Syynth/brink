@@ -74,9 +74,9 @@ Add these in the repo settings (Settings → Secrets and variables → Actions):
 
 - **`RELEASE_APP_PRIVATE_KEY`** (secret) and **`RELEASE_APP_CLIENT_ID`**
   (variable) — the private key and client ID of the GitHub App that
-  release-plz runs as. **Required** — the default `GITHUB_TOKEN` cannot trigger
-  another workflow, so tags pushed with it would *not* fire the cargo-dist
-  `release.yml`. See "The release App" below.
+  release-plz runs as. **Required** — checks on a release PR pushed with the
+  default `GITHUB_TOKEN` don't run until someone approves them. See "The release
+  App" below.
 - **`CARGO_REGISTRY_TOKEN`** — a crates.io API token (scope: publish-update /
   publish-new). Generate at <https://crates.io/settings/tokens>. **Needed only
   for the first release** (see below) — once Trusted Publishing is configured,
