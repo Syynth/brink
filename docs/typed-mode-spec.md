@@ -481,9 +481,10 @@ declare a `Guest`, and those are two types: one can't be used as the other,
 and each has its own fields. Which one a name means, in an annotation, a
 struct literal or a method call, is looked up from the file it is written in,
 as for any other name: the file's own module first, then its `use` lines
-(`use story::inn::{Guest as Other}` included). A struct that the file can't see
-is an unknown type there (`E061`), even if it is the only one of that name. An
-error about two types with the same name writes their modules.
+(`use story::inn::{Guest as Other}` included). A struct of the standard
+library that the file doesn't import is an unknown type there (`E061`), even if
+it is the only one of that name. An error about two types with the same name
+writes their modules.
 
 ## 7. What strict mode checks in plain-ink content — RULED
 
