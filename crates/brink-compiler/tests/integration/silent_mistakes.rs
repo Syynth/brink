@@ -373,3 +373,22 @@ fn a_field_of_a_value_of_unknown_type_is_not_an_e185() {
     let found = errors(source, ink(source, TypePolicy::Strict));
     assert!(found.iter().all(|(code, _)| *code == "E065"), "{found:?}");
 }
+
+/// The two languages can't include each other (#3864).
+#[test]
+fn an_ink_file_cannot_include_a_brink_file() {
+    for path in ["shop.brink", "shop.BRINK", "\"shop.brink\""] {
+        for story in [
+            format!("INCLUDE {path}\nHello.\n-> END\n"),
+            format!("-> k\n=== k ===\nHello.\nINCLUDE {path}\n-> END\n"),
+        ] {
+            let result = brink_compiler::compile("main.ink", |file| {
+                Ok(match file {
+                    "main.ink" => story.clone(),
+                    _ => "pub flow shop() {\n  Shop.\n  -> END\n}\n".to_owned(),
+                })
+            });
+            assert_eq!(errors(&story, result), [("E201", path)], "{story}");
+        }
+    }
+}
