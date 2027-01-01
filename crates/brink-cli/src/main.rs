@@ -205,14 +205,14 @@ enum Commands {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
-    /// Format .ink source files
+    /// Format .ink source files (.brink isn't supported yet)
     Fmt {
         /// .ink files to format
         files: Vec<PathBuf>,
         /// Check formatting without writing (exit 1 if unformatted)
         #[arg(long)]
         check: bool,
-        /// Read from stdin, write formatted output to stdout
+        /// Read ink from stdin, write formatted output to stdout
         #[arg(long)]
         stdin: bool,
     },
@@ -1028,6 +1028,26 @@ fn run_fmt(files: &[PathBuf], check: bool, stdin: bool) -> Result<(), Box<dyn st
 
     if files.is_empty() {
         return Err("no files specified; use --stdin to read from stdin".into());
+    }
+
+    // `brink_fmt` reads everything as ink, so a `.brink` file would come back
+    // damaged (#3855). Checked for every path before the first write, so a
+    // refused run changes nothing.
+    let native: Vec<String> = files
+        .iter()
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("brink"))
+        })
+        .map(|path| path.display().to_string())
+        .collect();
+    if !native.is_empty() {
+        return Err(format!(
+            "`brink fmt` can only format .ink files for now, so no files were changed. \
+             Leave out: {}",
+            native.join(", ")
+        )
+        .into());
     }
 
     let mut any_unformatted = false;

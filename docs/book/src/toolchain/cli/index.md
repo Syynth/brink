@@ -20,5 +20,5 @@ brink --help
 | [`export-xliff`](../localization/xliff.md) | Export a story's line tables as an XLIFF 2.0 file for translation |
 | [`compile-locale`](../localization/xliff.md) | Compile a translated XLIFF into a `.inkl` locale overlay |
 | [`regenerate-xliff`](../localization/xliff.md) | Update an XLIFF after recompilation, preserving translations |
-| `fmt` | Format `.ink` source files (`--check`, `--stdin`) |
+| `fmt` | Format `.ink` source files (`--check`, `--stdin`). Refuses `.brink` files, which it can't format yet |
 | `replay` | Re-render a saved `.brkt` transcript against a story (optionally a locale) |

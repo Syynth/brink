@@ -10,6 +10,7 @@ mod debug_info_flag_cli;
 mod directory_prune_escape_hatch_cli;
 mod fatal_diagnostics_rendered_cli;
 mod fix_cli;
+mod fmt_cli;
 mod ide_cli;
 mod include_above_root_cli;
 mod native_play_cli;
