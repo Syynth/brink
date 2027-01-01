@@ -1,6 +1,6 @@
 use crate::SyntaxKind::{
-    ANNOTATION_LINE, AT_L_BRACKET, AUTHOR_WARNING, EMPTY_LINE, HASH, IDENT, KW_TODO, L_BRACE,
-    L_PAREN, MINUS, NEWLINE, PLUS, R_BRACE, R_BRACKET, R_PAREN, SOURCE_FILE, STAR,
+    ANNOTATION_LINE, AT_L_BRACKET, AUTHOR_WARNING, COLON, EMPTY_LINE, EOF, HASH, IDENT, KW_TODO,
+    L_BRACE, L_PAREN, MINUS, NEWLINE, PLUS, R_BRACE, R_BRACKET, R_PAREN, SOURCE_FILE, STAR,
     STRAY_CLOSING_BRACE, TILDE, WHITESPACE,
 };
 
@@ -70,7 +70,7 @@ pub(crate) fn line(p: &mut Parser<'_, '_>) {
         HASH => {
             super::tag::tag_line(p, false);
         }
-        KW_TODO => {
+        KW_TODO if at_author_warning(p, false) => {
             author_warning(p);
         }
         R_BRACE => {
@@ -173,6 +173,20 @@ fn annotation_line(p: &mut Parser<'_, '_>) {
         p.bump();
     }
     p.finish_node();
+}
+
+/// Whether the line that starts here is a note for the author, `TODO: text` or
+/// `TODO text`. As in ink, a `TODO` with nothing after it is story text.
+///
+/// `in_branch` is for a line in a `{…}` block, which a `}` ends too.
+pub(crate) fn at_author_warning(p: &Parser<'_, '_>, in_branch: bool) -> bool {
+    let text = if p.nth(1) == COLON { 2 } else { 1 };
+    let is_bare = match p.nth(text) {
+        NEWLINE | EOF => true,
+        R_BRACE => in_branch,
+        _ => false,
+    };
+    p.keyword() == KW_TODO && !is_bare
 }
 
 /// Parse `TODO: text\n` at weave level, where a bare `NEWLINE` is always the

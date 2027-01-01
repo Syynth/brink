@@ -1,6 +1,6 @@
 use crate::SyntaxKind::{
-    DIVERT, EOF, GATHER, GATHER_DASHES, HASH, IDENT, KW_TODO, L_PAREN, MINUS, NEWLINE, PLUS,
-    R_PAREN, STAR, THREAD, TILDE, TUNNEL_ONWARDS,
+    DIVERT, EOF, GATHER, GATHER_DASHES, HASH, IDENT, L_PAREN, MINUS, NEWLINE, PLUS, R_PAREN, STAR,
+    THREAD, TILDE, TUNNEL_ONWARDS,
 };
 
 use super::Parser;
@@ -31,7 +31,10 @@ pub(crate) fn gather_line(p: &mut Parser<'_, '_>) {
 
     // A statement on the same line (`- ~ x = 1`) is parsed next, as if it
     // stood on a line of its own.
-    if matches!(p.keyword(), TILDE | KW_TODO) || super::declaration::at_declaration(p) {
+    if p.at(TILDE)
+        || super::story::at_author_warning(p, false)
+        || super::declaration::at_declaration(p)
+    {
         p.finish_node();
         return;
     }

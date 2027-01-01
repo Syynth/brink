@@ -145,12 +145,7 @@ fn emit_author_warnings(sink: &mut EffectSink, node: &SyntaxNode, skip: SkipInsi
         {
             continue;
         }
-        let text = warning.text();
-        let message = if text.is_empty() {
-            "TODO".to_owned()
-        } else {
-            format!("TODO: {text}")
-        };
+        let message = format!("TODO: {}", warning.text());
         sink.diagnose_with_message(warning.syntax().text_range(), message, DiagnosticCode::E189);
     }
 }

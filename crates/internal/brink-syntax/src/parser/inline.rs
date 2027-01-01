@@ -2,7 +2,7 @@ use crate::SyntaxKind::{
     self, AMP, BACKSLASH, BANG, BLOCK_COMMENT, BRANCH_CONTENT, BRANCHLESS_COND_BODY, COLON,
     CONDITIONAL_WITH_EXPR, DIVERT, DOLLAR, ELSE_BRANCH, EOF, ESCAPE, GLUE, GLUE_NODE, HASH,
     IMPLICIT_SEQUENCE, INLINE_BRANCHES_COND, INLINE_BRANCHES_SEQ, INLINE_LOGIC, INNER_EXPRESSION,
-    KW_CYCLE, KW_ELSE, KW_ONCE, KW_SHUFFLE, KW_STOPPING, KW_TODO, L_BRACE, LINE_COMMENT, MINUS,
+    KW_CYCLE, KW_ELSE, KW_ONCE, KW_SHUFFLE, KW_STOPPING, L_BRACE, LINE_COMMENT, MINUS,
     MULTILINE_BLOCK, MULTILINE_BRANCH_BODY, MULTILINE_BRANCH_COND, MULTILINE_BRANCH_SEQ,
     MULTILINE_BRANCHES_COND, MULTILINE_BRANCHES_SEQ, MULTILINE_CONDITIONAL, NEWLINE, PIPE, PLUS,
     R_BRACE, SEQUENCE_SYMBOL_ANNOTATION, SEQUENCE_WITH_ANNOTATION, SEQUENCE_WORD_ANNOTATION, STAR,
@@ -471,7 +471,7 @@ fn branchless_cond_body(p: &mut Parser<'_, '_>) {
             // stops at an unmatched `R_BRACE` too, so `TODO: fix }` on the
             // block's last line doesn't swallow the closing brace (PR
             // #3367 review).
-            _ if at_line_start && p.keyword() == KW_TODO => {
+            _ if at_line_start && super::story::at_author_warning(p, true) => {
                 super::story::author_warning_in_branch(p);
                 p.skip_ws();
                 at_line_start = true;
@@ -632,7 +632,7 @@ fn multiline_branch_body(p: &mut Parser<'_, '_>) {
             // on its own — `multiline_branch_text` doesn't stop on
             // `KW_TODO` — so without this guard the arm fires mid-sentence
             // too; the guard, not the text scanner, is what keeps it out).
-            _ if at_line_start && p.keyword() == KW_TODO => {
+            _ if at_line_start && super::story::at_author_warning(p, true) => {
                 super::story::author_warning_in_branch(p);
                 at_line_start = true;
             }
