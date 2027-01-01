@@ -3097,6 +3097,28 @@ mod tests {
         );
     }
 
+    /// An ink file can't include a `.brink` file (#3864), so what such a file
+    /// has isn't offered there either: taking it would add an `INCLUDE`.
+    #[test]
+    fn an_ink_file_has_nothing_to_do_with_a_brink_file() {
+        let mut s = EditorSession::new();
+        s.update_file("shop.brink", "pub flow shop() {\n  Shop.\n  -> END\n}\n");
+        s.update_file("inn.ink", "=== inn ===\nInn.\n-> END\n");
+        let main = "INCLUDE shop.brink\n-> \n";
+        s.update_file("main.ink", main);
+        assert!(s.set_active_file("main.ink"));
+
+        let file = s.session.file_id("main.ink").expect("loaded");
+        let problems = s.session.db().diagnostics(file).unwrap_or_default();
+        let codes: Vec<&str> = problems.iter().map(|d| d.code.as_str()).collect();
+        assert!(codes.contains(&"E201"), "{codes:?}");
+
+        let offset = u32::try_from(main.len() - 1).expect("offset fits u32");
+        let offered = s.completions(offset);
+        assert!(offered.contains("\"inn\""), "{offered}");
+        assert!(!offered.contains("shop"), "{offered}");
+    }
+
     #[test]
     fn completions_after_ref_keyword_offers_only_durable_variables() {
         // T1e (docs/t1e-spec.md §2, issue #850): right after `ref `, only a

@@ -23,44 +23,68 @@ pub(crate) fn line_for_offset(line_starts: &[usize], offset: usize) -> usize {
 
 // ── HIR-based depth map ─────────────────────────────────────────────
 
+/// The lines of the text before the first knot, or of one knot or stitch with
+/// its header and without the stitches in it. Lines don't take their depth from
+/// a line of another section.
+struct Section {
+    /// Its first line. It goes on until the next section starts.
+    start: usize,
+    /// The depth of its text.
+    depth: u32,
+}
+
 /// Build a map from line number → indentation depth by walking the HIR tree.
 pub(crate) fn build_depth_map(
     source: &str,
     line_starts: &[usize],
     hir_file: &brink_ir::HirFile,
 ) -> Vec<u32> {
-    let line_count = line_starts.len();
-    let mut depth_map = vec![0u32; line_count];
+    // `None` is a line that the HIR says nothing about.
+    let mut depth_map: Vec<Option<u32>> = vec![None; line_starts.len()];
+    let line_of = |range: rowan::TextRange| line_for_offset(line_starts, range.start().into());
 
     // Root content (before first knot) — depth 0.
     walk_block_for_depth(&hir_file.root_content, 0, line_starts, &mut depth_map);
+    let mut sections = vec![Section { start: 0, depth: 0 }];
+    let mut headers = Vec::new();
 
-    // Knots.
     for knot in &hir_file.knots {
-        // Knot header is at depth 0 (handled by classifier).
+        // Knot header is at depth 0.
         // Knot body content is at depth 1.
+        let start = line_of(knot.ptr.text_range());
+        sections.push(Section { start, depth: 1 });
+        headers.push(start);
         walk_block_for_depth(&knot.body, 1, line_starts, &mut depth_map);
 
-        // Stitches.
         for stitch in &knot.stitches {
             // Stitch header at depth 1 (inside knot).
             set_depth_for_range(stitch.ptr.text_range(), 1, line_starts, &mut depth_map);
             // Stitch body content is at depth 2.
+            sections.push(Section {
+                start: line_of(stitch.ptr.text_range()),
+                depth: 2,
+            });
             walk_block_for_depth(&stitch.body, 2, line_starts, &mut depth_map);
         }
     }
 
-    // Declarations are always depth 0 — already initialized.
-    // Comments inherit the depth of their surrounding context; for now we'll
-    // let lines that aren't touched by HIR keep their existing depth (0) and
-    // let the classifier handle comment lines using the depth_map context.
-
-    // Propagate depth to lines between HIR-annotated lines: if a line hasn't
-    // been set (still 0) but is between two lines with the same depth, inherit.
-    // This handles blank lines and comment lines inside knot bodies.
-    propagate_depth(source, line_starts, &mut depth_map);
-
-    depth_map
+    sections.sort_by_key(|section| section.start);
+    let ends: Vec<usize> = sections.iter().skip(1).map(|next| next.start).collect();
+    let mut depths = Vec::with_capacity(depth_map.len());
+    for (section, end) in sections
+        .iter()
+        .zip(ends.into_iter().chain([depth_map.len()]))
+    {
+        let is_declaration =
+            |line: usize| starts_with_declaration(&source[line_starts[section.start + line]..]);
+        let lines = &depth_map[section.start..end];
+        depths.extend(fill_depths(lines, section.depth, is_declaration));
+    }
+    // Only now, since the text after a header is deeper than the header.
+    for header in headers {
+        depths[header] = 0;
+    }
+    depths
 }
 
 /// Walk a Block recursively, setting depth for lines that correspond to
@@ -69,7 +93,7 @@ fn walk_block_for_depth(
     block: &brink_ir::Block,
     depth: u32,
     line_starts: &[usize],
-    depth_map: &mut [u32],
+    depth_map: &mut [Option<u32>],
 ) {
     walk_block_for_depth_ctx(block, depth, depth, line_starts, depth_map);
 }
@@ -79,7 +103,7 @@ fn walk_block_for_depth_ctx(
     depth: u32,
     gather_depth: u32,
     line_starts: &[usize],
-    depth_map: &mut [u32],
+    depth_map: &mut [Option<u32>],
 ) {
     if let Some(label) = &block.label {
         set_depth_for_range(label.range, depth, line_starts, depth_map);
@@ -94,7 +118,7 @@ fn walk_stmt_for_depth(
     depth: u32,
     gather_depth: u32,
     line_starts: &[usize],
-    depth_map: &mut [u32],
+    depth_map: &mut [Option<u32>],
 ) {
     match stmt {
         brink_ir::Stmt::Content(content) => {
@@ -242,66 +266,48 @@ fn set_depth_for_range(
     range: rowan::TextRange,
     depth: u32,
     line_starts: &[usize],
-    depth_map: &mut [u32],
+    depth_map: &mut [Option<u32>],
 ) {
     let offset: usize = range.start().into();
     let line = line_for_offset(line_starts, offset);
     if line < depth_map.len() {
-        depth_map[line] = depth_map[line].max(depth);
+        depth_map[line] = depth_map[line].max(Some(depth));
     }
 }
 
-/// Propagate depth to lines that weren't explicitly annotated by the HIR walk.
+/// Does `text` start with a declaration, which is always at depth 0?
+fn starts_with_declaration(text: &str) -> bool {
+    let line = text.lines().next().unwrap_or_default().trim_start();
+    ["VAR ", "CONST ", "LIST ", "INCLUDE ", "EXTERNAL "]
+        .iter()
+        .any(|keyword| line.starts_with(keyword))
+}
+
+/// The depth of each of the `lines` of a section whose text is at `depth`.
 ///
-/// Lines with depth 0 that sit between HIR-annotated lines inherit from their
-/// context. This covers blank lines, comments, `ExprStmt` (bare `~ fn()` calls),
-/// and any other lines the HIR walker doesn't directly tag.
-fn propagate_depth(source: &str, line_starts: &[usize], depth_map: &mut [u32]) {
-    let is_top_level_line = |i: usize| -> bool {
-        let line_start = line_starts[i];
-        let line_end = if i + 1 < line_starts.len() {
-            line_starts[i + 1]
+/// A line that the HIR says nothing about, such as a comment or `~ f()`, gets
+/// the depth of the line before it. If there is none, or a declaration is in
+/// between, it gets the depth of the line after it.
+fn fill_depths(
+    lines: &[Option<u32>],
+    depth: u32,
+    is_declaration: impl Fn(usize) -> bool,
+) -> Vec<u32> {
+    let mut depths = lines.to_vec();
+    let mut fill = |line: usize, near: &mut Option<u32>| {
+        if is_declaration(line) {
+            *near = None;
+        } else if depths[line].is_some() {
+            *near = depths[line];
         } else {
-            source.len()
-        };
-        let trimmed = source[line_start..line_end].trim();
-        trimmed.starts_with("===")
-            || trimmed.starts_with("VAR ")
-            || trimmed.starts_with("CONST ")
-            || trimmed.starts_with("LIST ")
-            || trimmed.starts_with("INCLUDE ")
-            || trimmed.starts_with("EXTERNAL ")
+            depths[line] = *near;
+        }
     };
-
-    // Forward pass: inherit depth from the nearest preceding annotated line.
-    // Reset when crossing a top-level line so root-scope comments/blanks
-    // don't inherit depth from inside a knot body.
-    let mut last_depth = 0u32;
-    #[expect(
-        clippy::needless_range_loop,
-        reason = "mutating depth_map[i] based on prior state"
-    )]
-    for i in 0..depth_map.len() {
-        if is_top_level_line(i) {
-            last_depth = 0;
-        } else if depth_map[i] > 0 {
-            last_depth = depth_map[i];
-        } else if last_depth > 0 {
-            depth_map[i] = last_depth;
-        }
-    }
-
-    // Backward pass: only fill lines still at depth 0 (forward couldn't
-    // reach them — e.g. lines before the first annotated line in a block).
-    // Reset when crossing a top-level line.
-    let mut next_depth = 0u32;
-    for i in (0..depth_map.len()).rev() {
-        if is_top_level_line(i) {
-            next_depth = 0;
-        } else if depth_map[i] > 0 {
-            next_depth = depth_map[i];
-        } else if next_depth > 0 {
-            depth_map[i] = next_depth;
-        }
-    }
+    let mut before = None;
+    (0..lines.len()).for_each(|line| fill(line, &mut before));
+    let mut after = None;
+    (0..lines.len())
+        .rev()
+        .for_each(|line| fill(line, &mut after));
+    depths.into_iter().map(|d| d.unwrap_or(depth)).collect()
 }

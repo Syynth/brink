@@ -110,9 +110,16 @@ impl SourceTools for InkTools {
     }
 }
 
+const BYTE_ORDER_MARK: char = '\u{feff}';
+
 /// Format an entire ink source string. `indent` is one level of indentation.
 #[must_use]
 pub fn format(source: &str, indent: &str) -> String {
+    // Some editors start a file with a byte order mark. It isn't part of the
+    // first line.
+    if let Some(text) = source.strip_prefix(BYTE_ORDER_MARK) {
+        return format!("{BYTE_ORDER_MARK}{}", format(text, indent));
+    }
     let parse = brink_syntax::parse(source);
     let root = parse.syntax();
 
@@ -291,6 +298,101 @@ mod tests {
         let input = "  Hello world  \n";
         let result = fmt(input);
         assert_eq!(result, "Hello world\n");
+    }
+
+    /// Spaces at the end of a choice's text are printed when it is picked, and
+    /// so are escaped ones (#3908). No others are.
+    #[test]
+    fn spaces_that_are_printed_are_kept() {
+        for kept in [
+            "* [Go] \n",
+            "* Go \n",
+            "* (a) [Go]  \n",
+            "* Go[ there] now \n",
+            "* Go {x} \n",
+            "* Go\\ \n",
+            "- Go\\ \n",
+            "One\\ \ntwo.\n",
+        ] {
+            assert_eq!(fmt(kept), kept);
+        }
+        for (input, expected) in [
+            ("* [Go] -> END \n", "  * [Go] -> END\n"),
+            ("* [Go] #a \n", "* [Go] #a\n"),
+            ("* [Go] // c \n", "* [Go] // c\n"),
+            ("* {true} \n", "* {true}\n"),
+            ("* \n", "*\n"),
+            ("- Hi \n", "- Hi\n"),
+            ("Hi {x} \n", "Hi {x}\n"),
+        ] {
+            assert_eq!(fmt(input), expected, "for {input:?}");
+        }
+    }
+
+    /// What is in a string is printed as it is written (#3908).
+    #[test]
+    fn logic_in_a_string_is_kept() {
+        for kept in [
+            "~ temp s = \"a{n > 1:{n}|none}b\"\n",
+            "~ temp s = \"a{n>1:  {n}|none}b { n }\"\n",
+            "~ f(\"{a[ 1 ] . b}\", 2)\n",
+        ] {
+            assert_eq!(fmt(kept), kept);
+        }
+        assert_eq!(
+            fmt("~ {\n  temp   s   = \"{n>1:{n}}\"\n}\n"),
+            "~ {\n    temp s = \"{n>1:{n}}\"\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_comment_after_a_struct_is_kept() {
+        let line = "STRUCT P = #{x: int} // note\n";
+        assert_eq!(fmt(line), line);
+        let lines = "STRUCT P = #{\n  x: int,\n} // note\n";
+        assert_eq!(fmt(lines), lines);
+    }
+
+    /// A header is one with two equals signs as well, and a space or a comment
+    /// after it doesn't change what it is.
+    #[test]
+    fn headers_with_something_after_them() {
+        for (input, expected) in [
+            ("== k == \nHi\n", "=== k ===\n  Hi\n"),
+            ("==k\t\nHi\n", "=== k ===\n  Hi\n"),
+            (
+                "== k == // see http://a.b\nHi\n",
+                "=== k === // see http://a.b\n  Hi\n",
+            ),
+            (
+                "== k ==\n= s // a:b\nHi\n",
+                "=== k ===\n  = s // a:b\n    Hi\n",
+            ),
+            ("-\t(l) Hi \n", "- (l) Hi\n"),
+        ] {
+            let result = fmt(input);
+            assert_eq!(result.replace("\n\n", "\n"), expected, "for {input:?}");
+            assert_eq!(fmt(&result), result, "for {input:?}");
+        }
+    }
+
+    #[test]
+    fn a_byte_order_mark_stays_first() {
+        assert_eq!(fmt("\u{feff}==k==\nHi\n"), "\u{feff}=== k ===\n  Hi\n");
+    }
+
+    /// Text before the first knot isn't in a knot, whatever the knot's header
+    /// looks like.
+    #[test]
+    fn text_before_the_first_knot_is_not_indented() {
+        for equals in ["==", "==="] {
+            let input =
+                format!("// c\nHi\n~ f()\n* a\n  b\n- (l) g\n-> k\n\n{equals} k\nHi\n-> END\n");
+            assert_eq!(
+                fmt(&input),
+                "// c\nHi\n~ f()\n* a\n  b\n- (l) g\n  -> k\n\n=== k ===\n  Hi\n  -> END\n"
+            );
+        }
     }
 
     #[test]
@@ -977,31 +1079,31 @@ STRUCT Point=#{x:int,y: float}
             "",
             &format!("{i1}//  Intro"),
             &format!("{i1}- They are keeping me waiting."),
-            &format!("{i1}* Hut 14[]. The door was locked after I sat down."),
+            &format!("{i1}* Hut 14[]. The door was locked after I sat down. "),
             &format!("{i2}I don't even have a pen to do any work. There's a copy of the morning's intercept in my pocket, but staring at the jumbled letters will only drive me mad."),
             &format!("{i2}I am not a machine, whatever they say about me."),
             "",
             &format!("{i1}- (opts)"),
             &format!("{i2}{{|I rattle my fingers on the field table.|}}"),
-            &format!("{i2}* (think) [Think]"),
+            &format!("{i2}* (think) [Think] "),
             &format!("{i3}They suspect me to be a traitor. They think I stole the component from the calculating machine. They will be searching my bunk and cases."),
             &format!("{i3}When they don't find it, {{plan:then}} they'll come back and demand I talk."),
             &format!("{i3}-> opts"),
             &format!("{i2}* (plan) [Plan]"),
             &format!("{i3}{{not think:What I am is|I am}} a problem\u{2014}solver. Good with figures, quick with crosswords, excellent at chess."),
             &format!("{i3}But in this scenario \u{2014} in this trap \u{2014} what is the winning play?"),
-            &format!("{i3}** (cooperate) [Co\u{2014}operate]"),
+            &format!("{i3}** (cooperate) [Co\u{2014}operate] "),
             &format!("{i4}I must co\u{2014}operate. My credibility is my main asset. To contradict myself, or another source, would be fatal."),
             &format!("{i4}I must simply hope they do not ask the questions I do not want to answer."),
             &format!("{i4}~ lower(forceful)"),
-            &format!("{i3}** [Dissemble]"),
+            &format!("{i3}** [Dissemble] "),
             &format!("{i4}Misinformation, then. Just as the war in Europe is one of plans and interceptions, not planes and bombs."),
             &format!("{i4}My best hope is a story they prefer to the truth."),
             &format!("{i4}~ raise(forceful)"),
-            &format!("{i3}** (delay) [Divert]"),
+            &format!("{i3}** (delay) [Divert] "),
             &format!("{i4}Avoidance and delay. The military machine never fights on a single front. If I move slowly enough, things will resolve themselves some other way, my reputation intact."),
             &format!("{i4}~ raise(evasive)"),
-            &format!("{i2}* [Wait]"),
+            &format!("{i2}* [Wait]\t\t"),
             &format!("{i1}- -> waited"),
             "",  // trailing newline
         ].join("\n");
