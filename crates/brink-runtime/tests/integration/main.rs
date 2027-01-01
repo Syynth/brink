@@ -27,3 +27,4 @@ mod speculation;
 mod terminal_classification;
 mod variant_ops;
 mod visibility;
+mod visit_counts;

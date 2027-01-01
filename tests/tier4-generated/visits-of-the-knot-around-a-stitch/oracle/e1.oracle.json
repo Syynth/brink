@@ -1,0 +1,90 @@
+{
+  "steps": [
+    {
+      "text": "Counter: shop 1, counter 1, shelf 0, 0 turns since shop.\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {
+        "round": 1
+      },
+      "visit_changes": {
+        "shop": 1,
+        "shop.counter": 1
+      },
+      "turn_index": 0
+    },
+    {
+      "text": "Street: shop 1.\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "Counter: shop 2, counter 2, shelf 0, 0 turns since shop.\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {
+        "round": 2
+      },
+      "visit_changes": {
+        "shop": 2,
+        "shop.counter": 2
+      },
+      "turn_index": 0
+    },
+    {
+      "text": "Shelf: shop 2, counter 2, shelf 1, label 1.\n",
+      "tags": [],
+      "outcome": {
+        "Choices": {
+          "presented": [
+            {
+              "text": "Leave",
+              "index": 0,
+              "tags": []
+            },
+            {
+              "text": "Stay",
+              "index": 1,
+              "tags": []
+            }
+          ],
+          "selected": 1
+        }
+      },
+      "variable_changes": {},
+      "visit_changes": {
+        "shop.shelf": 1
+      },
+      "turn_index": 0
+    },
+    {
+      "text": "Stay\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "Stayed: shop 2, 1 turns since shop.\n",
+      "tags": [],
+      "outcome": "Ended",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    }
+  ],
+  "outcome": "Ended",
+  "choice_path": [
+    1
+  ],
+  "initial_state": {
+    "variables": {
+      "round": 0
+    },
+    "turn_index": 0
+  }
+}

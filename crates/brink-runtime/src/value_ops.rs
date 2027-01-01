@@ -1453,6 +1453,7 @@ mod tests {
                 params: Vec::new(),
                 scope_table_idx: 0,
                 scope_id: DefinitionId::new(DefinitionTag::Address, 0),
+                scopes: [Some(0), None],
             }],
             address_map: {
                 let mut m = HashMap::new();
@@ -2765,6 +2766,7 @@ mod tower_tests {
                 params: Vec::new(),
                 scope_table_idx: 0,
                 scope_id: DefinitionId::new(DefinitionTag::Address, 0),
+                scopes: [Some(0), None],
             }],
             address_map: {
                 let mut m = HashMap::new();
