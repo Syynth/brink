@@ -248,7 +248,7 @@ fn lift(
         body,
         children,
         counting_flags: CountingFlags::empty(),
-        temp_slot_count: block_slot,
+        temps: vec![None; usize::from(block_slot)],
         label: None,
         inline: false,
         // A lifted lambda *is* a function: it is entered by a call, returns

@@ -407,6 +407,7 @@ mod tests {
                 param_count: 0,
                 params: Vec::new(),
                 local: false,
+                temp_names: Vec::new(),
             }],
             line_tables: Vec::new(),
             variables: Vec::new(),

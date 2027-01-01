@@ -543,6 +543,18 @@ fn write_container(w: &mut dyn fmt::Write, c: &ContainerDef, lines: &[LineEntry]
         }
     }
 
+    // Temp names by slot; `_` for a private temp.
+    if !c.temp_names.is_empty() {
+        write!(w, "    (temps")?;
+        for name in &c.temp_names {
+            match name {
+                Some(name) => write!(w, " {}", name.0)?,
+                None => write!(w, " _")?,
+            }
+        }
+        writeln!(w, ")")?;
+    }
+
     // Flow-private scope default (`#@local` knot/stitch)
     if c.local {
         writeln!(w, "    local")?;

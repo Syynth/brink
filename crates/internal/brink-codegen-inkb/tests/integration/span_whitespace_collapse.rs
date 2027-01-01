@@ -51,7 +51,7 @@ fn program_with_template_line(parts: Vec<LinePart>) -> lir::Program {
             ],
             children: Vec::new(),
             counting_flags: CountingFlags::empty(),
-            temp_slot_count: 0,
+            temps: Vec::new(),
             label: None,
             inline: false,
             is_function: false,

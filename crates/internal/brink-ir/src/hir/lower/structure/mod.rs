@@ -307,6 +307,7 @@ fn assemble_hir_file(
         externals: head.externals,
         includes: head.includes,
         module,
+        temps_by_name: true,
         joins_weave: file.syntax().children().any(|node| {
             !matches!(
                 node.kind(),

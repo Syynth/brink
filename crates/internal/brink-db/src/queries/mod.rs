@@ -2858,7 +2858,7 @@ pub(crate) fn lir_lowering_query(db: &dyn salsa::Database, project: ProjectInput
     let coalesce = coalesce_types_query(db, project);
     let tables = brink_ir::lir::AnalyzerTables { ufcs, coalesce };
     let include_targets = include_targets(db, project, topo.iter().filter_map(|id| by_id.get(id)));
-    let (root_chunks, root_temp_slots) = brink_ir::lir::lower_root_content_for_prelude(
+    let (root_chunks, root_temps) = brink_ir::lir::lower_root_content_for_prelude(
         &prelude,
         &resolved.index,
         &resolved.resolutions,
@@ -2895,7 +2895,7 @@ pub(crate) fn lir_lowering_query(db: &dyn salsa::Database, project: ProjectInput
     let program = brink_ir::lir::assemble_program(
         &prelude,
         ordered_chunks,
-        root_temp_slots,
+        &root_temps,
         &resolved.index,
         &paths,
     );

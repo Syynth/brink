@@ -134,13 +134,15 @@ private_entry = { "(" ~ "private" ~ def_id ~ ")" }
 
 // ── Containers ──────────────────────────────────────────────────────────────
 
-container = { "(" ~ "container" ~ def_id ~ hash_field? ~ scope_field? ~ container_name_field? ~ flags_field? ~ path_hash_field? ~ params_field? ~ local_flag? ~ lines_field? ~ code_field? ~ ")" }
+container = { "(" ~ "container" ~ def_id ~ hash_field? ~ scope_field? ~ container_name_field? ~ flags_field? ~ path_hash_field? ~ params_field? ~ temps_field? ~ local_flag? ~ lines_field? ~ code_field? ~ ")" }
 scope_field = { "(" ~ "scope" ~ def_id ~ ")" }
 container_name_field = { "(" ~ "name" ~ integer ~ ")" }
 path_hash_field = { "(" ~ "path_hash" ~ integer ~ ")" }
 params_field = { "(" ~ "params" ~ integer ~ param_meta* ~ ")" }
 param_meta = { "(" ~ param_mode ~ integer ~ integer ~ ")" }
 param_mode = { "val" | "ref" }
+temps_field = { "(" ~ "temps" ~ (integer | private_temp)+ ~ ")" }
+private_temp = { "_" }
 hash_field = { "(" ~ "hash" ~ hex_literal ~ ")" }
 flags_field = { "(" ~ "flags" ~ flag_name+ ~ ")" }
 flag_name = { "visits" | "turns" | "start_only" | "invisible" }

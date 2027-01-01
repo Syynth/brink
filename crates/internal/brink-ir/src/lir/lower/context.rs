@@ -1084,6 +1084,18 @@ impl TempMap {
         self.slots.into_keys().collect()
     }
 
+    /// The names by slot, for a scope that uses `slots` of them. A slot that
+    /// isn't in the map belongs to a block and has no name.
+    pub fn names_by_slot(&self, slots: u16) -> Vec<Option<&str>> {
+        let mut names = vec![None; usize::from(slots)];
+        for (name, &slot) in &self.slots {
+            if let Some(entry) = names.get_mut(usize::from(slot)) {
+                *entry = Some(name.as_str());
+            }
+        }
+        names
+    }
+
     pub fn total_slots(&self) -> u16 {
         #[expect(
             clippy::cast_possible_truncation,

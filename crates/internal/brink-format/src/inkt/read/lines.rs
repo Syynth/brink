@@ -35,6 +35,7 @@ pub(super) fn parse_container(
     let mut path_hash = 0i32;
     let mut param_count = 0u8;
     let mut params: Vec<ParamMeta> = Vec::new();
+    let mut temp_names = Vec::new();
     let mut local = false;
     let mut lines = Vec::new();
     let mut bytecode = Vec::new();
@@ -147,6 +148,14 @@ pub(super) fn parse_container(
                     });
                 }
             }
+            Rule::temps_field => {
+                for temp in child.into_inner() {
+                    temp_names.push(match temp.as_rule() {
+                        Rule::private_temp => None,
+                        _ => Some(NameId(parse_u16(&temp)?)),
+                    });
+                }
+            }
             Rule::local_flag => local = true,
             Rule::lines_field => {
                 lines = parse_lines_field(child)?;
@@ -170,6 +179,7 @@ pub(super) fn parse_container(
         // `(params N (mode id)…)` dump so the `.inkt` round-trip is lossless
         // (matches the binary `.inkb` path used by persistence/rehydration).
         params,
+        temp_names,
         local,
     };
     let line_table = ScopeLineTable { scope_id, lines };
