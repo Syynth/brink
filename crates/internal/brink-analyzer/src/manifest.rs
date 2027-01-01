@@ -402,7 +402,8 @@ fn insert_symbol(
     // warning (`E092`).
     let declared = module.name.is_some();
     let (visibility, redundant) = effective_visibility(declared, sym.visibility);
-    if redundant {
+    // An item has the mark of its list, which is reported there.
+    if redundant && kind != SymbolKind::ListItem {
         diagnostics.push(Diagnostic {
             file,
             range: sym.range,

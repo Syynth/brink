@@ -28,6 +28,22 @@ pub struct SymbolIndex {
     pub aliases: Vec<AliasEntry>,
 }
 
+impl SymbolIndex {
+    /// The list that declares `item`, or `item` itself if it is a list.
+    ///
+    /// Two files can each have a list with this name, so that it has the name
+    /// isn't enough.
+    #[must_use]
+    pub fn list_of(&self, item: &SymbolInfo) -> Option<&SymbolInfo> {
+        let ids = self.by_name.get(item.import_name())?;
+        ids.iter()
+            .filter_map(|id| self.symbols.get(id))
+            .filter(|info| info.kind == SymbolKind::List && info.module == item.module)
+            // Files without a module share one.
+            .min_by_key(|info| (info.file != item.file, info.id.to_raw()))
+    }
+}
+
 /// Explicit visibility override on a declaration, from a `#@private` /
 /// `#@public` directive (M-2, docs/modules-spec.md §4).
 ///
@@ -89,6 +105,16 @@ pub struct SymbolInfo {
 }
 
 impl SymbolInfo {
+    /// The name to import to be able to use this symbol in another module. For
+    /// the item of a list, that is the name of the list.
+    #[must_use]
+    pub fn import_name(&self) -> &str {
+        match self.name.split_once('.') {
+            Some((list, _)) if self.kind == SymbolKind::ListItem => list,
+            _ => &self.name,
+        }
+    }
+
     /// Whether this symbol is a statically-named **function definition** —
     /// ink's `=== function name ===` / native's `fn name(…)`, the only
     /// thing a function *value* can be taken of (`docs/t1c-spec.md` §2).

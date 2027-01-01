@@ -84,11 +84,11 @@ pub use harvest::{
     CueHarvest, HarvestIndex, HarvestNames, HarvestSite, SpanHarvest, SpanNames, harvest,
 };
 pub use infer::{
-    BodyTypes, CallGraph, CoalesceError, Def, DirectCallArgMismatch, EffectAtoms, EffectRow,
-    FieldAssignMismatch, FnRow, IndexMismatch, InferenceResult, InferredSig,
+    BodyTypes, CallGraph, CoalesceError, DeclaredTy, Def, DirectCallArgMismatch, EffectAtoms,
+    EffectRow, FieldAssignMismatch, FnRow, IndexMismatch, InferenceResult, InferredSig,
     LambdaAnnotationMismatch, LambdaEscapeSlot, OperatorMismatch, OperatorProblem,
-    ResolutionsByFile, SccGraph, StructTy, TempSlot, Ty, TypedAssignMismatch, UfcsCallArgs,
-    ValueCallFact, ValueCallKind, assignable, call_edges, coalesce, collect_external_sigs,
+    ResolutionsByFile, SccGraph, TempSlot, Ty, TypedAssignMismatch, UfcsCallArgs, ValueCallFact,
+    ValueCallKind, assignable, call_edges, coalesce, collect_external_sigs,
     declared_lambdas_def_id, def_body, def_effect_atoms, effects_project, erase_fn_rows,
     has_declared_lambdas, infer_project, inferable_defs, inferable_defs_from_index, ref_assignable,
     referenced_globals, root_content_def_id, scc_graph, solve_scc, solve_scc_effects, unify,

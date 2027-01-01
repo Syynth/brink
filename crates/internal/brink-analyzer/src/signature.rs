@@ -19,9 +19,9 @@ use brink_ir::{
 };
 
 use crate::annotations::{TypeNames, resolve as resolve_annotation};
-use crate::external_check::{InferredType, infer_literal_type, list_literal_name};
+use crate::external_check::{InferredType, infer_literal_type};
 use crate::infer::{Ty, operators, unify_all};
-use crate::resolve::{BareItemResult, ImportScope, lookup_by_name, lookup_list_item_bare};
+use crate::resolve::{ImportScope, lookup_global_value};
 
 /// Per-declaration signature summary (phase-0 stub).
 ///
@@ -116,7 +116,7 @@ fn ty_to_inferred_type(ty: &Ty) -> Option<InferredType> {
         Ty::Bool => Some(InferredType::Bool),
         Ty::String => Some(InferredType::String),
         Ty::Divert => Some(InferredType::Divert),
-        Ty::List(name) => Some(InferredType::List(name.clone())),
+        Ty::List(list) => Some(InferredType::List(Arc::clone(list))),
         // `Conflicted` (#627): a genuine type conflict has no representable
         // `InferredType` any more than `Unknown` does — this stub is a
         // gradual/advisory consumer, so it reads both the same way.
@@ -218,29 +218,26 @@ impl<'a, 'f> FirstValues<'a, 'f> {
             Expr::Prefix(PrefixOp::Negate, inner) => operators::negate(&known(inner)?),
             Expr::Infix(ie) if ie.op.gives_bool() => Some(Ty::Bool),
             Expr::Infix(ie) => operators::infix(ie.op, &known(&ie.lhs)?, &known(&ie.rhs)?),
-            _ => infer_literal_type(expr, self.index).map(Ty::from),
+            _ => infer_literal_type(expr, self.index, scope).map(Ty::from),
         }
     }
 
-    /// The type of a name: a constant or a list item, looked up in the same
-    /// order as `resolve::lookup_variable`.
+    /// The type of a name: a constant or a list item.
     fn named(&self, path: &Path, module: Option<&str>, scope: &ImportScope) -> Option<Ty> {
-        let segments: Vec<&str> = path.segments.iter().map(|s| s.text.as_str()).collect();
-        let name = segments.join(".");
-        let globals = [SymbolKind::Variable, SymbolKind::Constant];
-        if let Some(id) = lookup_by_name(self.index, scope, &name, &globals) {
-            let info = self.index.symbols.get(&id)?;
-            // A name that this file may not use is an `E087`, and that is enough.
-            if info.visibility == Visibility::Private
-                && info.module.is_some()
-                && info.module.as_deref() != module
-            {
-                return None;
-            }
-            return self.constant(id, info);
+        let id = lookup_global_value(self.index, scope, &joined(path), false)?;
+        let info = self.index.symbols.get(&id)?;
+        // A name that this file may not use is an `E087`, and that is enough.
+        if info.visibility == Visibility::Private
+            && info.module.is_some()
+            && info.module.as_deref() != module
+        {
+            return None;
         }
-        let item = std::slice::from_ref(path);
-        list_literal_name(item, self.index).map(Ty::List)
+        match info.kind {
+            SymbolKind::Variable | SymbolKind::Constant => self.constant(id, info),
+            SymbolKind::ListItem => Ty::of_list(self.index, info),
+            _ => None,
+        }
     }
 
     fn constant(&self, id: DefinitionId, info: &SymbolInfo) -> Option<Ty> {
@@ -286,7 +283,13 @@ fn declared_value_ty(
     FirstValues::new(index, file, manifest)
         .ty(value, global, hir)
         .or_else(|| written_lambda_type(value, names))
-        .or_else(|| declared_fn_type(value, index, file, manifest))
+        .or_else(|| declared_fn_type(value, index, names.scope, file, manifest))
+}
+
+/// `path` as it is written, with dots.
+fn joined(path: &Path) -> String {
+    let segments: Vec<&str> = path.segments.iter().map(|s| s.text.as_str()).collect();
+    segments.join(".")
 }
 
 /// The type that is written on a lambda initializer (issue #3846):
@@ -345,6 +348,7 @@ fn written_lambda_type(value: &Expr, names: &TypeNames<'_>) -> Option<Ty> {
 fn declared_fn_type(
     value: &Expr,
     index: &SymbolIndex,
+    scope: &ImportScope,
     file: &FileLookup<'_>,
     manifest: Option<&HostManifest>,
 ) -> Option<Ty> {
@@ -365,91 +369,12 @@ fn declared_fn_type(
         Expr::Path(path) if path.bare_function == BareFunction::Value => (path, 0),
         _ => return None,
     };
-    let target_name = target_path
-        .segments
-        .iter()
-        .map(|s| s.text.as_str())
-        .collect::<Vec<_>>()
-        .join(".");
-    // A bare `Path` initializer is the one form whose *own* resolution is
-    // not decided here: `lower_path`/`fold_path_ref` consult the real
-    // resolution map, which reaches a same-named VAR/CONST/list item
-    // before it reaches a function knot. `signature()` has no resolution
-    // map (declaration-derived only), so rather than guess the wrong
-    // interpretation for a shadowed name, decline — `None` is the honest
-    // "can't determine" and leaves the pre-existing `Ty::Unknown`
-    // behaviour exactly as it was. The `#fn` literal form is unaffected:
-    // its target grammar admits nothing but a function name.
-    //
-    // This check is **project index-wide**, not scoped to what this
-    // declaration can actually see — issue #1901 asked whether that could
-    // disagree with `fold_path_ref`'s real, `ImportScope`-aware
-    // resolution in a way that is user-visible: a same-named global in an
-    // unrelated, non-importing file suppressing this typing even though
-    // lowering would still resolve the bare name to the local knot. For
-    // the cross-file case it cannot: `brink_frontend_native::decl::{lower_var_decl,
-    // lower_const_decl, lower_flags_decl}` hard-code `visibility: None`
-    // for every native `VAR`/`CONST`/`LIST` (no annotation grammar
-    // overrides it, unlike ink's `#@public`/`#@private` tags), and a
-    // native file is unconditionally its own module
-    // (`brink_db::modules::native_module_path`), so a same-named
-    // `VAR`/`CONST`/`ListItem` declared in a *different* `.brink` file can
-    // never be legitimately referenced at all — `modules::check`'s `E087`
-    // fires unconditionally the moment resolution reaches it (confirmed
-    // by `native_cross_file_global_shadow_of_a_fn_value_reference_fails_to_compile`,
-    // `crates/brink-compiler/tests/integration/driver.rs`), failing the whole compile
-    // before this decision could ever matter.
-    //
-    // The **same-file** case is different, and matters: `ListItem`s are
-    // indexed under their *qualified* name (`List.Item`, `manifest.rs`'s
-    // `index.by_name.entry(sym.name.clone())`), never their bare item
-    // name, so a direct `index.by_name.get(target_name)` lookup can never
-    // find a bare-name list item — the `SymbolKind::ListItem` arm below
-    // only ever fires when `target_name` is already the qualified
-    // `List.Item` spelling. A bare reference to a list item's own name
-    // (`flags Palette = double, other` then `var alias = double`) needs
-    // the same suffix scan `lookup_variable` itself uses
-    // (`lookup_list_item_bare`, priority 3, strictly ahead of the knot
-    // lookup at priority 6) — without it this guard silently disagreed
-    // with `fold_path_ref` in exactly the same file, no cross-module
-    // privacy gate to save it: `alias` typed `Ty::Fn` from the knot
-    // `double` while lowering bound it to the list item, producing a
-    // bogus `E063` the moment a caller's declared parameter type didn't
-    // happen to admit `fn`. `native_bare_name_shadowed_by_a_same_named_list_item_is_not_typed_as_a_fn_value`
-    // (`crates/brink-compiler/tests/integration/driver.rs`) is the regression test;
-    // reverting the `lookup_list_item_bare` call below reproduces the
-    // bogus `E063` it guards against.
-    if matches!(value, Expr::Path(_))
-        && (index.by_name.get(target_name.as_str()).is_some_and(|ids| {
-            ids.iter().any(|id| {
-                index.symbols.get(id).is_some_and(|i| {
-                    matches!(
-                        i.kind,
-                        SymbolKind::Variable | SymbolKind::Constant | SymbolKind::ListItem
-                    )
-                })
-            })
-        }) || !matches!(
-            lookup_list_item_bare(index, target_name.as_str()),
-            BareItemResult::NotFound
-        ))
-    {
-        return None;
-    }
-    // Signature typing of a global `#fn` initializer has no per-file import
-    // context (no enclosing body), so it looks the target up flatly (M-2d
-    // import scoping — issue #790 — is inert here: a single-candidate knot
-    // hits `lookup_by_name`'s fast path and resolves identically; only the
-    // new multi-declared-module homonym case, not reachable from a typed
-    // `#fn` target today, would differ).
-    let target_def = lookup_by_name(
-        index,
-        &crate::resolve::ImportScope::default(),
-        &target_name,
-        &[SymbolKind::Knot],
-    )?;
+    // A list item, a `var` or a `const` of that name comes before a function,
+    // as in `lir::lower::decls::fold_path_ref`.
+    let function = matches!(value, Expr::FnLiteral(_));
+    let target_def = lookup_global_value(index, scope, &joined(target_path), function)?;
     let target_info = index.symbols.get(&target_def)?;
-    if target_info.detail.as_deref() != Some("function") {
+    if target_info.kind != SymbolKind::Knot || target_info.detail.as_deref() != Some("function") {
         return None;
     }
     // Without the target's file, the signature below would have no parameters.
