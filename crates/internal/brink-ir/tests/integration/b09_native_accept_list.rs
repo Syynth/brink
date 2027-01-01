@@ -190,6 +190,7 @@ fn e134_include_site_is_refused() {
     let mut hir = lower_native_fixture("flow greet() {\n  Hello, world.\n}\n");
     hir.includes.push(IncludeSite {
         file_path: "other.ink".to_string(),
+        path_range: synthetic_range(),
         plays_text: true,
         ptr: Provenance::synthetic(NodeClass::Divert, synthetic_range()),
     });

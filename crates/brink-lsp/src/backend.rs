@@ -2610,12 +2610,6 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
 
-        // #1350: a `.brink` document must be classified from the *native*
-        // CST (`db.parse_native`/`semantic_tokens_native`), not ink's —
-        // `db.parse` always runs the ink frontend regardless of extension
-        // (the dispatch on `db.is_native` lives only in `lowered_query`),
-        // so calling it unconditionally here reproduced #2280's bug one
-        // layer up, for every real editor talking to this server over LSP.
         let data = {
             let projects = self.analysis_rx.borrow().clone();
             let db = lock_db(&self.db);
@@ -2626,22 +2620,13 @@ impl LanguageServer for Backend {
             let Some(analysis) = analysis else {
                 return Ok(None);
             };
-            let Some(source) = db.source(file_id).map(str::to_owned) else {
+            let tokens = db
+                .project_for_file(file_id)
+                .and_then(|db| brink_ide::semantic_tokens::semantic_tokens(db, &analysis, file_id));
+            let Some(tokens) = tokens else {
                 return Ok(None);
             };
-            if db.is_native(file_id) {
-                let Some(parse) = db.parse_native(file_id) else {
-                    return Ok(None);
-                };
-                let root = parse.syntax();
-                semantic_tokens::compute_semantic_tokens_native(&source, &root, &analysis, file_id)
-            } else {
-                let Some(parse) = db.parse(file_id) else {
-                    return Ok(None);
-                };
-                let root = parse.syntax();
-                semantic_tokens::compute_semantic_tokens(&source, &root, &analysis, file_id)
-            }
+            semantic_tokens::encode(&tokens)
         };
 
         Ok(Some(SemanticTokensResult::Tokens(SemanticTokens {
@@ -2662,7 +2647,6 @@ impl LanguageServer for Backend {
 
         let range = params.range;
 
-        // #1350: same native-CST routing as `semantic_tokens_full` above.
         let data = {
             let projects = self.analysis_rx.borrow().clone();
             let db = lock_db(&self.db);
@@ -2673,36 +2657,19 @@ impl LanguageServer for Backend {
             let Some(analysis) = analysis else {
                 return Ok(None);
             };
-            let Some(source) = db.source(file_id).map(str::to_owned) else {
+            let tokens = db.project_for_file(file_id).and_then(|db| {
+                brink_ide::semantic_tokens::semantic_tokens_range(
+                    db,
+                    &analysis,
+                    file_id,
+                    range.start.line,
+                    range.end.line,
+                )
+            });
+            let Some(tokens) = tokens else {
                 return Ok(None);
             };
-            if db.is_native(file_id) {
-                let Some(parse) = db.parse_native(file_id) else {
-                    return Ok(None);
-                };
-                let root = parse.syntax();
-                semantic_tokens::compute_semantic_tokens_range_native(
-                    &source,
-                    &root,
-                    &analysis,
-                    file_id,
-                    range.start.line,
-                    range.end.line,
-                )
-            } else {
-                let Some(parse) = db.parse(file_id) else {
-                    return Ok(None);
-                };
-                let root = parse.syntax();
-                semantic_tokens::compute_semantic_tokens_range(
-                    &source,
-                    &root,
-                    &analysis,
-                    file_id,
-                    range.start.line,
-                    range.end.line,
-                )
-            }
+            semantic_tokens::encode(&tokens)
         };
 
         Ok(Some(SemanticTokensRangeResult::Tokens(SemanticTokens {

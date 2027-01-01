@@ -50,33 +50,6 @@ impl EditorSession {
         offset: u32,
         target: &str,
     ) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
-            return "null".to_owned();
-        };
-        // #2291: `line_convert::convert_element` isn't just reading the
-        // wrong CST here (`syntax_root` always runs ink's parser regardless
-        // of extension — `IdeSession::syntax_root`'s doc comment, #2280's
-        // failure mode) — the *feature itself* doesn't apply to native.
-        // It detects/rewrites bare-line `*`/`+`/`-` choice and gather
-        // sigils, but the native grammar has no such thing: choices only
-        // exist inside an explicit `{? ... }` choice point
-        // (`brink-syntax-native/src/parser/choice.rs`'s own doc: "there is
-        // no bare knot-level `*`/`+` anymore — that ambiguity died with the
-        // gather"). Converting a native line by inserting an ink sigil
-        // would write syntactically invalid `.brink` source, not just
-        // compute from the wrong tree — a native file gets no conversion
-        // rather than a corrupting one.
-        if self.session.is_native(file_id) {
-            return "null".to_owned();
-        }
-        let (Some(hir), Some(source), Some(root)) = (
-            self.session.hir(file_id),
-            self.session.source(file_id),
-            self.session.syntax_root(file_id),
-        ) else {
-            return "null".to_owned();
-        };
-
         let convert_target = match target {
             "narrative" => brink_ide::line_convert::ConvertTarget::Narrative,
             "choice" => brink_ide::line_convert::ConvertTarget::Choice { sticky: false },
@@ -87,13 +60,10 @@ impl EditorSession {
         };
 
         let abs_offset = self.to_absolute(path, view, offset);
-        match brink_ide::line_convert::convert_element(
-            source,
-            hir,
-            &root,
-            abs_offset,
-            convert_target,
-        ) {
+        let Some(file) = self.session.open_file(path) else {
+            return "null".to_owned();
+        };
+        match brink_ide::line_convert::convert_element(file, abs_offset, convert_target) {
             Some(edit) => match (
                 self.to_relative(path, view, edit.from),
                 self.to_relative(path, view, edit.to),

@@ -397,6 +397,22 @@ impl ProjectDb {
         ))
     }
 
+    /// The file's semantic tokens, with each name coloured by what it is in `kinds`.
+    /// For a caller with an analysis of its own. Nothing is kept for the next call.
+    pub fn semantic_tokens_with(
+        &self,
+        id: FileId,
+        kinds: &BTreeMap<(u32, u32), brink_ir::SymbolKind>,
+    ) -> Option<Vec<brink_source_info::semantic_tokens::RawToken>> {
+        use brink_source_info::semantic_tokens::{tokens_with_kinds, tokens_with_kinds_native};
+        let source = self.source(id)?;
+        Some(if self.is_native(id) {
+            tokens_with_kinds_native(source, &self.parse_native(id)?.syntax(), kinds)
+        } else {
+            tokens_with_kinds(source, &self.parse(id)?.syntax(), kinds)
+        })
+    }
+
     /// The outbound-delta segment manifest (#3064 option A, ruled
     /// 2026-08-24): one entry per segment — its VERSION KEY and the first
     /// line it owns — plus the file's total line count. The version key
@@ -575,7 +591,7 @@ impl ProjectDb {
     }
 
     /// Get the parse tree for a file.
-    pub fn parse(&self, id: FileId) -> Option<&Parse> {
+    fn parse(&self, id: FileId) -> Option<&Parse> {
         let file = self.files.get(&id)?;
         Some(parse_query(&self.salsa, *file))
     }
@@ -587,7 +603,7 @@ impl ProjectDb {
     /// frontend dispatch that decides which parser *lowering* uses lives in
     /// `lowered_query`, so `parse()` stays ink-typed and untouched for the
     /// LSP/IDE ink path.
-    pub fn parse_native(&self, id: FileId) -> Option<&NativeParse> {
+    fn parse_native(&self, id: FileId) -> Option<&NativeParse> {
         let file = self.files.get(&id)?;
         Some(parse_native_query(&self.salsa, *file))
     }

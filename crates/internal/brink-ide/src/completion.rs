@@ -1,5 +1,8 @@
 use brink_db::RuleSet;
 use brink_ir::SymbolKind;
+use brink_ir::source_tools::Typing;
+
+use crate::language::source_tools;
 
 /// What kind of completion context the cursor is in.
 #[derive(Debug)]
@@ -62,7 +65,8 @@ pub enum CompletionContext {
     General,
 }
 
-/// Determine the completion context by scanning backwards from the cursor.
+/// The completion context that the line before the cursor has in either language.
+/// [`completion_position`] adds what only one of them has.
 pub fn detect_completion_context(source: &str, byte_offset: usize) -> CompletionContext {
     // Find line start.
     let line_start = source[..byte_offset].rfind('\n').map_or(0, |pos| pos + 1);
@@ -70,36 +74,6 @@ pub fn detect_completion_context(source: &str, byte_offset: usize) -> Completion
     let trimmed = line_prefix.trim_start();
 
     let is_logic_line = trimmed.starts_with('~');
-
-    // An `INCLUDE` path is a file name, not code: none of the scans below
-    // apply (its `.` would read as a dotted path). The keyword must be
-    // followed by whitespace, so the caret on the keyword itself still
-    // completes the keyword.
-    if let Some(rest) = trimmed.strip_prefix("INCLUDE")
-        && rest.starts_with(char::is_whitespace)
-    {
-        return CompletionContext::IncludePath {
-            start: byte_offset - rest.trim_start().len(),
-        };
-    }
-
-    // A cue line (issue #2134): the cursor sits right after `@` at the start
-    // of the line, with at most a partial **first word** of the name typed
-    // since. `cue_name()` (`brink_ir`) itself scans up to `#`/`:`/newline for
-    // the raw name — a cue name may contain spaces (`@MARKET VENDOR: …`) —
-    // but completion stops offering `CueName` at the first whitespace
-    // (review finding on #2134, blocking): every completion client replaces
-    // only the `\w`-contiguous word under the cursor, so staying "in
-    // context" past a space would replace just the in-progress second word
-    // with the full name and corrupt the line (see
-    // [`CompletionContext::CueName`]'s own doc). `@[` is excluded so an
-    // in-progress `@[convention(…)]`/`@[was(…)]` annotation is never
-    // misread as a cue.
-    let is_cue_line = trimmed.starts_with('@')
-        && !trimmed.starts_with("@[")
-        && !trimmed.contains('#')
-        && !trimmed.contains(':')
-        && !trimmed.contains(char::is_whitespace);
 
     // Scan backwards through the line prefix for context clues.
     // More specific contexts (parens, braces, divert) take priority over the
@@ -160,10 +134,6 @@ pub fn detect_completion_context(source: &str, byte_offset: usize) -> Completion
             }
             _ => {}
         }
-    }
-
-    if is_cue_line {
-        return CompletionContext::CueName;
     }
 
     if is_logic_line {
@@ -239,47 +209,28 @@ pub fn cursor_scope(hir: &brink_ir::HirFile, byte_offset: usize) -> CursorScope 
 
 /// The completion context and the scope at `byte_offset` of `file`.
 ///
-/// [`detect_completion_context`] only reads the line up to the caret. This
-/// also knows the file's language: ink has no `@NAME` cues, and `.brink` has
-/// no `INCLUDE`, but has code that needs no `~` in front.
+/// A path to include or a statement is only told apart by the language, and so is a
+/// cue, which is why this isn't only [`detect_completion_context`].
 #[must_use]
 pub fn completion_position(
     db: &brink_db::ProjectDb,
     file: brink_ir::FileId,
     byte_offset: usize,
 ) -> Option<(CompletionContext, CursorScope)> {
-    let native = db.is_native(file);
-    let context = match detect_completion_context(db.source(file)?, byte_offset) {
-        CompletionContext::CueName if !native => CompletionContext::General,
-        CompletionContext::General | CompletionContext::IncludePath { .. } if native => {
-            if in_native_code(db.parse_native(file)?, byte_offset) {
-                CompletionContext::Code
-            } else {
-                CompletionContext::General
-            }
-        }
-        context => context,
+    let source = db.source(file)?;
+    let caret = rowan::TextSize::try_from(byte_offset).ok()?;
+    let tools = source_tools(db.file_path(file)?);
+    let typing = tools.typing(source, db.syntax_tree(file)?, caret);
+    let context = match (typing, detect_completion_context(source, byte_offset)) {
+        // A path can have a `.` in it, which isn't that of a knot.
+        (Typing::IncludePath { start }, _) => CompletionContext::IncludePath {
+            start: start.into(),
+        },
+        (Typing::CueName, CompletionContext::General) => CompletionContext::CueName,
+        (Typing::Code, CompletionContext::General) => CompletionContext::Code,
+        (_, context) => context,
     };
     Some((context, cursor_scope(db.hir(file)?, byte_offset)))
-}
-
-/// Whether the caret is between the braces of a `fn` or a `~{ }`.
-fn in_native_code(parse: &brink_syntax_native::Parse, byte_offset: usize) -> bool {
-    let root = parse.syntax();
-    let caret = rowan::TextSize::from(u32::try_from(byte_offset).unwrap_or(u32::MAX));
-    if caret > root.text_range().end() {
-        return false;
-    }
-    root.token_at_offset(caret)
-        .left_biased()
-        .into_iter()
-        .flat_map(|token| token.parent_ancestors())
-        .any(|node| {
-            let range = node.text_range();
-            node.kind() == brink_syntax_native::SyntaxKind::STMT_BLOCK
-                && range.start() < caret
-                && caret < range.end()
-        })
 }
 
 /// The symbols to offer, in no particular order.
@@ -517,29 +468,6 @@ mod tests {
         );
         assert_eq!(match_rank("zz", "f1_k2"), None);
         assert_eq!(match_rank("", "anything"), Some(4));
-    }
-
-    #[test]
-    fn an_include_path_is_its_own_context_starting_after_the_keyword() {
-        for src in ["INCLUDE ", "INCLUDE ../sha", "  INCLUDE  f0001.i"] {
-            let ctx = detect_completion_context(src, src.len());
-            let start = src.find("INCLUDE").expect("keyword") + "INCLUDE".len();
-            let start = start + src[start..].len() - src[start..].trim_start().len();
-            assert!(
-                matches!(ctx, CompletionContext::IncludePath { start: s } if s == start),
-                "{src:?} gave {ctx:?}"
-            );
-        }
-        // The keyword itself, or a word that only starts with it, is not.
-        for src in ["INCLUDE", "INCLUDES all"] {
-            assert!(
-                !matches!(
-                    detect_completion_context(src, src.len()),
-                    CompletionContext::IncludePath { .. }
-                ),
-                "{src:?}"
-            );
-        }
     }
 
     #[test]
@@ -850,84 +778,6 @@ mod tests {
     }
 
     // ── Cue name completion (issue #2134) ───────────────────────────────
-
-    #[test]
-    fn context_cue_name_right_after_at() {
-        let src = "@";
-        assert!(matches!(
-            detect_completion_context(src, src.len()),
-            CompletionContext::CueName
-        ));
-    }
-
-    #[test]
-    fn context_cue_name_partial() {
-        let src = "@KI";
-        assert!(matches!(
-            detect_completion_context(src, src.len()),
-            CompletionContext::CueName
-        ));
-    }
-
-    #[test]
-    fn context_cue_name_stops_at_first_word_boundary() {
-        // `cue_name()` itself scans up to `#`/`:`/newline — a declared cue
-        // name may contain spaces (`@MARKET VENDOR: …`) — but completion
-        // deliberately does NOT stay in `CueName` context past the first
-        // word (review finding on #2134, blocking): every completion client
-        // replaces only the `\w`-contiguous word under the cursor, so
-        // offering `CueName` while typing a second word would replace just
-        // that word with the full harvested name and corrupt the line
-        // (`@MARKET VEN` + accept `MARKET VENDOR` -> `@MARKET MARKET
-        // VENDOR`). See `CompletionContext::CueName`'s own doc.
-        let src = "@MARKET VEN";
-        assert!(!matches!(
-            detect_completion_context(src, src.len()),
-            CompletionContext::CueName
-        ));
-    }
-
-    #[test]
-    fn context_cue_name_indented() {
-        let src = "    @KI";
-        assert!(matches!(
-            detect_completion_context(src, src.len()),
-            CompletionContext::CueName
-        ));
-    }
-
-    #[test]
-    fn context_cue_name_stops_at_colon() {
-        // Past the colon is the compact form's payload text, not the name.
-        let src = "@VENDOR: Something for the";
-        assert!(matches!(
-            detect_completion_context(src, src.len()),
-            CompletionContext::General
-        ));
-    }
-
-    #[test]
-    fn context_cue_name_stops_at_hash() {
-        // Past the `#` is the tag payload (`@KID #(v.o.)`), not the name —
-        // the open paren there is a separate, already-handled function-args
-        // context, not cue-name completion.
-        let src = "@KID #(v.o";
-        assert!(!matches!(
-            detect_completion_context(src, src.len()),
-            CompletionContext::CueName
-        ));
-    }
-
-    #[test]
-    fn context_cue_name_not_confused_with_annotation() {
-        // `@[convention(…)]`/`@[was(…)]` are a different `@[…]` grammar
-        // entirely — must never be misread as an in-progress cue name.
-        let src = "@[conv";
-        assert!(!matches!(
-            detect_completion_context(src, src.len()),
-            CompletionContext::CueName
-        ));
-    }
 
     #[test]
     fn cue_name_context_offers_nothing_from_the_ordinary_symbol_loop() {

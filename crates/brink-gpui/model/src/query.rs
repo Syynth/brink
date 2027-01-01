@@ -1846,10 +1846,7 @@ fn convert_line(
     offset: u32,
     target: ConvertTarget,
 ) -> Option<LineEdit> {
-    let id = session.file_id(path)?;
-    let hir = session.hir(id)?;
-    let source = session.source(id)?;
-    let root = session.syntax_root(id)?;
+    let file = session.open_file(path)?;
     let target = match target {
         ConvertTarget::Narrative => brink_ide::line_convert::ConvertTarget::Narrative,
         ConvertTarget::Choice { sticky } => {
@@ -1858,7 +1855,7 @@ fn convert_line(
         ConvertTarget::Gather => brink_ide::line_convert::ConvertTarget::Gather,
         ConvertTarget::ChoiceBody => brink_ide::line_convert::ConvertTarget::ChoiceBody,
     };
-    let edit = brink_ide::line_convert::convert_element(source, hir, &root, offset, target)?;
+    let edit = brink_ide::line_convert::convert_element(file, offset, target)?;
     Some(LineEdit {
         from: edit.from,
         to: edit.to,
@@ -2355,6 +2352,16 @@ mod tests {
         assert!(convert_line(&session, "main.ink", 0, ConvertTarget::Gather).is_none());
         // Neither does a file the project does not hold.
         assert!(convert_line(&session, "nope.ink", 0, ConvertTarget::Gather).is_none());
+        // Nor a line of `.brink`, which has no such markers (#3907).
+        let source = "flow main() {\n  The tide was out.\n}\n";
+        session.update_source("main.brink", source.to_owned());
+        session.refresh_analysis();
+        for target in [
+            ConvertTarget::Choice { sticky: false },
+            ConvertTarget::Gather,
+        ] {
+            assert!(convert_line(&session, "main.brink", 16, target).is_none());
+        }
     }
 
     #[test]

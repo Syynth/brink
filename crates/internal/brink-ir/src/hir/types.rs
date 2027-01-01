@@ -3192,6 +3192,8 @@ pub struct ExternalDecl {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IncludeSite {
     pub file_path: String,
+    /// Where the path is written, with its quotes if it has any.
+    pub path_range: TextRange,
     /// Whether it stands in the root content. Inside a knot or a `{…}` block,
     /// the file's text never plays, as in ink; its knots and variables still
     /// count, which they don't in ink.

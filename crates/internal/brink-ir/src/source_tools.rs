@@ -8,7 +8,7 @@
 
 use std::fmt;
 
-use crate::Diagnostic;
+use crate::{Diagnostic, SymbolKind};
 use rowan::{GreenNode, NodeOrToken, SyntaxNode, TextRange, TextSize, TokenAtOffset};
 
 /// The text side of the editor tools, for one language.
@@ -48,9 +48,31 @@ pub trait SourceTools: Sync {
     /// The line that brings `name` in from `module`.
     fn import(&self, module: &str, name: &str) -> String;
 
-    /// How to solve `problem`, if it is one that only this language can have. It
-    /// has to leave the story as it was.
-    fn fix(&self, source: &str, tree: &GreenNode, problem: &Diagnostic) -> Option<Rewrite>;
+    /// How to solve `problem`, if it is one that only this language can have, and
+    /// what an editor calls that. It has to leave the story as it was.
+    fn fix(
+        &self,
+        source: &str,
+        tree: &GreenNode,
+        problem: &Diagnostic,
+    ) -> Option<(&'static str, Rewrite)>;
+
+    /// What is being typed at `at`, if only this language has it.
+    fn typing(&self, source: &str, tree: &GreenNode, at: TextSize) -> Typing;
+
+    /// What makes `line` another kind of line, `depth` choices deep. The range is
+    /// in `line`. `None` if that can't be done by changing one line.
+    fn convert(&self, line: &str, to: ConvertTarget, depth: u32) -> Option<Rewrite>;
+
+    /// Records, for older saves, that the declaration at `declaration` used to be
+    /// called `old_name`. `None` if there is no place for that.
+    fn record_name(
+        &self,
+        source: &str,
+        declaration: TextRange,
+        kind: SymbolKind,
+        old_name: &str,
+    ) -> Option<Rewrite>;
 
     /// `source`, laid out the standard way. `indent` is one level of
     /// indentation.
@@ -299,12 +321,37 @@ pub struct Arguments {
     pub range: TextRange,
 }
 
-/// Text to replace, and what an editor calls that.
+/// Text to replace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rewrite {
-    pub title: &'static str,
     pub range: TextRange,
     pub text: String,
+}
+
+/// What is being typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Typing {
+    /// The path of a file to include, which starts at `start`.
+    IncludePath { start: TextSize },
+    /// The first word of a cue, after its `@`.
+    CueName,
+    /// A statement, in a body of them.
+    Code,
+    /// Something else.
+    Other,
+}
+
+/// What to convert a line to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConvertTarget {
+    /// Plain text.
+    Narrative,
+    Choice {
+        sticky: bool,
+    },
+    Gather,
+    /// Text under a choice.
+    ChoiceBody,
 }
 
 /// Why a file was not formatted.

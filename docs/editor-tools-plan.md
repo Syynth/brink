@@ -130,11 +130,18 @@ are offered, except:
 - `x += f(1, 2)` no longer gets a fix for its extra argument. It changed the result.
 - A call in parentheses does get that fix.
 
-**7. Close the door.** Move what is left (completion, `INCLUDE` paths, changing a
-line's type), drop the parsers and frontends from `brink-ide`, and add it to
-`scripts/check-layers.mjs`.
+**7. Close the door.** *Done.* `brink-ide` has no parser or frontend, and
+`scripts/check-layers.mjs` checks that. What was left takes three entries: what is
+being typed (`typing`), another kind of line (`convert`), and the record of an old
+name that a rename leaves (`record_name`). The HIR now says where the path of an
+`INCLUDE` is. Nothing outside `brink-db` can ask it for a file parsed as the wrong
+language: `ProjectDb::parse` and `parse_native` are private. Fixes #3907.
 
-*Behaviour:* unchanged.
+*Behaviour:* unchanged, except:
+
+- "Convert line" is refused in `.brink`, also by the command line and the native
+  studio. It wrote ink's markers there.
+- `brink ide lines` reads a `.brink` file as `.brink`. It read it as ink.
 
 ## How we'd know it isn't working
 
@@ -143,6 +150,11 @@ each tool adds its own entry, the decisions are ending up on the wrong side. The
 stop and rethink, rather than move the rest.
 
 Checked in step 5: six tools needed two entries.
+
+Checked in step 7: a language provides 13 entries. Most serve several tools, but
+`typing`, `convert` and `record_name` serve one each. They only read or write text,
+and every decision around them is in `brink-ide`. A new tool that needs an entry of
+its own is still a reason to stop and look.
 
 ## Decided with the plan
 

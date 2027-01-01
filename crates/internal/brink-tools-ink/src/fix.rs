@@ -11,7 +11,11 @@ use brink_syntax::ast::{AstNode as _, Identifier, KnotDef, LogicLine, StitchDef,
 use brink_syntax::{SyntaxKind, SyntaxNode};
 use rowan::{GreenNode, NodeOrToken, TextRange, TextSize};
 
-pub(crate) fn fix(source: &str, tree: &GreenNode, problem: &Diagnostic) -> Option<Rewrite> {
+pub(crate) fn fix(
+    source: &str,
+    tree: &GreenNode,
+    problem: &Diagnostic,
+) -> Option<(&'static str, Rewrite)> {
     let root = SyntaxNode::new_root(tree.clone());
     let at = problem.range;
     let (title, range, text) = match problem.code {
@@ -40,7 +44,7 @@ pub(crate) fn fix(source: &str, tree: &GreenNode, problem: &Diagnostic) -> Optio
         }
         _ => return None,
     };
-    Some(Rewrite { title, range, text })
+    Some((title, Rewrite { range, text }))
 }
 
 /// The line of a `~` with nothing after it.

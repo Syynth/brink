@@ -17,7 +17,6 @@ use brink_ide::effects::EffectRowView;
 use brink_ide::file_rename::rename_file;
 use brink_ide::formatting::format_region;
 use brink_ide::hover::hover;
-use brink_ide::line_context::line_contexts;
 use brink_ide::line_convert::convert_element;
 use brink_ide::navigation::find_references;
 use brink_ide::rename::{FileEdit, rename};
@@ -605,14 +604,7 @@ pub(super) fn run_lines(file: Option<&str>, opts: &CommonOpts) -> Result<ExitCod
             .ok_or_else(|| format!("file not in project: {f}"))?,
         None => project.entry_id,
     };
-    let hir = db.hir(file_id).ok_or("no HIR for that file")?;
-    let source = db.source(file_id).unwrap_or_default();
-    let root = db
-        .parse(file_id)
-        .ok_or("no parse tree for that file")?
-        .syntax();
-    let projection = brink_ide::hir_projection::project_hir_structural(hir, source);
-    let ctxs = line_contexts(source, &root, &projection);
+    let ctxs = db.line_contexts(file_id).ok_or("no lines for that file")?;
 
     let mut out = io::stdout().lock();
     match opts.format {
@@ -877,10 +869,8 @@ fn run_convert_line(at: &str, target: ConvertTo, mode: &MutOpts) -> Result<ExitC
         .file_id(&file)
         .ok_or_else(|| format!("file not in project: {file}"))?;
     let source = db.source(id).unwrap_or_default().to_string();
-    let hir = db.hir(id).ok_or("no HIR for that file")?;
-    let root = db.parse(id).ok_or("no parse tree for that file")?.syntax();
     let offset = LineIndex::new(&source).offset(line.saturating_sub(1), col.saturating_sub(1));
-    let edit = convert_element(&source, hir, &root, u32::from(offset), target.into())
+    let edit = convert_element(project.open_file(id), u32::from(offset), target.into())
         .ok_or("that line cannot be converted to the requested type")?;
     let mut new = source.clone();
     new.replace_range(edit.from as usize..edit.to as usize, &edit.insert);

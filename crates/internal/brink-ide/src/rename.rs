@@ -3,6 +3,7 @@ use brink_db::ProjectDb;
 use brink_ir::{FileId, HirFile};
 use rowan::{TextRange, TextSize};
 
+use crate::language::source_tools;
 use crate::navigation::{
     Declared, analysis_identity_of, db_identity_of, find_def_at_offset, is_local, local_declared_at,
 };
@@ -281,7 +282,10 @@ pub fn rename(
     // exactly the bare name token's own span (edit 1 above replaces only
     // that span), and a record always has the bare old name (stitch.rs's
     // own doc comment: "takes the bare old stitch name").
-    if db.is_native(decl_file) || db.analysis_options().dialect == brink_db::Dialect::Brink {
+    let has_records = db
+        .rules(decl_file)
+        .is_some_and(|rules| rules != brink_db::RuleSet::StrictInk);
+    if has_records {
         let old_name = db.source(decl_file).and_then(|src| {
             src.get(usize::from(decl_range.start())..usize::from(decl_range.end()))
         });
@@ -381,15 +385,13 @@ fn rename_record_edit(
             .is_some_and(|(_, file_range)| *file_range == range);
         return (recorded == new_name && !for_the_file).then(|| remove_line(src, decl_file, range));
     }
-    if db.is_native(decl_file) {
-        return insert_native_record(src, decl_file, node, old_name);
-    }
-    match target_kind {
-        SymbolKind::Knot | SymbolKind::Stitch => {
-            insert_after_header_line(src, decl_file, node, old_name)
-        }
-        _ => insert_before_decl_line(src, decl_file, node, old_name),
-    }
+    let tools = source_tools(db.file_path(decl_file)?);
+    let added = tools.record_name(src, node, target_kind, old_name)?;
+    Some(FileEdit {
+        file: decl_file,
+        range: added.range,
+        new_text: added.text,
+    })
 }
 
 /// Remove `range`, and the rest of its lines if there is nothing else on them.
@@ -411,98 +413,6 @@ fn remove_line(src: &str, file: FileId, range: TextRange) -> FileEdit {
         range: TextRange::new(to_size(start), to_size(end)),
         new_text: String::new(),
     }
-}
-
-/// Insert `@[was(old_name)]` on a line of its own above a `.brink`
-/// declaration. Its node starts with its `///` comments, so the line goes above
-/// those, and below any other `@[…]`.
-fn insert_native_record(
-    src: &str,
-    file: FileId,
-    node: TextRange,
-    old_name: &str,
-) -> Option<FileEdit> {
-    let start = usize::from(node.start());
-    let line_start = src.get(..start)?.rfind('\n').map_or(0, |i| i + 1);
-    let before = src.get(line_start..start)?;
-    let new_text = if before.trim().is_empty() {
-        format!("@[was({old_name})]\n{before}")
-    } else {
-        format!("\n@[was({old_name})]\n")
-    };
-    Some(FileEdit {
-        file,
-        range: TextRange::empty(node.start()),
-        new_text,
-    })
-}
-
-/// Insert `#@was(old_name)` as the first line of a knot/stitch body — the
-/// "leading tag-line run" placement `brink_frontend_ink::directive::in_leading_body_run`
-/// requires. `node_range` is the whole `KNOT_DEF`/`STITCH_DEF` provenance
-/// range; its header line (`== name ==` / `= name`) is single-line by
-/// grammar, so the first newline at or after the range's start ends it.
-fn insert_after_header_line(
-    src: &str,
-    file: FileId,
-    node_range: TextRange,
-    old_name: &str,
-) -> Option<FileEdit> {
-    let start = usize::from(node_range.start());
-    let rel_nl = src.get(start..)?.find('\n')?;
-    let at = TextSize::try_from(start + rel_nl + 1).ok()?;
-    Some(FileEdit {
-        file,
-        range: TextRange::empty(at),
-        new_text: format!("#@was({old_name})\n"),
-    })
-}
-
-/// Insert `#@was(old_name)` on its own line immediately above a
-/// `VAR`/`CONST`/`LIST` declaration — the "directive line immediately above
-/// a declaration" placement `brink_frontend_ink::directive::attached_declaration`
-/// requires. `decl_range` is the whole declaration node's provenance range;
-/// the insertion point is the start of the line it begins on, walked back
-/// over any contiguous run of `///` doc-comment lines and pre-existing
-/// `#@…` directive lines immediately above the declaration.
-///
-/// Review finding on #1672 (blocking): inserting at the declaration's own
-/// line landed `#@was` *between* a `///` doc block and the declaration it
-/// documents (`brink_frontend_ink::doc_comment::collect_doc_lines` only walks a
-/// *contiguous* run of doc-comment lines back from the declaration, so a
-/// directive spliced in between breaks that contiguity) — the doc block
-/// silently vanished from `SymbolManifest::docs` with no diagnostic. Walking
-/// the insertion point back over the whole leading run keeps both: the
-/// directive lands above the doc block, which stays attached to the
-/// declaration.
-fn insert_before_decl_line(
-    src: &str,
-    file: FileId,
-    decl_range: TextRange,
-    old_name: &str,
-) -> Option<FileEdit> {
-    let mut line_start = src
-        .get(..usize::from(decl_range.start()))?
-        .rfind('\n')
-        .map_or(0, |i| i + 1);
-
-    while line_start > 0 {
-        let end_of_prev = line_start - 1; // the '\n' terminating the line above
-        let start_of_prev = src.get(..end_of_prev)?.rfind('\n').map_or(0, |i| i + 1);
-        let prev_line = src.get(start_of_prev..end_of_prev)?.trim_start();
-        if prev_line.starts_with("///") || prev_line.starts_with("#@") {
-            line_start = start_of_prev;
-        } else {
-            break;
-        }
-    }
-
-    let at = TextSize::try_from(line_start).ok()?;
-    Some(FileEdit {
-        file,
-        range: TextRange::empty(at),
-        new_text: format!("#@was({old_name})\n"),
-    })
 }
 
 // ─── Safe rename (studio path) ──────────────────────────────────────────

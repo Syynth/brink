@@ -4,7 +4,7 @@ use rowan::TextSize;
 
 use crate::declarations::{Declared, OpenFile};
 use crate::formatting::{Formatted, format_region};
-use crate::language::noun;
+use crate::language::{nested_plural, noun};
 use crate::structural_move;
 use crate::structural_result::StructuralResult;
 
@@ -112,10 +112,7 @@ pub fn code_actions(file: OpenFile<'_>, offset: usize) -> Vec<CodeAction> {
         );
     }
     if !structural_move::is_sorted(&knot.stitches) {
-        let what = match language {
-            Language::Ink => "stitches",
-            Language::Native => "nested flows",
-        };
+        let what = nested_plural(language);
         offer(
             format!("Sort {what} in '{}' alphabetically", knot.name),
             CodeActionData::SortStitches {

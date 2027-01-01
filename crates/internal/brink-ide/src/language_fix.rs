@@ -37,12 +37,11 @@ impl Fixer for LanguageFixer {
         ) else {
             return Vec::new();
         };
-        let rewrite = source_tools(path).fix(source, tree, d);
-        rewrite
-            .into_iter()
-            .map(|rewrite| Fix {
+        let fix = source_tools(path).fix(source, tree, d);
+        fix.into_iter()
+            .map(|(title, rewrite)| Fix {
                 code: d.code,
-                title: rewrite.title.to_owned(),
+                title: title.to_owned(),
                 applicability: Applicability::Safe,
                 edits: vec![FileEdit {
                     file: d.file,

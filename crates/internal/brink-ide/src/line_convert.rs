@@ -1,29 +1,12 @@
-//! Line type conversion logic for the editor.
-//!
-//! `convert_element()` produces a byte-range text edit that transforms a line
-//! from one structural type to another (e.g. narrative → gather → choice).
-//! This replaces the regex-based sigil manipulation in TypeScript.
+//! Changing a line from one kind to another, such as text to a choice.
 
-use brink_ir::HirFile;
-use brink_syntax::SyntaxNode;
+pub use brink_ir::source_tools::ConvertTarget;
+use brink_ir::source_tools::Rewrite;
+use rowan::{TextRange, TextSize};
 use serde::Serialize;
 
-use crate::line_context::{self, LineContext, LineElement};
-
-// ── Public types ────────────────────────────────────────────────────
-
-/// What to convert a line to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConvertTarget {
-    /// Strip all sigils — plain narrative text.
-    Narrative,
-    /// Convert to a choice line (`*` or `+` if sticky).
-    Choice { sticky: bool },
-    /// Convert to a gather line (`-`).
-    Gather,
-    /// Convert to indented body text (strip sigils, indent to depth).
-    ChoiceBody,
-}
+use crate::OpenFile;
+use crate::line_context::LineElement;
 
 /// A text edit: replace bytes `from..to` with `insert`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -33,154 +16,40 @@ pub struct TextEdit {
     pub insert: String,
 }
 
-// ── Public API ──────────────────────────────────────────────────────
-
-/// Compute a text edit to convert the line at `byte_offset` to `target`.
+/// The edit that makes the line at `byte_offset` a `target`. It keeps the number of
+/// choices it is under.
 ///
-/// Returns `None` if the conversion doesn't make sense (e.g. converting a
-/// knot header, or converting a choice to a choice).
+/// `None` if the line is something else, such as a header or a divert, or if its
+/// language has no marker for it: `.brink` has choices only in a choice point.
+#[must_use]
 pub fn convert_element(
-    source: &str,
-    hir: &HirFile,
-    root: &SyntaxNode,
+    file: OpenFile<'_>,
     byte_offset: u32,
     target: ConvertTarget,
 ) -> Option<TextEdit> {
-    let projection = crate::hir_projection::project_hir_structural(hir, source);
-    let contexts = line_context::line_contexts(source, root, &projection);
-    let (line_idx, line_start, line_text) = line_at_offset(source, byte_offset as usize)?;
+    let source = file.source();
+    let offset = source.floor_char_boundary(usize::try_from(byte_offset).ok()?);
+    let before = &source[..offset];
+    let start = before.rfind('\n').map_or(0, |at| at + 1);
+    let line = source[start..].split('\n').next()?;
 
-    let ctx = contexts.get(line_idx)?;
-
-    // Don't convert structural headers or non-weave elements
-    if !is_convertible(ctx) {
+    let contexts = file.db.line_contexts(file.file)?;
+    let context = contexts.get(before.matches('\n').count())?;
+    if !matches!(
+        context.element,
+        LineElement::Narrative | LineElement::Choice | LineElement::Gather | LineElement::Blank
+    ) {
         return None;
     }
 
-    let prefix_end = sigil_prefix_end(line_text);
-    let depth = effective_depth(ctx, target);
-
-    let new_prefix = match target {
-        ConvertTarget::Narrative => String::new(),
-        ConvertTarget::Choice { sticky } => {
-            let sigil = if sticky { "+" } else { "*" };
-            build_sigils(sigil, depth)
-        }
-        ConvertTarget::Gather => build_sigils("-", depth),
-        ConvertTarget::ChoiceBody => "  ".repeat(depth as usize),
-    };
-
-    #[expect(clippy::cast_possible_truncation)]
+    let depth = context.weave.depth.max(1);
+    let Rewrite { range, text } = file.tools().convert(line, target, depth)?;
+    let range: TextRange = range + TextSize::try_from(start).ok()?;
     Some(TextEdit {
-        from: line_start as u32,
-        to: (line_start + prefix_end) as u32,
-        insert: new_prefix,
+        from: range.start().into(),
+        to: range.end().into(),
+        insert: text,
     })
-}
-
-// ── Internals ───────────────────────────────────────────────────────
-
-/// Find the line containing `offset`. Returns (index, start byte, text).
-fn line_at_offset(source: &str, offset: usize) -> Option<(usize, usize, &str)> {
-    let offset = offset.min(source.len());
-    let mut line_start = 0;
-    let lines: Vec<&str> = source.split('\n').collect();
-    for (i, line) in lines.iter().enumerate() {
-        let line_end = line_start + line.len();
-        // Offset is within this line, or this is the last line
-        if offset <= line_end || i == lines.len() - 1 {
-            return Some((i, line_start, line));
-        }
-        line_start = line_end + 1; // +1 for the '\n'
-    }
-    None
-}
-
-/// Whether a line's element type is convertible.
-fn is_convertible(ctx: &LineContext) -> bool {
-    matches!(
-        ctx.element,
-        LineElement::Narrative | LineElement::Choice | LineElement::Gather | LineElement::Blank
-    )
-}
-
-/// Find the byte length of the sigil prefix on a line (leading whitespace + sigil chars + spaces).
-///
-/// Detects sigil prefixes from the text itself rather than relying solely on
-/// the HIR element type, since the HIR may classify gather-continuation content
-/// as narrative even though the line starts with `-`.
-fn sigil_prefix_end(text: &str) -> usize {
-    let bytes = text.as_bytes();
-    let len = bytes.len();
-
-    // Skip leading whitespace
-    let mut pos = 0;
-    while pos < len && bytes[pos] == b' ' {
-        pos += 1;
-    }
-
-    let ws_end = pos;
-
-    // Try choice sigils: `*` or `+` separated by spaces
-    if pos < len && (bytes[pos] == b'*' || bytes[pos] == b'+') {
-        while pos < len && (bytes[pos] == b'*' || bytes[pos] == b'+') {
-            pos += 1;
-            while pos < len && bytes[pos] == b' ' {
-                pos += 1;
-            }
-        }
-        return pos;
-    }
-
-    // Try gather sigils: `-` separated by spaces (but not `->`)
-    if pos < len && bytes[pos] == b'-' && !(pos + 1 < len && bytes[pos + 1] == b'>') {
-        while pos < len && bytes[pos] == b'-' {
-            if pos + 1 < len && bytes[pos + 1] == b'>' {
-                break;
-            }
-            pos += 1;
-            while pos < len && bytes[pos] == b' ' {
-                pos += 1;
-            }
-        }
-        return pos;
-    }
-
-    // No sigils — prefix is just whitespace
-    ws_end
-}
-
-/// Determine the effective depth for the conversion target.
-fn effective_depth(ctx: &LineContext, target: ConvertTarget) -> u32 {
-    match target {
-        ConvertTarget::Narrative => 0,
-        ConvertTarget::Choice { .. } | ConvertTarget::Gather => {
-            // Preserve depth if we have one, otherwise default to 1
-            if ctx.weave.depth > 0 {
-                ctx.weave.depth
-            } else {
-                1
-            }
-        }
-        ConvertTarget::ChoiceBody => {
-            // Indent to the current weave depth
-            if ctx.weave.depth > 0 {
-                ctx.weave.depth
-            } else {
-                1
-            }
-        }
-    }
-}
-
-/// Build a sigil prefix like `"* * "` for depth=2 with sigil `"*"`.
-fn build_sigils(sigil: &str, depth: u32) -> String {
-    let parts: Vec<&str> = (0..depth).map(|_| sigil).collect();
-    let mut result = parts.join(" ");
-    if !result.is_empty() {
-        result.push(' ');
-    }
-    result
 }
 
 // ── Tests ───────────────────────────────────────────────────────────
@@ -188,14 +57,34 @@ fn build_sigils(sigil: &str, depth: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brink_ir::FileId;
+    use crate::session::IdeSession;
 
     fn do_convert(source: &str, offset: u32, target: ConvertTarget) -> Option<TextEdit> {
-        let parse = brink_syntax::parse(source);
-        let file_id = FileId(0);
-        let ast = parse.tree();
-        let (hir, _, _) = brink_frontend_ink::lower(file_id, &ast);
-        convert_element(source, &hir, &parse.syntax(), offset, target)
+        convert_in("test.ink", source, offset, target)
+    }
+
+    fn convert_in(
+        path: &str,
+        source: &str,
+        offset: u32,
+        target: ConvertTarget,
+    ) -> Option<TextEdit> {
+        let mut session = IdeSession::new();
+        session.update_source(path, source.to_owned());
+        convert_element(session.open_file(path)?, offset, target)
+    }
+
+    #[test]
+    fn a_line_of_brink_is_not_converted() {
+        let source = "flow main() {\n  Hello\n}\n";
+        for target in [
+            ConvertTarget::Narrative,
+            ConvertTarget::Choice { sticky: false },
+            ConvertTarget::Gather,
+            ConvertTarget::ChoiceBody,
+        ] {
+            assert_eq!(convert_in("main.brink", source, 16, target), None);
+        }
     }
 
     fn apply_edit(source: &str, edit: &TextEdit) -> String {
@@ -276,13 +165,5 @@ mod tests {
         let edit = do_convert(source, 23, ConvertTarget::Gather).unwrap();
         let result = apply_edit(source, &edit);
         assert_eq!(result, "=== start ===\n* Outer\n- - Inner\n");
-    }
-
-    #[test]
-    fn build_sigils_examples() {
-        assert_eq!(build_sigils("*", 1), "* ");
-        assert_eq!(build_sigils("*", 2), "* * ");
-        assert_eq!(build_sigils("-", 3), "- - - ");
-        assert_eq!(build_sigils("*", 0), "");
     }
 }

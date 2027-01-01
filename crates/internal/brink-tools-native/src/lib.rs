@@ -4,14 +4,16 @@
 mod body;
 mod calls;
 mod format;
+mod record;
 mod region;
+mod typing;
 
-use brink_ir::Diagnostic;
 use brink_ir::source_tools::{
-    Arguments, Body, CallForm, CallSite, Cut, Declaration, FormatError, Level, Region, Rewrite,
-    SourceTools,
+    Arguments, Body, CallForm, CallSite, ConvertTarget, Cut, Declaration, FormatError, Level,
+    Region, Rewrite, SourceTools, Typing,
 };
-use rowan::{GreenNode, TextRange};
+use brink_ir::{Diagnostic, SymbolKind};
+use rowan::{GreenNode, TextRange, TextSize};
 
 /// The editor tools' text side for `.brink`.
 pub struct NativeTools;
@@ -56,8 +58,33 @@ impl SourceTools for NativeTools {
     }
 
     // No problem that only `.brink` has can be fixed yet.
-    fn fix(&self, _source: &str, _tree: &GreenNode, _problem: &Diagnostic) -> Option<Rewrite> {
+    fn fix(
+        &self,
+        _source: &str,
+        _tree: &GreenNode,
+        _problem: &Diagnostic,
+    ) -> Option<(&'static str, Rewrite)> {
         None
+    }
+
+    fn typing(&self, source: &str, tree: &GreenNode, at: TextSize) -> Typing {
+        typing::typing(source, tree, at)
+    }
+
+    // Choices and alternatives are only in the brackets of a choice point or an
+    // alternation, so there is no marker that makes a line one of those.
+    fn convert(&self, _line: &str, _to: ConvertTarget, _depth: u32) -> Option<Rewrite> {
+        None
+    }
+
+    fn record_name(
+        &self,
+        source: &str,
+        declaration: TextRange,
+        _kind: SymbolKind,
+        old_name: &str,
+    ) -> Option<Rewrite> {
+        Some(record::record_name(source, declaration, old_name))
     }
 
     fn format(&self, source: &str, indent: &str) -> Result<String, FormatError> {

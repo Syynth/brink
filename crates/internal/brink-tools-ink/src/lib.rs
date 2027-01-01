@@ -19,15 +19,18 @@ mod calls;
 mod classify;
 mod depth;
 mod fix;
+mod line;
+mod record;
 mod region;
 mod render;
+mod typing;
 
-use brink_ir::Diagnostic;
 use brink_ir::source_tools::{
-    Arguments, Body, CallForm, CallSite, Cut, Declaration, DeclarationKind, FormatError, Level,
-    Region, Rewrite, SourceTools,
+    Arguments, Body, CallForm, CallSite, ConvertTarget, Cut, Declaration, DeclarationKind,
+    FormatError, Level, Region, Rewrite, SourceTools, Typing,
 };
-use rowan::{GreenNode, TextRange};
+use brink_ir::{Diagnostic, SymbolKind};
+use rowan::{GreenNode, TextRange, TextSize};
 
 /// The editor tools' text side for `.ink`.
 pub struct InkTools;
@@ -75,8 +78,31 @@ impl SourceTools for InkTools {
         format!("IMPORT {{ {name} }} FROM {module}")
     }
 
-    fn fix(&self, source: &str, tree: &GreenNode, problem: &Diagnostic) -> Option<Rewrite> {
+    fn fix(
+        &self,
+        source: &str,
+        tree: &GreenNode,
+        problem: &Diagnostic,
+    ) -> Option<(&'static str, Rewrite)> {
         fix::fix(source, tree, problem)
+    }
+
+    fn typing(&self, source: &str, _tree: &GreenNode, at: TextSize) -> Typing {
+        typing::typing(source, at)
+    }
+
+    fn convert(&self, line: &str, to: ConvertTarget, depth: u32) -> Option<Rewrite> {
+        line::convert(line, to, depth)
+    }
+
+    fn record_name(
+        &self,
+        source: &str,
+        declaration: TextRange,
+        kind: SymbolKind,
+        old_name: &str,
+    ) -> Option<Rewrite> {
+        record::record_name(source, declaration, kind, old_name)
     }
 
     fn format(&self, source: &str, indent: &str) -> Result<String, FormatError> {

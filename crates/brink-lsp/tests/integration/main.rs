@@ -3615,7 +3615,7 @@ fn hand_renaming_a_knot_under_strict_ink_dialect_surfaces_no_rename_suspicion() 
 // tokens, inlay hints, and code-transform requests over a native project
 // (VS Code, Zed, any real LSP client) got ink-misclassified or ink-only
 // output instead of the native analysis that already existed
-// (`brink_ide::semantic_tokens_native`, `inlay_hints`, and the
+// (`semantic_tokens`, `inlay_hints`, and the
 // dialect-generic HIR-based `folding`/diagnostics paths). These tests drive
 // the real LSP session over stdio, the way an editor does.
 

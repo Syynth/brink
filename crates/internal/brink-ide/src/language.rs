@@ -24,6 +24,14 @@ pub(crate) fn noun(language: Language, level: Level, is_function: bool) -> &'sta
     }
 }
 
+/// What the language calls several declarations in another one.
+pub(crate) fn nested_plural(language: Language) -> &'static str {
+    match language {
+        Language::Ink => "stitches",
+        Language::Native => "nested flows",
+    }
+}
+
 /// Every call in `file` that touches `range`. None if the file isn't loaded.
 pub(crate) fn calls(db: &ProjectDb, file: FileId, range: TextRange) -> Vec<CallSite> {
     match (db.file_path(file), db.syntax_tree(file)) {

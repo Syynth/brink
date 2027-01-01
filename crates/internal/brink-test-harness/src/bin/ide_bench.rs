@@ -355,7 +355,7 @@ fn bench_keystroke_large_stages(project: &BTreeMap<String, String>, runs: usize)
         // control row so it cannot pollute the coverage check.
         let db = session.db();
         let start = Instant::now();
-        std::hint::black_box(db.parse(large));
+        std::hint::black_box(db.syntax_tree(large));
         record("z_ide_whole_parse", ms(start), &mut stages);
     }
     let details: BTreeMap<&str, &str> = [

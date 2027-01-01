@@ -28,6 +28,7 @@ pub fn include_site(scope: &LowerScope, inc: &ast::IncludeStmt) -> IncludeSite {
         .is_some_and(|parent| parent.kind() == SyntaxKind::SOURCE_FILE);
     IncludeSite {
         file_path: cleaned.to_owned(),
+        path_range: file_path.syntax().text_range(),
         plays_text,
         ptr: scope.prov(NodeClass::Include, inc.syntax()),
     }
