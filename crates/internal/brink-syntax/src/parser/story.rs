@@ -77,7 +77,7 @@ pub(crate) fn line(p: &mut Parser<'_, '_>) {
             stray_closing_brace(p);
         }
         TILDE => {
-            super::logic::logic_line(p);
+            super::logic::logic_line(p, false);
         }
         STAR | PLUS => {
             super::choice::choice(p);

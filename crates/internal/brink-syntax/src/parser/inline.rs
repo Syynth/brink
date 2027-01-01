@@ -483,7 +483,7 @@ fn branchless_cond_body(p: &mut Parser<'_, '_>) {
             }
             TILDE if at_line_start => {
                 p.skip_ws();
-                super::logic::logic_line(p);
+                super::logic::logic_line(p, true);
                 // Logic lines may consume their trailing newline, leaving
                 // us at the start of the next line — strip indentation.
                 p.skip_ws();
@@ -642,7 +642,7 @@ fn multiline_branch_body(p: &mut Parser<'_, '_>) {
             }
             TILDE if at_line_start => {
                 p.skip_ws();
-                super::logic::logic_line(p);
+                super::logic::logic_line(p, true);
                 at_line_start = true;
             }
             L_BRACE => {
