@@ -392,3 +392,44 @@ fn an_ink_file_cannot_include_a_brink_file() {
         }
     }
 }
+
+/// The condition of `until` is evaluated again and again, so a method call in
+/// it may not change anything either (#3896).
+#[test]
+fn until_conditions_cannot_change_anything() {
+    let condition = |condition: &str| {
+        let source = format!(
+            "var xs = [1, 2]\n\
+             var n = 0\n\
+             fn note(): int {{ n = 2; return 1; }}\n\
+             fn add(x: int): int {{ n = x; return x; }}\n\
+             fn bump(ref x: int): int {{ x = x + 1; return x; }}\n\
+             fn double(x: int): int {{ return x + x; }}\n\
+             struct Bell {{ ring: fn(): int }}\n\
+             var bell = Bell{{ ring: note }}\n\
+             var ring: fn(): int = note\n\
+             flow start() {{\n  ~ until {condition}\n  Hi.\n  -> END\n}}\n"
+        );
+        let result = brink(&source);
+        errors(&source, result)
+            .iter()
+            .map(|(code, _)| (*code).to_owned())
+            .collect::<Vec<_>>()
+    };
+    for changes in [
+        "pop(xs) == some(1)",
+        "xs.pop() == some(1)",
+        "double(add(n)) > 3",
+        "n.add() > 3",
+        "bump(n) > 3",
+        "n.bump() > 3",
+        "ring() > 3",
+        "bell.ring() > 3",
+    ] {
+        assert_eq!(condition(changes), ["E105"], "{changes}");
+    }
+    // Waiting isn't there yet, which is `E052`.
+    for reads in ["double(n) > 3", "n.double() > 3", "ring == note"] {
+        assert_eq!(condition(reads), ["E052"], "{reads}");
+    }
+}
