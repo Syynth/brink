@@ -357,9 +357,11 @@ pub fn lower_gather_to_block(
 
 fn replace_trailing_ws_with_spring(parts: &mut Vec<ContentPart>) {
     if let Some(ContentPart::Text(t)) = parts.last_mut()
-        && t.ends_with(char::is_whitespace)
+        && t.ends_with(brink_ir::hir::spacing::is_spacing)
     {
-        let trimmed = t.trim_end().to_string();
+        let trimmed = t
+            .trim_end_matches(brink_ir::hir::spacing::is_spacing)
+            .to_string();
         if trimmed.is_empty() {
             parts.pop();
         } else {

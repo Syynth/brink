@@ -707,6 +707,19 @@ impl<'t, 'c> Parser<'t, 'c> {
         }
     }
 
+    /// Consume the comments at the raw position if a space follows them, so
+    /// that the space can be read as text. ink takes comments out before it
+    /// reads a line, so `{n}/* c */ -> k` is the same as `{n} -> k`.
+    fn skip_comments_before_space(&mut self) {
+        let mut comments = 0;
+        while matches!(self.nth_raw(comments), LINE_COMMENT | BLOCK_COMMENT) {
+            comments += 1;
+        }
+        if comments > 0 && self.nth_raw(comments) == SyntaxKind::WHITESPACE {
+            self.skip_comment_tokens();
+        }
+    }
+
     // ── Nodes ───────────────────────────────────────────────────
 
     /// Start a new CST node.

@@ -11,6 +11,7 @@
 
 use std::ops::Range;
 
+use brink_ir::hir::spacing::is_blank;
 use brink_ir::source_tools::FormatError;
 use brink_syntax_native::SyntaxKind::{
     self, ENTRY, L_BRACE, L_BRACKET, L_PAREN, NEWLINE, R_BRACE, R_BRACKET, R_PAREN, WHITESPACE,
@@ -60,7 +61,7 @@ pub(crate) fn format(source: &str, indent: &str) -> Result<String, FormatError> 
         if fixed.iter().any(|range| range.contains(&start)) {
             out.push_str(line);
         } else {
-            if !text.trim_end().is_empty() {
+            if !is_blank(text) {
                 out.push_str(&indent.repeat(level));
             }
             out.push_str(text);

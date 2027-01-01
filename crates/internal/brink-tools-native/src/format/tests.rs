@@ -106,3 +106,13 @@ fn a_file_with_syntax_errors_is_refused() {
         Err(FormatError::SyntaxErrors)
     );
 }
+
+/// A line of only a wide space prints that space, so it isn't an empty line
+/// (#3923).
+#[test]
+fn a_line_of_another_kind_of_space_is_text() {
+    assert_eq!(
+        fmt("flow main() {\n\u{3000}\n\u{a0}A\n \n}\n"),
+        "flow main() {\n  \u{3000}\n  \u{a0}A\n\n}\n"
+    );
+}
