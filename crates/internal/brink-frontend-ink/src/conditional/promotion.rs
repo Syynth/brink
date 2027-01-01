@@ -6,7 +6,6 @@ use brink_ir::Stmt;
 
 use super::super::context::{LowerScope, LowerSink};
 use super::super::expr::LowerExpr;
-use super::sequence::lower_block_sequence;
 use super::{LowerConditional, LowerSequence};
 
 // ─── Multiline block promotion ──────────────────────────────────────
@@ -15,7 +14,7 @@ use super::{LowerConditional, LowerSequence};
 ///
 /// The returned `Conditional`/`Sequence`'s `ptr` is rewritten to `mb`'s own
 /// range (not the inner `conditional`/`branches_cond`/`sequence` node's
-/// range that `lower_conditional`/`lower_block_sequence` stamp) — `mb` is
+/// range that `lower_conditional`/`lower_sequence` stamp) — `mb` is
 /// the node that actually owns the enclosing `{`/`}` braces. Editor line
 /// classification (`brink-ide::line_context`'s conditional-scaffold pass,
 /// #413) walks this range to classify the braces and any `- cond:`/`-
@@ -38,8 +37,8 @@ pub fn lower_multiline_block(
 
     if let Some(seq) = mb.sequence()
         && seq.multiline_branches().is_some()
+        && let Ok(mut s) = seq.lower_sequence(scope, sink)
     {
-        let mut s = lower_block_sequence(&seq, scope, sink);
         s.ptr = seq_ptr;
         return Some(Stmt::Sequence(s));
     }
@@ -83,8 +82,8 @@ pub fn lower_multiline_block_from_inline(
 
     if let Some(seq) = inline.sequence()
         && seq.multiline_branches().is_some()
+        && let Ok(mut s) = seq.lower_sequence(scope, sink)
     {
-        let mut s = lower_block_sequence(&seq, scope, sink);
         s.ptr = seq_ptr;
         return Some(Stmt::Sequence(s));
     }

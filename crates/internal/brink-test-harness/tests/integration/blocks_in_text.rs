@@ -36,6 +36,25 @@ fn plays(source: &str, text: &str, choices: &[&str]) {
     assert_eq!(offered, choices, "{source}");
 }
 
+#[test]
+fn each_branch_of_a_sequence_in_a_choice_starts_on_a_new_line() {
+    for kind in ["stopping:", "cycle:", "shuffle:", "&"] {
+        plays(
+            &format!("* C {{{kind}\n  - y\n  }}\n- -> END\n"),
+            "C\ny\n",
+            &["C \ny\n"],
+        );
+    }
+    // Showing the choice was the once.
+    plays("* C {once:\n  - y\n  }\n- -> END\n", "C\n", &["C \ny\n"]);
+    plays("* C[] {stopping:\n  - y\n  }\n- -> END\n", "C\ny\n", &["C"]);
+    plays(
+        "* C {stopping:\n  - y\n  - z\n  } tail\n- -> END\n",
+        "C\nz\ntail\n",
+        &["C \ny\n tail"],
+    );
+}
+
 /// ink takes the spaces off a line when it prints it, and not before.
 #[test]
 fn a_string_keeps_the_spaces_around_a_line_break() {
