@@ -1,0 +1,46 @@
+{
+  "steps": [
+    {
+      "text": "a\none\n",
+      "tags": [],
+      "outcome": {
+        "Choices": {
+          "presented": [
+            {
+              "text": "C \none\n left",
+              "index": 0,
+              "tags": []
+            },
+            {
+              "text": "D \none\n",
+              "index": 1,
+              "tags": []
+            }
+          ],
+          "selected": 1
+        }
+      },
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "D\n",
+      "tags": [],
+      "outcome": "Ended",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    }
+  ],
+  "outcome": "Ended",
+  "choice_path": [
+    1
+  ],
+  "initial_state": {
+    "variables": {
+      "n": 1
+    },
+    "turn_index": 0
+  }
+}
