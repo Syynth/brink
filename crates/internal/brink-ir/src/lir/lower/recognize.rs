@@ -20,12 +20,16 @@ pub fn compose_hir_content(a: &hir::Content, b: &hir::Content) -> hir::Content {
     if let (Some(hir::ContentPart::Text(last)), Some(hir::ContentPart::Text(first))) =
         (parts.last(), b.parts.first())
     {
-        let merged =
-            if last.ends_with(char::is_whitespace) && first.starts_with(char::is_whitespace) {
-                format!("{last}{}", first.trim_start())
-            } else {
-                format!("{last}{first}")
-            };
+        let merged = if last.ends_with(brink_format::is_spacing)
+            && first.starts_with(brink_format::is_spacing)
+        {
+            format!(
+                "{last}{}",
+                first.trim_start_matches(brink_format::is_spacing)
+            )
+        } else {
+            format!("{last}{first}")
+        };
         let len = parts.len();
         parts[len - 1] = hir::ContentPart::Text(merged);
         parts.extend(b.parts.iter().skip(1).cloned());
@@ -65,7 +69,7 @@ pub fn compose_hir_content_opt(
 /// (they resolve the template in one shot), so we must skip recognition
 /// for content that relies on the runtime's whitespace suppression.
 pub fn starts_with_whitespace_only_text(content: &hir::Content) -> bool {
-    matches!(content.parts.first(), Some(hir::ContentPart::Text(s)) if !s.is_empty() && s.trim().is_empty())
+    matches!(content.parts.first(), Some(hir::ContentPart::Text(s)) if !s.is_empty() && brink_format::is_blank(s))
 }
 
 /// Whether a line starts with a spring, and the parts after it. The spring is
@@ -96,7 +100,7 @@ pub fn try_recognize(
 ) -> Option<lir::ContentEmission> {
     if let (_, [hir::ContentPart::Text(text)]) = split_leading_spring(&content.parts)
         && !text.is_empty()
-        && text.trim().is_empty()
+        && brink_format::is_blank(text)
     {
         return None;
     }
@@ -234,9 +238,9 @@ pub fn strip_boundary_glue(content: &hir::Content) -> (bool, hir::Content, bool)
                 // A pending glue with visible text before it is inert: drop it
                 // and merge into the text before when there is one.
                 let inert_glue = matches!(merged_parts.last(), Some(hir::ContentPart::Glue))
-                    && merged_parts
-                        .iter()
-                        .any(|p| matches!(p, hir::ContentPart::Text(t) if !t.trim().is_empty()));
+                    && merged_parts.iter().any(
+                        |p| matches!(p, hir::ContentPart::Text(t) if !brink_format::is_blank(t)),
+                    );
                 if inert_glue {
                     merged_parts.pop(); // remove the Glue
                     if let Some(hir::ContentPart::Text(prev)) = merged_parts.last_mut() {
@@ -377,7 +381,7 @@ fn content_has_span(parts: &[hir::ContentPart]) -> bool {
 
 fn content_has_nonempty_text(parts: &[hir::ContentPart]) -> bool {
     parts.iter().any(|p| match p {
-        hir::ContentPart::Text(s) => !s.trim().is_empty(),
+        hir::ContentPart::Text(s) => !brink_format::is_blank(s),
         hir::ContentPart::Span(span) => content_has_nonempty_text(&span.children),
         _ => false,
     })

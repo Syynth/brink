@@ -43,7 +43,7 @@ impl LineFlags {
             return Self::EMPTY;
         }
         let mut flags = Self::empty();
-        if s.trim().is_empty() {
+        if is_blank(s) {
             flags |= Self::ALL_WS;
         }
         flags
@@ -65,7 +65,7 @@ impl LineFlags {
         // (suppressing empty/whitespace-only output before real content
         // has started) and conservative-false is always a safe answer.
         let all_ws = parts.iter().all(|p| match p {
-            LinePart::Literal(s) => s.trim().is_empty(),
+            LinePart::Literal(s) => is_blank(s),
             LinePart::Slot(_) | LinePart::Select { .. } | LinePart::Span { .. } => false,
         });
         if all_ws {
@@ -74,6 +74,21 @@ impl LineFlags {
 
         flags
     }
+}
+
+/// Whether `c` is spacing in a story's text, which ink drops at the edges of a
+/// line and prints once between words: a space or a tab, or a line break in a
+/// value. Any other kind of space is text, such as a non-breaking space or the
+/// wide space that starts a paragraph in Japanese (#3923).
+#[must_use]
+pub const fn is_spacing(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r')
+}
+
+/// Whether `text` has nothing but spacing in it.
+#[must_use]
+pub fn is_blank(text: &str) -> bool {
+    text.chars().all(is_spacing)
 }
 
 /// A sequence of literal and dynamic parts that compose an output line.
@@ -180,6 +195,17 @@ mod tests {
     #[test]
     fn empty_plain_string_is_empty() {
         assert_eq!(LineFlags::from_plain(""), LineFlags::EMPTY);
+    }
+
+    #[test]
+    fn only_a_space_or_a_tab_is_spacing() {
+        assert!(is_blank(" \t\r\n"));
+        assert!(is_blank(""));
+        for other in ["\u{a0}", "\u{3000}", "\u{2003}", "\u{b}", "\u{c}"] {
+            assert!(!is_blank(other), "{other:?}");
+            let line = LineContent::Plain(other.to_owned());
+            assert!(!LineFlags::from_content(&line).contains(LineFlags::ALL_WS));
+        }
     }
 
     #[test]

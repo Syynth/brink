@@ -745,6 +745,7 @@ fn branch_content(p: &mut Parser<'_, '_>) {
     // only whitespace in it stays empty.
     let mut started = false;
     loop {
+        p.skip_comments_before_space();
         let at = p.current();
         match at {
             // Whitespace after the branch's last construct, before its

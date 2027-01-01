@@ -130,7 +130,7 @@ pub fn format(source: &str, indent: &str) -> String {
 
     // Build a depth map from HIR: line number → indentation depth.
     let line_starts = depth::build_line_starts(source);
-    let depth_map = depth::build_depth_map(source, &line_starts, &hir_file);
+    let depth_map = depth::build_depth_map(source, &line_starts, &root, &hir_file);
 
     let lines = classify::classify_lines(source, &root, parse.errors(), &depth_map);
     render::render(source, &lines, indent)
@@ -293,6 +293,111 @@ mod tests {
         assert!(result.contains("// This is a comment\n"));
     }
 
+    /// Nothing changes: each line is where the formatter wants it.
+    fn assert_formatted(source: &str) {
+        assert_text(&fmt(source), source);
+        let flat: String = source
+            .lines()
+            .flat_map(|line| [line.trim_start(), "\n"])
+            .collect();
+        assert_text(&fmt(&flat), source);
+    }
+
+    fn assert_text(left: &str, right: &str) {
+        assert!(left == right, "--- got\n{left}\n--- wanted\n{right}");
+    }
+
+    /// Issue #3926: what else is on a choice's line doesn't move it.
+    #[test]
+    fn a_choice_with_a_divert_is_level_with_the_others() {
+        assert_formatted(
+            "\
+=== shop ===
+  * Go
+    Gone.
+  * [Run] -> shop
+  * [Wait] -> wait ->
+    You waited.
+    ** Look -> shop
+    ** Sit
+  * -> shop
+",
+        );
+    }
+
+    /// Issue #3926: a gather goes back to where its weave started, with or
+    /// without a label.
+    #[test]
+    fn a_gather_goes_back_to_the_start_of_its_weave() {
+        assert_formatted(
+            "\
+=== shop ===
+  * One
+    ** Two
+      Text.
+    - - Nested.
+      More.
+  - We part.
+    * Three
+  - Again.
+    ** Four
+  - -> shop
+",
+        );
+        assert_formatted(
+            "\
+=== shop ===
+  - (top) We meet.
+    * One
+      ** Two
+  - We part.
+    -> END
+",
+        );
+        assert_formatted("* One\n- (top)\n- Two.\n  Text.\n");
+        assert_formatted("* One\n- * Two\n  Text.\n- Done.\n");
+    }
+
+    /// The HIR has no position for these, so they go by what's before them.
+    #[test]
+    fn a_call_is_level_with_the_text_around_it() {
+        assert_formatted(
+            "\
+=== shop ===
+  ~ f()
+  * One
+    ~ f()
+    Text.
+  * Two -> shop
+    ~ f()
+  - Three
+    ~ f()
+    Text.
+    {n:
+      Text.
+      }
+    ~ f()
+    -> END
+",
+        );
+    }
+
+    /// Only a space and a tab are spacing in ink. Any other space is text, such
+    /// as the wide one that starts a paragraph in Japanese (#3923).
+    #[test]
+    fn other_kinds_of_spaces_are_text() {
+        for line in [
+            "\u{3000}A\n",
+            "A\u{a0}\n",
+            "A\n\u{a0}\nB\n",
+            "* \u{3000}Go\u{a0}\n",
+            "- \u{3000}A\u{a0}\n",
+        ] {
+            assert_eq!(fmt(line), line);
+        }
+        assert_eq!(fmt("  \u{3000}A \n"), "\u{3000}A\n");
+    }
+
     #[test]
     fn content_trimmed() {
         let input = "  Hello world  \n";
@@ -317,7 +422,7 @@ mod tests {
             assert_eq!(fmt(kept), kept);
         }
         for (input, expected) in [
-            ("* [Go] -> END \n", "  * [Go] -> END\n"),
+            ("* [Go] -> END \n", "* [Go] -> END\n"),
             ("* [Go] #a \n", "* [Go] #a\n"),
             ("* [Go] // c \n", "* [Go] // c\n"),
             ("* {true} \n", "* {true}\n"),
