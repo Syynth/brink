@@ -2,6 +2,8 @@
 //! way that the Problems panel, the whole project and the compiler report the
 //! same errors.
 
+use std::collections::BTreeSet;
+
 use brink_db::{AnalysisOptions, Dialect, ProjectDb};
 use brink_ir::Severity;
 
@@ -71,7 +73,33 @@ fn play_in(mut db: ProjectDb, sources: &[(&str, &str)]) -> Played {
     }
 }
 
+/// Every list value in `data` says that it is from the lists that its items
+/// are from, and no others.
+fn lists_know_their_origin(data: &brink_format::StoryData) {
+    let globals = data
+        .variables
+        .iter()
+        .filter_map(|v| match &v.default_value {
+            brink_format::Value::List(list) => Some(&**list),
+            _ => None,
+        });
+    for list in globals.chain(&data.list_literals) {
+        let items = data
+            .list_items
+            .iter()
+            .filter(|i| list.items.contains(&i.id));
+        let of_items: BTreeSet<_> = items.map(|item| item.origin.to_raw()).collect();
+        let origins: BTreeSet<_> = list.origins.iter().map(|id| id.to_raw()).collect();
+        // Without any, they are worked out from the items.
+        assert!(
+            origins.is_empty() || list.items.is_empty() || origins == of_items,
+            "{list:?}"
+        );
+    }
+}
+
 fn run(data: &brink_format::StoryData) -> String {
+    lists_know_their_origin(data);
     let linked = brink_runtime::link(data);
     assert!(linked.is_ok(), "{:?}", linked.err());
     let Ok((program, lines)) = linked else {

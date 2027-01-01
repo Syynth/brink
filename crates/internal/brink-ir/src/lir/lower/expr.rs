@@ -16,12 +16,6 @@ use super::lir;
     clippy::cast_possible_truncation,
     reason = "f64→f32 is intentional per ink spec"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one match arm per hir::Expr variant — the point of this dispatch; \
-              issue #3183's provenance stamping pushed it just over the line \
-              budget, splitting would obscure the exhaustive dispatch"
-)]
 pub fn lower_expr(expr: &hir::Expr, ctx: &mut LowerCtx<'_>) -> lir::Expr {
     match expr {
         hir::Expr::Int(n) => lir::ExprKind::Int(*n).at(ctx.current_stmt_provenance),
@@ -68,23 +62,10 @@ pub fn lower_expr(expr: &hir::Expr, ctx: &mut LowerCtx<'_>) -> lir::Expr {
                 {
                     if info.kind == SymbolKind::ListItem {
                         items.push(id);
-                        // Derive the origin list from the item's qualified name
-                        // (e.g. "list2.a2" → "list2") and add it to origins.
-                        if let Some(dot) = info.name.rfind('.') {
-                            let list_name = &info.name[..dot];
-                            if let Some(list_ids) = ctx.index.by_name.get(list_name) {
-                                for &list_id in list_ids {
-                                    if ctx
-                                        .index
-                                        .symbols
-                                        .get(&list_id)
-                                        .is_some_and(|s| s.kind == SymbolKind::List)
-                                        && !origins.contains(&list_id)
-                                    {
-                                        origins.push(list_id);
-                                    }
-                                }
-                            }
+                        if let Some(list) = ctx.index.list_of(info)
+                            && !origins.contains(&list.id)
+                        {
+                            origins.push(list.id);
                         }
                     } else if info.kind == SymbolKind::List {
                         origins.push(id);
@@ -790,29 +771,10 @@ fn lower_path(path: &hir::Path, ctx: &mut LowerCtx<'_>) -> lir::Expr {
             SymbolKind::ListItem => {
                 // A bare list item reference (e.g. `drown`) produces a list
                 // value containing just that item, not the raw item value.
-                // Find the origin list from the qualified name "list.item".
-                let origin = info
-                    .name
-                    .split_once('.')
-                    .and_then(|(list_name, _)| {
-                        ctx.index
-                            .by_name
-                            .get(list_name)
-                            .and_then(|ids| {
-                                ids.iter().find(|&&id| {
-                                    ctx.index
-                                        .symbols
-                                        .get(&id)
-                                        .is_some_and(|s| s.kind == SymbolKind::List)
-                                })
-                            })
-                            .copied()
-                    })
-                    .into_iter()
-                    .collect();
+                let origin = ctx.index.list_of(info).map(|list| list.id);
                 lir::ExprKind::ListLiteral {
                     items: vec![info.id],
-                    origins: origin,
+                    origins: origin.into_iter().collect(),
                 }
                 .at(ctx.current_stmt_provenance)
             }
@@ -865,12 +827,6 @@ fn lower_path(path: &hir::Path, ctx: &mut LowerCtx<'_>) -> lir::Expr {
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one dispatch arm per call-target kind (builtin/ufcs/weighted/tower/…); \
-              issue #3183's provenance stamping pushed it just over the line \
-              budget, splitting would obscure the exhaustive dispatch"
-)]
 fn lower_call(path: &hir::Path, args: &[hir::Expr], ctx: &mut LowerCtx<'_>) -> lir::Expr {
     let name = path_to_string(path);
 
@@ -916,31 +872,22 @@ fn lower_call(path: &hir::Path, args: &[hir::Expr], ctx: &mut LowerCtx<'_>) -> l
         }
         match info.kind {
             SymbolKind::List => {
-                // list(n) → ListFromInt; list() → empty list with origin.
-                if args.is_empty() {
-                    lir::ExprKind::ListLiteral {
-                        items: Vec::new(),
-                        origins: vec![info.id],
-                    }
-                    .at(ctx.current_stmt_provenance)
-                } else {
-                    let list_name = info
-                        .name
-                        .split('.')
-                        .next()
-                        .unwrap_or(&info.name)
-                        .to_string();
-                    let name_expr = lir::ExprKind::String(lir::StringExpr {
-                        parts: vec![lir::StringPart::Literal(list_name)],
-                    })
-                    .at(ctx.current_stmt_provenance);
-                    let ordinal_expr = lower_expr(&args[0], ctx);
-                    lir::ExprKind::CallBuiltin {
-                        builtin: lir::BuiltinFn::ListFromInt,
-                        args: vec![name_expr, ordinal_expr],
-                    }
-                    .at(ctx.current_stmt_provenance)
+                // `list()` is an empty list that knows where it is from, and
+                // `list(n)` is the item of it whose value is `n`. The list is
+                // given as a value, because two can have the same name (#3915).
+                let origin = lir::ExprKind::ListLiteral {
+                    items: Vec::new(),
+                    origins: vec![info.id],
                 }
+                .at(ctx.current_stmt_provenance);
+                let Some(ordinal) = args.first() else {
+                    return origin;
+                };
+                lir::ExprKind::CallBuiltin {
+                    builtin: lir::BuiltinFn::ListFromInt,
+                    args: vec![origin, lower_expr(ordinal, ctx)],
+                }
+                .at(ctx.current_stmt_provenance)
             }
             SymbolKind::External => {
                 let call_args = lower_call_args(args, &info.params, ctx);

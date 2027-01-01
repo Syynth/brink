@@ -15,6 +15,7 @@ const INN: &str = "pub flags Mood = wild, calm, odd\n\
                    var len = 3\n\
                    struct Box {\n  size: int\n}\n\
                    pub fn show(): string { return \"{h}{LIST_ALL(h)}\"; }\n\
+                   pub fn second(): List<Mood> { return Mood(2); }\n\
                    pub fn rank(m: List<Mood>): int { return LIST_VALUE(m); }\n";
 
 const OWN: &str = "flags Mood = sad, calm\n\
@@ -287,6 +288,33 @@ fn flags_can_be_imported_under_another_name() {
     fails(
         &main_with("{Mood as Other}", "", "  A {Other.none}"),
         &["E025 unresolved variable reference: `Other.none`"],
+    );
+}
+
+/// `Mood(1)` is the first item of `Mood`.
+#[test]
+fn a_number_is_looked_up_in_the_right_flags() {
+    let own = format!("use story::OTHER::{{Mood as Other}};\n{OWN}");
+    plays(
+        &main_with("{second}", &own, "  A {Mood(1)} {second()} {Other(3)}"),
+        "A sad calm odd",
+    );
+    plays(
+        &main_with("{second}", "flags Mood = sad\n", "  A {second()}"),
+        "A calm",
+    );
+}
+
+/// An empty list still knows which list it came from.
+#[test]
+fn an_empty_list_remembers_the_right_flags() {
+    let own = format!("{OWN}var a = Flags {{ calm }}\nvar b = calm\nvar c = Mood.calm\n");
+    let body = "  ~ a -= calm\n  ~ b -= calm\n  ~ c -= calm\n  ~ let d = Flags { calm }\n  ~ d -= calm\n  \
+                ~ let e = calm\n  ~ e -= calm\n  \
+                A {LIST_ALL(a)}; {LIST_ALL(b)}; {LIST_ALL(c)}; {LIST_ALL(d)}; {LIST_ALL(e)}";
+    plays(
+        &main_with("{show}", &own, body),
+        "A sad, calm; sad, calm; sad, calm; sad, calm; sad, calm",
     );
 }
 
