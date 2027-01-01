@@ -11,6 +11,7 @@ use rowan::NodeOrToken;
 
 use crate::classify::ClassifiedLine;
 use crate::classify::LineKind;
+use crate::classify::is_space;
 
 #[expect(clippy::too_many_lines)]
 pub(crate) fn render(source: &str, lines: &[ClassifiedLine], indent: &str) -> String {
@@ -30,7 +31,7 @@ pub(crate) fn render(source: &str, lines: &[ClassifiedLine], indent: &str) -> St
             }
             LineKind::BlockComment => {
                 consecutive_blanks = 0;
-                out.push_str(raw.trim_end());
+                out.push_str(trim_line_end(raw, line.ends_with_bracket));
                 out.push('\n');
                 continue;
             }
@@ -57,6 +58,7 @@ pub(crate) fn render(source: &str, lines: &[ClassifiedLine], indent: &str) -> St
         }
 
         consecutive_blanks = 0;
+        let text = trim_line_end(raw, line.ends_with_bracket).trim_start_matches(is_space);
 
         match &line.kind {
             LineKind::KnotHeader => {
@@ -72,13 +74,13 @@ pub(crate) fn render(source: &str, lines: &[ClassifiedLine], indent: &str) -> St
             LineKind::Choice { depth } => {
                 let indent = indent.repeat(line.depth as usize);
                 out.push_str(&indent);
-                out.push_str(&format_choice(raw, *depth));
+                out.push_str(&format_choice(text, *depth));
                 out.push('\n');
             }
             LineKind::Gather { .. } => {
                 let indent = indent.repeat(line.depth as usize);
                 out.push_str(&indent);
-                out.push_str(&format_gather(raw));
+                out.push_str(&format_gather(text));
                 out.push('\n');
             }
             LineKind::Logic => {
@@ -100,7 +102,7 @@ pub(crate) fn render(source: &str, lines: &[ClassifiedLine], indent: &str) -> St
             LineKind::Content | LineKind::Tag | LineKind::Comment | LineKind::Other => {
                 let indent = indent.repeat(line.depth as usize);
                 out.push_str(&indent);
-                out.push_str(raw.trim());
+                out.push_str(text);
                 out.push('\n');
             }
             LineKind::Declaration => {
@@ -195,6 +197,20 @@ pub(crate) fn render(source: &str, lines: &[ClassifiedLine], indent: &str) -> St
 }
 
 // ── Per-line formatters ─────────────────────────────────────────────
+
+/// `raw` without the spaces at its end, except one that changes what the
+/// story prints: an escaped one, or one after a choice's `]`
+/// ([`ClassifiedLine::ends_with_bracket`]).
+fn trim_line_end(raw: &str, ends_with_bracket: bool) -> &str {
+    let text = raw.trim_end_matches(is_space);
+    let backslashes = text.len() - text.trim_end_matches('\\').len();
+    if text.len() < raw.len() && (ends_with_bracket || backslashes % 2 == 1) {
+        // Spaces and tabs are one byte each.
+        &raw[..=text.len()]
+    } else {
+        text
+    }
+}
 
 /// Format a module `IMPORT` statement (M-4, docs/modules-spec.md §2/§9) with
 /// canonical inner spacing.
@@ -316,10 +332,8 @@ fn format_stitch_header(raw: &str) -> String {
 }
 
 /// Format a choice line: `{bullets} {rest}`
-fn format_choice(raw: &str, depth: u32) -> String {
-    let trimmed = raw.trim();
-
-    let mut chars = trimmed.chars().peekable();
+fn format_choice(text: &str, depth: u32) -> String {
+    let mut chars = text.chars().peekable();
     let mut bullet_count = 0u32;
     let mut bullet_char = '*';
     while let Some(&c) = chars.peek() {
@@ -327,10 +341,10 @@ fn format_choice(raw: &str, depth: u32) -> String {
             bullet_char = c;
             bullet_count += 1;
             chars.next();
-        } else if c.is_whitespace() && bullet_count > 0 {
+        } else if is_space(c) && bullet_count > 0 {
             // Peek ahead: if the next non-whitespace is another bullet, skip.
             let rest: String = chars.clone().collect();
-            let next_non_ws = rest.trim_start().chars().next();
+            let next_non_ws = rest.trim_start_matches(is_space).chars().next();
             if next_non_ws == Some('*') || next_non_ws == Some('+') {
                 chars.next();
             } else {
@@ -346,7 +360,7 @@ fn format_choice(raw: &str, depth: u32) -> String {
     }
 
     let rest: String = chars.collect();
-    let rest = rest.trim_start();
+    let rest = rest.trim_start_matches(is_space);
 
     let bullets: String = std::iter::repeat_n(bullet_char, bullet_count as usize).collect();
 
@@ -358,17 +372,15 @@ fn format_choice(raw: &str, depth: u32) -> String {
 }
 
 /// Format a gather line: `{dashes} {rest}`
-fn format_gather(raw: &str) -> String {
-    let trimmed = raw.trim();
-
+fn format_gather(text: &str) -> String {
     // The last dash of `-->k` belongs to the divert.
-    let run = trimmed.len() - trimmed.trim_start_matches('-').len();
-    let dash_count = if trimmed[run..].starts_with('>') {
+    let run = text.len() - text.trim_start_matches('-').len();
+    let dash_count = if text[run..].starts_with('>') {
         run.saturating_sub(1)
     } else {
         run
     };
-    let rest = trimmed[dash_count..].trim_start();
+    let rest = text[dash_count..].trim_start_matches(is_space);
     let dashes = "-".repeat(dash_count.max(1));
 
     if rest.is_empty() {

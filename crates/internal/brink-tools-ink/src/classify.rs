@@ -70,10 +70,18 @@ pub(crate) struct ClassifiedLine {
     pub(crate) end: usize,
     /// Indentation depth from HIR structure.
     pub(crate) depth: u32,
+    /// Nothing but spaces and comments follows the `]` of a choice. A space
+    /// at the end of such a line prints an empty line when it's chosen.
+    pub(crate) ends_with_bracket: bool,
     /// The `LOGIC_LINE` CST node for a [`LineKind::LogicBlock`] or
     /// single-line [`LineKind::Logic`] line, or the `STRUCT_DECL` CST node
     /// for a [`LineKind::StructDecl`] line — `None` for every other kind.
     pub(crate) cst_node: Option<SyntaxNode>,
+}
+
+/// What ink skips around a line. Other Unicode spaces are text.
+pub(crate) fn is_space(c: char) -> bool {
+    matches!(c, ' ' | '\t')
 }
 
 /// Classify every line in the source by walking the CST, using HIR depth map.
@@ -110,6 +118,7 @@ pub(crate) fn classify_lines(
                 start,
                 end,
                 depth: depth_map.get(i).copied().unwrap_or(0),
+                ends_with_bracket: false,
                 cst_node: None,
             }
         })
@@ -121,17 +130,51 @@ pub(crate) fn classify_lines(
     // Walk CST to classify line kinds (but depth comes from HIR).
     classify_node(root, &line_starts, errors, &mut lines);
 
+    mark_bracket_ends(root, &line_starts, &mut lines);
+
     // Check for lines that are still Blank but have non-whitespace content.
     for line in &mut lines {
         if line.kind == LineKind::Blank {
             let text = &source[line.start..line.end];
-            if !text.trim().is_empty() {
+            if !text.trim_matches(is_space).is_empty() {
                 line.kind = LineKind::Other;
             }
         }
     }
 
     lines
+}
+
+/// Set [`ClassifiedLine::ends_with_bracket`].
+fn mark_bracket_ends(root: &SyntaxNode, line_starts: &[usize], lines: &mut [ClassifiedLine]) {
+    for bracket in root.descendants() {
+        if bracket.kind() != SyntaxKind::CHOICE_BRACKET_CONTENT {
+            continue;
+        }
+        let Some(close) = bracket.last_token() else {
+            continue;
+        };
+        if close.kind() != SyntaxKind::R_BRACKET {
+            continue;
+        }
+        let mut last = close;
+        let mut next = last.next_token();
+        while let Some(token) = next.take_if(|token| {
+            matches!(
+                token.kind(),
+                SyntaxKind::WHITESPACE | SyntaxKind::BLOCK_COMMENT
+            )
+        }) {
+            next = token.next_token();
+            last = token;
+        }
+        if next.is_none_or(|token| token.kind() == SyntaxKind::NEWLINE) {
+            let line = line_for_offset(line_starts, last.text_range().end().into());
+            if let Some(line) = lines.get_mut(line) {
+                line.ends_with_bracket = true;
+            }
+        }
+    }
 }
 
 /// Mark lines inside block comments as `BlockComment`.

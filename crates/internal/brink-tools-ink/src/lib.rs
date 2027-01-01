@@ -171,6 +171,52 @@ mod tests {
         );
     }
 
+    /// Choosing such a choice prints an empty line; without the space it
+    /// doesn't.
+    #[test]
+    fn a_space_after_a_choices_bracket_is_kept() {
+        for choice in [
+            "* [Go] \n",
+            "* {n > 1} [Go] \n",
+            "* (l) [Go # t] \n",
+            "- * [Go] \n",
+            "* [Go]/* why */ \n",
+        ] {
+            assert_eq!(fmt(choice), choice);
+        }
+        assert_eq!(fmt("*  [Go]   \n"), "* [Go] \n");
+        assert_eq!(fmt("* [Go]\n"), "* [Go]\n");
+        // Here it has no effect.
+        assert_eq!(fmt("* [Go] and go  \n"), "* [Go] and go\n");
+        assert_eq!(fmt("* Go  \n"), "* Go\n");
+    }
+
+    #[test]
+    fn an_escaped_space_at_the_end_of_a_line_is_kept() {
+        for line in ["A\\ \n", "A\\\t\n", "* A\\ \n", "- A\\ \n", "A # t\\ \n"] {
+            assert_eq!(fmt(line), line);
+        }
+        assert_eq!(fmt("A\\   \n"), "A\\ \n");
+        // The second backslash is the escaped character here, not the space.
+        assert_eq!(fmt("A\\\\ \n"), "A\\\\\n");
+    }
+
+    /// Ink only skips spaces and tabs around a line. Any other space is text,
+    /// such as the wide one that starts a paragraph in Japanese.
+    #[test]
+    fn other_unicode_spaces_are_text() {
+        for line in [
+            "\u{3000}A\n",
+            "A\u{a0}\n",
+            "A\n\u{a0}\nB\n",
+            "* \u{3000}Go\u{a0}\n",
+            "- \u{3000}A\u{a0}\n",
+        ] {
+            assert_eq!(fmt(line), line);
+        }
+        assert_eq!(fmt("  \u{3000}A \n"), "\u{3000}A\n");
+    }
+
     #[test]
     fn knot_header_normalized() {
         assert_eq!(fmt("===myknot===\n"), "=== myknot ===\n");
@@ -1006,25 +1052,25 @@ STRUCT Point=#{x:int,y: float}
             "",
             &format!("{i1}- (opts)"),
             &format!("{i2}{{|I rattle my fingers on the field table.|}}"),
-            &format!("{i2}* (think) [Think]"),
+            &format!("{i2}* (think) [Think] "),
             &format!("{i3}They suspect me to be a traitor. They think I stole the component from the calculating machine. They will be searching my bunk and cases."),
             &format!("{i3}When they don't find it, {{plan:then}} they'll come back and demand I talk."),
             &format!("{i3}-> opts"),
             &format!("{i2}* (plan) [Plan]"),
             &format!("{i3}{{not think:What I am is|I am}} a problem\u{2014}solver. Good with figures, quick with crosswords, excellent at chess."),
             &format!("{i3}But in this scenario \u{2014} in this trap \u{2014} what is the winning play?"),
-            &format!("{i3}** (cooperate) [Co\u{2014}operate]"),
+            &format!("{i3}** (cooperate) [Co\u{2014}operate] "),
             &format!("{i4}I must co\u{2014}operate. My credibility is my main asset. To contradict myself, or another source, would be fatal."),
             &format!("{i4}I must simply hope they do not ask the questions I do not want to answer."),
             &format!("{i4}~ lower(forceful)"),
-            &format!("{i3}** [Dissemble]"),
+            &format!("{i3}** [Dissemble] "),
             &format!("{i4}Misinformation, then. Just as the war in Europe is one of plans and interceptions, not planes and bombs."),
             &format!("{i4}My best hope is a story they prefer to the truth."),
             &format!("{i4}~ raise(forceful)"),
-            &format!("{i3}** (delay) [Divert]"),
+            &format!("{i3}** (delay) [Divert] "),
             &format!("{i4}Avoidance and delay. The military machine never fights on a single front. If I move slowly enough, things will resolve themselves some other way, my reputation intact."),
             &format!("{i4}~ raise(evasive)"),
-            &format!("{i2}* [Wait]"),
+            &format!("{i2}* [Wait]\t"),
             &format!("{i1}- -> waited"),
             "",  // trailing newline
         ].join("\n");
