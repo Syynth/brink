@@ -6,6 +6,7 @@
 //! the depth map built by [`crate::depth`] and produces the [`ClassifiedLine`]
 //! stream that rendering consumes.
 
+use brink_ir::hir::spacing::{is_blank, is_spacing};
 use brink_syntax::ParseError;
 use brink_syntax::syntax_kind::SyntaxKind;
 use brink_syntax::{SyntaxNode, SyntaxToken};
@@ -129,7 +130,7 @@ pub(crate) fn classify_lines(
     for line in &mut lines {
         if line.kind == LineKind::Blank {
             let text = &source[line.start..line.end];
-            if !text.trim().is_empty() {
+            if !is_blank(text) {
                 line.kind = LineKind::Other;
             }
         }
@@ -142,7 +143,7 @@ pub(crate) fn classify_lines(
 /// Two kinds of those are printed and have to stay (#3908): the ones after a
 /// choice's text or its `]`, and an escaped one (`\\ `).
 fn text_end(source: &str, root: &SyntaxNode, start: usize, end: usize) -> usize {
-    let trimmed = start + source[start..end].trim_end().len();
+    let trimmed = start + source[start..end].trim_end_matches(is_spacing).len();
     let printed = || {
         let last = root
             .token_at_offset(TextSize::try_from(end).ok()?)
@@ -542,7 +543,10 @@ fn choice_depth(node: &SyntaxNode) -> u32 {
 
 /// Does `node` go on past the line it starts on?
 fn spans_lines(node: &SyntaxNode) -> bool {
-    node.text().to_string().trim_end().contains('\n')
+    node.text()
+        .to_string()
+        .trim_end_matches(is_spacing)
+        .contains('\n')
 }
 
 /// Can a statement of this `kind` follow something else on its line?

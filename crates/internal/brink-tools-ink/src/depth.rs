@@ -5,6 +5,8 @@
 //! (`depth_map`) is consumed by line classification, which folds the depth
 //! into each [`crate::classify::ClassifiedLine`].
 
+use brink_ir::hir::spacing::is_spacing;
+
 // ── Line starts helper ──────────────────────────────────────────────
 
 pub(crate) fn build_line_starts(source: &str) -> Vec<usize> {
@@ -277,7 +279,11 @@ fn set_depth_for_range(
 
 /// Does `text` start with a declaration, which is always at depth 0?
 fn starts_with_declaration(text: &str) -> bool {
-    let line = text.lines().next().unwrap_or_default().trim_start();
+    let line = text
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches(is_spacing);
     ["VAR ", "CONST ", "LIST ", "INCLUDE ", "EXTERNAL "]
         .iter()
         .any(|keyword| line.starts_with(keyword))

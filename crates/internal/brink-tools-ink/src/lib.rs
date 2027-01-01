@@ -293,6 +293,22 @@ mod tests {
         assert!(result.contains("// This is a comment\n"));
     }
 
+    /// Only a space and a tab are spacing in ink. Any other space is text, such
+    /// as the wide one that starts a paragraph in Japanese (#3923).
+    #[test]
+    fn other_kinds_of_spaces_are_text() {
+        for line in [
+            "\u{3000}A\n",
+            "A\u{a0}\n",
+            "A\n\u{a0}\nB\n",
+            "* \u{3000}Go\u{a0}\n",
+            "- \u{3000}A\u{a0}\n",
+        ] {
+            assert_eq!(fmt(line), line);
+        }
+        assert_eq!(fmt("  \u{3000}A \n"), "\u{3000}A\n");
+    }
+
     #[test]
     fn content_trimmed() {
         let input = "  Hello world  \n";
