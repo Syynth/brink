@@ -561,3 +561,21 @@ fn a_wide_space_in_a_translated_line_is_kept() {
     }
     assert_eq!(lines(&data), ["\u{3000}a\u{3000}", "w"]);
 }
+
+/// ink takes comments out before it reads a line, so a space after one is a
+/// space on that line.
+#[test]
+fn a_space_after_a_comment_is_text() {
+    for (line, shown) in [
+        ("{n}/* c */ -> k", &["1 K."][..]),
+        ("{n}/* c *//* d */ -> k", &["1 K."]),
+        ("{n}/* c */ # t -> k", &["1 K. #t"]),
+        ("x{true:/* c */ -> k}", &["x K."]),
+        ("x{true:{n}/* c */ }y", &["x1 y", "w"]),
+        ("* a/* c */ -> k", &["<a>", "a K."]),
+        ("* [a]/* c */ ", &["<a>", "", "w"]),
+        ("* [a]/* c */", &["<a>", "w"]),
+    ] {
+        assert_eq!(ink(line), shown, "{line:?}");
+    }
+}
