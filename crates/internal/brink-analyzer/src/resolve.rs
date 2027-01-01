@@ -714,12 +714,29 @@ impl Names<'_> {
         if self.reach == Reach::Own {
             return None;
         }
-        let (module, source_name) = self.scope.aliases.get(name)?;
-        let ids = self.index.by_name.get(source_name.as_str())?;
+        if let Some((module, source_name)) = self.scope.aliases.get(name) {
+            return self.find_in_module(module, source_name, kinds);
+        }
+        // `Other.calm` is an item of the list that is imported as `Other`.
+        let (list, item) = name.split_once('.')?;
+        let (module, list) = self.scope.aliases.get(list)?;
+        if !kinds.contains(&SymbolKind::ListItem) {
+            return None;
+        }
+        self.find_in_module(module, &format!("{list}.{item}"), &[SymbolKind::ListItem])
+    }
+
+    fn find_in_module(
+        self,
+        module: &str,
+        name: &str,
+        kinds: &[SymbolKind],
+    ) -> Option<DefinitionId> {
+        let ids = self.index.by_name.get(name)?;
         ids.iter().copied().find(|id| {
             let info = self.index.symbols.get(id);
             info.is_some_and(|info| {
-                kinds.contains(&info.kind) && info.module.as_deref() == Some(module.as_str())
+                kinds.contains(&info.kind) && info.module.as_deref() == Some(module)
             })
         })
     }

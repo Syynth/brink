@@ -263,6 +263,33 @@ fn a_written_list_type_has_to_be_visible() {
     plays(&main_with("{show}", &own, "  A {one(open)}"), "A 1");
 }
 
+#[test]
+fn flags_can_be_imported_under_another_name() {
+    let own = format!(
+        "{OWN}var o: List<Other> = Other.odd\nvar p = Other.wild\n\
+         fn all(m: List<Other>): string {{ return \"{{LIST_ALL(m)}}\"; }}\n"
+    );
+    plays(
+        &main_with(
+            "{Mood as Other, h, rank}",
+            &own,
+            "  ~ h = Other.calm\n  A {Other.calm} {o} {p} {all(h)} {rank(Other.odd)} {g}",
+        ),
+        "A calm odd wild wild, calm, odd 3 sad",
+    );
+    fails(
+        &main_with("{Mood as Other, rank}", &own, "  A {rank(g)}"),
+        &[
+            "E063 argument 1 of call to `rank` has type `List<story::main::Mood>` but its known \
+             type expects `List<story::OTHER::Mood>`",
+        ],
+    );
+    fails(
+        &main_with("{Mood as Other}", "", "  A {Other.none}"),
+        &["E025 unresolved variable reference: `Other.none`"],
+    );
+}
+
 /// `LIST` in `.ink` with modules works the same way.
 #[test]
 fn the_items_of_an_imported_ink_list_can_be_used() {
