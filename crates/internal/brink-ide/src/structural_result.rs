@@ -115,7 +115,11 @@ pub fn gate(session: &IdeSession, edits: &[FileEdit]) -> Vec<IntroducedDiagnosti
 
     let (new_analysis, new_db) = session.analyze_overlay(&overlay);
     let options = session.analysis_options();
-    introduced_diagnostics(analysis, &new_analysis, &new_db, &options.lints)
+    introduced_diagnostics(
+        (analysis, session.db()),
+        (&new_analysis, &new_db),
+        &options.lints,
+    )
 }
 
 /// The overlay-based gate for ops whose primary edit is a whole-file source
@@ -166,12 +170,18 @@ pub fn gate_with_source(
 
     let (new_analysis, new_db) = session.analyze_overlay(&overlay);
     let options = session.analysis_options();
-    introduced_diagnostics(analysis, &new_analysis, &new_db, &options.lints)
+    introduced_diagnostics(
+        (analysis, session.db()),
+        (&new_analysis, &new_db),
+        &options.lints,
+    )
 }
 
-/// Diff `new_analysis` against the baseline `analysis`, returning the
+/// Diff a project after an edit against the same project before it, each given as
+/// its analysis and its db, returning the
 /// diagnostics that the edit introduced — present now but not before, matched
 /// as a multiset keyed by `(code, message)` so duplicate messages are counted.
+/// Syntax and lowering errors count too; the db has those, the analysis doesn't.
 /// Locations resolve through `new_db` (the overlay db owns the new `FileId`s).
 ///
 /// `lints` is the session's resolved `[lints]` policy (from [`IdeSession::analysis_options`]) — `severity`
@@ -189,20 +199,19 @@ pub fn gate_with_source(
 /// two-line change at the `IdeSession` seam instead of a change to every
 /// call site here.
 pub(crate) fn introduced_diagnostics(
-    analysis: &AnalysisResult,
-    new_analysis: &AnalysisResult,
-    new_db: &brink_db::ProjectDb,
+    (analysis, db): (&AnalysisResult, &brink_db::ProjectDb),
+    (new_analysis, new_db): (&AnalysisResult, &brink_db::ProjectDb),
     lints: &brink_db::LintPolicy,
 ) -> Vec<IntroducedDiagnostic> {
     let mut baseline: BTreeMap<(&str, &str), i32> = BTreeMap::new();
-    for d in &analysis.diagnostics {
+    for d in analysis.diagnostics.iter().chain(per_file(db)) {
         *baseline
             .entry((d.code.as_str(), d.message.as_str()))
             .or_default() += 1;
     }
 
     let mut introduced = Vec::new();
-    for d in &new_analysis.diagnostics {
+    for d in new_analysis.diagnostics.iter().chain(per_file(new_db)) {
         let count = baseline
             .entry((d.code.as_str(), d.message.as_str()))
             .or_default();
@@ -228,6 +237,16 @@ pub(crate) fn introduced_diagnostics(
         });
     }
     introduced
+}
+
+/// The syntax and lowering diagnostics of every file, in a fixed order.
+fn per_file(db: &brink_db::ProjectDb) -> impl Iterator<Item = &brink_ir::Diagnostic> {
+    let mut files: Vec<FileId> = db.file_ids().collect();
+    files.sort_by_key(|file| file.0);
+    files
+        .into_iter()
+        .filter_map(|file| db.file_diagnostics(file))
+        .flatten()
 }
 
 #[cfg(test)]
@@ -266,7 +285,7 @@ mod tests {
         }]);
         let db = brink_db::ProjectDb::new();
         let severity = |lints| {
-            let introduced = introduced_diagnostics(&baseline, &new_analysis, &db, &lints);
+            let introduced = introduced_diagnostics((&baseline, &db), (&new_analysis, &db), &lints);
             introduced.first().map(|d| d.severity)
         };
         assert_eq!(

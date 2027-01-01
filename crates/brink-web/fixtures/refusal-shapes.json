@@ -53,6 +53,10 @@
       "error": "invalid extraction name: '1bad'",
       "ok": false
     },
+    "extract_to_function:returns": {
+      "error": "selection returns from the knot or function it is in",
+      "ok": false
+    },
     "extract_to_function:var-collision": {
       "error": "name collision: 'score' already exists as a variable, const, or list",
       "ok": false
@@ -168,7 +172,9 @@
   },
   "call_forms": {
     "extract_to_function:statement": "~ lifted2()",
-    "extract_to_function:value-expression": "{lifted()}"
+    "extract_to_function:value-expression": "{lifted()}",
+    "extract_to_knot:comes-back": "-> lifted3 ->",
+    "extract_to_knot:goes-elsewhere": "-> lifted4"
   },
   "defaults": {
     "active_file": "main.ink"
@@ -503,6 +509,7 @@
     "MAIN": "=== hello ===\nHi.\n-> END\n",
     "NO_TRAILING_NEWLINE": "=== one ===\nFirst.\n=== two ===\nSecond.\n= b\nB.",
     "PARAM_STITCH": "=== one ===\nFirst.\n= deal(n)\nD.\n",
+    "STATEMENT": "VAR score = 0\n\n=== one ===\n~ score = 1\n-> END\n",
     "STITCHLESS_KNOTS": "=== one ===\nFirst.\n\n=== two ===\nSecond.\n",
     "STITCH_SHADOWS_FUNCTION": "=== one ===\nFirst.\n= greet\nG.\n\n=== function greet() ===\n~ return \"hi\"\n",
     "TWO_KNOTS": "=== one ===\nFirst.\n= a\nA.\n= b\nB.\n\n=== two ===\nSecond.\n= a\nOther A.\n",

@@ -39,7 +39,7 @@ use std::collections::BTreeMap;
 
 use crate::hir::{
     Block, Choice, Conditional, Content, ContentPart, DivertPath, Expr, HirFile, HirVisitor, Knot,
-    Sequence, Stitch, Stmt,
+    ReturnKind, Sequence, Stitch, Stmt,
 };
 use brink_format::DefinitionId;
 use rowan::TextRange;
@@ -770,7 +770,11 @@ impl HirVisitor for ProjectionVisitor<'_> {
                 if let Some(ptr) = &r.ptr
                     && !self.in_slot_construct(ptr.text_range())
                 {
-                    self.push_inline(ptr.text_range(), SpanKind::Logic);
+                    let kind = match r.kind {
+                        ReturnKind::Explicit => SpanKind::Logic,
+                        ReturnKind::TunnelRedirect => SpanKind::DivertStmt,
+                    };
+                    self.push_inline(ptr.text_range(), kind);
                 }
             }
             Stmt::ChoiceSet(cs) => {

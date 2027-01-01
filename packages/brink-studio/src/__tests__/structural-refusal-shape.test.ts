@@ -301,6 +301,9 @@ const STITCH_SHADOWS_FUNCTION =
 /** A `VAR` beside a knot — the `extract_*` var-collision input. */
 const VAR_AND_KNOT = "VAR score = 0\n\n=== one ===\nFirst.\nSecond.\n";
 
+/** A knot body that is a statement, then a divert. */
+const STATEMENT = "VAR score = 0\n\n=== one ===\n~ score = 1\n-> END\n";
+
 /** A knot body with a blank line: non-empty in offsets, empty in content. */
 const BLANK_BODY = "=== one ===\nFirst.\n\nLast.\n";
 
@@ -910,8 +913,7 @@ const acceptanceCases: Array<{ key: string; call: () => string }> = [
     key: "move_stitch:accepted",
     call: () => sessionWith({ "main.ink": TWO_KNOTS }).move_stitch("main.ink", "one", "b", "two"),
   },
-  // ── The extract ops. `ExtractError` has EIGHT variants; the mock
-  // modelled three, so five production refusals answered `ok: true`.
+  // ── The extract ops.
   {
     key: "extract_to_knot:crosses-header",
     call: () =>
@@ -985,6 +987,16 @@ const acceptanceCases: Array<{ key: string; call: () => string }> = [
         "main.ink",
         MAIN.indexOf("-> END"),
         MAIN.indexOf("-> END") + 6,
+        "lifted",
+      ),
+  },
+  {
+    key: "extract_to_function:returns",
+    call: () =>
+      sessionWith({ "main.ink": FUNCTION_KNOT }).extract_to_function(
+        "main.ink",
+        FUNCTION_KNOT.indexOf("~ return"),
+        FUNCTION_KNOT.indexOf("~ return") + 3,
         "lifted",
       ),
   },
@@ -1163,6 +1175,7 @@ describe("the mock accepts exactly what production accepts (#2661)", () => {
       MAIN,
       NO_TRAILING_NEWLINE,
       PARAM_STITCH,
+      STATEMENT,
       STITCHLESS_KNOTS,
       STITCH_SHADOWS_FUNCTION,
       TWO_KNOTS,
@@ -1444,12 +1457,12 @@ describe("extract_to_function chooses the call form production does (#2675 Gap A
   });
 
   it("a `~`-statement selection stays a statement `~ name()` call", () => {
-    const stmt = KNOT_AND_FUNCTION.indexOf('~ return "hi"');
+    const stmt = STATEMENT.indexOf("~ score");
     const parsed = JSON.parse(
-      sessionWith({ "main.ink": KNOT_AND_FUNCTION }).extract_to_function(
+      sessionWith({ "main.ink": STATEMENT }).extract_to_function(
         "main.ink",
         stmt,
-        stmt + '~ return "hi"'.length,
+        stmt + 3,
         "lifted2",
       ),
     ) as { ok: boolean; new_source?: string };
@@ -1458,10 +1471,26 @@ describe("extract_to_function chooses the call form production does (#2675 Gap A
     expect(parsed.new_source).not.toContain("{lifted2()}");
   });
 
+  it("a knot is a tunnel unless the selection ends with a divert", () => {
+    const stmt = STATEMENT.indexOf("~ score");
+    const callLine = (end: number, name: string): string | undefined => {
+      const parsed = JSON.parse(
+        sessionWith({ "main.ink": STATEMENT }).extract_to_knot("main.ink", stmt, end, name),
+      ) as { new_source: string };
+      return parsed.new_source.split("\n").find((line) => line.startsWith(`-> ${name}`));
+    };
+    expect(callLine(stmt + 3, "lifted3")).toBe(fixture.call_forms["extract_to_knot:comes-back"]);
+    expect(callLine(STATEMENT.indexOf("-> END") + 3, "lifted4")).toBe(
+      fixture.call_forms["extract_to_knot:goes-elsewhere"],
+    );
+  });
+
   it("every driven call form has a call site here", () => {
     expect(Object.keys(fixture.call_forms).sort()).toEqual([
       "extract_to_function:statement",
       "extract_to_function:value-expression",
+      "extract_to_knot:comes-back",
+      "extract_to_knot:goes-elsewhere",
     ]);
   });
 });

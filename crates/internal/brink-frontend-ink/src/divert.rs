@@ -132,7 +132,7 @@ fn lower_thread_or_tunnel(
             match &target.path {
                 DivertPath::Path(path) => {
                     return Ok(Stmt::Return(Return {
-                        ptr: None,
+                        ptr: Some(scope.prov(NodeClass::Return, node.syntax())),
                         kind: ReturnKind::TunnelRedirect,
                         value: Some(Expr::DivertTarget(path.clone())),
                         onwards_args: target.args,
@@ -161,7 +161,7 @@ fn lower_thread_or_tunnel(
 
         // Bare `->->` with no targets — tunnel return
         return Ok(Stmt::Return(Return {
-            ptr: None,
+            ptr: Some(scope.prov(NodeClass::Return, node.syntax())),
             kind: ReturnKind::TunnelRedirect,
             value: None,
             onwards_args: Vec::new(),

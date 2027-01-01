@@ -88,10 +88,18 @@ already has, as a type that belongs to neither language.
 *Behaviour:* unchanged, except that the native studio shows colour pickers in
 `.brink` files. It used to read those as ink.
 
-**4. Extract to knot, extract to function.** The first tool that writes. The name
-check, the edit and the breakage check are shared. Fixes #3856.
+**4. Extract to knot, extract to function.** *Done.* The first tool that writes.
+What to lift, when to refuse, the edit and the breakage check are shared. A language
+says what kind of body the lines are in, and writes the declaration and the call.
+Fixes #3856.
 
-*Behaviour:* in `.brink`, extract writes `flow name() { … }` or `fn name() { … }`.
+*Behaviour:*
+
+- In `.brink`, extract writes `flow name() { … }` or `fn name() { … }`.
+- In both, it refuses what would silently change the story: part of a block, a
+  `return`, a `break` without its loop, and choices without what belongs to them.
+- Lines that end with a divert are reached with `-> name`, not a tunnel.
+- The breakage check behind every structural tool also reports syntax errors.
 
 **5. Delete, reorder, sort, move, promote, demote.**
 

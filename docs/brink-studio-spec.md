@@ -527,11 +527,13 @@ mirror production's resolution rather than by adding a special case:
   them. The mock now does the same (`rewriteFirstHeader`), which fixes the
   function-knot header *and* the parameterised-stitch header at once, rather
   than adding a `function` case to a name-based regex.
-- **`extract_to_*` modelled three of `ExtractError`'s eight variants.**
+- **`extract_to_*` left out most of production's refusals.**
   `extractImpl` now runs production's own sequence — validate name, empty
   selection, snap to lines (`snapToLines` mirrors `snap_to_lines`, including
   its "`hi` already at a line start" rule), header crossing, knot collision,
-  global collision, whitespace-only selection, then the function-body check.
+  global collision, whitespace-only selection, returns, then the function-body
+  check. It leaves out the refusals that need a syntax tree: a selection that
+  cuts through a block or a set of choices.
   The order is production's, so an input that trips two checks gets the same
   answer on both sides.
 

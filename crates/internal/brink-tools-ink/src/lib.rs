@@ -14,12 +14,15 @@
 //!
 //! [`format`] is a thin orchestrator that runs the three stages in order.
 
+mod body;
 mod calls;
 mod classify;
 mod depth;
 mod render;
 
-use brink_ir::source_tools::{CallSite, FormatError, SourceTools};
+use brink_ir::source_tools::{
+    Body, CallForm, CallSite, Cut, Declaration, DeclarationKind, FormatError, SourceTools,
+};
 use rowan::{GreenNode, TextRange};
 
 /// The editor tools' text side for `.ink`.
@@ -28,6 +31,28 @@ pub struct InkTools;
 impl SourceTools for InkTools {
     fn calls(&self, tree: &GreenNode, range: TextRange) -> Vec<CallSite> {
         calls::calls(tree, range)
+    }
+
+    fn body_at(&self, tree: &GreenNode, lines: TextRange) -> Result<Body, Cut> {
+        body::body_at(tree, lines)
+    }
+
+    fn declaration(&self, new: &Declaration<'_>) -> String {
+        let Declaration { name, lines, .. } = new;
+        match new.kind {
+            DeclarationKind::Knot => format!("=== {name} ===\n{lines}"),
+            DeclarationKind::Tunnel => format!("=== {name} ===\n{lines}->->\n"),
+            DeclarationKind::Function => format!("=== function {name}() ===\n{lines}"),
+        }
+    }
+
+    fn call(&self, name: &str, form: CallForm) -> String {
+        match form {
+            CallForm::Divert => format!("-> {name}"),
+            CallForm::Tunnel => format!("-> {name} ->"),
+            CallForm::Text => format!("{{{name}()}}"),
+            CallForm::Statement(_) => format!("~ {name}()"),
+        }
     }
 
     fn format(&self, source: &str, indent: &str) -> Result<String, FormatError> {

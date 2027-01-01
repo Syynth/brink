@@ -509,6 +509,9 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
     /// declared variable/const/list, a check nothing in the outline model sees.
     const VAR_AND_KNOT: &str = "VAR score = 0\n\n=== one ===\nFirst.\nSecond.\n";
 
+    /// A knot body that is a statement, then a divert.
+    const STATEMENT: &str = "VAR score = 0\n\n=== one ===\n~ score = 1\n-> END\n";
+
     /// A knot body with a blank line in it, so a selection can be non-empty in
     /// offsets yet whitespace-only in content.
     const BLANK_BODY: &str = "=== one ===\nFirst.\n\nLast.\n";
@@ -696,6 +699,7 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
             "STITCH_SHADOWS_FUNCTION": STITCH_SHADOWS_FUNCTION,
             "TWO_KNOTS": TWO_KNOTS,
             "VAR_AND_KNOT": VAR_AND_KNOT,
+            "STATEMENT": STATEMENT,
         })
     }
 
@@ -1329,9 +1333,9 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
 
     /// `extract_to_knot` / `extract_to_function` acceptance (#2661).
     ///
-    /// `brink_ide::extract::ExtractError` has EIGHT variants; the studio mock
-    /// modelled three of them, so five production refusals answered `ok: true`
-    /// under test. Offsets are derived from the (fixture-shipped) source text
+    /// The studio mock has to refuse what `brink_ide::extract::ExtractError` refuses
+    /// in the cases here. It doesn't have the refusals that need a syntax tree
+    /// (`ExtractError::Cut` other than for a header). Offsets are derived from the (fixture-shipped) source text
     /// via [`at`] so the TypeScript mirror can compute the same window without
     /// a hand-typed number.
     fn driven_extract_acceptance() -> serde_json::Value {
@@ -1344,6 +1348,8 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
         let hi = at(MAIN, "Hi.");
         let end_divert = at(MAIN, "-> END");
         let first = at(VAR_AND_KNOT, "First.");
+        let function = session_with(&[("main.ink", FUNCTION_KNOT)]);
+        let ret = at(FUNCTION_KNOT, "~ return");
         // The blank line sits immediately after the first `\n\n`.
         let blank_line = at(BLANK_BODY, "\n\n") + 1;
 
@@ -1388,6 +1394,10 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
                 "extract_to_function (selection contains a divert)",
                 &main.extract_to_function("main.ink", end_divert, end_divert + 6, "lifted"),
             ),
+            "extract_to_function:returns": outcome(
+                "extract_to_function (selection returns from its function)",
+                &function.extract_to_function("main.ink", ret, ret + 3, "lifted"),
+            ),
             "extract_to_function:invalid-name": outcome(
                 "extract_to_function (name is not an identifier)",
                 &main.extract_to_function("main.ink", hi, hi + 3, "1bad"),
@@ -1407,8 +1417,8 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
     /// see (#2675 Gap A).
     ///
     /// Both cases below answer `ok: true` on both sides — `acceptance`'s
-    /// `outcome()` is structurally blind to them. `extract.rs::
-    /// is_value_expression` picks `{name()}` for a single inline value
+    /// `outcome()` is structurally blind to them. `extract.rs`
+    /// picks `{name()}` for a single inline value
     /// expression and `~ name()` for anything else (a statement, a multi-line
     /// selection, ...), but the studio mock ALWAYS emitted `~ name()`. The
     /// value-expression case reuses `extract_to_function:accepted`'s own
@@ -1418,10 +1428,10 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
     /// invisible only because nothing looked past `ok`.
     fn driven_call_forms() -> serde_json::Value {
         let main = session_with(&[("main.ink", MAIN)]);
-        let mixed = session_with(&[("main.ink", KNOT_AND_FUNCTION)]);
+        let statement = session_with(&[("main.ink", STATEMENT)]);
         let hi = at(MAIN, "Hi.");
-        let stmt = at(KNOT_AND_FUNCTION, "~ return");
-        let stmt_end = stmt + u32::try_from("~ return \"hi\"".len()).expect("fixture is tiny");
+        let stmt = at(STATEMENT, "~ score");
+        let divert = at(STATEMENT, "-> END");
 
         serde_json::json!({
             "extract_to_function:value-expression": call_line(
@@ -1431,14 +1441,47 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
             ),
             "extract_to_function:statement": call_line(
                 "extract_to_function (`~`-statement selection)",
-                &mixed.extract_to_function("main.ink", stmt, stmt_end, "lifted2"),
+                &statement.extract_to_function("main.ink", stmt, stmt + 3, "lifted2"),
                 "lifted2",
+            ),
+            "extract_to_knot:comes-back": call_line(
+                "extract_to_knot (a statement)",
+                &statement.extract_to_knot("main.ink", stmt, stmt + 3, "lifted3"),
+                "lifted3",
+            ),
+            "extract_to_knot:goes-elsewhere": call_line(
+                "extract_to_knot (ends with a divert)",
+                &statement.extract_to_knot("main.ink", stmt, divert + 3, "lifted4"),
+                "lifted4",
             ),
         })
     }
 
+    /// Extract writes the language of the file it is in, through the session the
+    /// studio uses.
+    #[test]
+    fn extract_writes_brink_in_a_brink_file() {
+        let source = "flow main() {\n  One.\n  Two.\n  -> END\n}\n";
+        let session = session_with(&[("main.brink", source)]);
+        let two = at(source, "Two.");
+        let knot = parse(&session.extract_to_knot("main.brink", two, two + 1, "lifted"));
+        assert_eq!(
+            knot["new_source"],
+            "flow main() {\n  One.\n  -> lifted ->\n  -> END\n}\n\n\
+             flow lifted() {\n    Two.\n    return\n}\n"
+        );
+        assert_eq!(knot["safe"], true);
+        let function = parse(&session.extract_to_function("main.brink", two, two + 1, "lifted"));
+        assert_eq!(
+            function["new_source"],
+            "flow main() {\n  One.\n  {lifted()}\n  -> END\n}\n\n\
+             fn lifted() >{\n    Two.\n}\n"
+        );
+        assert_eq!(function["safe"], true);
+    }
+
     /// The single line of a successful extraction's `new_source` that calls
-    /// `name` — `{name()}` or `~ name()` — the call-form half
+    /// `name` — `{name()}`, `~ name()`, `-> name ->` or `-> name` — the call-form half
     /// [`driven_call_forms`] pins.
     fn call_line(site: &str, json: &str, name: &str) -> String {
         let value = parse(json);
@@ -1452,10 +1495,16 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
         // otherwise double-match the appended declaration.
         let value_form = format!("{{{name}()}}");
         let stmt_form = format!("~ {name}()");
+        let tunnel_form = format!("-> {name} ->");
+        let divert_form = format!("-> {name}");
         let lines: Vec<&str> = source
             .lines()
             .map(str::trim)
-            .filter(|l| *l == value_form || *l == stmt_form)
+            .filter(|l| {
+                [&value_form, &stmt_form, &tunnel_form, &divert_form]
+                    .iter()
+                    .any(|form| *form == l)
+            })
             .collect();
         assert!(
             lines.len() == 1,

@@ -530,13 +530,10 @@ function knotHeaderToStitch(text: string): string {
 
 // ── Extraction model (#2661) ─────────────────────────────────────────
 //
-// `brink_ide::extract::ExtractError` has EIGHT variants, and the mock
-// modelled three (`FileNotFound`, one of the three `EmptySelection` routes,
-// and a `NameCollision` it worded in a string production never emits). The
-// other five answered `ok: true` — the #2641 class again, five times over,
-// invisible to every wording-based guard because there was no refusal to
-// compare. These helpers mirror `extract.rs`'s own checks so `extractImpl`
-// below reads as production's sequence rather than an ad-hoc subset.
+// These helpers stand in for the checks in `brink_ide::extract`, for ink, by
+// looking at the text. Production uses the syntax tree and the HIR, and also
+// refuses a selection that cuts through a block or a set of choices, which the
+// mock doesn't.
 
 /** An ink identifier — `extract.rs::is_valid_name`. */
 function isValidExtractionName(name: string): boolean {
@@ -613,9 +610,7 @@ function selectionHasFlowControl(selected: string): boolean {
 /**
  * Whether `selected` reads as a single inline value expression — one
  * non-empty logical line with no statement (`~`), divert (`->`), choice
- * (`*`/`+`), or gather (`-`) marker. Mirrors `extract.rs::
- * is_value_expression` exactly (including its `=` exclusion, which keeps a
- * bare header line from being read as a value): used to pick `{name()}`
+ * (`*`/`+`), or gather (`-`) marker. Used to pick `{name()}`
  * over `~ name()` for `extract_to_function` (#2675 Gap A).
  *
  * The mock ALWAYS chose `~ name()` before this — invisible to `acceptance`
@@ -1131,8 +1126,7 @@ export class EditorSession {
 
   /**
    * The shared extract body, in production's own refusal sequence
-   * (`brink_ide::extract::plan_extraction`, then `extract_to_function`'s extra
-   * function-body check).
+   * (`brink_ide::extract`).
    *
    * ## Five refusals were MISSING, and the sixth was worded wrong (#2661)
    *
@@ -1199,6 +1193,11 @@ export class EditorSession {
     if (selected.trim() === "") {
       return EditorSession.structuralRefusal("empty selection: nothing to extract");
     }
+    if (/^\s*(~\s*return\b|->->)/m.test(selected)) {
+      return EditorSession.structuralRefusal(
+        "selection returns from the knot or function it is in",
+      );
+    }
     // Ink functions cannot divert or branch, so a selection carrying flow
     // control cannot become one. Checked after the plan, as production does.
     if (kind === "function" && selectionHasFlowControl(selected)) {
@@ -1207,7 +1206,7 @@ export class EditorSession {
       );
     }
 
-    // #2675 Gap A: production's `is_value_expression` picks the inline
+    // #2675 Gap A: production picks the inline
     // `{name()}` form for a single value-expression selection and `~ name()`
     // for anything else — the mock always emitted the statement form.
     //
@@ -1216,9 +1215,11 @@ export class EditorSession {
     // against `selStart` — snapping already put it at a line start), and the
     // mock omitted it entirely for all three call forms.
     const indent = leadingIndentAt(source, selStart);
+    // Lines that end with a divert don't come back.
+    const endsAway = /(^|\n)[^*+\n]*->[^{}\n]*$/.test(selected.trimEnd());
     const call =
       kind === "knot"
-        ? `${indent}-> ${name} ->\n`
+        ? `${indent}-> ${name}${endsAway ? "" : " ->"}\n`
         : isValueExpression(selected)
           ? `${indent}{${name}()}\n`
           : `${indent}~ ${name}()\n`;
@@ -1230,7 +1231,7 @@ export class EditorSession {
     // must not also survive inside the new declaration.
     let body = dedent(selected);
     if (!body.endsWith("\n")) body += "\n";
-    if (kind === "knot") body += "->->\n";
+    if (kind === "knot" && !endsAway) body += "->->\n";
 
     let out = source.slice(0, selStart) + call + source.slice(selEnd);
     if (!out.endsWith("\n")) out += "\n";

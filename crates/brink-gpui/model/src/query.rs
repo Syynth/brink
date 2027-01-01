@@ -1600,7 +1600,7 @@ fn extract(
             format!("Extracted `{name}` as a {what}"),
             result,
         ),
-        Err(e) => StructuralOutcome::Refused(format!("{e:?}")),
+        Err(e) => StructuralOutcome::Refused(format!("Can't extract: {e}.")),
     }
 }
 
@@ -2182,6 +2182,36 @@ mod tests {
         else {
             panic!("crossing a header must refuse");
         };
+    }
+
+    #[test]
+    fn a_selection_in_a_native_file_extracts_into_a_flow_or_a_function() {
+        use super::{StructuralOutcome, extract};
+        use brink_ide::session::IdeSession;
+        let source = "flow main() {\n  The tide.\n  Gulls argued.\n  -> END\n}\n";
+        let mut session = IdeSession::new();
+        session.update_source("main.brink", source.to_owned());
+        session.refresh_analysis();
+        let start = source.find("Gulls").expect("the line") as u32;
+        for (function, call, declaration) in [
+            (false, "  -> gulls ->\n", "flow gulls() {\n"),
+            (true, "  {gulls()}\n", "fn gulls() >{\n"),
+        ] {
+            let StructuralOutcome::Plan(plan) =
+                extract(&session, "main.brink", start, start + 5, "gulls", function)
+            else {
+                panic!("extract refused");
+            };
+            assert!(plan.new_source.contains(call), "{}", plan.new_source);
+            assert!(plan.new_source.contains(declaration), "{}", plan.new_source);
+        }
+
+        // A refusal says why in words.
+        let StructuralOutcome::Refused(why) = extract(&session, "main.brink", 0, start, "x", false)
+        else {
+            panic!("crossing a header must refuse");
+        };
+        assert_eq!(why, "Can't extract: selection cuts through a block.");
     }
 
     #[test]
