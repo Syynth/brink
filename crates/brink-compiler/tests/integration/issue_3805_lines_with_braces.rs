@@ -451,6 +451,41 @@ fn a_branch_keeps_its_leading_space() {
     }
 }
 
+/// An `else if` in a line of text stays where it is written.
+#[test]
+fn an_else_if_keeps_its_place_in_the_line() {
+    for (line, twin, shown) in [
+        (
+            "p{if n == 2:a else if n == 1:b}y",
+            "p{n == 2:a|{n == 1:b}}y",
+            &["pby", "w"][..],
+        ),
+        (
+            "p{if n == 2:a else if n == 3:b else:c}y",
+            "p{n == 2:a|{n == 3:b|c}}y",
+            &["pcy", "w"],
+        ),
+        (
+            "p{if n == 2:a else if n == 3:b else if n == 1: c}<> y",
+            "p{n == 2:a|{n == 3:b|{n == 1: c}}}<> y",
+            &["p c y", "w"],
+        ),
+        (
+            "p{if n == 2:a else if n == 1:-> k}y",
+            "p{n == 2:a|{n == 1:-> k}}y",
+            &["pK."],
+        ),
+        (
+            "{?\n  * go{if n == 2:a else if n == 1:b}y\n  }",
+            "* go{n == 2:a|{n == 1:b}}y",
+            &["<goby>", "goby", "w"],
+        ),
+    ] {
+        assert_eq!(ink(twin), shown, "{twin}");
+        assert_eq!(brink(line), shown, "{line}");
+    }
+}
+
 /// Over several lines, a branch's indentation isn't text.
 #[test]
 fn indentation_is_not_a_leading_space() {

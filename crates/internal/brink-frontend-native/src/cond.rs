@@ -21,8 +21,8 @@ use brink_ir::hir::FileId;
 use brink_ir::hir::spacing::spring;
 use brink_ir::provenance::{KindToken, NodeClass, Provenance};
 use brink_ir::{
-    Block, CondBranch, CondKind, Conditional, ContentPart, Diagnostic, DiagnosticCode, Sequence,
-    SequenceBranch, SequenceType, Stmt,
+    Block, CondBranch, CondKind, Conditional, Content, ContentPart, Diagnostic, DiagnosticCode,
+    Sequence, SequenceBranch, SequenceType, Stmt,
 };
 
 use super::body::{lower_block, lower_items};
@@ -231,7 +231,17 @@ fn lower_arm_items(
 ) -> Block {
     let braced = arm_syntax.children().find(|n| n.kind() == N::BLOCK);
     let items: Vec<SyntaxNode> = braced.as_ref().unwrap_or(arm_syntax).children().collect();
-    let mut stmts = lower_items(file_id, &items, 0, elements, diags);
+    let mut stmts = match else_if(arm_syntax) {
+        Some(chained) if inline => {
+            let chained = lower_conditional(file_id, &chained, elements, diags, true);
+            vec![Stmt::Content(Content {
+                ptr: None,
+                parts: vec![ContentPart::InlineConditional(chained)],
+                tags: Vec::new(),
+            })]
+        }
+        _ => lower_items(file_id, &items, 0, elements, diags),
+    };
     if inline
         && matches!(stmts.last(), Some(Stmt::EndOfLine))
         && !arm_syntax.text().contains_char('\n')
@@ -248,6 +258,20 @@ fn lower_arm_items(
         container_id: None,
         tail,
     }
+}
+
+/// The `if` of an `else if`, which is the whole branch. It has no braces of its
+/// own, so it's on the same line as what comes after the outer `}`.
+fn else_if(arm_syntax: &SyntaxNode) -> Option<ast::ConditionalBlock> {
+    let is_bare = |it: &ast::ConditionalBlock| {
+        it.syntax()
+            .first_token()
+            .is_some_and(|token| token.kind() != N::L_BRACE)
+    };
+    arm_syntax
+        .children()
+        .find_map(ast::ConditionalBlock::cast)
+        .filter(is_bare)
 }
 
 /// The space before a branch's first item shows after other text, as in ink:
