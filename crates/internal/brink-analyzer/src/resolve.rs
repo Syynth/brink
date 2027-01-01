@@ -237,6 +237,9 @@ enum Candidacy {
     InScope,
     /// A public definition in a **declared** module this file imports.
     Imported,
+    /// One that this file imports under another name (`use … as …`). Its own
+    /// name still works, but not where something else is imported as that.
+    Renamed,
     /// Neither — a cross-module definition this file has no line of sight to.
     Other,
 }
@@ -249,13 +252,19 @@ fn classify(scope: &ImportScope, info: &SymbolInfo) -> Candidacy {
         None => Candidacy::InScope,
         Some(module) => {
             if scope.file_module.as_deref() == Some(module.as_str()) {
-                Candidacy::InScope
-            } else if info.visibility == Visibility::Public
-                && (scope.qualified_modules.contains(module)
-                    || scope
-                        .bare_imports
-                        .contains(&(module.clone(), info.import_name().to_owned())))
-            {
+                return Candidacy::InScope;
+            }
+            if info.visibility == Visibility::Private {
+                return Candidacy::Other;
+            }
+            let import = (module.clone(), info.import_name().to_owned());
+            if scope.bare_imports.contains(&import) {
+                if scope.aliases.values().any(|aliased| *aliased == import) {
+                    Candidacy::Renamed
+                } else {
+                    Candidacy::Imported
+                }
+            } else if scope.qualified_modules.contains(module) {
                 Candidacy::Imported
             } else {
                 Candidacy::Other

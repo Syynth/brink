@@ -335,3 +335,49 @@ fn the_items_of_an_imported_ink_list_can_be_used() {
         ["E087 reference to a `#@private` definition in another module: `Tide.low`"]
     );
 }
+
+/// Two other files declare the same names, and one is imported under others.
+#[test]
+fn a_name_means_the_one_that_is_imported_as_it() {
+    let inn = "pub flags Mood = wild, calm\n\
+               pub struct Guest {\n  n: int\n}\n\
+               pub fn who(): string { return \"inn\"; }\n\
+               pub fn rank(m: List<Mood>): int { return LIST_VALUE(m); }\n";
+    let zoo = "pub flags Mood = sad, calm, odd\n\
+               pub struct Guest {\n  s: string\n}\n\
+               pub fn who(): string { return \"zoo\"; }\n";
+    for [a, b] in [["inn", "zoo"], ["zoo", "inn"]] {
+        let uses = format!(
+            "use story::{a}::{{Mood, Guest, who, rank}};\n\
+             use story::{b}::{{Mood as Other, Guest as Animal, who as what}};\n"
+        );
+        let played = |body: &str| {
+            let main = format!(
+                "{uses}var x = Guest {{ n: 2 }}\nvar y: Animal = Animal {{ s: \"cat\" }}\n\
+                 var m: List<Mood> = Mood.calm\nvar o: List<Other> = Other.calm\n\
+                 flow main() {{\n  {body}\n  -> END\n}}\n"
+            );
+            let sources = [
+                ("main.brink", &*main),
+                (&*format!("{a}.brink"), inn),
+                (&*format!("{b}.brink"), zoo),
+            ];
+            play(&sources)
+        };
+        let all = played(
+            "A {who()} {what()} {x.n} {y.s} {LIST_ALL(m)}; {LIST_ALL(o)}; {rank(m)} {Mood.wild} \
+             {Other.odd} {odd}",
+        );
+        assert_eq!(all.errors, Vec::<String>::new(), "{uses}");
+        let text = "A inn zoo 2 cat wild, calm; sad, calm, odd; 2 wild odd odd";
+        assert_eq!(all.text.trim_end(), text, "{uses}");
+        // Both lists are imported, and both have a `calm`.
+        assert_eq!(
+            played("A {calm}").errors,
+            [
+                "E027 ambiguous bare list item reference: `calm` — qualify with the list name \
+                 (e.g., `ListName.calm`)"
+            ]
+        );
+    }
+}
