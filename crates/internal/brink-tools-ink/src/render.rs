@@ -477,13 +477,34 @@ fn block_indent(base_indent: &str, level: u32) -> String {
 ///   and one space after, regardless of source spacing. This canonicalizes
 ///   `name:type` to `name: type` uniformly across parameters, declarations,
 ///   and logic lines.
+///
+/// A string is copied whole, logic in it included: its spaces are printed.
 fn join_token_text(elems: impl Iterator<Item = SyntaxElement>) -> String {
     let mut out = String::new();
     let mut pending_space = false;
     let mut last_kind: Option<SyntaxKind> = None;
+    let mut string_end = None;
     for elem in elems {
-        let NodeOrToken::Token(tok) = elem else {
+        // What's in a string that is already copied.
+        if string_end.is_some_and(|end| elem.text_range().end() <= end) {
             continue;
+        }
+        let tok = match elem {
+            NodeOrToken::Token(tok) => tok,
+            NodeOrToken::Node(node) => {
+                if node.kind() == SyntaxKind::STRING_LIT {
+                    let after_dot_or_bracket =
+                        matches!(last_kind, Some(SyntaxKind::DOT | SyntaxKind::L_BRACKET));
+                    if pending_space && !after_dot_or_bracket {
+                        out.push(' ');
+                    }
+                    pending_space = false;
+                    out.push_str(&node.text().to_string());
+                    last_kind = Some(SyntaxKind::STRING_LIT);
+                    string_end = Some(node.text_range().end());
+                }
+                continue;
+            }
         };
         match tok.kind() {
             SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE => {

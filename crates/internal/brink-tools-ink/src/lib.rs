@@ -157,6 +157,21 @@ mod tests {
     }
 
     #[test]
+    fn logic_inside_a_string_is_kept() {
+        let one_line = "~ temp s = \"a{n > 1:{n}|none}b\"\n";
+        assert_eq!(fmt(one_line), one_line);
+        let nested = "~ temp s = \"a{n > 1:{f(\"p:{n}\")}|none}  b\"\n";
+        assert_eq!(fmt(nested), nested);
+        let in_block = "~ {\n    temp s = \"a{n > 1:{n}|none}b\"\n}\n";
+        assert_eq!(fmt(in_block), in_block);
+        // Around the string, spacing is still tidied.
+        assert_eq!(
+            fmt("~ temp s   =   f( \"{n:a|b}\",   1 )\n"),
+            "~ temp s = f( \"{n:a|b}\", 1 )\n"
+        );
+    }
+
+    #[test]
     fn knot_header_normalized() {
         assert_eq!(fmt("===myknot===\n"), "=== myknot ===\n");
         assert_eq!(fmt("===  myknot  ===\n"), "=== myknot ===\n");
