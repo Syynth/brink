@@ -294,72 +294,34 @@ fn e092_no_offer_when_the_directive_is_not_redundant() {
     assert!(fixes_at(&cx, file, off).is_empty());
 }
 
-// ── narrowing: an `@[public]`/`@[private]` annotation shares the same
-// ── directive list a `#@public`/`#@private` tag line resolves against
-// ── (`leading_body_directives` collects both, `visibility_from_directives`
-// ── matches by name alone) — adversarial review of #3467 found the old
-// ── mirror ignored `ANNOTATION_LINE` entirely, so it could offer a fix
-// ── that changes the *resolved* visibility instead of preserving it.
+// ── `@[public]` and `@[private]` are only ever E111 in ink (#3476) ───
 
 #[test]
-fn e092_tag_then_conflicting_annotation_declines() {
-    // `#@public` (chosen — first, undeclared module default Public, so
-    // redundant/E092) then `@[private]` (conflicts, E093). The old mirror
-    // only saw the tag line (count 1) and offered to delete it — which
-    // would leave `@[private]` as the sole surviving directive and flip
-    // the resolved visibility to Private. Must decline instead.
-    let src = "=== ambush ===\n#@public\n@[private]\nGotcha!\n-> DONE\n";
-    let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
-    let file = session.file_id("test.ink").expect("file id");
-    let diags = session.db().diagnostics(file).expect("diagnostics");
-    assert!(
-        diags.iter().any(|d| d.code == DiagnosticCode::E092),
-        "fixture must actually raise E092: {diags:?}"
-    );
-    let off = u32::try_from(src.find("ambush").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
-    assert!(fixes_at(&cx, file, off).is_empty());
+fn e092_an_annotation_beside_the_tag_changes_nothing() {
+    for lines in ["#@public\n@[private]\n", "@[private]\n#@public\n"] {
+        let src = format!("=== ambush ===\n{lines}Gotcha!\n-> DONE\n");
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", &src);
+        let file = session.file_id("test.ink").expect("file id");
+        let off = u32::try_from(src.find("ambush").expect("cursor site")).expect("fits");
+        let before = resolved_visibility(&session, "ambush");
+
+        let fixes = fixes_at(&FixCx::new(session.db()), file, off);
+        let patched = applied(&src, only_fix(&fixes));
+
+        assert_eq!(patched, src.replace("#@public\n", ""));
+        let session = session_with(brink_db::Dialect::Brink, "test.ink", &patched);
+        assert_eq!(resolved_visibility(&session, "ambush"), before);
+    }
 }
 
 #[test]
-fn e092_leading_annotation_then_tag_declines() {
-    // `@[public]` (chosen — first) then `#@public` (conflicts, E093). The
-    // old mirror ignored the annotation entirely, saw only one tag line,
-    // and offered to delete it — which does not clear `E092` at all
-    // (the annotation alone is still the redundant chosen mark).
-    let src = "=== ambush ===\n@[public]\n#@public\nHi\n-> DONE\n";
-    let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
-    let file = session.file_id("test.ink").expect("file id");
-    let diags = session.db().diagnostics(file).expect("diagnostics");
-    assert!(
-        diags.iter().any(|d| d.code == DiagnosticCode::E092),
-        "fixture must actually raise E092: {diags:?}"
-    );
-    let off = u32::try_from(src.find("ambush").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
-    assert!(fixes_at(&cx, file, off).is_empty());
-}
-
-#[test]
-fn e092_bare_visibility_annotation_alone_declines() {
-    // `@[public]` alone in the leading run is itself a redundant
-    // override (undeclared module, default Public) — `E092` fires, but
-    // this fixer's only edit shape is deleting a `#@…` tag line, so it
-    // must decline rather than silently do nothing *and* claim a fix
-    // exists. The old mirror skipped `ANNOTATION_LINE` unconditionally,
-    // so `count` stayed 0 and it already declined here — this pins that
-    // behaviour is preserved by the new annotation-aware counting.
+fn e092_an_annotation_alone_is_not_redundant() {
     let src = "=== ambush ===\n@[public]\nHi\n-> DONE\n";
     let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
     let file = session.file_id("test.ink").expect("file id");
     let diags = session.db().diagnostics(file).expect("diagnostics");
-    assert!(
-        diags.iter().any(|d| d.code == DiagnosticCode::E092),
-        "fixture must actually raise E092: {diags:?}"
-    );
-    let off = u32::try_from(src.find("ambush").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
-    assert!(fixes_at(&cx, file, off).is_empty());
+    let codes: Vec<_> = diags.iter().map(|d| d.code).collect();
+    assert_eq!(codes, [DiagnosticCode::E111]);
 }
 
 // ── narrowing: a leading-run tag line claimed by a following

@@ -158,6 +158,17 @@ onto `ambush` instead of faulting. `#@was` takes exactly one non-empty
 old-name argument, and it must differ from the definition's *current* name
 (naming yourself migrates nothing — that's a diagnostic).
 
+At the top of a file, the module's `#@was` is the one on the line right below
+`#@module`. Any other one above a `VAR`, `CONST`, `LIST` or `EXTERNAL` belongs to
+that declaration, even when it stands above `#@module`:
+
+```ink,ignore
+#@was(hp)                  // `health` used to be `hp`
+#@module(quest)
+#@was(quest_three)         // the module used to be `quest_three`
+VAR health = 7
+```
+
 The editor's **Rename** refactor writes `#@was` for you: renaming a knot,
 stitch, `VAR`, `CONST`, or `LIST` — from the CLI (`brink ide rename`), the LSP
 (F2), or the studio's rename-safe path — stamps `#@was(old_name)` onto the

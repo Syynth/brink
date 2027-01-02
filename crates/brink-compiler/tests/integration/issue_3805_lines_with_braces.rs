@@ -388,6 +388,31 @@ fn a_branch_entry_has_no_leading_space() {
     }
 }
 
+/// Issue #3937: a space is text in a branch that has nothing else, too.
+#[test]
+fn a_branch_of_only_a_space_shows_it() {
+    for (line, shown) in [
+        ("p{n: }y", &["p y", "w"][..]),
+        ("p{n: |b}y", &["p y", "w"]),
+        ("p{n == 2:b| }y", &["p y", "w"]),
+        ("p{n == 2:b|}y", &["py", "w"]),
+        ("p{& |b}y", &["p y", "w"]),
+        ("p{n: }{n: }y", &["p y", "w"]),
+        ("p {n: } y", &["p y", "w"]),
+        ("p{n: }", &["p", "w"]),
+        ("p{n: }\n<>y", &["p y", "w"]),
+        ("p{n: }-> k", &["p K."]),
+        ("p{n:{n}<> }", &["p1 w"]),
+        ("p{n: # t}y", &["p y #t", "w"]),
+        ("p{n:# t}y", &["py #t", "w"]),
+        ("{n: # t}y", &["y #t", "w"]),
+        ("* go{n: }y", &["<go y>", "go y", "w"]),
+        ("~ temp s = \"a{n: }b\"\n{s}", &["a b", "w"]),
+    ] {
+        assert_eq!(ink(line), shown, "{line}");
+    }
+}
+
 /// Issue #3811: the space at a branch's start shows in `.brink` as in ink.
 #[test]
 fn a_branch_keeps_its_leading_space() {
@@ -420,6 +445,82 @@ fn a_branch_keeps_its_leading_space() {
         ("p<>\n  {if n == 1: a}", "p<>\n{n: a}", &["p a", "w"]),
         ("p<>\n  {& a|b}", "p<>\n{& a|b}", &["p a", "w"]),
         ("{if n == 1: a} y", "{n: a} y", &["a y", "w"]),
+    ] {
+        assert_eq!(ink(twin), shown, "{twin}");
+        assert_eq!(brink(line), shown, "{line}");
+    }
+}
+
+/// An `else if` in a line of text stays where it is written.
+#[test]
+fn an_else_if_keeps_its_place_in_the_line() {
+    for (line, twin, shown) in [
+        (
+            "p{if n == 2:a else if n == 1:b}y",
+            "p{n == 2:a|{n == 1:b}}y",
+            &["pby", "w"][..],
+        ),
+        (
+            "p{if n == 2:a else if n == 3:b else:c}y",
+            "p{n == 2:a|{n == 3:b|c}}y",
+            &["pcy", "w"],
+        ),
+        (
+            "p{if n == 2:a else if n == 3:b else if n == 1: c}<> y",
+            "p{n == 2:a|{n == 3:b|{n == 1: c}}}<> y",
+            &["p c y", "w"],
+        ),
+        (
+            "p{if n == 2:a else if n == 1:-> k}y",
+            "p{n == 2:a|{n == 1:-> k}}y",
+            &["pK."],
+        ),
+        (
+            "{?\n  * go{if n == 2:a else if n == 1:b}y\n  }",
+            "* go{n == 2:a|{n == 1:b}}y",
+            &["<goby>", "goby", "w"],
+        ),
+    ] {
+        assert_eq!(ink(twin), shown, "{twin}");
+        assert_eq!(brink(line), shown, "{line}");
+    }
+}
+
+/// Issue #3930: and so does the space at its end. The one before `else` only
+/// separates the word.
+#[test]
+fn a_branch_keeps_its_trailing_space() {
+    for (line, twin, shown) in [
+        ("p{if n == 1:a }y", "p{n:a }y", &["pa y", "w"][..]),
+        ("p{if n == 1:{n} }y", "p{n:{n} }y", &["p1 y", "w"]),
+        ("p{if n == 1: {n} } y", "p{n: {n} } y", &["p 1 y", "w"]),
+        ("p{if n == 1:a {n} }y", "p{n:a {n} }y", &["pa 1 y", "w"]),
+        ("p{if n == 2:a else:b }y", "p{n == 2:a|b }y", &["pb y", "w"]),
+        ("p{if n == 1:a else:b}y", "p{n:a|b}y", &["pay", "w"]),
+        ("p{if n == 1:{n} else:b}y", "p{n:{n}|b}y", &["p1y", "w"]),
+        (
+            "p{if n == 2:a else if n == 1:b }y",
+            "p{n == 2:a|{n == 1:b }}y",
+            &["pb y", "w"],
+        ),
+        ("p{&{n} |b}y", "p{&{n} |b}y", &["p1 y", "w"]),
+        ("p{&a |b}y", "p{&a |b}y", &["pa y", "w"]),
+        ("p{if n == 1: }y", "p{n: }y", &["p y", "w"]),
+        ("p{& |b}y", "p{& |b}y", &["p y", "w"]),
+        ("p{if n == 1: # t}y", "p{n: # t}y", &["p y #t", "w"]),
+        ("p{if n == 1:{n} }", "p{n:{n} }", &["p1", "w"]),
+        ("p{if n == 1:{n} }\n  <>y", "p{n:{n} }\n<>y", &["p1 y", "w"]),
+        ("p{if n == 1:{n}<> }", "p{n:{n}<> }", &["p1 w"]),
+        (
+            "p{if n == 1:{n} }-> q ->",
+            "p{n:{n} }-> q ->",
+            &["p1 b", "w"],
+        ),
+        (
+            "{?\n  * go{if n == 1:{n} }y\n  }",
+            "* go{n:{n} }y",
+            &["<go1 y>", "go1 y", "w"],
+        ),
     ] {
         assert_eq!(ink(twin), shown, "{twin}");
         assert_eq!(brink(line), shown, "{line}");

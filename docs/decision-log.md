@@ -6776,3 +6776,20 @@
 - **SCOPE:** moderate
 - **WHAT:** RULED. A `.brink` file with no `brink.toml` above it is a project of one file. Importing another of the author's files is an error that says to add a `brink.toml`; an empty one is enough. The nearest `brink.toml` above a file owns it, in both languages, and the files of an inner project aren't part of the outer one. **This revises** the 2026-07-22 entry, where the other `.brink` files in such a file's folder belonged to the project, and settles the case that #1580 left open. In effect from steps 3 and 4 of `docs/live-project-plan.md`.
 - **WHY:** The name of a module depends on where the project starts, and without a `brink.toml` nothing says where that is. The command line used the folder of the file and the language server the folder that was opened, so an import that one accepted the other rejected (#3944). Requiring a `brink.toml` for every `.brink` file was considered; single-file scripts stay.
+
+## Each `#@was` line in `.ink` has one owner (#3477)
+- **WHEN:** 2027-01-01
+- **PROJECT:** brink
+- **SYSTEM:** brink-frontend-ink (`directive.rs`), the fix for `E095`
+- **SCOPE:** minor/local
+- **WHAT:** At the top of a file, the `#@was` on the line right below `#@module` is the module's. Any other one above a `VAR`, `CONST`, `LIST` or `EXTERNAL` is that declaration's, also when it stands above `#@module`. One without a declaration below it is the module's, as before. The maintainer's call.
+- **WHY:** One line counted for both, so old saves got wrong matches, and a later rename of the declaration wasn't recorded because it seemed to have a record already. The book shows the module's record right below `#@module`, and a rename in the editor writes a declaration's above `#@module`, so both keep working.
+- **REPLACES:** the guard in the fix for `E095` ("E095 Safe fix needs exactly one narrowing guard", 2026-09-02). There is no line with two owners left to guard against.
+
+## `brink fmt` lays out `{…}` blocks level with their `{` (#3929)
+- **WHEN:** 2027-01-01
+- **PROJECT:** brink
+- **SYSTEM:** brink-tools-ink (`depth.rs`)
+- **SCOPE:** minor/local
+- **WHAT:** In `.ink`, the `}` of a `{…}` over several lines is level with the line that has the `{`. The branches (`- …`) are too if something follows the `{`, as in `{x:` or `{stopping:`, and one level deeper if the `{` stands alone. What belongs to a branch is one level deeper than the branch. Blocks that start on the line of a choice, a gather or other text follow the same rule. On a line that starts with a `-`, the branches are also one level deeper.
+- **WHY:** The `}` used to be as deep as the last branch's text, and a block in a choice's text got no indentation at all. Ink's own manual writes `{x:` and a lone `{` like this, and so do most of the ink stories from GitHub in `tests/`. Level with the `-` of their line, the branches would look like more gathers or branches of the outer block. None of those stories write it that way.

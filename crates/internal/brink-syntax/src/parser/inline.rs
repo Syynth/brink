@@ -184,10 +184,6 @@ fn conditional_body(p: &mut Parser<'_, '_>) {
                 branchless_cond_body(p);
             }
         }
-        R_BRACE => {
-            p.skip_ws();
-            inline_branches_cond(p);
-        }
         _ => {
             inline_branches_cond(p);
         }
@@ -722,18 +718,15 @@ fn multiline_branch_text(p: &mut Parser<'_, '_>) {
 /// Parse branch content (inline): text, `inline_logic`, glue, escapes until `|` or `}`.
 fn branch_content(p: &mut Parser<'_, '_>) {
     p.start_node(BRANCH_CONTENT);
-    // Whether anything has been parsed in this branch yet: a branch with
-    // only whitespace in it stays empty.
-    let mut started = false;
     loop {
         p.skip_comments_before_space();
         let at = p.current();
         match at {
             // Whitespace after the branch's last construct, before its
             // `|` or `}` (#2982): text too (`{ {a} | c}.` prints `A .` in
-            // ink). After plain text there is none left over: `branch_text`
-            // already took it.
-            PIPE | R_BRACE if started && p.nth_raw(0) == WHITESPACE => {
+            // ink), also when it is all there is in the branch. After plain
+            // text there is none left over: `branch_text` already took it.
+            PIPE | R_BRACE if p.nth_raw(0) == WHITESPACE => {
                 branch_text(p);
                 break;
             }
@@ -832,7 +825,6 @@ fn branch_content(p: &mut Parser<'_, '_>) {
                 }
             }
         }
-        started = true;
     }
     p.finish_node();
 }
