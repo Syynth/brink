@@ -24,7 +24,8 @@ fn brink(dir: &Path, args: &[&str]) -> Output {
 /// The command fails, says `why`, and leaves no file behind.
 fn assert_refused(dir: &Path, args: &[&str], why: &str) {
     let out = brink(dir, args);
-    let said = String::from_utf8_lossy(&out.stdout);
+    let said = [out.stdout, out.stderr].concat();
+    let said = String::from_utf8_lossy(&said);
     assert!(!out.status.success(), "{args:?}: {said}");
     assert!(said.contains(why), "{args:?}: {said}");
     assert!(!dir.join("out.json").exists(), "{args:?}");

@@ -2009,13 +2009,14 @@ describe("no mock call site answers ok: false outside the refusal helpers (#2568
   }
 
   /** One named helper per Rust refusal struct the mock can answer with. Adding
-   *  a fifth helper means adding it here — the arrays above list SITES, this
+   *  another helper means adding it here — the arrays above list SITES, this
    *  lists the seams they are required to route through. */
   const REFUSAL_HELPERS = [
     "structuralRefusal",
     "autoImportRefusal",
     "dirMoveRefusal",
     "compileRefusal",
+    "inkJsonRefusal",
   ];
 
   const helperBodies = REFUSAL_HELPERS.map((name) => ({
