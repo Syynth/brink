@@ -451,6 +451,48 @@ fn a_branch_keeps_its_leading_space() {
     }
 }
 
+/// Issue #3768: a branch of only a space, in braces that are alone on their
+/// line, shows a blank line.
+#[test]
+fn a_branch_of_only_a_space_is_a_blank_line() {
+    for (line, twin, shown) in [
+        (
+            "a\n{if n == 1: }\nb",
+            "a\n{n: }\nb",
+            &["a", "", "b", "w"][..],
+        ),
+        ("a\n{if n == 1:\t}\nb", "a\n{n:\t}\nb", &["a", "", "b", "w"]),
+        ("a\n{if n == 1:}\nb", "a\n{n:}\nb", &["a", "b", "w"]),
+        ("a\n{if n == 2: }\nb", "a\n{n == 2: }\nb", &["a", "b", "w"]),
+        (
+            "a\n{if n == 2:x else: }\nb",
+            "a\n{n == 2:x| }\nb",
+            &["a", "", "b", "w"],
+        ),
+        (
+            "a\n{if n == 2:x else if n == 1: }\nb",
+            "a\n{n == 2:x|{n == 1: }}\nb",
+            &["a", "", "b", "w"],
+        ),
+        (
+            "a\n{if n == 1: }{if n == 1: }\nb",
+            "a\n{n: }{n: }\nb",
+            &["a", "", "b", "w"],
+        ),
+    ] {
+        assert_eq!(ink(twin), shown, "{twin}");
+        assert_eq!(brink(line), shown, "{line}");
+    }
+    // A branch over several lines has no such space.
+    for line in [
+        "a\n{if n == 1: \n}\nb",
+        "a\n{if n == 1:\n  }\nb",
+        "a\n{if n == 1 { }}\nb",
+    ] {
+        assert_eq!(brink(line), ["a", "b", "w"], "{line}");
+    }
+}
+
 /// An `else if` in a line of text stays where it is written.
 #[test]
 fn an_else_if_keeps_its_place_in_the_line() {

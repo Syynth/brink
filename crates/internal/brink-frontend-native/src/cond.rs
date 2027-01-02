@@ -242,19 +242,23 @@ fn lower_arm_items(
         }
         _ => lower_items(file_id, &items, 0, elements, diags),
     };
-    if inline && !arm_syntax.text().contains_char('\n') {
-        if matches!(stmts.last(), Some(Stmt::EndOfLine)) {
-            stmts.pop();
-        }
-        if braced.is_none() {
-            let colon = || {
-                arm_syntax
-                    .children_with_tokens()
-                    .filter_map(rowan::NodeOrToken::into_token)
-                    .find(|token| token.kind() == N::COLON)
-            };
-            let end = items.last().map_or_else(colon, SyntaxNode::last_token);
-            keep_trailing_space(&mut stmts, end);
+    let one_line = !arm_syntax.text().contains_char('\n');
+    if inline && one_line && matches!(stmts.last(), Some(Stmt::EndOfLine)) {
+        stmts.pop();
+    }
+    if braced.is_none() && one_line && (inline || items.is_empty()) {
+        let colon = || {
+            arm_syntax
+                .children_with_tokens()
+                .filter_map(rowan::NodeOrToken::into_token)
+                .find(|token| token.kind() == N::COLON)
+        };
+        let end = items.last().map_or_else(colon, SyntaxNode::last_token);
+        keep_trailing_space(&mut stmts, end);
+        // On a line of its own, a branch with only a space is a blank line, as
+        // in ink (#3768).
+        if !inline && !stmts.is_empty() {
+            stmts.push(Stmt::EndOfLine);
         }
     }
     if braced.is_none() {
