@@ -11,7 +11,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use brink_format::{LineEntry, PluralResolver};
+use brink_format::{LineEntry, PluralResolver, Value};
 
 use super::{OpenText, OutputBuffer, OutputPart, TextOwner, resolve_parts};
 use crate::program::Program;
@@ -38,6 +38,8 @@ struct FragmentSpan {
     tags: Vec<String>,
     /// See [`Fragments::breaks_line`].
     breaks_line: bool,
+    /// See [`Fragments::has_text`].
+    has_text: bool,
 }
 
 /// The fragment store: every finalized fragment's parts laid end to end in
@@ -96,6 +98,13 @@ impl Fragments {
         self.spans.get(idx as usize).is_some_and(|s| s.breaks_line)
     }
 
+    /// Whether anything was printed into fragment `idx`, even if only `""`.
+    /// A function that returns nothing prints nothing.
+    #[must_use]
+    pub(crate) fn has_text(&self, idx: u32) -> bool {
+        self.spans.get(idx as usize).is_some_and(|s| s.has_text)
+    }
+
     /// Fragment `idx` as a borrowed view, if it exists.
     #[must_use]
     pub fn get(&self, idx: u32) -> Option<FragmentRef<'_>> {
@@ -138,13 +147,69 @@ impl Fragments {
         let breaks_line = self.arena[start as usize..]
             .iter()
             .any(|part| matches!(part, OutputPart::Newline | OutputPart::Tag(_)));
+        let has_text = self.arena[start as usize..].iter().any(|part| match part {
+            OutputPart::Text(_) => true,
+            OutputPart::LineRef { .. } | OutputPart::ValueRef(_) => {
+                let mut captures = Captures::default();
+                captures.add(part, self);
+                !captures.is_empty()
+            }
+            _ => false,
+        });
         self.spans.push(FragmentSpan {
             start,
             end,
             tags,
             breaks_line,
+            has_text,
         });
         idx
+    }
+}
+
+/// Whether printing `value` adds anything to a line, even if only `""`.
+pub(super) fn prints(value: &Value, fragments: &Fragments) -> bool {
+    match value {
+        Value::FragmentRef(idx) => fragments.has_text(*idx),
+        Value::Null | Value::OptionVal(None) => false,
+        _ => true,
+    }
+}
+
+/// What a line that turned out to have no text was made of.
+///
+/// A line that only shows output something else captured, such as the block
+/// of a handler or the output of a call, is not a blank line when nothing
+/// was captured: it is dropped (#2091). In `{f()}` where `f` returns `""`,
+/// something was printed, so that is a blank line (#3968).
+#[derive(Default)]
+pub(super) struct Captures {
+    any: bool,
+    printed: bool,
+}
+
+impl Captures {
+    /// Take in a part of the line.
+    pub(super) fn add(&mut self, part: &OutputPart, fragments: &Fragments) {
+        let values = match part {
+            // A piece of a split line lists the slots of the whole line.
+            OutputPart::LineRef { piece: Some(_), .. } => {
+                self.printed |= !part.is_empty_piece();
+                return;
+            }
+            OutputPart::LineRef { slots, .. } => slots.as_slice(),
+            OutputPart::ValueRef(value) => core::slice::from_ref(value),
+            _ => return,
+        };
+        for value in values {
+            self.any |= matches!(value, Value::FragmentRef(_));
+            self.printed |= prints(value, fragments);
+        }
+    }
+
+    /// Whether the line shows captured output, and none of it has text.
+    pub(super) fn is_empty(&self) -> bool {
+        self.any && !self.printed
     }
 }
 

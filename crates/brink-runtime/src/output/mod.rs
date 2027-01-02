@@ -21,6 +21,7 @@ mod consume;
 mod fragment;
 
 use completion::LineCompletion;
+use fragment::Captures;
 
 pub use fragment::{Fragment, FragmentRef, Fragments};
 
@@ -149,6 +150,13 @@ impl OutputPart {
             Self::ValueRef(_) => true,
             _ => false,
         }
+    }
+
+    /// Whether this is a piece of a split line (#3524) with nothing in it, such
+    /// as the one after a slot that ends the line.
+    fn is_empty_piece(&self) -> bool {
+        matches!(self, Self::LineRef { flags, piece: Some(_), .. }
+            if flags.contains(brink_format::LineFlags::EMPTY))
     }
 
     /// Issue #3533: does this part render as something other than
@@ -1290,9 +1298,8 @@ fn mark_glue_removals(parts: &[OutputPart], remove: &mut [bool]) {
 /// Mirrors `resolve_lines_annotated`'s per-line suppression (issue #2091,
 /// extended to this path by issue #2147 — the string-capture path #2091's
 /// PR #2140 did not touch): if a line within the captured text resolves
-/// fully empty and at least one of its parts interpolated a `content`-typed
-/// value (`Value::FragmentRef`) that itself rendered empty, the line is
-/// dropped entirely — not left behind as a blank line — same as the
+/// fully empty, and it shows captured output (`Value::FragmentRef`) into
+/// which nothing was printed (see `Captures`), the line is dropped entirely — not left behind as a blank line — same as the
 /// streaming/batch `resolve_lines` path.
 ///
 /// `resolve_lines_annotated` does **not** call this function directly — the
@@ -1341,7 +1348,7 @@ fn resolve_parts(
     // line that resolves fully empty purely from a rendered-empty fragment
     // can be dropped rather than left as a stray blank line.
     let mut line_start = 0usize;
-    let mut saw_fragment_ref = false;
+    let mut captures = Captures::default();
     // Issue #3507: where the current line began in `out`, counting a
     // glue-removed `Newline` too (unlike `line_start`, which only moves on
     // a kept one). ink's glue trims the trailing newline AND every
@@ -1374,9 +1381,7 @@ fn resolve_parts(
         }
         match part {
             OutputPart::Text(_) | OutputPart::LineRef { .. } | OutputPart::ValueRef(_) => {
-                if part_involves_fragment_ref(part) {
-                    saw_fragment_ref = true;
-                }
+                captures.add(part, fragments);
                 let start = out.len();
                 resolve_part_into(part, &mut out, program, line_tables, resolver, fragments);
                 // Collapse adjacent whitespace at part boundaries.
@@ -1394,7 +1399,7 @@ fn resolve_parts(
                     // The spaces on both sides of it stay: ink takes those
                     // off a line it prints, not out of a string or a
                     // choice's text.
-                    if saw_fragment_ref && brink_format::is_blank(&out[line_start..]) {
+                    if captures.is_empty() && brink_format::is_blank(&out[line_start..]) {
                         // Suppress: drop the whole (whitespace-only) line
                         // and its trailing newline, not just its text.
                         out.truncate(line_start);
@@ -1402,7 +1407,7 @@ fn resolve_parts(
                         out.push('\n');
                         line_start = out.len();
                     }
-                    saw_fragment_ref = false;
+                    captures = Captures::default();
                 }
                 since_newline = out.len();
             }
@@ -1425,43 +1430,11 @@ fn resolve_parts(
     // `[Text("a"), Newline, ValueRef(FragmentRef(<empty>))]` resolved to
     // `"a\n"` here while `resolve_lines` (joining its per-line `Vec`, which
     // dropped the suppressed trailing entry) produced just `"a"`.
-    if saw_fragment_ref && line_start > 0 && brink_format::is_blank(&out[line_start..]) {
+    if captures.is_empty() && line_start > 0 && brink_format::is_blank(&out[line_start..]) {
         out.truncate(line_start - 1);
     }
 
     out
-}
-
-/// Returns true if `part` interpolates a `content`-typed value
-/// (`Value::FragmentRef`) — either directly (`ValueRef`) or through a
-/// template `Slot` (`LineRef`).
-///
-/// Two distinct mechanisms produce a `FragmentRef` in this position, and
-/// this check does not — and structurally cannot — tell them apart: issue
-/// #1839's `block`-capture receiver, AND the ordinary display-position
-/// call-composition pattern `brink-codegen-inkb::content::emit_slot_expr`
-/// emits for *every* template slot whose expr is a function call
-/// (`lir::Expr::is_function_call()`, both dialects) — e.g. a line whose
-/// only content is `{ f() }`. Both are suppressed identically by the
-/// caller.
-///
-/// Purely structural: it does not need to look inside the referenced
-/// fragment to decide suppression. If a line's fully-resolved text comes
-/// out empty *and* one of its parts involved a fragment reference, that is
-/// sufficient evidence the fragment itself **rendered** empty. It does
-/// *not* follow that the fragment "captured nothing" — a fragment that
-/// captured a line which itself renders empty (e.g. an interpolated empty
-/// variable), or a call-composition fragment whose function simply
-/// returned `""`, both reach this same state. "Rendered empty" is the
-/// weaker, sufficient invariant suppression actually relies on.
-fn part_involves_fragment_ref(part: &OutputPart) -> bool {
-    match part {
-        OutputPart::LineRef { slots, .. } => {
-            slots.iter().any(|v| matches!(v, Value::FragmentRef(_)))
-        }
-        OutputPart::ValueRef(Value::FragmentRef(_)) => true,
-        _ => false,
-    }
 }
 
 /// Resolve glue and split into per-line output with associated tags and
@@ -1787,7 +1760,7 @@ fn drive_lines(
     // the host highlights them all; feedback 2026-09-02). A ref from
     // another file never widens it. Reset per line.
     let mut source = LineSource::default();
-    let mut saw_fragment_ref = false;
+    let mut captures = Captures::default();
     let mut after_glue = false;
     // Issue #3507 — see `resolve_parts`'s `since_newline`: the
     // point in `current_text` where the current source line began, counting
@@ -1817,9 +1790,7 @@ fn drive_lines(
         match part {
             OutputPart::Text(_) | OutputPart::LineRef { .. } | OutputPart::ValueRef(_) => {
                 source.add(part, program, line_tables);
-                if part_involves_fragment_ref(part) {
-                    saw_fragment_ref = true;
-                }
+                captures.add(part, fragments);
                 let start = current_text.len();
                 resolve_part_into(
                     part,
@@ -1846,7 +1817,7 @@ fn drive_lines(
                 if !after_glue {
                     tidy_line(&mut current_text);
                     let suppressed =
-                        current_text.is_empty() && current_tags.is_empty() && saw_fragment_ref;
+                        current_text.is_empty() && current_tags.is_empty() && captures.is_empty();
                     emit((
                         mem::take(&mut current_text),
                         mem::take(&mut current_tags),
@@ -1854,7 +1825,7 @@ fn drive_lines(
                         current_element.clone(),
                         core::mem::take(&mut source).span,
                     ));
-                    saw_fragment_ref = false;
+                    captures = Captures::default();
                 }
                 since_newline = current_text.len();
             }
@@ -1892,7 +1863,7 @@ fn drive_lines(
     // `content`/Fragment interpolation, which is precisely the case this
     // issue suppresses.
     tidy_line(&mut current_text);
-    let suppressed = current_text.is_empty() && current_tags.is_empty() && saw_fragment_ref;
+    let suppressed = current_text.is_empty() && current_tags.is_empty() && captures.is_empty();
     (
         current_text,
         current_tags,
@@ -2970,16 +2941,17 @@ mod tests {
     }
 
     /// Reviewer finding (PR #2140, issue #2091): the scope is NOT limited to
-    /// issue #1839's `block`-capture receiver. `part_involves_fragment_ref`
+    /// issue #1839's `block`-capture receiver. `Captures`
     /// keys on `Value::FragmentRef` alone, and `brink-codegen-inkb::content::
     /// emit_slot_expr`'s `BeginFragment`…`EndFragment` composition pattern
     /// wraps *every* template slot whose expr is a function call
     /// (`lir::Expr::is_function_call()`), in ordinary display position, in
     /// both dialects — not just a `block` receiver. This pins that broader,
     /// actual scope directly: a line whose only content is a call like
-    /// `{ f() }`, where `f` emits no side-effect text and returns an empty
-    /// value, is suppressed by the exact same mechanism as the block-capture
-    /// case above, with no `block`-capture machinery involved at all.
+    /// `{ f() }`, where `f` emits no side-effect text and returns nothing,
+    /// is suppressed by the exact same mechanism as the block-capture
+    /// case above, with no `block`-capture machinery involved at all. An `f`
+    /// that returns `""` has printed something, so its line stays (#3968).
     #[test]
     fn resolve_lines_suppresses_a_blank_line_from_an_empty_display_position_call_composition() {
         // line 0: "Before.", line 1: `{f()}` (ordinary call composition —
@@ -2990,8 +2962,8 @@ mod tests {
             plain_entry("After."),
         ]);
         // Models `emit_slot_expr`'s composition pattern for `{ f() }`
-        // where `f` produced no side-effect output and its return value
-        // stringified to empty — a real, present `Fragment` with no parts,
+        // where `f` produced no side-effect output and returned
+        // nothing — a real, present `Fragment` with no parts,
         // exactly as a `block` capture's empty fragment looks structurally.
         let fragments = Fragments::from(vec![Fragment {
             parts: vec![],
@@ -3028,6 +3000,42 @@ mod tests {
              broader scope the discriminator actually covers, not just \
              #1839's block-capture receiver: {lines:?}"
         );
+    }
+
+    /// A line is only dropped when nothing was printed into what it shows,
+    /// and `""` is something (#3968).
+    #[test]
+    fn resolve_lines_keeps_a_line_that_shows_a_printed_empty_string() {
+        let (program, line_tables) = program_with_line_table(vec![plain_entry("After.")]);
+        let value = |text: &str| OutputPart::ValueRef(Value::String(text.into()));
+        let capture = |idx| OutputPart::ValueRef(Value::FragmentRef(idx));
+        let fragment = |parts| Fragment {
+            parts,
+            tags: vec![],
+        };
+        let fragments = Fragments::from(vec![
+            fragment(vec![]),
+            fragment(vec![value("")]),
+            fragment(vec![capture(0)]),
+            fragment(vec![capture(0), capture(1)]),
+        ]);
+        let count = |line: &[OutputPart]| {
+            let mut parts = vec![value("Before."), OutputPart::Newline];
+            parts.extend_from_slice(line);
+            parts.push(OutputPart::Newline);
+            parts.push(line_ref(
+                0,
+                vec![],
+                brink_format::LineFlags::from_plain("After."),
+            ));
+            resolve_lines(&parts, &program, &line_tables, None, &fragments).len()
+        };
+        assert_eq!(count(&[capture(0)]), 2);
+        assert_eq!(count(&[capture(2)]), 2);
+        assert_eq!(count(&[capture(1)]), 3);
+        assert_eq!(count(&[capture(3)]), 3);
+        assert_eq!(count(&[capture(0), value("")]), 3);
+        assert_eq!(count(&[value(""), capture(0)]), 3);
     }
 
     /// Scope boundary: this fix is specifically about `content`/Fragment
