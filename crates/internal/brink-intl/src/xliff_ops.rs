@@ -112,10 +112,13 @@ fn build_state_map(doc: &Document) -> HashMap<String, State> {
                 .find(|a| a.namespace == "brink" && a.local_name == "hash")
                 .map(|a| a.value.clone());
 
-            let state = unit.sub_units.iter().find_map(|su| match su {
-                SubUnit::Segment(seg) => seg.state,
+            // A line in several segments is as far as the one that is furthest
+            // behind (#3996). A segment without a state is `initial`.
+            let segments = unit.sub_units.iter().filter_map(|su| match su {
+                SubUnit::Segment(seg) => Some(seg.state.unwrap_or(State::Initial)),
                 SubUnit::Ignorable(_) => None,
             });
+            let state = segments.min();
 
             if let (Some(h), Some(s)) = (hash, state) {
                 map.insert(h, s);

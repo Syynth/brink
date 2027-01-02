@@ -542,29 +542,35 @@ fn extract_target_content(
     unit: &Unit,
     data_map: &HashMap<&str, &str>,
 ) -> Result<Option<ContentJson>, IntlError> {
-    // Find the first segment.
-    let segment = unit.sub_units.iter().find_map(|su| match su {
-        SubUnit::Segment(seg) => Some(seg),
-        SubUnit::Ignorable(_) => None,
-    });
+    // A tool can split a line into several segments, one for each sentence,
+    // with the space between two of them in an `<ignorable>` (#3996).
+    let mut line: Vec<InlineElement> = Vec::new();
+    for sub_unit in &unit.sub_units {
+        let (source, target) = match sub_unit {
+            SubUnit::Segment(s) => (&s.source, &s.target),
+            SubUnit::Ignorable(i) => (&i.source, &i.target),
+        };
+        // Prefer target content; fall back to source (for untranslated /
+        // translate="no" units that still need content for compilation).
+        let content = target
+            .as_ref()
+            .filter(|t| !t.elements.is_empty())
+            .unwrap_or(source);
+        for element in &content.elements {
+            match (line.last_mut(), element) {
+                (Some(InlineElement::Text(before)), InlineElement::Text(text)) => {
+                    before.push_str(text);
+                }
+                _ => line.push(element.clone()),
+            }
+        }
+    }
 
-    let Some(segment) = segment else {
-        return Ok(None);
-    };
-
-    // Prefer target content; fall back to source (for untranslated /
-    // translate="no" units that still need content for compilation).
-    let content = segment
-        .target
-        .as_ref()
-        .filter(|t| !t.elements.is_empty())
-        .unwrap_or(&segment.source);
-
-    if content.elements.is_empty() {
+    if line.is_empty() {
         return Ok(None);
     }
 
-    inline_to_content(&content.elements, data_map).map(Some)
+    inline_to_content(&line, data_map).map(Some)
 }
 
 fn inline_to_content(

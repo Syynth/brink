@@ -13,4 +13,5 @@ mod regenerate;
 mod regenerate_snapshots;
 mod rename_identity;
 mod slot_validation;
+mod split_lines;
 mod xliff_roundtrip;
