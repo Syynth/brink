@@ -54,7 +54,7 @@ impl<'a> Taken<'a> {
         }
     }
 
-    /// What has the name of this knot, stitch, label or global.
+    /// What has the name of this stitch, label, list, item, variable or constant.
     fn by(
         &self,
         story: Option<FileId>,
@@ -136,11 +136,8 @@ pub(crate) fn check(
                     .iter()
                     .find_map(|&story| taken.by(story, kind, symbol));
                 if let Some(other) = other {
-                    let (name, a) = (
-                        last(&symbol.name),
-                        if other == kind { "another" } else { "a" },
-                    );
-                    let (kind, other) = (word(kind), word(other));
+                    let a = if other == kind { "another" } else { "a" };
+                    let (name, kind, other) = (last(&symbol.name), word(kind), word(other));
                     report(
                         symbol.range,
                         format!("{kind} `{name}` has the name of {a} {other}"),

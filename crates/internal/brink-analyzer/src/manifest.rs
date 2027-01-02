@@ -611,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn different_kind_same_name_no_warning() {
+    fn different_kinds_with_the_same_name_are_no_duplicates() {
         let mut manifest = SymbolManifest::default();
         manifest.knots.push(sym("thing", 0));
         manifest.variables.push(sym("thing", 100));
@@ -619,7 +619,13 @@ mod tests {
         let files = vec![(FileId(0), &manifest)];
         let (_index, diags) = merge_manifests(&files);
 
-        // A knot and a variable with the same name are different kinds — no duplicate.
+        // In plain ink, a knot and a variable still can't share it.
+        let codes: Vec<_> = diags.iter().map(|d| d.code).collect();
+        assert_eq!(codes, [DiagnosticCode::E206]);
+
+        let files = [(FileId(0), &manifest, crate::test_support::EXTENDED_INK)];
+        let stories = super::Stories::default();
+        let (_index, diags) = merge_manifests_with_modules(&files, &ModuleMap::new(), &stories);
         assert!(diags.is_empty(), "expected no diagnostics: {diags:?}");
     }
 

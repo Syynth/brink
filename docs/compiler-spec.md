@@ -404,7 +404,8 @@ in a still-placeholder page) can never land unchecked. A page still carrying
 the scaffold's placeholder `## Example` text is skipped wholesale (no tag
 needed) until #1623 gives it real content. See that test file's own module
 doc for the full taxonomy, the `<!-- fence: types=strict -->` marker a
-policy-gated code's fence needs, and how a `brink`-tagged fence compiles
+policy-gated code's fence needs (and `dialect=strict-ink` for a code that only
+plain ink has), and how a `brink`-tagged fence compiles
 through the real native driver.
 
 | Code | Summary |
