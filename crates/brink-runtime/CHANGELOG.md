@@ -7,6 +7,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.18](https://github.com/Syynth/brink/compare/brink-runtime-v0.0.17...brink-runtime-v0.0.18) - 2027-01-02
+
+### Added
+
+- *(format)* a knot lists the names of its temps, .inkb v12 ([#3905](https://github.com/Syynth/brink/pull/3905))
+- *(native)* always check .brink files strictly
+
+### Fixed
+
+- a divert out of a choice's text or a string keeps the text so far
+- a setting removed from brink.toml stops applying
+- *(runtime)* strings and choice text keep the spaces around a line break
+- only a space or a tab is spacing in a story's text
+- *(runtime)* an empty list keeps its origins when a temp is declared again ([#3912](https://github.com/Syynth/brink/pull/3912))
+- *(runtime)* a temp keeps its value while the story is in another knot ([#3905](https://github.com/Syynth/brink/pull/3905))
+- *(runtime)* `not` on a list gives a number, as in ink ([#3900](https://github.com/Syynth/brink/pull/3900))
+- *(codegen)* `<- x` starts a thread when `x` is a variable ([#3901](https://github.com/Syynth/brink/pull/3901))
+- *(runtime)* count visits to knots and stitches as ink does ([#3900](https://github.com/Syynth/brink/pull/3900))
+- *(ir)* labels inside choices and conditions count as labels ([#3902](https://github.com/Syynth/brink/pull/3902))
+- *(runtime)* negate the lowest whole number without overflowing
+- *(runtime)* LIST_MAX picks the first of equally high items
+- *(runtime)* ink operators and list functions take values of different types
+- *(runtime)* keep a skipped choice's tags off the next choice
+- *(runtime)* give tags before a stop a step of their own
+- *(runtime)* build the line-source tracking without std
+- *(runtime)* keep the tags of a line a function printed
+- *(runtime)* split a line where a call inside it printed a line break
+- *(runtime)* drop the newline after a blank value at the start of a function
+- *(runtime)* a container without a line table doesn't link
+- *(runtime)* a blank value that comes first is still output
+- *(runtime)* a malformed file no longer sizes an allocation
+- *(brink-runtime)* import Box for the no_std build
+- *(brink-runtime)* clones and speculations keep the plural resolver
+- *(#3670)* a played line's source is where it was emitted
+
+### Other
+
+- Merge pull request #3956 from Syynth/claude/divert-out-of-choice-text-179886198726870
+- Merge remote-tracking branch 'origin/main' into claude/dazzling-bell-u8ycny
+- Merge main and the crate split into the editor tools
+- Merge main into the crate split
+- refresh the lockfiles of the separate workspaces
+- *(db)* the project's settings live in brink-db
+- Merge branch 'main' into claude/quirky-albattani-d53an4
+- decide which checks a file gets in one place
+- separate workspaces work in a nested git worktree
+- Merge pull request #3724 from Syynth/bronch/gpui-breakpoint-held-line
+- Replace names lifted from a private project in fixtures and docs with invented ones
+- compile each crate's integration tests as one binary
+- bump the pinned toolchain to Rust 1.100.0
+- refresh the four stale fuzz-crate lockfiles
+- a `->->` with no tunnel frame is an error, as in ink ([#166](https://github.com/Syynth/brink/pull/166))
+- debug_hold exists only with debug-hooks
+- a debug run holds on a breakpoint where it starts unless resuming from it ([#3679](https://github.com/Syynth/brink/pull/3679))
+- built-ins fault on arguments ink rejects; a fault after a finished line delivers it first (#3363, #3364)
+- glue reaches back across a blank line (#3535, #3558)
+- the structural-transcript JSON lives in brink-runtime
+- bump the pinned toolchain to Rust 1.99.0 ([#3620](https://github.com/Syynth/brink/pull/3620))
+
 ## [0.0.17](https://github.com/Syynth/brink/compare/brink-runtime-v0.0.16...brink-runtime-v0.0.17) - 2026-09-12
 
 ### Added

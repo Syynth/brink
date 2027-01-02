@@ -7,6 +7,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.18](https://github.com/Syynth/brink/compare/brink-db-v0.0.17...brink-db-v0.0.18) - 2027-01-02
+
+### Added
+
+- LiveProject, one open project for every program
+- *(format)* a knot lists the names of its temps, .inkb v12 ([#3905](https://github.com/Syynth/brink/pull/3905))
+- *(analyzer)* a lambda's parameters take their types from its variable
+- *(analyzer)* reading a field a struct does not declare is E185
+
+### Fixed
+
+- the order of adding files to a project doesn't change the result
+- *(analyzer)* a method call in an until condition can't change anything ([#3896](https://github.com/Syynth/brink/pull/3896))
+- *(analyzer)* tell flags with the same name apart ([#3915](https://github.com/Syynth/brink/pull/3915))
+- *(analyzer)* say which struct is meant when two have the same name
+- *(analyzer)* tell structs with the same name apart ([#3914](https://github.com/Syynth/brink/pull/3914))
+- *(analyzer)* a global that starts with a name has that value's type
+- *(analyzer)* `a.map(f)` needs a pure function, like `map(a, f)`
+- *(analyzer)* the strict checks know the types of calls and operators
+- *(analyzer)* strict types know what built-in functions take and give
+- *(analyzer)* a field of a value that isn't a struct is E185
+- *(analyzer)* name the mistake when a local is used where it isn't visible
+- *(ide)* completion in .brink offers locals and built-in functions
+- keep the .brink library out of ink-only projects
+- *(analyzer)* reject brink syntax in strict ink VAR and CONST values
+- *(analyzer)* the lambda of a top-level var is checked like one in a function
+- *(analyzer)* the checks after inference know a lambda's own variables
+- *(analyzer)* refuse an index that can never work
+- *(db)* start INCLUDE paths at the main file's folder
+- *(analyzer)* a story's files share the temps outside its knots
+- *(ir)* included files play where their INCLUDE stands
+- a VAR or CONST value the compiler can't work out is an error
+- *(analyzer)* check content before a file's first knot under strict typing
+- *(ir)* shift positions inside struct and map literals
+- *(analyzer)* a struct field read has the field's declared type
+- *(deps)* upgrade salsa 0.27.2 → 0.28.5 (RUSTSEC-2026-0308) ([#3622](https://github.com/Syynth/brink/pull/3622))
+
+### Other
+
+- Merge pull request #3963 from Syynth/claude/quirky-albattani-d53an4
+- A live project answers from snapshots, and its names need no types
+- Make the random edits test of a live project faster
+- *(brink-db)* remove ProjectDb::with_id_base
+- The command line and bevy-brink open a project as a LiveProject
+- The live project says why a file can't be used, and is what Environment is made from
+- gather the project's rules into brink-environment
+- Merge branch 'claude/ink-layout' into claude/ink-shuffle-seeds
+- Merge remote-tracking branch 'origin/main' into claude/ink-layout
+- Merge remote-tracking branch 'origin/main' into claude/dazzling-bell-u8ycny
+- Merge remote-tracking branch 'origin/main' into claude/dazzling-bell-u8ycny
+- *(ir)* files no longer say which language they came from
+- *(db)* the project's settings live in brink-db
+- *(ir)* the frontend says what a bare function name means
+- Merge branch 'main' into claude/quirky-albattani-d53an4
+- Merge pull request #3862 from Syynth/claude/quirky-albattani-d53an4
+- decide which checks a file gets in one place
+- *(db)* record which checks run for each language and setting
+- *(db)* index a file's resolutions once, not once per knot
+- *(brink-analyzer)* stop scanning the whole index once per knot
+- repeat the DefaultHasher ban in every crate-local clippy.toml ([#3740](https://github.com/Syynth/brink/pull/3740))
+- compile each crate's integration tests as one binary
+- bump the pinned toolchain to Rust 1.100.0
+- bump the pinned toolchain to Rust 1.99.0 ([#3620](https://github.com/Syynth/brink/pull/3620))
+
 ## [0.0.17](https://github.com/Syynth/brink/compare/brink-db-v0.0.16...brink-db-v0.0.17) - 2026-09-12
 
 ### Added

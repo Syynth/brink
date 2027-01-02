@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.18](https://github.com/Syynth/brink/compare/brink-environment-v0.0.17...brink-environment-v0.0.18) - 2027-01-02
+
+### Added
+
+- LiveProject, one open project for every program
+- *(native)* always check .brink files strictly
+
+### Fixed
+
+- the order of adding files to a project doesn't change the result
+- a setting removed from brink.toml stops applying
+- keep the .brink library out of ink-only projects
+- *(manifest)* warn about unknown keys in a host manifest
+
+### Other
+
+- The command line and bevy-brink open a project as a LiveProject
+- The live project says why a file can't be used, and is what Environment is made from
+- A dialect or type policy given by a flag has to match brink.toml
+- work out the [dialogue] settings in brink-environment
+- gather the project's rules into brink-environment
+- one answer to which language a file is in
+- the .ink and .brink frontends become crates of their own
+- make E063 an error instead of asking the typing policy
+- decide which checks a file gets in one place
+- host manifest: `[host] manifest` in brink.toml, collected into the Environment
+
 ## [0.0.17](https://github.com/Syynth/brink/compare/brink-environment-v0.0.16...brink-environment-v0.0.17) - 2026-09-12
 
 ### Added

@@ -7,6 +7,87 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.18](https://github.com/Syynth/brink/compare/brink-analyzer-v0.0.17...brink-analyzer-v0.0.18) - 2027-01-02
+
+### Added
+
+- *(format)* a knot lists the names of its temps, .inkb v12 ([#3905](https://github.com/Syynth/brink/pull/3905))
+- *(analyzer)* a let has the type of the annotated variable it copies
+- *(analyzer)* a var has the type that is written on its lambda
+- *(analyzer)* a lambda's parameters take their types from its variable
+- *(analyzer)* reading a field a struct does not declare is E185
+
+### Fixed
+
+- a setting removed from brink.toml stops applying
+- *(analyzer)* a method call in an until condition can't change anything ([#3896](https://github.com/Syynth/brink/pull/3896))
+- *(analyzer)* `Mood` is the one that is imported as `Mood`
+- *(analyzer)* items of flags that are imported under another name ([#3915](https://github.com/Syynth/brink/pull/3915))
+- *(analyzer)* tell flags with the same name apart ([#3915](https://github.com/Syynth/brink/pull/3915))
+- *(analyzer)* names that a file can see come first (#1967, #3917)
+- *(analyzer)* the items of public flags can be used in other files ([#3917](https://github.com/Syynth/brink/pull/3917))
+- *(analyzer)* say which struct is meant when two have the same name
+- *(analyzer)* tell structs with the same name apart ([#3914](https://github.com/Syynth/brink/pull/3914))
+- *(analyzer)* look names up from a `.brink` file's own module ([#2990](https://github.com/Syynth/brink/pull/2990))
+- *(analyzer)* a global that starts with a name has that value's type
+- *(analyzer)* `a.map(f)` needs a pure function, like `map(a, f)`
+- *(analyzer)* the strict checks know the types of calls and operators
+- *(analyzer)* strict types know what built-in functions take and give
+- *(analyzer)* a field of a value that isn't a struct is E185
+- *(analyzer)* name the mistake when a local is used where it isn't visible
+- *(analyzer)* a block's variable hides a global only where it is visible
+- *(analyzer)* reject brink syntax in strict ink VAR and CONST values
+- *(analyzer)* the lambda of a top-level var is checked like one in a function
+- *(analyzer)* a part of a type that isn't known takes any value
+- *(analyzer)* a copy of a parameter has the type that is written on it
+- *(analyzer)* the checks after inference know a lambda's own variables
+- *(analyzer)* report unknown type names wherever a type is written
+- *(analyzer)* refuse an index that can never work
+- *(analyzer)* check the arguments of diverts, tunnels, threads and #fn
+- *(analyzer)* a story's files share the temps outside its knots
+- *(ir)* included files play where their INCLUDE stands
+- *(ir)* the story goes past deeper choices right under a gather
+- *(analyzer)* nested choices that all divert count as a divert
+- *(runtime)* ink operators and list functions take values of different types
+- *(analyzer)* `(-> x)` declares its parameter's type under strict typing
+- divert to a target held in a variable
+- *(analyzer)* check content before a file's first knot under strict typing
+- *(analyzer)* type the results of ink's own functions
+- *(analyzer)* read elements with their declared type
+- *(analyzer)* use annotations for unknown element types
+- *(analyzer)* accept vector maths under strict typing
+- *(analyzer)* a struct field read has the field's declared type
+
+### Other
+
+- A live project answers from snapshots, and its names need no types
+- gather the project's rules into brink-environment
+- Merge remote-tracking branch 'origin/main' into claude/ink-layout
+- Merge remote-tracking branch 'origin/main' into claude/dazzling-bell-u8ycny
+- Merge remote-tracking branch 'origin/main' into claude/dazzling-bell-u8ycny
+- *(ir)* files no longer say which language they came from
+- *(db)* the project's settings live in brink-db
+- *(analyzer)* the caller passes in the words for messages
+- *(ir)* the frontend says what a bare function name means
+- Merge branch 'main' into claude/quirky-albattani-d53an4
+- Merge branch 'main' into claude/dazzling-bell-u8ycny
+- Merge pull request #3862 from Syynth/claude/quirky-albattani-d53an4
+- decide which checks a file gets in one place
+- keep the functions this batch touched within the length limit
+- *(db)* index a file's resolutions once, not once per knot
+- *(analyzer)* drop a lint exemption infer_expr no longer needs
+- *(brink-analyzer)* stop scanning the whole index once per knot
+- *(brink-analyzer)* partition the call graph in linear time
+- repeat the DefaultHasher ban in every crate-local clippy.toml ([#3740](https://github.com/Syynth/brink/pull/3740))
+- mint every DefinitionId through IdHasher ([#3740](https://github.com/Syynth/brink/pull/3740))
+- compile each crate's integration tests as one binary
+- bump the pinned toolchain to Rust 1.100.0
+- register struct references nested in generic and fn types ([#2992](https://github.com/Syynth/brink/pull/2992))
+- check host-manifest regex constraints ([#3683](https://github.com/Syynth/brink/pull/3683))
+- E098 names the whole type ([#2755](https://github.com/Syynth/brink/pull/2755))
+- spell the option type `Option<T>` ([#2813](https://github.com/Syynth/brink/pull/2813))
+- bump the pinned toolchain to Rust 1.99.0 ([#3620](https://github.com/Syynth/brink/pull/3620))
+
 ## [0.0.17](https://github.com/Syynth/brink/compare/brink-analyzer-v0.0.16...brink-analyzer-v0.0.17) - 2026-09-12
 
 ### Added

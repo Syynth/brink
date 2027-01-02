@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.18](https://github.com/Syynth/brink/compare/brink-driver-v0.0.17...brink-driver-v0.0.18) - 2027-01-02
+
+### Fixed
+
+- *(db)* start INCLUDE paths at the main file's folder
+
+### Other
+
+- The command line and bevy-brink open a project as a LiveProject
+- gather the project's rules into brink-environment
+- one answer to which language a file is in
+- the .ink and .brink frontends become crates of their own
+- *(db)* the project's settings live in brink-db
+- make E063 an error instead of asking the typing policy
+- bump the pinned toolchain to Rust 1.100.0
+- bump the pinned toolchain to Rust 1.99.0 ([#3620](https://github.com/Syynth/brink/pull/3620))
+
 ## [0.0.16](https://github.com/Syynth/brink/compare/brink-driver-v0.0.15...brink-driver-v0.0.16) - 2026-08-25
 
 ### Added

@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.18](https://github.com/Syynth/brink/compare/brink-lsp-v0.0.17...brink-lsp-v0.0.18) - 2027-01-02
+
+### Added
+
+- *(brink-lsp)* keep one live project per story
+- move, sort, promote, demote and delete work in .brink files
+- format .brink files
+
+### Fixed
+
+- a setting removed from brink.toml stops applying
+- keep the .brink library out of ink-only projects
+- *(ide)* make fix-all follow the project's lints, fix table and roots
+- *(db)* start INCLUDE paths at the main file's folder
+- *(lsp)* stop old diagnostics from replacing newer ones
+- *(manifest)* warn about unknown keys in a host manifest
+
+### Other
+
+- Typing in the language server never waits for the check of a story
+- The command line and bevy-brink open a project as a LiveProject
+- A dialect or type policy given by a flag has to match brink.toml
+- gather the project's rules into brink-environment
+- Take the parsers and frontends out of brink-ide
+- one search for calls per language
+- one answer to which language a file is in
+- the .ink and .brink frontends become crates of their own
+- *(db)* the project's settings live in brink-db
+- Merge branch 'main' into claude/quirky-albattani-d53an4
+- Merge branch 'main' into claude/quirky-albattani-d53an4
+- make E063 an error instead of asking the typing policy
+- Merge pull request #3862 from Syynth/claude/quirky-albattani-d53an4
+- bump the pinned toolchain to Rust 1.101.0
+- INCLUDE completes the file to include ([#3731](https://github.com/Syynth/brink/pull/3731))
+- compile each crate's integration tests as one binary
+- bump the pinned toolchain to Rust 1.100.0
+- load the brink.toml host manifest and reload it on change
+
 ## [0.0.17](https://github.com/Syynth/brink/compare/brink-lsp-v0.0.16...brink-lsp-v0.0.17) - 2026-09-12
 
 ### Added
