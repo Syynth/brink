@@ -692,17 +692,16 @@ fn salted_splice_sources(
     (p, s, t)
 }
 
-/// Splice prefix/suffix text around a branch block's content.
+/// Put the rest of a line around the branch of a `{…}` in it: `prefix` in front
+/// of everything the branch does, and `suffix` and the line's tags after it.
 ///
-/// Handles these cases:
-/// - **Single Content stmt**: parts = prefix + original + suffix, merge tags
-/// - **Empty block**: create new Content with prefix + suffix
-/// - **Multiple stmts, first is Content**: prepend prefix to first Content's parts
-/// - **Multiple stmts, last is Content**: append suffix to last Content's parts
-/// - **No Content stmts** (e.g., just Divert): insert new Content at position 0
-/// - **A tunnel call or thread after the last Content**: suffix and tags go in
-///   a new Content after it, where the story comes back to the line (#3802)
-/// - **A divert or return at the end**: suffix and tags are left out
+/// Each joins the branch's own text when the two are side by side, so that the
+/// line is one entry for translators. Otherwise it is a `Content` of its own:
+/// the text before a block over several lines ends before the break that the
+/// block starts with (#3934), and text never moves past a call, a nested block
+/// or anything else that can print.
+///
+/// A branch that leaves for good (`-> k`) never gets to the suffix.
 fn splice_around(
     block: &mut Block,
     prefix: &[ContentPart],
@@ -713,14 +712,8 @@ fn splice_around(
     // The story never comes back to a line that a branch leaves (#3805).
     let leaves = matches!(block.stmts.last(), Some(Stmt::Divert(_) | Stmt::Return(_)));
     let (suffix, tags): (&[_], &[_]) = if leaves { (&[], &[]) } else { (suffix, tags) };
-    let has_prefix = !prefix.is_empty();
-    let has_suffix = !suffix.is_empty();
+    let has_suffix = !suffix.is_empty() || !tags.is_empty();
 
-    if !has_prefix && !has_suffix && tags.is_empty() {
-        return;
-    }
-
-    // Empty block — create a new Content with prefix + suffix.
     if block.stmts.is_empty() {
         let mut parts = prefix.to_vec();
         extend_merging_text(&mut parts, suffix);
@@ -734,101 +727,50 @@ fn splice_around(
         return;
     }
 
-    let ends_in_call = block
-        .stmts
-        .iter()
-        .rfind(|s| matches!(s, Stmt::Content(_)) || s.returns_to_line())
-        .is_some_and(Stmt::returns_to_line);
-    if ends_in_call && (has_suffix || !tags.is_empty()) {
-        // First, or the new Content could be the one that takes the prefix.
-        splice_around(block, prefix, &[], &[], ptr);
-        // Right after the call: a `.brink` arm ends in its own `EndOfLine`.
-        let after_call = block
-            .stmts
-            .iter()
-            .rposition(Stmt::returns_to_line)
-            .map_or(block.stmts.len(), |call| call + 1);
-        block.stmts.insert(
-            after_call,
-            Stmt::Content(Content {
-                ptr,
-                parts: suffix.to_vec(),
-                tags: tags.to_vec(),
-            }),
-        );
-        return;
-    }
+    let is_ink_block = matches!(block.stmts.first(), Some(Stmt::EndOfLine));
 
-    // Single Content stmt — splice into it directly.
-    if block.stmts.len() == 1
-        && let Stmt::Content(ref mut c) = block.stmts[0]
-    {
-        let mut new_parts = prefix.to_vec();
-        let original = std::mem::take(&mut c.parts);
-        extend_with_branch(&mut new_parts, &original);
-        extend_merging_text(&mut new_parts, suffix);
-        c.parts = new_parts;
-        c.tags.extend_from_slice(tags);
-        // The branch's own `ptr` (if any) covers only the branch body's own
-        // node — narrower than the whole spliced line once prefix/suffix
-        // text is actually merged in (review finding, #3202). When that's
-        // happening and the caller handed us a real enclosing-line `ptr`,
-        // it is the more correct answer and must win over the branch's own,
-        // even though the branch's own is already `Some` (e.g.
-        // `wrap_content_as_block`/native's per-branch provenance) — the
-        // `c.ptr.is_none()` half of this condition is what covers the
-        // no-splice case, where the branch's own body genuinely is the
-        // whole line and there is nothing to prefer over it except an
-        // actual gap.
-        if ((has_prefix || has_suffix) && ptr.is_some()) || c.ptr.is_none() {
-            c.ptr = ptr;
-        }
-        return;
-    }
-
-    // Multiple stmts — find first and last Content to splice prefix/suffix.
-    let first_content_idx = block
-        .stmts
-        .iter()
-        .position(|s| matches!(s, Stmt::Content(_)));
-    let last_content_idx = block
-        .stmts
-        .iter()
-        .rposition(|s| matches!(s, Stmt::Content(_)));
-
-    if let (Some(first), Some(last)) = (first_content_idx, last_content_idx) {
-        // Prepend prefix to first Content.
-        if has_prefix && let Stmt::Content(ref mut c) = block.stmts[first] {
-            let mut new_parts = prefix.to_vec();
-            let original = std::mem::take(&mut c.parts);
-            extend_with_branch(&mut new_parts, &original);
-            c.parts = new_parts;
-            c.tags.extend_from_slice(tags);
-            // Same enclosing-line-wins rule as the single-Content-stmt case
-            // above (review finding, #3202) — `has_prefix` is always true
-            // in this branch, so the splice is genuinely happening here.
-            if ptr.is_some() || c.ptr.is_none() {
-                c.ptr = ptr;
-            }
-        } else if !tags.is_empty()
-            && let Stmt::Content(ref mut c) = block.stmts[first]
-        {
-            c.tags.extend_from_slice(tags);
-        }
-        // Append suffix to last Content.
-        if has_suffix && let Stmt::Content(ref mut c) = block.stmts[last] {
-            extend_merging_text(&mut c.parts, suffix);
-        }
-    } else {
-        // No Content stmts at all — insert a new Content at position 0.
-        let mut parts = prefix.to_vec();
-        extend_merging_text(&mut parts, suffix);
-        if !parts.is_empty() || !tags.is_empty() {
+    if !prefix.is_empty() {
+        if let Some(Stmt::Content(c)) = block.stmts.first_mut() {
+            let branch = std::mem::replace(&mut c.parts, prefix.to_vec());
+            extend_with_branch(&mut c.parts, &branch);
+            // The branch's own `ptr` covers only the branch, so the whole
+            // line's is the better one (#3202).
+            c.ptr = ptr.or(c.ptr);
+        } else {
             block.stmts.insert(
                 0,
                 Stmt::Content(Content {
                     ptr,
-                    parts,
+                    parts: prefix.to_vec(),
+                    tags: Vec::new(),
+                }),
+            );
+        }
+    }
+
+    if has_suffix {
+        // Choices are shown once the line is done.
+        let mut end = block.stmts.len();
+        while end > 0 && matches!(block.stmts[end - 1], Stmt::ChoiceSet(_)) {
+            end -= 1;
+        }
+        // A `.brink` arm over several lines ends in a break, but doesn't start
+        // with one as in ink. The rest of the line goes on from its last line.
+        if !is_ink_block && end > 0 && matches!(block.stmts[end - 1], Stmt::EndOfLine) {
+            end -= 1;
+        }
+        if let Some(Stmt::Content(c)) = end.checked_sub(1).map(|last| &mut block.stmts[last]) {
+            extend_merging_text(&mut c.parts, suffix);
+            c.tags.extend_from_slice(tags);
+            if end == 1 {
+                c.ptr = ptr.or(c.ptr);
+            }
+        } else {
+            block.stmts.insert(
+                end,
+                Stmt::Content(Content {
+                    ptr,
+                    parts: suffix.to_vec(),
                     tags: tags.to_vec(),
                 }),
             );
