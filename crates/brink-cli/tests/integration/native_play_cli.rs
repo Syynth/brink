@@ -176,13 +176,10 @@ fn play_rejects_an_unsupported_extension_naming_brink_as_accepted() {
         !out.status.success(),
         "an unsupported extension must still be rejected"
     );
-    // `main.rs` reports command errors via `tracing::error!`, and
-    // `tracing_subscriber::fmt()`'s default writer is stdout, not stderr —
-    // confirmed by `project_config_cli.rs`'s own direct-invocation notes.
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stdout.contains(".brink"),
-        "the rejection message should name .brink as an accepted format now: {stdout}"
+        stderr.contains(".brink"),
+        "the rejection message should name .brink as an accepted format now: {stderr}"
     );
 
     fs::remove_dir_all(&dir).ok();

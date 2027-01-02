@@ -306,14 +306,10 @@ fn compile_malformed_brink_toml_names_the_file_in_the_error() {
         !out.status.success(),
         "a malformed brink.toml must fail brink compile"
     );
-    // `main.rs` reports the error via `tracing::error!`, and
-    // `tracing_subscriber::fmt()`'s default writer is stdout (not stderr) —
-    // confirmed by direct invocation, not assumed.
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stdout.contains("brink.toml"),
-        "compile error must name brink.toml, got stdout: {stdout}, stderr: {}",
-        String::from_utf8_lossy(&out.stderr)
+        stderr.contains("brink.toml"),
+        "compile error must name brink.toml, got stderr: {stderr}"
     );
 
     fs::remove_dir_all(&dir).ok();
@@ -342,14 +338,14 @@ fn compile_malformed_toml_syntax_names_its_line_in_the_error() {
         !out.status.success(),
         "malformed TOML syntax must fail brink compile"
     );
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stdout.contains("brink.toml"),
-        "compile error must name brink.toml, got stdout: {stdout}"
+        stderr.contains("brink.toml"),
+        "compile error must name brink.toml, got stderr: {stderr}"
     );
     assert!(
-        stdout.contains("line 2"),
-        "compile error must name the malformed line, got stdout: {stdout}"
+        stderr.contains("line 2"),
+        "compile error must name the malformed line, got stderr: {stderr}"
     );
 
     fs::remove_dir_all(&dir).ok();

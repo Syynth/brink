@@ -13,13 +13,8 @@
 //! through it) — the native (`.brink`) path via `compile_source` directly,
 //! and the ink (`.ink`) path via `load_story_data` — and assert the
 //! resolved diagnostic code and message both appear in the process's
-//! `tracing`-rendered log output, and read `output.stdout` —
-//! `tracing_subscriber::fmt()`'s default writer, confirmed by direct run, is
-//! stdout, not stderr. `main`'s
-//! `tracing_subscriber::fmt().with_env_filter(EnvFilter::from_default_env())`
-//! defaults to `LevelFilter::ERROR` with no `RUST_LOG` set at all (see
-//! `project_config_cli.rs`'s `compile_unknown_config_key_is_a_warning_not_a_compile_failure`,
-//! which documents the same default for its own filter check) — this is why
+//! `tracing`-rendered log output, which goes to stderr. Errors show without
+//! any `RUST_LOG`, which is why
 //! `compile_renders_fatal_diagnostic_codes_for_native_entry` below runs with
 //! no `RUST_LOG` override at all, proving the default path the issue was
 //! actually filed about. `convert_renders_fatal_diagnostic_codes_for_ink_entry`
@@ -50,9 +45,8 @@ fn project_dir(tag: &str) -> PathBuf {
 /// target must print the resolved `[E024]` code and message, not only the
 /// bare count — exercises `compile_source`'s own error path directly
 /// (`Commands::Compile` -> `run_compile` -> `compile_source`). Deliberately
-/// runs with **no `RUST_LOG` override**: `tracing_subscriber`'s
-/// `EnvFilter::from_default_env()` defaults to `LevelFilter::ERROR` with
-/// nothing set, so this proves the default invocation path — the one
+/// runs with **no `RUST_LOG` override**, so this proves the default
+/// invocation path — the one
 /// `brink compile <broken-entry>` the issue was actually filed about, not
 /// just a `RUST_LOG=error`-assisted run.
 #[test]
@@ -74,7 +68,7 @@ fn compile_renders_fatal_diagnostic_codes_for_native_entry() {
         !output.status.success(),
         "compile of an entry with an unresolved divert target must fail"
     );
-    let logs = String::from_utf8_lossy(&output.stdout);
+    let logs = String::from_utf8_lossy(&output.stderr);
     assert!(
         logs.contains("[E024]"),
         "expected the resolved E024 code in the log output, got: {logs}"
@@ -134,7 +128,7 @@ fn convert_renders_fatal_diagnostic_codes_for_ink_entry() {
         !output.status.success(),
         "convert of an entry with an unresolved divert target must fail"
     );
-    let logs = String::from_utf8_lossy(&output.stdout);
+    let logs = String::from_utf8_lossy(&output.stderr);
     assert!(
         logs.contains("[E024]"),
         "expected the resolved E024 code in the log output, got: {logs}"

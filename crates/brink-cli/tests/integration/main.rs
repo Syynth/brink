@@ -5,6 +5,7 @@
 //! binary per crate". A file here that this list does not declare never
 //! compiles; `scripts/check-integration-tests.mjs` fails on one.
 
+mod compile_warnings_cli;
 mod debug_cli;
 mod debug_info_flag_cli;
 mod directory_prune_escape_hatch_cli;
