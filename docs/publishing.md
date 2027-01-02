@@ -1,12 +1,13 @@
 # Publishing the npm packages
 
-Two packages publish to npm under the `@brink-lang` org
+Four packages publish to npm under the `@brink-lang` org
 (decision logged 2026-06-11, issue #148):
 
 | Package | Workspace dir | Contents |
 |---|---|---|
 | `@brink-lang/dialect` | `packages/dialect` | the dialogue-dialect artifact, validator, parser and run rule — pure TS, no runtime deps; what a game engine imports beside its compiled `dialect.json` (#3393) |
 | `@brink-lang/web` | `packages/wasm` | wasm compiler/IDE/runtime + TS wrappers; `@brink/wasm-types` rolled into its declarations |
+| `@brink-lang/editor` | `packages/ink-editor` | the CodeMirror editor; depends on `@brink-lang/dialect` and `@brink-lang/web` |
 | `@brink-lang/studio` | `packages/brink-studio` | `mountStudio` IDE surface; bundles the private `@brink/*` internals; depends on `@brink-lang/web`; react/react-dom peers |
 
 `@brink-lang/studio` bundles five `private: true` packages into its
@@ -101,8 +102,20 @@ cd ../brink-studio
 npm_config_provenance=false pnpm publish --access public
 ```
 
+A package that is added later needs the same once, on its own. For
+`@brink-lang/dialect`, which needs no wasm:
+
+```sh
+pnpm install --frozen-lockfile --filter "@brink-lang/dialect..."
+cd packages/dialect
+npm_config_provenance=false pnpm publish --access public
+```
+
 Notes:
 
+- `package.json` needs a `repository` with this repo's URL and the package's
+  `directory`. npm rejects a publish from the workflow without it, because of
+  the provenance (`scripts/npm-packages.test.mjs` checks this).
 - `npm_config_provenance=false` overrides `publishConfig.provenance: true`
   in both package.jsons — provenance attestation only works from a
   supported CI; a local publish fails without the override.
@@ -114,14 +127,14 @@ Notes:
 
 ### 3. Trusted publishing (preferred) or token fallback
 
-**Trusted publishing (OIDC, no secrets):** once both packages exist, on
+**Trusted publishing (OIDC, no secrets):** once a package exists, on
 npmjs.com for *each* package: Package → Settings → Trusted Publisher →
 GitHub Actions, with:
 
 - Organization/user: `Syynth`
 - Repository: `brink`
 - Workflow filename: `npm-release.yml`
-- Environment: (leave empty, or create one and mirror it in the workflow)
+- Environment: `npm` (the `environment:` of the job in the workflow)
 
 While there, set "Publishing access" to "Require two-factor authentication
 or an automation or granular access token" (or disallow tokens entirely
