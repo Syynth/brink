@@ -126,7 +126,7 @@ language question and wants a ruling before implementation.
 
 **Worker thread — the project.** It owns the single `IdeSession` outright.
 `IdeSession` is already `Send` (`brink-lsp` runs it as
-`Arc<Mutex<NativeProjects>>` under a multi-threaded server), so it *moves*
+`Arc<Mutex<Stories>>` under a multi-threaded server), so it *moves*
 rather than being shared. It receives edits and returns **plain data**:
 diagnostics, the refined `kinds` map, resolved symbol information.
 

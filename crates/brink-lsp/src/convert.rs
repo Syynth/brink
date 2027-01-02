@@ -99,32 +99,69 @@ fn is_unnecessary(code: brink_ir::DiagnosticCode) -> bool {
     )
 }
 
-/// `lints` is the project's resolved [`brink_db::LintPolicy`] —
-/// `severity` publishes [`brink_db::effective_severity`], not the raw
-/// [`brink_ir::DiagnosticCode::severity`] default, so a `[lints]` re-leveled
-/// code shows at its overridden severity in the client (issue #1367).
 /// `tags` carries `DiagnosticTag::UNNECESSARY` for the narrow set of codes
 /// [`is_unnecessary`] recognizes (issue #1618).
-/// Returns `None` when `[lints]` sets the code to `allow` — a suppressed
-/// diagnostic is not published at all rather than published quietly
-/// (#3173). There is no LSP severity that means "ignore this".
-pub fn diagnostic_to_lsp(
-    diag: &brink_ir::Diagnostic,
-    idx: &LineIndex,
-    lints: &brink_db::LintPolicy,
-) -> Option<lsp_types::Diagnostic> {
-    let severity = brink_db::effective_severity(diag.code, lints)?;
-    Some(lsp_types::Diagnostic {
-        range: to_lsp_range(diag.range, idx),
-        severity: Some(severity_to_lsp(severity)),
-        code: Some(lsp_types::NumberOrString::String(
-            diag.code.as_str().to_owned(),
-        )),
+pub fn problem_to_lsp(problem: &brink_db::Problem, idx: &LineIndex) -> lsp_types::Diagnostic {
+    let diagnostic = &problem.diagnostic;
+    let code = diagnostic.code;
+    lsp_types::Diagnostic {
+        range: to_lsp_range(diagnostic.range, idx),
+        severity: Some(severity_to_lsp(problem.severity)),
+        code: Some(lsp_types::NumberOrString::String(code.as_str().to_owned())),
         source: Some("brink".to_owned()),
-        message: diag.message.clone(),
-        tags: is_unnecessary(diag.code).then(|| vec![lsp_types::DiagnosticTag::UNNECESSARY]),
+        message: diagnostic.message.clone(),
+        tags: is_unnecessary(code).then(|| vec![lsp_types::DiagnosticTag::UNNECESSARY]),
         ..Default::default()
-    })
+    }
+}
+
+/// A problem with a `brink.toml`, at its start.
+pub fn config_problem_to_lsp(
+    message: String,
+    severity: brink_ir::Severity,
+) -> lsp_types::Diagnostic {
+    lsp_types::Diagnostic {
+        severity: Some(severity_to_lsp(severity)),
+        source: Some("brink.toml".to_owned()),
+        message,
+        ..Default::default()
+    }
+}
+
+/// Why a `brink.toml` can't be read, at the place in `text` that it's about.
+pub fn config_error_to_lsp(
+    error: &brink_project_config::ConfigError,
+    text: Option<&str>,
+) -> lsp_types::Diagnostic {
+    let mut problem = config_problem_to_lsp(error.to_string(), brink_ir::Severity::Error);
+    if let (Some(span), Some(text)) = (error.span(), text)
+        && let (Ok(start), Ok(end)) = (u32::try_from(span.start), u32::try_from(span.end))
+    {
+        let range = TextRange::new(start.into(), end.into());
+        problem.range = to_lsp_range(range, &LineIndex::new(text));
+    }
+    problem
+}
+
+/// Why the host manifest that a `brink.toml` names can't be used, on the line
+/// that names it. It's a warning, because the editor carries on without one.
+pub fn manifest_error_to_lsp(
+    error: &brink_environment::HostManifestError,
+    text: &str,
+) -> lsp_types::Diagnostic {
+    let mut problem = config_problem_to_lsp(error.to_string(), brink_ir::Severity::Warning);
+    let names_it = |line: &str| {
+        let value = line.trim_start().strip_prefix("manifest");
+        value.is_some_and(|value| value.trim_start().starts_with('='))
+    };
+    let line = text.lines().position(names_it);
+    if let Some(line) = line.and_then(|line| u32::try_from(line).ok()) {
+        problem.range = lsp_types::Range {
+            start: lsp_types::Position::new(line, 0),
+            end: lsp_types::Position::new(line + 1, 0),
+        };
+    }
+    problem
 }
 
 /// Undeclared-rename detection (issue #1672 part 2, docs/modules-spec.md
@@ -224,166 +261,60 @@ mod tests {
         );
     }
 
-    /// #1163 regression: a `DiagnosticCode` whose default severity is
-    /// `Warning` (E014 is one of the 17 warning-default codes) must surface
-    /// as `DiagnosticSeverity::WARNING`, not `ERROR`, once routed through
-    /// `diagnostic_to_lsp` with no `[lints]` override in play.
-    #[test]
-    fn diagnostic_to_lsp_respects_warning_default_code() {
-        assert_eq!(
-            brink_ir::DiagnosticCode::E014.severity(),
-            brink_ir::Severity::Warning
-        );
-
-        let diag = brink_ir::Diagnostic {
-            file: brink_ir::FileId(0),
-            range: TextRange::new(TextSize::from(0), TextSize::from(1)),
-            message: "test".to_owned(),
-            code: brink_ir::DiagnosticCode::E014,
-        };
-        let idx = LineIndex::new("x");
-        let lsp = diagnostic_to_lsp(&diag, &idx, &brink_db::LintPolicy::default())
-            .expect("not suppressed by an empty LintPolicy");
-        assert_eq!(lsp.severity, Some(lsp_types::DiagnosticSeverity::WARNING));
+    fn problem(code: brink_ir::DiagnosticCode, severity: brink_ir::Severity) -> brink_db::Problem {
+        brink_db::Problem {
+            diagnostic: brink_ir::Diagnostic {
+                file: brink_ir::FileId(0),
+                range: TextRange::new(TextSize::from(0), TextSize::from(1)),
+                message: "test".to_owned(),
+                code,
+            },
+            severity,
+        }
     }
 
-    /// #1367: a `[lints] E014 = "deny"` override must publish as
-    /// `ERROR`, not the code's raw `Warning` default — `diagnostic_to_lsp`
-    /// must route severity through `effective_severity`, not
-    /// `diag.code.severity()`.
+    /// Whatever the code's own severity is, the project's settings have decided
+    /// (#1163, #1367, #1162).
     #[test]
-    fn diagnostic_to_lsp_respects_lints_override() {
-        let diag = brink_ir::Diagnostic {
-            file: brink_ir::FileId(0),
-            range: TextRange::new(TextSize::from(0), TextSize::from(1)),
-            message: "test".to_owned(),
-            code: brink_ir::DiagnosticCode::E014,
-        };
+    fn a_problem_is_as_bad_as_the_project_says() {
         let idx = LineIndex::new("x");
-        let mut lints = brink_db::LintPolicy::default();
-        lints
-            .overrides
-            .insert("E014".to_owned(), brink_db::LintLevel::Deny);
-        let lsp =
-            diagnostic_to_lsp(&diag, &idx, &lints).expect("not suppressed by an empty LintPolicy");
-        assert_eq!(lsp.severity, Some(lsp_types::DiagnosticSeverity::ERROR));
+        for (severity, expected) in [
+            (
+                brink_ir::Severity::Error,
+                lsp_types::DiagnosticSeverity::ERROR,
+            ),
+            (
+                brink_ir::Severity::Warning,
+                lsp_types::DiagnosticSeverity::WARNING,
+            ),
+            (
+                brink_ir::Severity::Info,
+                lsp_types::DiagnosticSeverity::INFORMATION,
+            ),
+            (
+                brink_ir::Severity::Hint,
+                lsp_types::DiagnosticSeverity::HINT,
+            ),
+        ] {
+            let problem = problem(brink_ir::DiagnosticCode::E014, severity);
+            assert_eq!(problem_to_lsp(&problem, &idx).severity, Some(expected));
+        }
     }
 
-    /// #1162: a `[lints] E014 = "hint"` override must publish `HINT` through
-    /// the same `effective_severity` seam `diagnostic_to_lsp_respects_lints_override`
-    /// exercises for `deny`.
+    /// Clients fade text that is tagged unnecessary, so only text that can be
+    /// deleted is (#1618). [`is_unnecessary`] says why the others aren't.
     #[test]
-    fn diagnostic_to_lsp_respects_lints_hint_override() {
-        let diag = brink_ir::Diagnostic {
-            file: brink_ir::FileId(0),
-            range: TextRange::new(TextSize::from(0), TextSize::from(1)),
-            message: "test".to_owned(),
-            code: brink_ir::DiagnosticCode::E014,
-        };
-        let idx = LineIndex::new("x");
-        let mut lints = brink_db::LintPolicy::default();
-        lints
-            .overrides
-            .insert("E014".to_owned(), brink_db::LintLevel::Hint);
-        let lsp =
-            diagnostic_to_lsp(&diag, &idx, &lints).expect("not suppressed by an empty LintPolicy");
-        assert_eq!(lsp.severity, Some(lsp_types::DiagnosticSeverity::HINT));
-    }
+    fn only_text_that_can_be_deleted_is_tagged_unnecessary() {
+        use brink_ir::DiagnosticCode as Code;
 
-    /// #1618: `E033` (unreachable code after divert) is one of the narrow
-    /// unnecessary-class codes and must carry `DiagnosticTag::UNNECESSARY`
-    /// so an LSP client dims the flagged range instead of underlining it.
-    #[test]
-    fn diagnostic_to_lsp_tags_unreachable_code_as_unnecessary() {
-        let diag = brink_ir::Diagnostic {
-            file: brink_ir::FileId(0),
-            range: TextRange::new(TextSize::from(0), TextSize::from(1)),
-            message: "test".to_owned(),
-            code: brink_ir::DiagnosticCode::E033,
-        };
         let idx = LineIndex::new("x");
-        let lsp = diagnostic_to_lsp(&diag, &idx, &brink_db::LintPolicy::default())
-            .expect("not suppressed by an empty LintPolicy");
-        assert_eq!(lsp.tags, Some(vec![lsp_types::DiagnosticTag::UNNECESSARY]));
-    }
-
-    /// #1618: `E095` (`#@was` self-alias) must carry the Unnecessary tag —
-    /// unlike `E092`, its emission site anchors on a directive-level range
-    /// (`was_range`, HIR `Knot::was`/`Stitch::was` carry
-    /// `Option<(String, TextRange)>`), so the flagged range genuinely is the
-    /// removable text.
-    #[test]
-    fn diagnostic_to_lsp_tags_was_self_alias_as_unnecessary() {
-        let diag = brink_ir::Diagnostic {
-            file: brink_ir::FileId(0),
-            range: TextRange::new(TextSize::from(0), TextSize::from(1)),
-            message: "test".to_owned(),
-            code: brink_ir::DiagnosticCode::E095,
-        };
-        let idx = LineIndex::new("x");
-        let lsp = diagnostic_to_lsp(&diag, &idx, &brink_db::LintPolicy::default())
-            .expect("not suppressed by an empty LintPolicy");
-        assert_eq!(lsp.tags, Some(vec![lsp_types::DiagnosticTag::UNNECESSARY]));
-    }
-
-    /// #1618 review finding: `E092` (redundant `#@public`/`#@private`
-    /// override) must NOT carry the Unnecessary tag, despite sounding like a
-    /// no-op-directive code akin to `E095`. Its emission site
-    /// (`brink-analyzer::manifest::insert_symbol`) reports on
-    /// `DeclaredSymbol::range`, which is the declaration's *name* span, not
-    /// the directive's own range — `Knot::visibility`/`DeclaredSymbol::visibility`
-    /// keep only `Option<VisibilityMark>`, with no range to anchor on. Tagging
-    /// it today would dim the knot/stitch/VAR name itself, falsely telling a
-    /// client the *definition* is dead. See [`is_unnecessary`]'s doc comment.
-    #[test]
-    fn diagnostic_to_lsp_does_not_tag_redundant_visibility_override() {
-        let diag = brink_ir::Diagnostic {
-            file: brink_ir::FileId(0),
-            range: TextRange::new(TextSize::from(0), TextSize::from(1)),
-            message: "test".to_owned(),
-            code: brink_ir::DiagnosticCode::E092,
-        };
-        let idx = LineIndex::new("x");
-        let lsp = diagnostic_to_lsp(&diag, &idx, &brink_db::LintPolicy::default())
-            .expect("not suppressed by an empty LintPolicy");
-        assert_eq!(lsp.tags, None);
-    }
-
-    /// #1618: a code that is *not* in the unnecessary class (e.g. `E014`,
-    /// deliberately excluded — see [`is_unnecessary`]) must publish with no
-    /// tags at all, not an empty vec — `Diagnostic::tags` is `Option<Vec<_>>`
-    /// and clients treat `None` and `Some(vec![])` differently in principle,
-    /// so this pins the "not tagged" case to `None`.
-    #[test]
-    fn diagnostic_to_lsp_does_not_tag_unrelated_codes() {
-        let diag = brink_ir::Diagnostic {
-            file: brink_ir::FileId(0),
-            range: TextRange::new(TextSize::from(0), TextSize::from(1)),
-            message: "test".to_owned(),
-            code: brink_ir::DiagnosticCode::E014,
-        };
-        let idx = LineIndex::new("x");
-        let lsp = diagnostic_to_lsp(&diag, &idx, &brink_db::LintPolicy::default())
-            .expect("not suppressed by an empty LintPolicy");
-        assert_eq!(lsp.tags, None);
-    }
-
-    /// #1618: `E131` sounds like a "no effect" no-op akin to `E033`, but its
-    /// own doc comment flags it as ambiguous with literal dialogue
-    /// punctuation — it must NOT be tagged Unnecessary (see
-    /// [`is_unnecessary`]'s exclusion list). Pinned as a regression guard
-    /// against widening the tag to every `Warning`-default code.
-    #[test]
-    fn diagnostic_to_lsp_does_not_tag_ambiguous_splice_warning() {
-        let diag = brink_ir::Diagnostic {
-            file: brink_ir::FileId(0),
-            range: TextRange::new(TextSize::from(0), TextSize::from(1)),
-            message: "test".to_owned(),
-            code: brink_ir::DiagnosticCode::E131,
-        };
-        let idx = LineIndex::new("x");
-        let lsp = diagnostic_to_lsp(&diag, &idx, &brink_db::LintPolicy::default())
-            .expect("not suppressed by an empty LintPolicy");
-        assert_eq!(lsp.tags, None);
+        let tags = |code| problem_to_lsp(&problem(code, brink_ir::Severity::Warning), &idx).tags;
+        for code in [Code::E033, Code::E095] {
+            let unnecessary = Some(vec![lsp_types::DiagnosticTag::UNNECESSARY]);
+            assert_eq!(tags(code), unnecessary, "{code:?}");
+        }
+        for code in [Code::E092, Code::E014, Code::E131] {
+            assert_eq!(tags(code), None, "{code:?}");
+        }
     }
 }

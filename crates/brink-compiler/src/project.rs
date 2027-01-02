@@ -71,14 +71,31 @@ pub fn open(
     main: &str,
     overrides: &OptionOverrides,
 ) -> io::Result<LiveProject> {
+    open_from(files, Some(main), overrides)
+}
+
+/// [`open`] without choosing the main file: it's the one `brink.toml` names. If
+/// that isn't an `.ink` file, the project is every `.brink` file in the folder.
+pub fn open_folder(
+    files: &(impl ProjectFiles + ?Sized),
+    overrides: &OptionOverrides,
+) -> io::Result<LiveProject> {
+    open_from(files, None, overrides)
+}
+
+fn open_from(
+    files: &(impl ProjectFiles + ?Sized),
+    main: Option<&str>,
+    overrides: &OptionOverrides,
+) -> io::Result<LiveProject> {
     let mut project = LiveProject::new();
     project.apply([
-        Change::MainFile(Some(main.to_owned())),
+        Change::MainFile(main.map(str::to_owned)),
         Change::Overrides(overrides.clone()),
         Change::ConfigShownAs(files.shown(CONFIG_FILE_NAME)),
     ]);
     project.load(|path| files.find(path));
-    if Language::of(main) == Language::Native && project.settings().config.is_some() {
+    if has_native_files(&project) {
         let on_disk = |path: String| Change::OnDisk {
             found: files.find(&path),
             path,
@@ -87,6 +104,14 @@ pub fn open(
         project.load(|path| files.find(path));
     }
     Ok(project)
+}
+
+/// Whether every `.brink` file in the project's folder is part of the project.
+#[must_use]
+pub fn has_native_files(project: &LiveProject) -> bool {
+    let main = project.main_file();
+    project.settings().config.is_some()
+        && main.is_none_or(|main| Language::of(&main) == Language::Native)
 }
 
 /// Compile a project, with the edits that aren't saved.

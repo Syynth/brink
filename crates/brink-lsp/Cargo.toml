@@ -11,6 +11,7 @@ description = "Language server for inkle's ink narrative scripting language"
 
 [dependencies]
 brink-analyzer = { workspace = true }
+brink-compiler = { workspace = true }
 brink-db = { workspace = true }
 brink-environment = { workspace = true }
 brink-ide = { workspace = true }

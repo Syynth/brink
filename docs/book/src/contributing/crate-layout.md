@@ -55,7 +55,7 @@ should target the native (`.brink`) surface — see the NS-T track.
 ## Key dependency rules
 
 1. **`brink-runtime`** depends ONLY on `brink-format` — keeps the runtime minimal and embeddable
-2. **`brink-lsp`** depends on `brink-analyzer`, NOT on `brink-compiler` — the LSP needs parse through validation, not codegen
+2. **Programs open a project with `brink_compiler::project`** — `brink-cli` and `brink-lsp` do, so they report the same errors (`docs/live-project-plan.md`)
 3. **`brink-format`** has no brink-internal dependencies — it is the stable interface layer
 4. **`brink-format`** is the firewall — source-level concepts never leak into the runtime
 5. **`brink-ir`, `brink-analyzer` and `brink-codegen-inkb`** depend on no parser and no frontend — after HIR, the compiler is the same for `.ink` and `.brink` (checked by `scripts/check-layers.mjs`)

@@ -19,6 +19,7 @@ pub struct ProjectFolder {
     /// relative path.
     shown_from: Option<PathBuf>,
     allowed_includes: Vec<String>,
+    how_to_allow: fn(&str) -> String,
 }
 
 impl ProjectFolder {
@@ -31,8 +32,18 @@ impl ProjectFolder {
             root,
             shown_from: (!file.is_absolute()).then(|| absolute(Path::new("."))),
             allowed_includes: Vec::new(),
+            how_to_allow: |folder| format!("To use it, add `--allow-include {folder}`"),
         };
         (folder, warnings)
+    }
+
+    /// The end of the error for a file that isn't [allowed](Self::allow_includes),
+    /// in a program without an `--allow-include` flag. It's given the folder that
+    /// has to be allowed.
+    #[must_use]
+    pub fn explain_refusals(mut self, how_to_allow: fn(&str) -> String) -> Self {
+        self.how_to_allow = how_to_allow;
+        self
     }
 
     /// Let the story include the `.ink` files in these folders too, which are
@@ -56,6 +67,12 @@ impl ProjectFolder {
         self.root.join(key)
     }
 
+    /// [`Self::path`], complete and without `..`.
+    #[must_use]
+    pub fn full_path(&self, key: &str) -> PathBuf {
+        absolute(&self.path(key))
+    }
+
     /// The folder itself.
     #[must_use]
     pub fn root(&self) -> &Path {
@@ -71,11 +88,8 @@ impl ProjectFolder {
 
     /// What to add to let the story include a file.
     fn how_to_allow(&self, path: &str) -> String {
-        let folder = match path.rsplit_once('/') {
-            Some((folder, _)) => self.shown(folder),
-            None => self.shown(path),
-        };
-        format!("To use it, add `--allow-include {folder}`")
+        let folder = path.rsplit_once('/').map_or(path, |(folder, _)| folder);
+        (self.how_to_allow)(&self.shown(folder))
     }
 }
 
