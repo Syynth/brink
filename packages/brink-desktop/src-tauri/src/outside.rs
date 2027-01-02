@@ -139,7 +139,7 @@ mod tests {
         base
     }
 
-    fn shown(path: PathBuf) -> String {
+    fn shown(path: &Path) -> String {
         path.to_str().expect("UTF-8").to_owned()
     }
 
@@ -151,7 +151,7 @@ mod tests {
     #[test]
     fn a_folder_is_closed_until_the_author_opens_it() {
         let base = folders("ask");
-        let (root, shared) = (shown(base.join("story")), shown(base.join("shared")));
+        let (root, shared) = (shown(&base.join("story")), shown(&base.join("shared")));
         let folder = || shared.clone();
         let mut answers = Answers::default();
         let asks = OutsideFile::Ask { folder: folder() };
@@ -168,12 +168,12 @@ mod tests {
             text("hall")
         );
         // The nearest answer counts.
-        answers.set(&root, &shown(base.join("shared/rooms")), false);
+        answers.set(&root, &shown(&base.join("shared/rooms")), false);
         let hall = answers.find(&root, "../shared/rooms/hall.ink");
         assert!(matches!(hall, OutsideFile::Refused { .. }), "{hall:?}");
 
         // Another project has to ask for itself.
-        let other = shown(base.join("other"));
+        let other = shown(&base.join("other"));
         assert!(matches!(
             answers.find(&other, "../shared/inn.ink"),
             OutsideFile::Ask { .. }
@@ -183,7 +183,7 @@ mod tests {
     #[test]
     fn only_story_files_that_exist_are_asked_about() {
         let base = folders("missing");
-        let root = shown(base.join("story"));
+        let root = shown(&base.join("story"));
         let mut answers = Answers::default();
         for path in [
             "../shared/in",
@@ -193,7 +193,7 @@ mod tests {
         ] {
             assert_eq!(answers.find(&root, path), OutsideFile::Missing, "{path}");
         }
-        answers.set(&root, &shown(base.join("shared")), true);
+        answers.set(&root, &shown(&base.join("shared")), true);
         let secret = answers.find(&root, "../shared/secret.txt");
         assert_eq!(secret, OutsideFile::Missing);
     }
@@ -201,7 +201,7 @@ mod tests {
     #[test]
     fn a_path_back_into_the_project_needs_no_answer() {
         let base = folders("back");
-        let root = shown(base.join("story"));
+        let root = shown(&base.join("story"));
         let answers = Answers::default();
         assert_eq!(answers.find(&root, "../story/main.ink"), text("main"));
     }
