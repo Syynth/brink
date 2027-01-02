@@ -1795,12 +1795,20 @@ pub(crate) fn resolve_first_line_annotated(
 /// common line.
 fn tidy_line(s: &mut String) {
     trim_in_place_matches(s, brink_format::is_spacing);
+    tidy_tag(s);
+}
+
+/// Take the spaces off both ends of each line of a tag. Its line breaks stay,
+/// also those at its ends, as in ink.
+pub(crate) fn tidy_tag(s: &mut String) {
     if s.contains('\n') {
         *s = s
             .split('\n')
             .map(|line| line.trim_matches(brink_format::is_spacing))
             .collect::<Vec<_>>()
             .join("\n");
+    } else {
+        trim_in_place_matches(s, brink_format::is_spacing);
     }
 }
 

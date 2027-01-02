@@ -1,0 +1,107 @@
+{
+  "steps": [
+    {
+      "text": "T\n",
+      "tags": [
+        "a\nq\n"
+      ],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "T\n",
+      "tags": [
+        "a\nq\nx"
+      ],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "T\n",
+      "tags": [
+        "k a\nq\na\nq\n"
+      ],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "T\n",
+      "tags": [
+        "a\nq\n",
+        "a\nq\n",
+        "a\nq\n",
+        "z"
+      ],
+      "outcome": {
+        "Choices": {
+          "presented": [
+            {
+              "text": "T",
+              "index": 0,
+              "tags": [
+                "a\nq\n"
+              ]
+            },
+            {
+              "text": "T",
+              "index": 1,
+              "tags": [
+                "a\nq\n"
+              ]
+            }
+          ],
+          "selected": 0
+        }
+      },
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "T\n",
+      "tags": [
+        "a\nq\n"
+      ],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "U\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "T\n",
+      "tags": [
+        "a\nq\n"
+      ],
+      "outcome": "Ended",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    }
+  ],
+  "outcome": "Ended",
+  "choice_path": [
+    0
+  ],
+  "initial_state": {
+    "variables": {
+      "x": true,
+      "no": false,
+      "e": ""
+    },
+    "turn_index": 0
+  }
+}

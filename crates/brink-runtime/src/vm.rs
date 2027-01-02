@@ -3290,10 +3290,10 @@ fn end_tag(
     // This happens in sequences: non-first branches start with `/#`
     // to close the *previous* branch's tag, but on a fresh visit
     // there's nothing to close. Silently skip in that case.
-    let Some(tag_text) = flow.output.end_capture(program, line_tables, resolver) else {
+    let Some(mut tag) = flow.output.end_capture(program, line_tables, resolver) else {
         return;
     };
-    let tag = tag_text.trim_matches(brink_format::is_spacing).to_string();
+    crate::output::tidy_tag(&mut tag);
     flow.in_tag = false;
     note_effect_tag(flow, program);
     if flow.output.has_checkpoint() {
