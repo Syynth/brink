@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.19](https://github.com/Syynth/brink/compare/brink-ide-v0.0.18...brink-ide-v0.0.19) - 2027-01-02
+
+### Fixed
+
+- *(brink-analyzer)* one name for two kinds of things is an error in .ink that [lints] can turn off ([#3983](https://github.com/Syynth/brink/pull/3983))
+- *(brink-analyzer)* two knots, stitches or labels with the same name are an error, and stories don't share names ([#3983](https://github.com/Syynth/brink/pull/3983))
+
+### Other
+
+- Compile stories one way, in the library and the tests too
+- Ask before a story includes files from outside its folder
+- Merge remote-tracking branch 'origin/main' into claude/quirky-albattani-d53an4
+- Colouring a keystroke only needs the text of its file
+- Merge remote-tracking branch 'origin/main' into claude/quirky-albattani-d53an4
+- The web editor's session is a live project
+- The native studio opens projects as live projects
+
 ## [0.0.18](https://github.com/Syynth/brink/compare/brink-ide-v0.0.17...brink-ide-v0.0.18) - 2027-01-02
 
 ### Added

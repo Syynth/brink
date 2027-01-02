@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.19](https://github.com/Syynth/brink/compare/brink-runtime-v0.0.18...brink-runtime-v0.0.19) - 2027-01-02
+
+### Fixed
+
+- *(brink-runtime)* a line has no tag for a `#` with nothing after it ([#3977](https://github.com/Syynth/brink/pull/3977))
+- *(brink-runtime)* a tag keeps the line break at its end
+- *(brink-runtime)* a printed string can end its line, as in ink ([#3967](https://github.com/Syynth/brink/pull/3967))
+- *(brink-runtime)* a call that returned "" leaves a blank line ([#3968](https://github.com/Syynth/brink/pull/3968))
+
+### Other
+
+- Merge main
+- Compile stories one way, in the library and the tests too
+
 ## [0.0.18](https://github.com/Syynth/brink/compare/brink-runtime-v0.0.17...brink-runtime-v0.0.18) - 2027-01-02
 
 ### Added

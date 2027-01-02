@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.19](https://github.com/Syynth/brink/compare/brink-compiler-v0.0.18...brink-compiler-v0.0.19) - 2027-01-02
+
+### Fixed
+
+- *(native)* `{if x: }` alone on its line is a blank line, as in ink ([#3768](https://github.com/Syynth/brink/pull/3768))
+- *(brink-analyzer)* one name for two kinds of things is an error in .ink that [lints] can turn off ([#3983](https://github.com/Syynth/brink/pull/3983))
+- *(brink-analyzer)* two variables, constants, lists or list items with the same name are an error that [lints] can turn off ([#3983](https://github.com/Syynth/brink/pull/3983))
+- *(brink-analyzer)* two knots, stitches or labels with the same name are an error, and stories don't share names ([#3983](https://github.com/Syynth/brink/pull/3983))
+- *(brink-runtime)* a line has no tag for a `#` with nothing after it ([#3977](https://github.com/Syynth/brink/pull/3977))
+- *(brink-analyzer)* what is in a tag is checked and has effects
+
+### Other
+
+- Merge main
+- Compile stories one way, in the library and the tests too
+- cover names of two kinds in plain ink, and check its docs example
+- *(brink-compiler)* breaks in printed strings in .brink, changeset and notes
+- Merge remote-tracking branch 'origin/main' into claude/dazzling-bell-u8ycny
+
 ## [0.0.18](https://github.com/Syynth/brink/compare/brink-compiler-v0.0.17...brink-compiler-v0.0.18) - 2027-01-02
 
 ### Added

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.19](https://github.com/Syynth/brink/compare/brink-lsp-v0.0.18...brink-lsp-v0.0.19) - 2027-01-02
+
+### Other
+
+- Compile stories one way, in the library and the tests too
+- Merge remote-tracking branch 'origin/main' into claude/quirky-albattani-d53an4
+- The native studio opens projects as live projects
+
 ## [0.0.18](https://github.com/Syynth/brink/compare/brink-lsp-v0.0.17...brink-lsp-v0.0.18) - 2027-01-02
 
 ### Added

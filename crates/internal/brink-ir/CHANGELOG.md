@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.19](https://github.com/Syynth/brink/compare/brink-ir-v0.0.18...brink-ir-v0.0.19) - 2027-01-02
+
+### Fixed
+
+- *(brink-analyzer)* one name for two kinds of things is an error in .ink that [lints] can turn off ([#3983](https://github.com/Syynth/brink/pull/3983))
+- *(brink-analyzer)* two variables, constants, lists or list items with the same name are an error that [lints] can turn off ([#3983](https://github.com/Syynth/brink/pull/3983))
+- *(brink-analyzer)* two knots, stitches or labels with the same name are an error, and stories don't share names ([#3983](https://github.com/Syynth/brink/pull/3983))
+
+### Other
+
+- Merge main
+- Delete the analysis of a part of a project
+- Compile stories one way, in the library and the tests too
+- Merge remote-tracking branch 'origin/main' into claude/quirky-albattani-d53an4
+- Merge pull request #3973 from Syynth/claude/dazzling-bell-u8ycny
+
 ## [0.0.18](https://github.com/Syynth/brink/compare/brink-ir-v0.0.17...brink-ir-v0.0.18) - 2027-01-02
 
 ### Added

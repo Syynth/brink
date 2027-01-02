@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.19](https://github.com/Syynth/brink/compare/brink-frontend-native-v0.0.18...brink-frontend-native-v0.0.19) - 2027-01-02
+
+### Fixed
+
+- *(native)* `{if x: }` alone on its line is a blank line, as in ink ([#3768](https://github.com/Syynth/brink/pull/3768))
+
 ## [0.0.18](https://github.com/Syynth/brink/compare/brink-frontend-native-v0.0.17...brink-frontend-native-v0.0.18) - 2027-01-02
 
 ### Fixed

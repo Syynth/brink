@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.19](https://github.com/Syynth/brink/compare/brink-tools-ink-v0.0.18...brink-tools-ink-v0.0.19) - 2027-01-02
+
+### Fixed
+
+- *(brink-tools-ink)* `brink fmt` keeps a knot after a `-` on its line ([#3966](https://github.com/Syynth/brink/pull/3966))
+
 ## [0.0.18](https://github.com/Syynth/brink/compare/brink-tools-ink-v0.0.17...brink-tools-ink-v0.0.18) - 2027-01-02
 
 ### Fixed

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.19](https://github.com/Syynth/brink/compare/brink-syntax-v0.0.18...brink-syntax-v0.0.19) - 2027-01-02
+
+### Fixed
+
+- *(brink-syntax)* text after the name of a knot or stitch is an error, as in ink ([#3982](https://github.com/Syynth/brink/pull/3982))
+- *(brink-syntax)* `-` and `+` right before a `=` start a gather and a choice ([#3966](https://github.com/Syynth/brink/pull/3966))
+- *(brink-syntax)* a knot can start after a `-`, and `= 3` is text, as in ink ([#3966](https://github.com/Syynth/brink/pull/3966))
+
+### Other
+
+- *(brink-syntax)* satisfy clippy in the test for a header right after a dash
+
 ## [0.0.18](https://github.com/Syynth/brink/compare/brink-syntax-v0.0.17...brink-syntax-v0.0.18) - 2027-01-02
 
 ### Fixed

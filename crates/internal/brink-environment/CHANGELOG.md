@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.19](https://github.com/Syynth/brink/compare/brink-environment-v0.0.18...brink-environment-v0.0.19) - 2027-01-02
+
+### Fixed
+
+- *(brink-analyzer)* one name for two kinds of things is an error in .ink that [lints] can turn off ([#3983](https://github.com/Syynth/brink/pull/3983))
+- *(brink-analyzer)* two knots, stitches or labels with the same name are an error, and stories don't share names ([#3983](https://github.com/Syynth/brink/pull/3983))
+
+### Other
+
+- Delete the analysis of a part of a project
+- Ask before a story includes files from outside its folder
+- Merge remote-tracking branch 'origin/main' into claude/quirky-albattani-d53an4
+- The native studio opens projects as live projects
+- A live project can be in a sub-folder and has every .brink file
+
 ## [0.0.18](https://github.com/Syynth/brink/compare/brink-environment-v0.0.17...brink-environment-v0.0.18) - 2027-01-02
 
 ### Added

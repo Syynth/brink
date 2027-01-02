@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.19](https://github.com/Syynth/brink/compare/brink-intl-v0.0.18...brink-intl-v0.0.19) - 2027-01-02
+
+### Fixed
+
+- *(intl)* a line that a translation tool split into segments is read whole ([#3996](https://github.com/Syynth/brink/pull/3996))
+- *(intl)* an escaped character in an XLIFF attribute is read as what it stands for ([#3999](https://github.com/Syynth/brink/pull/3999))
+- *(intl)* name the tags that are left out of a translation (#2943, #2944, #2945)
+
+### Other
+
+- Compile stories one way, in the library and the tests too
+
 ## [0.0.18](https://github.com/Syynth/brink/compare/brink-intl-v0.0.17...brink-intl-v0.0.18) - 2027-01-02
 
 ### Added

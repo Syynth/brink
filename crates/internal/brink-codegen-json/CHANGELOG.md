@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.19](https://github.com/Syynth/brink/compare/brink-codegen-json-v0.0.18...brink-codegen-json-v0.0.19) - 2027-01-02
+
+### Other
+
+- *(codegen-json)* count today's tier-4 stories
+
 ## [0.0.18](https://github.com/Syynth/brink/compare/brink-codegen-json-v0.0.11...brink-codegen-json-v0.0.18) - 2027-01-02
 
 ### Added
