@@ -8,6 +8,7 @@ pub mod program;
 pub mod prose;
 pub mod query;
 pub mod scope;
+mod story;
 pub mod tokens;
 pub mod worker;
 

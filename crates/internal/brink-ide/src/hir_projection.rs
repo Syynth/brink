@@ -47,14 +47,14 @@ pub fn project_hir(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::IdeSession;
+    use brink_db::ProjectDb;
     use rowan::TextRange;
 
     fn project(src: &str) -> Projection {
-        let mut session = IdeSession::new();
-        session.update_and_analyze("main.ink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
-        let db = session.db();
+        let mut session = ProjectDb::new();
+        session.set_file("main.ink", src.to_string());
+        let analysis = session.analysis();
+        let db = &session;
         let file = db.file_ids().next().expect("one file");
         let hir = db.hir(file).expect("hir");
         project_hir(hir, src, analysis, file)

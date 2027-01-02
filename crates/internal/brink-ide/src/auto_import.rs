@@ -183,7 +183,7 @@ fn line_start_byte(source: &str, line: u32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::IdeSession;
+    use brink_db::ProjectDb;
 
     fn hir_of(src: &str) -> brink_ir::HirFile {
         let parsed = brink_syntax::parse(src);
@@ -302,16 +302,16 @@ mod tests {
         assert_eq!(after, "INCLUDE a.ink\nINCLUDE b.ink\nINCLUDE c.ink\n");
     }
 
-    fn session_with(files: &[(&str, &str)]) -> IdeSession {
-        let mut session = IdeSession::new();
+    fn session_with(files: &[(&str, &str)]) -> ProjectDb {
+        let mut session = ProjectDb::new();
         // First pass: register every file so each path has a `FileId`.
         for (path, src) in files {
-            session.update_source(path, (*src).to_string());
+            session.set_file(path, (*src).to_string());
         }
         // Second pass: re-update so every `INCLUDE` edge resolves now that all
         // target files exist in the db (edges only bind to existing ids).
         for (path, src) in files {
-            session.update_and_analyze(path, (*src).to_string());
+            session.set_file(path, (*src).to_string());
         }
         session
     }
@@ -322,7 +322,7 @@ mod tests {
             ("main.ink", "INCLUDE util.ink\n== hub ==\n"),
             ("util.ink", "== helper ==\n"),
         ]);
-        let result = ensure_include(session.db(), "main.ink", "util.ink").expect("ensure");
+        let result = ensure_include(&session, "main.ink", "util.ink").expect("ensure");
         assert_eq!(
             result,
             AutoImport {
@@ -339,7 +339,7 @@ mod tests {
             ("mid.ink", "INCLUDE leaf.ink\n== m ==\n"),
             ("leaf.ink", "== l ==\n"),
         ]);
-        let result = ensure_include(session.db(), "main.ink", "leaf.ink").expect("ensure");
+        let result = ensure_include(&session, "main.ink", "leaf.ink").expect("ensure");
         assert!(result.already_reachable);
         assert_eq!(result.edit, None);
     }
@@ -347,7 +347,7 @@ mod tests {
     #[test]
     fn ensure_include_idempotent_for_self() {
         let session = session_with(&[("main.ink", "== hub ==\n")]);
-        let result = ensure_include(session.db(), "main.ink", "main.ink").expect("ensure");
+        let result = ensure_include(&session, "main.ink", "main.ink").expect("ensure");
         assert!(result.already_reachable);
         assert_eq!(result.edit, None);
     }
@@ -359,7 +359,7 @@ mod tests {
             ("a.ink", "== a ==\n"),
             ("b.ink", "== b ==\n"),
         ]);
-        let result = ensure_include(session.db(), "main.ink", "b.ink").expect("ensure");
+        let result = ensure_include(&session, "main.ink", "b.ink").expect("ensure");
         assert!(!result.already_reachable);
         let edit = result.edit.expect("edit");
         let after = applied("INCLUDE a.ink\n== hub ==\n", &edit);
@@ -374,7 +374,7 @@ mod tests {
             ("sub/a.ink", "== a ==\n"),
             ("sub/b.ink", "== b ==\n"),
         ]);
-        let result = ensure_include(session.db(), "sub/a.ink", "sub/b.ink").expect("ensure");
+        let result = ensure_include(&session, "sub/a.ink", "sub/b.ink").expect("ensure");
         let after = applied("== a ==\n", &result.edit.expect("edit"));
         assert_eq!(after, "INCLUDE sub/b.ink\n== a ==\n");
     }
@@ -382,14 +382,14 @@ mod tests {
     #[test]
     fn ensure_include_current_not_found() {
         let session = session_with(&[("target.ink", "== t ==\n")]);
-        let err = ensure_include(session.db(), "missing.ink", "target.ink").unwrap_err();
+        let err = ensure_include(&session, "missing.ink", "target.ink").unwrap_err();
         assert_eq!(err, AutoImportError::CurrentNotFound("missing.ink".into()));
     }
 
     #[test]
     fn ensure_include_target_not_found() {
         let session = session_with(&[("main.ink", "== hub ==\n")]);
-        let err = ensure_include(session.db(), "main.ink", "missing.ink").unwrap_err();
+        let err = ensure_include(&session, "main.ink", "missing.ink").unwrap_err();
         assert_eq!(err, AutoImportError::TargetNotFound("missing.ink".into()));
     }
 }

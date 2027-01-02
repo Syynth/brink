@@ -871,7 +871,6 @@ dependencies = [
  "block2 0.6.2",
  "brink-analyzer",
  "brink-db",
- "brink-driver",
  "brink-environment",
  "brink-format",
  "brink-ide",

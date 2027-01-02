@@ -2,13 +2,15 @@
 
 use super::*;
 use crate::fix::fixes_at;
-use crate::session::IdeSession;
+use brink_db::ProjectDb;
 
-fn session_with(path: &str, src: &str) -> IdeSession {
-    let mut session = IdeSession::new();
-    session.set_language_dialect(brink_db::Dialect::Brink);
-    session.update_source(path, src.to_string());
-    session.update_and_analyze(path, src.to_string());
+fn session_with(path: &str, src: &str) -> ProjectDb {
+    let mut session = ProjectDb::new();
+    session.set_analysis_options(brink_db::AnalysisOptions {
+        dialect: brink_db::Dialect::Brink,
+        ..brink_db::AnalysisOptions::default()
+    });
+    session.set_file(path, src.to_string());
     session
 }
 
@@ -25,10 +27,10 @@ fn applied(src: &str, fix: &Fix) -> String {
     out
 }
 
-fn one_fix_at(session: &IdeSession, path: &str, needle: &str, src: &str) -> Fix {
+fn one_fix_at(session: &ProjectDb, path: &str, needle: &str, src: &str) -> Fix {
     let file = session.file_id(path).expect("file id");
     let off = u32::try_from(src.find(needle).expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let mut fixes = fixes_at(&cx, file, off);
     assert_eq!(
         fixes.len(),
@@ -45,7 +47,7 @@ fn one_fix_at(session: &IdeSession, path: &str, needle: &str, src: &str) -> Fix 
 fn assert_clears_e095(path: &str, patched: &str) {
     let after = session_with(path, patched);
     let file = after.file_id(path).expect("file id");
-    let diags = after.db().diagnostics(file).expect("diagnostics");
+    let diags = after.diagnostics(file).expect("diagnostics");
     assert!(
         diags.iter().all(|d| d.code != DiagnosticCode::E095),
         "{diags:?}"
@@ -163,7 +165,7 @@ fn a_was_naming_a_different_old_name_raises_no_e095_and_offers_no_fix() {
     let src = "=== greet ===\n#@was(oldGreet)\nHello!\n-> DONE\n";
     let session = session_with("test.ink", src);
     let file = session.file_id("test.ink").expect("file id");
-    let diags = session.db().diagnostics(file).expect("diagnostics");
+    let diags = session.diagnostics(file).expect("diagnostics");
     assert!(
         diags.iter().all(|d| d.code != DiagnosticCode::E095),
         "a different old name must not raise E095: {diags:?}"
@@ -178,13 +180,15 @@ fn no_fix_on_the_native_surface() {
     // against a native file id rather than relying on the diagnostic
     // never existing, so a future change that somehow raised E095 on a
     // native file could not silently earn an unsafe fix.
-    let mut session = IdeSession::new();
-    session.set_language_dialect(brink_db::Dialect::Brink);
+    let mut session = ProjectDb::new();
+    session.set_analysis_options(brink_db::AnalysisOptions {
+        dialect: brink_db::Dialect::Brink,
+        ..brink_db::AnalysisOptions::default()
+    });
     let src = "flow greet() {\n  Hello!\n  -> END\n}\n";
-    session.update_source("test.brink", src.to_string());
-    session.update_and_analyze("test.brink", src.to_string());
+    session.set_file("test.brink", src.to_string());
     let file = session.file_id("test.brink").expect("file id");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let fake = Diagnostic {
         file,
         range: rowan::TextRange::new(0.into(), 4.into()),
@@ -206,7 +210,7 @@ fn no_fix_when_the_diagnostic_range_matches_no_tag_line() {
     let src = "=== greet ===\n#@was(greet)\nHello!\n-> DONE\n";
     let session = session_with("test.ink", src);
     let file = session.file_id("test.ink").expect("file id");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let fake = Diagnostic {
         file,
         range: rowan::TextRange::new(0.into(), 1.into()),

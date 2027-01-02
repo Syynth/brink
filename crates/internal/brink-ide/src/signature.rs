@@ -235,16 +235,16 @@ pub fn argument_value_completions(
 
 #[cfg(test)]
 mod tests {
-    use crate::session::IdeSession;
+    use brink_db::ProjectDb;
 
     use super::{signature_help, signature_help_with_builtins};
 
     #[test]
     fn signature_help_shows_inline_types() {
         let src = "/// @param item {bool}\n/// @returns {bool}\nEXTERNAL holds(item)\n~ temp x = holds(true)\n-> END\n";
-        let mut session = IdeSession::new();
-        session.update_and_analyze("test.ink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        session.set_file("test.ink", src.to_string());
+        let analysis = session.analysis();
 
         let offset = src.find("holds(true)").expect("call present") + 6; // inside parens
         let sig = signature_help(analysis, src, offset).expect("signature");
@@ -264,9 +264,9 @@ mod tests {
 ~ temp x = damage(3)
 -> END
 ";
-        let mut session = IdeSession::new();
-        session.update_and_analyze("test.ink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        session.set_file("test.ink", src.to_string());
+        let analysis = session.analysis();
 
         let offset = src.find("damage(3)").expect("call present") + 7; // inside parens
         let sig = signature_help(analysis, src, offset).expect("signature");
@@ -286,51 +286,54 @@ mod tests {
         };
 
         let src = "EXTERNAL set_switch(id, on)\n~ set_switch(5, true)\n-> END\n";
-        let mut session = IdeSession::new();
-        session.update_and_analyze("test.ink", src.to_string());
-        session.set_host_manifest(HostManifest {
-            markup: Vec::new(),
-            externals: vec![ManifestExternal {
-                name: "set_switch".into(),
-                params: vec![
-                    ManifestParam {
-                        name: "id".into(),
-                        ty: TypeRef("switch_id".into()),
-                    },
-                    ManifestParam {
-                        name: "on".into(),
-                        ty: TypeRef("bool".into()),
-                    },
-                ],
-                returns: TypeRef::default(),
-                kind: ExternalKind::Effect,
-                doc: None,
-
-                widgets: vec![],
-                path: Vec::new(),
-            }],
-            types: vec![SemanticTypeDef {
-                name: "switch_id".into(),
-                base: BaseType::Int,
-                constraint: None,
-                values: Some(ValueSource::Static {
-                    items: vec![
-                        ValueItem {
-                            value: "5".into(),
-                            label: "HarborGate".into(),
-                            detail: Some("Switch #5".into()),
+        let mut session = ProjectDb::new();
+        session.set_file("test.ink", src.to_string());
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            host_manifest: Some(HostManifest {
+                markup: Vec::new(),
+                externals: vec![ManifestExternal {
+                    name: "set_switch".into(),
+                    params: vec![
+                        ManifestParam {
+                            name: "id".into(),
+                            ty: TypeRef("switch_id".into()),
                         },
-                        ValueItem {
-                            value: "9".into(),
-                            label: "Vault".into(),
-                            detail: None,
+                        ManifestParam {
+                            name: "on".into(),
+                            ty: TypeRef("bool".into()),
                         },
                     ],
-                }),
-                widget: None,
-            }],
+                    returns: TypeRef::default(),
+                    kind: ExternalKind::Effect,
+                    doc: None,
+
+                    widgets: vec![],
+                    path: Vec::new(),
+                }],
+                types: vec![SemanticTypeDef {
+                    name: "switch_id".into(),
+                    base: BaseType::Int,
+                    constraint: None,
+                    values: Some(ValueSource::Static {
+                        items: vec![
+                            ValueItem {
+                                value: "5".into(),
+                                label: "HarborGate".into(),
+                                detail: Some("Switch #5".into()),
+                            },
+                            ValueItem {
+                                value: "9".into(),
+                                label: "Vault".into(),
+                                detail: None,
+                            },
+                        ],
+                    }),
+                    widget: None,
+                }],
+            }),
+            ..session.analysis_options().clone()
         });
-        let analysis = session.analysis().expect("analysis");
+        let analysis = session.analysis();
 
         // Cursor in the first arg slot (id: switch_id) → the labelled values.
         let id_offset = src.find("set_switch(").expect("call") + "set_switch(".len();
@@ -355,33 +358,36 @@ mod tests {
         };
 
         let src = "EXTERNAL face(dir)\n~ face(\"north\")\n-> END\n";
-        let mut session = IdeSession::new();
-        session.update_and_analyze("test.ink", src.to_string());
-        session.set_host_manifest(HostManifest {
-            markup: Vec::new(),
-            externals: vec![ManifestExternal {
-                name: "face".into(),
-                params: vec![ManifestParam {
-                    name: "dir".into(),
-                    ty: TypeRef("direction".into()),
+        let mut session = ProjectDb::new();
+        session.set_file("test.ink", src.to_string());
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            host_manifest: Some(HostManifest {
+                markup: Vec::new(),
+                externals: vec![ManifestExternal {
+                    name: "face".into(),
+                    params: vec![ManifestParam {
+                        name: "dir".into(),
+                        ty: TypeRef("direction".into()),
+                    }],
+                    returns: TypeRef::default(),
+                    kind: ExternalKind::Effect,
+                    doc: None,
+                    widgets: vec![],
+                    path: Vec::new(),
                 }],
-                returns: TypeRef::default(),
-                kind: ExternalKind::Effect,
-                doc: None,
-                widgets: vec![],
-                path: Vec::new(),
-            }],
-            types: vec![SemanticTypeDef {
-                name: "direction".into(),
-                base: BaseType::String,
-                constraint: Some(Constraint::Enum {
-                    values: vec!["north".into(), "south".into(), "say \"hi\"".into()],
-                }),
-                values: None,
-                widget: None,
-            }],
+                types: vec![SemanticTypeDef {
+                    name: "direction".into(),
+                    base: BaseType::String,
+                    constraint: Some(Constraint::Enum {
+                        values: vec!["north".into(), "south".into(), "say \"hi\"".into()],
+                    }),
+                    values: None,
+                    widget: None,
+                }],
+            }),
+            ..session.analysis_options().clone()
         });
-        let analysis = session.analysis().expect("analysis");
+        let analysis = session.analysis();
         let offset = src.find("face(\"").expect("call") + "face(".len();
         let values = super::argument_value_completions(analysis, src, offset, None);
         let got: Vec<(&str, &str)> = values
@@ -405,38 +411,41 @@ mod tests {
         };
 
         let src = "EXTERNAL set_weather(kind)\n~ set_weather(\"rain\")\n-> END\n";
-        let mut session = IdeSession::new();
-        session.update_and_analyze("test.ink", src.to_string());
+        let mut session = ProjectDb::new();
+        session.set_file("test.ink", src.to_string());
         let item = |value: &str, label: &str| ValueItem {
             value: value.into(),
             label: label.into(),
             detail: None,
         };
-        session.set_host_manifest(HostManifest {
-            markup: Vec::new(),
-            externals: vec![ManifestExternal {
-                name: "set_weather".into(),
-                params: vec![ManifestParam {
-                    name: "kind".into(),
-                    ty: TypeRef("weather".into()),
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            host_manifest: Some(HostManifest {
+                markup: Vec::new(),
+                externals: vec![ManifestExternal {
+                    name: "set_weather".into(),
+                    params: vec![ManifestParam {
+                        name: "kind".into(),
+                        ty: TypeRef("weather".into()),
+                    }],
+                    returns: TypeRef::default(),
+                    kind: ExternalKind::Presentation,
+                    doc: None,
+                    widgets: vec![],
+                    path: Vec::new(),
                 }],
-                returns: TypeRef::default(),
-                kind: ExternalKind::Presentation,
-                doc: None,
-                widgets: vec![],
-                path: Vec::new(),
-            }],
-            types: vec![SemanticTypeDef {
-                name: "weather".into(),
-                base: BaseType::String,
-                constraint: None,
-                values: Some(ValueSource::Static {
-                    items: vec![item("rain", "Rain"), item("\"fog\"", "Fog")],
-                }),
-                widget: None,
-            }],
+                types: vec![SemanticTypeDef {
+                    name: "weather".into(),
+                    base: BaseType::String,
+                    constraint: None,
+                    values: Some(ValueSource::Static {
+                        items: vec![item("rain", "Rain"), item("\"fog\"", "Fog")],
+                    }),
+                    widget: None,
+                }],
+            }),
+            ..session.analysis_options().clone()
         });
-        let analysis = session.analysis().expect("analysis");
+        let analysis = session.analysis();
         let offset = src.find("weather(\"").expect("call") + "weather(".len();
         let values: Vec<String> = super::argument_value_completions(analysis, src, offset, None)
             .into_iter()
@@ -457,37 +466,40 @@ mod tests {
         };
 
         let src = "EXTERNAL set_weather(kind)\n=== function set_weather(kind)\n~ return\n=== start ===\n~ set_weather(\"rain\")\n-> END\n";
-        let mut session = IdeSession::new();
-        session.update_and_analyze("test.ink", src.to_string());
-        session.set_host_manifest(HostManifest {
-            markup: Vec::new(),
-            externals: vec![ManifestExternal {
-                name: "set_weather".into(),
-                params: vec![ManifestParam {
-                    name: "kind".into(),
-                    ty: TypeRef("weather".into()),
-                }],
-                returns: TypeRef::default(),
-                kind: ExternalKind::Presentation,
-                doc: None,
-                widgets: vec![],
-                path: Vec::new(),
-            }],
-            types: vec![SemanticTypeDef {
-                name: "weather".into(),
-                base: BaseType::String,
-                constraint: None,
-                values: Some(ValueSource::Static {
-                    items: vec![ValueItem {
-                        value: "rain".into(),
-                        label: "Rain".into(),
-                        detail: None,
+        let mut session = ProjectDb::new();
+        session.set_file("test.ink", src.to_string());
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            host_manifest: Some(HostManifest {
+                markup: Vec::new(),
+                externals: vec![ManifestExternal {
+                    name: "set_weather".into(),
+                    params: vec![ManifestParam {
+                        name: "kind".into(),
+                        ty: TypeRef("weather".into()),
                     }],
-                }),
-                widget: None,
-            }],
+                    returns: TypeRef::default(),
+                    kind: ExternalKind::Presentation,
+                    doc: None,
+                    widgets: vec![],
+                    path: Vec::new(),
+                }],
+                types: vec![SemanticTypeDef {
+                    name: "weather".into(),
+                    base: BaseType::String,
+                    constraint: None,
+                    values: Some(ValueSource::Static {
+                        items: vec![ValueItem {
+                            value: "rain".into(),
+                            label: "Rain".into(),
+                            detail: None,
+                        }],
+                    }),
+                    widget: None,
+                }],
+            }),
+            ..session.analysis_options().clone()
         });
-        let analysis = session.analysis().expect("analysis");
+        let analysis = session.analysis();
         let offset = src.find("~ set_weather(\"").expect("call") + "~ set_weather(".len();
 
         let sig = super::signature_help(analysis, src, offset).expect("a signature");
@@ -504,7 +516,7 @@ mod tests {
             0.into(),
             rowan::TextSize::from(u32::try_from(src.len()).expect("small")),
         );
-        let hints = crate::inlay_hints::inlay_hints(analysis, session.db(), id, whole, None);
+        let hints = crate::inlay_hints::inlay_hints(analysis, &session, id, whole, None);
         assert!(
             hints.iter().any(|h| h.label.contains("Rain")),
             "the value label: {:?}",
@@ -520,45 +532,48 @@ mod tests {
         };
 
         let src = "EXTERNAL give_item(id)\n~ give_item(0)\n-> END\n";
-        let mut session = IdeSession::new();
-        session.update_and_analyze("test.ink", src.to_string());
+        let mut session = ProjectDb::new();
+        session.set_file("test.ink", src.to_string());
         // `item_id` is a HOST-source type — its values come from the cache, not
         // the manifest.
-        session.set_host_manifest(HostManifest {
-            markup: Vec::new(),
-            externals: vec![ManifestExternal {
-                name: "give_item".into(),
-                params: vec![ManifestParam {
-                    name: "id".into(),
-                    ty: TypeRef("item_id".into()),
-                }],
-                returns: TypeRef::default(),
-                kind: ExternalKind::Effect,
-                doc: None,
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            host_manifest: Some(HostManifest {
+                markup: Vec::new(),
+                externals: vec![ManifestExternal {
+                    name: "give_item".into(),
+                    params: vec![ManifestParam {
+                        name: "id".into(),
+                        ty: TypeRef("item_id".into()),
+                    }],
+                    returns: TypeRef::default(),
+                    kind: ExternalKind::Effect,
+                    doc: None,
 
-                widgets: vec![],
-                path: Vec::new(),
-            }],
-            types: vec![SemanticTypeDef {
-                name: "item_id".into(),
-                base: BaseType::Int,
-                constraint: None,
-                values: Some(ValueSource::Host),
-                widget: None,
-            }],
+                    widgets: vec![],
+                    path: Vec::new(),
+                }],
+                types: vec![SemanticTypeDef {
+                    name: "item_id".into(),
+                    base: BaseType::Int,
+                    constraint: None,
+                    values: Some(ValueSource::Host),
+                    widget: None,
+                }],
+            }),
+            ..session.analysis_options().clone()
         });
 
         let id_offset = src.find("give_item(").expect("call") + "give_item(".len();
 
         // With no host values pushed, the host source yields nothing.
         {
-            let analysis = session.analysis().expect("analysis");
+            let analysis = session.analysis();
             assert!(
                 super::argument_value_completions(
                     analysis,
                     src,
                     id_offset,
-                    Some(session.host_values())
+                    Some(&crate::HostValues::new())
                 )
                 .is_empty(),
                 "no host values pushed yet",
@@ -566,7 +581,7 @@ mod tests {
         }
 
         // After the host pushes a snapshot, the picker serves it.
-        session.set_host_values(crate::HostValues::from([(
+        let host_values = crate::HostValues::from([(
             "item_id".to_string(),
             vec![
                 ValueItem {
@@ -580,14 +595,10 @@ mod tests {
                     detail: Some("MP".into()),
                 },
             ],
-        )]));
-        let analysis = session.analysis().expect("analysis");
-        let values = super::argument_value_completions(
-            analysis,
-            src,
-            id_offset,
-            Some(session.host_values()),
-        );
+        )]);
+        let analysis = session.analysis();
+        let values =
+            super::argument_value_completions(analysis, src, id_offset, Some(&host_values));
         assert_eq!(values.len(), 2);
         assert_eq!(values[0].label, "Potion");
         assert_eq!(values[1].value, "1");
@@ -598,9 +609,9 @@ mod tests {
     #[test]
     fn stdlib_mutator_signature_help_shows_lvalue_rule_in_brink_dialect() {
         let src = "~ push(inventory, \"sword\")\n-> END\n";
-        let mut session = IdeSession::new();
-        session.update_and_analyze("test.ink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        session.set_file("test.ink", src.to_string());
+        let analysis = session.analysis();
 
         let offset = src.find("push(").expect("call present") + "push(".len();
         let sig =
@@ -615,9 +626,9 @@ mod tests {
     #[test]
     fn stdlib_signature_help_tracks_active_parameter() {
         let src = "~ insert(m, \"k\", 1)\n-> END\n";
-        let mut session = IdeSession::new();
-        session.update_and_analyze("test.ink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        session.set_file("test.ink", src.to_string());
+        let analysis = session.analysis();
 
         let offset = src.find("\"k\"").expect("second arg present");
         let sig =
@@ -630,9 +641,9 @@ mod tests {
     #[test]
     fn stdlib_signature_help_never_offered_in_strict_ink() {
         let src = "~ push(inventory, \"sword\")\n-> END\n";
-        let mut session = IdeSession::new();
-        session.update_and_analyze("test.ink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        session.set_file("test.ink", src.to_string());
+        let analysis = session.analysis();
 
         let offset = src.find("push(").expect("call present") + "push(".len();
         assert!(
@@ -654,9 +665,9 @@ mod tests {
 ~ temp x = push(1, 2)
 -> END
 ";
-        let mut session = IdeSession::new();
-        session.update_and_analyze("test.ink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        session.set_file("test.ink", src.to_string());
+        let analysis = session.analysis();
 
         let offset = src.rfind("push(1, 2)").expect("call present") + "push(".len();
         let sig =

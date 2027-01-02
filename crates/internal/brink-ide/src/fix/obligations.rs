@@ -19,16 +19,16 @@
 //! satisfied by the other.
 //!
 //! The `Suggested`/`Placeholder` obligation ([`assert_fix_discharges`]) stays
-//! here in full: it needs a live [`IdeSession`], not a compiled program.
+//! here in full: it needs a live [`ProjectDb`], not a compiled program.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use brink_db::{Dialect, TypePolicy};
+use brink_db::{AnalysisOptions, Change, Dialect, Found, LiveProject, ProjectDb, TypePolicy};
 use brink_ir::{Diagnostic, DiagnosticCode, FileId, Severity};
+use brink_project_config::CONFIG_FILE_NAME;
 
 use super::{FixCx, Fixer, fixes_for};
-use crate::session::IdeSession;
 use crate::structural_result::gate;
 
 /// A curated compilation plus the cursor the surface asks at.
@@ -42,19 +42,17 @@ pub(crate) struct FixFixture {
 }
 
 impl FixFixture {
-    fn session(&self) -> IdeSession {
-        let mut session = IdeSession::new();
-        session.set_language_dialect(self.dialect);
-        if let Some(types) = self.types {
-            session.set_type_policy(types);
-        }
+    fn db(&self) -> ProjectDb {
+        let mut db = ProjectDb::new();
+        db.set_analysis_options(AnalysisOptions {
+            dialect: self.dialect,
+            types: self.types,
+            ..AnalysisOptions::default()
+        });
         for (path, src) in &self.files {
-            session.update_source(path, src.clone());
+            db.set_file(path, src.clone());
         }
-        for (path, src) in &self.files {
-            session.update_and_analyze(path, src.clone());
-        }
-        session
+        db
     }
 }
 
@@ -68,7 +66,7 @@ fn offset_of(haystack: &str, needle: &str) -> u32 {
 /// Apply `edits` to the fixture's sources, returning the post-fix file set.
 fn apply(
     files: &[(&'static str, String)],
-    session: &IdeSession,
+    db: &ProjectDb,
     edits: &[crate::file_edit::FileEdit],
 ) -> Vec<(&'static str, String)> {
     // `FileId` is not `Ord`; group by its raw id so the order is stable.
@@ -79,8 +77,8 @@ fn apply(
     let mut patched: BTreeMap<&str, String> = BTreeMap::new();
     for (raw, mut file_edits) in by_file {
         let fid = FileId(raw);
-        let path = session.file_path(fid).expect("edit names a loaded file");
-        let src = session.source(fid).expect("edit names a loaded file");
+        let path = db.file_path(fid).expect("edit names a loaded file");
+        let src = db.source(fid).expect("edit names a loaded file");
         let mut out = src.to_owned();
         // Splice from the end so earlier offsets stay valid.
         file_edits.sort_by_key(|e| std::cmp::Reverse(e.range.start()));
@@ -108,15 +106,11 @@ fn apply(
 }
 
 /// How many diagnostics carrying `code` the whole compilation reports.
-fn count_code(
-    session: &IdeSession,
-    files: &[(&'static str, String)],
-    code: DiagnosticCode,
-) -> usize {
+fn count_code(db: &ProjectDb, files: &[(&'static str, String)], code: DiagnosticCode) -> usize {
     files
         .iter()
-        .filter_map(|(path, _)| session.file_id(path))
-        .filter_map(|fid| session.db().diagnostics(fid))
+        .filter_map(|(path, _)| db.file_id(path))
+        .filter_map(|fid| db.diagnostics(fid))
         .flat_map(<[Diagnostic]>::iter)
         .filter(|d| d.code == code)
         .count()
@@ -128,16 +122,13 @@ fn count_code(
 /// computes, reused here through [`gate`].
 pub(crate) fn assert_fix_discharges(fixer: &dyn Fixer, fixture: &FixFixture) {
     let code = fixer.code();
-    let session = fixture.session();
+    let db = fixture.db();
     let (path, offset) = fixture.at;
-    let file = session.file_id(path).expect("fixture file is loaded");
+    let file = db.file_id(path).expect("fixture file is loaded");
     let at = rowan::TextSize::from(offset);
 
     let target = {
-        let diagnostics = session
-            .db()
-            .diagnostics(file)
-            .expect("fixture file has diagnostics");
+        let diagnostics = db.diagnostics(file).expect("fixture file has diagnostics");
         let found = diagnostics
             .iter()
             .find(|d| d.code == code && d.range.contains_inclusive(at));
@@ -149,7 +140,7 @@ pub(crate) fn assert_fix_discharges(fixer: &dyn Fixer, fixture: &FixFixture) {
         found.expect("just asserted above").clone()
     };
 
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&db);
     let offered = fixes_for(&cx, &target);
     assert!(
         !offered.is_empty(),
@@ -164,7 +155,7 @@ pub(crate) fn assert_fix_discharges(fixer: &dyn Fixer, fixture: &FixFixture) {
     );
 
     // No new error (§3). The op-agnostic gate overlays the edits and diffs.
-    let introduced = gate(session.db(), &fix.edits);
+    let introduced = gate(&db, &fix.edits);
     let errors: Vec<&crate::structural_result::IntroducedDiagnostic> = introduced
         .iter()
         .filter(|d| d.severity == Severity::Error)
@@ -176,16 +167,16 @@ pub(crate) fn assert_fix_discharges(fixer: &dyn Fixer, fixture: &FixFixture) {
     );
 
     // The diagnostic is gone (§3). Re-analyze the patched compilation.
-    let before = count_code(&session, &fixture.files, code);
-    let patched = apply(&fixture.files, &session, &fix.edits);
+    let before = count_code(&db, &fixture.files, code);
+    let patched = apply(&fixture.files, &db, &fix.edits);
     let after_fixture = FixFixture {
         files: patched,
         dialect: fixture.dialect,
         types: fixture.types,
         at: fixture.at,
     };
-    let after_session = after_fixture.session();
-    let after = count_code(&after_session, &after_fixture.files, code);
+    let after_db = after_fixture.db();
+    let after = count_code(&after_db, &after_fixture.files, code);
     assert!(
         after < before,
         "{} did not discharge its own diagnostic ({before} before, {after} after)",
@@ -302,33 +293,32 @@ pub(crate) fn assert_fixture_matches_fixer(fixer: &dyn Fixer) {
     let code = fixer.code();
     let fixture = load_disk_fixture(code.as_str());
 
-    // The same seam a real project reaches the analyzer through: sources
-    // first, then the `brink.toml`-resolved `AnalysisOptions` (issue #2885 —
-    // a bare session defaults to `Dialect::StrictInk`, which is not what any
-    // of these fixtures runs under), then one analyze pass per file.
-    let mut session = IdeSession::new();
-    for (name, text) in &fixture.support {
-        session.update_source(name, text.clone());
-    }
-    let entry = session.update_source(&fixture.entry_name, fixture.before.clone());
-    if let Some(toml) = &fixture.config {
-        let parsed = brink_project_config::parse_str(toml);
-        assert!(
-            parsed.is_ok(),
-            "{}'s brink.toml must parse: {:?}",
-            code.as_str(),
-            parsed.err()
-        );
-        let (config, _warnings) = parsed.expect("just asserted above");
-        let _ = session.apply_project_config(&config, None);
-    }
-    for (name, text) in &fixture.support {
-        session.update_and_analyze(name, text.clone());
-    }
-    session.update_and_analyze(&fixture.entry_name, fixture.before.clone());
+    // With its `brink.toml`, because the default dialect isn't what these
+    // fixtures run under (#2885).
+    let config = fixture.config.iter();
+    let files = config.map(|text| (CONFIG_FILE_NAME, text));
+    let files = files.chain(fixture.support.iter().map(|(name, text)| (&name[..], text)));
+    let mut project = LiveProject::new();
+    project.apply(
+        files
+            .chain([(&fixture.entry_name[..], &fixture.before)])
+            .map(|(path, text)| Change::OnDisk {
+                path: path.to_owned(),
+                found: Found::Text(text.clone()),
+            }),
+    );
+    let settings = project.settings();
+    assert!(
+        settings.error.is_none(),
+        "{}'s brink.toml must parse: {:?}",
+        code.as_str(),
+        settings.error
+    );
+    let db = project.db();
+    let entry = db.file_id(&fixture.entry_name).expect("it's loaded");
 
     let target = {
-        let diagnostics = session.db().diagnostics(entry);
+        let diagnostics = db.diagnostics(entry);
         assert!(
             diagnostics.is_some(),
             "{}'s before.* produced no diagnostics at all",
@@ -345,7 +335,7 @@ pub(crate) fn assert_fixture_matches_fixer(fixer: &dyn Fixer) {
         found.expect("just asserted above").clone()
     };
 
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(db);
     let offered = fixes_for(&cx, &target);
     assert!(
         !offered.is_empty(),

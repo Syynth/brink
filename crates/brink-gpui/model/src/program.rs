@@ -4,11 +4,12 @@
 //!
 //! Compile-bound, not session-bound (`docs/studio-shell-spec.md` §4): it
 //! exists the moment a compile lands, with or without a running story.
-//! The compile is the same memoized `IdeSession::compile` the play session
+//! The compile is the same memoized compile the play session
 //! uses, under the same entry rule.
 
+use crate::story::{NoStory, compile};
+use brink_db::LiveProject;
 use brink_ide::program_model::ProgramModel;
-use brink_ide::session::IdeSession;
 use brink_intl::LinesJson;
 use serde::Deserialize;
 
@@ -22,7 +23,7 @@ pub struct ProgramReport {
 
 #[derive(Debug, Clone)]
 pub enum ProgramStatus {
-    /// Nothing names the story's start (see `play::entry_file`).
+    /// Nothing names the story's start (see `story::start_file`).
     NoEntry,
     /// The project has errors, so there is no program. `code: message`
     /// each; Problems has the positions.
@@ -66,42 +67,23 @@ pub struct SizeScope {
 }
 
 /// Compile and read the program.
-pub fn report(session: &mut IdeSession, entry: Option<&str>, files: &[String]) -> ProgramReport {
-    let Some(entry) = crate::play::entry_file(entry, files) else {
-        return ProgramReport {
-            entry: None,
-            status: ProgramStatus::NoEntry,
-        };
-    };
-    let entry_name = Some(entry.to_owned());
-    let options = session.db().analysis_options().clone();
-    let product = match session.compile(entry, &options) {
-        Ok(product) => product,
-        Err(e) => {
+pub fn report(project: &mut LiveProject) -> ProgramReport {
+    let (entry, data) = match compile(project, false) {
+        Ok(story) => story,
+        Err(NoStory::NoEntry) => {
             return ProgramReport {
-                entry: entry_name,
-                status: ProgramStatus::Errors(vec![e.to_string()]),
+                entry: None,
+                status: ProgramStatus::NoEntry,
+            };
+        }
+        Err(NoStory::Errors { entry, messages }) => {
+            return ProgramReport {
+                entry: Some(entry),
+                status: ProgramStatus::Errors(messages),
             };
         }
     };
-    if !product.errors.is_empty() {
-        return ProgramReport {
-            entry: entry_name,
-            status: ProgramStatus::Errors(
-                product
-                    .errors
-                    .iter()
-                    .map(|d| format!("{}: {}", d.code.as_str(), d.message))
-                    .collect(),
-            ),
-        };
-    }
-    let Some(data) = product.story else {
-        return ProgramReport {
-            entry: entry_name,
-            status: ProgramStatus::Errors(vec!["the compiler produced no story".to_owned()]),
-        };
-    };
+    let entry_name = Some(entry);
     let model = brink_ide::program_model::build(&data);
     let lines = brink_intl::export_lines(&data, data.source_checksum);
     // The size report measures the file, so the file is written.

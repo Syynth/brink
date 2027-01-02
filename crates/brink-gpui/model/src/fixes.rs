@@ -24,8 +24,9 @@
 //! `effective_severity` answers `None` for — is skipped, so no surface offers,
 //! counts or applies a fix for a problem with no row.
 
+use brink_db::LiveProject;
+use brink_ide::OpenFile;
 use brink_ide::fix::{Applicability, FixCx, FixPolicy, Select, collect, fixes_for, hidden_codes};
-use brink_ide::session::IdeSession;
 use brink_ir::FileId;
 
 use crate::query::{Location, TextEdit};
@@ -113,31 +114,31 @@ pub struct FixAllReport {
 /// The project's `[fix]` table as the fixers' policy — `brink-web`'s
 /// `fix_policy` without the app ceiling (§6.2's setting is not in the native
 /// studio yet).
-fn policy(session: &IdeSession) -> FixPolicy {
-    FixPolicy::from_table(&session.project_settings().fix, None)
+fn policy(project: &LiveProject) -> FixPolicy {
+    FixPolicy::of(project, None)
 }
 
 /// The safe fixes of the diagnostics that the Problems panel shows.
-fn safe_fixes(session: &IdeSession) -> Select {
-    let hidden = hidden_codes(session.lint_policy());
+fn safe_fixes(project: &LiveProject) -> Select {
+    let hidden = hidden_codes(&project.settings().options.lints);
     Select::all()
         .excluding_codes(hidden)
         .with_tiers(vec![Applicability::Safe])
 }
 
 /// The batch selection: safe fixes only, over the compilation or one file.
-fn batch_select(session: &IdeSession, scope: &FixScope) -> Option<Select> {
-    let select = safe_fixes(session);
+fn batch_select(project: &LiveProject, scope: &FixScope) -> Option<Select> {
+    let select = safe_fixes(project);
     Some(match scope {
         FixScope::Project => select,
-        FixScope::File(path) => select.in_file(session.file_id(path)?),
+        FixScope::File(path) => select.in_file(project.db().file_id(path)?),
     })
 }
 
 /// A file's diagnostics as the Problems panel shows them: suppressions
 /// applied, `[lints] allow` codes dropped.
-fn visible_diagnostics(session: &IdeSession, file: FileId) -> Vec<brink_ir::Diagnostic> {
-    let db = session.db();
+fn visible_diagnostics(project: &LiveProject, file: FileId) -> Vec<brink_ir::Diagnostic> {
+    let db = project.db();
     let (Some(raw), Some(source)) = (db.diagnostics(file), db.source(file)) else {
         return Vec::new();
     };
@@ -145,20 +146,20 @@ fn visible_diagnostics(session: &IdeSession, file: FileId) -> Vec<brink_ir::Diag
         Some(sup) => brink_ir::suppressions::apply_suppressions(file, source, raw.to_vec(), sup),
         None => raw.to_vec(),
     };
-    let lints = session.lint_policy();
+    let lints = &project.settings().options.lints;
     unsuppressed
         .into_iter()
         .filter(|d| brink_db::effective_severity(d.code, lints).is_some())
         .collect()
 }
 
-fn plan(session: &IdeSession, fix: brink_ide::fix::Fix) -> Option<FixPlan> {
-    let db = session.db();
+fn plan(project: &LiveProject, fix: brink_ide::fix::Fix) -> Option<FixPlan> {
+    let db = project.db();
     let mut edits = Vec::with_capacity(fix.edits.len());
     for e in &fix.edits {
         // A fix into a file the author cannot see (the mounted stdlib) is
         // not applicable; a fix that names a retired file is stale.
-        if session.is_mounted_std(e.file) {
+        if project.db().is_library_file(e.file) {
             return None;
         }
         edits.push(TextEdit {
@@ -187,15 +188,15 @@ fn plan(session: &IdeSession, fix: brink_ide::fix::Fix) -> Option<FixPlan> {
 
 /// Every fix for every visible diagnostic covering `offset` — the cursor
 /// menu. `None` when the file is not in the session.
-pub(crate) fn fixes_at(session: &IdeSession, path: &str, offset: u32) -> Option<Vec<FixPlan>> {
-    let file = session.file_id(path)?;
-    let source = session.source(file)?;
+pub(crate) fn fixes_at(project: &LiveProject, path: &str, offset: u32) -> Option<Vec<FixPlan>> {
+    let file = project.db().file_id(path)?;
+    let source = project.db().source(file)?;
     let at = rowan::TextSize::from(crate::query::clamp_offset(source, offset));
-    let policy = policy(session);
-    let cx = FixCx::new(session.db());
+    let policy = policy(project);
+    let cx = FixCx::new(project.db());
     let mut seen: Vec<(String, String, Vec<TextEdit>)> = Vec::new();
     let mut out = Vec::new();
-    for d in visible_diagnostics(session, file)
+    for d in visible_diagnostics(project, file)
         .iter()
         .filter(|d| d.range.contains_inclusive(at))
     {
@@ -203,7 +204,7 @@ pub(crate) fn fixes_at(session: &IdeSession, path: &str, offset: u32) -> Option<
             if !policy.offers(fix.code, fix.applicability) {
                 continue;
             }
-            let Some(plan) = plan(session, fix) else {
+            let Some(plan) = plan(project, fix) else {
                 continue;
             };
             // One site can carry several diagnostics of one code whose one
@@ -220,26 +221,26 @@ pub(crate) fn fixes_at(session: &IdeSession, path: &str, offset: u32) -> Option<
 }
 
 /// Every offered fix in the compilation, plus the batch count.
-pub(crate) fn offers(session: &IdeSession) -> FixOffers {
-    let policy = policy(session);
-    let db = session.db();
+pub(crate) fn offers(project: &LiveProject) -> FixOffers {
+    let policy = policy(project);
+    let db = project.db();
     let cx = FixCx::new(db);
     let select = Select::all();
     let mut out = Vec::new();
     for file in select.files(db) {
-        if session.is_mounted_std(file) {
+        if project.db().is_library_file(file) {
             continue;
         }
         let Some(path) = db.file_path(file).map(str::to_owned) else {
             continue;
         };
-        for d in &visible_diagnostics(session, file) {
+        for d in &visible_diagnostics(project, file) {
             for fix in fixes_for(&cx, d) {
                 if !policy.offers(fix.code, fix.applicability) {
                     continue;
                 }
                 let batchable = policy.admits(fix.code, fix.applicability);
-                let Some(fix) = plan(session, fix) else {
+                let Some(fix) = plan(project, fix) else {
                     continue;
                 };
                 out.push(FixOffer {
@@ -253,7 +254,7 @@ pub(crate) fn offers(session: &IdeSession) -> FixOffers {
             }
         }
     }
-    let batchable = collect(&cx, &safe_fixes(session), &policy).len();
+    let batchable = collect(&cx, &safe_fixes(project), &policy).len();
     FixOffers {
         offers: out,
         batchable,
@@ -262,9 +263,9 @@ pub(crate) fn offers(session: &IdeSession) -> FixOffers {
 
 /// Run the batch to its fixpoint and answer the text it produced. `None` when a file scope names a file the
 /// session does not hold.
-pub(crate) fn fix_all(session: &IdeSession, scope: &FixScope) -> Option<FixAllReport> {
-    let select = batch_select(session, scope)?;
-    let policy = policy(session);
+pub(crate) fn fix_all(project: &LiveProject, scope: &FixScope) -> Option<FixAllReport> {
+    let select = batch_select(project, scope)?;
+    let policy = policy(project);
 
     // Cheap bail before a whole-compilation pass whose answer is fixed:
     // sound because a fixer's per-instance tier never exceeds its declared
@@ -277,7 +278,7 @@ pub(crate) fn fix_all(session: &IdeSession, scope: &FixScope) -> Option<FixAllRe
     }
 
     let max_rounds = brink_ide::fix::DEFAULT_MAX_ROUNDS;
-    let report = brink_ide::fix::fix_all(session.db(), &select, &policy, max_rounds);
+    let report = brink_ide::fix::fix_all(project.db(), &select, &policy, max_rounds);
     Some(FixAllReport {
         files: report.files.into_iter().collect(),
         applied: report.applied.len(),
@@ -300,8 +301,8 @@ pub struct Refactor {
 }
 
 /// The refactors at `offset`.
-pub(crate) fn refactors(session: &IdeSession, path: &str, offset: u32) -> Option<Vec<Refactor>> {
-    let file = session.open_file(path)?;
+pub(crate) fn refactors(project: &LiveProject, path: &str, offset: u32) -> Option<Vec<Refactor>> {
+    let file = OpenFile::at(project, path)?;
     let at = crate::query::clamp_offset(file.source(), offset) as usize;
     Some(
         brink_ide::code_actions::code_actions(file, at)
@@ -338,8 +339,8 @@ pub(crate) fn refactors(session: &IdeSession, path: &str, offset: u32) -> Option
 }
 
 /// The file's new text after a refactor, or `None` when it changes nothing.
-pub(crate) fn resolve_refactor(session: &IdeSession, path: &str, data: &str) -> Option<String> {
-    let file = session.open_file(path)?;
+pub(crate) fn resolve_refactor(project: &LiveProject, path: &str, data: &str) -> Option<String> {
+    let file = OpenFile::at(project, path)?;
     let data: brink_ide::code_actions::CodeActionData = serde_json::from_str(data).ok()?;
     brink_ide::code_actions::resolve_code_action(file, &data)
 }

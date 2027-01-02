@@ -9,26 +9,29 @@
 //! multi-edit fix, a cross-file fix) are properties of the planner, not of any
 //! one fixer — but they call the same [`plan`] the batch road runs.
 
-use brink_db::{AnalysisOptions, Dialect};
+use brink_db::Dialect;
 use rowan::TextSize;
 
 use super::*;
 use crate::fix::{Applicability, FixMode};
-use crate::session::IdeSession;
+use brink_db::ProjectDb;
 
 // ── Fixtures ─────────────────────────────────────────────────────────
 
 const QUEST: &str = "#@module(quest)\n== ambush ==\n#@public\nGotcha!\n-> DONE\n";
 const MARKET: &str = "#@module(market)\n== barter ==\n#@public\nDeal.\n-> DONE\n";
 
-fn session(files: &[(&str, &str)]) -> IdeSession {
-    let mut session = IdeSession::new();
-    session.set_language_dialect(Dialect::Brink);
+fn session(files: &[(&str, &str)]) -> ProjectDb {
+    let mut session = ProjectDb::new();
+    session.set_analysis_options(brink_db::AnalysisOptions {
+        dialect: Dialect::Brink,
+        ..brink_db::AnalysisOptions::default()
+    });
     for (path, src) in files {
-        session.update_source(path, (*src).to_owned());
+        session.set_file(path, (*src).to_owned());
     }
     for (path, src) in files {
-        session.update_and_analyze(path, (*src).to_owned());
+        session.set_file(path, (*src).to_owned());
     }
     session
 }
@@ -48,7 +51,7 @@ const TOWN_BEFORE: &str = "#@module(town)\nINCLUDE quest.ink\nINCLUDE market.ink
 const TOWN_AFTER: &str = "#@module(town)\nINCLUDE quest.ink\nINCLUDE market.ink\nIMPORT { ambush } FROM quest\nIMPORT { barter } FROM market\n== square ==\nHi\n* [Fight] -> ambush\n* [Trade] -> barter\n";
 
 /// Two `E025`s in **one** file, so their two fixes collide.
-fn two_imports_one_file() -> IdeSession {
+fn two_imports_one_file() -> ProjectDb {
     session(&[
         ("quest.ink", QUEST),
         ("market.ink", MARKET),
@@ -61,7 +64,7 @@ fn two_imports_one_file() -> IdeSession {
 const ORPHAN: &str = "#@module(orphan)\n== isolated ==\nHi\n* [Go] -> ambush\n";
 
 /// One `E025` in each of two files, one per surface — the cross-file round.
-fn one_import_each_file() -> IdeSession {
+fn one_import_each_file() -> ProjectDb {
     session(&[
         ("quest.ink", QUEST),
         ("town.ink", "#@module(town)\n== square ==\nHi\n-> ambush\n"),
@@ -78,29 +81,29 @@ fn promoted() -> FixPolicy {
 
 /// Make the fixes, and go on with the project that they give.
 fn fix_and_keep(
-    session: &mut IdeSession,
+    session: &mut ProjectDb,
     select: &Select,
     policy: &FixPolicy,
     max_rounds: u8,
 ) -> Report {
-    let report = fix_all(session.db(), select, policy, max_rounds);
+    let report = fix_all(&session, select, policy, max_rounds);
     for (path, text) in &report.files {
-        session.update_and_analyze(path, text.clone());
+        session.set_file(path, text.clone());
     }
     report
 }
 
-fn e025_count(session: &IdeSession, paths: &[&str]) -> usize {
+fn e025_count(session: &ProjectDb, paths: &[&str]) -> usize {
     paths
         .iter()
         .filter_map(|p| session.file_id(p))
-        .filter_map(|f| session.db().diagnostics(f))
+        .filter_map(|f| session.diagnostics(f))
         .flatten()
         .filter(|d| d.code == DiagnosticCode::E025)
         .count()
 }
 
-fn edit_shape(round: &Round, session: &IdeSession) -> Vec<(String, u32, String)> {
+fn edit_shape(round: &Round, session: &ProjectDb) -> Vec<(String, u32, String)> {
     round
         .edits
         .iter()
@@ -133,7 +136,7 @@ fn the_two_import_fixture_really_reports_two_e025s() {
 #[test]
 fn a_round_drops_a_fix_whose_edit_touches_a_kept_one() {
     let session = two_imports_one_file();
-    let round = apply_round(&FixCx::new(session.db()), &Select::all(), &promoted());
+    let round = apply_round(&FixCx::new(&session), &Select::all(), &promoted());
 
     assert_eq!(round.applied.len(), 1, "one of the two imports is kept");
     assert_eq!(
@@ -265,7 +268,7 @@ fn the_author_is_left_with_both_imports_written_out() {
 #[test]
 fn one_round_fixes_both_surfaces_across_files() {
     let mut session = one_import_each_file();
-    let round = apply_round(&FixCx::new(session.db()), &Select::all(), &promoted());
+    let round = apply_round(&FixCx::new(&session), &Select::all(), &promoted());
 
     assert_eq!(round.applied.len(), 2, "no collision: different files");
     assert!(
@@ -316,12 +319,12 @@ fn one_round_fixes_both_surfaces_across_files() {
 #[test]
 fn the_edit_order_is_deterministic() {
     let session = one_import_each_file();
-    let first = apply_round(&FixCx::new(session.db()), &Select::all(), &promoted());
-    let second = apply_round(&FixCx::new(session.db()), &Select::all(), &promoted());
+    let first = apply_round(&FixCx::new(&session), &Select::all(), &promoted());
+    let second = apply_round(&FixCx::new(&session), &Select::all(), &promoted());
     assert_eq!(edit_shape(&first, &session), edit_shape(&second, &session));
 
     let rebuilt = one_import_each_file();
-    let third = apply_round(&FixCx::new(rebuilt.db()), &Select::all(), &promoted());
+    let third = apply_round(&FixCx::new(&rebuilt), &Select::all(), &promoted());
     assert_eq!(edit_shape(&first, &session), edit_shape(&third, &rebuilt));
 }
 
@@ -330,7 +333,7 @@ fn the_edit_order_is_deterministic() {
 #[test]
 fn a_rounds_edits_come_back_sorted_by_file_then_offset() {
     let session = one_import_each_file();
-    let round = apply_round(&FixCx::new(session.db()), &Select::all(), &promoted());
+    let round = apply_round(&FixCx::new(&session), &Select::all(), &promoted());
     let keys: Vec<(FileId, TextSize)> = round
         .edits
         .iter()
@@ -348,7 +351,7 @@ fn a_rounds_edits_come_back_sorted_by_file_then_offset() {
 #[test]
 fn the_default_policy_batches_no_suggested_fix() {
     let session = two_imports_one_file();
-    let round = apply_round(&FixCx::new(session.db()), &Select::all(), &FixPolicy::new());
+    let round = apply_round(&FixCx::new(&session), &Select::all(), &FixPolicy::new());
     assert!(round.applied.is_empty(), "{:?}", round.applied);
     assert!(round.edits.is_empty());
 }
@@ -359,7 +362,7 @@ fn an_off_code_is_not_batched() {
     let session = two_imports_one_file();
     let policy = FixPolicy::new().with(DiagnosticCode::E025, FixMode::Off);
     let select = Select::all().with_codes(vec![DiagnosticCode::E025]);
-    let round = apply_round(&FixCx::new(session.db()), &select, &policy);
+    let round = apply_round(&FixCx::new(&session), &select, &policy);
     assert!(round.applied.is_empty(), "{:?}", round.applied);
 }
 
@@ -370,7 +373,7 @@ fn select_codes_restricts_the_selection() {
     let session = two_imports_one_file();
     let policy = promoted().with(DiagnosticCode::E081, FixMode::Auto);
     let select = Select::all().with_codes(vec![DiagnosticCode::E081]);
-    let round = apply_round(&FixCx::new(session.db()), &select, &policy);
+    let round = apply_round(&FixCx::new(&session), &select, &policy);
     assert!(round.applied.is_empty(), "no E081 in this compilation");
 }
 
@@ -379,14 +382,14 @@ fn select_codes_restricts_the_selection() {
 fn select_tiers_filters_on_the_offered_fix() {
     let session = two_imports_one_file();
     let safe_only = Select::all().with_tiers(vec![Applicability::Safe]);
-    let round = apply_round(&FixCx::new(session.db()), &safe_only, &promoted());
+    let round = apply_round(&FixCx::new(&session), &safe_only, &promoted());
     assert!(
         round.applied.is_empty(),
         "the E025 fix is Suggested, so a Safe-only selection skips it"
     );
 
     let suggested = Select::all().with_tiers(vec![Applicability::Suggested]);
-    let round = apply_round(&FixCx::new(session.db()), &suggested, &promoted());
+    let round = apply_round(&FixCx::new(&session), &suggested, &promoted());
     assert_eq!(round.applied.len(), 1);
 }
 
@@ -399,7 +402,7 @@ fn select_in_file_picks_up_only_that_files_diagnostics() {
         .file_id("market/barter.brink")
         .expect("fixture file is loaded");
     let select = Select::all().in_file(native);
-    let round = apply_round(&FixCx::new(session.db()), &select, &promoted());
+    let round = apply_round(&FixCx::new(&session), &select, &promoted());
 
     assert_eq!(round.applied.len(), 1);
     assert_eq!(round.applied[0].file, native);
@@ -447,7 +450,7 @@ fn select_at_offset_narrows_to_the_squiggle() {
 
     let hit = Select::all().at_offset(town, TextSize::from(on));
     assert_eq!(
-        apply_round(&FixCx::new(session.db()), &hit, &promoted())
+        apply_round(&FixCx::new(&session), &hit, &promoted())
             .applied
             .len(),
         1
@@ -455,7 +458,7 @@ fn select_at_offset_narrows_to_the_squiggle() {
 
     let miss = Select::all().at_offset(town, TextSize::from(0));
     assert!(
-        apply_round(&FixCx::new(session.db()), &miss, &promoted())
+        apply_round(&FixCx::new(&session), &miss, &promoted())
             .applied
             .is_empty(),
         "offset 0 is the `#@module` header, not the squiggle"
@@ -471,8 +474,7 @@ fn select_at_offset_narrows_to_the_squiggle() {
 #[test]
 fn collect_after_compile_is_scoped_to_the_entrys_closure_not_every_loaded_file() {
     let mut session = two_imports_one_file();
-    session.update_source("orphan.ink", ORPHAN.to_owned());
-    session.update_and_analyze("orphan.ink", ORPHAN.to_owned());
+    let orphan = session.set_file("orphan.ink", ORPHAN.to_owned());
 
     assert_eq!(
         e025_count(&session, &["orphan.ink"]),
@@ -480,16 +482,13 @@ fn collect_after_compile_is_scoped_to_the_entrys_closure_not_every_loaded_file()
         "fixture must carry a real, fixable E025 in the excluded file"
     );
 
-    session
-        .compile("town.ink", &AnalysisOptions::default())
-        .expect("town.ink is loaded");
-    let closure = session.compilation_closure_paths();
+    session.set_entry("town.ink").expect("town.ink is loaded");
     assert!(
-        !closure.contains(&"orphan.ink".to_owned()),
-        "orphan.ink must be outside town.ink's INCLUDE closure: {closure:?}"
+        !session.compilation_closure().contains(&orphan),
+        "orphan.ink must be outside town.ink's INCLUDE closure"
     );
 
-    let candidates = collect(&FixCx::new(session.db()), &Select::all(), &promoted());
+    let candidates = collect(&FixCx::new(&session), &Select::all(), &promoted());
     let files: Vec<String> = candidates
         .iter()
         .filter_map(|c| session.file_path(c.site.file))

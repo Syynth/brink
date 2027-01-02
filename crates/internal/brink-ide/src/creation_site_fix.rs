@@ -228,16 +228,18 @@ fn matching_global_var(index: &SymbolIndex, name: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::fix::fixes_at;
-    use crate::session::IdeSession;
+    use brink_db::ProjectDb;
 
-    fn session_with(src: &str) -> IdeSession {
-        let mut session = IdeSession::new();
+    fn session_with(src: &str) -> ProjectDb {
+        let mut session = ProjectDb::new();
         // `#fn(...)` is brink-dialect-only syntax (`fn_values::check` "runs
         // only under dialect = brink"); under the default `StrictInk` it is
         // extension syntax rejected as `E051`, never reaching E080/E081.
-        session.set_language_dialect(brink_db::Dialect::Brink);
-        session.update_source("test.ink", src.to_string());
-        session.update_and_analyze("test.ink", src.to_string());
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            dialect: brink_db::Dialect::Brink,
+            ..session.analysis_options().clone()
+        });
+        session.set_file("test.ink", src.to_string());
         session
     }
 
@@ -269,7 +271,7 @@ mod tests {
         let session = session_with(&src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("2)").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, file, off);
         let titles: Vec<&String> = fixes.iter().map(|f| &f.title).collect();
         assert_eq!(fixes.len(), 1, "{titles:?}");
@@ -291,7 +293,7 @@ mod tests {
         let session = session_with(&src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("2)").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, file, off);
         assert_eq!(fixes.len(), 1);
         let patched = applied(&src, &fixes[0]);
@@ -304,7 +306,7 @@ mod tests {
         // diagnostic surface first.
         let after = session_with(&patched);
         let file = after.file_id("test.ink").expect("file id");
-        let diags = after.db().diagnostics(file).expect("diagnostics");
+        let diags = after.diagnostics(file).expect("diagnostics");
         assert!(
             diags.iter().all(|d| d.code != DiagnosticCode::E081),
             "{diags:?}"
@@ -322,13 +324,13 @@ mod tests {
         let src = format!("{PURE}=== main ===\n~ temp f = #fn(double, 1, 2\n-> DONE\n");
         let session = session_with(&src);
         let file = session.file_id("test.ink").expect("file id");
-        let diags = session.db().diagnostics(file).expect("diagnostics");
+        let diags = session.diagnostics(file).expect("diagnostics");
         let e081 = diags.iter().find(|d| d.code == DiagnosticCode::E081);
         assert!(
             e081.is_some(),
             "fixture must still carry an E081 to fix: {diags:?}"
         );
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         assert!(
             TrimFnLiteralArgsFixer
                 .fixes(&cx, e081.expect("just asserted above"))
@@ -342,7 +344,7 @@ mod tests {
         let session = session_with(&src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("1)").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         assert!(fixes_at(&cx, file, off).is_empty());
     }
 
@@ -354,7 +356,7 @@ mod tests {
         let session = session_with(&src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("#fn(heal)").expect("site") + 5).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, file, off);
         let titles: Vec<&String> = fixes.iter().map(|f| &f.title).collect();
         assert_eq!(fixes.len(), 1, "{titles:?}");
@@ -372,14 +374,14 @@ mod tests {
         let session = session_with(&src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("#fn(heal)").expect("site") + 5).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, file, off);
         assert_eq!(fixes.len(), 1);
         let patched = applied(&src, &fixes[0]);
 
         let after = session_with(&patched);
         let file = after.file_id("test.ink").expect("file id");
-        let diags = after.db().diagnostics(file).expect("diagnostics");
+        let diags = after.diagnostics(file).expect("diagnostics");
         assert!(
             diags.iter().all(|d| d.code != DiagnosticCode::E080),
             "{diags:?}"
@@ -397,7 +399,7 @@ mod tests {
         let session = session_with(&src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("#fn(heal2)").expect("site") + 5).expect("fits");
-        let diags = session.db().diagnostics(file).expect("diagnostics");
+        let diags = session.diagnostics(file).expect("diagnostics");
         assert_eq!(
             diags
                 .iter()
@@ -406,7 +408,7 @@ mod tests {
             2,
             "fixture must carry one E080 per unbound ref param: {diags:?}"
         );
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, file, off);
         assert_eq!(fixes.len(), 1, "identical fixes collapse into one entry");
         assert_eq!(
@@ -423,7 +425,7 @@ mod tests {
 
         let after = session_with(&patched);
         let file = after.file_id("test.ink").expect("file id");
-        let diags = after.db().diagnostics(file).expect("diagnostics");
+        let diags = after.diagnostics(file).expect("diagnostics");
         assert!(
             diags.iter().all(|d| d.code != DiagnosticCode::E080),
             "{diags:?}"
@@ -438,7 +440,7 @@ mod tests {
         let session = session_with(&src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("#fn(heal)").expect("site") + 5).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         assert!(fixes_at(&cx, file, off).is_empty());
     }
 
@@ -457,13 +459,13 @@ mod tests {
             .to_owned();
         let session = session_with(&src);
         let file = session.file_id("test.ink").expect("file id");
-        let diags = session.db().diagnostics(file).expect("diagnostics");
+        let diags = session.diagnostics(file).expect("diagnostics");
         assert!(
             diags.iter().any(|d| d.code == DiagnosticCode::E080),
             "fixture must actually carry an E080 on the bound `t` arg: {diags:?}"
         );
         let off = u32::try_from(src.find("#fn(heal2").expect("site") + 5).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         assert!(fixes_at(&cx, file, off).is_empty());
     }
 
@@ -490,19 +492,22 @@ mod tests {
         // hp` parameter inside `HEAL` is indexed as `SymbolKind::Param`,
         // which `matching_global_var`'s `SymbolKind::Variable` filter
         // discards, so `HEAL` alone never contributes to the ambiguity.
-        let mut session = IdeSession::new();
-        session.set_language_dialect(brink_db::Dialect::Brink);
+        let mut session = ProjectDb::new();
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            dialect: brink_db::Dialect::Brink,
+            ..brink_db::AnalysisOptions::default()
+        });
         let a = format!(
             "#@module(a)\n{HEAL}VAR hp = 10\n=== main ===\n~ temp f = #fn(heal)\n-> DONE\n"
         );
         let b = "#@module(b)\nVAR hp = 1\n-> END\n".to_owned();
-        session.update_source("a.ink", a.clone());
-        session.update_source("b.ink", b.clone());
-        session.update_and_analyze("a.ink", a.clone());
-        session.update_and_analyze("b.ink", b);
+        session.set_file("a.ink", a.clone());
+        session.set_file("b.ink", b.clone());
+        session.set_file("a.ink", a.clone());
+        session.set_file("b.ink", b);
         let file = session.file_id("a.ink").expect("file id");
         let off = u32::try_from(a.find("#fn(heal)").expect("site") + 5).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         assert!(fixes_at(&cx, file, off).is_empty());
     }
 
@@ -512,7 +517,7 @@ mod tests {
         let session = session_with(&src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("double").expect("site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         assert!(fixes_at(&cx, file, off).is_empty());
     }
 
@@ -520,12 +525,15 @@ mod tests {
     /// have nothing to offer.
     #[test]
     fn native_file_gets_no_creation_site_fix() {
-        let mut session = IdeSession::new();
-        session.set_language_dialect(brink_db::Dialect::Brink);
+        let mut session = ProjectDb::new();
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            dialect: brink_db::Dialect::Brink,
+            ..brink_db::AnalysisOptions::default()
+        });
         let src = "flow start() {\n  Hi\n}\n".to_owned();
-        session.update_and_analyze("story.brink", src);
+        session.set_file("story.brink", src);
         let file = session.file_id("story.brink").expect("file id");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let d = Diagnostic {
             file,
             range: rowan::TextRange::empty(0.into()),

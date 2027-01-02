@@ -76,9 +76,9 @@ mod tests {
 
     /// Tokens without any names resolved.
     fn parse_and_tokens(source: &str) -> Vec<RawToken> {
-        let mut session = crate::session::IdeSession::new();
-        let file = session.update_source("t.ink", source.to_owned());
-        semantic_tokens(session.db(), &empty_analysis(), file).expect("the file is loaded")
+        let mut session = brink_db::ProjectDb::new();
+        let file = session.set_file("t.ink", source.to_owned());
+        semantic_tokens(&session, &empty_analysis(), file).expect("the file is loaded")
     }
 
     /// Tokens with names resolved, which is what colours the parts of a dotted path.
@@ -91,10 +91,10 @@ mod tests {
     }
 
     fn tokens_in(path: &str, source: &str) -> Vec<RawToken> {
-        let mut session = crate::session::IdeSession::new();
-        let file = session.update_and_analyze(path, source.to_owned());
-        let analysis = session.analysis().expect("analysis");
-        semantic_tokens(session.db(), analysis, file).expect("the file is loaded")
+        let mut session = brink_db::ProjectDb::new();
+        let file = session.set_file(path, source.to_owned());
+        let analysis = session.analysis();
+        semantic_tokens(&session, analysis, file).expect("the file is loaded")
     }
 
     /// Decode a token's `(line, start_char, length)` back onto `source`,
@@ -975,13 +975,13 @@ mod tests {
                 "flow main() {\n    Hello world\n    -> DONE\n}\n",
             ),
         ] {
-            let mut session = crate::session::IdeSession::new();
-            let file = session.update_and_analyze(path, source.to_owned());
-            let analysis = session.analysis().expect("analysis");
+            let mut session = brink_db::ProjectDb::new();
+            let file = session.set_file(path, source.to_owned());
+            let analysis = session.analysis();
             let mut expected = tokens_in(path, source);
             expected.retain(|token| token.line == 2);
             assert_ne!(expected, [], "{path}");
-            let found = semantic_tokens_range(session.db(), analysis, file, 2, 2);
+            let found = semantic_tokens_range(&session, analysis, file, 2, 2);
             assert_eq!(found, Some(expected), "{path}");
         }
     }

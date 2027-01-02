@@ -50,12 +50,12 @@ pub fn delete_symbol(
 #[cfg(test)]
 mod tests {
     use super::delete_symbol;
-    use crate::session::IdeSession;
+    use brink_db::ProjectDb;
 
-    fn session(files: &[(&str, &str)]) -> IdeSession {
-        let mut s = IdeSession::new();
+    fn session(files: &[(&str, &str)]) -> ProjectDb {
+        let mut s = ProjectDb::new();
         for (path, src) in files {
-            s.update_and_analyze(path, (*src).to_owned());
+            s.set_file(path, (*src).to_owned());
         }
         s
     }
@@ -63,7 +63,12 @@ mod tests {
     #[test]
     fn delete_unreferenced_knot_is_safe() {
         let s = session(&[("main.ink", "=== a ===\n-> END\n=== b ===\n-> END\n")]);
-        let r = delete_symbol(s.open_file("main.ink").expect("there"), "b", None).unwrap();
+        let r = delete_symbol(
+            crate::OpenFile::of(&s, "main.ink").expect("there"),
+            "b",
+            None,
+        )
+        .unwrap();
         let out = r.new_source.as_deref().unwrap();
         assert!(!out.contains("=== b ==="), "b removed: {out}");
         assert!(out.contains("=== a ==="), "a kept: {out}");
@@ -82,7 +87,12 @@ mod tests {
             "main.ink",
             "=== start ===\n-> target\n=== target ===\n-> END\n",
         )]);
-        let r = delete_symbol(s.open_file("main.ink").expect("there"), "target", None).unwrap();
+        let r = delete_symbol(
+            crate::OpenFile::of(&s, "main.ink").expect("there"),
+            "target",
+            None,
+        )
+        .unwrap();
         assert!(!r.safe, "deleting a referenced knot is not safe");
         assert!(
             !r.introduced.is_empty(),
@@ -97,7 +107,12 @@ mod tests {
             ("main.ink", "INCLUDE lib.ink\n-> helper\n-> END\n"),
             ("lib.ink", "=== helper ===\n-> END\n"),
         ]);
-        let r = delete_symbol(s.open_file("lib.ink").expect("there"), "helper", None).unwrap();
+        let r = delete_symbol(
+            crate::OpenFile::of(&s, "lib.ink").expect("there"),
+            "helper",
+            None,
+        )
+        .unwrap();
         assert!(!r.safe, "a cross-file reference still dangles");
         assert!(
             !r.introduced.is_empty(),
@@ -112,7 +127,12 @@ mod tests {
             "main.ink",
             "=== k ===\n= alpha\nA.\n= beta\nB.\n= gamma\nG.\n",
         )]);
-        let r = delete_symbol(s.open_file("main.ink").expect("there"), "k", Some("beta")).unwrap();
+        let r = delete_symbol(
+            crate::OpenFile::of(&s, "main.ink").expect("there"),
+            "k",
+            Some("beta"),
+        )
+        .unwrap();
         let out = r.new_source.as_deref().unwrap();
         assert!(!out.contains("= beta"), "beta removed: {out}");
         assert!(out.contains("= alpha") && out.contains("= gamma"), "{out}");
@@ -124,7 +144,12 @@ mod tests {
             "main.ink",
             "=== outer ===\nIntro.\n= inner\nNested.\n=== other ===\n-> END\n",
         )]);
-        let r = delete_symbol(s.open_file("main.ink").expect("there"), "outer", None).unwrap();
+        let r = delete_symbol(
+            crate::OpenFile::of(&s, "main.ink").expect("there"),
+            "outer",
+            None,
+        )
+        .unwrap();
         let out = r.new_source.as_deref().unwrap();
         assert!(!out.contains("=== outer ==="), "knot removed: {out}");
         assert!(!out.contains("= inner"), "nested stitch removed too: {out}");
@@ -134,9 +159,21 @@ mod tests {
     #[test]
     fn delete_unknown_symbol_errors() {
         let s = session(&[("main.ink", "=== a ===\n-> END\n")]);
-        assert!(delete_symbol(s.open_file("main.ink").expect("there"), "ghost", None).is_err());
         assert!(
-            delete_symbol(s.open_file("main.ink").expect("there"), "a", Some("ghost")).is_err()
+            delete_symbol(
+                crate::OpenFile::of(&s, "main.ink").expect("there"),
+                "ghost",
+                None
+            )
+            .is_err()
+        );
+        assert!(
+            delete_symbol(
+                crate::OpenFile::of(&s, "main.ink").expect("there"),
+                "a",
+                Some("ghost")
+            )
+            .is_err()
         );
     }
 
@@ -166,15 +203,24 @@ flow old() {
 const GOLD = 3
 ";
         let s = session(&[("main.brink", source)]);
-        let all = delete_symbol(s.open_file("main.brink").expect("there"), "old", None).unwrap();
+        let all = delete_symbol(
+            crate::OpenFile::of(&s, "main.brink").expect("there"),
+            "old",
+            None,
+        )
+        .unwrap();
         assert!(all.safe, "{:?}", introduced(&all));
         assert_eq!(
             all.new_source.unwrap(),
             "flow main() {\n  -> DONE\n}\n\nconst GOLD = 3\n"
         );
         for (name, left) in [("inner", "other"), ("other", "inner")] {
-            let one = delete_symbol(s.open_file("main.brink").expect("there"), "old", Some(name))
-                .unwrap();
+            let one = delete_symbol(
+                crate::OpenFile::of(&s, "main.brink").expect("there"),
+                "old",
+                Some(name),
+            )
+            .unwrap();
             assert!(
                 one.new_source.as_deref().unwrap().contains(&format!(
                     "flow old() {{\n  flow {left}() {{\n    Hi.\n  }}\n}}\n"
@@ -187,8 +233,12 @@ const GOLD = 3
             "main.brink",
             "flow main() {\n  -> gone\n}\n\nflow gone() {\n  Hi.\n}\n",
         )]);
-        let gone =
-            delete_symbol(main.open_file("main.brink").expect("there"), "gone", None).unwrap();
+        let gone = delete_symbol(
+            crate::OpenFile::of(&main, "main.brink").expect("there"),
+            "gone",
+            None,
+        )
+        .unwrap();
         assert!(!gone.safe);
     }
 }

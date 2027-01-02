@@ -1,15 +1,11 @@
 //! The analysis worker — `docs/gpui-studio-spec.md` §3.3.
 //!
-//! The single [`IdeSession`] lives here, on a thread of its own, and the UI
-//! never touches it. That is possible because `IdeSession` is already
-//! `Send` (`brink-lsp` runs one as `Arc<Mutex<Stories>>` under a
-//! multi-threaded server), so it **moves** rather than being shared: no
-//! salsa snapshot handles, no `ProjectDb: Clone`, and above all no
-//! `cancel_others` blocking a keystroke for an unbounded cooperative-
-//! cancellation interval.
+//! The open project ([`LiveProject`]) lives here, on a thread of its own, and
+//! the UI never touches it. It **moves** here rather than being shared, so no
+//! question on another thread can hold up a keystroke.
 //!
 //! Everything crossing back is **plain data** — offsets, strings, enums.
-//! No db handle, no salsa reference, nothing borrowing the session.
+//! No db handle, no salsa reference, nothing borrowing the project.
 //!
 //! **Offsets, not line/column.** Positions cross the boundary as byte
 //! ranges. Converting to line/column needs a `LineIndex` per file, which is
@@ -24,14 +20,13 @@
 //! the same file has no result anyone will ever see — that is declining to
 //! do dead work, not delaying live work.
 
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
-use std::ops::Range;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use brink_db::Language;
-use brink_ide::session::IdeSession;
+use brink_db::{Change, Found, Language, LiveProject};
+use brink_environment::{ManifestSource, OptionOverrides, SettingsError};
+use brink_project_config::{CONFIG_FILE_NAME, ConfigError, ProjectConfig};
 
 use crate::cues::CueLine;
 use crate::play::{PlayCommand, PlayOutcome, PlaySlot};
@@ -75,9 +70,8 @@ pub enum Request {
         /// on either side.
         reply: async_channel::Sender<QueryResult>,
     },
-    /// The full text of one file, as the editor now holds it. For the
-    /// project's `brink.toml` (`Opened::config`) this re-applies the config
-    /// rather than updating a source — see [`ConfigState`].
+    /// The full text of one file, as the editor now holds it: a source, the
+    /// project's `brink.toml` (`Opened::config`), or a file that names.
     Edit {
         path: String,
         text: String,
@@ -89,23 +83,17 @@ pub enum Request {
     /// this path from now on.
     ///
     /// Distinct from [`Request::Edit`], which is the text of a file the
-    /// session already knows — `update_source` would create the file
-    /// silently there, and a typo'd path would become a phantom source
-    /// nobody could see. Here creating one IS the point, so it is said
-    /// out loud.
+    /// project already has.
     AddFile { path: String, text: String },
     /// Adopt `path` as the project's `brink.toml` — a project that had
-    /// none until the studio wrote one. Distinct from [`Request::Edit`],
-    /// which only re-applies the config the session already knows: a
-    /// project with no config path treats every write as an artifact,
-    /// which is where a newly created `brink.toml` went before this.
+    /// none until the studio wrote one. The project's folder is the one it is
+    /// in.
     SetConfig { path: String, text: String },
     /// A file left the project: forget it. A rename is a `RemoveFile`
     /// then an `AddFile`, in that order.
     RemoveFile { path: String },
-    /// A file the config reads (an artifact) is gone from disk: drop what
-    /// the worker held for it and apply the config again, which now finds
-    /// it missing. Not a `RemoveFile`, which is about sources.
+    /// A file the config reads (an artifact) is gone from disk. Not a
+    /// `RemoveFile`, which is about sources.
     ArtifactRemoved { path: String },
     /// The app's prose options — today the grammar checked while typing
     /// (`AppSettings.prose_grammar`). Kept across `Open`: they belong to
@@ -264,126 +252,126 @@ pub struct Analyzed {
     pub elapsed_ms: f64,
 }
 
-/// What the loaded `brink.toml` resolved to, kept on the worker across
-/// edits so the next re-application and the next analysis can report it.
+/// The open project, and where it is on disk.
 ///
-/// **Edits re-apply the whole file.** Every setting starts over from its
-/// default, so deleting `drafts = [...]` stops marking drafts.
-///
-/// **A malformed file keeps the last good config applied.** The author is
-/// typing; every intermediate state of a raw edit is invalid TOML, and
-/// tearing the applied config down on each of them would blank the entry,
-/// empty the closure, and mark every file "not in the story" mid-keystroke.
-/// The error is reported as an Error diagnostic on the config's own path
-/// (the studio's #3391 shape) and clears with the next parse that succeeds.
-#[derive(Debug, Default)]
-pub struct ConfigState {
+/// Everything `brink.toml` says is the [`LiveProject`]'s business, its rules for
+/// one that is being typed included: while the text can't be read as a config,
+/// the last one that could stays in use, and the error is a Problems row on the
+/// config's own path.
+pub(crate) struct OpenProject {
+    pub(crate) live: LiveProject,
     root: PathBuf,
-    /// Root-relative key of the config file, if the project has one.
-    path: Option<String>,
-    /// The config text as last applied (or last attempted).
-    text: String,
-    /// Project files the mirror holds that are neither sources nor the
-    /// config — the `[dialogue]` artifact (`dialect.json`) above all. The
-    /// session never sees them as documents; the config's reader serves
-    /// them from here (an unsaved edit wins) and then from the disk.
-    artifacts: BTreeMap<String, String>,
-    /// The entry in force: [`Self::explicit_entry`] when there is one,
-    /// otherwise the config's `[project] entry`.
-    entry: Option<String>,
-    /// The entry a human opened the project by (the story-file door).
-    /// Survives every re-application of the config.
-    explicit_entry: Option<String>,
-    /// `[project] name` as applied — what the studio calls the project.
-    name: Option<String>,
-    /// `[cast]` as applied — the Player's per-speaker colours.
-    cast: Vec<brink_project_config::CastMember>,
-    /// The applied config's warnings, unprefixed.
-    warnings: Vec<String>,
-    /// The current text's parse error, if it has one: its byte span in
-    /// the text (when the parser knows one) and its message.
-    error: Option<(Option<Range<usize>>, String)>,
-    /// Artifact keys the config's reader actually asked for, learned by
-    /// watching the reads rather than by re-deriving which keys a
-    /// `[dialogue]` table might name — the config crate decides that, and
-    /// a second guess here would drift from it.
-    read_artifacts: BTreeSet<String>,
-    /// `[prose]` as applied: whether checking runs, in which English, and
-    /// the author's own word list. Kept beside the entry rather than read
-    /// back out of the text, so the check sees the config that is applied
-    /// and not one being typed.
-    prose: Option<ProseState>,
 }
 
-/// The `[prose]` table, as the checker needs it.
-#[derive(Debug, Clone, Default)]
-pub struct ProseState {
-    pub enable: bool,
-    pub dialect: Option<String>,
-    pub dictionary: Vec<String>,
-}
-
-impl ConfigState {
-    /// `[prose] enable`, defaulting to ON — a project that has said
-    /// nothing wants its prose checked.
-    #[must_use]
-    pub fn prose_enabled(&self) -> bool {
-        self.prose.as_ref().is_none_or(|p| p.enable)
+impl OpenProject {
+    fn new(root: PathBuf, entry: Option<String>) -> Self {
+        let mut live = LiveProject::new();
+        live.apply([
+            Change::Overrides(OptionOverrides {
+                host_manifest: ManifestSource::FromConfigIfLoadable,
+                ..OptionOverrides::default()
+            }),
+            Change::MainFile(entry),
+        ]);
+        Self { live, root }
     }
 
-    /// `[prose] dialect` as written, or `None` for the default.
-    #[must_use]
-    pub fn prose_dialect(&self) -> Option<&str> {
-        self.prose.as_ref().and_then(|p| p.dialect.as_deref())
+    /// Take in what happened, and read the files the project has a use for now.
+    pub(crate) fn apply(&mut self, changes: impl IntoIterator<Item = Change>) {
+        self.live.apply(changes);
+        self.live.load(|path| read(&self.root, path));
     }
 
-    /// `[prose] dictionary` — the author's own word list.
-    #[must_use]
-    pub fn prose_dictionary(&self) -> &[String] {
-        self.prose.as_ref().map_or(&[], |p| p.dictionary.as_slice())
+    pub(crate) fn set_text(&mut self, path: &str, text: String) {
+        self.apply([Change::OnDisk {
+            path: path.to_owned(),
+            found: Found::Text(text),
+        }]);
     }
 
-    #[must_use]
-    pub fn path(&self) -> Option<&str> {
-        self.path.as_deref()
+    fn remove(&mut self, path: &str) {
+        self.apply([Change::OnDisk {
+            path: path.to_owned(),
+            found: Found::Missing,
+        }]);
     }
 
-    #[must_use]
-    pub fn entry(&self) -> Option<&str> {
-        self.entry.as_deref()
+    fn config(&self) -> Option<&ProjectConfig> {
+        self.live.settings().config.as_ref()
     }
 
-    /// The error the current text parses to, if any.
-    #[must_use]
-    pub fn error(&self) -> Option<&str> {
-        self.error.as_ref().map(|(_, message)| message.as_str())
+    /// The path and the text of the project's `brink.toml`, if it has one.
+    fn config_file(&self) -> Option<ConfigFile> {
+        let path = self.live.config_path();
+        let text = self.live.text(&path)?.to_owned();
+        Some(ConfigFile { path, text })
     }
 
-    /// The config's diagnostics for the Problems panel: the parse error as
-    /// an Error (at its span), each warning as a Warning at the file's
-    /// start. Empty when there is nothing to say.
-    fn diagnostics(&self) -> Vec<Diagnostic> {
-        let mut rows = Vec::new();
-        if let Some((span, message)) = &self.error {
-            let (start, end) = span
-                .clone()
-                .map_or((0, 0), |r| (offset_u32(r.start), offset_u32(r.end)));
-            rows.push(Diagnostic {
-                start,
-                end,
-                severity: Severity::Error,
-                code: CONFIG_CODE.to_owned(),
-                message: message.clone(),
-            });
-        }
-        rows.extend(self.warnings.iter().map(|w| Diagnostic {
+    /// Whether the prose is checked. It is unless `[prose] enable` says not to.
+    fn checks_prose(&self) -> bool {
+        let enable = self.config().and_then(|config| config.prose_enable);
+        enable.unwrap_or(true)
+    }
+
+    /// The `[prose]` dialect as written, or `None` for the default.
+    fn prose_dialect(&self) -> Option<String> {
+        let dialect = self.config()?.prose_dialect?;
+        Some(dialect.as_str().to_owned())
+    }
+
+    /// The words that are right in this project.
+    fn dictionary(&self) -> Vec<String> {
+        let words = self.config().map(|config| &config.prose_dictionary[..]);
+        crate::prose::project_dictionary(&self.live, words.unwrap_or_default())
+    }
+
+    /// What is wrong with `brink.toml`, one line each.
+    fn config_error(&self) -> Option<Diagnostic> {
+        let Some(SettingsError::Config(error)) = &self.live.settings().error else {
+            return None;
+        };
+        // `toml`'s `Display` renders a caret-annotated excerpt, which a
+        // Problems row has no room for and the editor already shows.
+        let message = match &**error {
+            ConfigError::Toml { source, .. } => source.message().to_owned(),
+            other => other.to_string(),
+        };
+        let span = error.span().unwrap_or_default();
+        Some(Diagnostic {
+            start: offset_u32(span.start),
+            end: offset_u32(span.end),
+            severity: Severity::Error,
+            code: CONFIG_CODE.to_owned(),
+            message,
+        })
+    }
+
+    /// The config's diagnostics for the Problems panel: the error at its span,
+    /// each warning at the file's start.
+    fn config_diagnostics(&self) -> Vec<Diagnostic> {
+        let mut rows = Vec::from_iter(self.config_error());
+        let warnings = self.live.settings().notices();
+        rows.extend(warnings.into_iter().map(|message| Diagnostic {
             start: 0,
             end: 0,
             severity: Severity::Warning,
             code: CONFIG_CODE.to_owned(),
-            message: w.clone(),
+            message,
         }));
         rows
+    }
+}
+
+/// What is on disk at `path`, a path of the project at `root`.
+fn read(root: &Path, path: &str) -> Found {
+    let is_story = Language::from_extension(path).is_some();
+    if is_story && (path.starts_with("../") || Path::new(path).is_absolute()) {
+        return Found::NotAllowed("Open the folder that has both files in it".to_owned());
+    }
+    match std::fs::read_to_string(root.join(path)) {
+        Ok(text) => Found::Text(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Found::Missing,
+        Err(e) => Found::Unreadable(e.to_string()),
     }
 }
 
@@ -432,19 +420,10 @@ impl Worker {
     }
 }
 
-/// A fresh session that has the stdlib while there is a `.brink` file.
-fn session_with_stdlib() -> IdeSession {
-    let mut session = IdeSession::new();
-    session.set_library(brink_environment::stdlib_library(None));
-    session
-}
-
 fn run(requests: &async_channel::Receiver<Request>, responses: &async_channel::Sender<Response>) {
-    let mut session = session_with_stdlib();
-    let mut config = ConfigState::default();
+    // `None` before the first project is open, and when one couldn't be opened.
+    let mut project: Option<OpenProject> = None;
     let mut revision = 0_u64;
-    // The author's file keys, for the play session's entry stand-in rule.
-    let mut files: Vec<String> = Vec::new();
     // The play session, the breakpoint marks that outlive it, and what a
     // fault left behind — see [`PlaySlot`].
     let mut play = PlaySlot::default();
@@ -472,69 +451,43 @@ fn run(requests: &async_channel::Receiver<Request>, responses: &async_channel::S
                 Request::Query { kind, reply } => queries.push((kind, reply)),
                 Request::Play { command, reply } => plays.push((command, reply)),
                 Request::Open { root, entry } => {
-                    session = session_with_stdlib();
-                    config = ConfigState::default();
                     play = PlaySlot::default();
                     prose.send(crate::prose::thread::Job::Reset);
-                    files.clear();
-                    let opened = match open(&mut session, root, entry) {
-                        Ok((opened, state)) => {
-                            config = state;
-                            Ok(opened)
-                        }
-                        Err(e) => {
-                            // Leave the session empty rather than half-loaded.
-                            session = session_with_stdlib();
-                            Err(e)
-                        }
-                    };
-                    reopened = Some(opened);
+                    let opened = open(root, entry);
+                    project = None;
+                    reopened = Some(opened.map(|(opened, new)| {
+                        project = Some(new);
+                        opened
+                    }));
                 }
                 Request::Edit {
                     path,
                     text,
                     revision: rev,
                 } => {
-                    if config.path.as_deref() == Some(path.as_str()) {
-                        apply_config_text(&mut session, &mut config, &text);
-                    } else if session.file_id(&path).is_some() {
-                        session.update_source(&path, text);
-                    } else {
-                        // Not a source: an artifact the config may point
-                        // at, so the config is applied again with it.
-                        config.artifacts.insert(path, text);
-                        let current = config.text.clone();
-                        apply_config_text(&mut session, &mut config, &current);
+                    if let Some(project) = &mut project {
+                        project.set_text(&path, text);
                     }
                     revision = revision.max(rev);
                     edited = true;
                 }
                 Request::AddFile { path, text } => {
-                    session.update_source(&path, text);
-                    if !files.contains(&path) {
-                        files.push(path);
-                        // The file list is the order every surface reads —
-                        // keep it sorted rather than "whenever it was
-                        // made", which would put a new file last forever.
-                        files.sort();
+                    if let Some(project) = &mut project {
+                        project.set_text(&path, text);
                     }
                     edited = true;
                 }
                 Request::SetConfig { path, text } => {
-                    config.path = Some(path);
-                    let current = text.clone();
-                    apply_config_text(&mut session, &mut config, &current);
+                    if let Some(project) = &mut project {
+                        project.live.apply([Change::Folder(folder_of(&path))]);
+                        project.set_text(&path, text);
+                    }
                     edited = true;
                 }
-                Request::RemoveFile { path } => {
-                    session.remove_file(&path);
-                    files.retain(|f| f != &path);
-                    edited = true;
-                }
-                Request::ArtifactRemoved { path } => {
-                    config.artifacts.remove(&path);
-                    let current = config.text.clone();
-                    apply_config_text(&mut session, &mut config, &current);
+                Request::RemoveFile { path } | Request::ArtifactRemoved { path } => {
+                    if let Some(project) = &mut project {
+                        project.remove(&path);
+                    }
                     edited = true;
                 }
                 Request::SetProseOptions { grammar: chosen } => grammar = chosen,
@@ -544,25 +497,15 @@ fn run(requests: &async_channel::Receiver<Request>, responses: &async_channel::S
             }
         }
 
-        let mut usable = true;
-        let mut opened_ok = false;
+        // The files go before the first analysis: the studio lays them out
+        // meanwhile, rather than showing nothing until it has run.
         if let Some(opened) = reopened {
-            usable = opened.is_ok();
-            opened_ok = usable;
-            if let Ok(opened) = &opened {
-                files.clone_from(&opened.files);
-            }
+            edited = true;
             if responses
                 .send_blocking(Response::Opened(Box::new(opened)))
                 .is_err()
             {
                 return;
-            }
-            // The compile that names the entry, after the files have gone:
-            // the studio lays them out meanwhile, rather than showing
-            // nothing until a compile it has no use for yet has run.
-            if opened_ok {
-                finish_open(&mut session, &config);
             }
         }
 
@@ -570,8 +513,8 @@ fn run(requests: &async_channel::Receiver<Request>, responses: &async_channel::S
         // nothing but queries must not emit one: `analyze` is memoized and
         // so nearly free, but the UI would repaint diagnostics on every
         // hover.
-        if usable && (edited || opened_ok) {
-            let analyzed = analyze(&mut session, &config, revision);
+        if edited && let Some(project) = &project {
+            let analyzed = analyze(project, revision);
             if responses
                 .send_blocking(Response::Analyzed(Box::new(analyzed)))
                 .is_err()
@@ -584,54 +527,23 @@ fn run(requests: &async_channel::Receiver<Request>, responses: &async_channel::S
         for (kind, reply) in queries {
             // A prose check is handed to the prose thread, which answers
             // `reply` itself; the queries after it do not wait for it.
-            if usable
-                && config.prose_enabled()
+            if let Some(project) = &project
+                && project.checks_prose()
                 && let QueryKind::Prose { path } = &kind
-                && let Some(text) = crate::prose::ProseText::of(&session, path)
+                && let Some(text) = crate::prose::ProseText::of(&project.live, path)
             {
                 prose.send(crate::prose::thread::Job::Check {
                     text,
-                    dictionary: crate::prose::project_dictionary(
-                        &session,
-                        config.prose_dictionary(),
-                    ),
-                    dialect: config.prose_dialect().map(str::to_owned),
+                    dictionary: project.dictionary(),
+                    dialect: project.prose_dialect(),
                     grammar,
                     reply,
                 });
                 continue;
             }
-            let result = if !usable {
-                QueryResult::Unavailable
-            } else if matches!(kind, QueryKind::Program) {
-                // Needs the entry and the file list, which only the loop
-                // holds — so it is answered here, not in `query::answer`.
-                QueryResult::Program(Box::new(crate::program::report(
-                    &mut session,
-                    config.entry.as_deref(),
-                    &files,
-                )))
-            } else if matches!(kind, QueryKind::Prose { .. }) {
-                // Prose checking is off, or the file is not in the session:
-                // nothing to report.
-                QueryResult::Prose(Vec::new())
-            } else if matches!(kind, QueryKind::StoryGraph) {
-                // Same reason as `Program`: the entry and the file list
-                // live in this loop.
-                QueryResult::StoryGraph(Box::new(crate::graph::report(
-                    &session,
-                    config.entry.as_deref(),
-                    &files,
-                )))
-            } else if matches!(kind, QueryKind::CompiledOutput) {
-                // Same reason as `Program`, and the same memoized compile.
-                QueryResult::CompiledOutput(Box::new(crate::compiled::output(
-                    &mut session,
-                    config.entry.as_deref(),
-                    &files,
-                )))
-            } else {
-                crate::query::answer(&mut session, &kind)
+            let result = match &mut project {
+                Some(project) => crate::query::answer(&mut project.live, &kind),
+                None => QueryResult::Unavailable,
             };
             // A dropped receiver just means the asker moved on.
             let _ = reply.send_blocking(result);
@@ -641,29 +553,27 @@ fn run(requests: &async_channel::Receiver<Request>, responses: &async_channel::S
         // drain left. The prose thread runs them; the response that ends one
         // is what tells the editors to ask for their lints again.
         for (path, start, end) in grammar_checks {
-            let outcome = if !usable {
-                Some(crate::prose::ModelCheck::NoProse)
-            } else if !config.prose_enabled() {
-                Some(crate::prose::ModelCheck::ProseOff)
-            } else if let Some(text) = crate::prose::ProseText::of(&session, &path) {
-                prose.send(crate::prose::thread::Job::CheckGrammar {
-                    texts: text.touched(start, end),
-                    path,
-                    dictionary: crate::prose::project_dictionary(
-                        &session,
-                        config.prose_dictionary(),
-                    ),
-                    dialect: config.prose_dialect().map(str::to_owned),
-                });
-                continue;
-            } else {
-                // A file the session does not have holds no prose.
-                Some(crate::prose::ModelCheck::NoProse)
+            let text = project.as_ref().and_then(|project| {
+                let text = crate::prose::ProseText::of(&project.live, &path)?;
+                Some((project, text))
+            });
+            let outcome = match text {
+                Some((project, text)) if project.checks_prose() => {
+                    prose.send(crate::prose::thread::Job::CheckGrammar {
+                        texts: text.touched(start, end),
+                        path,
+                        dictionary: project.dictionary(),
+                        dialect: project.prose_dialect(),
+                    });
+                    continue;
+                }
+                Some(_) => crate::prose::ModelCheck::ProseOff,
+                // No project, or a file it does not have, holds no prose.
+                None => crate::prose::ModelCheck::NoProse,
             };
-            if let Some(outcome) = outcome
-                && responses
-                    .send_blocking(Response::GrammarChecked { path, outcome })
-                    .is_err()
+            if responses
+                .send_blocking(Response::GrammarChecked { path, outcome })
+                .is_err()
             {
                 return;
             }
@@ -672,28 +582,36 @@ fn run(requests: &async_channel::Receiver<Request>, responses: &async_channel::S
         // The play session last: a start compiles what the edits above
         // produced.
         for (command, reply) in plays {
-            let outcome = if usable {
-                crate::play::run(
-                    &mut session,
-                    config.entry.as_deref(),
-                    &files,
-                    &mut play,
-                    command,
-                )
-            } else {
-                PlayOutcome::unavailable()
+            let outcome = match &mut project {
+                Some(project) => crate::play::run(&mut project.live, &mut play, command),
+                None => PlayOutcome::unavailable(),
             };
             let _ = reply.send_blocking(outcome);
         }
     }
 }
 
-/// Load every source file under `root`, then apply its `brink.toml`.
-fn open(
-    session: &mut IdeSession,
-    root: PathBuf,
-    explicit_entry: Option<String>,
-) -> Result<(Opened, ConfigState), String> {
+/// The folder a file is in, as a path of the project.
+fn folder_of(path: &str) -> String {
+    path.rsplit_once('/').map_or("", |(dir, _)| dir).to_owned()
+}
+
+/// The nearest folder above `path` with a `brink.toml`, or `root` itself.
+fn project_folder(root: &Path, path: &str) -> String {
+    let mut folder = folder_of(path);
+    while !folder.is_empty() && !root.join(&folder).join(CONFIG_FILE_NAME).is_file() {
+        folder = folder_of(&folder);
+    }
+    folder
+}
+
+/// Load every source file under `root`, and the project's `brink.toml`.
+///
+/// No analysis here: [`Opened`] carries only what was read, and is sent as soon
+/// as it is. A large project's first analysis takes a second or more, and the
+/// studio used to show nothing of the project — no files, no remembered place —
+/// until it had run.
+fn open(root: PathBuf, entry: Option<String>) -> Result<(Opened, OpenProject), String> {
     let started = Instant::now();
 
     let mut files = Vec::new();
@@ -702,16 +620,7 @@ fn open(
     if files.is_empty() {
         return Err(format!("no .brink or .ink files under {}", root.display()));
     }
-
-    let mut sources = Vec::with_capacity(files.len());
-    for key in &files {
-        let text =
-            std::fs::read_to_string(root.join(key)).map_err(|e| format!("reading {key}: {e}"))?;
-        session.update_source(key, text.clone());
-        sources.push(text);
-    }
-
-    if let Some(entry) = &explicit_entry
+    if let Some(entry) = &entry
         && !files.contains(entry)
     {
         return Err(format!(
@@ -719,341 +628,132 @@ fn open(
             root.display()
         ));
     }
-    // No analysis and no compile here: `Opened` carries only what was read,
-    // and is sent as soon as it is. A large project's first analysis takes
-    // a second or more, and the studio used to show nothing of the project
-    // — no files, no remembered place — until it had run. The run loop
-    // analyzes right after sending it, and [`finish_open`] compiles the
-    // entry first.
-    let (config, state) = load_config(session, &root, &files, explicit_entry);
-
-    // What the config pointed at, so the mirror can hold it and the
-    // Binder can list it. Read from disk here rather than remembered from
-    // the reader: the reader may have served an unsaved edit, and on
-    // OPEN there is no such thing yet.
-    let artifacts: Vec<(String, String)> = state
-        .read_artifacts
-        .iter()
-        .filter_map(|key| {
-            std::fs::read_to_string(root.join(key))
-                .ok()
-                .map(|text| (key.clone(), text))
-        })
-        .collect();
-
-    let warnings = state
-        .error
-        .iter()
-        .map(|(_, message)| message.clone())
-        .chain(state.warnings.iter().cloned())
-        .map(|w| format!("{}: {w}", state.path.as_deref().unwrap_or("brink.toml")))
-        .collect();
-    let outlines = files
-        .iter()
-        .map(|key| crate::query::scopes(session, key).unwrap_or_default())
-        .collect();
-    Ok((
-        Opened {
-            root,
-            files,
-            sources,
-            outlines,
-            entry: state.entry.clone(),
-            name: state.name.clone(),
-            cast: state.cast.clone(),
-            warnings,
-            artifacts,
-            config_reads: state.read_artifacts.iter().cloned().collect(),
-            config,
-            elapsed_ms: started.elapsed().as_secs_f64() * 1e3,
-        },
-        state,
-    ))
-}
-
-/// Establish the compile closure by naming the entry.
-///
-/// `refresh_analysis` alone never sets one, and `compilation_closure` is
-/// "empty when no entry is set" — so without this every draft query returns
-/// nothing at all, indistinguishable from a project with no drafts. The
-/// entry is a db *input*: setting it once here keeps the closure live and
-/// recomputing as `INCLUDE`s change, so this does not belong on the
-/// per-keystroke path.
-///
-/// A project whose `brink.toml` names no entry gets no closure, and
-/// `DraftGlobReport::compiled` reports that honestly rather than guessing at
-/// one.
-fn set_compile_entry(session: &mut IdeSession, entry: Option<&str>) {
-    let Some(entry) = entry else {
-        return;
-    };
-    let options = session.db().analysis_options().clone();
-    if let Err(e) = session.compile(entry, &options) {
-        // Not fatal: analysis stands, only the closure-derived surfaces
-        // (drafts, "not in the story" marks) go quiet.
-        eprintln!("warning: [project] entry {entry:?}: {e}");
+    let mut sources = Vec::with_capacity(files.len());
+    for key in &files {
+        let text =
+            std::fs::read_to_string(root.join(key)).map_err(|e| format!("reading {key}: {e}"))?;
+        sources.push(text);
     }
-}
 
-/// What opening leaves to after `Opened` is sent: the compile that names
-/// the entry, so the compile closure (drafts, "not in the story") is live.
-fn finish_open(session: &mut IdeSession, state: &ConfigState) {
-    set_compile_entry(session, state.entry.as_deref());
-}
+    let folder = project_folder(&root, entry.as_ref().unwrap_or(&files[0]));
+    let mut project = OpenProject::new(root.clone(), entry);
+    let texts = files.iter().zip(&sources);
+    let texts = texts.map(|(path, text)| Change::OnDisk {
+        path: path.clone(),
+        found: Found::Text(text.clone()),
+    });
+    project.apply(texts.chain([Change::Folder(folder)]));
 
-/// Discover `brink.toml`, read it, and apply it — all but the entry's
-/// compile, which [`finish_open`] runs once `Opened` has gone.
-///
-/// Discovery is the shared session-level road (decision log 2026-09-04,
-/// "Both studio consumers sit on the same layer"), not the analyzer-level
-/// `AnalysisOptions::from_config` the spike reached for — that one
-/// resolves `[lints]` and `[conventions]` and nothing else, so `[project]
-/// entry`, `drafts`, `[prose]`, `[fix]` and `[dialogue]` were all silently
-/// dropped.
-fn load_config(
-    session: &mut IdeSession,
-    root: &Path,
-    files: &[String],
-    explicit_entry: Option<String>,
-) -> (Option<ConfigFile>, ConfigState) {
-    let mut state = ConfigState {
-        root: root.to_path_buf(),
-        entry: explicit_entry.clone(),
-        explicit_entry,
-        ..ConfigState::default()
+    let live = &project.live;
+    let settings = live.settings();
+    // What the config pointed at, so the mirror can hold it and the Binder can
+    // list it.
+    let artifacts = settings.reads.iter();
+    let artifacts = artifacts.filter_map(|key| Some((key.clone(), live.text(key)?.to_owned())));
+    let config = live.config_path();
+    let problems = project.config_diagnostics().into_iter();
+    let outlines = files.iter().map(|key| crate::query::scopes(live, key));
+    let opened = Opened {
+        entry: live.main_file(),
+        name: project.config().and_then(|config| config.name.clone()),
+        cast: project.config().map_or_else(Vec::new, |c| c.cast.clone()),
+        warnings: problems
+            .map(|d| format!("{config}: {}", d.message))
+            .collect(),
+        artifacts: artifacts.collect(),
+        config_reads: settings.reads.clone(),
+        config: project.config_file(),
+        outlines: outlines.map(Option::unwrap_or_default).collect(),
+        root,
+        files,
+        sources,
+        elapsed_ms: started.elapsed().as_secs_f64() * 1e3,
     };
-    let tree = brink_driver::RealFs::new(root);
-    let from = state.explicit_entry.as_deref().unwrap_or(&files[0]);
-    let Ok(Some(key)) = brink_project_config::discover_from_entry_in_tree(&tree, from) else {
-        // No config: an explicit entry is still an entry, which
-        // `finish_open` compiles. Without it a project opened by its story
-        // file would have no compile closure — the configless state #3010
-        // diagnosed.
-        return (None, state);
-    };
-    let Ok(text) = std::fs::read_to_string(root.join(&key)) else {
-        state.error = Some((None, "could not be read".to_owned()));
-        return (None, state);
-    };
-    state.path = Some(key.clone());
-    apply_config_text_with(session, &mut state, &text, false);
-    (Some(ConfigFile { path: key, text }), state)
+    Ok((opened, project))
 }
 
-/// Apply `text` as the project's `brink.toml` — on load and on every edit
-/// to it. See [`ConfigState`] for the two rules: whole-file semantics, and
-/// a malformed text keeping the last good config.
-fn apply_config_text(session: &mut IdeSession, state: &mut ConfigState, text: &str) {
-    apply_config_text_with(session, state, text, true);
-}
-
-/// [`apply_config_text`], with the entry's compile left to the caller when
-/// `compile` is false — opening, which runs it after `Opened` is sent.
-fn apply_config_text_with(
-    session: &mut IdeSession,
-    state: &mut ConfigState,
-    text: &str,
-    compile: bool,
-) {
-    let Some(path) = state.path.clone() else {
-        return;
-    };
-    state.text = text.to_owned();
-    match brink_project_config::parse_str_at(path.clone(), text) {
-        Ok((config, parsed)) => {
-            let mut warnings: Vec<String> = parsed.into_iter().map(|w| w.0).collect();
-            let config_dir = path.rsplit_once('/').map_or("", |(dir, _)| dir).to_owned();
-            let root = state.root.clone();
-            let artifacts = state.artifacts.clone();
-            let asked: RefCell<BTreeSet<String>> = RefCell::new(BTreeSet::new());
-            let read_file = |key: &str| -> Option<String> {
-                asked.borrow_mut().insert(key.to_owned());
-                artifacts
-                    .get(key)
-                    .cloned()
-                    .or_else(|| std::fs::read_to_string(root.join(key)).ok())
-            };
-            warnings.extend(session.apply_project_config_with_reader(
-                &config,
-                Some(&config_dir),
-                &read_file,
-            ));
-            // The host manifest `[host] manifest` names (#3666) is loaded
-            // inside `apply_project_config_with_reader` above, through this
-            // same reader — so an unsaved edit to it, or the host rewriting
-            // it on disk, applies here — into the session's config slot,
-            // which a registered manifest would outrank (#3671). A manifest
-            // that cannot be loaded is among `warnings`.
-            state.entry = state
-                .explicit_entry
-                .clone()
-                .or_else(|| config.entry.clone());
-            state.name.clone_from(&config.name);
-            state.cast.clone_from(&config.cast);
-            state.prose = Some(ProseState {
-                // Unset means on: a project that has said nothing about
-                // prose still wants its prose checked.
-                enable: config.prose_enable.unwrap_or(true),
-                dialect: config.prose_dialect.map(|d| d.as_str().to_owned()),
-                dictionary: config.prose_dictionary.clone(),
-            });
-            state.read_artifacts = asked.into_inner();
-            state.warnings = warnings;
-            state.error = None;
-            if compile {
-                set_compile_entry(session, state.entry.as_deref());
-            }
-        }
-        Err(e) => {
-            // One line: `toml`'s `Display` renders a caret-annotated
-            // excerpt, which a Problems row has no room for and the
-            // editor already shows.
-            let message = match &e {
-                brink_project_config::ConfigError::Toml { source, .. } => {
-                    source.message().to_owned()
-                }
-                other => other.to_string(),
-            };
-            state.error = Some((e.span(), message));
-        }
-    }
-}
-
-/// Re-establish analysis and project everything the UI mirrors.
-fn analyze(session: &mut IdeSession, config: &ConfigState, revision: u64) -> Analyzed {
+/// Work out everything the UI mirrors.
+fn analyze(project: &OpenProject, revision: u64) -> Analyzed {
     let started = Instant::now();
-    session.refresh_analysis();
+    let live = &project.live;
+    let db = live.db();
+    let files = crate::story::own_files(live);
 
     let mut kinds: BTreeMap<String, Kinds> = BTreeMap::new();
-    if let Some(analysis) = session.analysis() {
-        // ONE pass over the resolutions, grouped by file. Calling
-        // `build_resolution_index` per file would rescan the whole list each
-        // time — O(files x resolutions), quadratic in project size.
-        for rref in &analysis.resolutions {
-            let Some(info) = analysis.index.symbols.get(&rref.target) else {
-                continue;
-            };
-            if session.is_mounted_std(rref.file) {
-                // Never painted, so never worth shipping — the same
-                // exclusion the diagnostics loop below makes.
-                continue;
-            }
-            let Some(path) = session.db().file_path(rref.file) else {
-                continue;
-            };
-            kinds
-                .entry(path.to_owned())
-                .or_default()
-                .insert(range_key(rref.range), info.kind);
+    let analysis = db.analysis();
+    // ONE pass over the resolutions, grouped by file. Calling
+    // `build_resolution_index` per file would rescan the whole list each
+    // time — O(files x resolutions), quadratic in project size.
+    for rref in &analysis.resolutions {
+        let Some(info) = analysis.index.symbols.get(&rref.target) else {
+            continue;
+        };
+        if db.is_library_file(rref.file) {
+            // Never painted, so never worth shipping.
+            continue;
         }
+        let Some(path) = db.file_path(rref.file) else {
+            continue;
+        };
+        kinds
+            .entry(path.to_owned())
+            .or_default()
+            .insert(range_key(rref.range), info.kind);
     }
 
-    // Dialect-classified lines. Guarded on a registered dialect rather
-    // than computed and found empty: `line_contexts` is a real pass per
-    // file, and a project with no `[dialogue]` has nothing for it to find.
     let mut cues: BTreeMap<String, Vec<CueLine>> = BTreeMap::new();
-    if session.dialect().is_some() {
-        for id in session.db().file_ids().collect::<Vec<_>>() {
-            if session.is_mounted_std(id) {
-                continue;
-            }
-            let Some(path) = session.db().file_path(id).map(str::to_owned) else {
-                continue;
-            };
-            let lines = crate::cues::cue_lines(session, id);
-            if !lines.is_empty() {
-                cues.insert(path, lines);
-            }
-        }
-    }
-
-    // Prose ranges. The projection is salsa-memoized per segment, so an
-    // unchanged file costs a lookup and an interval walk.
     let mut prose: BTreeMap<String, Vec<(u32, u32)>> = BTreeMap::new();
-    for id in session.db().file_ids().collect::<Vec<_>>() {
-        if session.is_mounted_std(id) {
-            continue;
-        }
-        let (Some(path), Some(projection)) = (
-            session.db().file_path(id).map(str::to_owned),
-            session.projection(id),
-        ) else {
-            continue;
-        };
-        let ranges = crate::prose::read_ranges(&projection.spans);
-        if !ranges.is_empty() {
-            prose.insert(path, ranges);
-        }
-    }
-
-    let lints = session.lint_policy().clone();
     let mut diagnostics: BTreeMap<String, Vec<Diagnostic>> = BTreeMap::new();
-    for id in session.db().file_ids() {
-        if session.is_mounted_std(id) {
-            continue;
+    for (path, id) in &files {
+        let lines = crate::cues::cue_lines(live, *id);
+        if !lines.is_empty() {
+            cues.insert(path.clone(), lines);
         }
-        let Some(path) = session.db().file_path(id) else {
-            continue;
-        };
-        let path = path.to_owned();
-        // Suppressions FIRST, then severity. `db().diagnostics` is the raw
-        // list: a `// brink-disable`/`brink-expect` directive withdraws a
-        // diagnostic before any surface sees it, and reading the raw list
-        // here is what made those directives do nothing in this studio —
-        // the same defect the web's fix road already had and fixed
-        // (`brink_ide::fix`'s own note). An `@[allow(…)]` scope rides
-        // `HirFile::allow_scopes` and is folded in by `Suppressions`
-        // itself, so this one call covers both channels.
-        let raw: Vec<brink_ir::Diagnostic> = session.db().diagnostics(id).unwrap_or(&[]).to_vec();
-        let raw = match (session.db().suppressions(id), session.db().source(id)) {
-            (Some(suppressions), Some(source)) => {
-                brink_ir::suppressions::apply_suppressions(id, source, raw, suppressions)
-            }
-            _ => raw,
-        };
-        let found: Vec<Diagnostic> = raw
-            .iter()
-            .filter_map(|d| {
-                let severity = brink_db::effective_severity(d.code, &lints)?;
-                Some(Diagnostic {
-                    start: d.range.start().into(),
-                    end: d.range.end().into(),
-                    severity,
-                    code: d.code.as_str().to_owned(),
-                    message: d.message.clone(),
-                })
+        // The projection is salsa-memoized per segment, so an unchanged file
+        // costs a lookup and an interval walk.
+        let projection = db.projection(*id);
+        let ranges = projection.map(|projection| crate::prose::read_ranges(&projection.spans));
+        if let Some(ranges) = ranges.filter(|ranges| !ranges.is_empty()) {
+            prose.insert(path.clone(), ranges);
+        }
+        let found = live.diagnostics(path).into_iter();
+        let found: Vec<Diagnostic> = found
+            .map(|problem| Diagnostic {
+                start: problem.diagnostic.range.start().into(),
+                end: problem.diagnostic.range.end().into(),
+                severity: problem.severity,
+                code: problem.diagnostic.code.as_str().to_owned(),
+                message: problem.diagnostic.message,
             })
             .collect();
         if !found.is_empty() {
-            diagnostics.insert(path, found);
+            diagnostics.insert(path.clone(), found);
         }
     }
 
     // The config's own problems, on the config's own path: the Problems
     // panel lists them beside the sources', and a click opens Settings.
-    if let Some(path) = &config.path {
-        let rows = config.diagnostics();
-        if rows.is_empty() {
-            diagnostics.remove(path);
-        } else {
-            diagnostics.insert(path.clone(), rows);
-        }
+    let rows = project.config_diagnostics();
+    if !rows.is_empty() {
+        diagnostics.insert(live.config_path(), rows);
     }
 
-    let report = session.draft_glob_report();
+    let settings = live.settings();
+    let config = project.config();
+    let report = brink_ide::drafts::draft_glob_report(live);
     Analyzed {
         revision,
         diagnostics,
         kinds,
         cues,
         prose,
-        drafts: session.draft_paths(),
-        closure: session.compilation_closure_paths(),
-        entry: config.entry.clone(),
-        name: config.name.clone(),
-        cast: config.cast.clone(),
-        config_warnings: config.warnings.clone(),
-        config_reads: config.read_artifacts.iter().cloned().collect(),
+        drafts: brink_ide::drafts::draft_paths(live),
+        closure: live.story_files().map(str::to_owned).collect(),
+        entry: live.main_file(),
+        name: config.and_then(|config| config.name.clone()),
+        cast: config.map_or_else(Vec::new, |config| config.cast.clone()),
+        config_warnings: settings.notices(),
+        config_reads: settings.reads.clone(),
         draft_globs: report
             .globs
             .into_iter()
@@ -1064,11 +764,10 @@ fn analyze(session: &mut IdeSession, config: &ConfigState, revision: u64) -> Ana
             })
             .collect(),
         drafts_known: report.compiled,
-        dialogue: session.project_settings().dialogue.clone(),
-        dialogue_error: session.project_settings().dialogue_error.clone(),
-        indent: session
-            .project_settings()
-            .indent
+        dialogue: settings.dialogue.clone(),
+        dialogue_error: settings.dialogue_error.clone(),
+        indent: settings
+            .indent()
             .unwrap_or(brink_project_config::DEFAULT_INDENT),
         elapsed_ms: started.elapsed().as_secs_f64() * 1e3,
     }
@@ -1134,26 +833,14 @@ mod tests {
 
     /// Open synchronously, without the worker thread — the load path is what
     /// these assert, and a channel adds only flakiness.
-    fn open_tree(tree: &Tree) -> (IdeSession, Opened) {
-        let (session, opened, _) = open_tree_with_config(tree);
-        (session, opened)
+    fn open_tree(tree: &Tree) -> (OpenProject, Opened) {
+        let (opened, project) = open(tree.0.clone(), None).expect("the fixture project must load");
+        (project, opened)
     }
 
-    fn open_tree_with_config(tree: &Tree) -> (IdeSession, Opened, ConfigState) {
-        let mut session = session_with_stdlib();
-        let (opened, state) =
-            open(&mut session, tree.0.clone(), None).expect("the fixture project must load");
-        // As the run loop does once `Opened` is sent.
-        finish_open(&mut session, &state);
-        (session, opened, state)
-    }
-
-    /// Opening hands the files back before any compile or analysis: the
-    /// studio lays the project out (and puts the author back where they
-    /// were) at once, rather than after a large project's first analysis.
-    /// The entry's compile follows in [`finish_open`].
+    /// Opening hands back the files and their outlines, for the pinned lines.
     #[test]
-    fn opening_hands_back_the_files_before_the_entry_is_compiled() {
+    fn opening_hands_back_the_files_and_their_outlines() {
         let tree = Tree::new(
             "prompt-open",
             &[
@@ -1161,10 +848,8 @@ mod tests {
                 ("main.ink", "-> tale\n=== tale ===\nHello.\n-> DONE\n"),
             ],
         );
-        let mut session = session_with_stdlib();
-        let (opened, state) = open(&mut session, tree.0.clone(), None).expect("loads");
+        let (project, opened) = open_tree(&tree);
         assert_eq!(opened.files, ["main.ink"]);
-        // And each file's outline with it, for the pinned lines.
         assert_eq!(opened.outlines.len(), 1);
         assert!(
             opened.outlines[0]
@@ -1173,17 +858,12 @@ mod tests {
             "{:?}",
             opened.outlines
         );
-        assert_eq!(state.entry(), Some("main.ink"));
-        assert!(
-            session.compilation_closure_paths().is_empty(),
-            "nothing compiled before Opened is sent"
-        );
-        finish_open(&mut session, &state);
-        assert!(
-            session
-                .compilation_closure_paths()
-                .contains(&"main.ink".to_owned())
-        );
+        assert_eq!(opened.entry.as_deref(), Some("main.ink"));
+        assert_eq!(story_files(&project), ["main.ink"]);
+    }
+
+    fn story_files(project: &OpenProject) -> Vec<&str> {
+        project.live.story_files().collect()
     }
 
     #[test]
@@ -1192,11 +872,12 @@ mod tests {
             "std",
             &[("main.brink", "flow main() {\n  Hello. -> END\n}\n")],
         );
-        let (session, opened) = open_tree(&tree);
+        let (project, opened) = open_tree(&tree);
 
-        let mounted: Vec<String> = session
-            .mounted_std_ids()
-            .filter_map(|id| session.db().file_path(id).map(str::to_owned))
+        let db = project.live.db();
+        let mounted: Vec<String> = db
+            .library_file_ids()
+            .filter_map(|id| db.file_path(id).map(str::to_owned))
             .collect();
         assert!(
             mounted.iter().any(|p| p.starts_with("std/")),
@@ -1228,16 +909,11 @@ mod tests {
                 ),
             ],
         );
-        let (session, opened) = open_tree(&tree);
+        let (project, opened) = open_tree(&tree);
 
         assert_eq!(opened.entry.as_deref(), Some("start.ink"));
         assert_eq!(
-            session.draft_globs(),
-            ["notes/**"],
-            "`[project] drafts` must reach the session"
-        );
-        assert_eq!(
-            session.draft_paths(),
+            brink_ide::drafts::draft_paths(&project.live),
             vec!["notes/scratch.ink".to_owned()],
             "a glob match outside the compile closure is a draft"
         );
@@ -1290,8 +966,8 @@ mod tests {
     #[test]
     fn analysis_reports_diagnostics_by_path_in_bytes() {
         let tree = Tree::new("diags", &[("main.ink", "Hello.\n-> nowhere\n")]);
-        let (mut session, _) = open_tree(&tree);
-        let analyzed = analyze(&mut session, &ConfigState::default(), 7);
+        let (project, _) = open_tree(&tree);
+        let analyzed = analyze(&project, 7);
 
         assert_eq!(analyzed.revision, 7, "the revision must round-trip");
         let found = analyzed
@@ -1314,15 +990,11 @@ mod tests {
     #[test]
     fn an_edit_clears_the_diagnostic_it_caused() {
         let tree = Tree::new("edit", &[("main.ink", "Hello.\n-> nowhere\n")]);
-        let (mut session, _) = open_tree(&tree);
-        assert!(
-            analyze(&mut session, &ConfigState::default(), 1)
-                .diagnostics
-                .contains_key("main.ink")
-        );
+        let (mut project, _) = open_tree(&tree);
+        assert!(analyze(&project, 1).diagnostics.contains_key("main.ink"));
 
-        session.update_source("main.ink", "Hello.\n-> DONE\n".to_owned());
-        let after = analyze(&mut session, &ConfigState::default(), 2);
+        project.set_text("main.ink", "Hello.\n-> DONE\n".to_owned());
+        let after = analyze(&project, 2);
         assert!(
             !after.diagnostics.contains_key("main.ink"),
             "fixing the divert must clear it; got {:?}",
@@ -1340,9 +1012,9 @@ mod tests {
                 ("greet.ink", "=== greet ===\nHello.\n-> DONE\n"),
             ],
         );
-        let (mut session, opened) = open_tree(&tree);
+        let (project, opened) = open_tree(&tree);
         assert_eq!(opened.files.len(), 2);
-        let analyzed = analyze(&mut session, &ConfigState::default(), 1);
+        let analyzed = analyze(&project, 1);
         assert!(
             analyzed.kinds.keys().all(|k| opened.files.contains(k)),
             "kinds must be keyed by the author's own root-relative paths, \
@@ -1987,11 +1659,11 @@ mod tests {
     #[test]
     fn definition_jumps_across_files_to_the_declaration() {
         let tree = nav_tree("def");
-        let (mut session, _) = open_tree(&tree);
-        let _ = analyze(&mut session, &ConfigState::default(), 1);
+        let (mut project, _) = open_tree(&tree);
+        let _ = analyze(&project, 1);
         let at = offset_of(MAIN, "greet\n") + 1;
         let QueryResult::Definition(Some(loc)) = answer(
-            &mut session,
+            &mut project.live,
             &QueryKind::Definition {
                 path: "main.ink".to_owned(),
                 offset: at,
@@ -2012,10 +1684,10 @@ mod tests {
         // An include is a reference to a file the way a divert is a
         // reference to a knot; Cmd-clicking one lands in it.
         let tree = nav_tree("include");
-        let (mut session, _) = open_tree(&tree);
-        let _ = analyze(&mut session, &ConfigState::default(), 1);
+        let (mut project, _) = open_tree(&tree);
+        let _ = analyze(&project, 1);
         let QueryResult::Definition(Some(loc)) = answer(
-            &mut session,
+            &mut project.live,
             &QueryKind::Definition {
                 path: "main.ink".to_owned(),
                 offset: offset_of(MAIN, "greet.ink") + 3,
@@ -2029,10 +1701,10 @@ mod tests {
     #[test]
     fn definition_on_prose_is_an_ordinary_none_not_unavailable() {
         let tree = nav_tree("def-none");
-        let (mut session, _) = open_tree(&tree);
-        let _ = analyze(&mut session, &ConfigState::default(), 1);
+        let (mut project, _) = open_tree(&tree);
+        let _ = analyze(&project, 1);
         let result = answer(
-            &mut session,
+            &mut project.live,
             &QueryKind::Definition {
                 path: "main.ink".to_owned(),
                 offset: offset_of(MAIN, "here"),
@@ -2043,7 +1715,7 @@ mod tests {
             "got {result:?}"
         );
         let missing = answer(
-            &mut session,
+            &mut project.live,
             &QueryKind::Definition {
                 path: "nope.ink".to_owned(),
                 offset: 0,
@@ -2058,11 +1730,11 @@ mod tests {
     #[test]
     fn references_are_classified_and_ordered_by_file_then_offset() {
         let tree = nav_tree("refs");
-        let (mut session, _) = open_tree(&tree);
-        let _ = analyze(&mut session, &ConfigState::default(), 1);
+        let (mut project, _) = open_tree(&tree);
+        let _ = analyze(&project, 1);
         // Asked from the declaration, with it included.
         let QueryResult::References(refs) = answer(
-            &mut session,
+            &mut project.live,
             &QueryKind::References {
                 path: "greet.ink".to_owned(),
                 offset: offset_of(GREET, "greet") + 2,
@@ -2092,7 +1764,7 @@ mod tests {
 
         // Without the declaration, only the sites remain.
         let QueryResult::References(sites) = answer(
-            &mut session,
+            &mut project.live,
             &QueryKind::References {
                 path: "main.ink".to_owned(),
                 offset: offset_of(MAIN, "greet\n") + 1,
@@ -2108,11 +1780,11 @@ mod tests {
     #[test]
     fn prepare_rename_offers_the_name_and_refuses_prose() {
         let tree = nav_tree("prep");
-        let (mut session, _) = open_tree(&tree);
-        let _ = analyze(&mut session, &ConfigState::default(), 1);
+        let (mut project, _) = open_tree(&tree);
+        let _ = analyze(&project, 1);
         let at = offset_of(MAIN, "greet\n") + 1;
         let QueryResult::PrepareRename(Some((start, end))) = answer(
-            &mut session,
+            &mut project.live,
             &QueryKind::PrepareRename {
                 path: "main.ink".to_owned(),
                 offset: at,
@@ -2122,7 +1794,7 @@ mod tests {
         };
         assert_eq!(&MAIN[start as usize..end as usize], "greet");
         let prose = answer(
-            &mut session,
+            &mut project.live,
             &QueryKind::PrepareRename {
                 path: "main.ink".to_owned(),
                 offset: offset_of(MAIN, "here"),
@@ -2149,10 +1821,10 @@ mod tests {
     #[test]
     fn a_safe_rename_edits_every_site_across_files_and_stays_clean() {
         let tree = nav_tree("rename");
-        let (mut session, _) = open_tree(&tree);
-        let _ = analyze(&mut session, &ConfigState::default(), 1);
+        let (mut project, _) = open_tree(&tree);
+        let _ = analyze(&project, 1);
         let QueryResult::Rename(Some(plan)) = answer(
-            &mut session,
+            &mut project.live,
             &QueryKind::Rename {
                 path: "main.ink".to_owned(),
                 offset: offset_of(MAIN, "greet\n") + 1,
@@ -2182,9 +1854,9 @@ mod tests {
         // makes, checked against a fresh session rather than the gate's own
         // word for it.
         for (path, text) in &files {
-            session.update_source(path, text.clone());
+            project.set_text(path, text.clone());
         }
-        let after = analyze(&mut session, &ConfigState::default(), 2);
+        let after = analyze(&project, 2);
         assert!(after.diagnostics.is_empty(), "got {:?}", after.diagnostics);
     }
 
@@ -2200,11 +1872,11 @@ mod tests {
                 "-> a\n=== a ===\nA.\n-> b\n=== b ===\nB.\n-> DONE\n",
             )],
         );
-        let (mut session, _) = open_tree(&tree);
-        let _ = analyze(&mut session, &ConfigState::default(), 1);
+        let (mut project, _) = open_tree(&tree);
+        let _ = analyze(&project, 1);
         let src = "-> a\n=== a ===\nA.\n-> b\n=== b ===\nB.\n-> DONE\n";
         let QueryResult::Rename(Some(plan)) = answer(
-            &mut session,
+            &mut project.live,
             &QueryKind::Rename {
                 path: "main.ink".to_owned(),
                 offset: offset_of(src, "=== a") + 4,
@@ -2228,10 +1900,10 @@ mod tests {
     #[test]
     fn folding_offers_structural_folds_only_sorted_and_non_empty() {
         let tree = nav_tree("fold");
-        let (mut session, _) = open_tree(&tree);
-        let _ = analyze(&mut session, &ConfigState::default(), 1);
+        let (mut project, _) = open_tree(&tree);
+        let _ = analyze(&project, 1);
         let QueryResult::FoldingRanges(folds) = answer(
-            &mut session,
+            &mut project.live,
             &QueryKind::FoldingRanges {
                 path: "greet.ink".to_owned(),
             },
@@ -2277,10 +1949,10 @@ mod tests {
     #[test]
     fn fixes_under_the_cursor_are_offered_with_their_tier_and_edits() {
         let tree = fixable_tree("fixes-at");
-        let (mut session, _, config) = open_tree_with_config(&tree);
-        let _ = analyze(&mut session, &config, 1);
+        let (mut project, _) = open_tree(&tree);
+        let _ = analyze(&project, 1);
         let QueryResult::FixesAt(fixes) = answer(
-            &mut session,
+            &mut project.live,
             &QueryKind::FixesAt {
                 path: "test.ink".to_owned(),
                 offset: offset_of(FIXABLE, "greet(\"Al\"") + 2,
@@ -2317,11 +1989,11 @@ mod tests {
                 ),
             ],
         );
-        let (mut session, _, config) = open_tree_with_config(&tree);
-        let _ = analyze(&mut session, &config, 1);
+        let (mut project, _) = open_tree(&tree);
+        let _ = analyze(&project, 1);
         let offset = main.find("f1_k\n").expect("typed") + 4;
         let QueryResult::Completions(items) = answer(
-            &mut session,
+            &mut project.live,
             &QueryKind::Completions {
                 path: "main.ink".to_owned(),
                 offset: u32::try_from(offset).expect("small"),
@@ -2352,11 +2024,11 @@ mod tests {
     fn a_brink_function_completes_its_locals_and_the_built_ins() {
         let main = "fn q(lead: int): int {\n  let less = 1;\n  return le;\n}\n";
         let tree = Tree::new("native_completions", &[("main.brink", main)]);
-        let (mut session, _, config) = open_tree_with_config(&tree);
-        let _ = analyze(&mut session, &config, 1);
+        let (mut project, _) = open_tree(&tree);
+        let _ = analyze(&project, 1);
         let offset = main.find("le;").expect("typed") + 2;
         let QueryResult::Completions(items) = answer(
-            &mut session,
+            &mut project.live,
             &QueryKind::Completions {
                 path: "main.brink".to_owned(),
                 offset: u32::try_from(offset).expect("small"),
@@ -2380,10 +2052,10 @@ mod tests {
                 ("shop.brink", "pub flow shop() {\n  Shop.\n  -> END\n}\n"),
             ],
         );
-        let (mut session, _, config) = open_tree_with_config(&tree);
-        let _ = analyze(&mut session, &config, 1);
+        let (mut project, _) = open_tree(&tree);
+        let _ = analyze(&project, 1);
         let QueryResult::Completions(items) = answer(
-            &mut session,
+            &mut project.live,
             &QueryKind::Completions {
                 path: "main.ink".to_owned(),
                 offset: u32::try_from(main.len() - 1).expect("small"),
@@ -2410,12 +2082,12 @@ mod tests {
                 ("other.ink", "O.\n"),
             ],
         );
-        let (mut session, _, config) = open_tree_with_config(&tree);
-        let _ = analyze(&mut session, &config, 1);
+        let (mut project, _) = open_tree(&tree);
+        let _ = analyze(&project, 1);
         let source = "INCLUDE parts/a.ink\nINCLUDE pa\n-> DONE\n";
         let offset = source.find("pa\n").expect("typed") + 2;
         let QueryResult::Completions(items) = answer(
-            &mut session,
+            &mut project.live,
             &QueryKind::Completions {
                 path: "main.ink".to_owned(),
                 offset: u32::try_from(offset).expect("small"),
@@ -2443,9 +2115,10 @@ mod tests {
     #[test]
     fn offers_pair_each_fix_with_its_diagnostic_and_count_the_batch() {
         let tree = fixable_tree("offers");
-        let (mut session, _, config) = open_tree_with_config(&tree);
-        let analyzed = analyze(&mut session, &config, 1);
-        let QueryResult::FixOffers(offers) = answer(&mut session, &QueryKind::FixOffers) else {
+        let (mut project, _) = open_tree(&tree);
+        let analyzed = analyze(&project, 1);
+        let QueryResult::FixOffers(offers) = answer(&mut project.live, &QueryKind::FixOffers)
+        else {
             panic!("offers must answer");
         };
         assert_eq!(offers.offers.len(), 1, "{:?}", offers.offers);
@@ -2474,13 +2147,17 @@ mod tests {
         ] {
             let config = format!("[lints]\nE014 = \"{level}\"\n");
             std::fs::write(tree.0.join("brink.toml"), config).expect("written");
-            let (mut session, _, config) = open_tree_with_config(&tree);
-            let analyzed = analyze(&mut session, &config, 1);
+            let (project, _) = open_tree(&tree);
+            let analyzed = analyze(&project, 1);
             let rows = analyzed.diagnostics.get("main.ink");
             let shown: Vec<_> = rows.into_iter().flatten().map(|d| d.severity).collect();
             assert_eq!(shown, severities, "{level}");
-            assert_eq!(crate::fixes::offers(&session).batchable, fixes, "{level}");
-            let report = crate::fixes::fix_all(&session, &FixScope::Project);
+            assert_eq!(
+                crate::fixes::offers(&project.live).batchable,
+                fixes,
+                "{level}"
+            );
+            let report = crate::fixes::fix_all(&project.live, &FixScope::Project);
             assert_eq!(report.map(|r| r.applied), Some(fixes), "{level}");
         }
     }
@@ -2488,10 +2165,10 @@ mod tests {
     #[test]
     fn fix_all_answers_the_fixed_text_and_leaves_the_session_as_found() {
         let tree = fixable_tree("fix-all");
-        let (mut session, _, config) = open_tree_with_config(&tree);
-        let _ = analyze(&mut session, &config, 1);
+        let (mut project, _) = open_tree(&tree);
+        let _ = analyze(&project, 1);
         let QueryResult::FixAll(report) = answer(
-            &mut session,
+            &mut project.live,
             &QueryKind::FixAll {
                 scope: FixScope::Project,
             },
@@ -2507,12 +2184,11 @@ mod tests {
         );
         // The host owns the write, and its undo must not snapshot the fixed
         // text.
-        let id = session.file_id("test.ink").expect("held");
-        assert_eq!(session.source(id), Some(FIXABLE));
+        assert_eq!(project.live.text("test.ink"), Some(FIXABLE));
         // A file scope naming an unknown file is Unavailable, not a panic.
         assert!(matches!(
             answer(
-                &mut session,
+                &mut project.live,
                 &QueryKind::FixAll {
                     scope: FixScope::File("nope.ink".to_owned()),
                 },
@@ -2536,11 +2212,11 @@ mod tests {
                 ),
             ],
         );
-        let (mut session, _) = open_tree(&tree);
-        let _ = analyze(&mut session, &ConfigState::default(), 1);
+        let (mut project, _) = open_tree(&tree);
+        let _ = analyze(&project, 1);
         for (path, offset) in [("main.ink", 4), ("mod.brink", 5)] {
             let QueryResult::Refactors(found) = answer(
-                &mut session,
+                &mut project.live,
                 &QueryKind::Refactors {
                     path: path.to_owned(),
                     offset,
@@ -2553,7 +2229,7 @@ mod tests {
                 .find(|r| r.title.to_lowercase().contains("sort"))
                 .expect("two unsorted knots offer a sort");
             let QueryResult::ResolvedRefactor(Some(text)) = answer(
-                &mut session,
+                &mut project.live,
                 &QueryKind::ResolveRefactor {
                     path: path.to_owned(),
                     data: sort.data.clone(),
@@ -2575,10 +2251,10 @@ mod tests {
                 ("mod.brink", "flow main {\n     Hello.\n}\n"),
             ],
         );
-        let (mut session, _) = open_tree(&tree);
-        let _ = analyze(&mut session, &ConfigState::default(), 1);
+        let (mut project, _) = open_tree(&tree);
+        let _ = analyze(&project, 1);
         let QueryResult::Formatted(Some(text)) = answer(
-            &mut session,
+            &mut project.live,
             &QueryKind::Format {
                 path: "main.ink".to_owned(),
             },
@@ -2592,10 +2268,10 @@ mod tests {
             brink_ide::format("main.ink", messy, None).expect("ink always formats")
         );
         // Formatting is idempotent, and an unchanged file answers None.
-        session.update_source("main.ink", text.clone());
+        project.set_text("main.ink", text.clone());
         assert!(matches!(
             answer(
-                &mut session,
+                &mut project.live,
                 &QueryKind::Format {
                     path: "main.ink".to_owned()
                 }
@@ -2603,7 +2279,7 @@ mod tests {
             QueryResult::Formatted(None)
         ));
         let QueryResult::Formatted(Some(text)) = answer(
-            &mut session,
+            &mut project.live,
             &QueryKind::Format {
                 path: "mod.brink".to_owned(),
             },
@@ -2616,9 +2292,9 @@ mod tests {
     #[test]
     fn opening_a_tree_with_no_sources_is_an_error_not_a_panic() {
         let tree = Tree::new("empty", &[("README.md", "nothing here\n")]);
-        let mut session = session_with_stdlib();
-        let err =
-            open(&mut session, tree.0.clone(), None).expect_err("no sources must be an error");
+        let err = open(tree.0.clone(), None)
+            .err()
+            .expect("no sources must be an error");
         assert!(err.contains("no .brink or .ink files"), "got {err}");
     }
 
@@ -2684,7 +2360,7 @@ mod tests {
                 ("dialect.json", "{\n  \"elements\": []\n}\n"),
             ],
         );
-        let (_session, opened, _state) = open_tree_with_config(&tree);
+        let (_project, opened) = open_tree(&tree);
         assert_eq!(
             opened.artifacts,
             vec![(
@@ -2723,7 +2399,7 @@ mod tests {
                 ("build/host.json", MARKUP_B),
             ],
         );
-        let (mut session, opened, state) = open_tree_with_config(&tree);
+        let (project, opened) = open_tree(&tree);
         assert!(
             opened.config_reads.iter().any(|r| r == "build/host.json"),
             "the watcher follows it: {:?}",
@@ -2733,7 +2409,7 @@ mod tests {
             opened.artifacts.iter().any(|(p, _)| p == "build/host.json"),
             "and the mirror holds it like any file the config points at"
         );
-        let analyzed = analyze(&mut session, &state, 1);
+        let analyzed = analyze(&project, 1);
         assert!(
             codes_in(&analyzed, "story.brink").contains(&"E164".to_owned()),
             "{:?}",
@@ -2747,13 +2423,13 @@ mod tests {
             "host-manifest-later",
             &[("brink.toml", HOST_TOML), ("story.brink", SHAKE)],
         );
-        let (mut session, opened, mut state) = open_tree_with_config(&tree);
+        let (mut project, opened) = open_tree(&tree);
         assert!(
             opened.config_reads.iter().any(|r| r == "build/host.json"),
             "followed although it is not there yet: {:?}",
             opened.config_reads
         );
-        let analyzed = analyze(&mut session, &state, 1);
+        let analyzed = analyze(&project, 1);
         assert!(
             analyzed
                 .config_warnings
@@ -2766,12 +2442,8 @@ mod tests {
 
         // The host writes it: the project hands the worker the text, as an
         // edit to a file the config reads.
-        state
-            .artifacts
-            .insert("build/host.json".to_owned(), MARKUP_B.to_owned());
-        let text = state.text.clone();
-        apply_config_text(&mut session, &mut state, &text);
-        let analyzed = analyze(&mut session, &state, 2);
+        project.set_text("build/host.json", MARKUP_B.to_owned());
+        let analyzed = analyze(&project, 2);
         assert!(
             analyzed.config_warnings.is_empty(),
             "{:?}",
@@ -2781,10 +2453,8 @@ mod tests {
 
         // And it goes again (`Request::ArtifactRemoved`): the warning is
         // back and the manifest's checks with it are gone.
-        state.artifacts.remove("build/host.json");
-        let text = state.text.clone();
-        apply_config_text(&mut session, &mut state, &text);
-        let analyzed = analyze(&mut session, &state, 3);
+        project.remove("build/host.json");
+        let analyzed = analyze(&project, 3);
         assert!(!analyzed.config_warnings.is_empty());
         assert!(!codes_in(&analyzed, "story.brink").contains(&"E164".to_owned()));
     }
@@ -2802,8 +2472,8 @@ mod tests {
                 ("start.ink", source),
             ],
         );
-        let (mut session, _opened, state) = open_tree_with_config(&tree);
-        let analyzed = analyze(&mut session, &state, 1);
+        let (project, _opened) = open_tree(&tree);
+        let analyzed = analyze(&project, 1);
         let ranges = analyzed.prose.get("start.ink").expect("the file has prose");
         let prose: Vec<&str> = ranges
             .iter()
@@ -2835,9 +2505,9 @@ mod tests {
                 ("start.ink", source),
             ],
         );
-        let (mut session, _opened, _state) = open_tree_with_config(&tree);
+        let (mut project, _opened) = open_tree(&tree);
         let QueryResult::DocumentSymbols(symbols) = crate::query::answer(
-            &mut session,
+            &mut project.live,
             &QueryKind::DocumentSymbols {
                 path: "start.ink".to_owned(),
             },
@@ -2889,8 +2559,8 @@ mod tests {
                 ("story.brink", story),
             ],
         );
-        let (mut session, _opened, state) = open_tree_with_config(&tree);
-        let analyzed = analyze(&mut session, &state, 1);
+        let (project, _opened) = open_tree(&tree);
+        let analyzed = analyze(&project, 1);
         let prose: Vec<&str> = analyzed.prose["story.brink"]
             .iter()
             .map(|&(a, b)| &story[a as usize..b as usize])
@@ -2918,9 +2588,9 @@ mod tests {
                 ("start.ink", source),
             ],
         );
-        let (mut session, _opened, state) = open_tree_with_config(&plain);
+        let (project, _opened) = open_tree(&plain);
         assert!(
-            analyze(&mut session, &state, 1).cues.is_empty(),
+            analyze(&project, 1).cues.is_empty(),
             "no dialect, no cue lines"
         );
 
@@ -2934,8 +2604,8 @@ mod tests {
                 ("start.ink", source),
             ],
         );
-        let (mut session, _opened, state) = open_tree_with_config(&tree);
-        let cues = analyze(&mut session, &state, 1).cues;
+        let (project, _opened) = open_tree(&tree);
+        let cues = analyze(&project, 1).cues;
         let lines = cues.get("start.ink").expect("the file has cue lines");
         let kinds: Vec<&str> = lines.iter().map(|l| l.kind.as_str()).collect();
         assert!(
@@ -2971,8 +2641,44 @@ mod tests {
                 ("start.ink", "Hello.\n-> DONE\n"),
             ],
         );
-        let (_session, opened, _state) = open_tree_with_config(&tree);
+        let (_project, opened) = open_tree(&tree);
         assert!(opened.artifacts.is_empty());
+    }
+
+    #[test]
+    fn a_config_in_a_sub_folder_makes_that_folder_the_project() {
+        let tree = Tree::new(
+            "sub-folder",
+            &[
+                ("game/brink.toml", "[project]\nentry = \"start.ink\"\n"),
+                ("game/start.ink", "INCLUDE act/one.ink\n-> one\n"),
+                ("game/act/one.ink", "=== one ===\nHello.\n-> DONE\n"),
+            ],
+        );
+        let (project, opened) = open_tree(&tree);
+        assert_eq!(opened.entry.as_deref(), Some("game/start.ink"));
+        assert_eq!(opened.config.expect("a config").path, "game/brink.toml");
+        assert_eq!(analyze(&project, 1).diagnostics, BTreeMap::new());
+        assert_eq!(
+            story_files(&project),
+            ["game/start.ink", "game/act/one.ink"]
+        );
+    }
+
+    #[test]
+    fn an_include_from_outside_the_folder_is_not_read() {
+        let tree = Tree::new(
+            "outside",
+            &[
+                ("shared.ink", "=== shared ===\n-> DONE\n"),
+                ("game/main.ink", "INCLUDE ../shared.ink\n-> DONE\n"),
+            ],
+        );
+        let (_, project) = open(tree.0.join("game"), None).expect("it opens");
+        let found = analyze(&project, 1).diagnostics;
+        let found = &found.get("main.ink").expect("an error")[0];
+        assert_eq!(found.code, "E202");
+        assert!(found.message.contains("Open the folder"), "{found:?}");
     }
 
     #[test]
@@ -2992,7 +2698,7 @@ mod tests {
                 ),
             ],
         );
-        let (mut session, opened, mut state) = open_tree_with_config(&tree);
+        let (mut project, opened) = open_tree(&tree);
         assert_eq!(
             opened.config.as_ref().map(|c| c.path.as_str()),
             Some("brink.toml")
@@ -3001,30 +2707,19 @@ mod tests {
             !opened.files.iter().any(|f| f == "brink.toml"),
             "the config is not a source"
         );
-        assert_eq!(state.entry(), Some("start.ink"));
-        assert!(
-            session
-                .compilation_closure_paths()
-                .contains(&"start.ink".to_owned())
-        );
+        assert_eq!(project.live.main_file().as_deref(), Some("start.ink"));
+        assert_eq!(story_files(&project), ["start.ink"]);
 
         // Repoint the entry and drop `drafts`: the closure moves, and the
         // draft mark goes.
-        apply_config_text(
-            &mut session,
-            &mut state,
-            "[project]\nentry = \"other.ink\"\n",
+        project.set_text(
+            "brink.toml",
+            "[project]\nentry = \"other.ink\"\n".to_owned(),
         );
-        assert_eq!(state.entry(), Some("other.ink"));
-        let closure = session.compilation_closure_paths();
-        assert!(closure.contains(&"other.ink".to_owned()), "{closure:?}");
-        assert!(!closure.contains(&"start.ink".to_owned()), "{closure:?}");
-        assert!(
-            session.draft_globs().is_empty(),
-            "a key deleted from the file stops applying"
-        );
-        assert!(session.draft_paths().is_empty());
-        let analyzed = analyze(&mut session, &state, 3);
+        assert_eq!(project.live.main_file().as_deref(), Some("other.ink"));
+        assert_eq!(story_files(&project), ["other.ink"]);
+        assert!(brink_ide::drafts::draft_paths(&project.live).is_empty());
+        let analyzed = analyze(&project, 3);
         assert_eq!(analyzed.entry.as_deref(), Some("other.ink"));
         assert!(
             !analyzed.diagnostics.contains_key("brink.toml"),
@@ -3042,20 +2737,16 @@ mod tests {
                 ("start.ink", "Hello.\n-> DONE\n"),
             ],
         );
-        let (mut session, _, mut state) = open_tree_with_config(&tree);
-        apply_config_text(&mut session, &mut state, "[project]\nentry = \"start.ink\n");
-        assert!(state.error().is_some());
+        let (mut project, _) = open_tree(&tree);
+        project.set_text("brink.toml", "[project]\nentry = \"start.ink\n".to_owned());
+        assert!(project.config_error().is_some());
         assert_eq!(
-            state.entry(),
+            project.live.main_file().as_deref(),
             Some("start.ink"),
             "the last good config stays applied while the text is broken"
         );
-        assert!(
-            session
-                .compilation_closure_paths()
-                .contains(&"start.ink".to_owned())
-        );
-        let analyzed = analyze(&mut session, &state, 4);
+        assert_eq!(story_files(&project), ["start.ink"]);
+        let analyzed = analyze(&project, 4);
         let rows = analyzed
             .diagnostics
             .get("brink.toml")
@@ -3065,17 +2756,12 @@ mod tests {
         assert_eq!(rows[0].code, CONFIG_CODE);
 
         // And it clears with the next parse that succeeds.
-        apply_config_text(
-            &mut session,
-            &mut state,
-            "[project]\nentry = \"start.ink\"\n",
+        project.set_text(
+            "brink.toml",
+            "[project]\nentry = \"start.ink\"\n".to_owned(),
         );
-        assert!(state.error().is_none());
-        assert!(
-            !analyze(&mut session, &state, 5)
-                .diagnostics
-                .contains_key("brink.toml")
-        );
+        assert!(project.config_error().is_none());
+        assert!(!analyze(&project, 5).diagnostics.contains_key("brink.toml"));
     }
 
     #[test]
@@ -3094,8 +2780,8 @@ mod tests {
                 ),
             ],
         );
-        let (mut session, _, state) = open_tree_with_config(&tree);
-        let analyzed = analyze(&mut session, &state, 1);
+        let (project, _) = open_tree(&tree);
+        let analyzed = analyze(&project, 1);
         assert!(analyzed.drafts_known);
         assert_eq!(
             analyzed.draft_globs,

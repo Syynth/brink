@@ -181,6 +181,29 @@ fn types_name(types: TypePolicy) -> &'static str {
 }
 
 impl Settings {
+    /// `[project] indent`, if `brink.toml` has it.
+    #[must_use]
+    pub fn indent(&self) -> Option<u8> {
+        self.config.as_ref()?.indent
+    }
+
+    /// What to tell the author about `brink.toml` that an editor goes on in spite
+    /// of.
+    #[must_use]
+    pub fn notices(&self) -> Vec<String> {
+        let dialogue = self.dialogue_error.iter();
+        let mut notices: Vec<String> = dialogue
+            .map(|message| format!("[dialogue]: {message}"))
+            .collect();
+        notices.extend(self.warnings.iter().map(|warning| warning.message.clone()));
+        let manifest = self.host_manifest_error.iter();
+        notices.extend(manifest.map(ToString::to_string));
+        if let Some(SettingsError::Mismatch(mismatch)) = &self.error {
+            notices.push(mismatch.to_string());
+        }
+        notices
+    }
+
     /// Work out the settings from the `brink.toml` the program found, if any,
     /// with `overrides` on top. `read` reads the files `brink.toml` names.
     ///

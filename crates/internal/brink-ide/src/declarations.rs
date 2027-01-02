@@ -1,7 +1,7 @@
 //! The knots and stitches of a file, or its flows, functions and nested flows,
 //! and the text that each one owns.
 
-use brink_db::ProjectDb;
+use brink_db::{LiveProject, ProjectDb};
 use brink_ir::source_tools::{Region, SourceTools};
 use brink_ir::{DivertPath, FileId, HirFile, Provenance, Stmt};
 use rowan::{TextRange, TextSize};
@@ -16,6 +16,27 @@ pub struct OpenFile<'a> {
 }
 
 impl<'a> OpenFile<'a> {
+    /// A file of `db`, which has no settings.
+    #[cfg(test)]
+    pub(crate) fn of(db: &'a ProjectDb, path: &str) -> Option<Self> {
+        Some(Self {
+            db,
+            file: db.file_id(path)?,
+            indent: None,
+        })
+    }
+
+    /// The file at `path` in an open project.
+    #[must_use]
+    pub fn at(project: &'a LiveProject, path: &str) -> Option<Self> {
+        let db = project.db();
+        Some(Self {
+            db,
+            file: db.file_id(path)?,
+            indent: project.settings().indent(),
+        })
+    }
+
     #[must_use]
     pub fn source(&self) -> &'a str {
         self.db.source(self.file).unwrap_or_default()

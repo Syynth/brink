@@ -16,6 +16,8 @@
 //! the boundary. The mapping onto `lsp_types` lives with the editor that
 //! consumes it, so it exists once.
 
+use brink_db::LiveProject;
+use brink_ide::OpenFile;
 use brink_ide::passage::PassageOrigin;
 use brink_ir::SymbolKind;
 
@@ -625,53 +627,45 @@ pub struct Symbol {
 
 /// Every `hex_color` argument literal in a file — the swatch the editor
 /// draws beside it, and the value its picker edits.
-fn document_colors(
-    session: &brink_ide::session::IdeSession,
-    path: &str,
-) -> Vec<(u32, u32, String)> {
-    let Some(id) = session.file_id(path) else {
+fn document_colors(project: &LiveProject, path: &str) -> Vec<(u32, u32, String)> {
+    let Some(id) = project.db().file_id(path) else {
         return Vec::new();
     };
-    let Some(analysis) = session.analysis() else {
-        return Vec::new();
-    };
+    let analysis = project.db().analysis();
     let whole = rowan::TextRange::up_to(rowan::TextSize::new(u32::MAX));
-    brink_ide::color::color_hints(analysis, session.db(), id, whole)
+    brink_ide::color::color_hints(analysis, project.db(), id, whole)
         .into_iter()
         .map(|hint| (hint.start.into(), hint.end.into(), hint.value))
         .collect()
 }
 
-pub(crate) fn answer(
-    session: &mut brink_ide::session::IdeSession,
-    kind: &QueryKind,
-) -> QueryResult {
+pub(crate) fn answer(project: &mut LiveProject, kind: &QueryKind) -> QueryResult {
     match kind {
-        QueryKind::FixesAt { path, offset } => match crate::fixes::fixes_at(session, path, *offset)
+        QueryKind::FixesAt { path, offset } => match crate::fixes::fixes_at(project, path, *offset)
         {
             Some(found) => QueryResult::FixesAt(found),
             None => QueryResult::Unavailable,
         },
-        QueryKind::FixOffers => QueryResult::FixOffers(crate::fixes::offers(session)),
-        QueryKind::FixAll { scope } => match crate::fixes::fix_all(session, scope) {
+        QueryKind::FixOffers => QueryResult::FixOffers(crate::fixes::offers(project)),
+        QueryKind::FixAll { scope } => match crate::fixes::fix_all(project, scope) {
             Some(report) => QueryResult::FixAll(report),
             None => QueryResult::Unavailable,
         },
         QueryKind::Refactors { path, offset } => {
-            match crate::fixes::refactors(session, path, *offset) {
+            match crate::fixes::refactors(project, path, *offset) {
                 Some(found) => QueryResult::Refactors(found),
                 None => QueryResult::Unavailable,
             }
         }
         QueryKind::ResolveRefactor { path, data } => {
-            QueryResult::ResolvedRefactor(crate::fixes::resolve_refactor(session, path, data))
+            QueryResult::ResolvedRefactor(crate::fixes::resolve_refactor(project, path, data))
         }
-        QueryKind::Format { path } => QueryResult::Formatted(format(session, path)),
+        QueryKind::Format { path } => QueryResult::Formatted(format(project, path)),
         // The worker loop answers these two before reaching here.
         // Answered in the worker loop, which holds the entry and the
         // file list; reaching here means something asked out of band.
         QueryKind::DocumentColors { path } => {
-            QueryResult::DocumentColors(document_colors(session, path))
+            QueryResult::DocumentColors(document_colors(project, path))
         }
         QueryKind::Extract {
             path,
@@ -679,66 +673,70 @@ pub(crate) fn answer(
             end,
             name,
             function,
-        } => QueryResult::Structural(extract(session, path, *start, *end, name, *function)),
+        } => QueryResult::Structural(extract(project, path, *start, *end, name, *function)),
         QueryKind::Promote { path, knot, stitch } => {
-            QueryResult::Structural(promote(session, path, knot, stitch))
+            QueryResult::Structural(promote(project, path, knot, stitch))
         }
         QueryKind::Demote { path, knot, into } => {
-            QueryResult::Structural(demote(session, path, knot, into.as_deref()))
+            QueryResult::Structural(demote(project, path, knot, into.as_deref()))
         }
         QueryKind::MoveStitch {
             path,
             knot,
             stitch,
             dest,
-        } => QueryResult::Structural(move_stitch(session, path, knot, stitch, dest)),
+        } => QueryResult::Structural(move_stitch(project, path, knot, stitch, dest)),
         QueryKind::Reorder {
             path,
             knot,
             stitch,
             up,
-        } => QueryResult::Structural(reorder(session, path, knot, stitch.as_deref(), *up)),
-        QueryKind::MoveFile { from, to } => QueryResult::Move(move_file(session, from, to)),
-        QueryKind::MoveFolder { from, to } => QueryResult::Move(move_folder(session, from, to)),
+        } => QueryResult::Structural(reorder(project, path, knot, stitch.as_deref(), *up)),
+        QueryKind::MoveFile { from, to } => QueryResult::Move(move_file(project, from, to)),
+        QueryKind::MoveFolder { from, to } => QueryResult::Move(move_folder(project, from, to)),
         QueryKind::ConvertLine {
             path,
             offset,
             target,
-        } => QueryResult::LineEdit(convert_line(session, path, *offset, *target)),
-        QueryKind::Program
-        | QueryKind::CompiledOutput
-        | QueryKind::StoryGraph
-        | QueryKind::Prose { .. } => QueryResult::Unavailable,
-        QueryKind::Hover { path, offset } => QueryResult::Hover(hover(session, path, *offset)),
-        QueryKind::SignatureHelp { path, offset } => {
-            QueryResult::SignatureHelp(signature_help(session, path, *offset))
+        } => QueryResult::LineEdit(convert_line(project, path, *offset, *target)),
+        QueryKind::Program => QueryResult::Program(Box::new(crate::program::report(project))),
+        QueryKind::CompiledOutput => {
+            QueryResult::CompiledOutput(Box::new(crate::compiled::output(project)))
         }
-        QueryKind::Completions { path, offset } => match completions(session, path, *offset) {
+        QueryKind::StoryGraph => QueryResult::StoryGraph(Box::new(crate::graph::report(project))),
+        // The worker sends these to the prose thread. What comes here is for a
+        // file the project doesn't have, or one with prose checking off.
+        QueryKind::Prose { .. } => QueryResult::Prose(Vec::new()),
+        QueryKind::Hover { path, offset } => QueryResult::Hover(hover(project, path, *offset)),
+        QueryKind::SignatureHelp { path, offset } => {
+            QueryResult::SignatureHelp(signature_help(project, path, *offset))
+        }
+        QueryKind::Completions { path, offset } => match completions(project, path, *offset) {
             Some(items) => QueryResult::Completions(items),
             None => QueryResult::Unavailable,
         },
         QueryKind::ArgumentValues { path, offset } => {
-            match argument_values_at(session, path, *offset) {
+            match argument_values_at(project, path, *offset) {
                 Some(items) => QueryResult::Completions(items),
                 None => QueryResult::Unavailable,
             }
         }
-        QueryKind::DocumentSymbols { path } => match symbols(session, path) {
+        QueryKind::DocumentSymbols { path } => match symbols(project, path) {
             Some(found) => QueryResult::DocumentSymbols(found),
             None => QueryResult::Unavailable,
         },
-        QueryKind::Scopes { path } => match scopes(session, path) {
+        QueryKind::Scopes { path } => match scopes(project, path) {
             Some(found) => QueryResult::Scopes(found),
             None => QueryResult::Unavailable,
         },
-        QueryKind::InlayHints { path } => match inlay_hints(session, path) {
+        QueryKind::InlayHints { path } => match inlay_hints(project, path) {
             Some(found) => QueryResult::InlayHints(found),
             None => QueryResult::Unavailable,
         },
-        QueryKind::PassageIndex => QueryResult::PassageIndex(passage_index(session)),
-        QueryKind::GoToIndex => QueryResult::GoToIndex(go_to_index(session)),
-        QueryKind::Passage { path } => QueryResult::Passage(passage(session, path)),
-        QueryKind::Definition { path, offset } => match definition(session, path, *offset) {
+        QueryKind::PassageIndex => QueryResult::PassageIndex(passage_index(project)),
+        QueryKind::GoToIndex => QueryResult::GoToIndex(go_to_index(project)),
+        QueryKind::Passage { path } => QueryResult::Passage(passage(project, path)),
+        QueryKind::Definition { path, offset } => match definition(project, path, *offset) {
             Some(found) => QueryResult::Definition(found),
             None => QueryResult::Unavailable,
         },
@@ -746,11 +744,11 @@ pub(crate) fn answer(
             path,
             offset,
             include_declaration,
-        } => match references(session, path, *offset, *include_declaration) {
+        } => match references(project, path, *offset, *include_declaration) {
             Some(found) => QueryResult::References(found),
             None => QueryResult::Unavailable,
         },
-        QueryKind::PrepareRename { path, offset } => match prepare_rename(session, path, *offset) {
+        QueryKind::PrepareRename { path, offset } => match prepare_rename(project, path, *offset) {
             Some(found) => QueryResult::PrepareRename(found),
             None => QueryResult::Unavailable,
         },
@@ -758,11 +756,11 @@ pub(crate) fn answer(
             path,
             offset,
             new_name,
-        } => match rename(session, path, *offset, new_name) {
+        } => match rename(project, path, *offset, new_name) {
             Some(plan) => QueryResult::Rename(plan),
             None => QueryResult::Unavailable,
         },
-        QueryKind::FoldingRanges { path } => match folding_ranges(session, path) {
+        QueryKind::FoldingRanges { path } => match folding_ranges(project, path) {
             Some(found) => QueryResult::FoldingRanges(found),
             None => QueryResult::Unavailable,
         },
@@ -772,13 +770,13 @@ pub(crate) fn answer(
 /// `path` laid out the standard way, with the project's `[project] indent`.
 /// `None` for an unknown path, a file with syntax errors, or text the formatter
 /// leaves alone.
-fn format(session: &brink_ide::session::IdeSession, path: &str) -> Option<String> {
-    let id = session.file_id(path)?;
-    if session.is_mounted_std(id) {
+fn format(project: &LiveProject, path: &str) -> Option<String> {
+    let id = project.db().file_id(path)?;
+    if project.db().is_library_file(id) {
         return None;
     }
-    let source = session.source(id)?;
-    let formatted = brink_ide::format(path, source, session.project_settings().indent).ok()?;
+    let source = project.db().source(id)?;
+    let formatted = brink_ide::format(path, source, project.settings().indent()).ok()?;
     (formatted != source).then_some(formatted)
 }
 
@@ -788,15 +786,15 @@ fn format(session: &brink_ide::session::IdeSession, path: &str) -> Option<String
 /// `Location`. `None` for the mounted stdlib or a retired file: neither is
 /// somewhere the author can be taken.
 fn location(
-    session: &brink_ide::session::IdeSession,
+    project: &LiveProject,
     file: brink_ir::FileId,
     range: rowan::TextRange,
 ) -> Option<Location> {
-    if session.is_mounted_std(file) {
+    if project.db().is_library_file(file) {
         return None;
     }
     Some(Location {
-        path: session.db().file_path(file)?.to_owned(),
+        path: project.db().file_path(file)?.to_owned(),
         start: range.start().into(),
         end: range.end().into(),
     })
@@ -804,31 +802,27 @@ fn location(
 
 /// Outer `None`: the file is not in the session. Inner `None`: nothing
 /// under the offset resolves — an ordinary answer, not an error.
-fn definition(
-    session: &brink_ide::session::IdeSession,
-    path: &str,
-    offset: u32,
-) -> Option<Option<Location>> {
-    let id = session.file_id(path)?;
-    let analysis = session.analysis()?;
-    let source = session.source(id)?;
+fn definition(project: &LiveProject, path: &str, offset: u32) -> Option<Option<Location>> {
+    let id = project.db().file_id(path)?;
+    let analysis = project.db().analysis();
+    let source = project.db().source(id)?;
     let offset = rowan::TextSize::from(clamp_offset(source, offset));
-    let found = brink_ide::navigation::goto_definition(session.db(), analysis, id, offset);
-    Some(found.and_then(|loc| location(session, loc.file, loc.range)))
+    let found = brink_ide::navigation::goto_definition(project.db(), analysis, id, offset);
+    Some(found.and_then(|loc| location(project, loc.file, loc.range)))
 }
 
 fn references(
-    session: &brink_ide::session::IdeSession,
+    project: &LiveProject,
     path: &str,
     offset: u32,
     include_declaration: bool,
 ) -> Option<Vec<Reference>> {
-    let id = session.file_id(path)?;
-    let analysis = session.analysis()?;
-    let source = session.source(id)?;
+    let id = project.db().file_id(path)?;
+    let analysis = project.db().analysis();
+    let source = project.db().source(id)?;
     let offset = rowan::TextSize::from(clamp_offset(source, offset));
     let found = brink_ide::navigation::find_references_with_kinds(
-        session.db(),
+        project.db(),
         analysis,
         id,
         offset,
@@ -838,7 +832,7 @@ fn references(
         .into_iter()
         .filter_map(|r| {
             Some(Reference {
-                location: location(session, r.file, r.range)?,
+                location: location(project, r.file, r.range)?,
                 kind: match r.kind {
                     brink_ide::navigation::ReferenceKind::Decl => ReferenceKind::Decl,
                     brink_ide::navigation::ReferenceKind::Call => ReferenceKind::Call,
@@ -857,17 +851,13 @@ fn references(
     Some(out)
 }
 
-fn prepare_rename(
-    session: &brink_ide::session::IdeSession,
-    path: &str,
-    offset: u32,
-) -> Option<Option<(u32, u32)>> {
-    let id = session.file_id(path)?;
-    let analysis = session.analysis()?;
-    let source = session.source(id)?;
+fn prepare_rename(project: &LiveProject, path: &str, offset: u32) -> Option<Option<(u32, u32)>> {
+    let id = project.db().file_id(path)?;
+    let analysis = project.db().analysis();
+    let source = project.db().source(id)?;
     let offset = rowan::TextSize::from(clamp_offset(source, offset));
     Some(
-        brink_ide::rename::prepare_rename(session.db(), analysis, id, offset)
+        brink_ide::rename::prepare_rename(project.db(), analysis, id, offset)
             .map(|r| (r.start().into(), r.end().into())),
     )
 }
@@ -879,29 +869,29 @@ fn prepare_rename(
 /// `brink ide rename` and the web studio use, so there is exactly one rename
 /// pipeline and one safety guarantee (ruled 2026-06-20).
 fn rename(
-    session: &brink_ide::session::IdeSession,
+    project: &LiveProject,
     path: &str,
     offset: u32,
     new_name: &str,
 ) -> Option<Option<RenamePlan>> {
-    let id = session.file_id(path)?;
-    let analysis = session.analysis()?;
-    let source = session.source(id)?;
+    let id = project.db().file_id(path)?;
+    let analysis = project.db().analysis();
+    let source = project.db().source(id)?;
     let offset = rowan::TextSize::from(clamp_offset(source, offset));
 
-    let Some(range) = brink_ide::rename::prepare_rename(session.db(), analysis, id, offset) else {
+    let Some(range) = brink_ide::rename::prepare_rename(project.db(), analysis, id, offset) else {
         return Some(None);
     };
     let old_name = source
         .get(usize::from(range.start())..usize::from(range.end()))
         .unwrap_or_default()
         .to_owned();
-    let Some(result) = brink_ide::rename::rename(session.db(), analysis, id, offset, new_name)
+    let Some(result) = brink_ide::rename::rename(project.db(), analysis, id, offset, new_name)
     else {
         return Some(None);
     };
 
-    let introduced = brink_ide::structural_result::gate(session.db(), &result.edits)
+    let introduced = brink_ide::structural_result::gate(project.db(), &result.edits)
         .into_iter()
         .map(|d| Introduced {
             severity: d.severity,
@@ -917,7 +907,7 @@ fn rename(
         .edits
         .iter()
         .filter_map(|e| {
-            let at = location(session, e.file, e.range)?;
+            let at = location(project, e.file, e.range)?;
             Some(TextEdit {
                 path: at.path,
                 start: at.start,
@@ -940,11 +930,11 @@ fn rename(
 /// Structural folds only (ruled #479, 2026-07-10): the machinery/narrative
 /// run folds are opt-in view modes the native studio has not wired, and
 /// offering them in the gutter is exactly the noise that ruling removed.
-fn folding_ranges(session: &brink_ide::session::IdeSession, path: &str) -> Option<Vec<Fold>> {
-    let id = session.file_id(path)?;
-    let hir = session.hir(id)?;
-    let source = session.source(id)?;
-    let projection = session.projection(id)?;
+fn folding_ranges(project: &LiveProject, path: &str) -> Option<Vec<Fold>> {
+    let id = project.db().file_id(path)?;
+    let hir = project.db().hir(id)?;
+    let source = project.db().source(id)?;
+    let projection = project.db().projection(id)?;
     let mut ranges = brink_ide::folding::folding_ranges(hir, source, &projection);
     // `~ { … }` blocks and nested control bodies are a separate pass, as
     // brink-lsp's `folding_range` also does.
@@ -971,11 +961,11 @@ fn folding_ranges(session: &brink_ide::session::IdeSession, path: &str) -> Optio
 /// content that opens with `-`, inside its construct — or from the
 /// construct's own first line, for a first branch written on the brace
 /// line (`{ x > 0:`).
-pub(crate) fn scopes(session: &brink_ide::session::IdeSession, path: &str) -> Option<Vec<Scope>> {
+pub(crate) fn scopes(project: &LiveProject, path: &str) -> Option<Vec<Scope>> {
     use brink_ide::hir_projection::SpanKind;
-    let id = session.file_id(path)?;
-    let projection = session.projection(id)?;
-    let source = session.source(id)?;
+    let id = project.db().file_id(path)?;
+    let projection = project.db().projection(id)?;
+    let source = project.db().source(id)?;
     let line_start = |at: usize| {
         source[..at.min(source.len())]
             .rfind('\n')
@@ -1050,17 +1040,18 @@ fn range_of(range: &brink_ir::TextRange) -> std::ops::Range<usize> {
 /// order then kind and declaration order. Read off each file's symbol
 /// manifest, which already names stitches and labels by their dotted
 /// address. The mounted stdlib is not somewhere an author goes.
-fn go_to_index(session: &brink_ide::session::IdeSession) -> Vec<GoToSymbol> {
-    let mut files: Vec<(String, brink_db::FileId)> = session
+fn go_to_index(project: &LiveProject) -> Vec<GoToSymbol> {
+    let mut files: Vec<(String, brink_db::FileId)> = project
         .db()
         .file_ids()
-        .filter(|id| !session.is_mounted_std(*id))
-        .filter_map(|id| Some((session.db().file_path(id)?.to_owned(), id)))
+        .filter(|id| !project.db().is_library_file(*id))
+        .filter_map(|id| Some((project.db().file_path(id)?.to_owned(), id)))
         .collect();
     files.sort();
     let mut out = Vec::new();
     for (file, id) in files {
-        let (Some(manifest), Some(source)) = (session.manifest(id), session.source(id)) else {
+        let (Some(manifest), Some(source)) = (project.db().manifest(id), project.db().source(id))
+        else {
             continue;
         };
         let line_of = |at: usize| {
@@ -1097,17 +1088,17 @@ fn go_to_index(session: &brink_ide::session::IdeSession) -> Vec<GoToSymbol> {
 
 /// Every knot and stitch of the author's files, in file order then
 /// declaration order — the mounted stdlib is not the author's to mark.
-fn passage_index(session: &brink_ide::session::IdeSession) -> Vec<PassageSymbol> {
-    let mut files: Vec<(String, brink_db::FileId)> = session
+fn passage_index(project: &LiveProject) -> Vec<PassageSymbol> {
+    let mut files: Vec<(String, brink_db::FileId)> = project
         .db()
         .file_ids()
-        .filter(|id| !session.is_mounted_std(*id))
-        .filter_map(|id| Some((session.db().file_path(id)?.to_owned(), id)))
+        .filter(|id| !project.db().is_library_file(*id))
+        .filter_map(|id| Some((project.db().file_path(id)?.to_owned(), id)))
         .collect();
     files.sort();
     let mut out = Vec::new();
     for (file, id) in files {
-        let Some(hir) = session.hir(id) else {
+        let Some(hir) = project.db().hir(id) else {
             continue;
         };
         for knot in &hir.knots {
@@ -1131,22 +1122,22 @@ fn passage_index(session: &brink_ide::session::IdeSession) -> Vec<PassageSymbol>
 }
 
 /// The passage at `path`, found in whichever file declares it.
-fn passage(session: &brink_ide::session::IdeSession, path: &str) -> Option<Vec<PassageLine>> {
-    for id in session.db().file_ids() {
-        if session.is_mounted_std(id) {
+fn passage(project: &LiveProject, path: &str) -> Option<Vec<PassageLine>> {
+    for id in project.db().file_ids() {
+        if project.db().is_library_file(id) {
             continue;
         }
-        let Some(hir) = session.hir(id) else {
+        let Some(hir) = project.db().hir(id) else {
             continue;
         };
-        let source = session.source(id).unwrap_or("");
-        let Some(contexts) = session.line_contexts(id) else {
+        let source = project.db().source(id).unwrap_or("");
+        let Some(contexts) = project.db().line_contexts(id) else {
             continue;
         };
         let Some(lines) = brink_ide::passage::passage_lines(hir, source, &contexts, path) else {
             continue;
         };
-        let file = session.db().file_path(id).unwrap_or("").to_owned();
+        let file = project.db().file_path(id).unwrap_or("").to_owned();
         return Some(
             lines
                 .into_iter()
@@ -1163,15 +1154,15 @@ fn passage(session: &brink_ide::session::IdeSession, path: &str) -> Option<Vec<P
     None
 }
 
-fn inlay_hints(session: &brink_ide::session::IdeSession, path: &str) -> Option<Vec<InlayHint>> {
-    let id = session.file_id(path)?;
-    let analysis = session.analysis()?;
-    let source = session.source(id)?;
+fn inlay_hints(project: &LiveProject, path: &str) -> Option<Vec<InlayHint>> {
+    let id = project.db().file_id(path)?;
+    let analysis = project.db().analysis();
+    let source = project.db().source(id)?;
     let whole = rowan::TextRange::new(
         rowan::TextSize::from(0),
         rowan::TextSize::from(u32::try_from(source.len()).unwrap_or(u32::MAX)),
     );
-    let hints = brink_ide::inlay_hints::inlay_hints(analysis, session.db(), id, whole, None);
+    let hints = brink_ide::inlay_hints::inlay_hints(analysis, project.db(), id, whole, None);
     Some(
         hints
             .into_iter()
@@ -1211,20 +1202,16 @@ pub(crate) fn clamp_offset(source: &str, offset: u32) -> u32 {
     u32::try_from(at).unwrap_or(u32::MAX)
 }
 
-fn signature_help(
-    session: &brink_ide::session::IdeSession,
-    path: &str,
-    offset: u32,
-) -> Option<Signature> {
-    let id = session.file_id(path)?;
-    let analysis = session.analysis()?;
-    let source = session.source(id)?;
+fn signature_help(project: &LiveProject, path: &str, offset: u32) -> Option<Signature> {
+    let id = project.db().file_id(path)?;
+    let analysis = project.db().analysis();
+    let source = project.db().source(id)?;
     let offset = clamp_offset(source, offset);
     let info = brink_ide::signature::signature_help_with_builtins(
         analysis,
         source,
         offset as usize,
-        session.db().rules(id)?,
+        project.db().rules(id)?,
     )?;
     Some(Signature {
         label: info.label,
@@ -1234,24 +1221,24 @@ fn signature_help(
     })
 }
 
-fn hover(session: &brink_ide::session::IdeSession, path: &str, offset: u32) -> Option<HoverInfo> {
-    let id = session.file_id(path)?;
-    let analysis = session.analysis()?;
-    let source = session.source(id)?;
+fn hover(project: &LiveProject, path: &str, offset: u32) -> Option<HoverInfo> {
+    let id = project.db().file_id(path)?;
+    let analysis = project.db().analysis();
+    let source = project.db().source(id)?;
     let offset = clamp_offset(source, offset);
     let info = brink_ide::hover::hover(
         analysis,
-        session.db(),
+        project.db(),
         id,
         source,
         offset.into(),
-        &session.db().file_metadata(),
+        &project.db().file_metadata(),
     )?;
     let links = info
         .links
         .iter()
         .map(|link| {
-            let path = session.db().file_path(link.file)?.to_owned();
+            let path = project.db().file_path(link.file)?.to_owned();
             Some(HoverTarget {
                 path,
                 start: link.range.start().into(),
@@ -1266,31 +1253,27 @@ fn hover(session: &brink_ide::session::IdeSession, path: &str, offset: u32) -> O
     })
 }
 
-fn completions(
-    session: &brink_ide::session::IdeSession,
-    path: &str,
-    offset: u32,
-) -> Option<Vec<Completion>> {
+fn completions(project: &LiveProject, path: &str, offset: u32) -> Option<Vec<Completion>> {
     use brink_ide::{
         CompletionContext, completion_position, include_path_completions, ref_arg_root_prefix,
         stdlib_completions, visible_symbols,
     };
 
-    let id = session.file_id(path)?;
-    let analysis = session.analysis()?;
-    let source = session.source(id)?;
+    let id = project.db().file_id(path)?;
+    let analysis = project.db().analysis();
+    let source = project.db().source(id)?;
     let offset = clamp_offset(source, offset) as usize;
 
-    let (ctx, scope) = completion_position(session.db(), id, offset)?;
+    let (ctx, scope) = completion_position(project.db(), id, offset)?;
     // An `INCLUDE` path completes the files it can name, each replacing the
     // whole path typed so far (#3731).
     if let CompletionContext::IncludePath { start } = ctx {
-        let files = session
+        let files = project
             .db()
             .file_ids()
-            .filter(|&file| !session.is_mounted_std(file))
-            .filter_map(|file| session.file_path(file));
-        let main = session.db().main_path(id).unwrap_or(path);
+            .filter(|&file| !project.db().is_library_file(file))
+            .filter_map(|file| project.db().file_path(file));
+        let main = project.db().main_path(id).unwrap_or(path);
         let range =
             u32::try_from(start).unwrap_or(u32::MAX)..u32::try_from(offset).unwrap_or(u32::MAX);
         return Some(
@@ -1331,8 +1314,8 @@ fn completions(
     // the list is narrowed and ranked here: by how well each matches what
     // is typed, then by how near its file is, then by name.
     let typed = brink_ide::typed_word(source, offset);
-    let reachable = session.db().reachable_from(id);
-    let main = session.db().main_path(id).unwrap_or(path);
+    let reachable = project.db().reachable_from(id);
+    let main = project.db().main_path(id).unwrap_or(path);
     let near = |file| {
         if file == id {
             0
@@ -1346,7 +1329,7 @@ fn completions(
     // its path in an `INCLUDE`. A parameter or temp is never imported.
     let from = |info: &brink_ir::SymbolInfo| {
         (near(info.file) == 2 && !matches!(info.kind, SymbolKind::Param | SymbolKind::Temp))
-            .then(|| session.file_path(info.file))
+            .then(|| project.db().file_path(info.file))
             .flatten()
             .map(|target| (info.file, brink_db::compute_relative_path(main, target)))
     };
@@ -1368,14 +1351,14 @@ fn completions(
                 }
             }
         }
-        items.extend(best(session, path, ranked));
+        items.extend(best(project, path, ranked));
         return Some(items);
     }
 
-    let native = session.is_native(id);
+    let native = project.db().is_native(id);
     for info in visible_symbols(&analysis.index, &ctx, &scope) {
         // `.ink` and `.brink` files can't use each other (#3864).
-        if session.is_native(info.file) != native {
+        if project.db().is_native(info.file) != native {
             continue;
         }
         // A `ref` argument can only take a variable, so nothing else is a
@@ -1387,7 +1370,7 @@ fn completions(
         let candidate = (near(info.file), from(info));
         offer(&mut ranked, typed, &info.name, kind, candidate);
     }
-    for f in stdlib_completions(&ctx, session.db().rules(id)?) {
+    for f in stdlib_completions(&ctx, project.db().rules(id)?) {
         offer(
             &mut ranked,
             typed,
@@ -1410,7 +1393,7 @@ fn completions(
             );
         }
     }
-    items.extend(best(session, path, ranked));
+    items.extend(best(project, path, ranked));
     Some(items)
 }
 
@@ -1465,11 +1448,7 @@ fn offer(
 /// carries the `INCLUDE` that accepting it adds (decision log 2026-12-04,
 /// "GPUI completion marks a symbol it cannot reach and adds the INCLUDE";
 /// the web's auto-import, #312 F).
-fn best(
-    session: &brink_ide::session::IdeSession,
-    path: &str,
-    mut ranked: Vec<Ranked>,
-) -> Vec<Completion> {
+fn best(project: &LiveProject, path: &str, mut ranked: Vec<Ranked>) -> Vec<Completion> {
     let distance = |from: &From| {
         from.as_ref().map(|(_, rel)| {
             (
@@ -1504,12 +1483,12 @@ fn best(
             continue;
         }
         if let Some((file, _)) = from
-            && let Some(target) = session.file_path(file)
+            && let Some(target) = project.db().file_path(file)
         {
             item.detail = Some(format!("from {target}"));
             if let Ok(brink_ide::auto_import::AutoImport {
                 edit: Some(edit), ..
-            }) = brink_ide::auto_import::ensure_include(session.db(), path, target)
+            }) = brink_ide::auto_import::ensure_include(project.db(), path, target)
             {
                 item.extra_edits = vec![(edit.insert, edit.from..edit.to)];
             }
@@ -1566,28 +1545,24 @@ fn argument_values(
 
 /// Every value for the literal argument ending at `offset` — a value
 /// chip's picker. The whole literal is what a pick replaces.
-fn argument_values_at(
-    session: &brink_ide::session::IdeSession,
-    path: &str,
-    offset: u32,
-) -> Option<Vec<Completion>> {
-    let id = session.file_id(path)?;
-    let analysis = session.analysis()?;
-    let source = session.source(id)?;
+fn argument_values_at(project: &LiveProject, path: &str, offset: u32) -> Option<Vec<Completion>> {
+    let id = project.db().file_id(path)?;
+    let analysis = project.db().analysis();
+    let source = project.db().source(id)?;
     let offset = clamp_offset(source, offset) as usize;
     Some(argument_values(analysis, source, offset, false))
 }
 
 /// Lift the selected lines into a new knot or function.
 fn extract(
-    session: &brink_ide::session::IdeSession,
+    project: &LiveProject,
     path: &str,
     start: u32,
     end: u32,
     name: &str,
     function: bool,
 ) -> StructuralOutcome {
-    let Some(file) = session.open_file(path) else {
+    let Some(file) = OpenFile::at(project, path) else {
         return StructuralOutcome::Refused(format!("{path} is not in this project."));
     };
     let (start, end) = (start as usize, end as usize);
@@ -1603,7 +1578,7 @@ fn extract(
         // same source — same answer, one extra analysis. Cheap enough at
         // author speed, and it keeps one packaging path.
         Ok(result) => plan(
-            session,
+            project,
             path,
             format!("Extracted `{name}` as a {what}"),
             result,
@@ -1613,18 +1588,13 @@ fn extract(
 }
 
 /// Lift `stitch` out of `knot` and make it a knot of its own.
-fn promote(
-    session: &brink_ide::session::IdeSession,
-    path: &str,
-    knot: &str,
-    stitch: &str,
-) -> StructuralOutcome {
-    let Some(file) = session.open_file(path) else {
+fn promote(project: &LiveProject, path: &str, knot: &str, stitch: &str) -> StructuralOutcome {
+    let Some(file) = OpenFile::at(project, path) else {
         return StructuralOutcome::Refused(format!("{path} is not in this project."));
     };
     match brink_ide::structural_move::promote_stitch_to_knot(file, knot, stitch) {
         Ok(result) => plan(
-            session,
+            project,
             path,
             format!("Promoted `{stitch}` to a knot"),
             result,
@@ -1634,13 +1604,8 @@ fn promote(
 }
 
 /// Fold `knot` into `into`, or the knot above it — resolved here.
-fn demote(
-    session: &brink_ide::session::IdeSession,
-    path: &str,
-    knot: &str,
-    into: Option<&str>,
-) -> StructuralOutcome {
-    let Some(file) = session.open_file(path) else {
+fn demote(project: &LiveProject, path: &str, knot: &str, into: Option<&str>) -> StructuralOutcome {
+    let Some(file) = OpenFile::at(project, path) else {
         return StructuralOutcome::Refused(format!("{path} is not in this project."));
     };
     let Some(dest) = into
@@ -1653,7 +1618,7 @@ fn demote(
     };
     match brink_ide::structural_move::demote_knot_to_stitch(file, knot, &dest) {
         Ok(result) => plan(
-            session,
+            project,
             path,
             format!("Demoted `{knot}` into `{dest}`"),
             result,
@@ -1663,15 +1628,12 @@ fn demote(
 }
 
 /// The IDE's edits as the studio's: paths rather than file ids.
-fn text_edits(
-    session: &brink_ide::session::IdeSession,
-    edits: &[brink_ide::file_edit::FileEdit],
-) -> Vec<TextEdit> {
+fn text_edits(project: &LiveProject, edits: &[brink_ide::file_edit::FileEdit]) -> Vec<TextEdit> {
     edits
         .iter()
         .filter_map(|e| {
             Some(TextEdit {
-                path: session.db().file_path(e.file)?.to_owned(),
+                path: project.db().file_path(e.file)?.to_owned(),
                 start: e.range.start().into(),
                 end: e.range.end().into(),
                 new_text: e.new_text.clone(),
@@ -1696,8 +1658,8 @@ fn introduced(found: Vec<brink_ide::structural_result::IntroducedDiagnostic>) ->
 
 /// Move one file: `brink_ide::file_rename`, which rewrites the inbound
 /// `INCLUDE`s and the file's own relative ones, and gates the result.
-fn move_file(session: &brink_ide::session::IdeSession, from: &str, to: &str) -> MoveOutcome {
-    match brink_ide::file_rename::rename_file(session.db(), from, to) {
+fn move_file(project: &LiveProject, from: &str, to: &str) -> MoveOutcome {
+    match brink_ide::file_rename::rename_file(project.db(), from, to) {
         Ok(result) => {
             let Some(text) = result.new_source else {
                 return MoveOutcome::Refused(format!("{from} could not be read"));
@@ -1709,7 +1671,7 @@ fn move_file(session: &brink_ide::session::IdeSession, from: &str, to: &str) -> 
                     to: to.to_owned(),
                     text,
                 }],
-                edits: text_edits(session, &result.cross_file_edits),
+                edits: text_edits(project, &result.cross_file_edits),
                 introduced: introduced(result.introduced),
             }))
         }
@@ -1719,8 +1681,8 @@ fn move_file(session: &brink_ide::session::IdeSession, from: &str, to: &str) -> 
 
 /// Move a folder: `brink_ide::dir_rename`, every rewrite computed against
 /// one pre-move snapshot so sibling `INCLUDE`s stay consistent.
-fn move_folder(session: &brink_ide::session::IdeSession, from: &str, to: &str) -> MoveOutcome {
-    match brink_ide::dir_rename::rename_dir(session.db(), from, to) {
+fn move_folder(project: &LiveProject, from: &str, to: &str) -> MoveOutcome {
+    match brink_ide::dir_rename::rename_dir(project.db(), from, to) {
         Ok(result) => {
             let from = from.trim_end_matches('/');
             let to = to.trim_end_matches('/');
@@ -1735,7 +1697,7 @@ fn move_folder(session: &brink_ide::session::IdeSession, from: &str, to: &str) -
                         text: m.new_source,
                     })
                     .collect(),
-                edits: text_edits(session, &result.cross_file_edits),
+                edits: text_edits(project, &result.cross_file_edits),
                 introduced: introduced(result.introduced),
             }))
         }
@@ -1745,18 +1707,18 @@ fn move_folder(session: &brink_ide::session::IdeSession, from: &str, to: &str) -
 
 /// Move `knot.stitch` into `dest`, its references rewritten.
 fn move_stitch(
-    session: &brink_ide::session::IdeSession,
+    project: &LiveProject,
     path: &str,
     knot: &str,
     stitch: &str,
     dest: &str,
 ) -> StructuralOutcome {
-    let Some(file) = session.open_file(path) else {
+    let Some(file) = OpenFile::at(project, path) else {
         return StructuralOutcome::Refused(format!("{path} is not in this project."));
     };
     match brink_ide::structural_move::move_stitch(file, knot, stitch, dest) {
         Ok(result) => plan(
-            session,
+            project,
             path,
             format!("Moved `{stitch}` into `{dest}`"),
             result,
@@ -1768,14 +1730,14 @@ fn move_stitch(
 /// Move a knot, or one of its stitches, one place up or down. A reorder
 /// changes no qualified name, so nothing else moves with it.
 fn reorder(
-    session: &brink_ide::session::IdeSession,
+    project: &LiveProject,
     path: &str,
     knot: &str,
     stitch: Option<&str>,
     up: bool,
 ) -> StructuralOutcome {
     use brink_ide::structural_move::{Direction, reorder_knot, reorder_stitch};
-    let Some(file) = session.open_file(path) else {
+    let Some(file) = OpenFile::at(project, path) else {
         return StructuralOutcome::Refused(format!("{path} is not in this project."));
     };
     let direction = if up { Direction::Up } else { Direction::Down };
@@ -1786,7 +1748,7 @@ fn reorder(
     let what = stitch.unwrap_or(knot);
     match moved {
         Ok(new_source) => plan(
-            session,
+            project,
             path,
             format!("Moved `{what}` {}", if up { "up" } else { "down" }),
             brink_ide::structural_result::StructuralResult::safe_source(new_source),
@@ -1797,7 +1759,7 @@ fn reorder(
 
 /// Run the safe-by-default gate over a structural result and package it.
 fn plan(
-    session: &brink_ide::session::IdeSession,
+    project: &LiveProject,
     path: &str,
     summary: String,
     result: brink_ide::structural_result::StructuralResult,
@@ -1810,7 +1772,7 @@ fn plan(
         .iter()
         .filter_map(|e| {
             Some(TextEdit {
-                path: session.db().file_path(e.file)?.to_owned(),
+                path: project.db().file_path(e.file)?.to_owned(),
                 start: e.range.start().into(),
                 end: e.range.end().into(),
                 new_text: e.new_text.clone(),
@@ -1822,7 +1784,7 @@ fn plan(
     // op has only the text. So it is run here, on the whole-source shape
     // (`gate_with_source`), which is what a structural move produces.
     let introduced = brink_ide::structural_result::gate_with_source(
-        session.db(),
+        project.db(),
         path,
         &new_source,
         &result.cross_file_edits,
@@ -1849,12 +1811,12 @@ fn plan(
 /// One line's conversion, as a text edit. `None` for a line that cannot
 /// be converted (a knot header, an `INCLUDE`) or is already the target.
 fn convert_line(
-    session: &brink_ide::session::IdeSession,
+    project: &LiveProject,
     path: &str,
     offset: u32,
     target: ConvertTarget,
 ) -> Option<LineEdit> {
-    let file = session.open_file(path)?;
+    let file = OpenFile::at(project, path)?;
     let target = match target {
         ConvertTarget::Narrative => brink_ide::line_convert::ConvertTarget::Narrative,
         ConvertTarget::Choice { sticky } => {
@@ -1871,11 +1833,11 @@ fn convert_line(
     })
 }
 
-fn symbols(session: &brink_ide::session::IdeSession, path: &str) -> Option<Vec<Symbol>> {
-    let id = session.file_id(path)?;
-    let hir = session.hir(id)?;
-    let manifest = session.manifest(id)?;
-    let source = session.source(id)?;
+fn symbols(project: &LiveProject, path: &str) -> Option<Vec<Symbol>> {
+    let id = project.db().file_id(path)?;
+    let hir = project.db().hir(id)?;
+    let manifest = project.db().manifest(id)?;
+    let source = project.db().source(id)?;
     Some(
         brink_ide::document::document_symbols(hir, manifest, source)
             .iter()
@@ -1925,13 +1887,25 @@ fn initial_value(source: &str, name_end: usize) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use brink_db::{Change, LiveProject};
+    use brink_environment::{ManifestSource, OptionOverrides};
+    use brink_ir::host_manifest::HostManifest;
+
+    use crate::story::tests::write;
+
+    fn set_host_manifest(project: &mut LiveProject, manifest: HostManifest) {
+        project.apply([Change::Overrides(OptionOverrides {
+            host_manifest: ManifestSource::Registered(manifest),
+            ..OptionOverrides::default()
+        })]);
+    }
+
     use super::{ScopeKind, clamp_offset, document_colors, scopes};
 
     /// The scopes the pinned lines pin: each block by the line it opens on,
     /// nested as the source nests them.
     #[test]
     fn a_files_scopes_are_its_knots_stitches_choices_and_conditionals() {
-        use brink_ide::session::IdeSession;
         let source = "=== start ===\n\
                       = second\n\
                       * [Run]\n    \
@@ -1945,10 +1919,9 @@ mod tests {
                       }\n    \
                       -> DONE\n\
                       * [Wait] -> DONE\n";
-        let mut session = IdeSession::new();
-        session.update_source("main.ink", source.to_owned());
-        session.refresh_analysis();
-        let found = scopes(&session, "main.ink").expect("the file is known");
+        let mut project = LiveProject::new();
+        write(&mut project, "main.ink", source);
+        let found = scopes(&project, "main.ink").expect("the file is known");
         let opening = |kind: ScopeKind| -> Vec<&str> {
             found
                 .iter()
@@ -1974,46 +1947,48 @@ mod tests {
     /// from. The answer decides whether the provider is dead plumbing.
     #[test]
     fn a_colour_swatch_needs_a_host_manifest_to_declare_the_type() {
-        use brink_ide::session::IdeSession;
-        let mut session = IdeSession::new();
-        session.update_source(
+        let mut project = LiveProject::new();
+        write(
+            &mut project,
             "main.ink",
-            "EXTERNAL tint(c)\n=== start ===\n~ tint(\"#ff0000\")\n-> DONE\n".to_owned(),
+            &"EXTERNAL tint(c)\n=== start ===\n~ tint(\"#ff0000\")\n-> DONE\n",
         );
-        session.refresh_analysis();
         // With no manifest, nothing says `c` is a colour — so there is no
         // swatch to draw, however the literal is written.
-        assert!(document_colors(&session, "main.ink").is_empty());
+        assert!(document_colors(&project, "main.ink").is_empty());
 
         // With one, the same call site carries a swatch. This is the whole
         // dependency: colours come from a HOST's vocabulary, and the
         // studio has no way to register one yet (`docs/studio-shell-spec.md`
         // §8) — the provider is ready for the day it does.
-        session.set_host_manifest(brink_ir::host_manifest::HostManifest {
-            externals: vec![brink_ir::host_manifest::ManifestExternal {
-                name: "tint".to_owned(),
-                params: vec![brink_ir::host_manifest::ManifestParam {
-                    name: "c".to_owned(),
-                    ty: brink_ir::host_manifest::TypeRef("hex_color".to_owned()),
+        set_host_manifest(
+            &mut project,
+            brink_ir::host_manifest::HostManifest {
+                externals: vec![brink_ir::host_manifest::ManifestExternal {
+                    name: "tint".to_owned(),
+                    params: vec![brink_ir::host_manifest::ManifestParam {
+                        name: "c".to_owned(),
+                        ty: brink_ir::host_manifest::TypeRef("hex_color".to_owned()),
+                    }],
+                    returns: brink_ir::host_manifest::TypeRef::default(),
+                    kind: brink_ir::host_manifest::ExternalKind::default(),
+                    doc: None,
+                    widgets: Vec::new(),
+                    path: Vec::new(),
                 }],
-                returns: brink_ir::host_manifest::TypeRef::default(),
-                kind: brink_ir::host_manifest::ExternalKind::default(),
-                doc: None,
-                widgets: Vec::new(),
-                path: Vec::new(),
-            }],
-            types: vec![brink_ir::host_manifest::SemanticTypeDef {
-                name: "hex_color".to_owned(),
-                base: brink_ir::host_manifest::BaseType::String,
-                constraint: None,
-                values: None,
-                widget: Some(brink_ir::host_manifest::WidgetDecl {
-                    kind: "color".to_owned(),
-                }),
-            }],
-            ..Default::default()
-        });
-        let colours = document_colors(&session, "main.ink");
+                types: vec![brink_ir::host_manifest::SemanticTypeDef {
+                    name: "hex_color".to_owned(),
+                    base: brink_ir::host_manifest::BaseType::String,
+                    constraint: None,
+                    values: None,
+                    widget: Some(brink_ir::host_manifest::WidgetDecl {
+                        kind: "color".to_owned(),
+                    }),
+                }],
+                ..Default::default()
+            },
+        );
+        let colours = document_colors(&project, "main.ink");
         assert_eq!(
             colours.len(),
             1,
@@ -2022,12 +1997,12 @@ mod tests {
         assert_eq!(colours[0].2, "#ff0000");
 
         // A call in a `fn` is only a call when the file is read as `.brink`.
-        session.update_source(
+        write(
+            &mut project,
             "code.brink",
-            "extern tint(c)\nfn go() {\n  tint(\"#00ff00\");\n}\n".to_owned(),
+            &"extern tint(c)\nfn go() {\n  tint(\"#00ff00\");\n}\n",
         );
-        session.refresh_analysis();
-        let colours = document_colors(&session, "code.brink");
+        let colours = document_colors(&project, "code.brink");
         assert_eq!(colours.len(), 1, "{colours:?}");
         assert_eq!(colours[0].2, "#00ff00");
     }
@@ -2038,67 +2013,68 @@ mod tests {
     #[test]
     fn an_argument_completes_the_host_manifests_values() {
         use super::{CompletionKind, completions};
-        use brink_ide::session::IdeSession;
         use brink_ir::host_manifest as m;
 
-        let mut session = IdeSession::new();
-        session.set_host_manifest(m::HostManifest {
-            externals: vec![m::ManifestExternal {
-                name: "set_switch".to_owned(),
-                params: vec![m::ManifestParam {
-                    name: "id".to_owned(),
-                    ty: m::TypeRef("switch_id".to_owned()),
+        let mut project = LiveProject::new();
+        set_host_manifest(
+            &mut project,
+            m::HostManifest {
+                externals: vec![m::ManifestExternal {
+                    name: "set_switch".to_owned(),
+                    params: vec![m::ManifestParam {
+                        name: "id".to_owned(),
+                        ty: m::TypeRef("switch_id".to_owned()),
+                    }],
+                    returns: m::TypeRef::default(),
+                    kind: m::ExternalKind::default(),
+                    doc: None,
+                    widgets: Vec::new(),
+                    path: Vec::new(),
                 }],
-                returns: m::TypeRef::default(),
-                kind: m::ExternalKind::default(),
-                doc: None,
-                widgets: Vec::new(),
-                path: Vec::new(),
-            }],
-            types: vec![m::SemanticTypeDef {
-                name: "switch_id".to_owned(),
-                base: m::BaseType::Int,
-                constraint: None,
-                values: Some(m::ValueSource::Static {
-                    items: vec![
-                        m::ValueItem {
-                            value: "5".to_owned(),
-                            label: "HarborGate".to_owned(),
-                            detail: Some("Switch #5".to_owned()),
-                        },
-                        m::ValueItem {
-                            value: "9".to_owned(),
-                            label: "Vault".to_owned(),
-                            detail: None,
-                        },
-                    ],
-                }),
-                widget: None,
-            }],
-            ..Default::default()
-        });
+                types: vec![m::SemanticTypeDef {
+                    name: "switch_id".to_owned(),
+                    base: m::BaseType::Int,
+                    constraint: None,
+                    values: Some(m::ValueSource::Static {
+                        items: vec![
+                            m::ValueItem {
+                                value: "5".to_owned(),
+                                label: "HarborGate".to_owned(),
+                                detail: Some("Switch #5".to_owned()),
+                            },
+                            m::ValueItem {
+                                value: "9".to_owned(),
+                                label: "Vault".to_owned(),
+                                detail: None,
+                            },
+                        ],
+                    }),
+                    widget: None,
+                }],
+                ..Default::default()
+            },
+        );
         // `|` marks the cursor and is not part of the source.
-        let complete = |session: &mut IdeSession, marked: &str| {
+        let complete = |project: &mut LiveProject, marked: &str| {
             let offset = u32::try_from(marked.find('|').expect("a cursor")).expect("small");
-            session.update_source("main.ink", marked.replace('|', ""));
-            session.refresh_analysis();
-            completions(session, "main.ink", offset).expect("an answer")
+            write(project, "main.ink", &marked.replace('|', ""));
+            completions(project, "main.ink", offset).expect("an answer")
         };
         let head = "EXTERNAL set_switch(id)\n=== start ===\nThe gate, the vault.\n";
 
         // Straight after `(`: only the values.
-        let items = complete(&mut session, &format!("{head}~ set_switch(|)\n-> DONE\n"));
+        let items = complete(&mut project, &format!("{head}~ set_switch(|)\n-> DONE\n"));
         let labels: Vec<&str> = items.iter().map(|c| c.label.as_str()).collect();
         assert_eq!(labels, ["HarborGate", "Vault"], "values alone after `(`");
         assert_eq!(items[0].kind, CompletionKind::Value);
         assert_eq!(items[0].detail.as_deref(), Some("Switch #5"));
         // As typed: the `(` not yet closed.
-        let items = complete(&mut session, &format!("{head}~ set_switch(|\n-> DONE\n"));
+        let items = complete(&mut project, &format!("{head}~ set_switch(|\n-> DONE\n"));
         assert_eq!(items.len(), 2, "an unclosed `(` too: {items:?}");
 
         // Part of a label typed: narrowed, and the literal replaces it.
         let source = format!("{head}~ set_switch(Har|)\n-> DONE\n");
-        let items = complete(&mut session, &source);
+        let items = complete(&mut project, &source);
         let value = items
             .iter()
             .find(|c| c.kind == CompletionKind::Value)
@@ -2119,30 +2095,28 @@ mod tests {
 
         // Inside a literal already written: all of it is replaced.
         let source = format!("{head}~ set_switch(Har|bor)\n-> DONE\n");
-        let items = complete(&mut session, &source);
+        let items = complete(&mut project, &source);
         let (_, range) = items[0].replace.clone().expect("a replacement");
         let at = u32::try_from(source.find("Har|").expect("typed")).expect("small");
         assert_eq!(range, at..at + 6, "over `Harbor`, not just `Har`");
 
         // A comma or a space in prose: nothing.
-        let items = complete(&mut session, "=== start ===\nThe gate, |the vault.\n");
+        let items = complete(&mut project, "=== start ===\nThe gate, |the vault.\n");
         assert!(items.is_empty(), "prose offers nothing: {items:?}");
     }
 
     #[test]
     fn a_selection_extracts_into_a_knot_and_leaves_a_tunnel_call_behind() {
         use super::{StructuralOutcome, extract};
-        use brink_ide::session::IdeSession;
         let source = "=== shore ===\nThe tide.\nGulls argued.\n-> DONE\n";
-        let mut session = IdeSession::new();
-        session.update_source("main.ink", source.to_owned());
-        session.refresh_analysis();
+        let mut project = LiveProject::new();
+        write(&mut project, "main.ink", source);
         // `Gulls argued.` — offsets inside the line; the op snaps to whole
         // lines itself, which is what makes a partial selection usable.
         let start = source.find("Gulls").expect("the line") as u32;
         let end = start + 5;
         let StructuralOutcome::Plan(plan) =
-            extract(&session, "main.ink", start, end, "gulls", false)
+            extract(&project, "main.ink", start, end, "gulls", false)
         else {
             panic!("extract refused");
         };
@@ -2160,7 +2134,7 @@ mod tests {
 
         // A selection that crosses a knot header is refused rather than
         // relocating the declaration.
-        let StructuralOutcome::Refused(_) = extract(&session, "main.ink", 0, end, "x", false)
+        let StructuralOutcome::Refused(_) = extract(&project, "main.ink", 0, end, "x", false)
         else {
             panic!("crossing a header must refuse");
         };
@@ -2169,18 +2143,16 @@ mod tests {
     #[test]
     fn a_selection_in_a_native_file_extracts_into_a_flow_or_a_function() {
         use super::{StructuralOutcome, extract};
-        use brink_ide::session::IdeSession;
         let source = "flow main() {\n  The tide.\n  Gulls argued.\n  -> END\n}\n";
-        let mut session = IdeSession::new();
-        session.update_source("main.brink", source.to_owned());
-        session.refresh_analysis();
+        let mut project = LiveProject::new();
+        write(&mut project, "main.brink", source);
         let start = source.find("Gulls").expect("the line") as u32;
         for (function, call, declaration) in [
             (false, "  -> gulls ->\n", "flow gulls() {\n"),
             (true, "  {gulls()}\n", "fn gulls() >{\n"),
         ] {
             let StructuralOutcome::Plan(plan) =
-                extract(&session, "main.brink", start, start + 5, "gulls", function)
+                extract(&project, "main.brink", start, start + 5, "gulls", function)
             else {
                 panic!("extract refused");
             };
@@ -2189,7 +2161,7 @@ mod tests {
         }
 
         // A refusal says why in words.
-        let StructuralOutcome::Refused(why) = extract(&session, "main.brink", 0, start, "x", false)
+        let StructuralOutcome::Refused(why) = extract(&project, "main.brink", 0, start, "x", false)
         else {
             panic!("crossing a header must refuse");
         };
@@ -2199,14 +2171,12 @@ mod tests {
     #[test]
     fn a_stitch_promotes_to_a_knot_and_a_knot_demotes_into_the_one_above_it() {
         use super::{StructuralOutcome, demote, promote};
-        use brink_ide::session::IdeSession;
         let source = "=== shore ===\nThe tide.\n= linger\nGulls.\n\n\
                       === lighthouse ===\nThe door.\n-> DONE\n";
-        let mut session = IdeSession::new();
-        session.update_source("main.ink", source.to_owned());
-        session.refresh_analysis();
+        let mut project = LiveProject::new();
+        write(&mut project, "main.ink", source);
 
-        let StructuralOutcome::Plan(plan) = promote(&session, "main.ink", "shore", "linger") else {
+        let StructuralOutcome::Plan(plan) = promote(&project, "main.ink", "shore", "linger") else {
             panic!("promote refused");
         };
         assert!(
@@ -2216,7 +2186,7 @@ mod tests {
         );
         assert_eq!(plan.summary, "Promoted `linger` to a knot");
 
-        let StructuralOutcome::Plan(plan) = demote(&session, "main.ink", "lighthouse", None) else {
+        let StructuralOutcome::Plan(plan) = demote(&project, "main.ink", "lighthouse", None) else {
             panic!("demote refused");
         };
         assert!(
@@ -2228,7 +2198,7 @@ mod tests {
 
         // The FIRST knot has nothing above it, and is told so rather than
         // silently doing nothing.
-        let StructuralOutcome::Refused(why) = demote(&session, "main.ink", "shore", None) else {
+        let StructuralOutcome::Refused(why) = demote(&project, "main.ink", "shore", None) else {
             panic!("the first knot must refuse");
         };
         assert!(why.contains("nothing above it"), "{why}");
@@ -2240,20 +2210,20 @@ mod tests {
     #[test]
     fn a_move_rewrites_the_includes_it_affects() {
         use super::{MoveOutcome, move_file, move_folder};
-        use brink_ide::session::IdeSession;
-        let mut session = IdeSession::new();
-        session.update_source(
+        let mut project = LiveProject::new();
+        write(
+            &mut project,
             "story.ink",
-            "INCLUDE acts/one.ink\nINCLUDE acts/two.ink\n-> one\n".to_owned(),
+            &"INCLUDE acts/one.ink\nINCLUDE acts/two.ink\n-> one\n",
         );
-        session.update_source(
+        write(
+            &mut project,
             "acts/one.ink",
-            "INCLUDE acts/two.ink\n=== one ===\nOne.\n-> two\n".to_owned(),
+            &"INCLUDE acts/two.ink\n=== one ===\nOne.\n-> two\n",
         );
-        session.update_source("acts/two.ink", "=== two ===\nTwo.\n-> END\n".to_owned());
-        session.refresh_analysis();
+        write(&mut project, "acts/two.ink", &"=== two ===\nTwo.\n-> END\n");
 
-        let MoveOutcome::Plan(plan) = move_file(&session, "acts/two.ink", "acts/2.ink") else {
+        let MoveOutcome::Plan(plan) = move_file(&project, "acts/two.ink", "acts/2.ink") else {
             panic!("the file move refused");
         };
         assert!(plan.is_safe(), "{:?}", plan.introduced);
@@ -2270,7 +2240,7 @@ mod tests {
             "both includers re-pointed, from the main file's folder"
         );
 
-        let MoveOutcome::Plan(plan) = move_folder(&session, "acts", "parts") else {
+        let MoveOutcome::Plan(plan) = move_folder(&project, "acts", "parts") else {
             panic!("the folder move refused");
         };
         assert!(plan.is_safe(), "{:?}", plan.introduced);
@@ -2290,7 +2260,7 @@ mod tests {
         assert!(rewritten.contains(&"parts/one.ink"), "{rewritten:?}");
         assert!(rewritten.contains(&"parts/two.ink"), "{rewritten:?}");
 
-        let MoveOutcome::Refused(why) = move_file(&session, "acts/one.ink", "story.ink") else {
+        let MoveOutcome::Refused(why) = move_file(&project, "acts/one.ink", "story.ink") else {
             panic!("moving onto a file must refuse");
         };
         assert!(why.contains("already exists"), "{why}");
@@ -2301,15 +2271,13 @@ mod tests {
     #[test]
     fn the_go_to_index_holds_every_place_and_its_line() {
         use super::{GoToKind, go_to_index};
-        use brink_ide::session::IdeSession;
-        let mut session = IdeSession::new();
-        session.update_source(
+        let mut project = LiveProject::new();
+        write(
+            &mut project,
             "main.ink",
-            "-> harbour\n=== harbour ===\nThe boats.\n- (dock) The pier.\n= night_watch\n* (oath) [Promise] Kept.\n-> END\n=== function twice(x) ===\n~ return x * 2\n"
-                .to_owned(),
+            &"-> harbour\n=== harbour ===\nThe boats.\n- (dock) The pier.\n= night_watch\n* (oath) [Promise] Kept.\n-> END\n=== function twice(x) ===\n~ return x * 2\n",
         );
-        session.refresh_analysis();
-        let mut found: Vec<(GoToKind, String, u32)> = go_to_index(&session)
+        let mut found: Vec<(GoToKind, String, u32)> = go_to_index(&project)
             .into_iter()
             .map(|s| (s.kind, s.qualified, s.line))
             .collect();
@@ -2329,15 +2297,13 @@ mod tests {
     #[test]
     fn a_line_converts_between_narrative_choice_and_gather() {
         use super::{ConvertTarget, convert_line};
-        use brink_ide::session::IdeSession;
         let source = "=== shore ===\nThe tide was out.\n-> DONE\n";
-        let mut session = IdeSession::new();
-        session.update_source("main.ink", source.to_owned());
-        session.refresh_analysis();
+        let mut project = LiveProject::new();
+        write(&mut project, "main.ink", source);
         // Byte 14 is the start of `The tide was out.`
         let at = 14;
         let edit = convert_line(
-            &session,
+            &project,
             "main.ink",
             at,
             ConvertTarget::Choice { sticky: false },
@@ -2352,23 +2318,22 @@ mod tests {
         assert_eq!(out, "=== shore ===\n* The tide was out.\n-> DONE\n");
 
         let gather =
-            convert_line(&session, "main.ink", at, ConvertTarget::Gather).expect("and to a gather");
+            convert_line(&project, "main.ink", at, ConvertTarget::Gather).expect("and to a gather");
         assert!(gather.insert.starts_with('-'), "{gather:?}");
 
         // A knot header is not a weave element and converts to nothing —
         // returned as `None` rather than as an edit that mangles it.
-        assert!(convert_line(&session, "main.ink", 0, ConvertTarget::Gather).is_none());
+        assert!(convert_line(&project, "main.ink", 0, ConvertTarget::Gather).is_none());
         // Neither does a file the project does not hold.
-        assert!(convert_line(&session, "nope.ink", 0, ConvertTarget::Gather).is_none());
+        assert!(convert_line(&project, "nope.ink", 0, ConvertTarget::Gather).is_none());
         // Nor a line of `.brink`, which has no such markers (#3907).
         let source = "flow main() {\n  The tide was out.\n}\n";
-        session.update_source("main.brink", source.to_owned());
-        session.refresh_analysis();
+        write(&mut project, "main.brink", source);
         for target in [
             ConvertTarget::Choice { sticky: false },
             ConvertTarget::Gather,
         ] {
-            assert!(convert_line(&session, "main.brink", 16, target).is_none());
+            assert!(convert_line(&project, "main.brink", 16, target).is_none());
         }
     }
 

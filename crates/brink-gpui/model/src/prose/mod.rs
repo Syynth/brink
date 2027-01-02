@@ -30,7 +30,7 @@
 
 use std::collections::BTreeSet;
 
-use brink_ide::session::IdeSession;
+use brink_db::LiveProject;
 use brink_ir::hir::projection::SpanKind;
 
 mod harper;
@@ -298,16 +298,14 @@ impl Units {
 /// The words a project's own manuscript is allowed to contain: every knot,
 /// stitch and label the analysis knows, plus `[prose] dictionary`.
 #[must_use]
-pub fn project_dictionary(session: &IdeSession, extra: &[String]) -> Vec<String> {
+pub fn project_dictionary(project: &LiveProject, extra: &[String]) -> Vec<String> {
     let mut words: BTreeSet<String> = extra.iter().cloned().collect();
-    if let Some(analysis) = session.analysis() {
-        for info in analysis.index.symbols.values() {
-            // A qualified name (`knot.stitch`) is not a word; its parts
-            // are, and a checker only ever sees the parts.
-            for part in info.name.split(['.', '_']) {
-                if part.len() > 1 && part.chars().all(char::is_alphanumeric) {
-                    words.insert(part.to_owned());
-                }
+    for info in project.db().analysis().index.symbols.values() {
+        // A qualified name (`knot.stitch`) is not a word; its parts
+        // are, and a checker only ever sees the parts.
+        for part in info.name.split(['.', '_']) {
+            if part.len() > 1 && part.chars().all(char::is_alphanumeric) {
+                words.insert(part.to_owned());
             }
         }
     }
@@ -337,10 +335,10 @@ pub struct ProseText {
 impl ProseText {
     /// `path`'s text and prose. `None` when the file is not in the session.
     #[must_use]
-    pub fn of(session: &IdeSession, path: &str) -> Option<Self> {
-        let id = session.file_id(path)?;
-        let source = session.source(id)?.to_owned();
-        let projection = session.projection(id)?;
+    pub fn of(project: &LiveProject, path: &str) -> Option<Self> {
+        let id = project.db().file_id(path)?;
+        let source = project.db().source(id)?.to_owned();
+        let projection = project.db().projection(id)?;
         Some(Self {
             ranges: prose_ranges(&projection.spans),
             source,

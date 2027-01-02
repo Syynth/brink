@@ -180,12 +180,12 @@ fn no_op_result(db: &ProjectDb, moved: &BTreeMap<String, String>) -> DirMoveResu
 #[cfg(test)]
 mod tests {
     use super::rename_dir;
-    use crate::session::IdeSession;
+    use brink_db::ProjectDb;
 
-    fn session(files: &[(&str, &str)]) -> IdeSession {
-        let mut s = IdeSession::new();
+    fn session(files: &[(&str, &str)]) -> ProjectDb {
+        let mut s = ProjectDb::new();
         for (path, src) in files {
-            s.update_and_analyze(path, (*src).to_owned());
+            s.set_file(path, (*src).to_owned());
         }
         s
     }
@@ -207,7 +207,7 @@ mod tests {
             ("main.ink", "INCLUDE chapters/one.ink\n-> END\n"),
             ("chapters/one.ink", "=== one ===\n-> END\n"),
         ]);
-        let r = rename_dir(s.db(), "chapters", "parts").unwrap();
+        let r = rename_dir(&s, "chapters", "parts").unwrap();
         assert_eq!(r.moved_files.len(), 1);
         assert_eq!(r.moved_files[0].new_path, "parts/one.ink");
         assert_eq!(r.cross_file_edits.len(), 1);
@@ -249,7 +249,7 @@ mod tests {
             ("lib.ink", "=== helper ===\n-> END\n"),
             ("chapters/one.ink", "INCLUDE ../lib.ink\n-> END\n"),
         ]);
-        let r = rename_dir(s.db(), "chapters", "book/chapters").unwrap();
+        let r = rename_dir(&s, "chapters", "book/chapters").unwrap();
         let src = moved_src(&r, "book/chapters/one.ink");
         assert!(
             src.contains("INCLUDE ../../lib.ink"),
@@ -266,7 +266,7 @@ mod tests {
             ("chapters/one.ink", "INCLUDE two.ink\n=== one ===\n-> END\n"),
             ("chapters/two.ink", "INCLUDE one.ink\n=== two ===\n-> END\n"),
         ]);
-        let r = rename_dir(s.db(), "chapters", "parts").unwrap();
+        let r = rename_dir(&s, "chapters", "parts").unwrap();
         let one = moved_src(&r, "parts/one.ink");
         let two = moved_src(&r, "parts/two.ink");
         // Both siblings move together, so the bare-name sibling include is
@@ -294,7 +294,7 @@ mod tests {
             ("chapters/a/one.ink", "INCLUDE ../b/two.ink\n-> END\n"),
             ("chapters/b/two.ink", "=== two ===\n-> END\n"),
         ]);
-        let r = rename_dir(s.db(), "chapters", "parts").unwrap();
+        let r = rename_dir(&s, "chapters", "parts").unwrap();
         let one = moved_src(&r, "parts/a/one.ink");
         assert!(
             one.contains("INCLUDE ../b/two.ink"),
@@ -316,13 +316,12 @@ mod tests {
         // `-> nowhere` is an unresolved divert (E024) present BEFORE and AFTER.
         assert!(
             s.analysis()
-                .unwrap()
                 .diagnostics
                 .iter()
                 .any(|d| d.code.as_str() == "E024"),
             "precondition: pre-existing E024 must be present"
         );
-        let r = rename_dir(s.db(), "chapters", "parts").unwrap();
+        let r = rename_dir(&s, "chapters", "parts").unwrap();
         assert!(
             r.safe,
             "pre-existing diagnostic must not be reported as introduced: {:?}",
@@ -338,14 +337,13 @@ mod tests {
         // the gate surfaces the newly-introduced E024. We drive the gate helper
         // directly with a projection that *omits* a knot an outside file diverts
         // to — the same diff the op runs, exercised on a breaking projection.
-        let mut s = IdeSession::new();
+        let mut s = ProjectDb::new();
         // Baseline: main diverts to `target`, which exists in chapters/one.ink.
-        s.update_and_analyze("main.ink", "-> target\n".to_owned());
-        s.update_and_analyze("chapters/one.ink", "=== target ===\n-> END\n".to_owned());
+        s.set_file("main.ink", "-> target\n".to_owned());
+        s.set_file("chapters/one.ink", "=== target ===\n-> END\n".to_owned());
         // Baseline is clean (the divert resolves).
         assert!(
             s.analysis()
-                .unwrap()
                 .diagnostics
                 .iter()
                 .all(|d| d.code.as_str() != "E024"),
@@ -354,10 +352,10 @@ mod tests {
 
         // A move in which the file lost its `target` knot: the divert now dangles,
         // and the gate must report the new E024.
-        let mut after = s.db().copy();
+        let mut after = s.copy();
         after.remove_file("chapters/one.ink");
         after.set_file("parts/one.ink", "=== other ===\n-> END\n".to_owned());
-        let introduced = crate::structural_result::introduced_diagnostics(s.db(), &after);
+        let introduced = crate::structural_result::introduced_diagnostics(&s, &after);
         assert!(
             introduced.iter().any(|d| d.code.as_str() == "E024"),
             "gate should report the introduced dangling divert: {:?}",
@@ -368,7 +366,7 @@ mod tests {
     #[test]
     fn rename_dir_errors_when_no_files_under_prefix() {
         let s = session(&[("a.ink", "-> END\n")]);
-        assert!(rename_dir(s.db(), "ghost", "x").is_err());
+        assert!(rename_dir(&s, "ghost", "x").is_err());
     }
 
     #[test]
@@ -378,7 +376,7 @@ mod tests {
             ("parts/one.ink", "-> END\n"),
         ]);
         // parts/one.ink already exists and is not itself moving.
-        assert!(rename_dir(s.db(), "chapters", "parts").is_err());
+        assert!(rename_dir(&s, "chapters", "parts").is_err());
     }
 
     #[test]
@@ -394,7 +392,7 @@ mod tests {
             ),
             ("chapters/scene.ink", "=== scene ===\n-> END\n"),
         ]);
-        let r = rename_dir(s.db(), "chapters", "book/chapters").unwrap();
+        let r = rename_dir(&s, "chapters", "book/chapters").unwrap();
 
         // Inbound: main re-points into the new folder.
         assert_eq!(r.cross_file_edits.len(), 1);
@@ -422,7 +420,7 @@ mod tests {
             ("lib/one.ink", "INCLUDE ../lib/two.ink\n"),
             ("lib/two.ink", "=== two ===\n-> END\n"),
         ]);
-        let r = rename_dir(s.db(), "story", "books/first").unwrap();
+        let r = rename_dir(&s, "story", "books/first").unwrap();
         assert_eq!(
             moved_src(&r, "books/first/main.ink"),
             "INCLUDE a.ink\nINCLUDE ../../lib/one.ink\n-> END\n"

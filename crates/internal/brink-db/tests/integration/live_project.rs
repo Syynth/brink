@@ -636,12 +636,10 @@ const IN_GAME: &[(&str, &str)] = &[
 #[test]
 fn a_project_in_a_sub_folder_compiles_to_the_same_story() {
     let at_the_top = open(IN_GAME);
-    let mut in_game = LiveProject::in_folder("game");
-    in_game.apply(
-        IN_GAME
-            .iter()
-            .map(|(path, text)| write(&format!("game/{path}"), text)),
-    );
+    let mut in_game = open(&[]);
+    let files = IN_GAME.iter();
+    in_game.apply(files.map(|(path, text)| write(&format!("game/{path}"), text)));
+    in_game.apply([Change::Folder("game".to_owned())]);
     in_game.load(|_| Found::Missing);
 
     assert_eq!(in_game.main_file().as_deref(), Some("game/main.ink"));
@@ -656,8 +654,9 @@ fn a_project_in_a_sub_folder_compiles_to_the_same_story() {
 
 #[test]
 fn files_next_to_the_projects_folder_are_outside_it() {
-    let mut project = LiveProject::in_folder("game");
+    let mut project = LiveProject::new();
     project.apply([
+        Change::Folder("game".to_owned()),
         write("game/brink.toml", "[project]\nentry = \"main.ink\"\n"),
         write("game/main.ink", "INCLUDE ../shared/shop.ink\n-> shop\n"),
         write("shared/shop.ink", "=== shop ===\nOpen.\n-> END\n"),
@@ -669,8 +668,9 @@ fn files_next_to_the_projects_folder_are_outside_it() {
 
 #[test]
 fn modules_are_named_from_the_projects_folder() {
-    let mut project = LiveProject::in_folder("game");
+    let mut project = LiveProject::new();
     project.apply([
+        Change::Folder("game".to_owned()),
         write("game/brink.toml", "[project]\nentry = \"main.brink\"\n"),
         write(
             "game/main.brink",

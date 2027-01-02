@@ -12,7 +12,7 @@
 //! one line per edge and opens one place when you follow it; keeping all
 //! of them would be data with nowhere to go.
 
-use brink_ide::session::IdeSession;
+use brink_db::LiveProject;
 use brink_ide::story_graph::{StoryEdgeKind, StoryNodeKind};
 
 /// A node: a knot, a stitch, or an `END`/`DONE` pseudo-node.
@@ -73,19 +73,15 @@ pub fn edge_kind(kind: StoryEdgeKind) -> &'static str {
 
 /// Build the report from the session's current analysis.
 #[must_use]
-pub fn report(session: &IdeSession, entry: Option<&str>, files: &[String]) -> StoryGraphReport {
-    let Some(analysis) = session.analysis() else {
-        return StoryGraphReport::default();
-    };
+pub fn report(project: &LiveProject) -> StoryGraphReport {
+    let db = project.db();
+    let files = crate::story::own_files(project);
     let ids: Vec<(brink_ir::FileId, &brink_ir::hir::HirFile)> = files
-        .iter()
-        .filter_map(|path| {
-            let id = session.file_id(path)?;
-            session.hir(id).map(|hir| (id, hir))
-        })
+        .values()
+        .filter_map(|id| Some((*id, db.hir(*id)?)))
         .collect();
-    let graph = brink_ide::story_graph::story_graph(analysis, &ids);
-    let path_of = |id: brink_ir::FileId| session.file_path(id).map(str::to_owned);
+    let graph = brink_ide::story_graph::story_graph(db.analysis(), &ids);
+    let path_of = |id: brink_ir::FileId| db.file_path(id).map(str::to_owned);
 
     let nodes: Vec<GraphNode> = graph
         .nodes
@@ -117,10 +113,10 @@ pub fn report(session: &IdeSession, entry: Option<&str>, files: &[String]) -> St
     // list is sorted by id, so "first in the list" would pick whichever
     // knot sorts first alphabetically. A project with no entry has no
     // root, and the layout says so by starting from every unreached node.
-    let entry_node = entry.and_then(|entry| {
+    let entry_node = project.main_file().and_then(|entry| {
         nodes
             .iter()
-            .filter(|n| n.file.as_deref() == Some(entry) && n.kind == "knot")
+            .filter(|n| n.file.as_deref() == Some(entry.as_str()) && n.kind == "knot")
             .min_by_key(|n| n.range.map_or(u32::MAX, |(start, _)| start))
             .map(|n| n.id.clone())
     });

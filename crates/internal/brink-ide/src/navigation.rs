@@ -197,7 +197,7 @@ fn include_target(
 }
 
 /// Re-derive `(file, range)`'s `DefinitionId` in `db`'s own identity space
-/// (issue #1539). A caller-supplied [`AnalysisResult`] (`IdeSession`'s
+/// (issue #1539). A caller-supplied [`AnalysisResult`] (`ProjectDb`'s
 /// cached analysis, the LSP's `analysis_loop`) is built by
 /// `brink_analyzer::analyze_with`, an intentionally module-*blind*
 /// convenience path; `ProjectDb::ufcs_call_sites_for_target` only speaks
@@ -607,7 +607,7 @@ mod tests {
     use rowan::TextSize;
 
     use super::{ReferenceKind, find_references, find_references_with_kinds, goto_definition};
-    use crate::session::IdeSession;
+    use brink_db::ProjectDb;
 
     const UFCS_FREE_FN_SRC: &str = "\
 struct Guest {
@@ -627,23 +627,23 @@ fn main() {
     /// Issue #3837: the path starts at the main file's folder.
     #[test]
     fn goto_definition_on_an_include_in_a_nested_file() {
-        let mut session = IdeSession::new();
-        session.update_and_analyze("main.ink", "INCLUDE sub/a.ink\n".to_owned());
-        let a = session.update_and_analyze("sub/a.ink", "INCLUDE sub/b.ink\n".to_owned());
-        let b = session.update_and_analyze("sub/b.ink", "VAR b = 1\n".to_owned());
-        let analysis = session.analysis().expect("analysis");
-        let found = goto_definition(session.db(), analysis, a, TextSize::from(10));
+        let mut session = ProjectDb::new();
+        session.set_file("main.ink", "INCLUDE sub/a.ink\n".to_owned());
+        let a = session.set_file("sub/a.ink", "INCLUDE sub/b.ink\n".to_owned());
+        let b = session.set_file("sub/b.ink", "VAR b = 1\n".to_owned());
+        let analysis = session.analysis();
+        let found = goto_definition(&session, analysis, a, TextSize::from(10));
         assert_eq!(found.map(|found| found.file), Some(b));
     }
 
     /// go-to-def for the first occurrence of `needle` in a native `.brink`
     /// fixture (B3a UFCS resolution is native-only).
     fn goto_definition_at_native(src: &str, needle: &str) -> Option<(String, u32)> {
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.brink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.brink", src.to_string());
+        let analysis = session.analysis();
         let pos = u32::try_from(src.find(needle).expect("needle present")).expect("offset");
-        goto_definition(session.db(), analysis, file_id, TextSize::from(pos)).map(|loc| {
+        goto_definition(&session, analysis, file_id, TextSize::from(pos)).map(|loc| {
             let start: u32 = loc.range.start().into();
             let end: u32 = loc.range.end().into();
             (src[start as usize..end as usize].to_owned(), start)
@@ -668,11 +668,11 @@ You have {gold} coins.
     /// Kinds for every reference of the symbol at `needle`'s first
     /// occurrence, as (site text, kind) pairs in result order.
     fn kinds_at(src: &str, needle: &str) -> Vec<(String, ReferenceKind)> {
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.ink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.ink", src.to_string());
+        let analysis = session.analysis();
         let pos = u32::try_from(src.find(needle).expect("needle present")).expect("offset");
-        find_references_with_kinds(session.db(), analysis, file_id, TextSize::from(pos), true)
+        find_references_with_kinds(&session, analysis, file_id, TextSize::from(pos), true)
             .into_iter()
             .map(|r| {
                 let start: usize = r.range.start().into();
@@ -722,13 +722,13 @@ You have {gold} coins.
 
     #[test]
     fn ufcs_call_sites_classify_as_calls() {
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.brink", UFCS_FREE_FN_SRC.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.brink", UFCS_FREE_FN_SRC.to_string());
+        let analysis = session.analysis();
         let pos = u32::try_from(UFCS_FREE_FN_SRC.find("greet(g, loudness)").expect("decl"))
             .expect("offset");
         let kinds =
-            find_references_with_kinds(session.db(), analysis, file_id, TextSize::from(pos), true);
+            find_references_with_kinds(&session, analysis, file_id, TextSize::from(pos), true);
         assert!(
             kinds.iter().any(|r| r.kind == ReferenceKind::Call),
             "the `g.greet(3)` UFCS site must classify as a call: {kinds:?}"
@@ -830,19 +830,13 @@ fn main() {
         // directly. Before #1539, `analysis.resolutions` never carried this
         // call site's true target, so a references query from the
         // declaration found nothing.
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.brink", UFCS_FREE_FN_SRC.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.brink", UFCS_FREE_FN_SRC.to_string());
+        let analysis = session.analysis();
         let decl_pos =
             u32::try_from(UFCS_FREE_FN_SRC.find("greet(g").expect("decl")).expect("offset");
 
-        let refs = find_references(
-            session.db(),
-            analysis,
-            file_id,
-            TextSize::from(decl_pos),
-            false,
-        );
+        let refs = find_references(&session, analysis, file_id, TextSize::from(decl_pos), false);
 
         let call_pos =
             u32::try_from(UFCS_FREE_FN_SRC.find("greet(3)").expect("call")).expect("offset");
@@ -859,19 +853,13 @@ fn main() {
         // Querying references *from* the UFCS call site's method segment
         // (rather than the declaration) must resolve to the free function,
         // not the receiver — mirroring `goto_definition`'s own fix.
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.brink", UFCS_FREE_FN_SRC.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.brink", UFCS_FREE_FN_SRC.to_string());
+        let analysis = session.analysis();
         let call_pos =
             u32::try_from(UFCS_FREE_FN_SRC.find("greet(3)").expect("call")).expect("offset");
 
-        let refs = find_references(
-            session.db(),
-            analysis,
-            file_id,
-            TextSize::from(call_pos),
-            true,
-        );
+        let refs = find_references(&session, analysis, file_id, TextSize::from(call_pos), true);
 
         let decl_pos =
             u32::try_from(UFCS_FREE_FN_SRC.find("greet(g").expect("decl")).expect("offset");
@@ -895,19 +883,13 @@ fn main() {
         // to `g` would wrongly include the `.greet` method segment — the
         // reported span at the call site must be exactly the 1-byte `g`
         // segment.
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.brink", UFCS_FREE_FN_SRC.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.brink", UFCS_FREE_FN_SRC.to_string());
+        let analysis = session.analysis();
         let decl_pos =
             u32::try_from(UFCS_FREE_FN_SRC.find("g = Guest").expect("decl")).expect("offset");
 
-        let refs = find_references(
-            session.db(),
-            analysis,
-            file_id,
-            TextSize::from(decl_pos),
-            false,
-        );
+        let refs = find_references(&session, analysis, file_id, TextSize::from(decl_pos), false);
 
         let call_pos =
             u32::try_from(UFCS_FREE_FN_SRC.find("g.greet(3)").expect("call")).expect("offset");
@@ -948,18 +930,12 @@ fn main() {
   g.bump(5);
 }
 ";
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.brink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.brink", src.to_string());
+        let analysis = session.analysis();
         let decl_pos = u32::try_from(src.find("bump(ref n").expect("decl")).expect("offset");
 
-        let refs = find_references(
-            session.db(),
-            analysis,
-            file_id,
-            TextSize::from(decl_pos),
-            false,
-        );
+        let refs = find_references(&session, analysis, file_id, TextSize::from(decl_pos), false);
 
         let call_pos = u32::try_from(src.find("bump(5)").expect("call")).expect("offset");
         assert!(
@@ -980,20 +956,20 @@ fn main() {
         // returned only the *reachable* half of the reference set (plain
         // references without the UFCS call sites, or vice versa) — this
         // must now return nothing rather than a silently incomplete list.
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.brink", UFCS_FREE_FN_SRC.to_string());
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.brink", UFCS_FREE_FN_SRC.to_string());
         // Captured before the edit below: self-consistent with the
         // original source's ranges, but about to go stale relative to the
         // session's `db` once the source shifts.
-        let stale_analysis = session.analysis().expect("analysis").clone();
+        let stale_analysis = session.analysis().clone();
         let decl_pos =
             u32::try_from(UFCS_FREE_FN_SRC.find("greet(g").expect("decl")).expect("offset");
 
         let shifted_src = format!("// shifted\n{UFCS_FREE_FN_SRC}");
-        session.update_and_analyze("test.brink", shifted_src);
+        session.set_file("test.brink", shifted_src);
 
         let refs = find_references(
-            session.db(),
+            &session,
             &stale_analysis,
             file_id,
             TextSize::from(decl_pos),
@@ -1038,19 +1014,13 @@ fn main() {
         // Reporting that whole-path range as a reference to `p` would
         // wrongly include the `.x.y` field segments; the reported span at
         // the reference site must be exactly the 1-byte `p` segment.
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.brink", FIELD_ACCESS_SRC.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.brink", FIELD_ACCESS_SRC.to_string());
+        let analysis = session.analysis();
         let decl_pos =
             u32::try_from(FIELD_ACCESS_SRC.find("p = Guest").expect("decl")).expect("offset");
 
-        let refs = find_references(
-            session.db(),
-            analysis,
-            file_id,
-            TextSize::from(decl_pos),
-            false,
-        );
+        let refs = find_references(&session, analysis, file_id, TextSize::from(decl_pos), false);
 
         let ref_pos = u32::try_from(FIELD_ACCESS_SRC.find("p.x.y").expect("ref")).expect("offset");
         let found = refs
@@ -1078,14 +1048,14 @@ fn main() {
         // to `market` wrongly swallows the `hub.` qualifier — the same
         // over-wide span #1550/#1560 fixed from the head end.
         let src = "=== hub ===\n= market\nHi.\n-> DONE\n=== main ===\n-> hub.market\n";
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("t.ink", src.to_string());
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("t.ink", src.to_string());
         let hir = session.hir(file_id).expect("hir");
         let decl_pos =
             crate::rename::declaration_offset(hir, "hub", Some("market")).expect("stitch decl");
-        let analysis = session.analysis().expect("analysis");
+        let analysis = session.analysis();
 
-        let refs = find_references(session.db(), analysis, file_id, decl_pos, false);
+        let refs = find_references(&session, analysis, file_id, decl_pos, false);
 
         let tail_pos =
             u32::try_from(src.find("hub.market").expect("ref") + "hub.".len()).expect("offset");
@@ -1116,18 +1086,12 @@ fn main() {
         // the handler's name. Reporting it as a reference location would
         // highlight that whole prose line rather than any identifier.
         let src = "@[convention(claims = \"^INT\\\\. (?<place>.+)$\", order = 10)]\nfn interior(place) {\n  return place;\n}\n\nflow main() {\n  INT. MARKET SQUARE\n}\n";
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.brink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.brink", src.to_string());
+        let analysis = session.analysis();
         let decl_pos = u32::try_from(src.find("interior(place)").expect("decl")).expect("offset");
 
-        let refs = find_references(
-            session.db(),
-            analysis,
-            file_id,
-            TextSize::from(decl_pos),
-            false,
-        );
+        let refs = find_references(&session, analysis, file_id, TextSize::from(decl_pos), false);
 
         let heading_pos =
             u32::try_from(src.find("INT. MARKET SQUARE").expect("heading")).expect("offset");
@@ -1156,13 +1120,13 @@ fn first(gs: Array<Guest>, by: Map<string, Guest>, f: fn(Guest): int): int {
   return 0;
 }
 ";
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.brink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.brink", src.to_string());
+        let analysis = session.analysis();
         for needle in ["Array<Guest", "string, Guest", "fn(Guest"] {
             let offset = src.find(needle).expect("fixture") + needle.len() - "Guest".len();
             let pos = TextSize::from(u32::try_from(offset).expect("offset"));
-            let loc = goto_definition(session.db(), analysis, file_id, pos);
+            let loc = goto_definition(&session, analysis, file_id, pos);
             assert!(loc.is_some(), "no jump target from `{needle}`");
             let loc = loc.expect("just asserted above");
             let start: usize = u32::from(loc.range.start()) as usize;
@@ -1218,18 +1182,12 @@ fn heal(hp: Guest): Guest {
         // Type` reference — a struct referenced only from a param's type
         // was invisible to `analysis.resolutions`, so goto-def from that
         // occurrence found nothing at all.
-        let mut session = IdeSession::new();
-        let file_id =
-            session.update_and_analyze("test.brink", STRUCT_AS_PARAM_TYPE_SRC.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.brink", STRUCT_AS_PARAM_TYPE_SRC.to_string());
+        let analysis = session.analysis();
 
-        let loc = goto_definition(
-            session.db(),
-            analysis,
-            file_id,
-            param_annotation_guest_pos(),
-        )
-        .expect("jump target");
+        let loc = goto_definition(&session, analysis, file_id, param_annotation_guest_pos())
+            .expect("jump target");
         let start: usize = u32::from(loc.range.start()) as usize;
         let end: usize = u32::from(loc.range.end()) as usize;
         assert_eq!(
@@ -1244,18 +1202,12 @@ fn heal(hp: Guest): Guest {
         // The return-type mirror of the param case above — `Knot::
         // return_type` was never walked into a reference at all (unlike a
         // param's, which was at least stored, just not referenced).
-        let mut session = IdeSession::new();
-        let file_id =
-            session.update_and_analyze("test.brink", STRUCT_AS_PARAM_TYPE_SRC.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.brink", STRUCT_AS_PARAM_TYPE_SRC.to_string());
+        let analysis = session.analysis();
 
-        let loc = goto_definition(
-            session.db(),
-            analysis,
-            file_id,
-            return_annotation_guest_pos(),
-        )
-        .expect("jump target");
+        let loc = goto_definition(&session, analysis, file_id, return_annotation_guest_pos())
+            .expect("jump target");
         let start: usize = u32::from(loc.range.start()) as usize;
         let end: usize = u32::from(loc.range.end()) as usize;
         assert_eq!(&STRUCT_AS_PARAM_TYPE_SRC[start..end], "Guest");
@@ -1263,20 +1215,13 @@ fn heal(hp: Guest): Guest {
 
     #[test]
     fn find_references_from_a_struct_declaration_includes_its_param_and_return_type_occurrences() {
-        let mut session = IdeSession::new();
-        let file_id =
-            session.update_and_analyze("test.brink", STRUCT_AS_PARAM_TYPE_SRC.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.brink", STRUCT_AS_PARAM_TYPE_SRC.to_string());
+        let analysis = session.analysis();
         let decl_pos =
             u32::try_from(STRUCT_AS_PARAM_TYPE_SRC.find("Guest {").expect("decl")).expect("offset");
 
-        let refs = find_references(
-            session.db(),
-            analysis,
-            file_id,
-            TextSize::from(decl_pos),
-            false,
-        );
+        let refs = find_references(&session, analysis, file_id, TextSize::from(decl_pos), false);
 
         assert!(
             refs.iter()

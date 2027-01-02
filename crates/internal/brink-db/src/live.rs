@@ -9,8 +9,7 @@
 //!
 //! Files have `/`-separated paths. They start at the project's folder, which is
 //! the one `brink.toml` is in or, without one, the main file's. A program that has
-//! a larger folder open can have them start there
-//! ([`LiveProject::in_folder`]).
+//! a larger folder open can have them start there ([`Change::Folder`]).
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -74,6 +73,9 @@ pub enum Change {
     /// The path of `brink.toml` to show people, which is longer than its name
     /// when the program knows where the project's folder is.
     ConfigShownAs(String),
+    /// The project's folder, when paths start at a folder above it. Empty if they
+    /// start there.
+    Folder(String),
     /// The program's own dialogue conventions, in place of the ones
     /// `brink.toml` declares. `None` goes back to those.
     Dialogue(Option<DialogueDialect>),
@@ -225,7 +227,7 @@ pub struct LiveProject {
     root: Root,
     documents: BTreeMap<String, Arc<Document>>,
     overrides: OptionOverrides,
-    config_shown_as: String,
+    config_shown_as: Option<String>,
     /// The main file the program chose, if it did.
     chosen_main: Option<String>,
     /// The dialogue conventions the program chose, if it did.
@@ -276,25 +278,13 @@ impl LiveProject {
     /// [`Found::Missing`] if there isn't one.
     #[must_use]
     pub fn new() -> Self {
-        Self::in_folder("")
-    }
-
-    /// A project whose folder is `folder`, in paths that start at a folder above
-    /// it.
-    #[must_use]
-    pub fn in_folder(folder: &str) -> Self {
-        let root = Root(folder.to_owned());
         let mut db = ProjectDb::new();
         db.set_library(stdlib_library(None));
-        if !folder.is_empty() {
-            db.set_native_root(Some(folder.to_owned()));
-            db.set_ink_root(Some(folder.to_owned()));
-        }
         let mut project = Self {
             documents: BTreeMap::new(),
             overrides: OptionOverrides::default(),
-            config_shown_as: root.config_path(),
-            root,
+            config_shown_as: None,
+            root: Root(String::new()),
             chosen_main: None,
             chosen_dialogue: None,
             settings: Arc::default(),
@@ -343,7 +333,15 @@ impl LiveProject {
                     stale.settings = true;
                 }
                 Change::ConfigShownAs(path) => {
-                    self.config_shown_as = path;
+                    self.config_shown_as = Some(path);
+                    stale.settings = true;
+                }
+                Change::Folder(folder) => {
+                    let root = (!folder.is_empty()).then(|| folder.clone());
+                    self.db.set_native_root(root.clone());
+                    self.db.set_ink_root(root);
+                    self.root = Root(folder);
+                    self.valid_config = None;
                     stale.settings = true;
                 }
                 Change::Dialogue(dialogue) => {
@@ -394,6 +392,11 @@ impl LiveProject {
         self.root.config_path()
     }
 
+    fn shown_config_path(&self) -> String {
+        let shown_as = self.config_shown_as.clone();
+        shown_as.unwrap_or_else(|| self.config_path())
+    }
+
     /// The path and the current text of every file the program has told about, in
     /// the story or not.
     pub fn texts(&self) -> impl Iterator<Item = (&str, &str)> {
@@ -428,17 +431,18 @@ impl LiveProject {
     /// try out a change.
     #[must_use]
     pub fn saved_copy(&self) -> Self {
-        let mut copy = Self::in_folder(&self.root.0);
+        let mut copy = Self::new();
         let files = self.documents.iter().filter_map(|(path, document)| {
             Some(Change::OnDisk {
                 path: path.clone(),
                 found: document.saved.clone()?,
             })
         });
-        copy.apply(files.chain([
+        let shown_as = self.config_shown_as.clone().map(Change::ConfigShownAs);
+        copy.apply(files.chain(shown_as).chain([
+            Change::Folder(self.root.0.clone()),
             Change::MainFile(self.chosen_main.clone()),
             Change::Overrides(self.overrides.clone()),
-            Change::ConfigShownAs(self.config_shown_as.clone()),
             Change::Dialogue(self.chosen_dialogue.clone()),
         ]));
         copy
@@ -511,6 +515,13 @@ impl LiveProject {
         self.chosen_main
             .clone()
             .or_else(|| configured().map(|main| resolve_config_path(&config, main)))
+    }
+
+    /// The paths of the files that the story is compiled from. None if it has no
+    /// main file.
+    pub fn story_files(&self) -> impl Iterator<Item = &str> {
+        let files = self.db.compilation_closure().into_iter();
+        files.filter_map(|id| self.db.file_path(id))
     }
 
     /// The project's [names](ProjectDb::names), for completion and the like. A
@@ -875,7 +886,7 @@ impl LiveProject {
             && let Some(Found::Unreadable(reason)) = config.and_then(|config| config.saved.as_ref())
         {
             settings.error = Some(SettingsError::Config(Box::new(ConfigError::Io {
-                path: self.config_shown_as.clone().into(),
+                path: self.shown_config_path().into(),
                 source: std::io::Error::other(reason.clone()),
             })));
         }
@@ -900,10 +911,10 @@ impl LiveProject {
     }
 
     fn read_settings(&self, config: Option<&str>) -> Settings {
-        let key = self.config_path();
+        let (key, shown) = (self.config_path(), self.shown_config_path());
         let file = config.map(|text| ConfigFile {
             key: &key,
-            shown: &self.config_shown_as,
+            shown: &shown,
             text,
         });
         Settings::resolve(file, &self.overrides, &|path| {

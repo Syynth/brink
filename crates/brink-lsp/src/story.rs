@@ -101,14 +101,11 @@ impl<'a> Story<'a> {
     }
 
     pub fn fix_policy(self) -> FixPolicy {
-        let config = self.live.settings().config.as_ref();
-        config.map_or_else(FixPolicy::new, |config| {
-            FixPolicy::from_table(&config.fix, None)
-        })
+        FixPolicy::of(self.live, None)
     }
 
     pub fn indent(self) -> Option<u8> {
-        self.live.settings().config.as_ref()?.indent
+        self.live.settings().indent()
     }
 
     /// Everything that is wrong, for each file. `baselines` is what open files

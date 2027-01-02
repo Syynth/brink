@@ -8,7 +8,7 @@
 #![allow(clippy::expect_used)]
 
 use brink_db::Dialect;
-use brink_ide::session::IdeSession;
+use brink_db::ProjectDb;
 use rowan::TextSize;
 
 /// The source without its marks, and where they were.
@@ -32,11 +32,14 @@ fn at(offset: usize) -> TextSize {
 /// From every marked place, the editor finds exactly the marked places.
 fn check(path: &str, source: &str, name: &str) {
     let (source, marks) = marked(source);
-    let mut session = IdeSession::new();
-    session.set_language_dialect(Dialect::Brink);
-    let file = session.update_and_analyze(path, source.clone());
-    let analysis = session.analysis().expect("analysis");
-    let db = session.db();
+    let mut session = ProjectDb::new();
+    session.set_analysis_options(brink_db::AnalysisOptions {
+        dialect: Dialect::Brink,
+        ..brink_db::AnalysisOptions::default()
+    });
+    let file = session.set_file(path, source.clone());
+    let analysis = session.analysis();
+    let db = &session;
 
     let mut renamed = source.clone();
     for &mark in marks.iter().rev() {
@@ -47,7 +50,7 @@ fn check(path: &str, source: &str, name: &str) {
     for &mark in &marks {
         let place = &source[mark..];
 
-        let result = brink_ide::rename::rename_safe(session.db(), file, at(mark), "renamed")
+        let result = brink_ide::rename::rename_safe(&session, file, at(mark), "renamed")
             .expect("it can be renamed");
         assert_eq!(
             result.new_source.as_deref(),
@@ -266,15 +269,15 @@ fn an_ink_root_temp_in_several_files() {
         ),
         ("other.ink", "~ temp x = 4\n{x}\n"),
     ];
-    let mut session = IdeSession::new();
+    let mut session = ProjectDb::new();
     let mut places = Vec::new();
     for (path, source) in files {
         let (source, marks) = marked(source);
-        let file = session.update_and_analyze(path, source);
+        let file = session.set_file(path, source);
         places.extend(marks.into_iter().map(|mark| (file, mark)));
     }
-    let analysis = session.analysis().expect("analysis");
-    let db = session.db();
+    let analysis = session.analysis();
+    let db = &session;
 
     for &(file, mark) in &places {
         let mut found: Vec<_> =
