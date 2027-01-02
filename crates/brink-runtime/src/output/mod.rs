@@ -21,6 +21,7 @@ mod consume;
 mod fragment;
 
 use completion::LineCompletion;
+use fragment::Captures;
 
 pub use fragment::{Fragment, FragmentRef, Fragments};
 
@@ -149,6 +150,13 @@ impl OutputPart {
             Self::ValueRef(_) => true,
             _ => false,
         }
+    }
+
+    /// Whether this is a piece of a split line (#3524) with nothing in it, such
+    /// as the one after a slot that ends the line.
+    fn is_empty_piece(&self) -> bool {
+        matches!(self, Self::LineRef { flags, piece: Some(_), .. }
+            if flags.contains(brink_format::LineFlags::EMPTY))
     }
 
     /// Issue #3533: does this part render as something other than
@@ -739,6 +747,37 @@ impl OutputBuffer {
     /// exception — the mark no longer names the active target), the
     /// ordinary [`Self::push_newline`] rules apply.
     pub(crate) fn push_newline_in_function(&mut self, function: Option<OutputMark>) {
+        if self.keeps_newline(function) {
+            self.push_part(OutputPart::Newline);
+        }
+    }
+
+    /// Push a part of a printed value, or of captured output. A string that
+    /// starts with a line break loses it where a newline would go as well: at
+    /// the start of a line, or after glue.
+    fn push_printed(&mut self, part: OutputPart, function: Option<OutputMark>) {
+        match part {
+            OutputPart::Newline => self.push_newline_in_function(function),
+            OutputPart::ValueRef(Value::String(text))
+                if text.starts_with('\n') && (self.is_glued() || !self.keeps_newline(function)) =>
+            {
+                self.push_part(OutputPart::ValueRef(Value::String(text[1..].into())));
+            }
+            part => self.push_part(part),
+        }
+    }
+
+    /// Whether only spacing has been pushed since the last glue.
+    fn is_glued(&self) -> bool {
+        let mut parts = self.target_ref().iter().rev();
+        let last = parts.find(|part| {
+            part.is_visible() || matches!(part, OutputPart::Glue | OutputPart::Checkpoint)
+        });
+        matches!(last, Some(OutputPart::Glue))
+    }
+
+    /// Whether a newline pushed now would stay, apart from glue.
+    fn keeps_newline(&self, function: Option<OutputMark>) -> bool {
         // A tag counts as output here.
         let printed = |part: &OutputPart| part.is_visible() || matches!(part, OutputPart::Tag(_));
         if let Some(mark) = function
@@ -749,9 +788,23 @@ impl OutputBuffer {
                 .get(mark.len..)
                 .is_some_and(|since_call| !since_call.iter().any(printed))
         {
-            return;
+            return false;
         }
-        self.push_newline();
+        // Suppress leading newlines (no content yet) and duplicate newlines,
+        // matching the C# ink runtime's output stream filtering.
+        //
+        // Inside a capture, use scope-local has_content().  Outside, check
+        // the unread transcript for content **or Spring** — Spring is brink's
+        // equivalent of the C# `"^ "` (space) that inklecate emits in choice
+        // targets.  In C#, that space is a StringValue which makes
+        // `outputStreamContainsContent` true, allowing the subsequent newline
+        // through.  Without counting Spring, post-choice newlines are lost.
+        let has_content = if self.capture_depth > 0 || self.fragment_depth > 0 {
+            self.has_content()
+        } else {
+            self.unread_has_content_or_spring()
+        };
+        has_content && !self.ends_in_newline()
     }
 
     /// The active push target, read-only — same priority as [`Self::target`].
@@ -879,24 +932,7 @@ impl OutputBuffer {
     }
 
     pub fn push_newline(&mut self) {
-        // Suppress leading newlines (no content yet) and duplicate newlines,
-        // matching the C# ink runtime's output stream filtering.
-        //
-        // Inside a capture, use scope-local has_content().  Outside, check
-        // the unread transcript for content **or Spring** — Spring is brink's
-        // equivalent of the C# `"^ "` (space) that inklecate emits in choice
-        // targets.  In C#, that space is a StringValue which makes
-        // `outputStreamContainsContent` true, allowing the subsequent newline
-        // through.  Without counting Spring, post-choice newlines are lost.
-        let has_content = if self.capture_depth > 0 || self.fragment_depth > 0 {
-            self.has_content()
-        } else {
-            self.unread_has_content_or_spring()
-        };
-        if !has_content || self.ends_in_newline() {
-            return;
-        }
-        self.push_part(OutputPart::Newline);
+        self.push_newline_in_function(None);
     }
 
     /// Returns true if the active target contains any text content.
@@ -946,10 +982,8 @@ impl OutputBuffer {
     fn unread_has_content_or_spring(&self) -> bool {
         self.transcript[self.cursor..].iter().any(|p| {
             p.is_content()
-                || matches!(
-                    p,
-                    OutputPart::Spring | OutputPart::LineRef { .. } | OutputPart::Tag(_)
-                )
+                || matches!(p, OutputPart::Spring | OutputPart::Tag(_))
+                || matches!(p, OutputPart::LineRef { .. }) && !p.is_empty_piece()
         })
     }
 
@@ -963,7 +997,8 @@ impl OutputBuffer {
         } else {
             &self.transcript
         };
-        matches!(target.last(), Some(OutputPart::Newline))
+        let last = target.iter().rev().find(|part| !part.is_empty_piece());
+        matches!(last, Some(OutputPart::Newline))
     }
 
     /// Returns true if the last part is text ending with whitespace.
@@ -1035,6 +1070,16 @@ impl OutputBuffer {
         });
     }
 
+    /// Make a fragment of a slot's string that starts or ends with line
+    /// breaks, so that it splits the line it's in (#3967).
+    pub(crate) fn split_slot(&mut self, value: &mut Value) {
+        if let Value::String(text) = value
+            && let Some(parts) = split_text(text)
+        {
+            *value = Value::FragmentRef(self.fragments.push(parts.into_iter(), Vec::new()));
+        }
+    }
+
     /// Whether a line with these slots has to go through
     /// [`Self::push_split_line_ref`].
     pub(crate) fn slots_break_line(&self, slots: &[Value]) -> bool {
@@ -1060,6 +1105,7 @@ impl OutputBuffer {
         program: &Program,
         line_tables: &[Vec<LineEntry>],
         resolver: Option<&dyn PluralResolver>,
+        function: Option<OutputMark>,
     ) {
         let cuts: Vec<u32> = slots
             .iter()
@@ -1068,6 +1114,11 @@ impl OutputBuffer {
                 _ => None,
             })
             .collect();
+        let scope = program.scope_table_idx(container_idx) as usize;
+        let content = line_tables
+            .get(scope)
+            .and_then(|lines| lines.get(usize::from(line_idx)))
+            .map(|entry| &entry.content);
         for piece in 0..=cuts.len() {
             // A line has at most 255 slots, so at most 256 pieces.
             let index = u8::try_from(piece).unwrap_or(u8::MAX);
@@ -1083,22 +1134,44 @@ impl OutputBuffer {
                 resolver,
                 &self.fragments,
             );
+            let mut flags = brink_format::LineFlags::from_plain(&text);
+            if text.is_empty() && self.piece_prints(content, piece, slots) {
+                flags = brink_format::LineFlags::ALL_WS;
+            }
             self.push_part(OutputPart::LineRef {
                 container_idx,
                 line_idx,
                 slots: slots.to_vec(),
-                flags: brink_format::LineFlags::from_plain(&text),
+                flags,
                 site,
                 piece: Some(index),
             });
             if let Some(idx) = cuts.get(piece) {
-                self.push_fragment_parts(*idx);
+                self.push_fragment_parts(*idx, function);
             }
         }
     }
 
+    /// Whether a piece without text has a slot that printed an empty value,
+    /// which still makes it a line in ink (#3968).
+    fn piece_prints(&self, content: Option<&LineContent>, piece: usize, slots: &[Value]) -> bool {
+        let Some(LineContent::Template(parts)) = content else {
+            return false;
+        };
+        let mut in_piece = Vec::new();
+        let cuts = &mut Vec::new();
+        collect_piece(parts, piece, slots, &self.fragments, cuts, &mut in_piece);
+        in_piece.iter().any(|part| {
+            let LinePart::Slot(n) = part else {
+                return false;
+            };
+            let value = slots.get(usize::from(*n));
+            value.is_some_and(|value| fragment::prints(value, &self.fragments))
+        })
+    }
+
     /// Append a fragment's parts to the active target.
-    fn push_fragment_parts(&mut self, idx: u32) {
+    fn push_fragment_parts(&mut self, idx: u32, function: Option<OutputMark>) {
         let parts = self.fragments.parts(idx).unwrap_or_default().to_vec();
         for part in parts {
             match part {
@@ -1106,7 +1179,7 @@ impl OutputBuffer {
                 OutputPart::Tag(tag) if self.capture_depth == 0 && self.fragment_depth > 0 => {
                     self.push_fragment_tag(tag);
                 }
-                part => self.push_part(part),
+                part => self.push_printed(part, function),
             }
         }
     }
@@ -1115,14 +1188,28 @@ impl OutputBuffer {
     /// Null values are dropped (they stringify to empty string). A blank
     /// string is not, even as the first output: in ink it counts as content,
     /// so the newline after it is kept (issue #3766).
-    pub fn push_value_ref(&mut self, value: Value) {
+    /// `function` is as in [`Self::push_newline_in_function`].
+    pub(crate) fn push_value_ref(&mut self, value: Value, function: Option<OutputMark>) {
         match value {
             Value::Null => {}
             // Its line breaks and tags count like any others (#3524).
             Value::FragmentRef(idx) if self.fragments.breaks_line(idx) => {
-                self.push_fragment_parts(idx);
+                self.push_fragment_parts(idx, function);
             }
-            value => self.push_part(OutputPart::ValueRef(value)),
+            value => {
+                let parts = match &value {
+                    Value::String(text) => split_text(text),
+                    _ => None,
+                };
+                match parts {
+                    Some(parts) => {
+                        for part in parts {
+                            self.push_printed(part, function);
+                        }
+                    }
+                    None => self.push_part(OutputPart::ValueRef(value)),
+                }
+            }
         }
     }
 
@@ -1290,9 +1377,9 @@ fn mark_glue_removals(parts: &[OutputPart], remove: &mut [bool]) {
 /// Mirrors `resolve_lines_annotated`'s per-line suppression (issue #2091,
 /// extended to this path by issue #2147 — the string-capture path #2091's
 /// PR #2140 did not touch): if a line within the captured text resolves
-/// fully empty and at least one of its parts interpolated a `content`-typed
-/// value (`Value::FragmentRef`) that itself rendered empty, the line is
-/// dropped entirely — not left behind as a blank line — same as the
+/// fully empty, and it shows captured output (`Value::FragmentRef`) into
+/// which nothing was printed (see `Captures`), the line is dropped
+/// entirely — not left behind as a blank line — same as the
 /// streaming/batch `resolve_lines` path.
 ///
 /// `resolve_lines_annotated` does **not** call this function directly — the
@@ -1341,7 +1428,7 @@ fn resolve_parts(
     // line that resolves fully empty purely from a rendered-empty fragment
     // can be dropped rather than left as a stray blank line.
     let mut line_start = 0usize;
-    let mut saw_fragment_ref = false;
+    let mut captures = Captures::default();
     // Issue #3507: where the current line began in `out`, counting a
     // glue-removed `Newline` too (unlike `line_start`, which only moves on
     // a kept one). ink's glue trims the trailing newline AND every
@@ -1374,9 +1461,7 @@ fn resolve_parts(
         }
         match part {
             OutputPart::Text(_) | OutputPart::LineRef { .. } | OutputPart::ValueRef(_) => {
-                if part_involves_fragment_ref(part) {
-                    saw_fragment_ref = true;
-                }
+                captures.add(part, fragments);
                 let start = out.len();
                 resolve_part_into(part, &mut out, program, line_tables, resolver, fragments);
                 // Collapse adjacent whitespace at part boundaries.
@@ -1394,7 +1479,7 @@ fn resolve_parts(
                     // The spaces on both sides of it stay: ink takes those
                     // off a line it prints, not out of a string or a
                     // choice's text.
-                    if saw_fragment_ref && brink_format::is_blank(&out[line_start..]) {
+                    if captures.is_empty() && brink_format::is_blank(&out[line_start..]) {
                         // Suppress: drop the whole (whitespace-only) line
                         // and its trailing newline, not just its text.
                         out.truncate(line_start);
@@ -1402,7 +1487,7 @@ fn resolve_parts(
                         out.push('\n');
                         line_start = out.len();
                     }
-                    saw_fragment_ref = false;
+                    captures = Captures::default();
                 }
                 since_newline = out.len();
             }
@@ -1425,43 +1510,55 @@ fn resolve_parts(
     // `[Text("a"), Newline, ValueRef(FragmentRef(<empty>))]` resolved to
     // `"a\n"` here while `resolve_lines` (joining its per-line `Vec`, which
     // dropped the suppressed trailing entry) produced just `"a"`.
-    if saw_fragment_ref && line_start > 0 && brink_format::is_blank(&out[line_start..]) {
+    if captures.is_empty() && line_start > 0 && brink_format::is_blank(&out[line_start..]) {
         out.truncate(line_start - 1);
     }
 
     out
 }
 
-/// Returns true if `part` interpolates a `content`-typed value
-/// (`Value::FragmentRef`) — either directly (`ValueRef`) or through a
-/// template `Slot` (`LineRef`).
-///
-/// Two distinct mechanisms produce a `FragmentRef` in this position, and
-/// this check does not — and structurally cannot — tell them apart: issue
-/// #1839's `block`-capture receiver, AND the ordinary display-position
-/// call-composition pattern `brink-codegen-inkb::content::emit_slot_expr`
-/// emits for *every* template slot whose expr is a function call
-/// (`lir::Expr::is_function_call()`, both dialects) — e.g. a line whose
-/// only content is `{ f() }`. Both are suppressed identically by the
-/// caller.
-///
-/// Purely structural: it does not need to look inside the referenced
-/// fragment to decide suppression. If a line's fully-resolved text comes
-/// out empty *and* one of its parts involved a fragment reference, that is
-/// sufficient evidence the fragment itself **rendered** empty. It does
-/// *not* follow that the fragment "captured nothing" — a fragment that
-/// captured a line which itself renders empty (e.g. an interpolated empty
-/// variable), or a call-composition fragment whose function simply
-/// returned `""`, both reach this same state. "Rendered empty" is the
-/// weaker, sufficient invariant suppression actually relies on.
-fn part_involves_fragment_ref(part: &OutputPart) -> bool {
-    match part {
-        OutputPart::LineRef { slots, .. } => {
-            slots.iter().any(|v| matches!(v, Value::FragmentRef(_)))
-        }
-        OutputPart::ValueRef(Value::FragmentRef(_)) => true,
-        _ => false,
+/// The parts of a string that starts or ends with line breaks, or `None` for
+/// any other (#3967). As in ink, the breaks at an end count as one. The one at
+/// the end is a line break of the story. The one at the start stays with the
+/// text after it, and [`OutputBuffer::push_printed`] may drop it.
+fn split_text(text: &str) -> Option<Vec<OutputPart>> {
+    if !text.contains('\n') {
+        return None;
     }
+    let blank = [' ', '\t', '\n'];
+    let (head, rest) = text.split_at(text.len() - text.trim_start_matches(blank).len());
+    let (middle, tail) = rest.split_at(rest.trim_end_matches(blank).len());
+    // The text before the first break and after the last one.
+    let around = |end: &'_ str| Some((end.find('\n')?, end.rfind('\n')? + 1));
+    let text = |text: &str| OutputPart::ValueRef(Value::String(text.into()));
+    let mut parts = Vec::new();
+    let middle = match around(head) {
+        Some((before, after)) => {
+            if before > 0 {
+                parts.push(text(&head[..before]));
+            }
+            if middle.is_empty() {
+                parts.push(OutputPart::Newline);
+                String::from(&head[after..])
+            } else {
+                ["\n", &head[after..], middle].concat()
+            }
+        }
+        None if around(tail).is_none() => return None,
+        None => [head, middle].concat(),
+    };
+    let (before, after) = around(tail).unwrap_or((tail.len(), tail.len()));
+    let middle = middle + &tail[..before];
+    if !middle.is_empty() {
+        parts.push(text(&middle));
+    }
+    if before < tail.len() {
+        parts.push(OutputPart::Newline);
+        if after < tail.len() {
+            parts.push(text(&tail[after..]));
+        }
+    }
+    Some(parts)
 }
 
 /// Resolve glue and split into per-line output with associated tags and
@@ -1698,12 +1795,20 @@ pub(crate) fn resolve_first_line_annotated(
 /// common line.
 fn tidy_line(s: &mut String) {
     trim_in_place_matches(s, brink_format::is_spacing);
+    tidy_tag(s);
+}
+
+/// Take the spaces off both ends of each line of a tag. Its line breaks stay,
+/// also those at its ends, as in ink.
+pub(crate) fn tidy_tag(s: &mut String) {
     if s.contains('\n') {
         *s = s
             .split('\n')
             .map(|line| line.trim_matches(brink_format::is_spacing))
             .collect::<Vec<_>>()
             .join("\n");
+    } else {
+        trim_in_place_matches(s, brink_format::is_spacing);
     }
 }
 
@@ -1787,7 +1892,7 @@ fn drive_lines(
     // the host highlights them all; feedback 2026-09-02). A ref from
     // another file never widens it. Reset per line.
     let mut source = LineSource::default();
-    let mut saw_fragment_ref = false;
+    let mut captures = Captures::default();
     let mut after_glue = false;
     // Issue #3507 — see `resolve_parts`'s `since_newline`: the
     // point in `current_text` where the current source line began, counting
@@ -1817,9 +1922,7 @@ fn drive_lines(
         match part {
             OutputPart::Text(_) | OutputPart::LineRef { .. } | OutputPart::ValueRef(_) => {
                 source.add(part, program, line_tables);
-                if part_involves_fragment_ref(part) {
-                    saw_fragment_ref = true;
-                }
+                captures.add(part, fragments);
                 let start = current_text.len();
                 resolve_part_into(
                     part,
@@ -1846,7 +1949,7 @@ fn drive_lines(
                 if !after_glue {
                     tidy_line(&mut current_text);
                     let suppressed =
-                        current_text.is_empty() && current_tags.is_empty() && saw_fragment_ref;
+                        current_text.is_empty() && current_tags.is_empty() && captures.is_empty();
                     emit((
                         mem::take(&mut current_text),
                         mem::take(&mut current_tags),
@@ -1854,7 +1957,7 @@ fn drive_lines(
                         current_element.clone(),
                         core::mem::take(&mut source).span,
                     ));
-                    saw_fragment_ref = false;
+                    captures = Captures::default();
                 }
                 since_newline = current_text.len();
             }
@@ -1892,7 +1995,7 @@ fn drive_lines(
     // `content`/Fragment interpolation, which is precisely the case this
     // issue suppresses.
     tidy_line(&mut current_text);
-    let suppressed = current_text.is_empty() && current_tags.is_empty() && saw_fragment_ref;
+    let suppressed = current_text.is_empty() && current_tags.is_empty() && captures.is_empty();
     (
         current_text,
         current_tags,
@@ -2772,7 +2875,7 @@ mod tests {
     fn value_ref_none_option_renders_as_nothing() {
         let mut buf = OutputBuffer::new();
         buf.push_text("before ");
-        buf.push_value_ref(Value::none());
+        buf.push_value_ref(Value::none(), None);
         buf.push_text(" after");
         assert_eq!(buf.flush(), "before after");
     }
@@ -2786,7 +2889,7 @@ mod tests {
     #[test]
     fn none_render_is_traceable_in_the_raw_transcript() {
         let mut buf = OutputBuffer::new();
-        buf.push_value_ref(Value::none());
+        buf.push_value_ref(Value::none(), None);
         assert!(
             buf.transcript()
                 .iter()
@@ -2805,7 +2908,7 @@ mod tests {
     #[test]
     fn leading_none_option_value_does_not_block_newline_suppression() {
         let mut buf = OutputBuffer::new();
-        buf.push_value_ref(Value::none());
+        buf.push_value_ref(Value::none(), None);
         buf.push_newline();
         buf.push_text("hello");
         assert_eq!(buf.flush(), "hello");
@@ -2819,7 +2922,7 @@ mod tests {
         let mut buf = OutputBuffer::new();
         buf.push_text("hello");
         buf.push_newline();
-        buf.push_value_ref(Value::none());
+        buf.push_value_ref(Value::none(), None);
         buf.push_glue();
         buf.push_text("world");
         assert_eq!(buf.flush(), "helloworld");
@@ -2970,16 +3073,17 @@ mod tests {
     }
 
     /// Reviewer finding (PR #2140, issue #2091): the scope is NOT limited to
-    /// issue #1839's `block`-capture receiver. `part_involves_fragment_ref`
+    /// issue #1839's `block`-capture receiver. `Captures`
     /// keys on `Value::FragmentRef` alone, and `brink-codegen-inkb::content::
     /// emit_slot_expr`'s `BeginFragment`…`EndFragment` composition pattern
     /// wraps *every* template slot whose expr is a function call
     /// (`lir::Expr::is_function_call()`), in ordinary display position, in
     /// both dialects — not just a `block` receiver. This pins that broader,
     /// actual scope directly: a line whose only content is a call like
-    /// `{ f() }`, where `f` emits no side-effect text and returns an empty
-    /// value, is suppressed by the exact same mechanism as the block-capture
-    /// case above, with no `block`-capture machinery involved at all.
+    /// `{ f() }`, where `f` emits no side-effect text and returns nothing,
+    /// is suppressed by the exact same mechanism as the block-capture
+    /// case above, with no `block`-capture machinery involved at all. An `f`
+    /// that returns `""` has printed something, so its line stays (#3968).
     #[test]
     fn resolve_lines_suppresses_a_blank_line_from_an_empty_display_position_call_composition() {
         // line 0: "Before.", line 1: `{f()}` (ordinary call composition —
@@ -2990,8 +3094,8 @@ mod tests {
             plain_entry("After."),
         ]);
         // Models `emit_slot_expr`'s composition pattern for `{ f() }`
-        // where `f` produced no side-effect output and its return value
-        // stringified to empty — a real, present `Fragment` with no parts,
+        // where `f` produced no side-effect output and returned
+        // nothing — a real, present `Fragment` with no parts,
         // exactly as a `block` capture's empty fragment looks structurally.
         let fragments = Fragments::from(vec![Fragment {
             parts: vec![],
@@ -3028,6 +3132,74 @@ mod tests {
              broader scope the discriminator actually covers, not just \
              #1839's block-capture receiver: {lines:?}"
         );
+    }
+
+    /// A line is only dropped when nothing was printed into what it shows,
+    /// and `""` is something (#3968).
+    #[test]
+    fn resolve_lines_keeps_a_line_that_shows_a_printed_empty_string() {
+        let (program, line_tables) = program_with_line_table(vec![plain_entry("After.")]);
+        let value = |text: &str| OutputPart::ValueRef(Value::String(text.into()));
+        let capture = |idx| OutputPart::ValueRef(Value::FragmentRef(idx));
+        let fragment = |parts| Fragment {
+            parts,
+            tags: vec![],
+        };
+        let fragments = Fragments::from(vec![
+            fragment(vec![]),
+            fragment(vec![value("")]),
+            fragment(vec![capture(0)]),
+            fragment(vec![capture(0), capture(1)]),
+        ]);
+        let count = |line: &[OutputPart]| {
+            let mut parts = vec![value("Before."), OutputPart::Newline];
+            parts.extend_from_slice(line);
+            parts.push(OutputPart::Newline);
+            parts.push(line_ref(
+                0,
+                vec![],
+                brink_format::LineFlags::from_plain("After."),
+            ));
+            resolve_lines(&parts, &program, &line_tables, None, &fragments).len()
+        };
+        assert_eq!(count(&[capture(0)]), 2);
+        assert_eq!(count(&[capture(2)]), 2);
+        assert_eq!(count(&[capture(1)]), 3);
+        assert_eq!(count(&[capture(3)]), 3);
+        assert_eq!(count(&[capture(0), value("")]), 3);
+        assert_eq!(count(&[value(""), capture(0)]), 3);
+    }
+
+    /// A string's breaks at its ends are the story's, and each end counts as
+    /// one; the ones in the middle stay (#3967).
+    #[test]
+    fn split_text_takes_the_line_breaks_at_the_ends() {
+        let split = |text| {
+            let parts = split_text(text)?;
+            let show = |part| match part {
+                OutputPart::ValueRef(Value::String(text)) => text.to_string(),
+                _ => "|".to_string(),
+            };
+            Some(parts.into_iter().map(show).collect::<Vec<_>>())
+        };
+        for whole in ["", "a", " a ", "a\nb", " "] {
+            assert_eq!(split(whole), None, "{whole:?}");
+        }
+        for (text, parts) in [
+            ("a\n", &["a", "|"][..]),
+            ("a\nb \n\n c\n", &["a\nb \n\n c", "|"]),
+            ("a \n \n ", &["a ", "|", " "]),
+            ("\n", &["|"]),
+            ("\n\n", &["|"]),
+            (" \n ", &[" ", "|", " "]),
+            ("\na", &["\na"]),
+            (" \n \n a\n", &[" ", "\n a", "|"]),
+            (" a\n", &[" a", "|"]),
+            ("\na ", &["\na "]),
+        ] {
+            let parts: Vec<String> = parts.iter().map(ToString::to_string).collect();
+            assert_eq!(split(text), Some(parts), "{text:?}");
+        }
     }
 
     /// Scope boundary: this fix is specifically about `content`/Fragment
@@ -3435,12 +3607,13 @@ mod tests {
         buf.push_newline();
         // An empty list renders as whitespace, so #3536 makes it trimmable
         // — and it is content, so it commits the newline behind it.
-        buf.push_value_ref(Value::List(alloc::sync::Arc::new(
-            brink_format::ListValue {
+        buf.push_value_ref(
+            Value::List(alloc::sync::Arc::new(brink_format::ListValue {
                 items: Vec::new(),
                 origins: Vec::new(),
-            },
-        )));
+            })),
+            None,
+        );
         buf.push_newline();
 
         // The consumer takes the completed line; the cursor advances past
