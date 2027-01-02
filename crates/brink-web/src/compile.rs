@@ -18,7 +18,7 @@ use crate::editor_dto::diagnostic_to_js;
 /// [`brink_compiler::project::LoadError`] through `CompileError::Io`'s `"I/O
 /// error: "` prefix (which doubled up on `LoadError::Discover`'s own
 /// `"discovery error: "` / `"I/O error: "` prefixes and mislabelled a
-/// `LoadError::Config`/`ConfigRead` as I/O) — so [`compile_result_json`] can
+/// `LoadError::Settings`/`ConfigRead` as I/O) — so [`compile_result_json`] can
 /// surface each variant's own `Display` message verbatim.
 #[derive(Debug, thiserror::Error)]
 enum LoadOrCompileError {
@@ -563,7 +563,7 @@ mod compile_fragment_tests {
     #[test]
     fn malformed_served_brink_toml_reports_an_error_not_a_panic() {
         // A discovered-but-unparsable `brink.toml` (bad `dialect` value) is
-        // a `brink_compiler::project::LoadError::Config`, surfaced through
+        // a `brink_compiler::project::LoadError::Settings`, surfaced through
         // `compile_over_tree`'s `LoadOrCompileError::Load` — must be a
         // populated `error` string, never a panic, and never a
         // `story_bytes`/diagnostics result.

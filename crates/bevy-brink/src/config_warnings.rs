@@ -41,7 +41,7 @@ use brink_project_config::ProjectConfig;
 /// codes) — an empty `Vec` means "nothing was rejected by this plugin
 /// instance's own `with_config`," not necessarily "no `[lints]` override was
 /// ever rejected." Message text is byte-identical to what
-/// `AnalysisOptions::apply_lint_overrides` (`brink-analyzer`) produces, the
+/// `AnalysisOptions::apply_lint_overrides` (`brink-environment`) produces, the
 /// same wording the `tracing::warn!` channel logs.
 ///
 /// A later `BrinkPlugin<M>::with_config` whose *entire* `ProjectConfig` is

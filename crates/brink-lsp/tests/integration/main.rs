@@ -1057,7 +1057,7 @@ fn brink_toml_dialect_neither_file_nor_option_defaults() {
 // ── #1367: `[lints]` re-leveling reaches the published diagnostic severity ──
 //
 // `resolve_language_options` already resolves a discovered `brink.toml`'s
-// `[lints]` table via `AnalysisOptions::apply_project_config` (#1160); this
+// `[lints]` table via `AnalysisOptions::from_config` (#1160); this
 // proves that resolved policy actually reaches `LanguageOptions` and every
 // diagnostic-publish site's `effective_severity` call, end to end through
 // the real LSP process — not just the unit-level `convert::diagnostic_to_lsp`

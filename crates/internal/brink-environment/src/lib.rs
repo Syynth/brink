@@ -19,6 +19,7 @@ mod modules;
 mod options;
 mod overrides;
 mod rules;
+mod settings;
 mod stdlib;
 
 pub use environment::{ContentHash, ContentStore, EnvHash, Environment, ResolvedDep};
@@ -35,4 +36,5 @@ pub use modules::{
 pub use options::{AnalysisOptions, is_path_shaped_conventions_pointer};
 pub use overrides::{ManifestSource, OptionOverrides};
 pub use rules::{RuleSet, checks_for, resolve_type_policy};
+pub use settings::{ConfigFile, Settings, SettingsError, SettingsWarning};
 pub use stdlib::{stdlib_library, stdlib_sources};

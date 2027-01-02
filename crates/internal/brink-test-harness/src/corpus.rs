@@ -322,14 +322,8 @@ pub fn run_native_transcript(brink_path: &Path) -> Result<String, String> {
     drive_native_transcript(&output.data, &brink_path.display().to_string())
 }
 
-/// Discover a `brink.toml` governing `entry`'s project (walking up from it,
-/// [`brink_project_config::load_from_entry`]) and fold it into a fresh
-/// [`brink_db::AnalysisOptions`] the same way every production entry
-/// point does (`dialect`/`types` unset-means-untouched, so passing `false`
-/// for both `_overridden` flags here matches "nothing else has claimed
-/// these yet"). `Ok(AnalysisOptions::default())`, byte-identical to today,
-/// when no `brink.toml` is found — see [`run_native_transcript`]'s own doc
-/// for why this discovery step exists at all.
+/// The settings the `brink.toml` that governs `entry` gives, or the defaults
+/// when there is none.
 ///
 /// `pub`: also used directly by `tier1_native.rs`'s compile-level sibling
 /// tests, which link a fixture themselves (via `brink_compiler::
@@ -338,11 +332,11 @@ pub fn run_native_transcript(brink_path: &Path) -> Result<String, String> {
 pub fn native_analysis_options(entry: &Path) -> Result<brink_db::AnalysisOptions, String> {
     let (loaded, _discovery_warnings) = brink_project_config::load_from_entry(entry)
         .map_err(|e| format!("load brink.toml governing {}: {e}", entry.display()))?;
-    let mut options = brink_db::AnalysisOptions::default();
-    if let Some(loaded) = loaded {
-        let _config_warnings = options.apply_project_config(&loaded.config, false, false);
-    }
-    Ok(options)
+    Ok(
+        loaded.map_or_else(brink_db::AnalysisOptions::default, |loaded| {
+            brink_db::AnalysisOptions::from_config(&loaded.config).0
+        }),
+    )
 }
 
 /// Compile a `.ink` file with the brink compiler, link, and explore.

@@ -5,11 +5,9 @@ use std::io;
 use std::sync::Arc;
 
 use brink_driver::{AnalysisOptions, Driver};
-use brink_environment::{
-    Environment, HostManifestError, ManifestSource, OptionOverrides, load_host_manifest,
-};
+use brink_environment::{ConfigFile, Environment, OptionOverrides, Settings, SettingsError};
 use brink_ir::Diagnostic;
-use brink_project_config::{ConfigError, discover_from_entry_in_tree, parse_str_at};
+use brink_project_config::discover_from_entry_in_tree;
 use brink_source_tree::{Language, SourceTree};
 
 use crate::{CompileError, CompileOutput, ResolvedDiagnostic};
@@ -44,23 +42,6 @@ impl Project {
     /// whole native source tree (enumerate every `.brink` key); a `.ink` entry
     /// follows its `INCLUDE` graph from the entry (a BFS over the tree's
     /// reads).
-    ///
-    /// ## Repeat compiles are deterministic
-    ///
-    /// Each call resolves `AnalysisOptions` from a brand-new
-    /// `AnalysisOptions::default()` (see `resolve_options` below) — never one
-    /// left over from a previous call — so two sequential `load` calls for
-    /// unrelated projects never leak `dialect`/`types` between them, even
-    /// though [`AnalysisOptions::apply_project_config`]'s "unset means
-    /// untouched" rule for those two fields would otherwise let a stale
-    /// value silently survive (see that method's own "must be fresh"
-    /// invariant doc). This matters for any caller that calls `load`
-    /// repeatedly against different mounts in the same process — notably
-    /// `bevy-brink`'s `InkLoader`, invoked once per `.ink` asset (re)load —
-    /// where a leaked `dialect` would make the *n*-th load's outcome depend
-    /// on what the (*n*-1)-th load happened to resolve. Pinned by
-    /// `repeat_compiles_do_not_leak_options_across_project_load_calls`
-    /// below.
     pub fn load(
         tree: &dyn SourceTree,
         entry: &str,
@@ -117,102 +98,35 @@ fn collect_sources(
     }
 }
 
-/// Resolve the effective [`AnalysisOptions`] for `entry`: start from the
-/// default, apply a discovered `brink.toml` (honoring override precedence),
-/// then apply the explicit overrides — including `overrides.lints`/
-/// `overrides.deny_warnings` (issue #1373), applied last (via
-/// [`AnalysisOptions::apply_lint_overrides`]) so they win over the file
-/// regardless of whether a `brink.toml` was even discovered. The one
-/// resolution point every mount inherits (#1005 precedence:
-/// `CLI/API > file > default`).
+/// Work out the settings for `entry` from the `brink.toml` that governs it, if
+/// there is one, and `overrides`.
 fn resolve_options(
     tree: &dyn SourceTree,
     entry: &str,
     overrides: &OptionOverrides,
 ) -> Result<AnalysisOptions, LoadError> {
-    // Fresh on every call (issue #1436) — never hoisted out of this
-    // function or reused across calls. `apply_project_config`'s
-    // `dialect`/`types` fields are "unset means untouched"; starting from
-    // `default()` every time is what stops one `Project::load` call's
-    // resolved dialect/types from silently surviving into the next,
-    // unrelated one. See `Project::load`'s doc comment and
-    // `AnalysisOptions::apply_project_config`'s "must be fresh" invariant.
-    let mut options = AnalysisOptions::default();
-
-    if let Some(config_key) = discover_from_entry_in_tree(tree, entry)? {
-        let text = tree
-            .read(&config_key)
-            .map_err(|source| LoadError::ConfigRead {
-                path: config_key.clone(),
-                source,
-            })?;
-        let (config, warnings) =
-            parse_str_at(config_key.clone(), &text).map_err(|source| LoadError::Config {
-                path: config_key.clone(),
-                source: Box::new(source),
-            })?;
-        for warning in &warnings {
-            // The producer is the effectful side; surfacing unknown-key
-            // warnings here (rather than dropping them) preserves the CLI's
-            // pre-#1306 "warn, never fail" behavior — a silent drop would be a
-            // bug (house rule).
-            tracing::warn!("[{config_key}] {warning}");
-        }
-        let config_warnings = options.apply_project_config(
-            &config,
-            overrides.dialect.is_some(),
-            overrides.types.is_some(),
-        );
-        // The host manifest is an ambient read like the sources, so it is
-        // collected here, into the frozen value — a regenerated manifest is
-        // a different `Environment` (decision log 2026-10-09).
-        if overrides.host_manifest == ManifestSource::FromConfig {
-            let loaded = load_host_manifest(&config, &config_key, &|path| {
-                tree.read(path).map_err(|e| e.to_string())
-            })?;
-            if let Some(loaded) = loaded {
-                for warning in &loaded.warnings {
-                    tracing::warn!("{warning}");
-                }
-                options.host_manifest = Some(loaded.manifest);
-            }
-        }
-        for warning in &config_warnings {
-            // Same channel as the unknown-key warnings above: an unknown or
-            // non-overridable `[lints]` code, an unrecognized `[fix]` code
-            // (issue #3447), or an unrecognized `[project] elements` preset
-            // name (issue #1874), is never silently dropped (house rule).
-            tracing::warn!("[{config_key}] {warning}");
-        }
-    }
-
-    if let ManifestSource::Registered(manifest) = &overrides.host_manifest {
-        options.host_manifest = Some(manifest.clone());
-    }
-    if let Some(dialect) = overrides.dialect {
-        options.dialect = dialect;
-    }
-    if let Some(types) = overrides.types {
-        options.types = Some(types);
-    }
-    // D6 (`docs/debugger-spec.md` §1.2): no `brink.toml` spelling to defer
-    // to (see `OptionOverrides::debug_info`'s doc) — a plain unconditional
-    // assignment, not an `if let Some(...)` like `dialect`/`types` above.
-    options.emit_debug_info = overrides.debug_info;
-
-    // The top of the `CLI/API > file > default` stack (#1373): applied last
-    // so an explicit `--deny`/`--warn`/`--allow`/`-D warnings` always wins
-    // over whatever the file (or nothing, if no `brink.toml` was found) set
-    // for the same code.
-    let lint_override_warnings =
-        options.apply_lint_overrides(&overrides.lints, overrides.deny_warnings);
-    for warning in &lint_override_warnings {
-        // Same "warn, never silently drop" channel as the file-sourced
-        // warnings above (house rule).
+    let found = match discover_from_entry_in_tree(tree, entry)? {
+        Some(path) => match tree.read(&path) {
+            Ok(text) => Some((path, text)),
+            Err(source) => return Err(LoadError::ConfigRead { path, source }),
+        },
+        None => None,
+    };
+    let file = found.as_ref().map(|(path, text)| ConfigFile {
+        key: path,
+        shown: path,
+        text,
+    });
+    let settings = Settings::resolve(file, overrides, &|path| {
+        tree.read(path).map_err(|e| e.to_string())
+    });
+    for warning in &settings.warnings {
         tracing::warn!("{warning}");
     }
-
-    Ok(options)
+    match settings.error {
+        Some(error) => Err(error.into()),
+        None => Ok(settings.options),
+    }
 }
 
 /// Compile an [`Environment`] — the **pure** function over the reified input.
@@ -295,27 +209,11 @@ pub enum LoadError {
     /// `INCLUDE` discovery failed (missing include, circular include).
     #[error("discovery error: {0}")]
     Discover(#[from] brink_driver::DiscoverError),
-    /// A discovered `brink.toml` could not be parsed (malformed TOML, or a
-    /// recognized key with an out-of-range value). Unknown keys are warnings,
-    /// never this error. Carries the discovered `path` so the message names
-    /// which file failed — lost when this variant went through a bare
-    /// `#[from] ConfigError` in #1306 (#1369 restores it). `source` is
-    /// itself now path-carrying too (#1384: `parse_str_at` threads `path`
-    /// into every `ConfigError` it raises), so this field is kept for
-    /// structural/pattern-matching access (existing callers destructure
-    /// `LoadError::Config { path, .. }`) rather than duplicated into the
-    /// rendered message — `source`'s own `Display` already names the file.
-    /// `source` is boxed: `ConfigError` grew past `clippy::result_large_err`'s
-    /// threshold once #1384 threaded `path` into its own variants, and this
-    /// is the one `LoadError` variant that stacks a second `path` field on
-    /// top of it.
-    #[error("{source}")]
-    Config {
-        /// The root-relative key of the `brink.toml` that failed to parse.
-        path: String,
-        #[source]
-        source: Box<ConfigError>,
-    },
+    /// The settings don't work: `brink.toml` is malformed, or the host
+    /// manifest it names can't be loaded. Unknown keys are warnings, never
+    /// this error. The message names the file.
+    #[error(transparent)]
+    Settings(#[from] SettingsError),
     /// A discovered `brink.toml` could not be *read* (permission error,
     /// non-UTF-8 bytes, or any other I/O failure) — the other half of
     /// #1369's regression: `tree.read(&config_key)?` used to fall through
@@ -335,16 +233,13 @@ pub enum LoadError {
     /// contract.
     #[error("invalid source key `{0}` (must be root-relative, no `..`)")]
     InvalidSourceKey(String),
-    /// The host manifest `brink.toml` names could not be loaded (#1784):
-    /// a build fails rather than quietly stop enforcing what it gates.
-    #[error("{0}")]
-    HostManifest(#[from] HostManifestError),
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use brink_driver::{Dialect, LintLevel};
+    use brink_environment::{HostManifestError, ManifestSource};
     use brink_source_tree::InMemory;
 
     fn tree(files: &[(&str, &str)]) -> InMemory {
@@ -459,7 +354,7 @@ mod tests {
         )
         .expect_err("missing");
         assert!(
-            matches!(&err, LoadError::HostManifest(HostManifestError::Unreadable { path, .. }) if path == "build/host.json"),
+            matches!(&err, LoadError::Settings(SettingsError::HostManifest(HostManifestError::Unreadable { path, .. })) if path == "build/host.json"),
             "{err:?}"
         );
         assert!(err.to_string().contains("build/host.json"), "{err}");
@@ -476,7 +371,10 @@ mod tests {
         assert!(
             matches!(
                 &err,
-                LoadError::HostManifest(HostManifestError::Malformed { line: 2, .. })
+                LoadError::Settings(SettingsError::HostManifest(HostManifestError::Malformed {
+                    line: 2,
+                    ..
+                }))
             ),
             "the line inside the manifest: {err:?}"
         );
@@ -565,21 +463,7 @@ mod tests {
         assert_eq!(env.options, AnalysisOptions::default());
     }
 
-    /// #1436: pins the "repeat compiles are deterministic" invariant
-    /// `Project::load`'s doc comment now names explicitly —
-    /// `resolve_options` must resolve every call from a fresh
-    /// `AnalysisOptions::default()`, never one mutated by a prior call.
-    ///
-    /// First compile resolves `dialect = Brink` from its own `brink.toml`.
-    /// The second, completely unrelated compile has no `brink.toml` at
-    /// all — if `resolve_options` ever stopped constructing `default()`
-    /// fresh (e.g. a future change hoisted/cached `AnalysisOptions` across
-    /// `load` calls "for efficiency"), `apply_project_config`'s "unset
-    /// means untouched" rule for `dialect`/`types` would let the first
-    /// call's `Brink` silently survive into the second call's result
-    /// instead of resolving to the dialect-less default — exactly the
-    /// leak `AnalysisOptions::apply_project_config`'s own "must be fresh"
-    /// doc warns every non-editor-session caller against.
+    /// One project's settings never reach the next compile (#1436).
     #[test]
     fn repeat_compiles_do_not_leak_options_across_project_load_calls() {
         let brink_tree = tree(&[
@@ -612,12 +496,10 @@ mod tests {
         ]);
         let err = Project::load(&t, "main.brink", &OptionOverrides::default())
             .expect_err("invalid dialect value must fail load");
-        assert!(matches!(err, LoadError::Config { .. }));
+        assert!(matches!(err, LoadError::Settings(SettingsError::Config(_))));
     }
 
-    /// #1369: the `Config` error must name the discovered `brink.toml`'s
-    /// path — lost since #1306 when the variant became a bare
-    /// `#[from] ConfigError` with no path carried alongside it.
+    /// #1369: the error must name the `brink.toml` it found.
     #[test]
     fn malformed_brink_toml_error_names_its_path() {
         let t = tree(&[
@@ -626,10 +508,6 @@ mod tests {
         ]);
         let err = Project::load(&t, "main.brink", &OptionOverrides::default())
             .expect_err("invalid dialect value must fail load");
-        let LoadError::Config { path, .. } = &err else {
-            unreachable!("expected LoadError::Config, got {err:?}");
-        };
-        assert_eq!(path, "brink.toml");
         assert!(
             err.to_string().contains("brink.toml"),
             "error message must name the malformed file, got: {err}"
@@ -651,10 +529,6 @@ mod tests {
         ]);
         let err = Project::load(&t, "chapters/deep/main.brink", &OptionOverrides::default())
             .expect_err("invalid dialect value must fail load");
-        let LoadError::Config { path, .. } = &err else {
-            unreachable!("expected LoadError::Config, got {err:?}");
-        };
-        assert_eq!(path, "chapters/brink.toml");
         assert!(
             err.to_string().contains("chapters/brink.toml"),
             "error message must name the nested malformed file, got: {err}"
@@ -699,7 +573,7 @@ mod tests {
     //
     // `Project::load` is the ONE point that folds a discovered `brink.toml`
     // into the resolved `AnalysisOptions` (via
-    // `AnalysisOptions::apply_project_config`) — these tests exercise that
+    // `Settings::resolve`) — these tests exercise that
     // exact seam, then prove the resolved policy is actually consulted by
     // `compile`'s error gate (not just stored inertly on `Environment`).
 

@@ -131,7 +131,7 @@ impl<M: Send + Sync + 'static> BrinkPlugin<M> {
     /// through to whatever the discovered `brink.toml` (or the built-in
     /// default) supplies — same "only touch what you set" precedence as the
     /// CLI's `--dialect`/`--types` flags
-    /// (`AnalysisOptions::apply_project_config`).
+    /// (`AnalysisOptions::from_config`).
     ///
     /// Only takes effect if this is the [`BrinkPlugin<M>`] instance that
     /// ends up adding [`BrinkAssetsPlugin`] (the first one, per marker

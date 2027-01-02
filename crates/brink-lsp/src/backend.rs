@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use brink_analyzer::AnalysisResult;
 use brink_db::{AnalysisOptions, Dialect, LintLevel, LintPolicy, TypePolicy};
+use brink_environment::{ConfigFile, OptionOverrides, Settings, SettingsError};
 use brink_ide::fix::{FixPolicy, Select, hidden_codes};
 use brink_source_tree::Language;
 use tokio::sync::{Notify, watch};
@@ -110,11 +111,11 @@ pub struct LanguageOptions {
     types: Arc<Mutex<Option<TypePolicy>>>,
     /// Resolved `[lints]` policy (issue #1160/#1367): a discovered
     /// `brink.toml`'s `[lints]` table, applied via
-    /// `AnalysisOptions::apply_project_config`, then overlaid with any
+    /// `brink_environment::Settings`, then overlaid with any
     /// client-declared `initializationOptions.lints`/`.denyWarnings` (issue
     /// #1417, `AnalysisOptions::apply_lint_overrides`) — both in
     /// `resolve_language_options`. Written only from that function's
-    /// output, never read directly off `ConfigOverrides`. Feeds both
+    /// output, never read directly off `OptionOverrides`. Feeds both
     /// `analysis_loop`'s `AnalysisOptions` and every diagnostic-publish
     /// site's `effective_severity` call, so a re-leveled code's
     /// LSP-published severity matches its build-gating severity.
@@ -122,7 +123,7 @@ pub struct LanguageOptions {
     /// `brink.toml`'s `[project] conventions` pointer (issue #1844; renamed
     /// from `elements` by #2180). `resolve_language_options` already
     /// resolves this correctly (it runs the file straight through
-    /// `AnalysisOptions::apply_project_config`), but until issue #1880
+    /// `brink_environment::Settings`), but until issue #1880
     /// nothing carried the resolved value past `store` into
     /// `analysis_loop`'s own `AnalysisOptions` — every background pass fed
     /// `analysis_inputs_for`'s `lowered_query` a hardcoded `None`
@@ -182,7 +183,7 @@ impl LanguageOptions {
     ///
     /// `resolved` is destructured exhaustively (no `..`), the same
     /// "spelled-out, not `Default`" pattern `IdeSnapshot::analyze`/
-    /// `IdeSession::analysis_options`/`IdeSession::apply_analysis_options`
+    /// `IdeSession::analysis_options`/`IdeSession::set_analysis_options`
     /// use — issue #2334's shared-seam fix applied to this crate's own
     /// producer, which has no `IdeSession` to route through (`LanguageOptions`
     /// carries no `external_check`/`semantic_type_check` fields — brink-lsp
@@ -457,7 +458,7 @@ pub struct Backend {
     /// once at `initialize` and reused by every later `brink.toml` reload
     /// (#1055 gap 2) — the client never resends `initializationOptions`
     /// mid-session, only the file's own contribution can change.
-    config_overrides: Arc<Mutex<ConfigOverrides>>,
+    config_overrides: Arc<Mutex<OptionOverrides>>,
     /// The outcome of `initialize`'s one-time `brink.toml` load, stashed
     /// here so `initialized()` can publish its diagnostic (if any) — the LSP
     /// spec forbids the server sending notifications before the client has
@@ -558,7 +559,7 @@ impl Backend {
             publisher,
             workspace_roots: Arc::new(Mutex::new(Vec::new())),
             language,
-            config_overrides: Arc::new(Mutex::new(ConfigOverrides::default())),
+            config_overrides: Arc::new(Mutex::new(OptionOverrides::default())),
             initial_config_outcome: Arc::new(Mutex::new(None)),
             manifest_watched: Arc::new(Mutex::new(None)),
             relative_patterns: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -1273,43 +1274,22 @@ fn explicit_initialization_lints(params: &InitializeParams) -> BTreeMap<String, 
     lints
 }
 
-/// Client-declared `initializationOptions.dialect`/`.types`/`.lints`/
-/// `.denyWarnings`, resolved once from `InitializeParams` (`Some(_)`/a
-/// non-empty map means the client set the key at all — see
-/// [`explicit_initialization_option`]/[`explicit_initialization_lints`]) and
-/// reused, unchanged, by every later `brink.toml` reload (#1055 gap 2): the
-/// client never resends `initializationOptions` mid-session, only the
-/// file's own contribution to [`resolve_language_options`] can change.
-///
-/// `lints`/`deny_warnings` (issue #1417) extend the same override tier
-/// `dialect`/`types` established (#1030) to `[lints]`, closing the gap this
-/// type's own doc comment used to name explicitly ("no
-/// `initializationOptions` equivalent exists for `[lints]`"). Not `Copy`
-/// (unlike the pre-#1417 `dialect`/`types`-only version) — `lints` is a
-/// `BTreeMap`, so callers now `.clone()` where they used to deref-copy.
-#[derive(Debug, Clone, Default)]
-struct ConfigOverrides {
-    dialect: Option<Dialect>,
-    types: Option<TypePolicy>,
-    lints: BTreeMap<String, LintLevel>,
-    deny_warnings: Option<bool>,
-}
-
-impl ConfigOverrides {
-    fn from_initialize_params(params: &InitializeParams) -> Self {
-        Self {
-            dialect: explicit_initialization_option(params, "dialect").map(|v| match v {
-                "brink" => Dialect::Brink,
-                _ => Dialect::StrictInk,
-            }),
-            types: explicit_initialization_option(params, "types").and_then(|v| match v {
-                "strict" => Some(TypePolicy::Strict),
-                "gradual" => Some(TypePolicy::Gradual),
-                _ => None,
-            }),
-            lints: explicit_initialization_lints(params),
-            deny_warnings: explicit_initialization_bool(params, "denyWarnings"),
-        }
+/// The settings the client chose itself in `initializationOptions`, which it
+/// sends once, at `initialize`. They win over `brink.toml` (#1030, #1417).
+fn overrides_from_initialize_params(params: &InitializeParams) -> OptionOverrides {
+    OptionOverrides {
+        dialect: explicit_initialization_option(params, "dialect").map(|v| match v {
+            "brink" => Dialect::Brink,
+            _ => Dialect::StrictInk,
+        }),
+        types: explicit_initialization_option(params, "types").and_then(|v| match v {
+            "strict" => Some(TypePolicy::Strict),
+            "gradual" => Some(TypePolicy::Gradual),
+            _ => None,
+        }),
+        lints: explicit_initialization_lints(params),
+        deny_warnings: explicit_initialization_bool(params, "denyWarnings"),
+        ..OptionOverrides::default()
     }
 }
 
@@ -1459,163 +1439,73 @@ fn manifest_watcher(path: &std::path::Path, relative: bool) -> Option<FileSystem
     })
 }
 
-/// Resolve the effective dialect/types policy for this session, reconciling
-/// `overrides` (captured once from `initializationOptions`, see
-/// [`ConfigOverrides::from_initialize_params`]) with a discovered
-/// `brink.toml` (#1005) under the **same ruled precedence every other mount
-/// follows** (#1030): the file supplies the default, an explicit client
-/// option always wins over it. Layering, lowest to highest priority:
+/// Work out the session's settings from the `brink.toml` that governs the
+/// first workspace folder and the client's `initializationOptions`, which win
+/// over it (#1030).
 ///
-/// 1. `AnalysisOptions::default()` (`strict-ink` / `gradual`);
-/// 2. a `brink.toml` discovered from the (first) workspace root — a missing
-///    file changes nothing, byte-identical to pre-#1005/#1030 behavior;
-/// 3. `overrides.dialect`/`.types`, if the client actually set them at
-///    `initialize` — this always overrides the file, never the other way
-///    around.
+/// The search starts at the workspace folder since there is no entry file, as
+/// there is for `brink compile`. Warnings are logged. An error, such as a
+/// malformed `brink.toml`, also becomes a diagnostic on that file
+/// ([`ConfigLoadOutcome`], #1055): a language server carries on without the
+/// part that is broken.
 ///
-/// Discovery is relative to the **workspace root**, not any single open
-/// file: at `initialize` time the LSP has no "entry file" the way the CLI's
-/// `brink compile <entry>` does, only workspace folders. This reuses
-/// `brink-project-config`'s [`brink_project_config::find_config_with_warnings`]
-/// walk directly (rather than [`brink_project_config::discover_from_entry`],
-/// which expects a file path to take the parent of) — the walking logic
-/// itself is not duplicated. With multiple workspace folders, only the
-/// first is consulted, mirroring the single-session, single-project-root
-/// assumption `Backend::dialect()`/`language` already make elsewhere.
-///
-/// Unknown keys in the file are logged as warnings (never errors — forward
-/// compat, matching the CLI/`brink ide` surfaces) and never earn a
-/// diagnostic. A malformed or unreadable `brink.toml` is still only ever a
-/// `tracing::warn!` here — a language server must keep serving the session
-/// rather than refuse to initialize/reload — but also earns a client-visible
-/// diagnostic via the returned [`ConfigLoadOutcome`] (#1055 gap 1): callers
-/// publish it (see [`Backend::publish_config_outcome`]), they don't fail on
-/// it. A `brink.toml` the bounded walk stepped over (a workspace/git
-/// boundary, or the ancestor-depth cap for a VCS-less workspace, #1435) gets
-/// the same `tracing::warn!` treatment — logged, not silently dropped,
-/// though (like the unknown-key case) it never earns its own
-/// `ConfigLoadOutcome::diagnostic`.
-///
-/// Called once from `initialize` (via `initialized`, which defers the
-/// publish) and again by [`Backend::reload_brink_toml`] on
-/// `workspace/didChangeConfiguration` and a file-watched edit to
-/// `brink.toml` itself (#1055 gap 2), so edits apply without a client
-/// restart.
+/// Runs at `initialize`, and again when `brink.toml` or the host manifest it
+/// names changes ([`Backend::reload_brink_toml`]).
 fn resolve_language_options(
-    overrides: &ConfigOverrides,
+    overrides: &OptionOverrides,
     roots: &[PathBuf],
 ) -> (AnalysisOptions, ConfigLoadOutcome) {
-    let mut options = AnalysisOptions::default();
     let mut outcome = ConfigLoadOutcome::default();
-
     if let Some(root) = roots.first() {
-        let (path, discovery_warnings) = brink_project_config::find_config_with_warnings(root);
-        // A config the bounded walk stepped over (#1435) — never used below,
-        // only logged, on the same "warn, never silently drop" channel every
-        // other warning in this function uses.
-        for warning in &discovery_warnings {
+        let (path, skipped) = brink_project_config::find_config_with_warnings(root);
+        for warning in &skipped {
             tracing::warn!("{warning}");
         }
-        if let Some(path) = path {
-            outcome.path = Some(path.clone());
-            match std::fs::read_to_string(&path) {
-                Ok(text) => {
-                    match brink_project_config::parse_str_at(path.display().to_string(), &text) {
-                        Ok((config, warnings)) => {
-                            for warning in &warnings {
-                                tracing::warn!("[{}] {warning}", path.display());
-                            }
-                            outcome.indent = config.indent;
-                            outcome.fix = FixPolicy::from_table(&config.fix, None);
-                            let lint_warnings = options.apply_project_config(
-                                &config,
-                                overrides.dialect.is_some(),
-                                overrides.types.is_some(),
-                            );
-                            for warning in &lint_warnings {
-                                tracing::warn!("[{}] {warning}", path.display());
-                            }
-                            // The host manifest (#3666), through the one
-                            // loader every producer shares. Forward slashes,
-                            // the separator that loader resolves against.
-                            let config_path = path.to_string_lossy().replace('\\', "/");
-                            if let Some(written) = config.host_manifest.as_deref() {
-                                outcome.manifest_path = Some(PathBuf::from(
-                                    brink_environment::host_manifest_path(&config_path, written),
-                                ));
-                            }
-                            match brink_environment::load_host_manifest(
-                                &config,
-                                &config_path,
-                                &|file| std::fs::read_to_string(file).map_err(|e| e.to_string()),
-                            ) {
-                                Ok(loaded) => {
-                                    options.host_manifest = loaded.map(|loaded| {
-                                        for warning in &loaded.warnings {
-                                            tracing::warn!("{warning}");
-                                        }
-                                        loaded.manifest
-                                    });
-                                }
-                                Err(e) => {
-                                    tracing::warn!("{e}");
-                                    outcome.diagnostic = Some(manifest_error_diagnostic(&e, &text));
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            // `e`'s own `Display` already names `path` (#1384:
-                            // `parse_str_at` threads it into every `ConfigError`),
-                            // so this no longer needs its own `path.display()`
-                            // prefix the way the pre-#1384 bare `parse_str` did.
-                            tracing::warn!("failed to parse: {e}");
-                            outcome.diagnostic = Some(config_error_diagnostic(&e, Some(&text)));
-                        }
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!("failed to read {}: {e}", path.display());
-                    let err = brink_project_config::ConfigError::Io {
-                        path: path.clone(),
-                        source: e,
-                    };
-                    outcome.diagnostic = Some(config_error_diagnostic(&err, None));
-                }
-            }
+        outcome.path = path;
+    }
+    let text = match outcome.path.as_deref().map(std::fs::read_to_string) {
+        Some(Ok(text)) => Some(text),
+        Some(Err(source)) => {
+            let error = brink_project_config::ConfigError::Io {
+                path: outcome.path.clone().unwrap_or_default(),
+                source,
+            };
+            tracing::warn!("{error}");
+            outcome.diagnostic = Some(config_error_diagnostic(&error, None));
+            None
         }
-    }
+        None => None,
+    };
+    let names = outcome.path.as_deref().map(|path| {
+        let shown = path.display().to_string();
+        (shown.replace('\\', "/"), shown)
+    });
+    let file = names
+        .as_ref()
+        .zip(text.as_ref())
+        .map(|((key, shown), text)| ConfigFile { key, shown, text });
 
-    // T1b compiler dialect (docs/t1b-surface-spec.md §1, #589): an explicit
-    // `initializationOptions.dialect` ("brink" or "strict-ink"; any other
-    // value keeps whatever the file/default already resolved to) always
-    // wins over the file, per the precedence above.
-    if let Some(dialect) = overrides.dialect {
-        options.dialect = dialect;
-    }
-
-    // TM-3 typed-mode policy (docs/typed-mode-spec.md §1, #660): same rule,
-    // mirroring `dialect` directly above. `Strict` requires `dialect =
-    // brink` (a config-error diagnostic otherwise, `E064`) — the client's
-    // responsibility, same as the compiler CLI.
-    if let Some(types) = overrides.types {
-        options.types = Some(types);
-    }
-
-    // `[lints]`/`deny-warnings` CLI/API override tier (issue #1417),
-    // completing the #1373/#1394 seam for the LSP surface: applied last, on
-    // top of whatever the file above just resolved, so an explicit
-    // `initializationOptions.lints`/`.denyWarnings` always wins over the
-    // same code in a discovered `brink.toml`'s `[lints]` table — the same
-    // `CLI/API > file > default` precedence `dialect`/`types` follow.
-    let lint_override_warnings =
-        options.apply_lint_overrides(&overrides.lints, overrides.deny_warnings);
-    for warning in &lint_override_warnings {
-        // Same "warn, never silently drop" channel as the file-sourced
-        // `[lints]` warnings above (house rule).
+    let settings = Settings::resolve(file, overrides, &|path| {
+        std::fs::read_to_string(path).map_err(|e| e.to_string())
+    });
+    for warning in &settings.warnings {
         tracing::warn!("{warning}");
     }
-
-    (options, outcome)
+    if let Some(error) = &settings.error {
+        tracing::warn!("{error}");
+        outcome.diagnostic = Some(match error {
+            SettingsError::Config(e) => config_error_diagnostic(e, text.as_deref()),
+            SettingsError::HostManifest(e) => {
+                manifest_error_diagnostic(e, text.as_deref().unwrap_or_default())
+            }
+        });
+    }
+    if let Some(config) = &settings.config {
+        outcome.indent = config.indent;
+        outcome.fix = FixPolicy::from_table(&config.fix, None);
+    }
+    outcome.manifest_path = settings.host_manifest.map(PathBuf::from);
+    (settings.options, outcome)
 }
 
 /// The directory this session's native `.brink` keys are root-relative to
@@ -1752,7 +1642,7 @@ impl LanguageServer for Backend {
         // stashed too, rather than published here — the LSP spec forbids
         // sending notifications before this handler returns its
         // `InitializeResult`, so `initialized()` publishes it instead.
-        let overrides = ConfigOverrides::from_initialize_params(&params);
+        let overrides = overrides_from_initialize_params(&params);
         self.relative_patterns.store(
             takes_relative_patterns(&params),
             std::sync::atomic::Ordering::Relaxed,
@@ -3862,8 +3752,8 @@ mod tests {
     use rowan::{TextRange, TextSize};
 
     use super::{
-        AnalysisOptions, ConfigLoadOutcome, ConfigOverrides, GlobPattern, LanguageOptions,
-        LineIndex, PublishDecision, PublishRecord, PublishTier, collect_source_files,
+        AnalysisOptions, ConfigLoadOutcome, GlobPattern, LanguageOptions, LineIndex,
+        OptionOverrides, PublishDecision, PublishRecord, PublishTier, collect_source_files,
         config_error_diagnostic, convert, fix_all_workspace_edit, is_native_path, is_source_path,
         manifest_watcher, native_source_root, path_under_ignored_dir, publish_decision,
         rename_suspicion_diags, resolve_language_options,
@@ -4183,7 +4073,7 @@ mod tests {
         .expect("write brink.toml");
 
         let (_, outcome) =
-            resolve_language_options(&ConfigOverrides::default(), std::slice::from_ref(&root));
+            resolve_language_options(&OptionOverrides::default(), std::slice::from_ref(&root));
 
         let diag = outcome
             .diagnostic
@@ -4198,7 +4088,7 @@ mod tests {
 
     /// Issue #1880: `resolve_language_options` already resolves
     /// `[project] conventions` correctly (it runs the file straight through
-    /// `AnalysisOptions::apply_project_config`, the same seam every other
+    /// `brink_environment::Settings`, the same seam every other
     /// field uses) — the gap was `LanguageOptions::store` silently dropping
     /// the resolved value on the floor instead of writing it into the
     /// shared session state `analysis_loop` reads. This proves the whole
@@ -4223,7 +4113,7 @@ mod tests {
         .expect("write manifest");
 
         let (resolved, outcome) =
-            resolve_language_options(&ConfigOverrides::default(), std::slice::from_ref(&root));
+            resolve_language_options(&OptionOverrides::default(), std::slice::from_ref(&root));
         assert!(outcome.diagnostic.is_none(), "{:?}", outcome.diagnostic);
         assert_eq!(
             outcome.manifest_path.as_deref(),
@@ -4259,7 +4149,7 @@ mod tests {
         .expect("write brink.toml");
 
         let (resolved, outcome) =
-            resolve_language_options(&ConfigOverrides::default(), std::slice::from_ref(&root));
+            resolve_language_options(&OptionOverrides::default(), std::slice::from_ref(&root));
         assert_eq!(resolved.host_manifest, None, "carries on without one");
         assert_eq!(
             resolved.dialect,
@@ -4316,7 +4206,7 @@ mod tests {
         .expect("write brink.toml");
 
         let (resolved, _outcome) =
-            resolve_language_options(&ConfigOverrides::default(), std::slice::from_ref(&root));
+            resolve_language_options(&OptionOverrides::default(), std::slice::from_ref(&root));
         assert_eq!(
             resolved.conventions.as_deref(),
             Some("conventions.brink"),
@@ -4399,7 +4289,7 @@ mod tests {
         .expect("write brink.toml");
 
         let (_, outcome) =
-            resolve_language_options(&ConfigOverrides::default(), std::slice::from_ref(&game));
+            resolve_language_options(&OptionOverrides::default(), std::slice::from_ref(&game));
 
         assert_eq!(
             native_source_root(std::slice::from_ref(&game), &outcome),

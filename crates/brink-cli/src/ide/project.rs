@@ -12,6 +12,7 @@ use std::process::{Command, ExitCode};
 
 use brink_analyzer::AnalysisResult;
 use brink_driver::{Driver, GitRev, RealFs, SourceTree};
+use brink_environment::{ConfigFile, OptionOverrides, Settings};
 use brink_ide::LineIndex;
 use brink_ide::document::DocumentSymbol;
 use brink_ide::effects::EffectRowView;
@@ -21,32 +22,12 @@ use brink_ide::session::IdeSession;
 use brink_ide::structural_result::StructuralResult;
 use brink_ir::symbols::{SymbolInfo, SymbolKind};
 use brink_ir::{Diagnostic, FileId};
+use brink_project_config::ProjectConfig;
 use brink_source_tree::Language;
 use rowan::TextRange;
 
 use super::commands::{Address, Format, KindFilter, MutOpts, kind_name};
 use super::handlers::{Mutation, emit_mutation};
-
-/// Resolved `--deny`/`--warn`/`--allow`/`-D warnings` CLI overrides (issue
-/// #1417) — `brink ide`'s counterpart of
-/// [`brink_environment::OptionOverrides`]'s `.lints`/`.deny_warnings`
-/// fields (#1373), scoped to just those two: `brink ide` has no
-/// `--dialect`/`--types` flags of its own (see [`Project::load`]'s doc
-/// comment), so unlike the CLI's full `OptionOverrides` there is nothing
-/// else to carry. Built once per invocation by
-/// [`super::commands::LintOverrideArgs::resolve`] and threaded through
-/// every `brink ide` entry point that builds its own `Driver`
-/// (`Project::load`, `load_git_baseline`) — then stored on [`Project`]
-/// itself so the safety-gate re-analysis in
-/// [`Project::introduced_diagnostics`] applies the *same* resolved policy
-/// the original load did, without needing its own copy of the raw CLI
-/// flags (reusing the seam #1373/#1394/#1553 established, not inventing a
-/// fourth path).
-#[derive(Clone, Default)]
-pub(crate) struct LintOverrides {
-    pub(super) lints: BTreeMap<String, brink_db::LintLevel>,
-    pub(super) deny_warnings: Option<bool>,
-}
 
 /// Render a [`brink_ir::Severity`] as the lowercase string `brink ide`'s
 /// `DiagEntry` JSON/text output uses (issue #1616: extends the CLI
@@ -71,123 +52,44 @@ fn mount_stdlib(driver: &mut Driver) {
         .set_library(brink_environment::stdlib_library(None));
 }
 
-/// Discover + apply `brink.toml` (#1005) to a fresh `AnalysisOptions`,
-/// honoring the "explicit flag always wins over the file" precedence rule.
-/// This is the single source every `brink ide` code path that builds its own
-/// `Driver` from scratch must call — `Project::load` (the baseline), the
-/// re-analysis driver in `introduced_diagnostics`, and the git-baseline
-/// driver in `load_git_baseline` — so none of them can silently disagree
-/// about which dialect/type-policy governs the same project. Unknown keys in
-/// the file are reported as warnings on stderr, never treated as errors.
+/// Work out the settings for the project `entry_key` is in, from the
+/// `brink.toml` that governs it and `overrides`, and print any warnings. All of
+/// `brink ide` and `brink fix` uses this, so that a second analysis of the same
+/// project can't have other settings.
 ///
-/// Issue #1403: discovers over `tree` (a [`SourceTree`]) via
-/// [`brink_project_config::discover_from_entry_in_tree`] — the identical
-/// probe [`brink_compiler::project::Project::load`]'s producer uses to resolve a
-/// mount's `brink.toml` (#1312/#1370) — instead of the path-based
-/// `brink_project_config::load_from_entry`. Previously `brink ide` was the
-/// one caller left resolving config straight off `std::fs`, so it could
-/// silently disagree with `brink compile`/brink-web/bevy-brink (all of which
-/// go through the `SourceTree` seam) and could never honor a non-`RealFs`
-/// mount. `entry_key` is `tree`-relative (as returned by
-/// [`brink_driver::relative_key`]), matching every other `SourceTree`
-/// caller's convention.
-///
-/// `root` is only used to render the discovered config's path in the
-/// stderr warnings below — `discover_from_entry_in_tree` returns a
-/// `tree`-relative key, so without `root` a warning could only ever print
-/// the bare `brink.toml`, leaving the user unable to tell *which*
-/// `brink.toml` (of possibly several on disk across invocations) warned
-/// (review finding on #1403/PR #1412). The same `root`-joined path is now
-/// also threaded into `parse_str_at` (#1384), so a parse failure's own
-/// `Display` names the full path too, rather than relying solely on the
-/// `format!` wrapper this function used to hand-roll for that purpose.
-///
-/// `overrides` (issue #1417) is applied last, via
-/// `AnalysisOptions::apply_lint_overrides` — the top of the #1005/#1373
-/// `CLI/API > file > default` precedence stack, so an explicit
-/// `--deny`/`--warn`/`--allow`/`-D warnings` always wins over the same code
-/// in a discovered `brink.toml`'s `[lints]` table.
-fn resolve_analysis_options(
+/// `tree` is rooted at `root`, and `entry_key` is relative to it. A message
+/// names `brink.toml` by its path under `root`, since there can be several.
+fn resolve_settings(
     tree: &dyn SourceTree,
     root: &Path,
     entry_key: &str,
-    overrides: &LintOverrides,
-) -> Result<brink_db::AnalysisOptions, String> {
-    let mut options = brink_db::AnalysisOptions::default();
-    if let Some(config_key) = brink_project_config::discover_from_entry_in_tree(tree, entry_key)
+    overrides: &OptionOverrides,
+) -> Result<Settings, String> {
+    let found = match brink_project_config::discover_from_entry_in_tree(tree, entry_key)
         .map_err(|e| format!("{e}"))?
     {
-        let text = tree
-            .read(&config_key)
-            .map_err(|e| format!("failed to read project config {config_key}: {e}"))?;
-        let config_path = root.join(&config_key).display().to_string();
-        let (config, warnings) = brink_project_config::parse_str_at(config_path.clone(), &text)
-            .map_err(|e| e.to_string())?;
-        for warning in &warnings {
-            let _ = writeln!(io::stderr(), "warning: [{config_path}] {warning}");
+        Some(key) => {
+            let text = tree
+                .read(&key)
+                .map_err(|e| format!("failed to read project config {key}: {e}"))?;
+            let shown = root.join(&key).display().to_string();
+            Some((key, shown, text))
         }
-        let lint_warnings = options.apply_project_config(&config, false, false);
-        for warning in &lint_warnings {
-            let _ = writeln!(io::stderr(), "warning: [{config_path}] {warning}");
-        }
-        // The host manifest the file names (#1784), through the one loader
-        // `brink build` uses (`Project::load`), so the two agree on what it
-        // means — and a named manifest that cannot be loaded fails the
-        // command rather than quietly checking without it.
-        let loaded = brink_environment::load_host_manifest(&config, &config_key, &|path| {
-            tree.read(path).map_err(|e| e.to_string())
-        })
-        .map_err(|e| e.to_string())?;
-        if let Some(loaded) = loaded {
-            for warning in &loaded.warnings {
-                let _ = writeln!(io::stderr(), "warning: {warning}");
-            }
-            options.host_manifest = Some(loaded.manifest);
-        }
-    }
-    let override_warnings = options.apply_lint_overrides(&overrides.lints, overrides.deny_warnings);
-    for warning in &override_warnings {
-        // Same "warn, never silently drop" channel as the file-sourced
-        // warnings above (house rule) — no `config_path` prefix since these
-        // came from the CLI, not a file.
-        let _ = writeln!(io::stderr(), "warning: {warning}");
-    }
-    Ok(options)
-}
-
-/// Discover `brink.toml` from `entry`'s directory and parse it into a
-/// [`brink_project_config::ProjectConfig`] (`docs/autofix-spec.md` §6.1) —
-/// `brink fix`'s own use of the same discovery dance
-/// [`resolve_analysis_options`] runs, kept separate because the `[fix]`
-/// table has no `AnalysisOptions` field to fold into: `brink fix` needs the
-/// parsed config itself, to resolve `ProjectConfig::effective_fix_policy`
-/// per code. `Ok(None)` when no `brink.toml` is found (a bare single file,
-/// same fallback `resolve_analysis_options` has). Unknown keys warn on
-/// stderr exactly like `resolve_analysis_options`, never treated as errors.
-pub(crate) fn discover_fix_project_config(
-    entry: &Path,
-) -> Result<Option<brink_project_config::ProjectConfig>, String> {
-    let (root, warnings) = brink_driver::native_source_root_with_warnings(entry);
-    for warning in &warnings {
-        let _ = writeln!(io::stderr(), "warning: {warning}");
-    }
-    let tree = RealFs::new(&root);
-    let entry_key = brink_driver::relative_key(&root, entry);
-    let Some(config_key) = brink_project_config::discover_from_entry_in_tree(&tree, &entry_key)
-        .map_err(|e| format!("{e}"))?
-    else {
-        return Ok(None);
+        None => None,
     };
-    let text = tree
-        .read(&config_key)
-        .map_err(|e| format!("failed to read project config {config_key}: {e}"))?;
-    let config_path = root.join(&config_key).display().to_string();
-    let (config, warnings) = brink_project_config::parse_str_at(config_path.clone(), &text)
-        .map_err(|e| e.to_string())?;
-    for warning in &warnings {
-        let _ = writeln!(io::stderr(), "warning: [{config_path}] {warning}");
+    let file = found
+        .as_ref()
+        .map(|(key, shown, text)| ConfigFile { key, shown, text });
+    let settings = Settings::resolve(file, overrides, &|path| {
+        tree.read(path).map_err(|e| e.to_string())
+    });
+    for warning in &settings.warnings {
+        let _ = writeln!(io::stderr(), "warning: {warning}");
     }
-    Ok(Some(config))
+    match &settings.error {
+        Some(error) => Err(error.to_string()),
+        None => Ok(settings),
+    }
 }
 
 /// Resolve a project file key back to a real filesystem path, for the
@@ -250,14 +152,8 @@ pub(crate) struct Project {
     pub(super) driver: Driver,
     pub(super) analysis: AnalysisResult,
     pub(super) entry_id: FileId,
-    /// The resolved `--deny`/`--warn`/`--allow`/`-D warnings` overrides this
-    /// project loaded under (issue #1417), stashed so
-    /// [`Self::introduced_diagnostics`]'s safety-gate re-analysis applies
-    /// the identical policy without needing its own copy of the raw CLI
-    /// flags.
-    lint_overrides: LintOverrides,
-    /// The project's `[project] indent`.
-    indent: Option<u8>,
+    /// What the project's `brink.toml` says; the default when it has none.
+    config: ProjectConfig,
 }
 
 impl Project {
@@ -274,10 +170,10 @@ impl Project {
     /// to pre-#1005 behavior) is the only source for those two. `[lints]`
     /// does have a CLI override tier (`lints`, issue #1417's
     /// `--deny`/`--warn`/`--allow`/`-D warnings`), applied on top of the
-    /// file by [`resolve_analysis_options`]. Unknown keys in the file (and
+    /// file by [`resolve_settings`]. Unknown keys in the file (and
     /// unrecognized/non-overridable override codes) are reported as
     /// warnings on stderr, never treated as errors.
-    pub(crate) fn load(entry: &Path, lints: &LintOverrides) -> Result<Self, String> {
+    pub(crate) fn load(entry: &Path, lints: &OptionOverrides) -> Result<Self, String> {
         let (root, warnings) = brink_driver::native_source_root_with_warnings(entry);
         for warning in &warnings {
             let _ = writeln!(io::stderr(), "warning: {warning}");
@@ -286,7 +182,8 @@ impl Project {
         let entry_key = brink_driver::relative_key(&root, entry);
 
         let mut driver = Driver::new();
-        driver.set_analysis_options(resolve_analysis_options(&tree, &root, &entry_key, lints)?);
+        let settings = resolve_settings(&tree, &root, &entry_key, lints)?;
+        driver.set_analysis_options(settings.options);
 
         let entry_key = if Language::of(entry) == Language::Native {
             // Reuse the same `SourceTree` config resolution just probed —
@@ -314,9 +211,13 @@ impl Project {
             driver,
             analysis,
             entry_id,
-            lint_overrides: lints.clone(),
-            indent: crate::project_indent(entry),
+            config: settings.config.unwrap_or_default(),
         })
+    }
+
+    /// What the project's `brink.toml` says; the default when it has none.
+    pub(crate) fn config(&self) -> &ProjectConfig {
+        &self.config
     }
 
     /// Resolve a query's target to a single symbol — by `--at FILE:LINE:COL`
@@ -523,19 +424,11 @@ impl Project {
             Some((old, new)) if old == path => new.to_owned(),
             _ => path,
         };
-        let (root, warnings) = brink_driver::native_source_root_with_warnings(entry);
-        for warning in &warnings {
-            let _ = writeln!(io::stderr(), "warning: {warning}");
-        }
+        let root = brink_driver::native_source_root(entry);
         let entry_key = brink_driver::relative_key(&root, entry);
 
         let mut driver = Driver::new();
-        driver.set_analysis_options(resolve_analysis_options(
-            &RealFs::new(&root),
-            &root,
-            &entry_key,
-            &self.lint_overrides,
-        )?);
+        driver.set_analysis_options(self.driver.db().analysis_options().clone());
 
         let entry_key = if Language::of(entry) == Language::Native {
             let tree = EditOverlay {
@@ -669,83 +562,9 @@ impl Project {
         Ok(out)
     }
 
-    /// Build an `IdeSession` seeded with every project file, for the
-    /// `brink-ide` ops (`file_rename`) that take a session.
-    ///
-    /// Issue #1393: forwards the already-resolved project policy —
-    /// `Project::load` has already merged `brink.toml`'s `[project]
-    /// dialect`/`types`/`conventions` and `[lints]` into `driver`'s
-    /// `AnalysisOptions` via `resolve_analysis_options` — onto the session
-    /// via `set_language_dialect`/`set_type_policy`/`set_lint_policy`/
-    /// `set_conventions`. Previously this built a bare `IdeSession::new()`
-    /// and never called any of those setters (issue #1382 audit), so
-    /// `structural_result::gate`/`gate_with_source` (which `rename_file`
-    /// calls internally) always saw `LintPolicy::default()`/
-    /// `Dialect::default()` and — because `session.analysis()` also stayed
-    /// `None` with no setter ever triggering a `reanalyze()` —
-    /// short-circuited to an empty breakage report regardless. Today's one
-    /// caller (`run_move_file`) discards that `StructuralResult`'s
-    /// `safe`/`introduced` fields entirely, re-deriving the real
-    /// safety-gate diagnostics through `introduced_diagnostics` (this
-    /// struct's own method, which *does* resolve `[lints]`), so this was
-    /// not a live behavioral drop for `move-file` specifically — but the
-    /// CLI IDE surface was still silently ignoring project config that
-    /// `brink compile` (and `brink ide check`, which reads `project.driver`
-    /// directly rather than going through this session) already honored,
-    /// and any future caller reading `rename_file`'s own gate output, or a
-    /// new `ide_session()` consumer, would have inherited the drop.
-    ///
-    /// `conventions` (issue #2317, the third `IdeSession` producer after
-    /// #2316 fixed `brink-web`'s `EditorSession` and `brink-lsp`'s
-    /// `analysis_loop`): since #2289, `IdeSession::analysis_options()`
-    /// reading `conventions: None` means "misconfigured", not "nothing to
-    /// check". That value reaches `E169` through BOTH of this session's
-    /// roads: `brink-db`'s `conventions_confinement_diagnostics_query`
-    /// (reached through `sync_db_options` writing into the db-direct
-    /// surface — `per_file_diagnostics_query`, `compile`) and, since issue
-    /// #2335, this session's own off-db `analyze()`/`IdeSnapshot::analyze`
-    /// path too (`analyze_with_modules` now runs the same check off
-    /// `opts.conventions` — see the field doc on `brink-ide/src/session.rs`'s
-    /// `IdeSnapshot`). Leaving this unset here would misfire `E169` on every
-    /// `@[convention]` handler on both surfaces, for any `ide_session()`
-    /// consumer that reads either.
-    ///
-    /// Forwards `dialect`/`types`/`lints`/`conventions` in one call via
-    /// [`IdeSession::apply_analysis_options`] (issue #2334) rather than the
-    /// four hand-copied setter calls this used before — the shared seam
-    /// every `IdeSession` producer now goes through, so a future
-    /// `AnalysisOptions` field only needs a forwarding decision made once,
-    /// at that seam, instead of at every producer. This also collapses what
-    /// was up to four full re-analyses (one per setter) into at most one.
-    ///
-    /// `host_manifest`/`external_check`/`semantic_type_check` (issue #2757
-    /// Gap 1) are deliberately outside that seam —
-    /// `IdeSession::apply_analysis_options`'s own doc records why: they are
-    /// tooling-level concerns with no `brink.toml`/`[project]` key, sourced
-    /// independently, each with its own dedicated setter
-    /// (`set_host_manifest`/`set_external_check`/`set_semantic_type_check`)
-    /// — "a producer that owns one of those calls its own setter directly,
-    /// exactly as today". `brink ide` has no CLI flag that resolves a
-    /// non-default value for any of the three today (unlike `brink-web`'s
-    /// `EditorSession`, which exposes its own `set_host_manifest`/
-    /// `set_external_check`/`set_semantic_type_check` wasm methods driven
-    /// by explicit editor UI, not `brink.toml`), so this forwarding is
-    /// currently a no-op in practice for every shipped `brink ide`
-    /// invocation — but `db.analysis_options()` is `Driver::
-    /// set_analysis_options`'s general write surface, not a CLI-flag-only
-    /// one, so any future caller that lands a manifest/severity there
-    /// (directly, or once a flag exists) must have it actually reach the
-    /// constructed session rather than silently vanish here the way
-    /// `conventions` did three times before #1880/#2316/#2317. Forwarded
-    /// only when non-default (mirrors each field's own "no brink.toml
-    /// present" default), so a session that has nothing to forward doesn't
-    /// pay for the setters' own unconditional `reanalyze()` on top of
-    /// `apply_analysis_options`'s single guarded one below.
-    ///
-    /// Called after every source is loaded — calling it first would
-    /// reanalyze against an empty file set, then leave that stale (empty)
-    /// result in place once sources are added via `update_source` (which
-    /// does not itself trigger re-analysis).
+    /// An editor session with this project's files and settings, for the
+    /// operations that take one. The settings go in last, which analyzes the
+    /// files that are there by then.
     pub(crate) fn ide_session(&self) -> IdeSession {
         let db = self.driver.db();
         let mut session = IdeSession::new();
@@ -755,37 +574,7 @@ impl Project {
             }
         }
         session.set_library(brink_environment::stdlib_library(None));
-        // Exhaustive destructure (mirrors `IdeSession::apply_analysis_
-        // options`'s own "not `..`" pattern) so a *new* `AnalysisOptions`
-        // field breaks compilation here too, not only at the seam —
-        // forcing an explicit forward-or-exclude decision at this producer,
-        // the exact gap issue #2757 Gap 1 closes for the three fields
-        // below. `dialect`/`types`/`lints`/`conventions` are discarded here
-        // (`_`) because `apply_analysis_options` forwards them itself,
-        // below.
-        let brink_db::AnalysisOptions {
-            host_manifest,
-            external_check,
-            semantic_type_check,
-            dialect: _,
-            types: _,
-            lints: _,
-            // D6 (`docs/debugger-spec.md` §1.2): `apply_analysis_options`
-            // forwards this too, below — discarded here the same as
-            // `dialect`/`types`/`lints`/`conventions`.
-            emit_debug_info: _,
-            conventions: _,
-        } = db.analysis_options().clone();
-        if let Some(manifest) = host_manifest {
-            session.set_host_manifest(manifest);
-        }
-        if external_check != brink_analyzer::ExternalCheckSeverity::default() {
-            session.set_external_check(external_check);
-        }
-        if semantic_type_check != brink_analyzer::SemanticTypeDiagnosticSeverity::default() {
-            session.set_semantic_type_check(semantic_type_check);
-        }
-        session.apply_analysis_options(db.analysis_options());
+        session.set_analysis_options(db.analysis_options().clone());
         session
     }
 
@@ -807,7 +596,7 @@ impl Project {
         brink_ide::OpenFile {
             db: self.driver.db(),
             file: id,
-            indent: self.indent,
+            indent: self.config.indent,
         }
     }
 
@@ -928,7 +717,7 @@ impl Project {
 pub(super) fn load_git_baseline(
     entry: &Path,
     rev: &str,
-    lints: &LintOverrides,
+    lints: &OptionOverrides,
 ) -> Result<Project, String> {
     let entry_s = entry.to_string_lossy().into_owned();
     let (root, warnings) = brink_driver::native_source_root_with_warnings(entry);
@@ -946,12 +735,8 @@ pub(super) fn load_git_baseline(
     // resolved flags, same as the head side's `Project::load`, so a
     // `--deny`/`--warn`/`--allow` on the `effects-diff --rev` invocation
     // governs both sides identically.
-    driver.set_analysis_options(resolve_analysis_options(
-        &RealFs::new(&root),
-        &root,
-        &entry_key,
-        lints,
-    )?);
+    let settings = resolve_settings(&RealFs::new(&root), &root, &entry_key, lints)?;
+    driver.set_analysis_options(settings.options);
 
     let entry_key = if Language::of(entry) == Language::Native {
         let repo_dir = Path::new(".");
@@ -978,8 +763,7 @@ pub(super) fn load_git_baseline(
         driver,
         analysis,
         entry_id,
-        lint_overrides: lints.clone(),
-        indent: crate::project_indent(entry),
+        config: settings.config.unwrap_or_default(),
     })
 }
 
@@ -1285,8 +1069,8 @@ mod git_baseline_config_tests {
         let cwd_guard = CwdGuard(original_cwd);
 
         let entry = Path::new("story.ink");
-        let head = Project::load(entry, &LintOverrides::default()).expect("head loads");
-        let baseline = load_git_baseline(entry, "HEAD", &LintOverrides::default())
+        let head = Project::load(entry, &OptionOverrides::default()).expect("head loads");
+        let baseline = load_git_baseline(entry, "HEAD", &OptionOverrides::default())
             .expect("git baseline loads");
 
         assert_eq!(
@@ -1348,7 +1132,7 @@ mod git_baseline_config_tests {
         let cwd_guard = CwdGuard(original_cwd);
 
         let entry = Path::new("main.brink");
-        let baseline = load_git_baseline(entry, "HEAD", &LintOverrides::default())
+        let baseline = load_git_baseline(entry, "HEAD", &OptionOverrides::default())
             .expect("git baseline loads");
 
         let db = baseline.driver.db();
@@ -1420,7 +1204,7 @@ mod git_baseline_config_tests {
         let cwd_guard = CwdGuard(original_cwd);
 
         let entry = Path::new("main.brink");
-        let err = load_git_baseline(entry, "HEAD", &LintOverrides::default())
+        let err = load_git_baseline(entry, "HEAD", &OptionOverrides::default())
             .err()
             .expect("baseline load from a repo subdirectory must fail fast, not misalign");
         assert!(
@@ -1488,7 +1272,7 @@ mod git_baseline_config_tests {
         let cwd_guard = CwdGuard(original_cwd);
 
         let entry = Path::new("story.brink");
-        let baseline = load_git_baseline(entry, "HEAD", &LintOverrides::default()).expect(
+        let baseline = load_git_baseline(entry, "HEAD", &OptionOverrides::default()).expect(
             "an out-of-repo brink.toml must be invisible to the bounded walk, not surfaced as \
              an error",
         );
@@ -1602,7 +1386,7 @@ mod git_baseline_config_tests {
         // lexically "start with" `repo` — a separate, narrower quirk of
         // this guard's `Path::starts_with`, not what this test is proving).
         let entry = sibling.join("story.brink");
-        let err = load_git_baseline(&entry, "HEAD", &LintOverrides::default())
+        let err = load_git_baseline(&entry, "HEAD", &OptionOverrides::default())
             .err()
             .expect("an out-of-repo entry must fail fast via ensure_repo_dir_is_toplevel");
         assert!(
@@ -1659,7 +1443,7 @@ mod git_baseline_config_tests {
         let cwd_guard = CwdGuard(original_cwd);
 
         let entry = Path::new("sub/main.brink");
-        let baseline = load_git_baseline(entry, "HEAD", &LintOverrides::default())
+        let baseline = load_git_baseline(entry, "HEAD", &OptionOverrides::default())
             .expect("git baseline must succeed for a project rooted in a repo subdirectory");
 
         assert_eq!(
@@ -1683,15 +1467,8 @@ mod git_baseline_config_tests {
     }
 }
 
-/// Regression for issue #1393: `Project::ide_session()` used to build a bare
-/// `IdeSession::new()` with no `set_lint_policy`/`set_language_dialect`/
-/// `set_type_policy` call, so a project's `brink.toml` never reached any
-/// `brink ide` subcommand that goes through a session — the CLI IDE surface
-/// silently ignored config that `brink compile` (and `brink ide check`,
-/// which reads `Project::driver`'s own resolved `AnalysisOptions` directly)
-/// already honored. Extended for issue #2317 to also cover `[project]
-/// conventions` — the sibling gap `set_conventions` closes alongside the
-/// original three setters.
+/// What `brink.toml` says reaches every `brink ide` command that goes through a
+/// session (#1393, #2317).
 #[cfg(test)]
 mod ide_session_project_config_tests {
     use super::*;
@@ -1712,7 +1489,7 @@ mod ide_session_project_config_tests {
         std::fs::write(dir.join("story.ink"), "Hello.\n-> END\n").unwrap();
 
         let entry = dir.join("story.ink");
-        let project = Project::load(&entry, &LintOverrides::default()).expect("project loads");
+        let project = Project::load(&entry, &OptionOverrides::default()).expect("project loads");
         let session = project.ide_session();
 
         assert_eq!(
@@ -1735,13 +1512,9 @@ mod ide_session_project_config_tests {
             Some(&brink_db::LintLevel::Deny),
             "ide_session() must forward the resolved [lints] re-level"
         );
-        // Issue #2317: `conventions` defaults to `None` on a bare
-        // `IdeSession::new()`, so `"conventions.brink"` is a pointer value
-        // the unset default could never produce — this only stays green if
-        // `ide_session()` actually calls `set_conventions`, not merely if
-        // some unrelated code path happens to leave the field `None`.
+        // `None` in a session that was told nothing (#2317).
         assert_eq!(
-            session.conventions(),
+            session.analysis_options().conventions.as_deref(),
             Some("conventions.brink"),
             "ide_session() must forward the resolved [project] conventions pointer"
         );
@@ -1763,16 +1536,12 @@ mod ide_session_project_config_tests {
         std::fs::write(dir.join("story.ink"), "Hello.\n-> END\n").unwrap();
 
         let entry = dir.join("story.ink");
-        let project = Project::load(&entry, &LintOverrides::default()).expect("project loads");
+        let project = Project::load(&entry, &OptionOverrides::default()).expect("project loads");
         let session = project.ide_session();
 
-        // The four forwarded fields all equal `IdeSession::new()`'s own
-        // defaults here, so `apply_analysis_options`'s `changed` guard
-        // never trips — this must still trigger a `reanalyze()` (via the
-        // `self.analysis.is_none()` half of that guard), or every
-        // `structural_result::gate*` helper silently treats this session
-        // as having nothing to check (#2334 review: the exact #1393
-        // regression, reopened by a `changed`-only guard).
+        // The settings equal the session's own defaults here, and it must still
+        // analyze: without an analysis, every `structural_result::gate*` helper
+        // acts as if there were nothing to check (#2334).
         assert!(
             session.analysis().is_some(),
             "ide_session() must still analyze even when the resolved options match \
@@ -1786,7 +1555,7 @@ mod ide_session_project_config_tests {
         );
         assert_eq!(*session.lint_policy(), brink_db::LintPolicy::default());
         assert_eq!(
-            session.conventions(),
+            session.analysis_options().conventions.as_deref(),
             None,
             "no brink.toml must resolve conventions to None, not invent a pointer"
         );
@@ -1827,24 +1596,8 @@ mod ide_session_project_config_tests {
         }
     }
 
-    /// Issue #2757 (Gap 1): `db.analysis_options()`'s `host_manifest`/
-    /// `external_check`/`semantic_type_check` have no `brink.toml` key that
-    /// resolves them (`resolve_analysis_options` never touches any of the
-    /// three — same as `IdeSession::apply_analysis_options`'s own doc
-    /// records: "no `ProjectConfig` field maps to any of them"), but a
-    /// producer can still land a real value there directly, exactly as
-    /// `IdeSession::set_host_manifest`'s own callers do — `driver.
-    /// set_analysis_options` is the identical write `Project::load` itself
-    /// uses. Once one is registered, `Project::ide_session()` must forward
-    /// it (via `IdeSession::set_host_manifest`, mirroring what
-    /// `set_host_manifest`'s own doc calls "a producer that owns one of
-    /// those calls its own setter directly") rather than silently building
-    /// a session that never saw it — before this fix, `ide_session()` only
-    /// forwarded `dialect`/`types`/`lints`/`conventions` via
-    /// `apply_analysis_options`, so a registered manifest's closed-domain
-    /// check on `tint("nope")` never reached `rename_file`'s
-    /// `structural_result::gate*` safety checks or any other `ide_session()`
-    /// consumer.
+    /// Settings that `brink.toml` has no key for reach the session too
+    /// (#2757).
     #[test]
     fn ide_session_forwards_a_registered_host_manifest() {
         let dir = std::env::temp_dir().join(format!(
@@ -1860,7 +1613,8 @@ mod ide_session_project_config_tests {
         .unwrap();
 
         let entry = dir.join("story.ink");
-        let mut project = Project::load(&entry, &LintOverrides::default()).expect("project loads");
+        let mut project =
+            Project::load(&entry, &OptionOverrides::default()).expect("project loads");
 
         let mut opts = project.driver.db().analysis_options().clone();
         opts.host_manifest = Some(color_manifest());
@@ -1883,13 +1637,6 @@ mod ide_session_project_config_tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// Issue #2757 (Gap 1), the severity-lever half: `external_check`/
-    /// `semantic_type_check` are tooling levers with no `brink.toml` key
-    /// either (same reasoning as `ide_session_forwards_a_registered_host_manifest`
-    /// above), but once a producer has resolved a non-default value onto
-    /// the db's `AnalysisOptions`, `ide_session()` must carry it onto the
-    /// constructed session — `IdeSession::analysis_options()` is the read
-    /// surface every consumer (including `structural_result::gate*`) checks.
     #[test]
     fn ide_session_forwards_check_severities() {
         let dir = std::env::temp_dir().join(format!(
@@ -1901,7 +1648,8 @@ mod ide_session_project_config_tests {
         std::fs::write(dir.join("story.ink"), "Hello.\n-> END\n").unwrap();
 
         let entry = dir.join("story.ink");
-        let mut project = Project::load(&entry, &LintOverrides::default()).expect("project loads");
+        let mut project =
+            Project::load(&entry, &OptionOverrides::default()).expect("project loads");
 
         let mut opts = project.driver.db().analysis_options().clone();
         opts.external_check = brink_analyzer::ExternalCheckSeverity::Off;
@@ -1967,7 +1715,7 @@ mod stdlib_mount_tests {
         let dir = temp_native_project("load");
         let entry = dir.join("main.brink");
 
-        let project = Project::load(&entry, &LintOverrides::default()).expect("project loads");
+        let project = Project::load(&entry, &OptionOverrides::default()).expect("project loads");
 
         assert!(
             project
@@ -2008,7 +1756,7 @@ mod stdlib_mount_tests {
         .unwrap();
 
         let entry = dir.join("main.brink");
-        let project = Project::load(&entry, &LintOverrides::default()).expect("project loads");
+        let project = Project::load(&entry, &OptionOverrides::default()).expect("project loads");
 
         let src = project
             .driver
@@ -2036,17 +1784,17 @@ mod stdlib_mount_tests {
     }
 }
 
-/// Regression for issue #1403: `resolve_analysis_options` used to call the
+/// Regression for issue #1403: `resolve_settings` used to call the
 /// path-based `brink_project_config::load_from_entry`, which reads straight
 /// off `std::fs` and can only ever see the real filesystem — the same
 /// hardcoding `brink_compiler::project::Project::load` (the `brink
 /// compile`/brink-web/bevy-brink producer) had already moved off of via the
 /// `SourceTree` seam (#1312/#1370). These tests resolve config from a
 /// `brink_db::InMemory` tree — a `brink.toml` that is never written to disk
-/// at all — so they only pass if `resolve_analysis_options` is generic over
+/// at all — so they only pass if `resolve_settings` is generic over
 /// `&dyn SourceTree` rather than secretly still bound to `RealFs`/`std::fs`.
 #[cfg(test)]
-mod resolve_analysis_options_source_tree_seam_tests {
+mod resolve_settings_source_tree_seam_tests {
     use super::*;
 
     #[test]
@@ -2062,13 +1810,14 @@ mod resolve_analysis_options_source_tree_seam_tests {
             ),
         ]));
 
-        let options = resolve_analysis_options(
+        let options = resolve_settings(
             &tree,
             Path::new("."),
             "chapters/main.ink",
-            &LintOverrides::default(),
+            &OptionOverrides::default(),
         )
-        .expect("resolves options over an in-memory tree");
+        .expect("resolves options over an in-memory tree")
+        .options;
 
         assert_eq!(
             options.dialect,
@@ -2087,9 +1836,14 @@ mod resolve_analysis_options_source_tree_seam_tests {
             "Hello.\n-> END\n".to_string(),
         )]));
 
-        let options =
-            resolve_analysis_options(&tree, Path::new("."), "main.ink", &LintOverrides::default())
-                .expect("resolves options with no config");
+        let options = resolve_settings(
+            &tree,
+            Path::new("."),
+            "main.ink",
+            &OptionOverrides::default(),
+        )
+        .expect("resolves options with no config")
+        .options;
 
         assert_eq!(options, brink_db::AnalysisOptions::default());
     }
@@ -2110,13 +1864,14 @@ mod resolve_analysis_options_source_tree_seam_tests {
             ),
         ]));
 
-        let options = resolve_analysis_options(
+        let options = resolve_settings(
             &tree,
             Path::new("."),
             "book/chapters/main.ink",
-            &LintOverrides::default(),
+            &OptionOverrides::default(),
         )
-        .expect("resolves options by walking up the tree");
+        .expect("resolves options by walking up the tree")
+        .options;
 
         assert_eq!(options.dialect, brink_db::Dialect::Brink);
     }

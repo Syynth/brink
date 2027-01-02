@@ -1535,7 +1535,7 @@ fn rename_introduced_diagnostics_respects_lints_hint_level() {
 // reads `Project::load`'s baseline `AnalysisOptions` directly. `rename`/
 // `move-file`/`refactor *` instead gate on `Project::introduced_diagnostics`
 // — a *separate* re-analysis driver (`project.rs`'s own `Driver::new()` +
-// `resolve_analysis_options`) that #1417 wired to the same
+// `resolve_settings`) that #1417 wired to the same
 // `self.lint_overrides`, but nothing proved that wiring end to end: a `check`
 // pass tells us nothing about whether the safety-gate re-analysis honors the
 // override. Reuses `FIXTURE`'s existing `intro`/`shop` knots: renaming
@@ -1640,14 +1640,14 @@ fn rename_short_deny_warnings_flag_promotes_the_introduced_collision_to_an_error
 /// (`--deny`/`-D warnings` -> `AnalysisOptions::apply_lint_overrides`)
 /// reaches `introduced_diagnostics`. The *file-sourced* `[lints]
 /// deny-warnings = true` tier goes through a different branch —
-/// `resolve_analysis_options`'s `apply_project_config` call
+/// `resolve_settings`'s `apply_project_config` call
 /// (`crates/brink-cli/src/ide/project.rs:105-109`) — and #1383 asks for the
 /// file tier specifically. Mirrors
 /// `ide_check_deny_flag_wins_over_a_conflicting_brink_toml_allow`'s
 /// real-project-dir setup (a served `brink.toml` next to `story.ink`,
 /// discovered via `-e`), the same shape `project_config_cli.rs`'s
 /// `ide_rename_write_succeeds_under_brink_dialect_extension_syntax` needed
-/// after `resolve_analysis_options` was once found to ignore `brink.toml`
+/// after `resolve_settings` was once found to ignore `brink.toml`
 /// entirely.
 #[test]
 fn rename_brink_toml_deny_warnings_promotes_the_introduced_collision_to_an_error() {
@@ -1681,7 +1681,7 @@ fn rename_brink_toml_deny_warnings_promotes_the_introduced_collision_to_an_error
     assert_eq!(
         diags[0]["severity"], "error",
         "brink.toml's `[lints] deny-warnings = true` must reach `introduced_diagnostics`'s \
-         re-analysis Driver via resolve_analysis_options' apply_project_config branch, \
+         re-analysis Driver via resolve_settings' apply_project_config branch, \
          promoting the introduced E022 collision to Error: {v}"
     );
     fs::remove_dir_all(&dir).ok();

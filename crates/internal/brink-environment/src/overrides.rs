@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 
 use brink_ir::HostManifest;
-use brink_project_config::{Dialect, LintLevel, TypePolicy};
+use brink_project_config::{ConfigWarning, Dialect, LintLevel, TypePolicy};
+
+use crate::AnalysisOptions;
 
 /// Explicit policy a mount supplies that **wins over `brink.toml`** — the
 /// `CLI/API > file > default` precedence rule (#1005). A field left `None`
@@ -21,7 +23,7 @@ pub struct OptionOverrides {
     /// `--deny`/`--warn`/`--allow <CODE>` flags, issue #1373), keyed by the
     /// diagnostic code's string form. Always wins over the same code in a
     /// discovered `brink.toml`'s `[lints]` table — folded in by
-    /// [`AnalysisOptions::apply_lint_overrides`](crate::AnalysisOptions::apply_lint_overrides), which validates each code
+    /// [`Self::apply_to`], which validates each code
     /// the same way the file's table is validated (#1160: only codes whose
     /// *default* severity is `Warning` are overridable).
     pub lints: BTreeMap<String, LintLevel>,
@@ -42,6 +44,28 @@ pub struct OptionOverrides {
     /// — which wins — or none at all, for a mount that is not a tooling
     /// mount.
     pub host_manifest: ManifestSource,
+}
+
+impl OptionOverrides {
+    /// Put these on top of `options`, which has the values from `brink.toml`.
+    /// Returns a warning for each one that has no effect.
+    ///
+    /// [`ManifestSource::FromConfig`] and [`ManifestSource::NotLoaded`] leave
+    /// the manifest alone: [`Settings`](crate::Settings) uses them to choose
+    /// whether to load one.
+    pub fn apply_to(&self, options: &mut AnalysisOptions) -> Vec<ConfigWarning> {
+        if let Some(dialect) = self.dialect {
+            options.dialect = dialect;
+        }
+        if let Some(types) = self.types {
+            options.types = Some(types);
+        }
+        if let ManifestSource::Registered(manifest) = &self.host_manifest {
+            options.host_manifest = Some(manifest.clone());
+        }
+        options.emit_debug_info = self.debug_info;
+        options.apply_lint_overrides(&self.lints, self.deny_warnings)
+    }
 }
 
 /// Where a program takes the host manifest from.

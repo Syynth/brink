@@ -861,6 +861,7 @@ export class ProjectSession {
   /** Remove a file from the wasm session (does not delete from provider). */
   closeFile(path: string): void {
     this.session.removeFile(path);
+    if (this.isConfigInput(path)) this.applyProjectConfig();
   }
 
   /** Whether the provider can delete files (drives the binder's delete UI). */

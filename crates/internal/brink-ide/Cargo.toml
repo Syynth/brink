@@ -41,7 +41,7 @@ brink-frontend-native = { workspace = true }
 brink-syntax = { workspace = true }
 brink-syntax-native = { workspace = true }
 # `test-util` (issue #2168): `extract.rs`'s tests compile inline ink source
-# directly, bypassing `brink_environment::compile(&Environment)` (#1306,
+# directly, bypassing `brink_compiler::project::compile(&Environment)` (#1306,
 # the production road) — gated the same way every such test target is.
 brink-compiler = { path = "../../brink-compiler", features = ["test-util"] }
 brink-runtime = { path = "../../brink-runtime" }

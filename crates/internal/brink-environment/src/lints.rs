@@ -13,7 +13,7 @@ use brink_project_config::LintLevel;
 /// cutoff argument).
 ///
 /// This is the `AnalysisOptions::lints` field's type — resolved once, at
-/// `Project::load` (via `AnalysisOptions::apply_project_config`), never
+/// `Project::load` (via `AnalysisOptions::from_config`), never
 /// re-derived at a call site (#1160's "apply it at the ONE point" mandate).
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LintPolicy {

@@ -311,7 +311,6 @@ pub(crate) fn assert_fixture_matches_fixer(fixer: &dyn Fixer) {
         session.update_source(name, text.clone());
     }
     let entry = session.update_source(&fixture.entry_name, fixture.before.clone());
-    let mut options = brink_db::AnalysisOptions::default();
     if let Some(toml) = &fixture.config {
         let parsed = brink_project_config::parse_str(toml);
         assert!(
@@ -321,9 +320,8 @@ pub(crate) fn assert_fixture_matches_fixer(fixer: &dyn Fixer) {
             parsed.err()
         );
         let (config, _warnings) = parsed.expect("just asserted above");
-        let _ = options.apply_project_config(&config, false, false);
+        let _ = session.apply_project_config(&config, None);
     }
-    session.apply_analysis_options(&options);
     for (name, text) in &fixture.support {
         session.update_and_analyze(name, text.clone());
     }
