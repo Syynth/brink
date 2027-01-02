@@ -220,77 +220,22 @@ fn no_fix_when_the_diagnostic_range_matches_no_tag_line() {
     );
 }
 
-/// Assert `fixes_at` offers nothing for the diagnostic covering `needle`
-/// — the negative counterpart of `one_fix_at`, for the review-narrowing
-/// refusals below.
-fn no_fixes_at(session: &IdeSession, path: &str, needle: &str, src: &str) {
-    let file = session.file_id(path).expect("file id");
-    let off = u32::try_from(src.find(needle).expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
-    let fixes = fixes_at(&cx, file, off);
-    assert!(
-        fixes.is_empty(),
-        "{:?}",
-        fixes.iter().map(|f| &f.title).collect::<Vec<_>>()
-    );
-}
-
+/// The line right below `#@module` is only the module's (#3477).
 #[test]
-fn no_fix_when_the_module_self_alias_line_also_feeds_a_differently_named_declaration() {
-    // #3425 review finding 1(A): `#@was(town)` self-aliases the file's
-    // `#@module(town)` — E095 fires at the module level — but the very
-    // same physical line is ALSO read by `VAR gold`'s own
-    // `directives_before` lookback as a live `town -> gold` rename.
-    // Deleting the line would drop that declaration's real
-    // `AliasEntry`, not just the redundant module-level self-alias.
+fn a_stale_record_of_the_module_is_removed_above_a_declaration() {
     let src = "#@module(town)\n#@was(town)\nVAR gold = 0\nHello.\n-> DONE\n";
     let session = session_with("test.ink", src);
-    let file = session.file_id("test.ink").expect("file id");
-    let diags = session.db().diagnostics(file).expect("diagnostics");
-    assert!(
-        diags.iter().any(|d| d.code == DiagnosticCode::E095),
-        "{diags:?}"
-    );
-    no_fixes_at(&session, "test.ink", "#@was(town)", src);
+    let fix = one_fix_at(&session, "test.ink", "#@was(town)", src);
+    let patched = applied(src, &fix);
+    assert_eq!(patched, src.replace("#@was(town)\n", ""));
+    assert_clears_e095("test.ink", &patched);
 }
 
+/// The module was called `gold`, not the variable.
 #[test]
-fn no_fix_when_the_declaration_self_alias_line_also_feeds_a_differently_named_module() {
-    // Mirror shape (#3425 review finding 1(B)): `#@was(gold)`
-    // self-aliases `VAR gold` — E095 fires at the declaration level —
-    // but the file's `#@module(town)` reads the same physical line as
-    // a live `gold -> town` module rename. Deleting the line would
-    // drop the module's real `AliasEntry` instead.
+fn the_name_of_a_declaration_below_the_modules_record_is_not_stale() {
     let src = "#@module(town)\n#@was(gold)\nVAR gold = 0\nHello.\n-> DONE\n";
-    let session = session_with("test.ink", src);
-    let file = session.file_id("test.ink").expect("file id");
-    let diags = session.db().diagnostics(file).expect("diagnostics");
-    assert!(
-        diags.iter().any(|d| d.code == DiagnosticCode::E095),
-        "{diags:?}"
-    );
-    no_fixes_at(&session, "test.ink", "#@was(gold)", src);
-}
-
-#[test]
-fn no_fix_when_e095_is_raised_by_an_annotation_line() {
-    // #3425 review finding 4: NS-A2's `@[was(name)]` annotation
-    // spelling also self-aliases and raises E095
-    // (`leading_body_directives` folds annotation lines into the same
-    // `dirs` list `was_from_directives` reads, and that function never
-    // checks `from_annotation`) — but an `ANNOTATION_LINE` is not a
-    // `TAG_LINE`, so there is nothing to delete. Real
-    // source through the actual pipeline, not only the synthetic `TextRange::new(0, 1)` case
-    // above.
-    let src = "=== greet ===\n@[was(greet)]\nHello!\n-> DONE\n";
-    let session = session_with("test.ink", src);
-    let file = session.file_id("test.ink").expect("file id");
-    let diags = session.db().diagnostics(file).expect("diagnostics");
-    assert!(
-        diags.iter().any(|d| d.code == DiagnosticCode::E095),
-        "{diags:?}"
-    );
-    no_fixes_at(&session, "test.ink", "@[was(greet)]", src);
+    assert_clears_e095("test.ink", src);
 }
 
 #[test]

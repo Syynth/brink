@@ -8,7 +8,7 @@ use brink_ir::{Block, Content, ContentPart, Stmt};
 use super::super::content::{lower_content_node_children, lower_tags};
 use super::super::context::{LowerScope, LowerSink};
 use super::super::divert::lower_line_diverts;
-use brink_ir::hir::spacing::{keep_space_before_tags, spring_before_divert};
+use brink_ir::hir::spacing::{is_space_before_tags, keep_space_before_tags, spring_before_divert};
 
 // ─── Wrap content as block ──────────────────────────────────────────
 
@@ -41,6 +41,9 @@ pub fn wrap_content_as_block(
     let diverts = lower_line_diverts(node, scope, sink);
 
     let tags = node.children().find_map(ast::Tags::cast);
+    if parts.is_empty() && is_space_before_tags(tags.as_ref().map(AstNode::syntax)) {
+        parts.push(ContentPart::Spring);
+    }
     keep_space_before_tags(&mut parts, tags.as_ref().map(AstNode::syntax), scope.layout);
     let tags = lower_tags(tags, scope, sink);
 

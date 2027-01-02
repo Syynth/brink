@@ -170,7 +170,7 @@ fn is_directive_line(node: &SyntaxNode) -> bool {
 /// The declaration this directive line attaches to, if any: the next
 /// significant sibling (skipping trivia and further directive lines) is
 /// a `VAR`/`CONST`/`LIST`/`EXTERNAL` declaration.
-pub fn attached_declaration(tl: &ast::TagLine) -> Option<SyntaxNode> {
+fn attached_declaration(tl: &ast::TagLine) -> Option<SyntaxNode> {
     let mut cursor = tl.syntax().next_sibling_or_token();
     while let Some(el) = cursor {
         match el {
@@ -306,21 +306,30 @@ pub fn sole_directive(tl: &ast::TagLine) -> Option<ParsedDirective> {
 /// This is the one file-level directive placement M-1 recognizes
 /// (docs/modules-spec.md §1); every other file-level directive stays an
 /// `E045` misplacement error, per the reserved-`@`-namespace rule.
-pub fn is_file_module_line(tl: &ast::TagLine) -> bool {
+fn is_file_module_line(tl: &ast::TagLine) -> bool {
     is_file_leading_line(tl, "module")
 }
 
-/// Is this tag line a file-level `#@was(…)` directive — the same
-/// leading-run placement as [`is_file_module_line`], naming the module's
-/// old name (M-3, `docs/modules-spec.md` §5). Works whether or not the
-/// file also carries `#@module`: an undeclared stem-module's `#@was` would
-/// have no declared-module identity to alias against, so
-/// [`super::structure::lower_file`]'s consumer only acts on it when
-/// `#@module` is also present — but the placement itself is recognized
-/// either way, so a stray `#@was` with no `#@module` gets the *targeted*
-/// M-3 diagnostic rather than a generic `E045` misplacement.
-pub fn is_file_was_line(tl: &ast::TagLine) -> bool {
+/// Is this tag line the module's own `#@was(…)` (M-3, `docs/modules-spec.md`
+/// §5)? It is on the line right below `#@module`. Anywhere else in the
+/// leading run, the line belongs to the `VAR`, `CONST`, `LIST` or `EXTERNAL`
+/// that follows, and is the file's only when there is none (#3477).
+///
+/// It doesn't need a `#@module`, so that a stray one gets `E049` instead of a
+/// generic `E045` misplacement.
+fn is_file_was_line(tl: &ast::TagLine) -> bool {
     is_file_leading_line(tl, "was")
+        && (is_right_below_module(tl) || attached_declaration(tl).is_none())
+}
+
+/// Is the line right above this one the file's `#@module`?
+fn is_right_below_module(tl: &ast::TagLine) -> bool {
+    std::iter::successors(tl.syntax().prev_sibling_or_token(), |it| {
+        it.prev_sibling_or_token()
+    })
+    .find(|it| it.kind() != SyntaxKind::WHITESPACE)
+    .and_then(|it| ast::TagLine::cast(it.into_node()?))
+    .is_some_and(|above| is_file_module_line(&above))
 }
 
 /// Shared placement check for a file-level directive: a pure directive
@@ -472,20 +481,11 @@ pub(super) fn file_module_declaration(
 /// second occurrence — `E048` rather than a dedicated code because it's
 /// the same "repeated directive" shape `apply_scope_directives` already
 /// uses for `#@local`).
-/// The third tuple element reports whether the claimed `#@was` line ALSO
-/// attaches to a following `VAR`/`CONST`/`LIST`/`EXTERNAL` declaration
-/// (`attached_declaration`) — the placement is ambiguous at the top of a
-/// file whose first declaration directly follows the leading run, and the
-/// declaration's own `directives_before` lookback claims the same line.
-/// The module arbitration uses it to withhold the orphan diagnostic
-/// (`E049`) for a decl-owned `#@was`: the CLI/editor rename flow (#1672)
-/// stamps `#@was(old)` directly above a renamed declaration, which on a
-/// line-1 declaration is byte-identical to the file-level placement.
 pub(super) fn file_module_was(
     source_file: &SyntaxNode,
     sink: &mut impl LowerSink,
-) -> Option<(String, TextRange, bool)> {
-    let mut found: Option<(String, TextRange, bool)> = None;
+) -> Option<(String, TextRange)> {
+    let mut found: Option<(String, TextRange)> = None;
     for child in source_file.children() {
         let Some(tl) = ast::TagLine::cast(child) else {
             continue;
@@ -508,7 +508,7 @@ pub(super) fn file_module_was(
             sink.diagnose(dir.range, DiagnosticCode::E048);
             continue;
         }
-        found = Some((name.clone(), dir.range, attached_declaration(&tl).is_some()));
+        found = Some((name.clone(), dir.range));
     }
     found
 }
@@ -543,7 +543,7 @@ fn module_directive_name(tl: &ast::TagLine) -> Option<String> {
 
 /// Collect the directives from the directive lines immediately
 /// preceding a declaration node (consecutive, skipping trivia), in
-/// source order.
+/// source order. The module's `#@was` isn't one of them.
 pub fn directives_before(node: &SyntaxNode) -> Vec<ParsedDirective> {
     let mut collected: Vec<ParsedDirective> = Vec::new();
     let mut cursor = node.prev_sibling_or_token();
@@ -567,8 +567,8 @@ pub fn directives_before(node: &SyntaxNode) -> Vec<ParsedDirective> {
                     break;
                 };
                 // Walking backwards — prepend to keep source order.
-                for d in dirs.into_iter().rev() {
-                    collected.insert(0, d);
+                if !is_file_was_line(&tl) {
+                    collected.splice(0..0, dirs);
                 }
                 cursor = n.prev_sibling_or_token();
             }
@@ -702,7 +702,8 @@ pub(super) fn apply_scope_directives(
 /// `#@was` is present. `dynamic` is `E046`; a missing/empty argument is
 /// `E094`; a second `#@was` on the same target is `E048` (the same
 /// duplicate-directive code `apply_scope_directives` uses for a repeated
-/// `#@local`) — the first valid occurrence wins. The self-alias check
+/// `#@local`) — the first valid occurrence wins. An `@[was(…)]` line, which
+/// `apply_scope_directives` reports (`E111`), does nothing. The self-alias check
 /// (`old_name` equals the target's own current name, `E095`) is the
 /// caller's job: this function doesn't know what it's attached to.
 pub(super) fn was_from_directives(
@@ -711,7 +712,7 @@ pub(super) fn was_from_directives(
 ) -> Option<(String, TextRange)> {
     let mut chosen: Option<(String, TextRange)> = None;
     for d in dirs {
-        if d.name != "was" {
+        if d.name != "was" || d.from_annotation {
             continue;
         }
         if d.dynamic {
@@ -747,7 +748,8 @@ pub(super) fn was_from_directives(
 /// non-identifier value, or a bare value with no clause open yet is `E101`;
 /// a second `#@effects` on the same target is `E048` (the same
 /// duplicate-directive code `apply_scope_directives` uses for a repeated
-/// `#@local`) — the first valid occurrence wins. Resolving the declared
+/// `#@local`) — the first valid occurrence wins. An `@[was(…)]` line, which
+/// `apply_scope_directives` reports (`E111`), does nothing. Resolving the declared
 /// names against the project symbol index, and the exceedance check
 /// itself, are `brink-analyzer`'s job — this function only parses the
 /// directive's own grammar.
@@ -1075,14 +1077,15 @@ fn is_effects_ident(s: &str) -> bool {
 /// `#@private` and `#@public`, or repeating one, is a conflict (`E093`) —
 /// the first wins. Validity of the override against the module default
 /// (redundant-override warning `E092`) is checked later by the analyzer,
-/// which knows the file's declared-ness.
+/// which knows the file's declared-ness. An `@[private]` line, which
+/// `apply_scope_directives` reports (`E111`), does nothing.
 pub(super) fn visibility_from_directives(
     dirs: &[ParsedDirective],
     sink: &mut impl LowerSink,
 ) -> Option<brink_ir::VisibilityMark> {
     use brink_ir::VisibilityMark;
     let mut chosen: Option<VisibilityMark> = None;
-    for d in dirs {
+    for d in dirs.iter().filter(|d| !d.from_annotation) {
         let mark = match d.name.as_str() {
             "private" => VisibilityMark::Private,
             "public" => VisibilityMark::Public,

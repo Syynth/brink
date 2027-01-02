@@ -994,6 +994,31 @@ fn tag_directive_names_do_not_alias_into_the_annotation_channel() {
     );
 }
 
+/// Issue #3476. The names that a tag would be reported for (`E095`, `E048`,
+/// `E050`, `E093`) aren't either.
+#[test]
+fn an_annotation_that_only_exists_as_a_tag_does_nothing() {
+    for name in [
+        "was(old)",
+        "was(guard)",
+        "was",
+        "private",
+        "public",
+        "private(x)",
+    ] {
+        let (hir, diags) = lower_hir(&format!(
+            "== guard ==\n@[{name}]\n= post\n@[{name}]\nHalt!\n"
+        ));
+        assert_eq!(codes(&diags), [DiagnosticCode::E111; 2], "{name}");
+        assert!(hir.knots[0].was.is_none(), "{name}");
+        assert!(hir.knots[0].stitches[0].was.is_none(), "{name}");
+    }
+    let (hir, diags) = lower_hir("== guard ==\n@[was(a)]\n#@was(b)\nHalt!\n");
+    assert_eq!(codes(&diags), [DiagnosticCode::E111]);
+    let was = hir.knots[0].was.as_ref().map(|(name, _)| name.as_str());
+    assert_eq!(was, Some("b"));
+}
+
 #[test]
 fn misplaced_annotation_line_is_e112_not_content() {
     // Mid-body (below content) is not the leading run.

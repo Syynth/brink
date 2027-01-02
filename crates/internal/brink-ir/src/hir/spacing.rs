@@ -5,13 +5,15 @@ pub use brink_format::{is_blank, is_spacing};
 
 use crate::{Content, ContentPart, Layout, Stmt, Tag};
 
-/// Whether nothing after these parts starts on a new line.
+/// Whether nothing after these parts starts on a new line. A space after the
+/// glue doesn't change that.
 #[must_use]
 pub fn content_ends_with_glue(parts: &[ContentPart]) -> bool {
-    matches!(
-        parts,
-        [.., ContentPart::Glue] | [.., ContentPart::Glue, ContentPart::Spring]
-    )
+    match parts {
+        [.., ContentPart::Glue] | [.., ContentPart::Glue, ContentPart::Spring] => true,
+        [.., ContentPart::Glue, ContentPart::Text(text)] => is_blank(text),
+        _ => false,
+    }
 }
 
 /// Take off the spaces and tabs at the end of a line whose last statement is
@@ -49,8 +51,7 @@ pub fn spring_before_divert(parts: &[ContentPart], tags: &[Tag]) -> Option<Stmt>
 /// A space after text is in the text.
 ///
 /// `tags` is the node of the tag or tags after `parts`, in either language.
-/// The space can be inside it or in front of it, so this looks back from the
-/// `#`. Where the text has a space already, only ink's layout has another.
+/// Where the text has a space already, only ink's layout has another.
 pub fn keep_space_before_tags<L: rowan::Language>(
     parts: &mut Vec<ContentPart>,
     tags: Option<&rowan::SyntaxNode<L>>,
@@ -69,19 +70,25 @@ pub fn keep_space_before_tags<L: rowan::Language>(
         ] => false,
         _ => return,
     };
+    if (!has_space || layout.is_ink()) && is_space_before_tags(tags) {
+        parts.push(ContentPart::Spring);
+    }
+}
+
+/// Whether there is a space, and maybe a comment, before the `#` of the first
+/// tag in `tags`. It can be inside that node or in front of it.
+#[must_use]
+pub fn is_space_before_tags<L: rowan::Language>(tags: Option<&rowan::SyntaxNode<L>>) -> bool {
     let hash = tags
         .into_iter()
         .flat_map(rowan::SyntaxNode::descendants_with_tokens)
         .filter_map(rowan::NodeOrToken::into_token)
         .find(|token| token.text() == "#");
     let is_space = |token: &rowan::SyntaxToken<L>| is_blank(token.text());
-    let written = std::iter::successors(hash, rowan::SyntaxToken::prev_token)
+    std::iter::successors(hash, rowan::SyntaxToken::prev_token)
         .skip(1)
         .take_while(|token| is_space(token) || token.text().starts_with("/*"))
-        .any(|token| is_space(&token));
-    if written && (!has_space || layout.is_ink()) {
-        parts.push(ContentPart::Spring);
-    }
+        .any(|token| is_space(&token))
 }
 
 /// Take the space that [`keep_space_before_tags`] put at the end of a line, and
