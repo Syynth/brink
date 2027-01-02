@@ -11,5 +11,6 @@ mod line_context_snapshots;
 mod live_typing_db_divergence;
 mod native_module_identity;
 mod native_rule_selection;
+mod rename_in_tags;
 mod same_name_variables;
 mod session_option_propagation;
