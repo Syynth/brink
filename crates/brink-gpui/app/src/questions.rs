@@ -198,7 +198,9 @@ mod driven {
     fn a_story_reads_an_outside_folder_once_the_author_allows_it() {
         const SHARED: &str = "../shared/a.ink";
         let mut h = Harness::new();
+        // The studio opens the real folder, and a Mac's temporary one is a link.
         let base = scratch_dir("outside-folder");
+        let base = base.canonicalize().expect("the folder exists");
         let root = base.join("story");
         write(
             &root.join("brink.toml"),
