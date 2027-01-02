@@ -7444,6 +7444,11 @@ mod dialect_wasm_tests {
         s.update_file("main.ink", "-> END\n");
         assert!(s.discover_project_config("main.ink").is_err());
     }
+}
+
+#[cfg(test)]
+mod edits_match_a_full_push {
+    use super::*;
 
     /// #3064 C1: `apply_edits_document` — the bounded-edit ingress — must
     /// leave the document byte-identical to the equivalent full-text push,
@@ -7460,8 +7465,8 @@ mod dialect_wasm_tests {
 
         // Two ascending edits against the ORIGINAL coordinates: insert
         // after "Hello" (utf16 pos of 'o'+1) and delete " world".
-        // "=== a€𝄞lpha ===\n" is 16 utf16 units ("𝄞" counts 2).
-        let hello_end = 16 + 5;
+        // "=== a€𝄞lpha ===\n" is 17 utf16 units ("𝄞" counts 2).
+        let hello_end = 17 + 5;
         let world_end = hello_end + 6;
         let edits = format!(
             r#"[{{"from":{hello_end},"to":{hello_end},"insert":"!!"}},{{"from":{hello_end},"to":{world_end},"insert":""}}]"#
@@ -7472,22 +7477,20 @@ mod dialect_wasm_tests {
         oracle.update_file("main.ink", original);
         let odoc = oracle.open_document("main.ink");
         let expected = "=== a€𝄞lpha ===\nHello!!.\n-> END\n";
-        assert!(!oracle.update_document(odoc, expected).is_empty());
+        assert_ne!(oracle.update_document(odoc, expected), "");
 
-        let id = s.project.db().file_id("main.ink").expect("id");
-        let oid = oracle.session.file_id("main.ink").expect("id");
         assert_eq!(
-            s.project.db().source(id),
-            oracle.session.source(oid),
+            s.project.text("main.ink"),
+            oracle.project.text("main.ink"),
             "delta ingress diverged from the full push"
         );
         // The segment road serves identical queries off either ingress.
         assert_eq!(s.line_contexts_doc(doc), oracle.line_contexts_doc(odoc));
 
         // Refusals: descending edits apply nothing.
-        let before = s.project.db().source(id).map(str::to_owned);
+        let before = s.project.text("main.ink").map(str::to_owned);
         assert!(!s.apply_edits_document(doc, r#"[{"from":9,"to":8,"insert":"x"}]"#));
-        assert_eq!(s.project.db().source(id).map(str::to_owned), before);
+        assert_eq!(s.project.text("main.ink"), before.as_deref());
     }
 }
 
