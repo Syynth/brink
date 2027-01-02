@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use brink_db::{Change, Found, Language, LiveProject};
-use brink_environment::{ManifestSource, OptionOverrides, SettingsError};
+use brink_environment::SettingsError;
 use brink_project_config::{CONFIG_FILE_NAME, ConfigError, ProjectConfig};
 
 use crate::cues::CueLine;
@@ -265,14 +265,8 @@ pub(crate) struct OpenProject {
 
 impl OpenProject {
     fn new(root: PathBuf, entry: Option<String>) -> Self {
-        let mut live = LiveProject::new();
-        live.apply([
-            Change::Overrides(OptionOverrides {
-                host_manifest: ManifestSource::FromConfigIfLoadable,
-                ..OptionOverrides::default()
-            }),
-            Change::MainFile(entry),
-        ]);
+        let mut live = crate::story::new_project();
+        live.apply([Change::MainFile(entry)]);
         Self { live, root }
     }
 
@@ -1400,6 +1394,9 @@ mod tests {
             .unwrap_or_else(|| panic!("greet among {paths:?}"));
         assert_eq!(greet.children.len(), 1, "{paths:?}");
         assert!(!greet.disasm.is_empty());
+        // Reveal in Program Explorer goes by these.
+        assert!(model.debug_info);
+        assert!(greet.disasm.iter().any(|line| line.src.is_some()));
         assert_eq!(paths, ["greet"], "only the author's knot");
         assert!(
             program

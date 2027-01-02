@@ -68,7 +68,7 @@ pub struct SizeScope {
 
 /// Compile and read the program.
 pub fn report(project: &mut LiveProject) -> ProgramReport {
-    let (entry, data) = match compile(project, false) {
+    let (entry, data) = match compile(project) {
         Ok(story) => story,
         Err(NoStory::NoEntry) => {
             return ProgramReport {

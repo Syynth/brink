@@ -1269,11 +1269,7 @@ fn describe(reason: &DebugStopReason, program: &brink_runtime::Program) -> Strin
 }
 
 fn start(project: &mut LiveProject, at: Option<&str>) -> Result<Play, PlayError> {
-    // The debugger needs the `DebugInfo` section: without it a breakpoint
-    // binds to nothing and a stop has no source position. The native studio
-    // always includes it (ruled 2026-12-01: the web's opt-out is dropped,
-    // since the Player itself plays on the debugger's road).
-    let (_, data) = compile(project, true).map_err(|error| match error {
+    let (_, data) = compile(project).map_err(|error| match error {
         NoStory::NoEntry => PlayError::NoEntry,
         NoStory::Errors { messages, .. } => PlayError::Compile(messages),
     })?;
@@ -1410,7 +1406,7 @@ mod tests {
         /// A driver over no project at all.
         fn empty() -> Self {
             Self {
-                project: LiveProject::new(),
+                project: crate::story::new_project(),
                 slot: PlaySlot::default(),
             }
         }

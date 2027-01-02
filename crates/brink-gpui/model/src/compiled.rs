@@ -38,7 +38,7 @@ pub enum CompiledStatus {
 
 /// Compile the story and write its `.inkt` dump.
 pub fn output(project: &mut LiveProject) -> CompiledOutput {
-    let (entry, data) = match compile(project, false) {
+    let (entry, data) = match compile(project) {
         Ok(story) => story,
         Err(NoStory::NoEntry) => {
             return CompiledOutput {

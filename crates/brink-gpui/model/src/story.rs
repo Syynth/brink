@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use brink_db::{Change, FileId, LiveProject};
-use brink_environment::OptionOverrides;
+use brink_environment::{ManifestSource, OptionOverrides};
 use brink_format::StoryData;
 
 /// Why there is no story.
@@ -19,20 +19,24 @@ pub(crate) enum NoStory {
     },
 }
 
+/// A project with no files in it, set up the way the native studio needs.
+///
+/// A compile always has debug info (ruled 2026-12-02). The Player's breakpoints
+/// and the source lines in the Program Explorer come from it.
+pub(crate) fn new_project() -> LiveProject {
+    let mut project = LiveProject::new();
+    project.apply([Change::Overrides(OptionOverrides {
+        debug_info: true,
+        host_manifest: ManifestSource::FromConfigIfLoadable,
+        ..OptionOverrides::default()
+    })]);
+    project
+}
+
 /// Compile the project's story, and return the file it starts in with it.
 ///
 /// A project that hasn't changed since the last time costs nothing to compile.
-pub(crate) fn compile(
-    project: &mut LiveProject,
-    debug_info: bool,
-) -> Result<(String, Arc<StoryData>), NoStory> {
-    if project.overrides().debug_info != debug_info {
-        let overrides = OptionOverrides {
-            debug_info,
-            ..project.overrides().clone()
-        };
-        project.apply([Change::Overrides(overrides)]);
-    }
+pub(crate) fn compile(project: &mut LiveProject) -> Result<(String, Arc<StoryData>), NoStory> {
     let entry = start_file(project).ok_or(NoStory::NoEntry)?;
     // Playing a story doesn't make a file the project's main one.
     let is_stand_in = project.main_file().is_none();
@@ -84,7 +88,7 @@ pub(crate) mod tests {
 
     /// A project that has these files.
     pub(crate) fn project_of(files: &[(&str, &str)]) -> LiveProject {
-        let mut project = LiveProject::new();
+        let mut project = new_project();
         for (path, text) in files {
             write(&mut project, path, text);
         }
@@ -113,7 +117,7 @@ pub(crate) mod tests {
     #[test]
     fn compiling_a_stand_in_does_not_make_it_the_main_file() {
         let mut project = project_of(&[("main.ink", "Hello.\n-> DONE\n")]);
-        let (entry, _) = compile(&mut project, false).expect("it compiles");
+        let (entry, _) = compile(&mut project).expect("it compiles");
         assert_eq!(entry, "main.ink");
         assert_eq!(project.main_file(), None);
     }
