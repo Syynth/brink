@@ -37,10 +37,11 @@ pub fn collect_globals(
     diagnostics: &mut Vec<Diagnostic>,
     lambda_ctx: &mut GlobalLambdaCtx<'_>,
 ) -> Vec<lir::GlobalDef> {
+    let mut globals = Globals::default();
+
     // Pass 1: evaluate all constants and build a value lookup (keyed
     // lookup only — `LookupMap`, issue #801's audited alias).
     let mut const_values: LookupMap<DefinitionId, lir::ConstValue> = LookupMap::new();
-    let mut globals = Vec::new();
 
     for &(file_id, hir_file) in files {
         // #1504/#1774: qualify this file's lambda-lifted container paths by
@@ -71,7 +72,7 @@ pub fn collect_globals(
                 };
                 let default = eval_decl_default(&cst.value, env, names, lambda_ctx, diagnostics);
                 const_values.insert(id, default.clone());
-                globals.push(lir::GlobalDef {
+                globals.add(lir::GlobalDef {
                     id,
                     name,
                     mutable: false,
@@ -107,7 +108,7 @@ pub fn collect_globals(
                     decl_range: var.ptr.text_range(),
                 };
                 let default = eval_decl_default(&var.value, env, names, lambda_ctx, diagnostics);
-                globals.push(lir::GlobalDef {
+                globals.add(lir::GlobalDef {
                     id,
                     name,
                     mutable: true,
@@ -118,7 +119,29 @@ pub fn collect_globals(
         }
     }
 
-    globals
+    globals.defs
+}
+
+/// The globals so far, one per id. A story can have two with the same name if
+/// `E023` is turned off. Then the last `VAR` or `CONST` counts, but no `VAR`
+/// comes before a `CONST`, as in ink.
+#[derive(Default)]
+struct Globals {
+    defs: Vec<lir::GlobalDef>,
+    at: LookupMap<DefinitionId, usize>,
+}
+
+impl Globals {
+    fn add(&mut self, def: lir::GlobalDef) {
+        match self.at.get(&def.id) {
+            Some(&at) if self.defs[at].mutable || !def.mutable => self.defs[at] = def,
+            Some(_) => {}
+            None => {
+                self.at.insert(def.id, self.defs.len());
+                self.defs.push(def);
+            }
+        }
+    }
 }
 
 /// Fold one `CONST`/`VAR` declaration default — the body both of
@@ -527,18 +550,23 @@ pub(super) fn lookup_global(
     name: &str,
     kind: SymbolKind,
 ) -> Option<DefinitionId> {
+    // A `VAR` and a `CONST` with the same name have one symbol, the first one.
+    let is_kind = |other: SymbolKind| {
+        let is_value = |kind| matches!(kind, SymbolKind::Variable | SymbolKind::Constant);
+        other == kind || is_value(other) && is_value(kind)
+    };
     index.by_name.get(name).and_then(|ids| {
         ids.iter()
             .find(|&&id| {
                 index
                     .symbols
                     .get(&id)
-                    .is_some_and(|info| info.kind == kind && info.file == file)
+                    .is_some_and(|info| is_kind(info.kind) && info.file == file)
             })
             .or_else(|| {
                 ids.iter().find(|&&id| {
                     index.symbols.get(&id).is_some_and(|info| {
-                        info.kind == kind
+                        is_kind(info.kind)
                             && !info.module.as_deref().is_some_and(is_reserved_root_module)
                     })
                 })

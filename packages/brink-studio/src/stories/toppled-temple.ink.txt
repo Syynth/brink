@@ -146,7 +146,7 @@ Your torch {torch_desc()}.
 * {not (explored ? altar)} [The cracked altar]
     -> cursed_altar
 * {not (explored ? armory)} [The collapsed armory]
-    -> armory
+    -> collapsed_armory
 * {explored != ()} [Approach the vault doors]
     -> vault_door
 
@@ -196,7 +196,7 @@ A black altar, split down the middle. Old offerings rot in the crack — and som
     Wise. Rare, but wise.
     -> threshold
 
-=== armory ===
+=== collapsed_armory ===
 ~ explored += armory
 ~ spend_torch(1)
 The armory roof gave out an age ago. Rusted racks, a few salvageable blades — and a goblin perched on the best of them, gnawing something you decline to identify.

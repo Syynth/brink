@@ -1744,3 +1744,41 @@ fn empty_knot_body() {
             .collect::<Vec<_>>(),
     );
 }
+
+/// ink has nothing after a header on its line but a comment (#3982).
+#[test]
+fn nothing_follows_a_header_on_its_line() {
+    let errors = |src: &str| -> Vec<String> {
+        let parse = parse(src);
+        assert_eq!(src, parse.syntax().text().to_string());
+        parse.errors().iter().map(|e| e.message.clone()).collect()
+    };
+    for src in [
+        "== foo bar\n",
+        "== foo # t\n",
+        "== foo -> END\n",
+        "== foo == bar\n",
+        "== foo(x) bar ==\n",
+        "= b c\n",
+        "== foo\n= b # t\nhi\n",
+        "= b == \n",
+        "- == foo bar\n",
+        "== foo {x}",
+    ] {
+        let expected = "text can't follow the name of a knot or stitch on the same line";
+        assert_eq!(errors(src), [expected], "{src}");
+    }
+    for src in [
+        "== foo // c\n",
+        "== foo /* c */ == /* d */\n",
+        "== foo(x)",
+        "= b /* c\n*/\nhi\n",
+        "= b",
+    ] {
+        assert_eq!(errors(src), [""; 0], "{src}");
+    }
+    // One mistake, one error.
+    for src in ["== # t\n", "== 3\n"] {
+        assert_eq!(errors(src).len(), 1, "{src}: {:?}", errors(src));
+    }
+}

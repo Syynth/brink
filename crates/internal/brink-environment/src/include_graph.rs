@@ -102,6 +102,26 @@ impl IncludeGraph {
         joined.into_iter().collect()
     }
 
+    /// The main files of the stories that `file` is in: what reaches it by
+    /// `INCLUDE` and isn't included itself. That's `file` if nothing includes
+    /// it, or if the files include each other in a circle.
+    pub fn main_files_of(&self, file: FileId) -> BTreeSet<FileId> {
+        let (mut seen, mut mains) = (BTreeSet::new(), BTreeSet::new());
+        let mut stack = vec![file];
+        while let Some(node) = stack.pop() {
+            if seen.insert(node) {
+                match self.included_by(node) {
+                    [] => drop(mains.insert(node)),
+                    includers => stack.extend(includers),
+                }
+            }
+        }
+        if mains.is_empty() {
+            mains.insert(file);
+        }
+        mains
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

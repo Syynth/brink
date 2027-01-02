@@ -6853,3 +6853,14 @@
 - **SCOPE:** moderate
 - **WHAT:** DEFERRED. The studios don't get several projects in one folder as part of step 5 of `docs/live-project-plan.md`. They keep opening one project, and whether they should ever do more is to be discussed. The command line and the language server keep following every `brink.toml` in a folder.
 - **WHY:** It isn't clear that a studio should do this at all: the player, exports and settings would all need a rule for which project they are about.
+
+## Names that are there twice (#3983), and text after a knot's name (#3982)
+- **WHEN:** 2027-01-02
+- **PROJECT:** brink
+- **SYSTEM:** brink-analyzer (`duplicates.rs`, `name_clashes.rs`), brink-db, brink-syntax
+- **SCOPE:** moderate
+- **WHAT:** Two rulings by the maintainer. Two `VAR`s, `CONST`s, `LIST`s or list items with the same name are an error that `[lints]` can turn off (E023, E026), in `.ink` and `.brink`. In `.ink`, so is one name for two kinds of things, such as a `VAR` and a knot (E206). Two knots, stitches or labels with the same name are an error that can't be turned off (E022), because they share an id and never compiled. Text after a knot's or stitch's name on its line is an error too.
+- **WHY:** ink refuses all of these. brink can play the ones that can be turned off, so they are in the compat-deny tier, like E194.
+- **Only within one story:** a name is taken if one main file `INCLUDE`s both places, or if both are in `.brink` modules (`Stories`). One folder can hold several stories, and the editor has all of them open at once. An error there for a name from another story would stop a good story from compiling.
+- **E206 only checks `dialect = "strict-ink"`.** Other `.ink` files aren't meant for ink's compiler, and eight of this repo's own stories name a parameter like a `VAR`.
+- **Stricter than ink on purpose:** a label directly in knot `a` can't have the name of a stitch of `a`, because both would be `a.b`, which a saved game uses to find its place. A `VAR` and a `CONST` can't share a name, where ink drops the `VAR` without a message.

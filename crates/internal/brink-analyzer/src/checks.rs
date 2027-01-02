@@ -40,6 +40,8 @@ pub struct Checks {
     /// Two modules may declare the same name. When this is off for either
     /// file, the second one is a duplicate (`E022`, `E023`, `E026`).
     pub names_per_module: bool,
+    /// A name may only stand for one kind of thing, as in ink (`E206`).
+    pub one_kind_per_name: bool,
     /// The strict typing checks.
     pub strict_types: StrictTypes,
     /// What the messages call things.

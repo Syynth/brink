@@ -27,8 +27,11 @@ pub fn analyze_with_map(
     checks: Checks,
 ) -> AnalysisResult {
     let manifest_inputs: Vec<_> = files.iter().map(|&(id, _hir, m)| (id, m, checks)).collect();
-    let (index, mut diagnostics) =
-        brink_analyzer::symbol_index_with_modules(&manifest_inputs, modules);
+    let (index, mut diagnostics) = brink_analyzer::symbol_index_with_modules(
+        &manifest_inputs,
+        modules,
+        &brink_analyzer::Stories::default(),
+    );
 
     let mut resolutions = brink_ir::ResolutionMap::new();
     let mut scopes: BTreeMap<FileId, ImportScope> = BTreeMap::new();

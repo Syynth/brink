@@ -126,7 +126,7 @@ pub enum DiagnosticCode {
     E021,
 
     // ── Cross-file analysis ──────────────────────────────────────
-    /// Duplicate knot definition.
+    /// Two knots, stitches or labels with the same name.
     E022,
     /// Duplicate variable/constant definition.
     E023,
@@ -2155,6 +2155,8 @@ pub enum DiagnosticCode {
     /// A `{…}` over several lines inside an ink tag. ink ends the tag inside
     /// the block, and brink after it (#3952).
     E205,
+    /// In `.ink`, one name for two kinds of things, such as a `VAR` and a knot.
+    E206,
 }
 
 impl DiagnosticCode {
@@ -2372,6 +2374,7 @@ impl DiagnosticCode {
         Self::E203,
         Self::E204,
         Self::E205,
+        Self::E206,
     ];
 
     /// The stable string representation (e.g., `"E001"`).
@@ -2586,6 +2589,7 @@ impl DiagnosticCode {
             Self::E203 => "E203",
             Self::E204 => "E204",
             Self::E205 => "E205",
+            Self::E206 => "E206",
         }
     }
 
@@ -2617,8 +2621,8 @@ impl DiagnosticCode {
             Self::E019 => "retired (lane-A audit) — parser guarantees bullet markers",
             Self::E020 => "inline conditional is missing a condition",
             Self::E021 => "inline sequence has no branches",
-            Self::E022 => "duplicate knot definition",
-            Self::E023 => "duplicate variable/constant definition",
+            Self::E022 => "duplicate knot, stitch or label",
+            Self::E023 => "duplicate variable, constant, list, struct or external function",
             Self::E024 => "unresolved divert target",
             Self::E025 => "unresolved variable reference",
             Self::E026 => "duplicate list item",
@@ -2931,6 +2935,7 @@ impl DiagnosticCode {
             Self::E203 => "files that include each other",
             Self::E204 => "a `.brink` file without a `brink.toml` can't use other files",
             Self::E205 => "a block over several lines inside a tag",
+            Self::E206 => "one name for two kinds of things",
         }
     }
 
@@ -2939,9 +2944,6 @@ impl DiagnosticCode {
     pub fn severity(self) -> Severity {
         match self {
             Self::E014
-            | Self::E022
-            | Self::E023
-            | Self::E026
             | Self::E031
             | Self::E033
             | Self::E034
@@ -3058,7 +3060,7 @@ impl DiagnosticCode {
     /// user wants, it's annoying").
     #[must_use]
     pub fn is_compat_deny(self) -> bool {
-        matches!(self, Self::E194)
+        matches!(self, Self::E023 | Self::E026 | Self::E194 | Self::E206)
     }
 
     /// Whether this code can only ever arise on the NATIVE (`.brink`)
@@ -3360,6 +3362,7 @@ impl DiagnosticCode {
             "E203" => Some(Self::E203),
             "E204" => Some(Self::E204),
             "E205" => Some(Self::E205),
+            "E206" => Some(Self::E206),
             _ => None,
         }
     }

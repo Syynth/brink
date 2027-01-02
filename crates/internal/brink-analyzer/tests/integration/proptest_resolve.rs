@@ -690,8 +690,8 @@ proptest! {
         }
     }
 
-    /// When two files declare a knot with the same name, a duplicate
-    /// warning (E022) is emitted. First-wins semantics preserved.
+    /// When two files declare a knot with the same name, the second one is a
+    /// duplicate (E022). First-wins semantics preserved.
     #[test]
     fn duplicate_knots_across_files(name in arb_ident()) {
         let m1 = SymbolManifest {
@@ -734,7 +734,7 @@ proptest! {
         prop_assert_eq!(
             dup_diags.len(),
             1,
-            "expected exactly one duplicate warning for knot `{}`, got {}",
+            "expected exactly one duplicate knot `{}`, got {}",
             name, dup_diags.len(),
         );
     }
@@ -1469,28 +1469,19 @@ fn integration_turns_builtin() {
 }
 
 #[test]
-fn integration_duplicate_knot_no_error() {
+fn integration_duplicate_knot_is_the_only_error() {
     let result = analyze_ink_multi(&[
         "VAR x = 0\n== shared ==\n~ x = 1\n-> END\n",
         "== shared ==\n{x} -> END\n",
     ]);
-    // Duplicates emit warnings but should not prevent compilation.
-    // Expect 1 E022 (duplicate knot), no errors.
+    // What refers to either knot still resolves.
     let errors: Vec<_> = result
         .diagnostics
         .iter()
         .filter(|d| d.code.severity() == brink_ir::Severity::Error)
+        .map(|d| (d.code, d.file))
         .collect();
-    assert!(
-        errors.is_empty(),
-        "duplicate should be a warning, not an error: {errors:?}",
-    );
-    let dups: Vec<_> = result
-        .diagnostics
-        .iter()
-        .filter(|d| d.code == DiagnosticCode::E022)
-        .collect();
-    assert_eq!(dups.len(), 1);
+    assert_eq!(errors, [(DiagnosticCode::E022, FileId(1))]);
 }
 
 #[test]

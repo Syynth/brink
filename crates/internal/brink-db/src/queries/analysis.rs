@@ -1567,8 +1567,11 @@ pub(crate) fn subset_analysis_query<'db>(
         .iter()
         .map(|&(id, _hir, m, checks)| (id, m, checks))
         .collect();
-    let (index, mut diagnostics) =
-        brink_analyzer::symbol_index_with_modules(&manifest_inputs, module_map);
+    let (index, mut diagnostics) = brink_analyzer::symbol_index_with_modules(
+        &manifest_inputs,
+        module_map,
+        super::stories_query(db, project),
+    );
 
     // The map's db-only diagnostics half, member-filtered — what the LSP's
     // retired `fold_module_diagnostics` and the editor's retired

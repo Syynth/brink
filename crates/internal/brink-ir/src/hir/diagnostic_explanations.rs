@@ -41,6 +41,39 @@ In `.ink`, a missing value after `=` is also a parse error (`E037`), and
 so is anything left over on the line after a statement, as in `~ x = 2 4`.",
     ),
     (
+        DiagnosticCode::E022,
+        "A knot's name has to be the only one like it in the story, including the files
+it `INCLUDE`s. A stitch's name has to be the only one in its knot. That's also
+so for the label of a choice or a gather, in the knot or stitch where it stands.
+ink refuses a second one too.
+
+One thing is stricter than in ink: a label that stands directly in a knot can't
+have the name of one of that knot's stitches. Both would be `knot.name`, which
+is how a saved game finds its place again.
+
+The message is at the second of the two. It is an error that can't be turned
+off, because brink has no way to tell the two places apart.
+
+Two stories in one folder can use the same names. A file that isn't part of a
+story doesn't count.",
+    ),
+    (
+        DiagnosticCode::E023,
+        "The name of a `VAR`, `LIST`, `STRUCT` or `EXTERNAL` has to be the only one of
+its kind in the story, including the files it `INCLUDE`s. ink refuses a second
+one too.
+
+A `CONST` can be there several times, as in ink, if it is the same number or
+text each time.
+
+One thing is stricter than in ink: a `VAR` and a `CONST` can't have the same
+name. ink drops the `VAR` without a message.
+
+It is an error, but one that `[lints]` can turn off, because brink can play such
+a story. A variable then starts with the last value, and a list has the items of
+both.",
+    ),
+    (
         DiagnosticCode::E024,
         "The name after `->` is not a knot, stitch or label that can be reached from
 this line, and it is not a variable holding one either. Usually it is a typo,
@@ -53,6 +86,15 @@ Two cases involve a variable:
 - **`-> x` as a value, when `x` is a variable.** `->` in front of a name makes
   a target out of a knot, stitch or label. A variable already holds a target,
   so it is written without the arrow: `~ temp y = x`, not `~ temp y = -> x`.",
+    ),
+    (
+        DiagnosticCode::E026,
+        "Each item of a `LIST` needs its own name. ink refuses a second one too. Two
+different lists can have items with the same name: write `list.item` to say which
+one you mean.
+
+It is an error, but one that `[lints]` can turn off, because brink can play such
+a story. The list then has the item once, at its last place.",
     ),
     (
         DiagnosticCode::E030,
@@ -931,5 +973,26 @@ of the story goes into it.
 
 It is a `Warning`, overridable through `[lints]`: the story still compiles, and
 brink plays it in its own way.",
+    ),
+    (
+        DiagnosticCode::E206,
+        r#"In ink, these can't have the same name:
+
+- a knot, and anything else
+- a `LIST` or one of its items, and anything else
+- a `VAR`, and a stitch, label, parameter or `~ temp`
+- a parameter or `~ temp`, and a stitch or label anywhere in its knot
+- a label in a stitch, and a stitch or label that stands directly in the knot
+- a label at the top of the story, and a label, parameter or `~ temp` in a knot
+- two parameters or `~ temp`s of the same knot or stitch
+
+An `EXTERNAL` function can have the name of something else.
+
+It is an error, but one that `[lints]` can turn off. brink can tell by the line
+what the name stands for, and plays the story: after `->` it is the knot, and in
+a `{…}` it is the variable. A parameter or `~ temp` comes before a `VAR`.
+
+Only stories in plain ink are checked (`dialect = "strict-ink"`, which is the
+default). With `dialect = "brink"`, and in `.brink`, these names are fine."#,
     ),
 ];

@@ -2549,7 +2549,7 @@ mod module_tests {
     }
 
     /// Two files sharing the **same** declared module (a multi-file module)
-    /// that both define `start` stay the ordinary within-module warning
+    /// that both define `start` are still duplicates
     /// (`E022`) — never `E096` — even under `dialect = brink`.
     #[test]
     fn same_declared_module_duplicate_knot_still_warns_e022() {
@@ -2557,7 +2557,7 @@ mod module_tests {
         db.set_analysis_options(brink_opts());
         db.set_file(
             "a.ink",
-            "#@module(quest)\n== start ==\nHi from a\n-> DONE\n".to_owned(),
+            "#@module(quest)\nINCLUDE b.ink\n== start ==\nHi from a\n-> DONE\n".to_owned(),
         );
         db.set_file(
             "b.ink",
@@ -2571,7 +2571,7 @@ mod module_tests {
             .collect();
         assert!(
             codes.contains(&DiagnosticCode::E022),
-            "expected the within-module E022 warning, got {codes:?}"
+            "expected E022 within one module, got {codes:?}"
         );
         assert!(
             !codes.contains(&DiagnosticCode::E096),
@@ -2585,7 +2585,10 @@ mod module_tests {
     fn undeclared_duplicate_knot_unchanged_under_brink() {
         let mut db = ProjectDb::new();
         db.set_analysis_options(brink_opts());
-        db.set_file("a.ink", "== start ==\nHi from a\n-> DONE\n".to_owned());
+        db.set_file(
+            "a.ink",
+            "INCLUDE b.ink\n== start ==\nHi from a\n-> DONE\n".to_owned(),
+        );
         db.set_file("b.ink", "== start ==\nHi from b\n-> DONE\n".to_owned());
 
         let codes: Vec<_> = db
@@ -2595,7 +2598,7 @@ mod module_tests {
             .collect();
         assert!(
             codes.contains(&DiagnosticCode::E022),
-            "expected the legacy E022 warning, got {codes:?}"
+            "expected E022, got {codes:?}"
         );
         assert!(
             !codes.contains(&DiagnosticCode::E096),
@@ -2603,15 +2606,44 @@ mod module_tests {
         );
     }
 
+    /// A name is only taken within its own story. Two stories can be in one
+    /// folder, and can have a file in common (#3983).
+    #[test]
+    fn two_stories_can_use_the_same_name() {
+        let mut db = ProjectDb::new();
+        for (file, source) in [
+            (
+                "a.ink",
+                "INCLUDE shared.ink\nVAR x = 1\n-> foo\n== foo\n-> END\n",
+            ),
+            (
+                "b.ink",
+                "INCLUDE shared.ink\nVAR x = 1\n-> foo\n== foo\n-> END\n",
+            ),
+            ("m.brink", "var x = 1\npub flow foo() {\n  -> END\n}\n"),
+            ("shared.ink", "VAR y = 1\n"),
+        ] {
+            db.set_file(file, source.to_owned());
+        }
+        assert_eq!(db.symbol_index_diagnostics(), []);
+
+        db.set_file("shared.ink", "VAR x = 1\n".to_owned());
+        let found = db.symbol_index_diagnostics();
+        let found: Vec<_> = found.iter().map(|d| (d.code, d.message.as_str())).collect();
+        let expected = (DiagnosticCode::E023, "duplicate variable definition: `x`");
+        assert_eq!(found, [expected], "once, though it is in both stories");
+    }
+
     /// Under `strict-ink` (the default), a cross-declared-module duplicate
-    /// stays the ordinary `E022` warning — the compat corpus is untouched.
+    /// stays an ordinary duplicate, `E022` — the compat corpus is untouched.
     #[test]
     fn cross_declared_module_duplicate_stays_e022_under_strict_ink() {
         let mut db = ProjectDb::new();
         // Default AnalysisOptions -> Dialect::StrictInk; no set_analysis_options call.
         db.set_file(
             "quest.ink",
-            "#@module(quest)\n== start ==\n#@public\nHi from quest\n-> DONE\n".to_owned(),
+            "#@module(quest)\nINCLUDE town.ink\n== start ==\n#@public\nHi from quest\n-> DONE\n"
+                .to_owned(),
         );
         db.set_file(
             "town.ink",
