@@ -64,6 +64,7 @@ fn overrides_from_config(config: Option<&ProjectConfig>) -> OptionOverrides {
         // bevy-brink reads the same file for its own `effects` through
         // `CapabilityManifest`, which is a different consumer.
         host_manifest: brink_environment::ManifestSource::NotLoaded,
+        ..OptionOverrides::default()
     }
 }
 
