@@ -7,8 +7,10 @@
 //! gives the same answers as one that was just opened. The exceptions are the
 //! last good versions, which exist to remember.
 //!
-//! Files have `/`-separated paths that start at the project's folder: the one
-//! `brink.toml` is in or, without one, the main file's.
+//! Files have `/`-separated paths. They start at the project's folder, which is
+//! the one `brink.toml` is in or, without one, the main file's. A program that has
+//! a larger folder open can have them start there
+//! ([`LiveProject::in_folder`]).
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,9 +20,13 @@ use std::sync::Arc;
 use brink_analyzer::AnalysisResult;
 use brink_environment::{
     ConfigFile, Environment, LintPolicy, OptionOverrides, Settings, SettingsError,
-    effective_severity, main_files, native_module_path, resolve_include_path, stdlib_library,
+    compute_relative_path, effective_severity, main_files, native_module_path, resolve_config_path,
+    resolve_include_path, root_relative_key, stdlib_library,
 };
-use brink_ir::{Diagnostic, DiagnosticCode, FileId, Severity, SymbolIndex, SymbolInfo, SymbolKind};
+use brink_ir::{
+    Diagnostic, DiagnosticCode, DialogueDialect, FileId, Severity, SymbolIndex, SymbolInfo,
+    SymbolKind,
+};
 use brink_project_config::{CONFIG_FILE_NAME, ConfigError};
 use brink_source_tree::Language;
 
@@ -68,6 +74,9 @@ pub enum Change {
     /// The path of `brink.toml` to show people, which is longer than its name
     /// when the program knows where the project's folder is.
     ConfigShownAs(String),
+    /// The program's own dialogue conventions, in place of the ones
+    /// `brink.toml` declares. `None` goes back to those.
+    Dialogue(Option<DialogueDialect>),
 }
 
 /// Something wrong with a story.
@@ -181,13 +190,46 @@ impl Document {
     }
 }
 
+/// The project's folder, as a path. Empty if that's where paths start.
+#[derive(Debug, Clone)]
+struct Root(String);
+
+impl Root {
+    fn config_path(&self) -> String {
+        match self.0.as_str() {
+            "" => CONFIG_FILE_NAME.to_owned(),
+            root => format!("{root}/{CONFIG_FILE_NAME}"),
+        }
+    }
+
+    /// Whether a path leads out of the folder.
+    fn is_outside(&self, path: &str) -> bool {
+        let has_drive = path.as_bytes().get(1) == Some(&b':');
+        let inside = || path.strip_prefix(&self.0)?.strip_prefix('/');
+        path == ".."
+            || path.starts_with("../")
+            || path.starts_with('/')
+            || has_drive
+            || (!self.0.is_empty() && inside().is_none())
+    }
+
+    /// Whether an `INCLUDE` may name a path at all. Outside the folder only story
+    /// files can be read, whatever else `brink.toml` names there.
+    fn can_include(&self, path: &str) -> bool {
+        !self.is_outside(path) || Language::from_extension(path) == Some(Language::Ink)
+    }
+}
+
 /// A project that is open. See the [module's documentation](self).
 pub struct LiveProject {
+    root: Root,
     documents: BTreeMap<String, Arc<Document>>,
     overrides: OptionOverrides,
     config_shown_as: String,
     /// The main file the program chose, if it did.
     chosen_main: Option<String>,
+    /// The dialogue conventions the program chose, if it did.
+    chosen_dialogue: Option<DialogueDialect>,
     settings: Arc<Settings>,
     /// The last text of `brink.toml` that could be read as one.
     valid_config: Option<String>,
@@ -234,13 +276,27 @@ impl LiveProject {
     /// [`Found::Missing`] if there isn't one.
     #[must_use]
     pub fn new() -> Self {
+        Self::in_folder("")
+    }
+
+    /// A project whose folder is `folder`, in paths that start at a folder above
+    /// it.
+    #[must_use]
+    pub fn in_folder(folder: &str) -> Self {
+        let root = Root(folder.to_owned());
         let mut db = ProjectDb::new();
         db.set_library(stdlib_library(None));
+        if !folder.is_empty() {
+            db.set_native_root(Some(folder.to_owned()));
+            db.set_ink_root(Some(folder.to_owned()));
+        }
         let mut project = Self {
             documents: BTreeMap::new(),
             overrides: OptionOverrides::default(),
-            config_shown_as: CONFIG_FILE_NAME.to_owned(),
+            config_shown_as: root.config_path(),
+            root,
             chosen_main: None,
+            chosen_dialogue: None,
             settings: Arc::default(),
             valid_config: None,
             referenced: BTreeSet::new(),
@@ -254,10 +310,12 @@ impl LiveProject {
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
         Snapshot(Self {
+            root: self.root.clone(),
             documents: self.documents.clone(),
             overrides: self.overrides.clone(),
             config_shown_as: self.config_shown_as.clone(),
             chosen_main: self.chosen_main.clone(),
+            chosen_dialogue: self.chosen_dialogue.clone(),
             settings: Arc::clone(&self.settings),
             valid_config: self.valid_config.clone(),
             referenced: self.referenced.clone(),
@@ -286,6 +344,10 @@ impl LiveProject {
                 }
                 Change::ConfigShownAs(path) => {
                     self.config_shown_as = path;
+                    stale.settings = true;
+                }
+                Change::Dialogue(dialogue) => {
+                    self.chosen_dialogue = dialogue;
                     stale.settings = true;
                 }
             }
@@ -320,6 +382,25 @@ impl LiveProject {
         self.referenced.iter().map(String::as_str)
     }
 
+    /// The project's folder, as a path. Empty if that's where paths start.
+    #[must_use]
+    pub fn folder(&self) -> &str {
+        &self.root.0
+    }
+
+    /// The path of the project's `brink.toml`, whether there is one or not.
+    #[must_use]
+    pub fn config_path(&self) -> String {
+        self.root.config_path()
+    }
+
+    /// The path and the current text of every file the program has told about, in
+    /// the story or not.
+    pub fn texts(&self) -> impl Iterator<Item = (&str, &str)> {
+        let files = self.documents.iter();
+        files.filter_map(|(path, document)| Some((path.as_str(), document.text()?)))
+    }
+
     /// The current text of a file: the unsaved one if there is one.
     #[must_use]
     pub fn text(&self, path: &str) -> Option<&str> {
@@ -347,7 +428,7 @@ impl LiveProject {
     /// try out a change.
     #[must_use]
     pub fn saved_copy(&self) -> Self {
-        let mut copy = Self::new();
+        let mut copy = Self::in_folder(&self.root.0);
         let files = self.documents.iter().filter_map(|(path, document)| {
             Some(Change::OnDisk {
                 path: path.clone(),
@@ -358,18 +439,24 @@ impl LiveProject {
             Change::MainFile(self.chosen_main.clone()),
             Change::Overrides(self.overrides.clone()),
             Change::ConfigShownAs(self.config_shown_as.clone()),
+            Change::Dialogue(self.chosen_dialogue.clone()),
         ]));
         copy
     }
 
     /// Everything the story is compiled from, as one value. The edits that
-    /// aren't saved are in it.
+    /// aren't saved are in it. Its paths start at the project's folder.
     #[must_use]
     pub fn environment(&self) -> Environment {
+        let config = self.config_path();
+        let key = |path: &str| match self.root.0.as_str() {
+            "" => path.to_owned(),
+            _ => compute_relative_path(&config, path),
+        };
         let members = self.db.file_ids().filter_map(|id| self.db.file_path(id));
         let members = members.chain(self.referenced_files());
-        let files = members.filter_map(|path| Some((path.to_owned(), self.text(path)?.to_owned())));
-        let main = self.main_file().unwrap_or_default();
+        let files = members.filter_map(|path| Some((key(path), self.text(path)?.to_owned())));
+        let main = self.main_file().map(|main| key(&main)).unwrap_or_default();
         Environment::new(main, files.collect(), self.overrides.clone())
     }
 
@@ -420,9 +507,10 @@ impl LiveProject {
     #[must_use]
     pub fn main_file(&self) -> Option<String> {
         let configured = || self.settings.config.as_ref()?.entry.as_deref();
+        let config = self.config_path();
         self.chosen_main
             .clone()
-            .or_else(|| configured().map(normalize))
+            .or_else(|| configured().map(|main| resolve_config_path(&config, main)))
     }
 
     /// The project's [names](ProjectDb::names), for completion and the like. A
@@ -589,7 +677,7 @@ impl LiveProject {
         let mut unreadable = self.documents.iter().filter(|(path, document)| {
             let found = document.saved.as_ref();
             is_native(path)
-                && !is_outside(path)
+                && !self.root.is_outside(path)
                 && document.text().is_none()
                 && matches!(found, Some(Found::Unreadable(_)))
         });
@@ -630,7 +718,9 @@ impl LiveProject {
         {
             return Vec::new();
         }
-        let own = self.db.file_path(id).map(native_module_path);
+        let own = self.db.file_path(id);
+        let own =
+            own.map(|path| native_module_path(&root_relative_key(self.db.native_root(), path)));
         let imports = self.db.hir(id).map_or(&[][..], |hir| &hir.imports);
         let others = imports.iter().filter(|import| {
             import.module.split("::").next() == Some("story")
@@ -680,7 +770,7 @@ impl LiveProject {
                 Some(Found::NotAllowed(_) | Found::Unreadable(_)) => {
                     (DiagnosticCode::E202, self.why_not(&target))
                 }
-                _ if !can_be_included(&target) => {
+                _ if !self.root.can_include(&target) => {
                     let reason = "outside the project's folder, only `.ink` files can be included";
                     (DiagnosticCode::E202, reason.to_owned())
                 }
@@ -735,7 +825,7 @@ impl LiveProject {
                 }
             }
         }
-        nearby.retain(|path| !is_outside(path));
+        nearby.retain(|path| !self.root.is_outside(path));
         nearby
     }
 
@@ -753,8 +843,9 @@ impl LiveProject {
     // ── Working out the rest ─────────────────────────────────────────
 
     fn settle(&mut self, mut stale: Stale) {
+        let config = self.config_path();
         let reads_changed = (self.settings.reads.iter().map(String::as_str))
-            .chain([CONFIG_FILE_NAME])
+            .chain([config.as_str()])
             .any(|path| stale.texts.contains(path));
         if stale.settings || reads_changed {
             self.settle_settings();
@@ -772,11 +863,12 @@ impl LiveProject {
             Some(main) if self.db.set_entry(&main).is_some() => {}
             _ => self.db.clear_entry(),
         }
+        self.db.set_left_out(self.other_stories());
         self.settle_references();
     }
 
     fn settle_settings(&mut self) {
-        let config = self.documents.get(CONFIG_FILE_NAME);
+        let config = self.documents.get(&self.config_path());
         let text = config.and_then(|config| config.text()).map(str::to_owned);
         let mut settings = self.read_settings(text.as_deref());
         if text.is_none()
@@ -800,15 +892,17 @@ impl LiveProject {
         if *self.db.analysis_options() != settings.options {
             self.db.set_analysis_options(settings.options.clone());
         }
-        if self.db.dialect_config() != settings.dialogue.as_ref() {
-            self.db.set_dialect(settings.dialogue.clone());
+        let dialogue = self.chosen_dialogue.as_ref().or(settings.dialogue.as_ref());
+        if self.db.dialect_config() != dialogue {
+            self.db.set_dialect(dialogue.cloned());
         }
         self.settings = Arc::new(settings);
     }
 
     fn read_settings(&self, config: Option<&str>) -> Settings {
+        let key = self.config_path();
         let file = config.map(|text| ConfigFile {
-            key: CONFIG_FILE_NAME,
+            key: &key,
             shown: &self.config_shown_as,
             text,
         });
@@ -820,6 +914,9 @@ impl LiveProject {
             Err(
                 match document.and_then(|document| document.saved.as_ref()) {
                     Some(Found::Unreadable(reason)) => reason.clone(),
+                    Some(Found::NotAllowed(how_to)) => {
+                        format!("it's outside the project's folder. {how_to}")
+                    }
                     _ => "there is no such file".to_owned(),
                 },
             )
@@ -875,19 +972,25 @@ impl LiveProject {
         }
     }
 
+    /// The `.brink` files that are stories by themselves, because there is no
+    /// `brink.toml` that says they belong to this one.
+    fn other_stories(&self) -> BTreeSet<FileId> {
+        if self.settings.config.is_some() {
+            return BTreeSet::new();
+        }
+        let files = self.db.file_ids();
+        files
+            .filter(|id| self.db.is_native(*id) && !self.db.is_library_file(*id))
+            .filter(|id| Some(*id) != self.db.entry())
+            .collect()
+    }
+
     /// The files in the project: the story files in its folder, and whatever
     /// else they include.
     fn members(&mut self) -> BTreeSet<String> {
         let main = self.main_file();
-        let has_config = self.settings.config.is_some();
         let belongs = |path: &str| {
-            if main.as_deref() == Some(path) {
-                return true;
-            }
-            // Without a `brink.toml`, a `.brink` file is a project by itself.
-            is_source_file(path)
-                && !is_outside(path)
-                && (has_config || Language::of(path) == Language::Ink)
+            main.as_deref() == Some(path) || (is_source_file(path) && !self.root.is_outside(path))
         };
         let with_text = (self.documents.iter())
             .filter_map(|(path, document)| Some((path.clone(), document.text()?)));
@@ -895,7 +998,7 @@ impl LiveProject {
         for (path, text) in with_text {
             if belongs(&path) {
                 members.insert(path.clone());
-            } else if can_be_included(&path) {
+            } else if self.root.can_include(&path) {
                 others.insert(path.clone());
             }
             if self.db.file_id(&path).is_none() {
@@ -952,19 +1055,19 @@ impl LiveProject {
     /// Work out which files the project has a use for, and forget the answers
     /// about others: nobody reports it when those change.
     fn settle_references(&mut self) {
-        let mut referenced: BTreeSet<String> = [CONFIG_FILE_NAME.to_owned()].into();
+        let mut referenced: BTreeSet<String> = [self.config_path()].into();
         referenced.extend(self.main_file());
         referenced.extend(self.settings.reads.iter().map(|path| normalize(path)));
         let included = self.db.included_files().keys();
         // `E201` has the `INCLUDE`s of a `.brink` file.
-        let included =
-            included.filter(|path| Language::of(path) != Language::Native && can_be_included(path));
+        let included = included
+            .filter(|path| Language::of(path) != Language::Native && self.root.can_include(path));
         referenced.extend(included.cloned());
         referenced.extend(self.nearby_files());
 
         self.documents.retain(|path, document| {
             let exists = matches!(document.saved, Some(Found::Text(_) | Found::Unreadable(_)));
-            let in_folder = !is_outside(path) && exists;
+            let in_folder = !self.root.is_outside(path) && exists;
             in_folder
                 || document.unsaved.is_some()
                 || referenced.contains(path)
@@ -976,16 +1079,4 @@ impl LiveProject {
 
 fn normalize(path: &str) -> String {
     resolve_include_path(CONFIG_FILE_NAME, path)
-}
-
-/// Whether an `INCLUDE` may name a path at all. Outside the project's folder
-/// only story files can be read, whatever else `brink.toml` names there.
-fn can_be_included(path: &str) -> bool {
-    !is_outside(path) || Language::from_extension(path) == Some(Language::Ink)
-}
-
-/// Whether a path leads out of the project's folder.
-fn is_outside(path: &str) -> bool {
-    let has_drive = path.as_bytes().get(1) == Some(&b':');
-    path == ".." || path.starts_with("../") || path.starts_with('/') || has_drive
 }

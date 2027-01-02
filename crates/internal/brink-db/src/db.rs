@@ -74,6 +74,7 @@ impl ProjectDb {
             None,
             None,
             None,
+            BTreeSet::new(),
         );
         Self {
             salsa,
@@ -129,6 +130,7 @@ impl ProjectDb {
             self.project.dialect(&self.salsa).clone(),
             self.project.native_root(&self.salsa).clone(),
             self.project.ink_root(&self.salsa).clone(),
+            self.project.left_out(&self.salsa).clone(),
         );
         Self {
             files: (files.iter())
@@ -645,6 +647,14 @@ impl ProjectDb {
         let mut ids: Vec<_> = self.files.keys().copied().collect();
         ids.sort_by_key(|id| id.0);
         ids.into_iter()
+    }
+
+    /// Set which `.brink` files aren't part of a story with a `.brink` main file,
+    /// which has all the others.
+    pub(crate) fn set_left_out(&mut self, files: BTreeSet<FileId>) {
+        if *self.project.left_out(&self.salsa) != files {
+            self.project.set_left_out(&mut self.salsa).to(files);
+        }
     }
 
     /// Return file IDs in topological include order (included files before

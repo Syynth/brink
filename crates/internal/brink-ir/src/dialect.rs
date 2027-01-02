@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 /// A versioned, pure-JSON dialogue dialect. No functions, no `RegExp`
 /// objects — patterns are strings in the portable-regex subset (JS `RegExp`
 /// ∩ Rust `regex`: named groups yes, lookaround/backreferences no).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DialogueDialect {
     /// Schema version. Only `1` is defined.
     pub version: u32,
@@ -70,7 +70,7 @@ impl Default for DialogueDialect {
 }
 
 /// One declared element kind.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DialectElement {
     /// Open string taxonomy kind (e.g. `"character"`). CSS class derives as
     /// `brink-<kind>`.
@@ -115,7 +115,7 @@ pub enum ElementNature {
 /// thing interpreters execute) or an `affix` sugar form that **compiles
 /// mechanically to the pattern form** in [`compile_affix`] — one derivation
 /// site, never prose-respecified per consumer.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum SourceShape {
     /// The general portable-regex representation.
@@ -140,7 +140,7 @@ impl SourceShape {
 
 /// The portable-regex pattern form — the general representation every
 /// interpreter (Rust today, TS/future engines later) executes directly.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PatternShape {
     /// Portable-regex pattern (JS `RegExp` ∩ Rust `regex` subset: named
     /// groups yes, lookaround/backreferences no), anchored `^...$` against
@@ -182,7 +182,7 @@ pub struct PatternShape {
 
 /// Affix sugar: a content slot wrapped in literal prefix/suffix text. The
 /// common case — every known convention today is affix-shaped.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AffixShape {
     /// Literal prefix before the content (e.g. `"@"`). Hidden by construction.
     #[serde(default)]
@@ -295,7 +295,7 @@ fn regex_escape_class_char(c: char) -> String {
 /// reserved-prefix segment (e.g. a cue) — never from arbitrary prose. This
 /// is what makes `@channel: hello` prose and `(aside)` prose fail to parse
 /// as cue/parenthetical.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EmittedShape {
     /// Portable-regex pattern matched against the emitted (post-glue)
     /// segment.
@@ -316,7 +316,7 @@ pub struct EmittedShape {
 
 /// "Narrative immediately after one of `after` becomes `becomes`." Blank
 /// lines always break the chain (not configurable in v1 — spec decision 9).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChainRule {
     /// Kinds (or `"narrative"`) that, when immediately preceding a narrative
     /// line, trigger the chain.
@@ -420,7 +420,7 @@ pub struct TemplateEntry {
 
 /// A near-miss diagnostic: a pattern that almost matches a kind but doesn't
 /// quite, paired with a message and severity.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MalformedRule {
     /// Portable-regex pattern identifying the near-miss.
     pub pattern: String,

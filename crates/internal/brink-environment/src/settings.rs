@@ -36,6 +36,9 @@ pub struct Settings {
     /// The path of the manifest `[host] manifest` names, whether or not it
     /// could be loaded.
     pub host_manifest: Option<String>,
+    /// Why that one couldn't be loaded, if the program goes on without it
+    /// ([`ManifestSource::FromConfigIfLoadable`]).
+    pub host_manifest_error: Option<HostManifestError>,
     /// The dialogue conventions `[dialogue]` declares.
     pub dialogue: Option<DialogueDialect>,
     /// Why there are none although `[dialogue]` declares some. A compile
@@ -256,7 +259,8 @@ impl Settings {
             settings.apply_dialogue(dialogue, key, read);
         }
         settings.reads.extend(settings.host_manifest.clone());
-        if overrides.host_manifest == ManifestSource::FromConfig {
+        let is_optional = overrides.host_manifest == ManifestSource::FromConfigIfLoadable;
+        if is_optional || overrides.host_manifest == ManifestSource::FromConfig {
             match load_host_manifest(&config, key, read) {
                 Ok(Some(loaded)) => {
                     settings.options.host_manifest = Some(loaded.manifest);
@@ -268,6 +272,7 @@ impl Settings {
                         }));
                 }
                 Ok(None) => {}
+                Err(error) if is_optional => settings.host_manifest_error = Some(error),
                 Err(error) => settings.error = Some(error.into()),
             }
         }
@@ -445,6 +450,18 @@ mod tests {
         for (warning, start) in warnings.iter().zip(starts) {
             assert!(warning.starts_with(start), "{warnings:?}");
         }
+    }
+
+    #[test]
+    fn a_program_can_go_on_without_a_manifest_that_cannot_be_loaded() {
+        let overrides = OptionOverrides {
+            host_manifest: ManifestSource::FromConfigIfLoadable,
+            ..OptionOverrides::default()
+        };
+        let settings = resolve("[host]\nmanifest = \"missing.json\"\n", &overrides);
+        assert!(settings.error.is_none());
+        let error = settings.host_manifest_error.expect("is reported");
+        assert!(error.to_string().contains("missing.json"), "{error}");
     }
 
     #[test]
