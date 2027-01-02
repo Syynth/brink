@@ -44,6 +44,10 @@ Output format is determined by the file extension:
 
 When no `-o` flag is given, `.inkt` is printed to stdout.
 
+## Errors and warnings
+
+Errors and warnings are printed to stderr, so they never mix with a story printed to stdout. To see only errors, set `RUST_LOG=error`. `RUST_LOG=info` also shows messages that are only information.
+
 ## Examples
 
 ```sh

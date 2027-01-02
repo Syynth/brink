@@ -176,9 +176,7 @@ fn unbindable_breakpoints_report_the_right_reason() {
         !output.status.success(),
         "a breakpoint that cannot bind must fail"
     );
-    // The CLI's `tracing` subscriber writes to stdout, so that is where a
-    // reported error lands — checking stderr here would pass vacuously.
-    let reported = String::from_utf8_lossy(&output.stdout);
+    let reported = String::from_utf8_lossy(&output.stderr);
     assert!(
         reported.contains("no executable code"),
         "expected the empty-line reason, got:\n{reported}"
@@ -204,7 +202,7 @@ fn unbindable_breakpoints_report_the_right_reason() {
         .output()
         .expect("brink debug --script should run");
     assert!(!output.status.success());
-    let reported = String::from_utf8_lossy(&output.stdout);
+    let reported = String::from_utf8_lossy(&output.stderr);
     assert!(
         reported.contains("no debug info"),
         "a story compiled without --debug-info must say so, not blame the source \
