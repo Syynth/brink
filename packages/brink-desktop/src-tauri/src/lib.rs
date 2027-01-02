@@ -88,6 +88,21 @@ fn is_skipped_dir(name: &str) -> bool {
     name.starts_with('.') || name == "node_modules" || name == "target" || name == "dist"
 }
 
+/// Whether this is a temp file that [`atomic_write`] left behind, because the
+/// app was killed before it could rename it (#2957). A young one may be in use
+/// by another window, and the author can still look at it.
+fn is_leftover(entry: &std::fs::DirEntry, now: std::time::SystemTime) -> bool {
+    const DAY: u128 = 24 * 60 * 60 * 1_000_000_000;
+    let Some(written) = temp_file_time(&entry.file_name()) else {
+        return false;
+    };
+    let now = now
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    now.saturating_sub(written) >= DAY && entry.file_type().is_ok_and(|t| t.is_file())
+}
+
+/// List the project files below `dir`, and delete leftovers on the way.
 fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) -> Result<(), ShellError> {
     let entries = std::fs::read_dir(dir).map_err(|e| io_err(dir, e))?;
     for entry in entries {
@@ -99,6 +114,9 @@ fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) -> Result<(), ShellError
             if !is_skipped_dir(name) {
                 walk(&path, root, out)?;
             }
+        } else if is_leftover(&entry, std::time::SystemTime::now()) {
+            // The project opens with or without it.
+            let _ = std::fs::remove_file(&path);
         } else if is_project_file(&path) {
             if let Ok(rel) = path.strip_prefix(root) {
                 // Provider keys are `/`-separated regardless of OS.
@@ -198,8 +216,31 @@ fn temp_path_for(path: &Path) -> PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-    path.with_file_name(format!(".{file_name}.tmp.{pid}.{nanos}.{counter}"))
+    let suffix = format!(".tmp.{pid}.{nanos}.{counter}");
+    let mut file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    // A file name can have 255 bytes, and a backup's name has the whole path of
+    // its file in it.
+    while file_name.len() + suffix.len() + 1 > 255 {
+        let Some((last, _)) = file_name.char_indices().next_back() else {
+            break;
+        };
+        file_name = &file_name[..last];
+    }
+    path.with_file_name(format!(".{file_name}{suffix}"))
+}
+
+/// When a file was written, if its name is one that [`temp_path_for`] makes.
+/// As nanoseconds since 1970.
+fn temp_file_time(name: &std::ffi::OsStr) -> Option<u128> {
+    let mut parts = name.to_str()?.strip_prefix('.')?.rsplitn(5, '.');
+    let mut number = || {
+        let part = parts.next()?;
+        let digits = !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        digits.then(|| part.parse::<u128>().ok()).flatten()
+    };
+    let (_counter, nanos, _pid) = (number()?, number()?, number()?);
+    let ours = parts.next()? == "tmp" && !parts.next()?.is_empty();
+    ours.then_some(nanos)
 }
 
 /// Write `content` to `path` so an interruption — most concretely, desktop
@@ -219,7 +260,8 @@ fn temp_path_for(path: &Path) -> PathBuf {
 /// existing destination rather than erroring on it. At every instant,
 /// `path` refers either to its old, complete content or to its new,
 /// complete content — an interruption can only ever land before the rename
-/// (old content stays; the temp file is simply orphaned) or after it
+/// (old content stays; the temp file is orphaned, and [`walk`] deletes it
+/// once it is a day old) or after it
 /// completes (new content); the rename syscall itself is not interruptible
 /// mid-effect by the process being torn down, so there is no window where
 /// `path` is partially written.
@@ -260,16 +302,12 @@ fn temp_path_for(path: &Path) -> PathBuf {
 /// fsync would add on top is a different property — durability across an
 /// OS/power-loss crash between the write and the filesystem journal's next
 /// flush — which is not the failure mode #2445 is about (a controlled app
-/// quit, not a power cut). No write in this shell — this one, the plain
-/// `std::fs::write` it replaced, or `append_backups`' own ring writes
-/// (`append_backups`, below) — calls `sync_all`/`sync_data` today, so this
-/// function is exactly as exposed to a power-loss crash as everything
-/// around it always has been; it neither adds that exposure nor closes it.
-/// Hardening power-loss durability is a separate decision from this PR's
-/// #2445 fix, and if taken up it would have to start with the backup ring,
-/// not here. Desktop writes happen on every autosave tick and every
-/// `saveAll`/quit dispatch, so paying an fsync's latency on each one is a
-/// tradeoff to make deliberately, not a byproduct of this fix.
+/// quit, not a power cut). No write in this shell calls
+/// `sync_all`/`sync_data`, `write_backups`' ring writes included, so a power
+/// cut can still lose the last ones. Hardening that is a separate decision,
+/// and would have to start with the backup ring. Desktop writes happen on
+/// every autosave tick and every `saveAll`/quit dispatch, so paying an
+/// fsync's latency on each one is a tradeoff to make deliberately.
 fn atomic_write(path: &Path, content: &[u8]) -> std::io::Result<()> {
     let tmp_path = temp_path_for(path);
     std::fs::write(&tmp_path, content)?;
@@ -660,12 +698,18 @@ async fn append_backups(
         })?
         .join("backups")
         .join(project_ring_key(&root));
-    std::fs::create_dir_all(&base).map_err(|e| io_err(&base, e))?;
+    write_backups(&base, &root, &entries)
+}
+
+/// Put `entries` into the ring at `base`, and delete the oldest files until the
+/// ring is within its bounds.
+fn write_backups(base: &Path, root: &str, entries: &[BackupEntryIn]) -> Result<(), ShellError> {
+    std::fs::create_dir_all(base).map_err(|e| io_err(base, e))?;
 
     for (i, entry) in entries.iter().enumerate() {
         // Guard the rel path exactly like the project commands do; a ring
         // write must never become a path-escape vector either.
-        resolve(&root, &entry.path)?;
+        resolve(root, &entry.path)?;
         let name = format!(
             "{:013}_{:02}_{}.txt",
             entry.at,
@@ -673,13 +717,22 @@ async fn append_backups(
             project_ring_key(&entry.path)
         );
         let file = base.join(name);
-        std::fs::write(&file, &entry.content).map_err(|e| io_err(&file, e))?;
+        // A backup that is cut off in the middle is no use after a crash (#2956).
+        atomic_write(&file, entry.content.as_bytes()).map_err(|e| io_err(&file, e))?;
     }
 
     // Prune: oldest first (lexicographic == chronological by construction).
-    let mut files: Vec<(PathBuf, u64)> = std::fs::read_dir(&base)
-        .map_err(|e| io_err(&base, e))?
+    // A temp file isn't a backup yet: another window may be writing it.
+    let now = std::time::SystemTime::now();
+    let mut files: Vec<(PathBuf, u64)> = std::fs::read_dir(base)
+        .map_err(|e| io_err(base, e))?
         .filter_map(std::result::Result::ok)
+        .filter(|e| {
+            if is_leftover(e, now) {
+                let _ = std::fs::remove_file(e.path());
+            }
+            temp_file_time(&e.file_name()).is_none()
+        })
         .filter_map(|e| {
             let meta = e.metadata().ok()?;
             meta.is_file().then(|| (e.path(), meta.len()))
@@ -5585,6 +5638,130 @@ on:
             .collect();
         names.sort();
         names
+    }
+
+    fn backup(path: &str, content: &str, at: u64) -> BackupEntryIn {
+        BackupEntryIn {
+            path: path.to_owned(),
+            content: content.to_owned(),
+            at,
+        }
+    }
+
+    /// Issue #2956: a backup is swapped in whole, so a crash can't leave half of
+    /// one. A link to the old file shows that: writing into the file itself
+    /// would change what the link has.
+    #[test]
+    fn a_backup_is_written_in_one_piece() {
+        let dir = scratch_atomic_write_dir("ring-atomic");
+        write_backups(&dir, "/p", &[backup("a/story.ink", "old", 7)]).expect("write");
+        let name = "0000000000007_00_a_story.ink.txt";
+        let (file, link) = (dir.join(name), dir.join("link"));
+        std::fs::hard_link(&file, &link).expect("link");
+        write_backups(&dir, "/p", &[backup("a/story.ink", "new", 7)]).expect("write");
+        let read = |path| std::fs::read_to_string(path).expect("read");
+        assert_eq!((read(&file), read(&link)), ("new".into(), "old".into()));
+        assert_eq!(dir_entries(&dir), [name, "link"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A backup's name has the whole path of its file in it, so the name can be
+    /// close to what a file name can have. The temp name has to fit too.
+    #[test]
+    fn a_backup_with_a_long_path_fits() {
+        let dir = scratch_atomic_write_dir("ring-long");
+        let path = format!("{}/story.ink", "chapter/".repeat(27));
+        write_backups(&dir, "/p", &[backup(&path, "text", 7)]).expect("write");
+        let names = dir_entries(&dir);
+        assert_eq!(names.len(), 1);
+        assert!(names[0].len() > 240, "{}", names[0].len());
+
+        for name in ["é".repeat(127), "x".repeat(255), "x.ink".to_owned()] {
+            let temp = temp_path_for(&dir.join(&name));
+            let temp = temp.file_name().expect("name");
+            assert!(temp.len() <= 255, "{}", temp.len());
+            assert!(temp_file_time(temp).is_some());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_ring_drops_its_oldest_backups_but_no_temp_file() {
+        let dir = scratch_atomic_write_dir("ring-prune");
+        let in_use = temp_path_for(&dir.join("0000000000001_00_a.ink.txt"));
+        std::fs::write(&in_use, "").expect("write");
+        let leftover = ".0000000000001_00_a.ink.txt.tmp.4711.1767000000000000000.0";
+        std::fs::write(dir.join(leftover), "").expect("write");
+        for at in 0..30 {
+            write_backups(&dir, "/p", &[backup("a.ink", "text", at)]).expect("write");
+        }
+        let names = dir_entries(&dir);
+        assert_eq!(names.len(), RING_MAX_ENTRIES + 1);
+        assert!(in_use.exists() && !dir.join(leftover).exists());
+        assert_eq!(names[1], "0000000000005_00_a.ink.txt");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Issue #2957.
+    #[test]
+    fn listing_a_project_deletes_old_temp_files_only() {
+        let dir = scratch_atomic_write_dir("leftovers");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after 1970")
+            .as_nanos();
+        let day = 24 * 60 * 60 * 1_000_000_000;
+        let old = now - day - 1;
+        let gone = [
+            format!(".story.ink.tmp.4711.{old}.0"),
+            format!("act one/.b.tmp.1.brink.tmp.1.{old}.12"),
+        ];
+        let stays = [
+            "story.ink".to_owned(),
+            "act one/b.brink".to_owned(),
+            // Young, and from a clock that runs ahead.
+            format!(".story.ink.tmp.4711.{}.0", now - day / 2),
+            format!(".story.ink.tmp.4711.{}.0", now + day),
+            // Close, but not a name of ours.
+            format!("story.ink.tmp.4711.{old}.0"),
+            format!(".story.ink.tmp.4711.{old}"),
+            format!(".story.ink.tmp.4711.{old}.0.ink~"),
+            format!(".story.ink.tmp.4711.{old}.a"),
+            format!(".story.ink.tmp..{old}.0"),
+            format!(".story.ink.temp.4711.{old}.0"),
+            format!("..tmp.4711.{old}.0"),
+            ".story.ink.swp".to_owned(),
+            ".tmp".to_owned(),
+            // In a folder that isn't listed.
+            format!(".git/.story.ink.tmp.4711.{old}.0"),
+            format!("node_modules/.story.ink.tmp.4711.{old}.0"),
+        ];
+        for file in gone.iter().chain(&stays) {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+            std::fs::write(path, "text").expect("write");
+        }
+        let folder = format!(".folder.tmp.4711.{old}.0");
+        std::fs::create_dir(dir.join(&folder)).expect("dir");
+        #[cfg(unix)]
+        {
+            let link = format!(".link.tmp.4711.{old}.0");
+            std::os::unix::fs::symlink(dir.join("story.ink"), dir.join(&link)).expect("link");
+        }
+
+        let root = dir.to_str().expect("utf-8").to_owned();
+        let listed = tauri::async_runtime::block_on(list_files(root)).expect("list");
+        assert_eq!(listed, ["act one/b.brink", "story.ink"]);
+        for file in &gone {
+            assert!(!dir.join(file).exists(), "{file} is still there");
+        }
+        for file in &stays {
+            assert!(dir.join(file).exists(), "{file} is gone");
+        }
+        assert!(dir.join(&folder).is_dir());
+        #[cfg(unix)]
+        assert!(dir.join(format!(".link.tmp.4711.{old}.0")).is_symlink());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

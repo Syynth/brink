@@ -8,7 +8,7 @@ use crate::model::extensions::{ExtensionElement, ExtensionNode, Extensions};
 pub fn write_ext_attributes(ext: &Extensions, elem: &mut BytesStart) {
     for attr in &ext.attributes {
         let qualified = format!("{}:{}", attr.namespace, attr.local_name);
-        elem.push_attribute((qualified.as_str(), attr.value.as_str()));
+        super::push_text_attribute(elem, &qualified, &attr.value);
     }
 }
 
@@ -34,7 +34,7 @@ pub fn write_ext_elements<W: Write>(
     Ok(())
 }
 
-fn write_ext_element<W: Write>(
+pub fn write_ext_element<W: Write>(
     element: &ExtensionElement,
     w: &mut Writer<W>,
 ) -> Result<(), Xliff2Error> {
@@ -46,25 +46,50 @@ fn write_ext_element<W: Write>(
 
     let mut elem = BytesStart::new(qualified.clone());
     for (key, value) in &element.attributes {
-        elem.push_attribute((key.as_str(), value.as_str()));
+        super::push_text_attribute(&mut elem, key, value);
     }
 
     if element.children.is_empty() {
         w.write_event(Event::Empty(elem))?;
     } else {
         w.write_event(Event::Start(elem))?;
-        for child in &element.children {
-            match child {
-                ExtensionNode::Element(e) => write_ext_element(e, w)?,
-                ExtensionNode::Text(text) => {
-                    w.write_event(Event::Text(BytesText::new(text)))?;
-                }
-                ExtensionNode::CData(text) => {
-                    w.write_event(Event::CData(quick_xml::events::BytesCData::new(text)))?;
-                }
-            }
-        }
+        write_ext_nodes(&element.children, w)?;
         w.write_event(Event::End(BytesEnd::new(qualified)))?;
     }
+    Ok(())
+}
+
+fn write_ext_nodes<W: Write>(
+    nodes: &[ExtensionNode],
+    w: &mut Writer<W>,
+) -> Result<(), Xliff2Error> {
+    for node in nodes {
+        match node {
+            ExtensionNode::Element(e) => write_ext_element(e, w)?,
+            ExtensionNode::Text(text) => {
+                w.write_event(Event::Text(BytesText::new(text)))?;
+            }
+            ExtensionNode::CData(text) => {
+                w.write_event(Event::CData(quick_xml::events::BytesCData::new(text)))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Write an element that is empty, unless a tool put something into it.
+pub fn write_empty<W: Write>(
+    elem: BytesStart,
+    ext: &Extensions,
+    w: &mut Writer<W>,
+) -> Result<(), Xliff2Error> {
+    if ext.content.is_empty() {
+        w.write_event(Event::Empty(elem))?;
+        return Ok(());
+    }
+    let end = elem.to_end().into_owned();
+    w.write_event(Event::Start(elem))?;
+    write_ext_nodes(&ext.content, w)?;
+    w.write_event(Event::End(end))?;
     Ok(())
 }

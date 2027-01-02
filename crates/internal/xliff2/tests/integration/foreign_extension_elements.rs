@@ -25,7 +25,7 @@
 //! — so this exercises the real XML-reading boundary, not a hand-built
 //! `Document`.
 
-use xliff2::{InlineElement, SubUnit};
+use xliff2::{ExtensionElement, ExtensionNode, InlineElement, SubUnit};
 
 /// Parse `xml` and return the `<target>` inline elements of its first
 /// segment. Returns `Err` (rather than unwrapping/panicking, per the house
@@ -42,6 +42,94 @@ fn target_elements(xml: &str) -> Result<Vec<InlineElement>, String> {
         .as_ref()
         .ok_or_else(|| "expected a <target>".to_owned())?;
     Ok(target.elements.clone())
+}
+
+fn unknown(name: &str, attributes: &[(&str, &str)]) -> InlineElement {
+    let owned = |(key, value): &(&str, &str)| ((*key).to_owned(), (*value).to_owned());
+    InlineElement::Unknown(ExtensionElement {
+        namespace: String::new(),
+        local_name: name.to_owned(),
+        attributes: attributes.iter().map(owned).collect(),
+        children: Vec::new(),
+    })
+}
+
+fn document(segment: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<xliff version="2.0" srcLang="en" trgLang="fr"
+       xmlns="urn:oasis:names:tc:xliff:document:2.0" xmlns:x="urn:x">
+  <file id="root">
+    <unit id="u1">
+      {segment}
+    </unit>
+  </file>
+</xliff>"#
+    )
+}
+
+/// What a tool puts into a file stays in it when brink writes the file again,
+/// also where XLIFF has no place for it (#2943, #2944).
+#[test]
+fn what_xliff_does_not_know_is_written_again() {
+    for target in [
+        "a<x:nbsp/>b",
+        r#"a<x:char code="A0" a="1"/>b"#,
+        r#"<pc id="1">a<x:nbsp/></pc>"#,
+        r#"a<ph id="1" equiv="x">{0} <x:i>&lt;i&gt;</x:i><![CDATA[<b>]]></ph>b"#,
+        r#"a<sc id="1">&lt;b&gt;</sc>b<ec startRef="1">&lt;/b&gt;</ec>"#,
+        r#"a<sm id="m1">note</sm>b<em startRef="m1" x:by="me">end</em>"#,
+    ] {
+        for segment in [
+            format!("<segment><source>s</source><target>{target}</target></segment>"),
+            format!("<ignorable><source>s</source><target>{target}</target></ignorable>"),
+        ] {
+            let doc = xliff2::read::read_xliff(&document(&segment)).unwrap();
+            let written = xliff2::write::to_string(&doc).unwrap();
+            assert!(written.contains(target), "{target}\n{written}");
+            assert_eq!(xliff2::read::read_xliff(&written).unwrap(), doc);
+        }
+    }
+    for element in ["segment", "ignorable"] {
+        let notes = r#"<x:match quality="80"><x:by>me</x:by></x:match>"#;
+        let xml = document(&format!(
+            r#"<{element} x:status="ok"><source>s</source><target>t</target>{notes}<x:done/></{element}>"#
+        ));
+        let doc = xliff2::read::read_xliff(&xml).unwrap();
+        let written = xliff2::write::to_string(&doc).unwrap();
+        for kept in [notes, "<x:done/>", r#"x:status="ok""#] {
+            assert!(written.contains(kept), "{kept}\n{written}");
+        }
+        assert_eq!(xliff2::read::read_xliff(&written).unwrap(), doc);
+    }
+}
+
+/// `<ph …></ph>` is the same as `<ph …/>` in XML, and so is `<cp …></cp>`.
+#[test]
+fn an_empty_element_with_an_end_tag_is_the_same() {
+    for (short, long) in [
+        (r#"<ph id="1"/>"#, r#"<ph id="1"></ph>"#),
+        (r#"<ph id="1"/>"#, "<ph id=\"1\">\n  </ph>"),
+        (r#"<cp hex="1"/>"#, r#"<cp hex="1"></cp>"#),
+        (r#"<x:nbsp a="1"/>"#, r#"<x:nbsp a="1"></x:nbsp>"#),
+    ] {
+        let read = |tag| {
+            target_elements(&document(&format!(
+                "<segment><source>s</source><target>a{tag}b</target></segment>"
+            )))
+        };
+        let elements = read(short).unwrap();
+        assert_eq!(elements.len(), 3);
+        assert_eq!(elements, read(long).unwrap(), "{long}");
+    }
+    let xml =
+        document(r#"<segment><source>s</source><target><ph id="1">{0}</ph></target></segment>"#);
+    let elements = target_elements(&xml).unwrap();
+    let text = [ExtensionNode::Text("{0}".to_owned())];
+    assert!(
+        matches!(&elements[..], [InlineElement::Ph(ph)] if ph.extensions.content == text),
+        "{elements:?}"
+    );
 }
 
 /// A single foreign wrapper element (`<mq:comment>`, a memoQ-style QA
@@ -105,7 +193,9 @@ fn nested_depth_cdata_and_mixed_known_unknown_siblings_all_survive() {
         vec![
             InlineElement::Text("Bonjour ".to_owned()),
             InlineElement::CData("QA <flag>".to_owned()),
-            InlineElement::Text("le monde!".to_owned()),
+            InlineElement::Text("le monde".to_owned()),
+            unknown("mq:flag", &[("id", "f1")]),
+            InlineElement::Text("!".to_owned()),
         ],
         "nested unknown elements, CDATA, an unknown empty-element sibling, \
          and surrounding known text must all survive together"
@@ -151,12 +241,10 @@ fn known_element_nested_inside_unknown_wrapper_still_decodes() {
     );
 }
 
-/// The `Event::Empty` catch-all in isolation: an unrecognized *self-closing*
-/// element carries attributes only (XML forbids character content on an
-/// empty element), so there is no text it could ever lose. This pins that
-/// reasoning down and proves it does not error or disturb its siblings.
+/// An unknown element without text is kept, for its attributes can stand for
+/// something, and the text around it isn't disturbed (#2943).
 #[test]
-fn unknown_empty_element_alone_is_ignored_without_error() {
+fn unknown_empty_element_alone_is_kept() {
     let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <xliff version="2.0" srcLang="en" trgLang="fr"
        xmlns="urn:oasis:names:tc:xliff:document:2.0"
@@ -173,9 +261,11 @@ fn unknown_empty_element_alone_is_ignored_without_error() {
 
     assert_eq!(
         target_elements(xml).unwrap(),
-        vec![InlineElement::Text("Bonjour le monde".to_owned())],
-        "an unrecognized empty element must be ignored without error, and \
-         must not split or drop the surrounding text"
+        vec![
+            InlineElement::Text("Bonjour ".to_owned()),
+            unknown("mq:flag", &[("id", "f1"), ("severity", "low")]),
+            InlineElement::Text("le monde".to_owned()),
+        ]
     );
 }
 

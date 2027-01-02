@@ -100,7 +100,7 @@ fn full_roundtrip_through_xml() {
                             },
                         ],
                     }),
-                    Some("audio/count.wav"),
+                    Some("audio/one &amp; \"two\" & three.wav"),
                 ),
             ],
         ),
@@ -150,7 +150,7 @@ fn full_roundtrip_through_xml() {
     // Audio preserved
     assert_eq!(
         recovered.scopes[0].lines[1].audio,
-        Some("audio/count.wav".to_string()),
+        Some("audio/one &amp; \"two\" & three.wav".to_string()),
     );
 
     // Second scope
@@ -458,6 +458,7 @@ fn split_pc_as_sc_ec_is_rejected_not_silently_dropped() {
                             }),
                         ],
                     }),
+                    extensions: Extensions::default(),
                 })],
                 original_data: Some(xliff2::OriginalData {
                     entries: vec![xliff2::DataEntry {
@@ -472,6 +473,7 @@ fn split_pc_as_sc_ec_is_rejected_not_silently_dropped() {
                         local_name: "hash".to_string(),
                         value: "aaaa".to_string(),
                     }],
+                    content: Vec::new(),
                 },
             }],
             extensions: Extensions {
@@ -481,6 +483,7 @@ fn split_pc_as_sc_ec_is_rejected_not_silently_dropped() {
                     local_name: "scope-id".to_string(),
                     value: "0x01".to_string(),
                 }],
+                content: Vec::new(),
             },
         }],
         extensions: Extensions::default(),
@@ -535,6 +538,7 @@ fn translator_authored_cdata_survives_export_import_roundtrip() {
                         lang: None,
                         elements: vec![InlineElement::CData("Bonjour le monde".to_string())],
                     }),
+                    extensions: Extensions::default(),
                 })],
                 original_data: None,
                 extensions: Extensions {
@@ -544,6 +548,7 @@ fn translator_authored_cdata_survives_export_import_roundtrip() {
                         local_name: "hash".to_string(),
                         value: "aaaa".to_string(),
                     }],
+                    content: Vec::new(),
                 },
             }],
             extensions: Extensions {
@@ -553,6 +558,7 @@ fn translator_authored_cdata_survives_export_import_roundtrip() {
                     local_name: "scope-id".to_string(),
                     value: "0x01".to_string(),
                 }],
+                content: Vec::new(),
             },
         }],
         extensions: Extensions::default(),
@@ -621,6 +627,7 @@ fn cdata_mixed_with_text_is_recovered_by_elements_to_parts() {
                             InlineElement::CData("le monde".to_string()),
                         ],
                     }),
+                    extensions: Extensions::default(),
                 })],
                 original_data: None,
                 extensions: Extensions {
@@ -630,6 +637,7 @@ fn cdata_mixed_with_text_is_recovered_by_elements_to_parts() {
                         local_name: "hash".to_string(),
                         value: "aaaa".to_string(),
                     }],
+                    content: Vec::new(),
                 },
             }],
             extensions: Extensions {
@@ -639,6 +647,7 @@ fn cdata_mixed_with_text_is_recovered_by_elements_to_parts() {
                     local_name: "scope-id".to_string(),
                     value: "0x01".to_string(),
                 }],
+                content: Vec::new(),
             },
         }],
         extensions: Extensions::default(),
@@ -699,6 +708,7 @@ fn cdata_inside_pc_content_is_recovered_by_elements_to_parts() {
                             extensions: Extensions::default(),
                         })],
                     }),
+                    extensions: Extensions::default(),
                 })],
                 original_data: Some(xliff2::OriginalData {
                     entries: vec![xliff2::DataEntry {
@@ -713,6 +723,7 @@ fn cdata_inside_pc_content_is_recovered_by_elements_to_parts() {
                         local_name: "hash".to_string(),
                         value: "aaaa".to_string(),
                     }],
+                    content: Vec::new(),
                 },
             }],
             extensions: Extensions {
@@ -722,6 +733,7 @@ fn cdata_inside_pc_content_is_recovered_by_elements_to_parts() {
                     local_name: "scope-id".to_string(),
                     value: "0x01".to_string(),
                 }],
+                content: Vec::new(),
             },
         }],
         extensions: Extensions::default(),
@@ -978,6 +990,7 @@ fn make_legacy_document() -> Document {
                         lang: None,
                         elements: vec![InlineElement::Text("Hola".to_string())],
                     }),
+                    extensions: Extensions::default(),
                 })],
                 original_data: None,
                 extensions: Extensions {
@@ -994,6 +1007,7 @@ fn make_legacy_document() -> Document {
                             value: "audio/hi.wav".to_string(),
                         },
                     ],
+                    content: Vec::new(),
                 },
             }],
             extensions: Extensions {
@@ -1003,6 +1017,7 @@ fn make_legacy_document() -> Document {
                     local_name: "scope-id".to_string(),
                     value: "0x0100000000000001".to_string(),
                 }],
+                content: Vec::new(),
             },
         }],
         extensions: Extensions {
@@ -1024,6 +1039,7 @@ fn make_legacy_document() -> Document {
                     value: "1".to_string(),
                 },
             ],
+            content: Vec::new(),
         },
     }
 }
@@ -1263,6 +1279,7 @@ fn tms_returned_doc(
                         lang: None,
                         elements: target,
                     }),
+                    extensions: Extensions::default(),
                 })],
                 original_data,
                 extensions: Extensions {
@@ -1272,6 +1289,7 @@ fn tms_returned_doc(
                         local_name: "hash".to_string(),
                         value: "aaaa".to_string(),
                     }],
+                    content: Vec::new(),
                 },
             }],
             extensions: Extensions {
@@ -1281,6 +1299,7 @@ fn tms_returned_doc(
                     local_name: "scope-id".to_string(),
                     value: "0x01".to_string(),
                 }],
+                content: Vec::new(),
             },
         }],
         extensions: Extensions::default(),
@@ -1605,6 +1624,7 @@ fn foreign_sm_em_spanned_text_survives_export_import_roundtrip() {
             InlineElement::Text("le monde".to_string()),
             InlineElement::Em(xliff2::Em {
                 start_ref: "a1".to_string(),
+                extensions: xliff2::Extensions::default(),
             }),
             InlineElement::Text("!".to_string()),
         ],

@@ -179,6 +179,7 @@ mod tests {
     #[test]
     fn round_trip_metadata_cdata_value() {
         let ext = Extensions {
+            content: Vec::new(),
             elements: vec![ExtensionElement {
                 namespace: METADATA_NS.to_owned(),
                 local_name: "metadata".to_owned(),
@@ -220,6 +221,7 @@ mod tests {
     #[test]
     fn round_trip_metadata_mixed_text_and_cdata_value() {
         let ext = Extensions {
+            content: Vec::new(),
             elements: vec![ExtensionElement {
                 namespace: METADATA_NS.to_owned(),
                 local_name: "metadata".to_owned(),

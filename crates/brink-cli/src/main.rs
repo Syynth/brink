@@ -358,9 +358,14 @@ discharge its own diagnostic, 2 usage/IO error.")]
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    // Without `RUST_LOG`, a compile also says what it warns about.
+    // Without `RUST_LOG`, these also say what they warn about.
     let level = match &cli.command {
-        Some(Commands::Compile { .. }) => LevelFilter::WARN,
+        Some(
+            Commands::Compile { .. }
+            | Commands::CompileLocale { .. }
+            | Commands::RegenerateXliff { .. }
+            | Commands::MigrateXliff { .. },
+        ) => LevelFilter::WARN,
         _ => LevelFilter::ERROR,
     };
     let filter = EnvFilter::builder().with_default_directive(level.into());
@@ -816,6 +821,15 @@ fn run_export_xliff(
     Ok(())
 }
 
+/// A translation tool can put tags into a line that brink doesn't know. They
+/// are left out, and only the translator can tell whether that is fine.
+fn warn_about_dropped_tags(doc: &xliff2::Document) -> Result<(), brink_intl::IntlError> {
+    for tag in brink_intl::dropped_tags(doc)? {
+        tracing::warn!("{tag}");
+    }
+    Ok(())
+}
+
 fn run_compile_locale(
     base: &std::path::Path,
     xliff: &std::path::Path,
@@ -825,6 +839,7 @@ fn run_compile_locale(
     let base_bytes = std::fs::read(base)?;
     let xliff_text = std::fs::read_to_string(xliff)?;
     let doc = xliff2::read::read_xliff(&xliff_text)?;
+    warn_about_dropped_tags(&doc)?;
     let inkl_bytes = brink_intl::compile_locale_xliff(&base_bytes, &doc, locale)?;
     std::fs::write(output, &inkl_bytes)?;
     Ok(())
@@ -842,6 +857,7 @@ fn run_regenerate_xliff(
 
     let existing_text = std::fs::read_to_string(existing)?;
     let existing_doc = xliff2::read::read_xliff(&existing_text)?;
+    warn_about_dropped_tags(&existing_doc)?;
 
     let merged_doc = brink_intl::regenerate_locale(&data, index.checksum, src_lang, &existing_doc)?;
     let xml = xliff2::write::to_string(&merged_doc)?;

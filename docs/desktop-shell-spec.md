@@ -675,6 +675,10 @@ temp-write-then-rename (#2445), so a process killed mid-write this way can
 still lose the interrupted save, but it can no longer leave a half-written
 file on disk — the loss is of the last edit, not of file integrity.
 
+A process killed between the write and the rename leaves the temp file behind.
+`list_files` deletes such a file once it is a day old, going by the time in its
+name (#2957). The backup ring is written the same way (#2956).
+
 **Close Project carries the same redispatch discipline as quit (#2444).**
 `closeProject` (`main.tsx`) tears down the open project on an explicit
 Close, on reopen (`openProject` always calls it first), and on the D3

@@ -6,10 +6,12 @@
 //! compiles; `scripts/check-integration-tests.mjs` fails on one.
 
 mod compile_locale;
+mod dropped_tags;
 mod export_lines;
 mod json_roundtrip;
 mod regenerate;
 mod regenerate_snapshots;
 mod rename_identity;
 mod slot_validation;
+mod split_lines;
 mod xliff_roundtrip;

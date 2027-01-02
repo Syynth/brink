@@ -37,6 +37,11 @@ the intl tooling.)
    brink compile-locale --base story.inkb --xliff story.es.xlf --locale es -o story.es.inkl
    ```
 
+   A translation tool can put tags of its own into a line, such as
+   `<x:nbsp/>`. brink can't know what they stand for and leaves them out. It
+   warns about each one and names the line, so you can check whether something
+   is missing.
+
 4. **Regenerate**: after the source changes and you recompile, diff the new
    `.inkb` against the existing XLIFF — preserving human translations while
    updating machine-managed fields (original text, context). Content-hash

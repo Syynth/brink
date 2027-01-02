@@ -39,14 +39,21 @@ pub fn collect_empty_ext_element(
     attrs: &Attributes,
     ext: &mut Extensions,
 ) -> Result<(), Xliff2Error> {
-    let attributes = read_ext_attrs(attrs)?;
-    ext.elements.push(ExtensionElement {
+    ext.elements.push(empty_ext_element(local_name, attrs)?);
+    Ok(())
+}
+
+/// An extension element without content.
+pub fn empty_ext_element(
+    local_name: &str,
+    attrs: &Attributes,
+) -> Result<ExtensionElement, Xliff2Error> {
+    Ok(ExtensionElement {
         namespace: String::new(),
         local_name: local_name.to_owned(),
-        attributes,
+        attributes: read_ext_attrs(attrs)?,
         children: Vec::new(),
-    });
-    Ok(())
+    })
 }
 
 fn read_ext_element(
@@ -55,6 +62,18 @@ fn read_ext_element(
     reader: &mut Reader<&[u8]>,
 ) -> Result<ExtensionElement, Xliff2Error> {
     let attributes = read_ext_attrs(attrs)?;
+    let children = read_ext_nodes(reader)?;
+
+    Ok(ExtensionElement {
+        namespace: String::new(),
+        local_name: local_name.to_owned(),
+        attributes,
+        children,
+    })
+}
+
+/// Read everything up to the end of the element whose start was just read.
+fn read_ext_nodes(reader: &mut Reader<&[u8]>) -> Result<Vec<ExtensionNode>, Xliff2Error> {
     let mut children = Vec::new();
 
     loop {
@@ -82,13 +101,8 @@ fn read_ext_element(
             }
             Event::Empty(e) => {
                 let child_name = super::raw_name(&e);
-                let child_attrs = read_ext_attrs(&e.attributes())?;
-                children.push(ExtensionNode::Element(ExtensionElement {
-                    namespace: String::new(),
-                    local_name: child_name,
-                    attributes: child_attrs,
-                    children: Vec::new(),
-                }));
+                let child = empty_ext_element(&child_name, &e.attributes())?;
+                children.push(ExtensionNode::Element(child));
             }
             Event::End(_) => break,
             Event::Eof => return Err(Xliff2Error::UnexpectedEof),
@@ -96,12 +110,22 @@ fn read_ext_element(
         }
     }
 
-    Ok(ExtensionElement {
-        namespace: String::new(),
-        local_name: local_name.to_owned(),
-        attributes,
-        children,
-    })
+    Ok(children)
+}
+
+/// Read what is inside an inline element that should be empty. Spaces alone
+/// don't count.
+pub fn read_stray_content(
+    reader: &mut Reader<&[u8]>,
+    ext: &mut Extensions,
+) -> Result<(), Xliff2Error> {
+    let nodes = read_ext_nodes(reader)?;
+    let blank =
+        |node: &ExtensionNode| matches!(node, ExtensionNode::Text(t) if t.trim().is_empty());
+    if !nodes.iter().all(blank) {
+        ext.content = nodes;
+    }
+    Ok(())
 }
 
 /// Append `text` to the extension children, merging into a trailing text node so
@@ -122,7 +146,7 @@ fn read_ext_attrs(attrs: &Attributes) -> Result<Vec<(String, String)>, Xliff2Err
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?.to_owned();
-        let val = std::str::from_utf8(&attr.value)?.to_owned();
+        let val = super::attr_value(&attr)?.into_owned();
         // Preserve xmlns declarations for round-trip fidelity
         result.push((key, val));
     }

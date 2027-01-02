@@ -15,9 +15,7 @@ use super::extensions;
 /// The `Event::Start`/`Event::Empty` matches below are exhaustive over
 /// XLIFF 2.0's *closed* inline-markup vocabulary (Core, §5.4-§5.6):
 /// `<ph>`, `<pc>`, `<sc>`/`<ec>`, `<mrk>`, `<sm>`/`<em>`, and `<cp>` (the
-/// standalone code-point escape, `Event::Empty` only — `<cp>` has no
-/// content model to speak of, so a `<cp>…</cp>` form is not legal XLIFF and
-/// is not handled as a `Start`). Nothing else is a member of that
+/// standalone code-point escape). Nothing else is a member of that
 /// vocabulary; XLIFF 2.0 has no extensibility point that adds a *new*
 /// inline element name to `<source>`/`<target>` content — mixing in
 /// anything else is only legal through the Extensions mechanism (§10), and
@@ -40,12 +38,9 @@ use super::extensions;
 ///   #1821's foreign-`<mrk>` arm does one layer up in `brink-intl`, and
 ///   for the same reason: the wrapper is not brink content, but what it
 ///   wraps is.
-/// - **`Event::Empty`** (a self-closing name, attributes only): still
-///   ignored. This one is a deliberate no-op, not an oversight — an empty
-///   element is, by XML's own grammar, incapable of carrying character
-///   data, so there is no text this arm could ever discard. It is the
-///   direct analog of the foreign `<sc>`/`<ec>`/`<sm>`/`<em>` "ignore"
-///   arms in `elements_to_parts`, which rest on the identical premise.
+/// - **`Event::Empty`** (or a name with nothing in its body): kept as an
+///   [`InlineElement::Unknown`]. It has no text, but its attributes can stand
+///   for some, such as `<x:nbsp/>` or `<x:char code="…"/>` (#2943).
 pub fn read_inline_content(
     reader: &mut Reader<&[u8]>,
     end_tag: &str,
@@ -97,6 +92,10 @@ pub fn read_inline_content(
                     "em" => {
                         elements.push(InlineElement::Em(read_em_start(&e.attributes(), reader)?));
                     }
+                    "cp" => {
+                        elements.push(read_cp_empty(&e.attributes())?);
+                        elements.extend(read_inline_content(reader, "cp")?);
+                    }
                     // Not a known XLIFF 2.0 inline element — TMS extension
                     // markup wrapping content brink still must not lose.
                     // Recurse on the wrapper's own end tag and splice its
@@ -108,7 +107,11 @@ pub fn read_inline_content(
                     // yields two `Text` elements where the rest of this
                     // function would have merged them into one.
                     _ => {
-                        for child in read_inline_content(reader, &name)? {
+                        let children = read_inline_content(reader, &name)?;
+                        if children.is_empty() {
+                            elements.push(read_unknown(&e)?);
+                        }
+                        for child in children {
                             match child {
                                 InlineElement::Text(text) => push_text(&mut elements, &text),
                                 other => elements.push(other),
@@ -126,11 +129,7 @@ pub fn read_inline_content(
                     "sm" => elements.push(InlineElement::Sm(read_sm_empty(&e.attributes())?)),
                     "em" => elements.push(InlineElement::Em(read_em_empty(&e.attributes())?)),
                     "cp" => elements.push(read_cp_empty(&e.attributes())?),
-                    // Not a known XLIFF 2.0 inline element, and self-closing:
-                    // an empty element cannot carry character data (XML's
-                    // own grammar forbids it), so there is no text to lose
-                    // by ignoring it (#1824).
-                    _ => {}
+                    _ => elements.push(read_unknown(&e)?),
                 }
             }
             Event::End(e) if super::local_name_end(&e) == end_tag => break,
@@ -140,6 +139,13 @@ pub fn read_inline_content(
     }
 
     Ok(elements)
+}
+
+fn read_unknown(e: &quick_xml::events::BytesStart) -> Result<InlineElement, Xliff2Error> {
+    Ok(InlineElement::Unknown(extensions::empty_ext_element(
+        &super::raw_name(e),
+        &e.attributes(),
+    )?))
 }
 
 /// Append `text` to the inline element list, merging into a trailing text node so
@@ -166,7 +172,8 @@ fn read_ph_attrs(attrs: &Attributes) -> Result<Ph, Xliff2Error> {
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = super::attr_value(&attr)?;
+        let val = val.as_ref();
         match key {
             "id" => id = Some(val.to_owned()),
             "dataRef" => data_ref = Some(val.to_owned()),
@@ -197,9 +204,8 @@ fn read_ph_empty(attrs: &Attributes) -> Result<Ph, Xliff2Error> {
 }
 
 fn read_ph_start(attrs: &Attributes, reader: &mut Reader<&[u8]>) -> Result<Ph, Xliff2Error> {
-    let ph = read_ph_attrs(attrs)?;
-    // <ph> should not have child elements in practice, but consume until end tag
-    super::skip_element(reader)?;
+    let mut ph = read_ph_attrs(attrs)?;
+    extensions::read_stray_content(reader, &mut ph.extensions)?;
     Ok(ph)
 }
 
@@ -213,7 +219,8 @@ fn read_pc(attrs: &Attributes, reader: &mut Reader<&[u8]>) -> Result<Pc, Xliff2E
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = super::attr_value(&attr)?;
+        let val = val.as_ref();
         match key {
             "id" => id = Some(val.to_owned()),
             "dataRefStart" => data_ref_start = Some(val.to_owned()),
@@ -253,7 +260,8 @@ fn read_sc_attrs(attrs: &Attributes) -> Result<Sc, Xliff2Error> {
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = super::attr_value(&attr)?;
+        let val = val.as_ref();
         match key {
             "id" => id = Some(val.to_owned()),
             "dataRef" => data_ref = Some(val.to_owned()),
@@ -288,8 +296,8 @@ fn read_sc_empty(attrs: &Attributes) -> Result<Sc, Xliff2Error> {
 }
 
 fn read_sc_start(attrs: &Attributes, reader: &mut Reader<&[u8]>) -> Result<Sc, Xliff2Error> {
-    let sc = read_sc_attrs(attrs)?;
-    super::skip_element(reader)?;
+    let mut sc = read_sc_attrs(attrs)?;
+    extensions::read_stray_content(reader, &mut sc.extensions)?;
     Ok(sc)
 }
 
@@ -308,7 +316,8 @@ fn read_ec_attrs(attrs: &Attributes) -> Result<Ec, Xliff2Error> {
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = super::attr_value(&attr)?;
+        let val = val.as_ref();
         match key {
             "startRef" => start_ref = Some(val.to_owned()),
             "id" => id = Some(val.to_owned()),
@@ -342,8 +351,8 @@ fn read_ec_empty(attrs: &Attributes) -> Result<Ec, Xliff2Error> {
 }
 
 fn read_ec_start(attrs: &Attributes, reader: &mut Reader<&[u8]>) -> Result<Ec, Xliff2Error> {
-    let ec = read_ec_attrs(attrs)?;
-    super::skip_element(reader)?;
+    let mut ec = read_ec_attrs(attrs)?;
+    extensions::read_stray_content(reader, &mut ec.extensions)?;
     Ok(ec)
 }
 
@@ -358,7 +367,8 @@ fn read_mrk(attrs: &Attributes, reader: &mut Reader<&[u8]>) -> Result<Mrk, Xliff
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = super::attr_value(&attr)?;
+        let val = val.as_ref();
         match key {
             "id" => id = Some(val.to_owned()),
             "translate" => translate = Some(parse_yes_no(val)?),
@@ -398,7 +408,8 @@ fn read_sm_attrs(attrs: &Attributes) -> Result<Sm, Xliff2Error> {
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = super::attr_value(&attr)?;
+        let val = val.as_ref();
         match key {
             "id" => id = Some(val.to_owned()),
             "translate" => translate = Some(parse_yes_no(val)?),
@@ -429,20 +440,23 @@ fn read_sm_empty(attrs: &Attributes) -> Result<Sm, Xliff2Error> {
 }
 
 fn read_sm_start(attrs: &Attributes, reader: &mut Reader<&[u8]>) -> Result<Sm, Xliff2Error> {
-    let sm = read_sm_attrs(attrs)?;
-    super::skip_element(reader)?;
+    let mut sm = read_sm_attrs(attrs)?;
+    extensions::read_stray_content(reader, &mut sm.extensions)?;
     Ok(sm)
 }
 
 fn read_em_attrs(attrs: &Attributes) -> Result<Em, Xliff2Error> {
     let mut start_ref = None;
+    let mut ext = Extensions::default();
 
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
-        if key == "startRef" {
-            start_ref = Some(val.to_owned());
+        let val = super::attr_value(&attr)?;
+        let val = val.as_ref();
+        match key {
+            "startRef" => start_ref = Some(val.to_owned()),
+            _ => extensions::collect_ext_attribute(key, val, &mut ext),
         }
     }
 
@@ -451,7 +465,10 @@ fn read_em_attrs(attrs: &Attributes) -> Result<Em, Xliff2Error> {
         attribute: "startRef".to_owned(),
     })?;
 
-    Ok(Em { start_ref })
+    Ok(Em {
+        start_ref,
+        extensions: ext,
+    })
 }
 
 fn read_em_empty(attrs: &Attributes) -> Result<Em, Xliff2Error> {
@@ -459,8 +476,8 @@ fn read_em_empty(attrs: &Attributes) -> Result<Em, Xliff2Error> {
 }
 
 fn read_em_start(attrs: &Attributes, reader: &mut Reader<&[u8]>) -> Result<Em, Xliff2Error> {
-    let em = read_em_attrs(attrs)?;
-    super::skip_element(reader)?;
+    let mut em = read_em_attrs(attrs)?;
+    extensions::read_stray_content(reader, &mut em.extensions)?;
     Ok(em)
 }
 
@@ -481,7 +498,8 @@ fn read_cp_empty(attrs: &Attributes) -> Result<InlineElement, Xliff2Error> {
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = super::attr_value(&attr)?;
+        let val = val.as_ref();
         if key == "hex" {
             hex = Some(val.to_owned());
         }

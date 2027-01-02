@@ -2,15 +2,23 @@ mod extensions;
 mod inline;
 
 use quick_xml::Writer;
+use quick_xml::events::attributes::Attribute;
 use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
 use std::io::Write;
 
 use crate::XLIFF_NS;
 use crate::error::Xliff2Error;
 use crate::model::{
-    AppliesTo, Content, DataEntry, Document, File, Group, Ignorable, Note, OriginalData, Segment,
-    Skeleton, State, SubUnit, Unit,
+    AppliesTo, Content, DataEntry, Document, File, Group, Ignorable, InlineElement, Note,
+    OriginalData, Segment, Skeleton, State, SubUnit, Unit,
 };
+
+/// One inline element as it is written in a document.
+pub fn inline_to_string(element: &InlineElement) -> Result<String, Xliff2Error> {
+    let mut xml = Vec::new();
+    inline::write_inline_elements(std::slice::from_ref(element), &mut Writer::new(&mut xml))?;
+    Ok(String::from_utf8_lossy(&xml).into_owned())
+}
 
 /// Serialize a `Document` to XLIFF 2.0 XML, writing to the given writer.
 pub fn write_xliff<W: Write>(doc: &Document, writer: W) -> Result<(), Xliff2Error> {
@@ -45,11 +53,21 @@ pub fn to_string(doc: &Document) -> Result<String, Xliff2Error> {
     String::from_utf8(buf).map_err(|e| Xliff2Error::Utf8(e.utf8_error()))
 }
 
+/// Adds an attribute with any text in it. A line break or a tab is read as a
+/// space unless it is written as a character reference.
+fn push_text_attribute(elem: &mut BytesStart, name: &str, value: &str) {
+    let escaped = quick_xml::escape::escape(value)
+        .replace('\n', "&#10;")
+        .replace('\r', "&#13;")
+        .replace('\t', "&#9;");
+    elem.push_attribute(Attribute::from((name.as_bytes(), escaped.as_bytes())));
+}
+
 fn write_file<W: Write>(file: &File, w: &mut Writer<W>) -> Result<(), Xliff2Error> {
     let mut elem = BytesStart::new("file");
     elem.push_attribute(("id", file.id.as_str()));
     if let Some(ref orig) = file.original {
-        elem.push_attribute(("original", orig.as_str()));
+        push_text_attribute(&mut elem, "original", orig);
     }
     extensions::write_ext_attributes(&file.extensions, &mut elem);
     w.write_event(Event::Start(elem))?;
@@ -129,7 +147,7 @@ fn write_group<W: Write>(group: &Group, w: &mut Writer<W>) -> Result<(), Xliff2E
     let mut elem = BytesStart::new("group");
     elem.push_attribute(("id", group.id.as_str()));
     if let Some(ref name) = group.name {
-        elem.push_attribute(("name", name.as_str()));
+        push_text_attribute(&mut elem, "name", name);
     }
     extensions::write_ext_attributes(&group.extensions, &mut elem);
     w.write_event(Event::Start(elem))?;
@@ -152,7 +170,7 @@ fn write_unit<W: Write>(unit: &Unit, w: &mut Writer<W>) -> Result<(), Xliff2Erro
     let mut elem = BytesStart::new("unit");
     elem.push_attribute(("id", unit.id.as_str()));
     if let Some(ref name) = unit.name {
-        elem.push_attribute(("name", name.as_str()));
+        push_text_attribute(&mut elem, "name", name);
     }
     if let Some(translate) = unit.translate {
         elem.push_attribute(("translate", if translate { "yes" } else { "no" }));
@@ -213,12 +231,15 @@ fn write_segment<W: Write>(seg: &Segment, w: &mut Writer<W>) -> Result<(), Xliff
     if let Some(ref sub) = seg.sub_state {
         elem.push_attribute(("subState", sub.as_str()));
     }
+    extensions::write_ext_attributes(&seg.extensions, &mut elem);
     w.write_event(Event::Start(elem))?;
 
     write_content("source", &seg.source, w)?;
     if let Some(ref target) = seg.target {
         write_content("target", target, w)?;
     }
+
+    extensions::write_ext_elements(&seg.extensions, w)?;
 
     w.write_event(Event::End(BytesEnd::new("segment")))?;
     Ok(())
@@ -229,12 +250,15 @@ fn write_ignorable<W: Write>(ign: &Ignorable, w: &mut Writer<W>) -> Result<(), X
     if let Some(ref id) = ign.id {
         elem.push_attribute(("id", id.as_str()));
     }
+    extensions::write_ext_attributes(&ign.extensions, &mut elem);
     w.write_event(Event::Start(elem))?;
 
     write_content("source", &ign.source, w)?;
     if let Some(ref target) = ign.target {
         write_content("target", target, w)?;
     }
+
+    extensions::write_ext_elements(&ign.extensions, w)?;
 
     w.write_event(Event::End(BytesEnd::new("ignorable")))?;
     Ok(())

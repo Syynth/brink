@@ -6883,3 +6883,15 @@
 - **WHAT:** The last step of `docs/live-project-plan.md`. `compile_path`, `compile_path_with_options`, `compile` and `compile_with_options` in `brink-compiler` open a project and compile it like `brink compile` does. They used to be a route of their own, which only the tests could call (the `test-util` feature). `brink-driver`, that feature and the analysis of a part of a project (`subset_analysis_query`) are deleted. `check-layers.mjs` fails if a crate other than `brink-db` generates code or makes a `ProjectDb` outside its tests.
 - **WHY:** The ink test suite tested code that no program ran, so a mistake in the real route could pass it. The book already told people to call `compile_path` (#2175).
 - **What changes for a caller:** these functions read `brink.toml`, and a `.brink` story has the standard library. An `INCLUDE` of a file outside the project's folder is an error, a missing or circular one is a diagnostic on its line (E202, E203), and a missing main file is `CompileError::Blocked`. A test that needs a setting which disagrees with `brink.toml` changes the file.
+
+## Work that got lost without a word (#2956, #2957, #2943, #2944, #3996)
+- **WHEN:** 2027-01-02
+- **PROJECT:** brink
+- **SYSTEM:** brink-desktop (`src-tauri`), xliff2, brink-intl, brink-cli, brink-web
+- **SCOPE:** moderate
+- **WHAT:** Two rulings by the maintainer. The desktop app deletes the temporary file of an interrupted save once it is at least a day old, when the project's files are listed. A tag in a translated line that brink doesn't know is left out of the game, with a warning that names the line and the tag. It is not an error.
+- **WHY:** The temporary file can hold text that was being saved when the app was killed, so there is a day to find it. An unknown tag can stand for text, such as `<x:nbsp/>`, but brink can't know what it means, and one such tag shouldn't stop a whole translation.
+- **How a leftover is recognised:** by its exact name, `.<name>.tmp.<process>.<time>.<number>`, and by the time in that name. Folders that the listing skips aren't touched, and neither are links.
+- **Annotations are not named.** `<mrk>`, `<sm>` and `<em>` say something about the text and aren't part of it. The text inside an unknown tag is kept (#1824), so only tags without text count.
+- **A line in several segments (#3996):** brink joins them, each with its translation, or with its source if it has none. The line's state is the one of the segment that is furthest behind.
+- **Not covered:** a power cut. A save or a backup is complete or absent if the app dies, but brink doesn't wait until the disk has written it.
