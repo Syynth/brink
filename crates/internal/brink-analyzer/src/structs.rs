@@ -1779,6 +1779,7 @@ mod tests {
                 (std_file, &std_manifest, checks),
             ],
             &modules,
+            &crate::Stories::default(),
         );
         assert!(
             diag.is_empty(),

@@ -20,6 +20,7 @@ mod conversions;
 mod determinism;
 mod dialect_gate;
 mod divert_value;
+mod duplicates;
 mod effects_assertions;
 mod external_check;
 mod fn_values;
@@ -94,7 +95,7 @@ pub use infer::{
     referenced_globals, root_content_def_id, scc_graph, solve_scc, solve_scc_effects, unify,
     unify_all,
 };
-pub use manifest::{ModuleMap, ResolvedModule, local_definition_id};
+pub use manifest::{ModuleMap, ResolvedModule, Stories, local_definition_id};
 pub use native_admission::validate_native_accept_list;
 pub use native_choice_dead_end::check as check_native_choice_dead_end;
 pub use no_world_reads::check as no_world_reads_diagnostics;
@@ -230,8 +231,9 @@ pub fn symbol_index(files: &[(FileId, &SymbolManifest)]) -> (Arc<SymbolIndex>, V
 pub fn symbol_index_with_modules(
     files: &[(FileId, &SymbolManifest, Checks)],
     modules: &ModuleMap,
+    stories: &Stories,
 ) -> (Arc<SymbolIndex>, Vec<Diagnostic>) {
-    let (index, diagnostics) = manifest::merge_manifests_with_modules(files, modules);
+    let (index, diagnostics) = manifest::merge_manifests_with_modules(files, modules, stories);
     (Arc::new(index), diagnostics)
 }
 
@@ -298,7 +300,8 @@ pub fn analyze_with(
         .iter()
         .map(|&(id, _hir, manifest)| (id, manifest, checks))
         .collect();
-    let (index, mut diagnostics) = symbol_index_with_modules(&manifest_inputs, &modules);
+    let (index, mut diagnostics) =
+        symbol_index_with_modules(&manifest_inputs, &modules, &Stories::default());
     let mut resolutions = ResolutionMap::new();
     let mut scopes: BTreeMap<FileId, ImportScope> = BTreeMap::new();
     for &(file_id, hir, manifest) in files {
@@ -1206,7 +1209,8 @@ mod tests {
         checks: Checks,
     ) -> super::AnalysisResult {
         let manifest_inputs: Vec<_> = files.iter().map(|&(id, _hir, m)| (id, m, checks)).collect();
-        let (index, mut diagnostics) = super::symbol_index_with_modules(&manifest_inputs, modules);
+        let (index, mut diagnostics) =
+            super::symbol_index_with_modules(&manifest_inputs, modules, &super::Stories::default());
         let mut resolutions = brink_ir::ResolutionMap::new();
         let mut scopes = std::collections::BTreeMap::new();
         for &(file_id, hir, manifest) in files {

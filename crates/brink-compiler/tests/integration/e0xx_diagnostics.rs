@@ -402,32 +402,51 @@ fn e021_inline_sequence_without_branches() {
 
 // ─── Cross-file analysis (E022–E027) ─────────────────────────────────
 
+/// Two places in the story with one name have one id, so this never compiled.
+/// It was the compiler's internal error `E060` (#3983).
 #[test]
-fn e022_duplicate_knot_warns() {
-    let source = "== k ==\nA\n-> END\n== k ==\nB\n-> END\n-> k\n";
-    // E022 itself is still warning-severity — the analyzer accepts a
-    // duplicate knot name and keeps going. But both same-named knots still
-    // lower to their own container, each addressed by that shared name, so
-    // they collide on `DefinitionId` — a second, source-reachable instance
-    // of the exact #1504-class landmine (#1504's collision was cross-file
-    // and anonymous; this one is same-file and named, but it is still two
-    // containers assigned one id). Before #1673 this silently compiled to a
-    // broken `StoryData` (the linker's last-write-wins address map dropped
-    // one knot's body); now the #1673 codegen-boundary guard trips E060 and
-    // the whole compile fails loudly instead. Whether E022 itself should be
-    // promoted to a hard error (giving a more precise source span than
-    // E060's compiler-internal one) is a separate design question, not
-    // decided here.
-    let err = compile(source, default_options())
-        .map(|_| ())
-        .expect_err("duplicate knot names collide on DefinitionId and now trip the #1673 guard");
-    let diags = errors_of(err);
-    // The warning still points at the *second* definition's name.
-    assert_code_at_nth(&diags, DiagnosticCode::E022, source, "== k ==", 1);
-    assert!(
-        diags.iter().any(|d| d.code == DiagnosticCode::E060),
-        "expected the #1673 duplicate-DefinitionId guard (E060) alongside E022: {diags:#?}"
-    );
+fn e022_duplicate_knot_stitch_or_label() {
+    for (source, at, message) in [
+        (
+            "-> k\n== k ==\nA\n-> END\n== k ==\nB\n-> END\n",
+            ("== k ==", 1),
+            "duplicate knot definition: `k`",
+        ),
+        (
+            "-> k\n== k ==\nA\n-> END\n= s\nB\n-> END\n= s\nC\n-> END\n",
+            ("= s", 1),
+            "duplicate stitch definition: `k.s`",
+        ),
+        (
+            "- (l) a\n- (l) b\n-> END\n",
+            ("(l)", 1),
+            "duplicate label definition: `l`",
+        ),
+        (
+            "-> k\n== k ==\n* (l) a\n* (l) b\n- -> END\n",
+            ("(l)", 1),
+            "duplicate label definition: `k.l`",
+        ),
+        (
+            "-> k\n== k ==\n- (s) a\n-> s\n= s\nB\n-> END\n",
+            ("= s", 0),
+            "stitch `k.s` has the name of a label",
+        ),
+        (
+            "- (k) a\n-> k\n== k ==\nB\n-> END\n",
+            ("== k ==", 0),
+            "knot `k` has the name of a label",
+        ),
+    ] {
+        let err = compile(source, default_options()).map(|_| ()).unwrap_err();
+        let diags = errors_of(err);
+        assert_code_at_nth(&diags, DiagnosticCode::E022, source, at.0, at.1);
+        let errors = diags.iter().map(|d| (d.code, d.message.as_str()));
+        let errors: Vec<_> = errors
+            .filter(|(code, _)| *code != DiagnosticCode::E033)
+            .collect();
+        assert_eq!(errors, [(DiagnosticCode::E022, message)], "{source}");
+    }
 }
 
 #[test]

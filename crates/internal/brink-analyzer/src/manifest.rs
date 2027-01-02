@@ -57,6 +57,24 @@ pub struct ResolvedModule {
 /// modules) hash by bare name — byte-identical to the pre-modules scheme.
 pub type ModuleMap = BTreeMap<FileId, ResolvedModule>;
 
+/// The stories that each `.ink` file is part of, by their main files: the ones
+/// that reach it by `INCLUDE`. One folder can hold several stories, and a name
+/// is only taken within its own (#3983).
+///
+/// A file that isn't in here is in one story with all others like it. That's
+/// so for `.brink` modules.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Stories(pub BTreeMap<FileId, BTreeSet<FileId>>);
+
+impl Stories {
+    pub(crate) fn of(&self, file: FileId) -> Vec<Option<FileId>> {
+        match self.0.get(&file) {
+            Some(mains) => mains.iter().copied().map(Some).collect(),
+            None => vec![None],
+        }
+    }
+}
+
 /// Merge per-file symbol manifests into a unified symbol index.
 ///
 /// Returns the index and any diagnostics (e.g. duplicate definitions).
@@ -68,7 +86,7 @@ pub fn merge_manifests(files: &[(FileId, &SymbolManifest)]) -> (SymbolIndex, Vec
         .iter()
         .map(|&(id, m)| (id, m, crate::test_support::STRICT_INK))
         .collect();
-    merge_manifests_with_modules(&files, &ModuleMap::new())
+    merge_manifests_with_modules(&files, &ModuleMap::new(), &Stories::default())
 }
 
 /// Merge per-file symbol manifests, qualifying `DefinitionId`s by each
@@ -85,13 +103,15 @@ pub fn merge_manifests(files: &[(FileId, &SymbolManifest)]) -> (SymbolIndex, Vec
 /// "Cross-module name collisions" 2026-07-14). Both definitions go into the
 /// index, and [`crate::ImportScope`] picks the one a file imported. A
 /// duplicate in one module, or one that involves a file with no declared
-/// module, still warns (`E022`/`E023`/`E026`) and drops the later definition.
+/// module, is a diagnostic (`E022`/`E023`/`E026`) if the files are in one of the
+/// same `stories`, and the later definition isn't in the index.
 pub fn merge_manifests_with_modules(
     files: &[(FileId, &SymbolManifest, Checks)],
     modules: &ModuleMap,
+    stories: &Stories,
 ) -> (SymbolIndex, Vec<Diagnostic>) {
     let mut index = SymbolIndex::default();
-    let mut diagnostics = Vec::new();
+    let mut diagnostics = crate::duplicates::check(files, modules, stories);
     let mut aliases = Vec::new();
     let names_per_module: BTreeSet<FileId> = files
         .iter()
@@ -161,22 +181,12 @@ fn insert_file_symbols(
     manifest: &SymbolManifest,
     names_per_module: &BTreeSet<FileId>,
 ) {
-    use DiagnosticCode::{E022, E023, E026};
     use SymbolKind::{Constant, External, Knot, Label, List, ListItem, Stitch, Struct, Variable};
 
-    let groups: [(&[brink_ir::DeclaredSymbol], SymbolKind, DiagnosticCode); 9] = [
-        (&manifest.knots, Knot, E022),
-        (&manifest.stitches, Stitch, E022),
-        (&manifest.variables, Variable, E023),
-        (&manifest.constants, Constant, E023),
-        (&manifest.lists, List, E023),
-        (&manifest.structs, Struct, E023),
-        (&manifest.externals, External, E023),
-        (&manifest.labels, Label, E022),
-        (&manifest.list_items, ListItem, E026),
-    ];
-    for (syms, kind, dup_code) in groups {
-        for sym in syms {
+    for kind in [
+        Knot, Stitch, Variable, Constant, List, Struct, External, Label, ListItem,
+    ] {
+        for sym in manifest.declared(kind) {
             insert_symbol(
                 index,
                 diagnostics,
@@ -184,7 +194,6 @@ fn insert_file_symbols(
                 module,
                 sym,
                 kind,
-                dup_code,
                 names_per_module,
             );
         }
@@ -331,12 +340,11 @@ fn past_names(
 /// Returns `true` when `existing`/`new_module` are such a cross-declared-
 /// module pair (so the caller must let both coexist — no diagnostic, no
 /// skip). A duplicate *within* one declared module, or involving any
-/// undeclared/legacy file, returns `false` — the ordinary inklecate-compat
-/// redefinition warning (`E022`/`E023`/`E026`) still applies and the later
-/// definition is still dropped.
+/// undeclared/legacy file, returns `false`: it is an ordinary duplicate
+/// (`E022`/`E023`/`E026`), and the later definition is dropped.
 ///
 /// Whether the two files may do this at all is [`Checks::names_per_module`].
-fn is_cross_declared_module_collision(
+pub(crate) fn is_cross_declared_module_collision(
     existing_module: Option<&str>,
     new_module: Option<&str>,
 ) -> bool {
@@ -346,10 +354,6 @@ fn is_cross_declared_module_collision(
     )
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "internal helper threading file/module context + the per-kind duplicate code + the checks through one insertion; splitting further would just re-bundle these into an ad-hoc struct for no clarity gain"
-)]
 fn insert_symbol(
     index: &mut SymbolIndex,
     diagnostics: &mut Vec<Diagnostic>,
@@ -357,38 +361,24 @@ fn insert_symbol(
     module: ModuleCtx<'_>,
     sym: &brink_ir::DeclaredSymbol,
     kind: SymbolKind,
-    dup_code: DiagnosticCode,
     names_per_module: &BTreeSet<FileId>,
 ) {
-    // Duplicate handling. A same-name/same-kind definition already in the
-    // index is normally an inklecate-compat redefinition: we warn and drop
-    // the later one. The M-2d exception (issue #790): if *every* existing
-    // same-kind definition sits in a **different declared module** from this
-    // one, they are not duplicates at all — they coexist and import-scoped
-    // resolution disambiguates them per referring file. Only a *true*
-    // duplicate (same declared module, or the undeclared/legacy world, or
-    // strict-ink where declared modules cannot exist) still warns-and-skips.
-    if let Some(existing_ids) = index.by_name.get(&sym.name) {
-        let true_duplicate = existing_ids
+    // Of two with the same name, the index has the first ([`crate::duplicates`]
+    // reports the other). Two declared modules can each have one (issue #790):
+    // then it has both, and a file's imports pick the one it means.
+    let is_there = index.by_name.get(&sym.name).is_some_and(|existing| {
+        existing
             .iter()
             .filter_map(|id| index.symbols.get(id))
-            .filter(|info| info.kind == kind)
-            .find(|existing| {
+            .filter(|info| info.kind.definition_tag() == kind.definition_tag())
+            .any(|existing| {
                 !(names_per_module.contains(&existing.file)
                     && names_per_module.contains(&file)
                     && is_cross_declared_module_collision(existing.module.as_deref(), module.name))
-            });
-        if let Some(_existing) = true_duplicate {
-            diagnostics.push(Diagnostic {
-                file,
-                range: sym.range,
-                message: format!("{}: `{}`", dup_code.title(), sym.name),
-                code: dup_code,
-            });
-            return;
-        }
-        // Otherwise: only cross-declared-module homonyms exist — fall through
-        // and insert this definition alongside them.
+            })
+    });
+    if is_there {
+        return;
     }
 
     let tag = kind.definition_tag();
@@ -854,7 +844,7 @@ mod tests {
         checks: crate::Checks,
     ) -> (brink_ir::SymbolIndex, Vec<brink_ir::Diagnostic>) {
         let files: Vec<_> = files.iter().map(|&(id, m)| (id, m, checks)).collect();
-        merge_manifests_with_modules(&files, modules)
+        merge_manifests_with_modules(&files, modules, &super::Stories::default())
     }
 
     // ── M-1 identity gate (docs/modules-spec.md §5) ──────────────────

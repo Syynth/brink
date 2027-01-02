@@ -50,7 +50,6 @@ pub const CATEGORIES: &[(&str, &str)] = &[
     ("E031", "Functions & calls"),
     ("E176", "Functions & calls"),
     // Two things claiming one name.
-    ("E022", "Names & shadowing"),
     ("E023", "Names & shadowing"),
     ("E026", "Names & shadowing"),
     ("E035", "Names & shadowing"),

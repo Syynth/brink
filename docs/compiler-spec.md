@@ -151,7 +151,7 @@ For the compiler, `driver.discover()` is a single call that loads the entire pro
 
 `brink-driver` orchestrates analysis via `Driver::analyze()`, which calls `brink_analyzer::analyze()` on the cached HIR/manifest data. Analysis performs three responsibilities in sequence:
 
-1. **Merge manifests** (`manifest::merge_manifests`) — merge per-file symbol manifests into a unified `SymbolIndex`. Duplicate declarations emit warnings (E022/E023/E026) matching inklecate's permissive behavior (first-wins semantics). Names that shadow built-in functions emit E035 — see [E035](diagnostics/E035.md) for which symbol kinds shadow at which positions, including the call-site divergence between a shadowing knot/external (always wins) and a shadowing `VAR`/`CONST` (never wins a real call site).
+1. **Merge manifests** (`manifest::merge_manifests`) — merge per-file symbol manifests into a unified `SymbolIndex`. A second declaration with the same name in the same story is a duplicate (E022/E023/E026), and the index keeps the first. Which files make up a story is an input (`Stories`): one folder can hold several. Names that shadow built-in functions emit E035 — see [E035](diagnostics/E035.md) for which symbol kinds shadow at which positions, including the call-site divergence between a shadowing knot/external (always wins) and a shadowing `VAR`/`CONST` (never wins a real call site).
 2. **Resolve references** (`resolve::resolve_refs`) — name resolution: unresolved `Path` nodes → concrete `DefinitionId`s. Handles scope analysis (temp is function-scoped, VAR/CONST are global). Produces a `ResolutionMap` mapping source ranges to their resolved definitions. Resolution follows ink's hierarchical scoping: local stitches/labels first, then knots, then top-level, then labels by suffix match. Function call arity is checked (E031). A reference whose name also matches a built-in (the classic uppercase ink intrinsics, or the T1b stdlib names) still resolves to a real declared symbol first when one exists — the builtin-name check is a fallback tried only once every declared-symbol lookup has already failed, never a precondition on doing the lookup at all (issue #2856), per the "rules attach to resolved definitions, never names" ruling below. The reserved-name set itself is defined once, in `brink-ir` (`brink_ir::lir::is_builtin_function`/`is_t1b_stdlib_name`, Pass 4's "Built-in function recognition" below) — `resolve::is_builtin_function`/`is_t1b_stdlib_name` delegate to it rather than keeping their own copy, per the 2026-03-06 decision-log ruling and issue #2863.
 3. **Validate** (`validate::validate`) — structural validation passes over the HIR:
    - E029: choices in inline context (conditional/sequence) without explicit divert
@@ -430,7 +430,7 @@ through the real native driver.
 | [`E019`](diagnostics/E019.md) | RETIRED — the parser only builds a `CHOICE` node after seeing a bullet token, so a bullet-less choice CST... |
 | [`E020`](diagnostics/E020.md) | Inline conditional is missing a condition. |
 | [`E021`](diagnostics/E021.md) | Inline sequence has no branches. |
-| [`E022`](diagnostics/E022.md) | Duplicate knot definition. |
+| [`E022`](diagnostics/E022.md) | Two knots, stitches or labels with the same name. |
 | [`E023`](diagnostics/E023.md) | Duplicate variable/constant definition. |
 | [`E024`](diagnostics/E024.md) | Unresolved divert target. |
 | [`E025`](diagnostics/E025.md) | Unresolved variable reference. |

@@ -61,11 +61,11 @@ mod tests {
     fn per_code_flags_map_to_their_level() {
         let (lints, deny_warnings) = resolve_lint_overrides(
             &["E014".to_owned()],
-            &["E022".to_owned()],
+            &["E035".to_owned()],
             &["E027".to_owned()],
         );
         assert_eq!(lints.get("E014"), Some(&LintLevel::Deny));
-        assert_eq!(lints.get("E022"), Some(&LintLevel::Warn));
+        assert_eq!(lints.get("E035"), Some(&LintLevel::Warn));
         assert_eq!(lints.get("E027"), Some(&LintLevel::Allow));
         assert_eq!(deny_warnings, None);
     }

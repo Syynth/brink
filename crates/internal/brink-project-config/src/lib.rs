@@ -2636,13 +2636,13 @@ mod tests {
             [lints]
             E063 = "deny"
             E014 = "allow"
-            E022 = "warn"
+            E035 = "warn"
             "#,
         )
         .unwrap();
         assert_eq!(config.lints.get("E063"), Some(&LintLevel::Deny));
         assert_eq!(config.lints.get("E014"), Some(&LintLevel::Allow));
-        assert_eq!(config.lints.get("E022"), Some(&LintLevel::Warn));
+        assert_eq!(config.lints.get("E035"), Some(&LintLevel::Warn));
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 
@@ -2654,12 +2654,12 @@ mod tests {
             r#"
             [lints]
             E014 = "info"
-            E022 = "hint"
+            E035 = "hint"
             "#,
         )
         .unwrap();
         assert_eq!(config.lints.get("E014"), Some(&LintLevel::Info));
-        assert_eq!(config.lints.get("E022"), Some(&LintLevel::Hint));
+        assert_eq!(config.lints.get("E035"), Some(&LintLevel::Hint));
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 
@@ -2723,13 +2723,13 @@ mod tests {
             [fix]
             E033 = "auto"
             E014 = "off"
-            E022 = "ask"
+            E035 = "ask"
             "#,
         )
         .unwrap();
         assert_eq!(config.fix.get("E033"), Some(&FixPolicy::Auto));
         assert_eq!(config.fix.get("E014"), Some(&FixPolicy::Off));
-        assert_eq!(config.fix.get("E022"), Some(&FixPolicy::Ask));
+        assert_eq!(config.fix.get("E035"), Some(&FixPolicy::Ask));
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 

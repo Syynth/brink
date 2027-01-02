@@ -126,7 +126,7 @@ pub enum DiagnosticCode {
     E021,
 
     // ── Cross-file analysis ──────────────────────────────────────
-    /// Duplicate knot definition.
+    /// Two knots, stitches or labels with the same name.
     E022,
     /// Duplicate variable/constant definition.
     E023,
@@ -2617,7 +2617,7 @@ impl DiagnosticCode {
             Self::E019 => "retired (lane-A audit) — parser guarantees bullet markers",
             Self::E020 => "inline conditional is missing a condition",
             Self::E021 => "inline sequence has no branches",
-            Self::E022 => "duplicate knot definition",
+            Self::E022 => "duplicate knot, stitch or label",
             Self::E023 => "duplicate variable/constant definition",
             Self::E024 => "unresolved divert target",
             Self::E025 => "unresolved variable reference",
@@ -2939,7 +2939,6 @@ impl DiagnosticCode {
     pub fn severity(self) -> Severity {
         match self {
             Self::E014
-            | Self::E022
             | Self::E023
             | Self::E026
             | Self::E031

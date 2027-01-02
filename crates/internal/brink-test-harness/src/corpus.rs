@@ -616,8 +616,11 @@ pub fn compile_and_explore_from_brink_native_at(
     // composition out here IS its design, not a workaround.
     let checks = brink_db::checks_for(brink_db::RuleSet::Native, &analysis_opts);
     let empty_map = brink_analyzer::ModuleMap::new();
-    let (index, mut diagnostics) =
-        brink_analyzer::symbol_index_with_modules(&[(file_id, &manifest, checks)], &empty_map);
+    let (index, mut diagnostics) = brink_analyzer::symbol_index_with_modules(
+        &[(file_id, &manifest, checks)],
+        &empty_map,
+        &brink_analyzer::Stories::default(),
+    );
     let scope =
         brink_analyzer::ImportScope::new(hir.module.as_ref().map(|m| m.name.clone()), &hir.imports);
     let (file_map, file_diags) = brink_analyzer::resolve(file_id, &manifest, &index, &scope);

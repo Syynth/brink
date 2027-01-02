@@ -99,7 +99,7 @@ use std::sync::Arc;
 use crate::{AnalysisOptions, RuleSet};
 use brink_analyzer::{
     CallGraph, Checks, HarvestIndex, HarvestNames, ImportScope, InferenceResult, ResolutionsByFile,
-    SccGraph, Sig, StrictTypes,
+    SccGraph, Sig, Stories, StrictTypes,
 };
 use brink_format::{
     CallAtom, CapabilityParam, DefinitionId, DirectEffects, EffectRowEntry, NameId, StoryData,
@@ -214,6 +214,7 @@ impl Default for BrinkDatabase {
                 .ingredient::<include_paths_query>()
                 .ingredient::<main_files_query>()
                 .ingredient::<module_map_query>()
+                .ingredient::<stories_query>()
                 .ingredient::<symbol_index_query>()
                 .ingredient::<harvest_index_query>()
                 // Issue #2134: the harvest index's range-free completion
@@ -1066,6 +1067,20 @@ pub(crate) fn module_map_query(
     (map, diags)
 }
 
+/// The stories that each `.ink` file is in. What plays together is what one
+/// main file includes, and all `.brink` modules
+/// ([`compilation_closure_files`]).
+#[salsa::tracked(returns(ref))]
+pub(crate) fn stories_query(db: &dyn salsa::Database, project: ProjectInput) -> Stories {
+    let graph = include_graph_query(db, project);
+    let files = project
+        .files(db)
+        .iter()
+        .filter(|f| is_source_file(f.path(db)) && Language::of(f.path(db)) == Language::Ink);
+    let mains = files.map(|f| (f.file_id(db), graph.main_files_of(f.file_id(db))));
+    Stories(mains.collect())
+}
+
 /// The merged project-wide symbol index plus indexing diagnostics
 /// (duplicates, built-in shadowing). Thin wrapper over
 /// [`brink_analyzer::symbol_index`].
@@ -1091,8 +1106,11 @@ pub(crate) fn symbol_index_query(
         .collect();
 
     let (module_map, module_diags) = module_map_query(db, project);
-    let (index, mut diagnostics) =
-        brink_analyzer::symbol_index_with_modules(&manifest_refs, module_map);
+    let (index, mut diagnostics) = brink_analyzer::symbol_index_with_modules(
+        &manifest_refs,
+        module_map,
+        stories_query(db, project),
+    );
     diagnostics.extend(module_diags.clone());
     (index, diagnostics)
 }

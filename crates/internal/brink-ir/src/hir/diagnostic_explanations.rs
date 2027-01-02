@@ -41,6 +41,23 @@ In `.ink`, a missing value after `=` is also a parse error (`E037`), and
 so is anything left over on the line after a statement, as in `~ x = 2 4`.",
     ),
     (
+        DiagnosticCode::E022,
+        "A knot's name has to be the only one like it in the story, including the files
+it `INCLUDE`s. A stitch's name has to be the only one in its knot. That's also
+so for the label of a choice or a gather, in the knot or stitch where it stands.
+ink refuses a second one too.
+
+One thing is stricter than in ink: a label that stands directly in a knot can't
+have the name of one of that knot's stitches. Both would be `knot.name`, which
+is how a saved game finds its place again.
+
+The message is at the second of the two. It is an error that can't be turned
+off, because brink has no way to tell the two places apart.
+
+Two stories in one folder can use the same names. A file that isn't part of a
+story doesn't count.",
+    ),
+    (
         DiagnosticCode::E024,
         "The name after `->` is not a knot, stitch or label that can be reached from
 this line, and it is not a variable holding one either. Usually it is a typo,

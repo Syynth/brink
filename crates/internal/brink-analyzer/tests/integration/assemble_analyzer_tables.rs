@@ -87,8 +87,11 @@ fn analyze_native(
 ) -> (Arc<SymbolIndex>, ResolutionMap, Vec<Diagnostic>) {
     let checks = brink_analyzer::test_support::NATIVE;
     let empty_map = ModuleMap::new();
-    let (index, mut diagnostics) =
-        brink_analyzer::symbol_index_with_modules(&[(file_id, manifest, checks)], &empty_map);
+    let (index, mut diagnostics) = brink_analyzer::symbol_index_with_modules(
+        &[(file_id, manifest, checks)],
+        &empty_map,
+        &brink_analyzer::Stories::default(),
+    );
     let scope =
         brink_analyzer::ImportScope::new(hir.module.as_ref().map(|m| m.name.clone()), &hir.imports);
     let (file_map, file_diags) = brink_analyzer::resolve(file_id, manifest, &index, &scope);

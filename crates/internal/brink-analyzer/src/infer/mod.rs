@@ -1963,8 +1963,11 @@ mod tests {
             },
         );
         let checks = crate::test_support::EXTENDED_INK;
-        let (index, _diag) =
-            crate::symbol_index_with_modules(&[(FileId(0), &manifest, checks)], &modules);
+        let (index, _diag) = crate::symbol_index_with_modules(
+            &[(FileId(0), &manifest, checks)],
+            &modules,
+            &crate::Stories::default(),
+        );
         let scope = crate::ImportScope::new(Some(module_name.to_string()), &hir.imports);
         let (resolutions, _diag) = crate::resolve(FileId(0), &manifest, &index, &scope);
         (hir, (*index).clone(), (*resolutions).clone())

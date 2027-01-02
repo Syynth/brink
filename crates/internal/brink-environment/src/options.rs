@@ -441,12 +441,12 @@ mod tests {
     fn from_config_applies_lint_overrides() {
         let mut config = ProjectConfig::default();
         config.lints.insert("E014".to_owned(), LintLevel::Deny);
-        config.lints.insert("E022".to_owned(), LintLevel::Allow);
+        config.lints.insert("E035".to_owned(), LintLevel::Allow);
 
         let (options, _) = AnalysisOptions::from_config(&config);
 
         assert_eq!(options.lints.overrides.get("E014"), Some(&LintLevel::Deny));
-        assert_eq!(options.lints.overrides.get("E022"), Some(&LintLevel::Allow));
+        assert_eq!(options.lints.overrides.get("E035"), Some(&LintLevel::Allow));
     }
 
     #[test]
