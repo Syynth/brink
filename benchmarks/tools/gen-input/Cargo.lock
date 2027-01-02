@@ -40,7 +40,7 @@ checksum = "36f64beae40a84da1b4b26ff2761a5b895c12adc41dc25aaee1c4f2bbfe97a6e"
 
 [[package]]
 name = "brink-analyzer"
-version = "0.0.17"
+version = "0.0.18"
 dependencies = [
  "brink-format",
  "brink-ir",
@@ -51,7 +51,7 @@ dependencies = [
 
 [[package]]
 name = "brink-codegen-inkb"
-version = "0.0.17"
+version = "0.0.18"
 dependencies = [
  "brink-format",
  "brink-ir",
@@ -59,7 +59,7 @@ dependencies = [
 
 [[package]]
 name = "brink-codegen-json"
-version = "0.0.17"
+version = "0.0.18"
 dependencies = [
  "brink-format",
  "brink-ir",
@@ -69,7 +69,7 @@ dependencies = [
 
 [[package]]
 name = "brink-compiler"
-version = "0.0.17"
+version = "0.0.18"
 dependencies = [
  "brink-codegen-inkb",
  "brink-codegen-json",
@@ -88,7 +88,7 @@ dependencies = [
 
 [[package]]
 name = "brink-db"
-version = "0.0.17"
+version = "0.0.18"
 dependencies = [
  "brink-analyzer",
  "brink-codegen-inkb",
@@ -112,7 +112,7 @@ dependencies = [
 
 [[package]]
 name = "brink-driver"
-version = "0.0.17"
+version = "0.0.18"
 dependencies = [
  "brink-analyzer",
  "brink-db",
@@ -125,7 +125,7 @@ dependencies = [
 
 [[package]]
 name = "brink-environment"
-version = "0.0.17"
+version = "0.0.18"
 dependencies = [
  "brink-analyzer",
  "brink-ir",
@@ -139,7 +139,7 @@ dependencies = [
 
 [[package]]
 name = "brink-format"
-version = "0.0.17"
+version = "0.0.18"
 dependencies = [
  "bitflags",
  "glam",
@@ -148,7 +148,7 @@ dependencies = [
 
 [[package]]
 name = "brink-frontend-ink"
-version = "0.0.17"
+version = "0.0.18"
 dependencies = [
  "brink-ir",
  "brink-source-tree",
@@ -158,7 +158,7 @@ dependencies = [
 
 [[package]]
 name = "brink-frontend-native"
-version = "0.0.17"
+version = "0.0.18"
 dependencies = [
  "brink-ir",
  "brink-syntax-native",
@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "brink-ir"
-version = "0.0.17"
+version = "0.0.18"
 dependencies = [
  "bitflags",
  "brink-format",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "brink-json"
-version = "0.0.17"
+version = "0.0.18"
 dependencies = [
  "bitflags",
  "serde",
@@ -193,7 +193,7 @@ dependencies = [
 
 [[package]]
 name = "brink-project-config"
-version = "0.0.17"
+version = "0.0.18"
 dependencies = [
  "brink-source-tree",
  "serde",
@@ -204,7 +204,7 @@ dependencies = [
 
 [[package]]
 name = "brink-runtime"
-version = "0.0.17"
+version = "0.0.18"
 dependencies = [
  "brink-format",
  "glam",
@@ -214,7 +214,7 @@ dependencies = [
 
 [[package]]
 name = "brink-source-info"
-version = "0.0.17"
+version = "0.0.18"
 dependencies = [
  "brink-frontend-native",
  "brink-ir",
@@ -227,18 +227,18 @@ dependencies = [
 
 [[package]]
 name = "brink-source-tree"
-version = "0.0.17"
+version = "0.0.18"
 
 [[package]]
 name = "brink-syntax"
-version = "0.0.17"
+version = "0.0.18"
 dependencies = [
  "rowan",
 ]
 
 [[package]]
 name = "brink-syntax-native"
-version = "0.0.17"
+version = "0.0.18"
 dependencies = [
  "rowan",
 ]
