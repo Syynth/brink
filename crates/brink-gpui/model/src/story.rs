@@ -65,7 +65,8 @@ pub(crate) fn compile(project: &mut LiveProject) -> Result<(String, Arc<StoryDat
 /// else a `main.*` in its folder.
 pub(crate) fn start_file(project: &LiveProject) -> Option<String> {
     project.main_file().or_else(|| {
-        let files = own_files(project);
+        let mut files = own_files(project);
+        files.retain(|path, _| !project.is_read_only(path));
         let mut paths = files.into_keys();
         if paths.len() == 1 {
             return paths.next();

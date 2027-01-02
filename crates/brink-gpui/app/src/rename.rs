@@ -116,7 +116,9 @@ fn run(
                 return;
             };
             let _ = cx.update(|window, cx| {
-                if plan.is_safe() {
+                if let Some(refused) = &plan.refused {
+                    notify(Severity::Warning, "rename", refused.clone(), window, cx);
+                } else if plan.is_safe() {
                     apply(&project, &plan, window, cx);
                 } else {
                     report(project.clone(), plan, window, cx);

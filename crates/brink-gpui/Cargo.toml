@@ -139,9 +139,11 @@ brink-syntax-native = { path = "../internal/brink-syntax-native" }
 brink-analyzer = { path = "../internal/brink-analyzer" }
 brink-project-config = { path = "../internal/brink-project-config" }
 brink-environment = { path = "../internal/brink-environment" }
+brink-source-tree = { path = "../internal/brink-source-tree" }
 brink-runtime = { path = "../brink-runtime" }
 brink-format = { path = "../internal/brink-format", features = ["inkt-write"] }
 brink-intl = { path = "../internal/brink-intl" }
+xliff2 = { path = "../internal/xliff2" }
 # The prose checker. The WEB keeps this out of `brink-web` because
 # harper-core is 6.15 MB gzipped as wasm against brink-web's 2.61 MB
 # (`docs/prose-checking.md`); a native desktop binary has no such budget

@@ -13,6 +13,7 @@ mod compiled_output;
 mod continuous;
 mod document;
 mod editor_menu;
+mod export;
 mod file_menu;
 mod files;
 mod fixes;
@@ -37,6 +38,7 @@ mod player_stage;
 mod problems;
 mod program;
 mod project;
+mod questions;
 mod quick_open;
 mod rename;
 mod saves;
@@ -65,6 +67,7 @@ mod write_view;
 use std::ops::Range;
 use std::path::PathBuf;
 
+use brink_gpui_model::export::ExportKind;
 use brink_gpui_model::play::PlayCommand;
 use brink_gpui_model::query::{ConvertTarget, QueryKind, QueryResult};
 use brink_gpui_shell::editor_view::EditorView;
@@ -109,6 +112,10 @@ actions!(
     brink,
     [
         Save,
+        /// Write the compiled story to a file, for an engine.
+        ExportStory,
+        /// Write the story's text to a file, for a translator.
+        ExportXliff,
         /// `search.focus`: show the Search window and put the caret in it.
         SearchFocus,
         /// Jump to the declaration of the symbol under the caret.
@@ -325,10 +332,14 @@ impl Studio {
         let formatting = cx.new(|cx| FormattingSection::new(project.clone(), cx));
         let diagnostics = cx.new(|cx| DiagnosticsSection::new(project.clone(), window, cx));
         let prose = cx.new(|cx| ProseSection::new(project.clone(), window, cx));
+        let outside_folders =
+            cx.new(|cx| questions::OutsideFoldersSection::new(project.clone(), cx));
+        let questions = cx.new(|cx| questions::QuestionBar::new(project.clone(), cx));
         let conventions = cx.new(|cx| ConventionsSection::new(project.clone(), window, cx));
         let cast = cx.new(|cx| settings_cast::CastSection::new(project.clone(), window, cx));
 
         workspace.update(cx, |workspace, cx| {
+            workspace.set_banner(questions);
             // The Project scope: the shell owns the App sections, and this
             // crate owns `brink.toml` — the studio's sections, in its order.
             workspace.add_settings_section(Section::new(
@@ -347,6 +358,15 @@ impl Studio {
                     ],
                 ),
                 general.clone(),
+            ));
+            workspace.add_settings_section(Section::new(
+                SectionMeta::new(
+                    "outside-folders",
+                    Scope::App,
+                    "Outside Folders",
+                    &["include", "shared", "allow", "permission", "read-only"],
+                ),
+                outside_folders,
             ));
             workspace.add_settings_section(Section::new(
                 SectionMeta::new(
@@ -758,6 +778,8 @@ impl Studio {
                 Some(brink_gpui_shell::tool_window::TOOL_WINDOW_CONTEXT),
                 cx,
             );
+            workspace.register_command("File", "Export Story\u{2026}", ExportStory, None, cx);
+            workspace.register_command("File", "Export XLIFF\u{2026}", ExportXliff, None, cx);
             workspace.register_command("File", "Undo File Operation", UndoFileOp, None, cx);
             workspace.register_command(
                 "File",
@@ -871,7 +893,7 @@ impl Studio {
                                 Severity::Warning,
                                 format!(
                                     "{path} changed on disk while you had unsaved edits. \
-                                     Your text was kept; saving will overwrite the disk."
+                                     Your text was kept; choose a version above."
                                 ),
                             ),
                             crate::project::DiskReport::Vanished { path, dirty } => (
@@ -2858,6 +2880,12 @@ impl Render for Studio {
             .size_full()
             .relative()
             .on_action(cx.listener(Self::save))
+            .on_action(cx.listener(|this, _: &ExportStory, window, cx| {
+                this.export(ExportKind::Story, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ExportXliff, window, cx| {
+                this.export(ExportKind::Xliff, window, cx);
+            }))
             .on_action(cx.listener(Self::search_focus))
             .on_action(cx.listener(Self::go_to_definition))
             .on_action(cx.listener(Self::find_references))

@@ -19,8 +19,8 @@ use std::sync::Arc;
 use brink_analyzer::AnalysisResult;
 use brink_environment::{
     ConfigFile, Environment, LintPolicy, OptionOverrides, Settings, SettingsError,
-    compute_relative_path, effective_severity, main_files, native_module_path, resolve_config_path,
-    resolve_include_path, root_relative_key, stdlib_library,
+    compute_relative_path, effective_severity, is_outside_folder, main_files, native_module_path,
+    resolve_config_path, resolve_include_path, root_relative_key, stdlib_library,
 };
 use brink_ir::{
     Diagnostic, DiagnosticCode, DialogueDialect, FileId, Severity, SymbolIndex, SymbolInfo,
@@ -408,6 +408,21 @@ impl LiveProject {
     #[must_use]
     pub fn text(&self, path: &str) -> Option<&str> {
         self.documents.get(path)?.text()
+    }
+
+    /// Whether the author can't change a file here: one of the standard library,
+    /// or one outside the project's folder, which another project could be using
+    /// too.
+    #[must_use]
+    pub fn is_read_only(&self, path: &str) -> bool {
+        let id = self.db.file_id(path);
+        if id.is_some_and(|id| self.db.is_library_file(id)) {
+            return true;
+        }
+        // A program can also give every file of its project an absolute path.
+        let is_absolute = is_outside_folder(path) && !path.starts_with("../");
+        is_outside_folder(path)
+            && (!is_absolute || self.texts().any(|(own, _)| !is_outside_folder(own)))
     }
 
     /// The files with edits that aren't saved.

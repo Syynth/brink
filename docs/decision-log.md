@@ -6846,6 +6846,14 @@
 - **Different from ink on purpose:** a line with only `=` is still an error in brink (E002), where ink prints `=`. It's most likely a stitch without a name yet.
 - **How files are split:** a header after a dash doesn't start a segment of its own (`segment_file`), because segments are put back together by the line.
 
+## A studio has one project open at a time, for now
+- **WHEN:** 2027-01-02
+- **PROJECT:** brink
+- **SYSTEM:** studios (`brink-web`, `brink-gpui`, brink-desktop)
+- **SCOPE:** moderate
+- **WHAT:** DEFERRED. The studios don't get several projects in one folder as part of step 5 of `docs/live-project-plan.md`. They keep opening one project, and whether they should ever do more is to be discussed. The command line and the language server keep following every `brink.toml` in a folder.
+- **WHY:** It isn't clear that a studio should do this at all: the player, exports and settings would all need a rule for which project they are about.
+
 ## Names that are there twice (#3983), and text after a knot's name (#3982)
 - **WHEN:** 2027-01-02
 - **PROJECT:** brink

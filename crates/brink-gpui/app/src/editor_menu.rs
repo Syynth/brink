@@ -204,7 +204,7 @@ fn open(site: &EditorSite, position: Point<Pixels>, window: &mut Window, cx: &mu
         },
         cx,
     );
-    let library = site.project.read(cx).is_library(&path);
+    let library = site.project.read(cx).is_read_only(&path);
     let project = site.project.clone();
     let source = site.editor.read(cx).text().to_string();
     window

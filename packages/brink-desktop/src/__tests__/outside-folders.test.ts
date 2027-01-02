@@ -1,7 +1,7 @@
 /**
  * A story that includes a file from outside its folder: a real project session
  * and compiler over the real provider, with the shell's commands played by a
- * few lines here. What the shell allows is tested in `src-tauri/src/outside.rs`.
+ * few lines here. What the shell allows is tested in `brink-source-tree`.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectSession } from "@brink-lang/editor";

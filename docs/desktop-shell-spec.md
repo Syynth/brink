@@ -75,8 +75,8 @@ author's permission"):
 - **The answer** is for one project and one folder, with what's inside it. It's kept in
   `outside-folders.json` in the app's data folder, never in the project, so a
   downloaded project can't allow itself. *Settings › Outside folders* changes it.
-- **Enforced by the shell.** `read_outside_file` (`src-tauri/src/outside.rs`) decides,
-  and only reads `.ink` files. No command writes outside the project folder. It decides
+- **Enforced by the shell.** `read_outside_file` decides
+  (`brink_source_tree::OutsideAnswers`, shared with the native studio), and only reads `.ink` files. No command writes outside the project folder. It decides
   by the path: a symbolic link in the project folder is followed without asking, like
   before.
 - **In the studio** the files are read-only, are listed under "Outside this folder", and

@@ -178,6 +178,8 @@ pub struct Workspace {
     settings: Option<(Entity<SettingsModal>, Option<FocusHandle>, Subscription)>,
     /// The registered settings sections (`crate::settings_modal`).
     sections: Vec<Section>,
+    /// Drawn across the window under the title bar, in either mode.
+    banner: Option<AnyView>,
     /// The width tier the window was last laid out at
     /// (`docs/studio-shell-spec.md` §5.3), and the docks that were open
     /// before it narrowed — so widening puts back what the author had,
@@ -274,6 +276,7 @@ impl Workspace {
             menu_bar: (MenuPlatform::current() == MenuPlatform::Other).then(|| AppMenuBar::new(cx)),
             settings: None,
             sections: Vec::new(),
+            banner: None,
             tier: Tier::Wide,
             pre_narrow: None,
             notices_open: false,
@@ -430,6 +433,12 @@ impl Workspace {
             keymap,
         ));
         this
+    }
+
+    /// Put the app's own view under the title bar. It takes the room that it
+    /// needs, which is none while it is empty.
+    pub fn set_banner(&mut self, banner: impl Into<AnyView>) {
+        self.banner = Some(banner.into());
     }
 
     /// Register a settings section; the window lists it under its scope.
@@ -1892,6 +1901,7 @@ impl Render for Workspace {
                             .child(switcher),
                     ),
             )
+            .children(self.banner.clone())
             .child(if writing {
                 // The centre's one panel, drawn bare: no dock area, so no
                 // tab strip over the manuscript either.

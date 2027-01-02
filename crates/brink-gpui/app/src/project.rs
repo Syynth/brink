@@ -19,8 +19,10 @@ use brink_gpui_model::binder_order::{self, BinderOrder};
 use brink_gpui_model::cues::CueLine;
 use brink_gpui_model::play::{PlayCommand, PlayOutcome};
 use brink_gpui_model::query::{QueryKind, QueryResult};
-use brink_gpui_model::worker::{Diagnostic, DraftGlob, Kinds, Request, Response, Worker};
-use brink_gpui_shell::settings::AppSettings;
+use brink_gpui_model::worker::{
+    Diagnostic, DraftGlob, Kinds, OutsideFiles, Request, Response, Worker, is_outside_include,
+};
+use brink_gpui_shell::settings::{self, AppSettings, OutsideAnswers};
 use gpui::{App, AppContext as _, Context, EntityId, EventEmitter, Task};
 
 /// What the UI learns from the worker.
@@ -143,6 +145,11 @@ pub struct Project {
     /// The grammar last sent to the worker, so a settings change that
     /// moved something else does not re-check every open file.
     prose_grammar: brink_gpui_model::prose::Grammar,
+    /// What the story includes from outside `root`. Never in `files` or
+    /// `sources`: the author can read these here, and not change them.
+    outside: OutsideFiles,
+    /// The answers about outside folders last sent to the worker.
+    outside_answers: OutsideAnswers,
     root: PathBuf,
     files: Vec<String>,
     /// The project's `brink.toml`, root-relative, if it has one. Held in
@@ -351,8 +358,11 @@ impl Project {
         worker.send(Request::SetProseOptions {
             grammar: prose_grammar,
         });
-        cx.observe_global::<AppSettings>(Self::sync_prose_options)
-            .detach();
+        cx.observe_global::<AppSettings>(|this, cx| {
+            this.sync_prose_options(cx);
+            this.sync_outside_answers(cx);
+        })
+        .detach();
         // Whether "Check Grammar with Apple Intelligence" can run is found
         // out in the background; start now, so the answer is in by the time
         // anyone looks.
@@ -372,6 +382,8 @@ impl Project {
             worker,
             config_reads: BTreeSet::new(),
             prose_grammar,
+            outside: OutsideFiles::default(),
+            outside_answers: AppSettings::get(cx).outside_folders,
             root: PathBuf::new(),
             files: Vec::new(),
             binder_order: BinderOrder::default(),
@@ -433,6 +445,72 @@ impl Project {
         cx.emit(ProjectEvent::ProseOptionsChanged);
     }
 
+    /// Tell the worker what the author answered, in this window or another.
+    fn sync_outside_answers(&mut self, cx: &mut Context<Self>) {
+        let answers = &AppSettings::global(cx).outside_folders;
+        if *answers == self.outside_answers {
+            return;
+        }
+        self.outside_answers = answers.clone();
+        self.worker
+            .send(Request::SetOutsideAnswers(answers.clone()));
+        cx.notify();
+    }
+
+    /// The folders outside the project's that the author has to be asked about.
+    pub fn asked_folders(&self) -> impl Iterator<Item = &str> {
+        self.outside.asked.iter().map(String::as_str)
+    }
+
+    /// Every outside folder that the story asked for, with the author's answer.
+    #[must_use]
+    pub fn outside_folders(&self, cx: &App) -> Vec<(String, Option<bool>)> {
+        let answers = &AppSettings::global(cx).outside_folders;
+        let root = self.root.to_string_lossy();
+        let answered = answers.of(&root);
+        let answered = answered.map(|(folder, allowed)| (folder.to_owned(), Some(allowed)));
+        let asked = self.asked_folders().map(|folder| (folder.to_owned(), None));
+        // An answer replaces the question, which stays until the next analysis.
+        let mut folders: BTreeMap<String, Option<bool>> = asked.collect();
+        folders.extend(answered);
+        folders.into_iter().collect()
+    }
+
+    /// Remember whether the story may include `.ink` files from a folder.
+    pub fn answer_outside_folder(&mut self, folder: &str, allowed: bool, cx: &mut Context<Self>) {
+        let root = self.root.to_string_lossy().into_owned();
+        settings::update(cx, |settings| {
+            settings.outside_folders.set(&root, folder, allowed);
+        });
+        self.outside.asked.remove(folder);
+        cx.notify();
+    }
+
+    /// The files outside the project's folder that the story includes.
+    pub fn outside_files(&self) -> impl Iterator<Item = &str> {
+        self.outside.allowed.keys().map(String::as_str)
+    }
+
+    /// Take in the outside files of an analysis, and say what changed in them.
+    fn set_outside(&mut self, outside: OutsideFiles, cx: &mut Context<Self>) {
+        let before = std::mem::replace(&mut self.outside, outside);
+        for (path, text) in &self.outside.allowed {
+            let old = before.allowed.get(path).and_then(Option::as_deref);
+            if let (Some(old), Some(new)) = (old, text)
+                && let Some(delta) = diff(old, new)
+            {
+                cx.emit(ProjectEvent::SourceChanged {
+                    path: path.clone(),
+                    origin: None,
+                    delta,
+                });
+            }
+        }
+        if !before.allowed.keys().eq(self.outside.allowed.keys()) {
+            cx.emit(ProjectEvent::FilesChanged);
+        }
+    }
+
     fn apply(&mut self, response: Response, cx: &mut Context<Self>) {
         match response {
             Response::Opened(opened) => match *opened {
@@ -476,6 +554,7 @@ impl Project {
                     self.prose_spans.clear();
                     self.prose.clear();
                     self.conflicted.clear();
+                    self.outside = OutsideFiles::default();
                     self.drafts.clear();
                     self.draft_globs.clear();
                     self.drafts_known = false;
@@ -512,6 +591,7 @@ impl Project {
                 // The views ask for outlines from here on, and are answered
                 // at once.
                 self.opened_outlines.clear();
+                self.set_outside(analyzed.outside, cx);
                 self.last_analyze_ms = analyzed.elapsed_ms;
                 self.worst_analyze_ms = self.worst_analyze_ms.max(analyzed.elapsed_ms);
                 cx.emit(ProjectEvent::Analyzed);
@@ -523,7 +603,11 @@ impl Project {
     /// Load the project at `root`. `entry` is an explicit entry from the
     /// story-file door (see `Request::Open`); `None` lets the config name it.
     pub fn open(&mut self, root: PathBuf, entry: Option<String>) {
-        self.worker.send(Request::Open { root, entry });
+        self.worker.send(Request::Open {
+            root,
+            entry,
+            outside: self.outside_answers.clone(),
+        });
     }
 
     /// An editor's new text for a file. Returns whether anything changed.
@@ -541,11 +625,12 @@ impl Project {
         origin: Option<EntityId>,
         cx: &mut Context<Self>,
     ) -> bool {
-        // A mounted library file is not the author's: it is openable and
-        // read-only, and nothing it emits may reach the mirror. Without
-        // this the editor's first Change put the text into `sources` and
-        // not `saved`, and the tab came up marked unsaved.
-        if self.is_library(path) {
+        // A library file is not the author's, and neither is one from outside
+        // the project's folder: it is openable and read-only, and nothing it
+        // emits may reach the mirror. Without this the editor's first Change put
+        // the text into `sources` and not `saved`, and the tab came up marked
+        // unsaved.
+        if self.is_read_only(path) {
             return false;
         }
         let old = self
@@ -666,6 +751,20 @@ impl Project {
         self.edit(path, text.clone(), None, cx);
         self.saved.insert(path.to_owned(), text);
         cx.notify();
+    }
+
+    /// The files with unsaved edits that also changed on disk.
+    pub fn conflicts(&self) -> impl Iterator<Item = &str> {
+        self.conflicted.keys().map(String::as_str)
+    }
+
+    /// Settle a conflict for the author's own text. It stays unsaved: saving it
+    /// replaces what is on disk now.
+    pub fn keep_mine(&mut self, path: &str, cx: &mut Context<Self>) {
+        if let Some(disk) = self.conflicted.remove(path) {
+            self.saved.insert(path.to_owned(), disk);
+            cx.notify();
+        }
     }
 
     fn save_paths(
@@ -1125,10 +1224,11 @@ impl Project {
         }
     }
 
-    /// Whether `path` is a mounted library file rather than the author's.
+    /// Whether the author can't change `path`: a mounted library file, or one
+    /// that the story includes from outside the project's folder.
     #[must_use]
-    pub fn is_library(&self, path: &str) -> bool {
-        self.library().iter().any(|(key, _)| *key == path)
+    pub fn is_read_only(&self, path: &str) -> bool {
+        self.library().iter().any(|(key, _)| *key == path) || is_outside_include(path)
     }
 
     /// The config's artifacts, root-relative — openable and saveable, but
@@ -1207,7 +1307,9 @@ impl Project {
     /// for a path the project never held.
     #[must_use]
     pub fn loaded_source(&self, path: &str) -> Option<&str> {
-        self.sources.get(path).map(String::as_str).or_else(|| {
+        let outside = || self.outside.allowed.get(path)?.as_deref();
+        let own = self.sources.get(path).map(String::as_str);
+        own.or_else(outside).or_else(|| {
             // A library file is not in the mirror — nothing edits it — but
             // it is openable, so its text has to be reachable by path.
             self.library()
@@ -1369,6 +1471,11 @@ impl Project {
         let mut reports = Vec::new();
         let mut files_changed = false;
         for path in paths {
+            if self.outside.allowed.contains_key(path) {
+                let path = path.clone();
+                self.worker.send(Request::OutsideFileChanged { path });
+                continue;
+            }
             let disk = std::fs::read_to_string(self.root.join(path)).ok();
             // A file the config reads that the project does not hold — a
             // host manifest generated after the project opened, or one gone
@@ -1401,7 +1508,12 @@ impl Project {
                 disk.as_deref(),
             );
             match change {
-                crate::watch::DiskChange::Ignore => {}
+                crate::watch::DiskChange::Ignore => {
+                    // The disk is back to what it was, so there is no conflict.
+                    if self.conflicted.remove(path).is_some() {
+                        cx.notify();
+                    }
+                }
                 crate::watch::DiskChange::Adopt(text) => {
                     self.conflicted.remove(path);
                     // Through `edit`, so every editor over the file
@@ -1420,10 +1532,12 @@ impl Project {
                     if self.conflicted.get(path) != Some(&disk) {
                         self.conflicted.insert(path.clone(), disk);
                         reports.push(DiskReport::Conflicted(path.clone()));
+                        cx.notify();
                     }
                 }
                 crate::watch::DiskChange::Vanished => {
                     let dirty = self.is_dirty(path);
+                    self.conflicted.remove(path);
                     self.sources.remove(path);
                     self.saved.remove(path);
                     self.files.retain(|f| f != path);

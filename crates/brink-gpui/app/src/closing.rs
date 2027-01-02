@@ -57,15 +57,20 @@ pub fn prompt_text(project: &str, dirty: &[String]) -> (String, String) {
         [one] => format!("Save the changes to {one} in {project}?"),
         _ => format!("Save the changes to {} files in {project}?", dirty.len()),
     };
-    let mut lines: Vec<String> = dirty.iter().take(LISTED).cloned().collect();
-    if dirty.len() > LISTED {
-        lines.push(format!("and {} more", dirty.len() - LISTED));
-    }
     let detail = format!(
         "{}\n\nIf you don't save, your changes will be lost.",
-        lines.join("\n")
+        listed(dirty)
     );
     (message, detail)
+}
+
+/// The files, one to a line, as far as there is room for them.
+pub fn listed(files: &[String]) -> String {
+    let mut lines: Vec<String> = files.iter().take(LISTED).cloned().collect();
+    if files.len() > LISTED {
+        lines.push(format!("and {} more", files.len() - LISTED));
+    }
+    lines.join("\n")
 }
 
 #[cfg(test)]

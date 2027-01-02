@@ -16,6 +16,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub use brink_source_tree::OutsideAnswers;
 use gpui::{App, Global};
 use serde_json::{Value, json};
 
@@ -145,6 +146,9 @@ pub struct AppSettings {
     pub prose_grammar: brink_gpui_model::prose::Grammar,
     /// Which brackets and quotes close themselves as they are typed.
     pub auto_close: AutoClose,
+    /// Which folders outside its own each project may read `.ink` files from.
+    /// Kept here and never in the project, which could allow itself.
+    pub outside_folders: OutsideAnswers,
 }
 
 /// Where the editor closes a bracket or quote as it is typed (decision log
@@ -442,6 +446,7 @@ impl Default for AppSettings {
             reopen_last: false,
             prose_grammar: brink_gpui_model::prose::Grammar::default(),
             auto_close: AutoClose::default(),
+            outside_folders: OutsideAnswers::default(),
         }
     }
 }
@@ -505,6 +510,7 @@ impl AppSettings {
             "reopen_last": self.reopen_last,
             "prose_grammar": self.prose_grammar.as_str(),
             "auto_close": self.auto_close.as_str(),
+            "outside_folders": self.outside_folders.0,
         })
     }
 
@@ -630,8 +636,23 @@ impl AppSettings {
                 .and_then(Value::as_str)
                 .and_then(AutoClose::parse)
                 .unwrap_or(defaults.auto_close),
+            outside_folders: read_outside_folders(value.get("outside_folders")),
         }
     }
+}
+
+/// What isn't an answer is left out, so the author is asked again.
+fn read_outside_folders(value: Option<&Value>) -> OutsideAnswers {
+    let mut answers = OutsideAnswers::default();
+    let projects = value.and_then(Value::as_object).into_iter().flatten();
+    for (root, folders) in projects {
+        for (folder, allowed) in folders.as_object().into_iter().flatten() {
+            if let Some(allowed) = allowed.as_bool() {
+                answers.set(root, folder, allowed);
+            }
+        }
+    }
+    answers
 }
 
 const SETTINGS_FILE: &str = "settings.json";
@@ -816,6 +837,7 @@ mod tests {
             reopen_last: true,
             prose_grammar: brink_gpui_model::prose::Grammar::Off,
             auto_close: AutoClose::Everywhere,
+            outside_folders: OutsideAnswers::default(),
         };
         s.layout.panes.insert("write.files".to_owned(), 312.);
         s.keymap
@@ -823,6 +845,18 @@ mod tests {
         s.keymap.insert("View: Toggle Binder".to_owned(), None);
         let back = AppSettings::from_json(&s.to_json());
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn answers_about_outside_folders_round_trip_and_garbage_is_no_answer() {
+        let mut settings = AppSettings::default();
+        settings.outside_folders.set("/story", "/shared", true);
+        settings.outside_folders.set("/story", "/secret", false);
+        let read = AppSettings::from_json(&settings.to_json());
+        assert_eq!(read.outside_folders, settings.outside_folders);
+        let garbage = json!({ "outside_folders": { "/story": { "/shared": "yes" }, "/b": 3 } });
+        let read = AppSettings::from_json(&garbage);
+        assert_eq!(read.outside_folders, OutsideAnswers::default());
     }
 
     #[test]

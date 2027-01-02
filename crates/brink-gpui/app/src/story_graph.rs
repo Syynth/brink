@@ -194,7 +194,7 @@ impl StoryGraphView {
             _ => return None,
         };
         Some(symbol_menu::Target {
-            library: self.project.read(cx).is_library(&path),
+            library: self.project.read(cx).is_read_only(&path),
             path,
             knot,
             stitch,

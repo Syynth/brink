@@ -31,6 +31,8 @@ notify = "8"
 # into the root workspace's crate tree: versions/lints resolve in THAT
 # workspace (this one stays excluded, per the 2026-08-06 ruling above).
 brink-project-config = { path = "../../../crates/internal/brink-project-config" }
+# Which files outside the project's folder a story may include.
+brink-source-tree = { path = "../../../crates/internal/brink-source-tree" }
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 tauri-plugin-opener = "2"
