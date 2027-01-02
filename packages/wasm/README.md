@@ -5,6 +5,8 @@ session, and story runtime, compiled to WebAssembly with ergonomic
 TypeScript wrappers.
 
 - `compile(source)` — compile `.ink` source to a runnable story binary
+- `compileInkJson(entry, files)` — compile an `.ink` project to ink JSON, for an
+  ink runtime such as inkjs (experimental, `strict-ink` only)
 - `StoryRunnerHandle` — drive a compiled story (continue, choices,
   variables, save/load, external functions, engine→ink calls)
 - `EditorSessionHandle` — incremental multi-file IDE session (diagnostics,

@@ -6801,3 +6801,12 @@
 - **SCOPE:** minor/local
 - **WHAT:** brink still ends a tag after a `{…}` over several lines, and now warns about one (`E205`). It doesn't copy ink, which ends the tag at the first line of text inside the block. The maintainer's call.
 - **WHY:** When another branch runs, ink's tag never ends and takes in the rest of the story, so copying ink would lose text. No story in `tests/` had such a block.
+
+## brink can write ink JSON, as an experiment and for strict ink only
+- **WHEN:** 2027-01-02
+- **PROJECT:** brink
+- **SYSTEM:** brink-compiler (`project::compile_ink_json`), brink-cli, `@brink-lang/web` (`compileInkJson`)
+- **SCOPE:** moderate
+- **WHAT:** `brink compile -o story.json` and `compileInkJson` write a story in the format of ink's own compiler, from the layout of #3538. Only an `.ink` story in the `strict-ink` dialect can be written, and any other is an error. It's marked as experimental. **This revises** "ink's container layout is an option of lowering, used beside brink's own", which said that no command writes ink JSON.
+- **WHY:** Some engines already have an ink runtime and only want brink's compiler. Compatibility with ink is the point of the output, so it's limited to what ink could compile itself. The maintainer's call.
+- **NOT PROVEN:** it has been played in inkjs, not in ink's C# runtime.

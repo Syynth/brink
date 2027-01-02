@@ -2707,6 +2707,16 @@ export function compile(_source: string): string {
   return JSON.stringify({ ok: true });
 }
 
+/** The studio doesn't use it, so this only knows a main file that isn't there. */
+export function compile_ink_json(entry: string, sourcesJson: string): string {
+  const files = JSON.parse(sourcesJson) as Record<string, string>;
+  if (!(entry in files)) {
+    const error = `there is no file \`${entry}\``;
+    return JSON.stringify({ ok: false, warnings: [], error });
+  }
+  return JSON.stringify({ ok: true, ink_json: "{}", warnings: [] });
+}
+
 /** Deterministic stand-in for the source-identity checksum: a stable hash of
  * the bytes, formatted like the real `0x{:08x}` — distinct bytes → distinct
  * value, so degraded-mode comparisons behave. */

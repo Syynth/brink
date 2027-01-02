@@ -39,6 +39,25 @@ One-shot, single-file compilation. Returns
 `{ ok, story_bytes?, warnings, error? }` — `story_bytes` is the compiled
 `.inkb` as a byte array, ready to hand to a `StoryRunner`.
 
+### `compileInkJson(entry, files) → InkJsonResult`
+
+Compiles an `.ink` project to ink JSON, the format of ink's own compiler, for an
+engine that uses an ink runtime such as inkjs. Returns
+`{ ok, ink_json?, warnings, error? }`, where `ink_json` is the text of the file.
+
+This is [experimental](../../toolchain/cli/compile.md#ink-json), and only for
+the `strict-ink` dialect.
+
+<!-- ts,no-check: `compileInkJson` reaches npm with the release that has this
+page. Drop the `no-check` after that. -->
+```ts,no-check
+const result = compileInkJson("main.ink", {
+  "main.ink": "INCLUDE shop.ink\n-> shop\n",
+  "shop.ink": "== shop\nWelcome!\n-> END\n",
+});
+if (result.ink_json) new inkjs.Story(result.ink_json);
+```
+
 ### `StoryRunner` — running a story
 
 | Method | Description |

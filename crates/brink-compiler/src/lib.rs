@@ -101,6 +101,16 @@ pub struct CompileOutput {
     pub warnings: Vec<ResolvedDiagnostic>,
 }
 
+/// A story as ink JSON, the format that ink's own compiler writes.
+///
+/// **Experimental**: see [`project::compile_ink_json`].
+#[derive(Debug)]
+pub struct InkJsonOutput {
+    /// The text of the JSON file.
+    pub json: String,
+    pub warnings: Vec<ResolvedDiagnostic>,
+}
+
 /// Compile an ink story from an entry-point file path.
 ///
 /// Reads files from disk, follows INCLUDEs, and runs the full compilation
@@ -193,6 +203,13 @@ pub enum CompileError {
     /// `brink_codegen_inkb::CodegenError` and #586.
     #[error("internal codegen error: {0}")]
     Codegen(#[from] brink_codegen_inkb::CodegenError),
+    /// [`project::compile_ink_json`] is only for what ink itself could compile.
+    #[error("only an `.ink` story in the `strict-ink` dialect can be written as ink JSON")]
+    NotStrictInk,
+    /// The story is fine, but brink can't write it as ink JSON, which is a bug
+    /// in brink.
+    #[error("can't write the story as ink JSON: {0}")]
+    InkJson(#[from] brink_codegen_json::EmitError),
     /// Native (`.brink`) discovery produced a source key that is not
     /// root-relative (contains a `..` segment) — see
     /// `brink_driver::DiscoverError::InvalidKey` (issue #1288 review note
