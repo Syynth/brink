@@ -13,7 +13,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { Binder, StoreProvider, LIBRARY_ROW_KEY } from "@brink/studio-ui";
+import { Binder, StoreProvider, LIBRARY_ROW_KEY, OUTSIDE_ROW_KEY } from "@brink/studio-ui";
 import { createStudioStore } from "@brink/studio-store";
 import type { FileOutline } from "@brink/wasm-types";
 
@@ -185,5 +185,27 @@ describe("Binder: Library section", () => {
     });
 
     expect(store.getState().selectedKeys.has("std/conventions/screenplay.brink")).toBe(false);
+  });
+});
+
+describe("files that an ink story includes from outside its folder", () => {
+  it("are listed by their whole path, apart from the project's own", () => {
+    const store = createStudioStore();
+    store.setState({
+      entryFile: "main.ink",
+      outline: [...OUTLINE, { path: "../shared/inn.ink", symbols: [], mounted: true }],
+    });
+    mount(store);
+    const label = (): string => findRow("../shared/inn.ink").textContent ?? "";
+    expect(label()).toContain("../shared/inn.ink");
+    expect(findRow(OUTSIDE_ROW_KEY).textContent).toContain("Outside this folder");
+    // The standard library isn't part of an ink story.
+    expect(() => findRow(LIBRARY_ROW_KEY)).toThrow();
+
+    act(() => {
+      const icon = findRow(OUTSIDE_ROW_KEY).querySelector(".brink-binder-icon.toggle");
+      icon?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(label).toThrow();
   });
 });

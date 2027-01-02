@@ -16,7 +16,7 @@
  * lives in DocumentSessions — this class owns only project-level concerns.
  */
 
-import type { FileProvider } from "./provider.js";
+import { isOutsideFolder, type FileProvider } from "./provider.js";
 import { EditorSessionHandle, getDiagnosticRegistry } from "@brink-lang/web";
 import type {
   CastColor,
@@ -126,6 +126,11 @@ export interface ProjectSessionOptions {
   /** Called when an external file change is detected. */
   onExternalFileChange?: (path: string, content: string | null) => void;
   /**
+   * Called when it has become known what an `INCLUDE` leads to: a file was
+   * loaded, or can't be. A compile from before that is out of date.
+   */
+  onIncludesResolved?: () => void;
+  /**
    * Called when an external change collides with an unsaved studio buffer
    * (issue #320). The studio keeps the dirty buffer (the SAFE DEFAULT) and
    * flags the path conflicted; this hook lets a merge/diff surface (Track V)
@@ -215,7 +220,7 @@ const WORKER_CONFIG_METHODS = new Set([
 ]);
 
 /** File-content methods mirrored to the worker session (W4). */
-const WORKER_FILE_METHODS = new Set(["updateFile", "removeFile"]);
+const WORKER_FILE_METHODS = new Set(["updateFile", "removeFile", "setFileUnavailable"]);
 
 /** Session mutations forwarded verbatim to the worker replica (W5b):
  *  doc lifecycle (whose returned ids must match the main session's —
@@ -312,6 +317,9 @@ export class ProjectSession {
   private session: EditorSessionHandle;
   private readonly changes: FileChangeHub;
   private onExternalFileChange?: (path: string, content: string | null) => void;
+  private onIncludesResolved?: () => void;
+  /** What the session was told about included files that it can't have. */
+  private readonly unavailable = new Map<string, string | null>();
   private onFileConflict?: (conflict: FileConflict) => void;
   private onProjectConfigWarnings?: (warnings: string[]) => void;
   private onProjectConfigError?: (message: string) => void;
@@ -406,6 +414,7 @@ export class ProjectSession {
     // mutation forwards exactly once through the mirror hooks.
     if (this.workerEnabled) this.ensureWorkerClient();
     this.onExternalFileChange = options.onExternalFileChange;
+    this.onIncludesResolved = options.onIncludesResolved;
     this.onFileConflict = options.onFileConflict;
     this.onProjectConfigWarnings = options.onProjectConfigWarnings;
     this.onProjectConfigError = options.onProjectConfigError;
@@ -751,6 +760,15 @@ export class ProjectSession {
       // file just landed in the session via `updateFile` above — re-run
       // discovery so an external edit is not silently ignored either.
       if (this.isConfigInput(path)) this.applyProjectConfig();
+
+      // The file can include others that aren't here, and one outside the
+      // folder can be gone because the author no longer allows it.
+      this.unavailable.delete(path);
+      const needsFiles =
+        content === null
+          ? isOutsideFolder(path)
+          : this.session.getFileIncludes(path).some((include) => !include.loaded);
+      if (needsFiles) void this.refreshIncludes().catch(() => {});
     });
     endInit(files.length);
   }
@@ -1317,7 +1335,7 @@ export class ProjectSession {
     // arrives through the continuous stream). Mounted stdlib is skipped:
     // the replica's own session mounts its own copy.
     for (const file of this.session.listFiles()) {
-      if (file.mounted) continue;
+      if (file.mounted && !isOutsideFolder(file.path)) continue;
       const content = this.session.getFileSource(file.path);
       if (content !== null) client.files("updateFile", file.path, content);
     }
@@ -1589,8 +1607,9 @@ export class ProjectSession {
    */
   async refreshIncludes(): Promise<void> {
     const end = perfSpan("project.refreshIncludes");
-    await this.resolveIncludes();
+    const changed = await this.resolveIncludes();
     end();
+    if (changed) this.onIncludesResolved?.();
   }
 
   /** Request a canonical save via the provider (optionally narrowed to
@@ -1680,8 +1699,13 @@ export class ProjectSession {
     this.session.free();
   }
 
-  /** Resolve INCLUDEs across all loaded files, loading missing files from the provider. */
-  private async resolveIncludes(): Promise<void> {
+  /**
+   * Resolve INCLUDEs across all loaded files, loading missing files from the
+   * provider. Returns whether that changed anything.
+   */
+  private async resolveIncludes(): Promise<boolean> {
+    let changed = false;
+    const missing = new Set<string>();
     const visited = new Set<string>();
     const queue = this.session.listFiles().map((f) => f.path);
 
@@ -1706,9 +1730,29 @@ export class ProjectSession {
           this.session.updateFile(inc.resolved, content);
           // Provider-supplied content = host-synced = clean baseline.
           this.changes.setBaseline(inc.resolved, content);
+          this.unavailable.delete(inc.resolved);
           queue.push(inc.resolved);
+          changed = true;
+        } else {
+          missing.add(inc.resolved);
+          if (this.reportUnavailable(inc.resolved)) changed = true;
         }
       }
     }
+    this.provider.onUnavailableIncludes?.([...missing]);
+    return changed;
+  }
+
+  /**
+   * Tell the session why an included file isn't there, for the error about it.
+   * Returns whether that is news. Feature-detected, like the other queries.
+   */
+  private reportUnavailable(path: string): boolean {
+    const why = this.provider.whyUnavailable?.(path);
+    if (why === undefined || this.unavailable.get(path) === why) return false;
+    if (typeof this.session.setFileUnavailable !== "function") return false;
+    this.unavailable.set(path, why);
+    this.session.setFileUnavailable(path, why);
+    return true;
   }
 }

@@ -774,6 +774,13 @@ export async function mountStudio(
         );
     }
   };
+  // A compile for files that changed outside the editor. Many can at once, for
+  // example when the author switches to another branch.
+  let compileTimer: ReturnType<typeof setTimeout> | undefined;
+  const compileSoon = (): void => {
+    clearTimeout(compileTimer);
+    compileTimer = setTimeout(() => documentsRef?.triggerCompile(), 50);
+  };
   const project = new ProjectSession({
     provider,
     entryFile,
@@ -799,7 +806,9 @@ export async function mountStudio(
     onExternalFileChange: (path, content) => {
       if (content !== null) documentsRef?.refreshExternal(path);
       else documentsRef?.markOrphaned(path);
+      compileSoon();
     },
+    onIncludesResolved: compileSoon,
     // Overlay hosts (backup-ring egress) declare that delivery is NOT
     // persistence, so dirty survives until a canonical save (D2 model).
     egressPersists: options.egressPersists,
@@ -2132,6 +2141,7 @@ export async function mountStudio(
     // egress flush must happen first, while the views still exist: push every
     // mounted view's text, then deliver pending host notifications (#154).
     unmount: () => {
+      clearTimeout(compileTimer);
       // Flush the last editor-state write before the views go away — its
       // `viewStates` callback reads them, and after teardown there is
       // nothing left to read.

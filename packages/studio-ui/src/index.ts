@@ -29,7 +29,7 @@ export {
   type PlayerGroup,
   type PlayerRow,
 } from "./player-runs.js";
-export { Binder, BinderRow, computeReorder, buildBinderTree, LIBRARY_ROW_KEY } from "./Binder.js";
+export { Binder, BinderRow, computeReorder, buildBinderTree, LIBRARY_ROW_KEY, OUTSIDE_ROW_KEY } from "./Binder.js";
 export { fileMarks, symbolMarks, filterOutline, type RowMarks } from "./Binder.js";
 export type { FolderNode } from "./Binder.js";
 export { SymbolContextMenuHost } from "./SymbolContextMenuHost.js";

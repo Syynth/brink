@@ -51,6 +51,8 @@ pub struct Select {
     ///
     /// Empty ⇒ nothing is withdrawn.
     pub excluded_codes: Vec<DiagnosticCode>,
+    /// Never the problems of these files, which the author can't change.
+    pub excluded_files: Vec<FileId>,
     /// Only fixes at these tiers. `None` ⇒ every tier the policy admits.
     pub tiers: Option<Vec<Applicability>>,
     /// Only diagnostics of this file whose own range meets this byte range.
@@ -83,6 +85,13 @@ impl Select {
     #[must_use]
     pub fn excluding_codes(mut self, codes: Vec<DiagnosticCode>) -> Self {
         self.excluded_codes = codes;
+        self
+    }
+
+    /// Leave out the problems of these files.
+    #[must_use]
+    pub fn excluding_files(mut self, files: Vec<FileId>) -> Self {
+        self.excluded_files = files;
         self
     }
 
@@ -130,19 +139,16 @@ impl Select {
     /// selection falls back to every loaded file, id-ordered.
     #[must_use]
     pub fn files(&self, db: &ProjectDb) -> Vec<FileId> {
-        if let Some((file, _)) = self.range {
-            return if db.source(file).is_some() {
-                vec![file]
-            } else {
-                Vec::new()
-            };
-        }
-        let closure = db.compilation_closure();
-        if closure.is_empty() {
-            db.file_ids().collect()
+        let mut files = if let Some((file, _)) = self.range {
+            (db.source(file).map(|_| file)).into_iter().collect()
         } else {
-            closure
+            db.compilation_closure()
+        };
+        if files.is_empty() && self.range.is_none() {
+            files = db.file_ids().collect();
         }
+        files.retain(|file| !self.excluded_files.contains(file));
+        files
     }
 
     /// Whether this diagnostic is in the selection (code and range halves —
@@ -154,7 +160,7 @@ impl Select {
     /// [`fix_all`](super::fix_all) keeps covering the whole file as it grows.
     #[must_use]
     pub fn matches(&self, db: &ProjectDb, d: &Diagnostic) -> bool {
-        if self.excluded_codes.contains(&d.code) {
+        if self.excluded_codes.contains(&d.code) || self.excluded_files.contains(&d.file) {
             return false;
         }
         if let Some(codes) = &self.codes

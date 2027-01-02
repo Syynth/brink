@@ -1,3 +1,9 @@
+/** Whether a path leads out of the project's folder, where it starts. Such a
+ *  file can be part of the story, but it's read-only. */
+export function isOutsideFolder(path: string): boolean {
+  return path.startsWith("../") || path.startsWith("/") || path[1] === ":";
+}
+
 /**
  * FileProvider — async host-owned file I/O interface.
  *
@@ -28,6 +34,16 @@ export interface FileProvider {
   /** Request a file that is not yet loaded (e.g. discovered via INCLUDE).
    *  Returns the content if the provider can supply it, or null otherwise. */
   requestFile(path: string): Promise<string | null>;
+
+  /** Why the last {@link requestFile} for a path had nothing. A text is for a
+   *  file that the author could allow the story to include, and says how: it
+   *  ends the error, like "You can allow it in Settings". `null` is for a file
+   *  that doesn't exist. `undefined` if the host can't tell. */
+  whyUnavailable?(path: string): string | null | undefined;
+
+  /** The included files that the story still has no text for, after each time
+   *  that the session looked for them. */
+  onUnavailableIncludes?(paths: readonly string[]): void;
 
   /** Called when the editor changes a file's content. */
   onFileChanged?(path: string, content: string): void;

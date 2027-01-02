@@ -29,7 +29,9 @@ pub use host_manifest::{
     HostManifestError, LoadedHostManifest, load_host_manifest, resolve_config_path,
 };
 pub use include_graph::{IncludeGraph, main_files};
-pub use include_path::{compute_relative_path, is_allowed_include, resolve_include_path};
+pub use include_path::{
+    compute_relative_path, is_allowed_include, is_outside_folder, resolve_include_path,
+};
 pub use lints::{LintPolicy, effective_severity};
 pub use modules::{
     FileModuleInput, conventions_pointer_key, file_stem, native_module_path, resolve_modules,

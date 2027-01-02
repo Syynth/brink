@@ -1157,6 +1157,8 @@ export class DocumentSessions {
    * anywhere among the slots is enough to recover.
    */
   markOrphaned(path: string): void {
+    // Saving can't bring back a file that the author can't change.
+    if (this.project.isReadOnly(path)) return;
     let content: string | null = null;
     for (const slot of this.slots.values()) {
       if (slot.path !== path || slot.symbol !== null) continue;

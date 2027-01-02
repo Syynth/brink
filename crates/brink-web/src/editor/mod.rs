@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use brink_db::{Change, Found, LiveProject};
-use brink_environment::{AnalysisOptions, ManifestSource, OptionOverrides, SettingsError};
+use brink_environment::{
+    AnalysisOptions, ManifestSource, OptionOverrides, SettingsError, is_outside_folder,
+};
 use brink_project_config::CONFIG_FILE_NAME;
 use wasm_bindgen::prelude::*;
 
@@ -21,6 +23,8 @@ mod hints;
 mod hover;
 mod navigation;
 mod outline;
+#[cfg(test)]
+mod outside_files;
 mod passage;
 mod perf_coverage;
 #[cfg(test)]
@@ -56,7 +60,8 @@ struct ProjectFile<'a> {
     path: &'a str,
     /// `None` for a file that isn't part of a story, such as `brink.toml`.
     id: Option<brink_ir::FileId>,
-    is_library: bool,
+    /// See [`is_read_only`].
+    is_read_only: bool,
 }
 
 pub(crate) fn parse_dialogue_dialect(json: &str) -> Result<brink_ir::DialogueDialect, JsError> {
@@ -209,19 +214,20 @@ impl EditorSession {
     /// excluded it from the Binder, and that exclusion is exactly what this
     /// issue removes. Mirrors `is_read_only`/`update_document`'s fence.
     pub fn remove_file(&mut self, path: &str) -> bool {
-        if self.is_read_only(path) {
+        let db = self.project.db();
+        if db.file_id(path).is_some_and(|id| db.is_library_file(id)) {
             return false;
         }
-        self.apply([
-            Change::Closed {
-                path: path.to_owned(),
-            },
-            Change::OnDisk {
-                path: path.to_owned(),
-                found: Found::Missing,
-            },
-        ]);
+        self.no_text_at(path, Found::Missing);
         true
+    }
+
+    /// The host has no text for a file that an `INCLUDE` names. `how_to_allow`
+    /// is for one that it may not read, because of the folder that it's in. It's
+    /// the end of the error, like "Open the folder that has both files in it".
+    pub fn set_file_unavailable(&mut self, path: &str, how_to_allow: Option<String>) {
+        let found = how_to_allow.map_or(Found::Missing, Found::NotAllowed);
+        self.no_text_at(path, found);
     }
 
     /// Register (or replace) the host-capability manifest from a JSON string,
@@ -837,6 +843,19 @@ impl EditorSession {
     }
 }
 
+/// Whether the author can't change a file here: one of the standard library, or
+/// one outside the project's folder, which another project could be using too.
+pub(crate) fn is_read_only(project: &LiveProject, path: &str) -> bool {
+    let db = project.db();
+    if db.file_id(path).is_some_and(|id| db.is_library_file(id)) {
+        return true;
+    }
+    // A host can also give every file of its project an absolute path.
+    let is_absolute = is_outside_folder(path) && !path.starts_with("../");
+    is_outside_folder(path)
+        && (!is_absolute || project.texts().any(|(own, _)| !is_outside_folder(own)))
+}
+
 impl EditorSession {
     /// Take in what happened. The host is the one that reads files, so a file the
     /// project has a use for and that isn't here doesn't exist, unless the host
@@ -844,13 +863,20 @@ impl EditorSession {
     fn apply(&mut self, changes: impl IntoIterator<Item = Change>) {
         self.project.apply(changes);
         self.project.load(|path| {
-            let is_outside = path.starts_with("../") || path.starts_with('/');
-            if is_outside {
+            if is_outside_folder(path) {
                 Found::NotAllowed("Open the folder that has both files in it".to_owned())
             } else {
                 Found::Missing
             }
         });
+    }
+
+    fn no_text_at(&mut self, path: &str, found: Found) {
+        let path = path.to_owned();
+        self.apply([
+            Change::Closed { path: path.clone() },
+            Change::OnDisk { path, found },
+        ]);
     }
 
     fn change_overrides(&mut self, change: impl FnOnce(&mut OptionOverrides)) {
@@ -925,13 +951,13 @@ impl EditorSession {
         let own = own.map(|path| ProjectFile {
             path,
             id: db.file_id(path),
-            is_library: false,
+            is_read_only: is_read_only(&self.project, path),
         });
         let library = db.library_file_ids().filter_map(|id| {
             Some(ProjectFile {
                 path: db.file_path(id)?,
                 id: Some(id),
-                is_library: true,
+                is_read_only: true,
             })
         });
         own.chain(library).collect()

@@ -265,7 +265,7 @@ export type {
 } from "./file-change-hub.js";
 
 // Provider
-export { InMemoryFileProvider } from "./provider.js";
+export { InMemoryFileProvider, isOutsideFolder } from "./provider.js";
 export type { FileProvider } from "./provider.js";
 
 // Theme (opt-in — pass `theme: false` to brinkStudio for a headless editor, #363)

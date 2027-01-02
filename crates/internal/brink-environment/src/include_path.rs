@@ -30,14 +30,22 @@ pub fn is_allowed_include(path: &str, allowed: &[String]) -> bool {
     if Language::from_extension(path) != Some(Language::Ink) {
         return true;
     }
-    let goes_up = |path: &str| path == ".." || path.starts_with("../");
-    let is_absolute = path.starts_with('/') || path.as_bytes().get(1) == Some(&b':');
     let is_in = |folder: &String| {
         let rest = path.strip_prefix(folder.trim_end_matches('/'));
         let rest = rest.and_then(|rest| rest.strip_prefix('/'));
         rest.is_some_and(|rest| !goes_up(rest))
     };
-    (!goes_up(path) && !is_absolute) || allowed.iter().any(is_in)
+    !is_outside_folder(path) || allowed.iter().any(is_in)
+}
+
+/// Whether a path leads out of the folder that it starts at.
+#[must_use]
+pub fn is_outside_folder(path: &str) -> bool {
+    goes_up(path) || path.starts_with('/') || path.as_bytes().get(1) == Some(&b':')
+}
+
+fn goes_up(path: &str) -> bool {
+    path == ".." || path.starts_with("../")
 }
 
 /// Collapse `.` and `..` segments in a `/`-separated path. A `..` pops the
