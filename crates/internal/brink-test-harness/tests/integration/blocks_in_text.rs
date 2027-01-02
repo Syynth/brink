@@ -272,3 +272,22 @@ fn a_tunnel_in_a_choices_text_is_part_of_it() {
         &["Hi \nkk\nuu\n b"],
     );
 }
+
+/// The text before the string was lost (#3958).
+#[test]
+fn a_divert_out_of_a_string_in_a_line_keeps_the_text_before_it() {
+    let end = "\n-> END\n== k\nkk\n-> END\n== function f(x)\n~ return x\n";
+    for (line, text) in [
+        ("Top {\"q {true:-> k} r\"} z", "Top q kk\n"),
+        ("Top {1 + 1} {\"q {true:-> k} r\"} z", "Top 2 q kk\n"),
+        ("Top {\"q\" + \"{true:-> k}\"} z", "Top kk\n"),
+        ("Top {f(\"q {true:-> k} r\")} z", "Top q kk\n"),
+        ("Top {\"q {\"in {true:-> k} r\"} s\"} z", "Top q in kk\n"),
+        ("{a|b} Top {\"q {true:-> k} r\"} z", "a Top q kk\n"),
+        ("Top {\"q {true:-> END} r\"} z", "Top q"),
+        ("Top {\"q {false:-> k} r\"} z", "Top q r z\n"),
+        ("One\n<> Top {\"q {true:-> k} r\"} z<>", "One Top q kk\n"),
+    ] {
+        plays(&format!("{line}{end}"), text, &[]);
+    }
+}

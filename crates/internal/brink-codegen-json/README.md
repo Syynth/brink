@@ -35,7 +35,7 @@ stories, run `tools/inkjs-oracle/compare-ink-json.mjs`:
 | Stories | Play the same | Same structure |
 |---|---|---|
 | `tests/tier1` to `tier3` | 410 / 414 | 398 / 414 |
-| `tests/tier4-generated` | 125 / 127 | 105 / 127 |
+| `tests/tier4-generated` | 152 / 154 | 127 / 154 |
 
 Three of the stories that play differently are about inkjs, which writes `3.0`
 as `3` in its JSON and then reads it back as a whole number.
