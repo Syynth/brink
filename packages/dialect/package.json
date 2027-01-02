@@ -3,6 +3,15 @@
   "version": "0.17.0",
   "description": "Brink dialogue dialects \u2014 the pure-TS artifact, validator, parser, and run rule an editor or a game engine shares.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Syynth/brink.git",
+    "directory": "packages/dialect"
+  },
+  "homepage": "https://github.com/Syynth/brink",
+  "bugs": {
+    "url": "https://github.com/Syynth/brink/issues"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
