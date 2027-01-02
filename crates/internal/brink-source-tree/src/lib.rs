@@ -51,9 +51,8 @@
 //! This is a claim about key-*kind* scoping specifically, not a claim that
 //! every implementation serves every key that physically exists: a
 //! `SourceTree` may still layer a *per-key* overlay unrelated to nativeness.
-//! `brink-cli`'s `EditOverlay`, for instance, reports `NotFound` for a key
-//! it has marked `removed` even though that file is still on disk — a
-//! moved/deleted-key overlay, not list-parity scoping keyed on whether the
+//! One that reports `NotFound` for a moved or deleted file that is still on
+//! disk, for instance, isn't scoping its keys by whether the
 //! file is native. That axis is orthogonal to this section and remains
 //! legal.
 //!

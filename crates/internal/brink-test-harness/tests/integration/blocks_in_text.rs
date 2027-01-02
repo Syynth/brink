@@ -231,3 +231,44 @@ fn the_first_part_of_an_inline_sequence_can_hold_a_block() {
         &["Hi a \ny\n d"],
     );
 }
+
+/// This was an `E059` error (#3951).
+#[test]
+fn a_block_in_a_block_works_in_a_choice_and_a_string() {
+    let block = "{true:\n{stopping:\n- y\n}\nz\n}";
+    plays(
+        &format!("* Hi {block} b\n- -> END\n"),
+        "Hi\ny\nz\nb\n",
+        &["Hi \ny\nz\n b"],
+    );
+    plays(
+        &format!("~ temp s = \"Hi {block} b\"\n{{s}}\n-> END\n"),
+        "Hi\ny\nz\nb\n",
+        &[],
+    );
+}
+
+/// This crashed a debug build and lost the text in a release build (#3954).
+#[test]
+fn a_divert_out_of_a_choices_text_or_a_string_prints_the_text_so_far() {
+    let end = "\n-> END\n== k\nkk\n-> END\n";
+    for (line, text) in [
+        ("* Hi {true:\n-> k\n} b\n* Two\n-", "Hi\nkk\n"),
+        ("Top.\n* Hi {true:\n-> k\n} b\n-", "Top.\nHi\nkk\n"),
+        ("Top.\n* Hi {true:\n-> DONE\n} b\n-", "Top.\nHi\n"),
+        ("Top.\n* Hi {true:\n-> END\n} b\n-", "Top.\nHi\n"),
+        ("~ temp s = \"A {true:-> k} b\"\n{s}", "A kk\n"),
+    ] {
+        plays(&format!("{line}{end}"), text, &[]);
+    }
+}
+
+/// A tunnel comes back, so the choice's text goes on after it.
+#[test]
+fn a_tunnel_in_a_choices_text_is_part_of_it() {
+    plays(
+        "* Hi {true:\n-> t ->\n} b\n- -> END\n== t\nkk\n-> u\n== u\nuu\n->->\n",
+        "Hi\nkk\nuu\nb\n",
+        &["Hi \nkk\nuu\n b"],
+    );
+}

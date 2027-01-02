@@ -768,7 +768,7 @@ mod tests {
     }
 
     /// Issue #2198: `brink-lsp` builds its own `NativeProjects`/`ProjectDb`
-    /// universe, entirely separate from `brink_compiler::project::Project::load`
+    /// universe, entirely separate from `brink_compiler::project::open`
     /// (the one real production compile path that mounts the stdlib, #2080/
     /// #2190) — before this fix, `NativeProjects` never mounted anything, so
     /// the editor disagreed with a real compile the moment a project could

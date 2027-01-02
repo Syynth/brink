@@ -27,7 +27,7 @@ pub use brink_environment::{
 pub use brink_ir::FileId;
 pub use brink_project_config::{Dialect, LintLevel, ProjectConfig, TypePolicy};
 pub use db::ProjectDb;
-pub use live::{Blocked, Change, Found, LiveProject};
+pub use live::{Blocked, Change, Found, LiveProject, Problem};
 #[cfg(feature = "memory-introspection")]
 pub use memory::{IngredientKind, IngredientMemory};
 pub use queries::{

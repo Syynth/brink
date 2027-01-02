@@ -1,0 +1,108 @@
+{
+  "steps": [
+    {
+      "text": "Sign:\nopen\nearly\ntoday.\n",
+      "tags": [],
+      "outcome": {
+        "Choices": {
+          "presented": [
+            {
+              "text": "Ask \nabout tea\nwith lemon\n please",
+              "index": 0,
+              "tags": []
+            },
+            {
+              "text": "Leave \nfor now\n",
+              "index": 1,
+              "tags": []
+            }
+          ],
+          "selected": 0
+        }
+      },
+      "variable_changes": {
+        "n": 1
+      },
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "Ask\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "again\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "politely\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "please\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "Sign:\nshut\ntoday.\n",
+      "tags": [],
+      "outcome": {
+        "Choices": {
+          "presented": [
+            {
+              "text": "Ask \nabout tea\nwith lemon\n please",
+              "index": 0,
+              "tags": []
+            },
+            {
+              "text": "Leave \nfor good\n",
+              "index": 1,
+              "tags": []
+            }
+          ],
+          "selected": 1
+        }
+      },
+      "variable_changes": {
+        "n": 2
+      },
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "Leave quietly\n",
+      "tags": [],
+      "outcome": "Ended",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 2
+    }
+  ],
+  "outcome": "Ended",
+  "choice_path": [
+    0,
+    1
+  ],
+  "initial_state": {
+    "variables": {
+      "n": 0,
+      "x": 2
+    },
+    "turn_index": 0
+  }
+}

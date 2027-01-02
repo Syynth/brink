@@ -17,6 +17,7 @@ use crate::collection_ops;
 use crate::conversion_ops;
 use crate::error::RuntimeError;
 use crate::list_ops;
+use crate::output::{OpenText, TextOwner};
 use crate::program::{LinkedContainer, LinkedTarget, Program, linked_ordinal};
 use crate::proj_ops;
 use crate::rand_ops;
@@ -179,6 +180,9 @@ fn step_impl<R: crate::rng::StoryRng>(
                     let target = *target;
                     stats.opcodes += 1;
                     advance_to(flow, site.end)?;
+                    if flow.output.has_open_text() && diverts(flow, kind)? {
+                        leave_text(flow, program, line_tables, resolver, text_owner(flow));
+                    }
                     return step_target(flow, program, context, stats, kind, &target);
                 }
             }
@@ -288,6 +292,11 @@ fn step_impl<R: crate::rng::StoryRng>(
 
         // ── Lifecycle ────────────────────────────────────────────────
         Opcode::Done => {
+            let owner = TextOwner {
+                threads: flow.threads.len(),
+                frames: 0,
+            };
+            leave_text(flow, program, line_tables, resolver, owner);
             if flow.can_pop_thread() {
                 flow.pop_thread();
                 return Ok(Stepped::ThreadCompleted);
@@ -311,6 +320,11 @@ fn step_impl<R: crate::rng::StoryRng>(
             flow.did_unsafe_yield = true;
         }
         Opcode::End => {
+            let owner = TextOwner {
+                threads: 1,
+                frames: 0,
+            };
+            leave_text(flow, program, line_tables, resolver, owner);
             return Ok(Stepped::Ended);
         }
 
@@ -325,12 +339,14 @@ fn step_impl<R: crate::rng::StoryRng>(
         // ── Control flow ────────────────────────────────────────────
         Opcode::Goto(id) => {
             if !flow.skipping_choice {
+                leave_text(flow, program, line_tables, resolver, text_owner(flow));
                 goto_resolved(flow, program, context, &program.resolve(id)?)?;
             }
         }
         Opcode::GotoIf(id) => {
             let val = flow.pop_value()?;
             if value_ops::is_truthy(&val)? {
+                leave_text(flow, program, line_tables, resolver, text_owner(flow));
                 goto_resolved(flow, program, context, &program.resolve(id)?)?;
             }
         }
@@ -338,6 +354,7 @@ fn step_impl<R: crate::rng::StoryRng>(
             let val = flow.pop_value()?;
             if let Value::DivertTarget(id) = val {
                 let target = program.resolve(id)?;
+                leave_text(flow, program, line_tables, resolver, text_owner(flow));
                 count_visit(program, context, &target);
                 move_to(flow, program, &target)?;
             } else {
@@ -997,6 +1014,7 @@ fn step_impl<R: crate::rng::StoryRng>(
             // The lazy strip this used to run was also the only thing
             // reclaiming any of those frames, and it never kept up.
 
+            leave_text(flow, program, line_tables, resolver, text_owner(flow));
             pop_call_frame(flow, program, line_tables, resolver, stats, true)?;
             // `->-> target(args)`: return to the caller, and divert from
             // there. The arguments were pushed below the divert target, so
@@ -1010,7 +1028,8 @@ fn step_impl<R: crate::rng::StoryRng>(
 
         // ── Choices ─────────────────────────────────────────────────
         Opcode::BeginStringEval => {
-            flow.output.begin_capture();
+            let owner = text_owner(flow);
+            flow.output.begin_capture_in(OpenText::String, owner);
         }
         Opcode::EndStringEval => {
             let text = flow
@@ -1020,7 +1039,8 @@ fn step_impl<R: crate::rng::StoryRng>(
             flow.value_stack.push(Value::String(text.into()));
         }
         Opcode::BeginFragment => {
-            flow.output.begin_fragment();
+            let owner = text_owner(flow);
+            flow.output.begin_fragment_in(owner);
         }
         Opcode::EndFragment => {
             let idx = flow
@@ -1167,31 +1187,10 @@ fn step_impl<R: crate::rng::StoryRng>(
         // ── Tags ────────────────────────────────────────────────────
         Opcode::BeginTag => {
             flow.in_tag = true;
-            flow.output.begin_capture();
+            let owner = text_owner(flow);
+            flow.output.begin_capture_in(OpenText::Tag, owner);
         }
-        Opcode::EndTag => {
-            // end_capture returns None when there's no active checkpoint.
-            // This happens in sequences: non-first branches start with `/#`
-            // to close the *previous* branch's tag, but on a fresh visit
-            // there's nothing to close. Silently skip in that case.
-            if let Some(tag_text) = flow.output.end_capture(program, line_tables, resolver) {
-                let tag = tag_text.trim_matches(brink_format::is_spacing).to_string();
-                flow.in_tag = false;
-                note_effect_tag(flow, program);
-                if flow.output.has_checkpoint() {
-                    // Inside a capture (choice text, function call) — store
-                    // for the choice/function to consume.
-                    flow.current_tags.push(tag);
-                } else if flow.output.in_fragment_capture() {
-                    // Inside a fragment — associate with the fragment so the
-                    // consumer (e.g. BeginChoice) can pull them out.
-                    flow.output.push_fragment_tag(tag);
-                } else {
-                    // Top-level output — associate with the current line.
-                    flow.output.push_tag(tag);
-                }
-            }
-        }
+        Opcode::EndTag => end_tag(flow, program, line_tables, resolver),
 
         // ── List operations ─────────────────────────────────────────
         Opcode::ListContains => list_ops::list_contains(flow)?,
@@ -3225,6 +3224,78 @@ fn step_global(
         }
     }
     Ok(())
+}
+
+/// The call that is running, as the owner of any text it starts.
+fn text_owner(flow: &Flow) -> TextOwner {
+    TextOwner {
+        threads: flow.threads.len(),
+        frames: flow.current_thread().call_stack.len(),
+    }
+}
+
+/// Whether this instruction is a divert that is about to be taken.
+fn diverts(flow: &Flow, kind: TargetKind) -> Result<bool, RuntimeError> {
+    match kind {
+        TargetKind::Goto => Ok(!flow.skipping_choice),
+        TargetKind::GotoIf => value_ops::is_truthy(flow.peek_value()?),
+        _ => Ok(false),
+    }
+}
+
+/// A divert leaves every string, tag and choice text that `owner` or a later
+/// call has started and not finished. As in ink, a tag ends there, and the
+/// other text so far is printed (#3954). A tunnel comes back, so the text of
+/// the call before it stays open.
+fn leave_text(
+    flow: &mut Flow,
+    program: &Program,
+    line_tables: &[Vec<LineEntry>],
+    resolver: Option<&dyn PluralResolver>,
+    owner: TextOwner,
+) {
+    while let Some(kind) = flow.output.open_text_of(owner) {
+        if kind == OpenText::Tag {
+            end_tag(flow, program, line_tables, resolver);
+            continue;
+        }
+        flow.output.release_open_text();
+        if kind == OpenText::String {
+            for tag in mem::take(&mut flow.current_tags) {
+                flow.output.push_tag(tag);
+            }
+        }
+    }
+}
+
+fn end_tag(
+    flow: &mut Flow,
+    program: &Program,
+    line_tables: &[Vec<LineEntry>],
+    resolver: Option<&dyn PluralResolver>,
+) {
+    // end_capture returns None when there's no active checkpoint.
+    // This happens in sequences: non-first branches start with `/#`
+    // to close the *previous* branch's tag, but on a fresh visit
+    // there's nothing to close. Silently skip in that case.
+    let Some(tag_text) = flow.output.end_capture(program, line_tables, resolver) else {
+        return;
+    };
+    let tag = tag_text.trim_matches(brink_format::is_spacing).to_string();
+    flow.in_tag = false;
+    note_effect_tag(flow, program);
+    if flow.output.has_checkpoint() {
+        // Inside a capture (choice text, function call) — store
+        // for the choice/function to consume.
+        flow.current_tags.push(tag);
+    } else if flow.output.in_fragment_capture() {
+        // Inside a fragment — associate with the fragment so the
+        // consumer (e.g. BeginChoice) can pull them out.
+        flow.output.push_fragment_tag(tag);
+    } else {
+        // Top-level output — associate with the current line.
+        flow.output.push_tag(tag);
+    }
 }
 
 /// Execute a static-target instruction whose target the linker resolved —

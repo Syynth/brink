@@ -372,7 +372,7 @@ Key semantics from the reference C# ink implementation relevant to compilation:
 
 ## Diagnostic Codes
 
-Every diagnostic the compiler can emit has a stable code (`E001`–`E203`, with
+Every diagnostic the compiler can emit has a stable code (`E001`–`E204`, with
 `E177` reserved and unused) and a
 per-code reference file under [`docs/diagnostics/`](diagnostics/) with a summary,
 explanation, minimal repro, and fix guidance. `DiagnosticCode::as_str` /
@@ -467,7 +467,7 @@ through the real native driver.
 | [`E056`](diagnostics/E056.md) | `push`/`insert`/`remove` was used in expression position — they return nothing and are only valid as a... |
 | [`E057`](diagnostics/E057.md) | `break`/`continue` used outside any enclosing `while`/`for` loop. |
 | [`E058`](diagnostics/E058.md) | Collection mutator (`push`/`insert`/`remove`) called with the wrong number of arguments — a targeted... |
-| [`E059`](diagnostics/E059.md) | A choice set, labeled gather block, multi-line conditional, or sequence was found nested inside inline... |
+| [`E059`](diagnostics/E059.md) | A choice set or labeled gather block was found nested inside inline content (e.g. a choice's own... |
 | [`E060`](diagnostics/E060.md) | Internal compiler error: LIR lowering found a local with no slot, or codegen was handed a program that breaks one of its invariants. |
 | [`E061`](diagnostics/E061.md) | A type annotation names a type that doesn't exist, or a struct that this file can't see. Checked wherever a type can be written, in every `.brink` file and in `.ink` under the brink dialect |
 | [`E062`](diagnostics/E062.md) | RETIRED — : |
@@ -608,6 +608,7 @@ through the real native driver.
 | [`E201`](diagnostics/E201.md) | An `INCLUDE` of a `.brink` file in an `.ink` file |
 | [`E202`](diagnostics/E202.md) | An `INCLUDE` of a file that isn't there, or that is outside the project's folder and not allowed. Raised by the live project (`brink_db::LiveProject`), which knows what the program found |
 | [`E203`](diagnostics/E203.md) | `INCLUDE`s that go around in a circle. Raised on each one, by the live project |
+| [`E204`](diagnostics/E204.md) | A `use` of another of the author's files in a `.brink` file with no `brink.toml` above it, which is a project by itself. Raised by the live project |
 
 ## Compat-deny diagnostics
 

@@ -3,8 +3,7 @@ use crate::lir_lowering::support::*;
 // ─── #585: nested choice inside an un-lifted inline conditional (sibling
 // of #578, live-reproduced) ─────────────────────────────────────────────
 //
-// `stmts::lower_stmt`'s `ChoiceSet`/`LabeledBlock`/`Conditional`/`Sequence`
-// arm is reached the exact same way #578's `LogicBlock` arm was: a
+// `stmts::lower_stmt`'s `ChoiceSet`/`LabeledBlock` arm is reached the exact same way #578's `LogicBlock` arm was: a
 // multiline conditional embedded in a *choice's own* display/bracket/inner
 // text (`content::lower_inline_block`'s doc comment) keeps its
 // `InlineConditional` shape all the way to LIR lowering instead of being
@@ -48,15 +47,11 @@ fn nested_choice_in_choice_text_inline_conditional_emits_e059_not_panic() {
 }
 
 #[test]
-fn nested_sequence_in_choice_text_inline_conditional_emits_e059_not_panic() {
-    // A multiline sequence nested the same way as the `ChoiceSet` case
-    // above — proves the `Sequence` sub-arm (which, unlike `ChoiceSet`,
-    // carries its own `AstPtr`) is exercised too, not just asserted by
-    // analogy.
+fn nested_sequence_in_choice_text_inline_conditional_lowers() {
+    // #3951: unlike a choice, a sequence nested the same way works, like one
+    // in the middle of a line.
     let src = "VAR x = 1\n* Pick {x > 0:\n- true:\n{stopping:\n- one\n- two\n}\n- else: text\n}\n    -> END\n";
     let (program, diags) = lower_ink_with_warnings(src);
-    let e059 = find_e059(&diags).expect("expected E059 for the nested un-lifted sequence");
-    assert_eq!(e059.code.severity(), brink_ir::Severity::Error);
-    let program = program.expect("lower_to_program is total — it still returns Some");
-    assert!(!program.root.body.is_empty());
+    assert!(find_e059(&diags).is_none(), "{diags:?}");
+    assert!(program.is_some());
 }

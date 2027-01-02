@@ -610,17 +610,6 @@ would print a confidently wrong position. `remaining` (recomputed once,
 after the loop, against the session's then-current source) is the only
 bucket a line:col is safe to render from.
 
-Out of scope for milestone 6: `resolve_fs_path`'s native (`.brink`)
-write-path branch (`crate::ide::project::resolve_fs_path`, `ide/project.rs`)
-rejoins a discovered key against `native_source_root(entry)` rather than
-treating it as cwd-relative — the branch a nested `.brink` project (a
-`brink.toml` above `entry`'s own directory) takes. Every fixture this
-milestone ships (`tests/fix/E025`) is `.ink`, so `brink fix`'s own tests
-only ever exercise the identity (cwd-relative) branch; there is no `.brink`
-sibling fixture proving the write actually lands on the real file rather
-than a phantom cwd-relative path. Tracked as issue #3456 alongside the
-`--placeholder` coverage gap above.
-
 ## 9. First-wave membership
 
 Sorted from the 31 Warning-default codes plus the compat-parity issues

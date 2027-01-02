@@ -86,7 +86,7 @@ manifest = "build/host-manifest.json"
 - **One file, the same JSON** `set_host_manifest` takes. The path is relative
   to the `brink.toml` that names it. On native mounts `..` may climb out of
   the source tree, so a host can write the file into a build-output folder.
-- **One loader:** `brink_environment::load_host_manifest`. `Project::load`
+- **One loader:** `brink_environment::load_host_manifest`. `project::open`
   collects the manifest into the `Environment`, so it is part of the
   content-hashed input. The CLI's `ide` commands, brink-lsp and the native
   studio call the same function with their own file readers.
@@ -127,7 +127,7 @@ that source files already use** — no LSP crate; `brink-ide` is the query layer
 | TS mirror of the schema | `@brink/wasm-types` |
 | Parse inline `///` tags → `ExternalDoc` | `brink-ir` HIR lowering (from `EXTERNAL_DECL` trivia) |
 | Register the manifest | host → `EditorSession::set_host_manifest` → `IdeSession`/`ProjectDb` |
-| Load it from `brink.toml`'s `[host] manifest` | `brink_environment::load_host_manifest`: `Project::load`, `brink ide`, brink-lsp, native studio |
+| Load it from `brink.toml`'s `[host] manifest` | `brink_environment::load_host_manifest`: `project::open`, `brink ide`, brink-lsp, native studio |
 | Merge both sources, enrich `SymbolInfo`, new diagnostics | `brink_analyzer::analyze` |
 | Surface it (completion/hover/signature/diagnostics + code-action) | `brink-ide` (mostly already reads `index.symbols`) |
 | Widgets / broker host data | brink-studio + a host-callback path — **Tier 3, separate, later** |

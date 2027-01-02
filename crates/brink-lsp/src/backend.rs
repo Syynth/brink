@@ -1275,7 +1275,7 @@ fn explicit_initialization_lints(params: &InitializeParams) -> BTreeMap<String, 
 }
 
 /// The settings the client chose itself in `initializationOptions`, which it
-/// sends once, at `initialize`. They win over `brink.toml` (#1030, #1417).
+/// sends once, at `initialize` (#1030, #1417).
 fn overrides_from_initialize_params(params: &InitializeParams) -> OptionOverrides {
     OptionOverrides {
         dialect: explicit_initialization_option(params, "dialect").map(|v| match v {
@@ -1404,6 +1404,19 @@ fn config_error_diagnostic(
     }
 }
 
+/// The client's `dialect` or `types` isn't what `brink.toml` says, which is what
+/// is used.
+fn mismatch_diagnostic(
+    error: &brink_environment::SettingMismatch,
+) -> tower_lsp::lsp_types::Diagnostic {
+    tower_lsp::lsp_types::Diagnostic {
+        severity: Some(convert::severity_to_lsp(brink_ir::Severity::Error)),
+        source: Some("brink.toml".to_owned()),
+        message: error.to_string(),
+        ..Default::default()
+    }
+}
+
 /// Whether the client takes `RelativePattern` file watchers
 /// (`workspace.didChangeWatchedFiles.relativePatternSupport`) — how the host
 /// manifest is watched outside every workspace folder (#3666).
@@ -1440,8 +1453,8 @@ fn manifest_watcher(path: &std::path::Path, relative: bool) -> Option<FileSystem
 }
 
 /// Work out the session's settings from the `brink.toml` that governs the
-/// first workspace folder and the client's `initializationOptions`, which win
-/// over it (#1030).
+/// first workspace folder and the client's `initializationOptions`. Its `dialect`
+/// and `types` have to match `brink.toml`; its lint levels win over it (#1030).
 ///
 /// The search starts at the workspace folder since there is no entry file, as
 /// there is for `brink compile`. Warnings are logged. An error, such as a
@@ -1498,6 +1511,7 @@ fn resolve_language_options(
             SettingsError::HostManifest(e) => {
                 manifest_error_diagnostic(e, text.as_deref().unwrap_or_default())
             }
+            SettingsError::Mismatch(e) => mismatch_diagnostic(e),
         });
     }
     if let Some(config) = &settings.config {
@@ -4054,6 +4068,23 @@ mod tests {
             diag.severity,
             Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR)
         );
+    }
+
+    #[test]
+    fn a_dialect_that_contradicts_brink_toml_is_a_problem_on_it() {
+        let root = temp_dir("dialect-mismatch");
+        std::fs::write(root.join("brink.toml"), "").expect("write brink.toml");
+        let told = OptionOverrides {
+            dialect: Some(Dialect::Brink),
+            ..OptionOverrides::default()
+        };
+
+        let (options, outcome) = resolve_language_options(&told, std::slice::from_ref(&root));
+        std::fs::remove_dir_all(&root).expect("clean up");
+
+        assert_eq!(options.dialect, Dialect::StrictInk);
+        let problem = outcome.diagnostic.expect("the client has to change it");
+        assert!(problem.message.contains("strict-ink"), "{problem:?}");
     }
 
     /// #1384: `resolve_language_options`'s published diagnostic for a

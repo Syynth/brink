@@ -809,7 +809,7 @@ jobs:
       # `test-util`, off by default). This is the interim unblock, not the
       # fix — those chapters teach an API surface an external crates.io
       # consumer cannot call. Tracked in #2175: migrate the fences to
-      # `brink_environment::Project::load` + `compile`, add `-p
+      # `brink_compiler::project::open` + `compile`, add `-p
       # brink-environment` here, and drop this flag.
       - run: cargo build -p brink-runtime -p brink-compiler -p brink-format -p brink-intl -p bevy-brink -p brink-project-config --features brink-compiler/test-util
         env:

@@ -18,10 +18,9 @@ brink-runtime = { workspace = true }
 brink-format = { workspace = true }
 bevy-brink-derive = { workspace = true }
 brink-compiler = { workspace = true, optional = true }
-brink-syntax = { workspace = true, optional = true }
+brink-db = { workspace = true, optional = true }
 brink-project-config = { workspace = true, optional = true }
 brink-environment = { workspace = true, optional = true }
-brink-source-tree = { workspace = true, optional = true }
 
 bevy_app = { version = "0.20.0", default-features = false }
 bevy_asset = { version = "0.20.0", default-features = false }
@@ -57,10 +56,9 @@ examples = []
 # that doesn't carry the brink compiler.
 dev = [
   "dep:brink-compiler",
-  "dep:brink-syntax",
+  "dep:brink-db",
   "dep:brink-project-config",
   "dep:brink-environment",
-  "dep:brink-source-tree",
 ]
 # Bench-only #821 Arc-clone/COW-copy debug counters, forwarded to
 # brink-runtime (see `crates/brink-runtime/src/bench_counters.rs`,
@@ -91,8 +89,7 @@ bevy = { version = "0.20.0", features = ["file_watcher"] }
 # tests work even when someone disables default features. `test-util`
 # (issue #2168) gates the legacy closure-based `compile`/`compile_with_options`
 # entry points these tests and the `examples/` call directly, bypassing
-# `brink_compiler::project::compile(&Environment)` (#1306, the production road
-# `source_loader.rs` actually uses) on purpose.
+# `brink_compiler::project` (the road `source_loader.rs` actually uses) on purpose.
 brink-compiler = { path = "../brink-compiler", features = ["test-util"] }
 # Enable brink-runtime's `testing` feature so tests can introspect
 # globals by name (Program::global_count, Program::global_name).

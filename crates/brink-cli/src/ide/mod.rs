@@ -8,17 +8,16 @@
 //! promote / demote / convert-line). Every mutation shares the same modes:
 //! preview (default) / `--patch [FILE]` / `--write`, safe-by-default against
 //! newly-introduced diagnostics (`--unsafe` overrides). The CLI drives the same
-//! `brink-ide` engine the LSP and studio use, via a `brink_driver::Driver` that
-//! discovers the project from an entry `.ink` (following `INCLUDE`s) — identical
-//! to `brink compile`. See `docs/cli-ide-inventory.md`.
+//! `brink-ide` engine the LSP and studio use, over the project that `brink compile`
+//! would compile. See `docs/cli-ide-inventory.md`.
 //!
 //! Split into `commands` (the arg/command types + `run()` dispatch),
 //! `handlers` (the per-command `run_xxx` functions and their mutation
 //! pipeline), and `project` (the `Project`/`Loc` support types: loading,
-//! resolving, diagnostics, edit application) — a behavior-preserving module
-//! split (issue #682); every item kept its body verbatim, only crate-internal
-//! visibility was bumped where a sibling module now needs it.
+//! resolving, diagnostics, edit application) and `baseline` (the project in a git
+//! revision).
 
+mod baseline;
 mod commands;
 mod handlers;
 pub(crate) mod project;

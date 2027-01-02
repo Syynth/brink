@@ -9,8 +9,9 @@
 
 use std::collections::BTreeMap;
 
+use brink_db::ProjectDb;
+
 use crate::include_moves::move_edits;
-use crate::session::IdeSession;
 use crate::structural_result::StructuralResult;
 
 /// Errors from a file rename/move.
@@ -28,15 +29,11 @@ pub enum RenameError {
 /// # Errors
 /// [`RenameError::NotFound`] if `old` is not loaded; [`RenameError::DestinationExists`]
 /// if a different file already occupies `new`.
-pub fn rename_file(
-    session: &IdeSession,
-    old: &str,
-    new: &str,
-) -> Result<StructuralResult, RenameError> {
-    let old_id = session
+pub fn rename_file(db: &ProjectDb, old: &str, new: &str) -> Result<StructuralResult, RenameError> {
+    let old_id = db
         .file_id(old)
         .ok_or_else(|| RenameError::NotFound(old.to_owned()))?;
-    let old_source = session
+    let old_source = db
         .source(old_id)
         .ok_or_else(|| RenameError::NotFound(old.to_owned()))?;
 
@@ -44,12 +41,12 @@ pub fn rename_file(
         // No-op: the file keeps its content and no includes change.
         return Ok(StructuralResult::safe_source(old_source.to_owned()));
     }
-    if session.file_id(new).is_some() {
+    if db.file_id(new).is_some() {
         return Err(RenameError::DestinationExists(new.to_owned()));
     }
 
     let moved = BTreeMap::from([(old.to_owned(), new.to_owned())]);
-    let mut edits = move_edits(session, &moved);
+    let mut edits = move_edits(db, &moved);
     Ok(StructuralResult {
         new_source: edits.moved_sources.remove(old),
         cross_file_edits: edits.cross_file_edits,
@@ -82,7 +79,7 @@ mod tests {
             ("main.ink", "INCLUDE lib.ink\n-> END\n"),
             ("lib.ink", "=== helper ===\n-> END\n"),
         ]);
-        let result = rename_file(&s, "lib.ink", "util.ink").unwrap();
+        let result = rename_file(s.db(), "lib.ink", "util.ink").unwrap();
         // No outbound includes — the moved file's content is untouched.
         assert_eq!(ns(&result), "=== helper ===\n-> END\n");
         // main.ink's INCLUDE token is re-pointed at the new bare name.
@@ -98,7 +95,7 @@ mod tests {
             ("intro.ink", intro),
             ("lib.ink", "=== helper ===\n-> END\n"),
         ]);
-        let result = rename_file(&s, "intro.ink", "scenes/intro.ink").unwrap();
+        let result = rename_file(s.db(), "intro.ink", "scenes/intro.ink").unwrap();
         // Its own paths start at main.ink's folder (#3837), before and after.
         assert_eq!(ns(&result), intro);
         assert!(result.safe, "{:?}", result.introduced);
@@ -115,7 +112,7 @@ mod tests {
             ("other.ink", "INCLUDE lib.ink\n-> END\n"),
             ("lib.ink", "VAR x = 1\n"),
         ]);
-        let result = rename_file(&s, "main.ink", "scenes/main.ink").unwrap();
+        let result = rename_file(s.db(), "main.ink", "scenes/main.ink").unwrap();
         assert_eq!(ns(&result), "INCLUDE a.ink\n-> a\n");
         let edits: Vec<_> = result
             .cross_file_edits
@@ -137,7 +134,7 @@ mod tests {
             ("lib/two.ink", "VAR x = 1\n"),
         ]);
         let edits = |s: &IdeSession| -> Vec<String> {
-            let result = rename_file(s, "a/main.ink", "c/main.ink").unwrap();
+            let result = rename_file(s.db(), "a/main.ink", "c/main.ink").unwrap();
             let edits = result.cross_file_edits.into_iter();
             edits.map(|edit| edit.new_text).collect()
         };
@@ -160,7 +157,7 @@ mod tests {
             ("host.ink", "=== host ===\n-> END\n"),
             ("phone.ink", "=== phone ===\n-> END\n"),
         ]);
-        let result = rename_file(&s, "chapters/main.ink", "main.ink").unwrap();
+        let result = rename_file(s.db(), "chapters/main.ink", "main.ink").unwrap();
         assert!(
             ns(&result).contains("INCLUDE host.ink"),
             "host include not rewritten to bare name: {}",
@@ -194,7 +191,7 @@ mod tests {
         ]);
 
         // Deeper: intro.ink → scenes/intro.ink, so `lib.ink` → `../lib.ink`.
-        let deeper = rename_file(&s, "intro.ink", "scenes/intro.ink").unwrap();
+        let deeper = rename_file(s.db(), "intro.ink", "scenes/intro.ink").unwrap();
         assert!(
             ns(&deeper).contains("INCLUDE ../lib.ink"),
             "deeper move did not rewrite outbound: {}",
@@ -208,7 +205,7 @@ mod tests {
             ("scenes/intro.ink", &deeper_source),
             ("lib.ink", "=== helper ===\n-> END\n"),
         ]);
-        let shallower = rename_file(&s2, "scenes/intro.ink", "intro.ink").unwrap();
+        let shallower = rename_file(s2.db(), "scenes/intro.ink", "intro.ink").unwrap();
         assert_eq!(
             ns(&shallower),
             original,
@@ -227,7 +224,7 @@ mod tests {
         ]);
         let before = &s.analysis().unwrap().diagnostics;
         assert!(before.is_empty(), "{before:?}");
-        let result = rename_file(&s, "lib.brink", "other.brink").unwrap();
+        let result = rename_file(s.db(), "lib.brink", "other.brink").unwrap();
         assert!(!result.safe);
         let codes: Vec<_> = result.introduced.iter().map(|d| d.code.as_str()).collect();
         assert_eq!(codes, ["E025"], "{:?}", result.introduced);
@@ -236,7 +233,7 @@ mod tests {
     #[test]
     fn rename_noop_when_old_equals_new() {
         let s = session(&[("a.ink", "INCLUDE b.ink\n-> END\n"), ("b.ink", "-> END\n")]);
-        let r = rename_file(&s, "a.ink", "a.ink").unwrap();
+        let r = rename_file(s.db(), "a.ink", "a.ink").unwrap();
         assert!(r.cross_file_edits.is_empty());
         assert_eq!(ns(&r), "INCLUDE b.ink\n-> END\n");
     }
@@ -244,12 +241,12 @@ mod tests {
     #[test]
     fn rename_errors_when_destination_exists() {
         let s = session(&[("a.ink", "-> END\n"), ("b.ink", "-> END\n")]);
-        assert!(rename_file(&s, "a.ink", "b.ink").is_err());
+        assert!(rename_file(s.db(), "a.ink", "b.ink").is_err());
     }
 
     #[test]
     fn rename_errors_when_source_missing() {
         let s = session(&[("a.ink", "-> END\n")]);
-        assert!(rename_file(&s, "ghost.ink", "x.ink").is_err());
+        assert!(rename_file(s.db(), "ghost.ink", "x.ink").is_err());
     }
 }

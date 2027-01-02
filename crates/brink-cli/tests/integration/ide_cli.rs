@@ -987,6 +987,7 @@ fn ide_subcommand_on_two_file_native_project_sees_both_files_symbols() {
     let dir = project(
         "native-two-file-symbols",
         &[
+            ("brink.toml", ""),
             ("main.brink", "flow main() {\n  Hello. -> END\n}\n"),
             ("other.brink", "flow other() {\n  Hi. -> END\n}\n"),
         ],

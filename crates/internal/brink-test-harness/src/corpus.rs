@@ -291,7 +291,7 @@ pub fn load_golden_transcript(path: &Path, case_label: &str) -> Result<String, S
 /// guessing which choice to take.
 ///
 /// Discovers and applies a co-located `brink.toml` (issue #2289), the same
-/// way [`compile_via_environment`] already does via `Project::load` —
+/// way [`compile_via_environment`] already does via `project::open` —
 /// without this, a fixture that needs `[project] conventions` configured
 /// (e.g. a conventions module claiming its own file's prose, now that an
 /// unconfigured `@[convention]` is `E169`) would diverge between this
@@ -368,10 +368,9 @@ pub fn compile_and_explore_from_ink(
 }
 
 /// Compile an entry (`.ink` or `.brink`) through the **real production
-/// path** (issue #2223) — `brink_compiler::project::Project::load` +
-/// `brink_compiler::project::compile`, exactly mirroring `brink-cli`'s
-/// `compile_entry` (`brink_driver::native_source_root_with_warnings` for
-/// the root, `RealFs` rooted there, default `OptionOverrides`). Every other
+/// path** (issue #2223) — `brink_compiler::project::open` +
+/// `brink_compiler::project::compile`, as `brink compile`
+/// does. Every other
 /// helper in this module compiles through `brink_compiler::compile_path`,
 /// which its own doc says plainly bypasses `Environment` entirely — so
 /// nothing here has ever exercised the stdlib mount (#2080) or
@@ -384,14 +383,14 @@ pub fn compile_and_explore_from_ink(
 /// sources) are discarded here — this is a correctness probe over corpus
 /// fixtures with no config quirks to report, not a CLI invocation.
 pub fn compile_via_environment(entry_path: &Path) -> Result<brink_format::StoryData, String> {
-    let (root, _warnings) = brink_driver::native_source_root_with_warnings(entry_path);
-    let tree = brink_driver::RealFs::new(&root);
-    let entry_key = brink_driver::relative_key(&root, entry_path);
+    use brink_compiler::project::{self, ProjectFolder};
+
+    let (folder, _warnings) = ProjectFolder::of(entry_path);
     let overrides = brink_environment::OptionOverrides::default();
-    let env = brink_compiler::project::Project::load(&tree, &entry_key, &overrides)
-        .map_err(|e| format!("Environment::load {}: {e}", entry_path.display()))?;
-    let output = brink_compiler::project::compile(&env)
-        .map_err(|e| format!("compile(&Environment) {}: {e}", entry_path.display()))?;
+    let project = project::open(&folder, &folder.key(entry_path), &overrides)
+        .map_err(|e| format!("open {}: {e}", entry_path.display()))?;
+    let output =
+        project::compile(&project).map_err(|e| format!("compile {}: {e}", entry_path.display()))?;
     Ok(output.data)
 }
 
@@ -507,7 +506,7 @@ fn drive_native_transcript(
 
 /// The [`compile_via_environment`] analogue of [`run_native_transcript`] —
 /// compiles a native `.brink` entry through the real production path
-/// (`Project::load` + `brink_compiler::project::compile`, so the stdlib mount
+/// (`project::open` + `brink_compiler::project::compile`, so the stdlib mount
 /// (#2080) is present exactly as it is for `brink compile`/`brink play`),
 /// links, and runs it to completion. Used by the #2223 parallel gate to
 /// compare against [`run_native_transcript`]'s `compile_path`-based
