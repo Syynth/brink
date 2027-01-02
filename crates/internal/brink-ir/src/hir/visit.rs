@@ -416,7 +416,7 @@ fn walk_content(content: &Content, ctx: ContentContext, v: &mut impl HirVisitor)
 /// it must never become a blind spot for reference-tracking visitors
 /// (rename, unused-variable, the symbol index) just because a word inside
 /// it happens to be bolded.
-fn walk_content_part(part: &ContentPart, ctx: ContentContext, v: &mut impl HirVisitor) {
+pub(crate) fn walk_content_part(part: &ContentPart, ctx: ContentContext, v: &mut impl HirVisitor) {
     match part {
         ContentPart::Interpolation(e) => walk_expr(e, v),
         // Content nested inside an inline conditional/sequence keeps the

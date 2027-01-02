@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.18](https://github.com/Syynth/brink/compare/xliff2-v0.0.17...xliff2-v0.0.18) - 2027-01-02
+
+### Other
+
+- compile each crate's integration tests as one binary
+- bump the pinned toolchain to Rust 1.100.0
+
 ## [0.0.15](https://github.com/Syynth/brink/compare/xliff2-v0.0.11...xliff2-v0.0.15) - 2026-08-23
 
 ### Fixed

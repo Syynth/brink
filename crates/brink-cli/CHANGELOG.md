@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.18](https://github.com/Syynth/brink/compare/brink-cli-v0.0.17...brink-cli-v0.0.18) - 2027-01-02
+
+### Added
+
+- *(cli)* `brink compile` shows warnings, and messages go to stderr
+- move, sort, promote, demote and delete work in .brink files
+- format .brink files
+
+### Fixed
+
+- a setting removed from brink.toml stops applying
+- *(cli)* brink fmt refuses .brink files instead of damaging them
+- *(ide)* completion in .brink offers locals and built-in functions
+- keep the .brink library out of ink-only projects
+- *(ide)* make fix-all follow the project's lints, fix table and roots
+- *(db)* start INCLUDE paths at the main file's folder
+- *(manifest)* warn about unknown keys in a host manifest
+- *(analyzer)* check content before a file's first knot under strict typing
+
+### Other
+
+- Merge pull request #3961 from Syynth/claude/ink-json-output-179886473230876
+- The command line and bevy-brink open a project as a LiveProject
+- A dialect or type policy given by a flag has to match brink.toml
+- work out the [dialogue] settings in brink-environment
+- gather the project's rules into brink-environment
+- Merge main and the crate split into the editor tools
+- Take the parsers and frontends out of brink-ide
+- *(cli)* brink fmt formats .brink files too
+- one answer to which language a file is in
+- *(db)* the project's settings live in brink-db
+- Merge branch 'main' into claude/quirky-albattani-d53an4
+- Merge pull request #3862 from Syynth/claude/quirky-albattani-d53an4
+- compile each crate's integration tests as one binary
+- bump the pinned toolchain to Rust 1.100.0
+- host manifest: `[host] manifest` in brink.toml, collected into the Environment
+- bump the pinned toolchain to Rust 1.99.0 ([#3620](https://github.com/Syynth/brink/pull/3620))
+
 ## [0.0.17](https://github.com/Syynth/brink/compare/brink-cli-v0.0.16...brink-cli-v0.0.17) - 2026-09-12
 
 ### Added
