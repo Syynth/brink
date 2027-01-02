@@ -112,7 +112,7 @@ new crates, and `brink-driver` is gone at the end.
 `brink-environment`: settings, error levels, which checks run, module names and the
 `INCLUDE` graph. Loading and compiling move from there to `brink-compiler`, so that
 `brink-db` can use `brink-environment`. Settings are worked out in one place. Fixes
-#3939 and #2332.
+#3939 and #2332. *(Done.)*
 
 **2. Build the live project in `brink-db`.** Saved and unsaved text, changes in
 batches, `brink.toml` as an ordinary file, the list of needed files, and last good

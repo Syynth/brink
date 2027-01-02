@@ -230,7 +230,7 @@ serves, each its own target:
 - `trace(P) = trace(fmt(P))` — the formatter;
 - `trace(P) = trace(respell(P))` — the respeller;
 - `trace(P) = trace(fix(P))` for every *Safe* auto-fix;
-- compile-road agreement (`compile_path` vs `brink_environment::compile`).
+- compile-road agreement (`compile_path` vs `brink_compiler::project::compile`).
 
 **Status (2026-09-04).** The formatter and respeller properties are
 `crates/internal/brink-gen/tests/integration/equivalence.rs`, per-PR. The formatter

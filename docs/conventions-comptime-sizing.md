@@ -285,7 +285,7 @@ tracked:
    `[project] conventions` (renamed from `elements` by issue #2180 — a
    deprecated, warning-emitting alias for the old key is still accepted; a
    preset name or a project-relative `.brink` path), threaded through
-   `AnalysisOptions::apply_project_config` and resolved against
+   `AnalysisOptions::from_config` and resolved against
    `module_map_query` by `brink-db`'s
    `conventions_confinement_diagnostics_query` (`E169`).
 4. ~~**Element dispatch has no project-level injection point.**~~ **THE

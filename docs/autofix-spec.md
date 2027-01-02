@@ -327,18 +327,16 @@ regardless — this crate stays dependency-free of the real `DiagnosticCode`
 set, same split `validate_lint_code` uses).
 
 *As built (#3447):* the diagnostic `[lints]` raises for an unrecognized
-*code* is no longer owed for `[fix]`. `AnalysisOptions::apply_project_config`
-(`brink-analyzer`) gained a `validate_fix_code` sibling to
+*code* is no longer owed for `[fix]`. `AnalysisOptions::from_config`
+(`brink-environment`) gained a `validate_fix_code` sibling to
 `validate_lint_code` — same "resolve against the real `DiagnosticCode` set,
 never silently drop" `ConfigWarning` channel and wording shape, minus
 `validate_lint_code`'s `is_overridable` gate (a fix policy never touches a
 code's severity, so every real code — including an `Error`-default one — is
 eligible to carry one). The check runs over every `[fix]` key inside
-`apply_project_config` itself, which both of `[lints]`'s own reader roads
-already call — `brink_environment::resolve_options` (the compile road) and
-`brink-web`'s `EditorSession::apply_parsed_config` (the studio/db road) —
-so an unrecognized `[fix]` code now warns on the exact same two channels an
-unrecognized `[lints]` code already did, with no new call site needed at
+`from_config` itself, which every program reaches through
+`brink_environment::Settings`, so an unrecognized `[fix]` code warns wherever
+an unrecognized `[lints]` code does, with no new call site needed at
 either of milestone 3's/4's actual consumers
 (`EditorSession::fix_policy`/`brink-cli`'s `fix` subcommand).
 

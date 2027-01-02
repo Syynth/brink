@@ -345,11 +345,9 @@ like any file's (edited through `Project::edit`, dirty per file, written by
 `save_all`) but keeps it out of `files` — it is not a source, and the
 manuscript and search read `files` — and an edit to it is routed to
 `apply_config_text` rather than `update_source`. Two rules there
-(`worker::ConfigState`): **an edit re-applies the whole file** — the
-session goes back to its defaults first, because `apply_project_config`'s
-"unset means untouched" convention is right for a one-shot load and wrong
-for an editor, where deleting `drafts = [...]` must stop marking drafts —
-and **a malformed text keeps the last good config applied**, since every
+(`worker::ConfigState`): **an edit re-applies the whole file** — every
+setting starts over from its default, so that deleting `drafts = [...]`
+stops marking drafts — and **a malformed text keeps the last good config applied**, since every
 intermediate state of a raw edit is invalid TOML and tearing the config
 down mid-keystroke would blank the entry and mark every file out of the
 story; the error is an Error diagnostic on the config's own path instead
