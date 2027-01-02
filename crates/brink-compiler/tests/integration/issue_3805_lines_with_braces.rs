@@ -407,7 +407,7 @@ fn a_branch_of_only_a_space_shows_it() {
         ("p{n:# t}y", &["py #t", "w"]),
         ("{n: # t}y", &["y #t", "w"]),
         ("* go{n: }y", &["<go y>", "go y", "w"]),
-        ("~ temp s = \"a{n: }b\"\n{s}", &["a b", "w"]),
+        ("~ temp t = \"a{n: }b\"\n{t}", &["a b", "w"]),
     ] {
         assert_eq!(ink(line), shown, "{line}");
     }

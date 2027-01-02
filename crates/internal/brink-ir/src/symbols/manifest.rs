@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
-use rowan::TextRange;
+use rowan::{TextRange, TextSize};
 
 use super::{Scope, SymbolKind};
-use crate::TypeExpr;
 use crate::host_manifest::DocBlock;
+use crate::{Expr, TypeExpr};
 
 /// Per-file symbol collection for cross-file resolution by the analyzer.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -37,6 +37,10 @@ pub struct SymbolManifest {
     /// symbol type stays lean. For externals, merged with the registered
     /// host manifest by the analyzer.
     pub docs: BTreeMap<(SymbolKind, String), DocBlock>,
+    /// The values of the constants that are written as a number, a bool or a
+    /// plain text, by where the name starts. ink allows a second `CONST` with
+    /// the same one.
+    pub constant_values: BTreeMap<TextSize, Expr>,
 }
 
 impl SymbolManifest {

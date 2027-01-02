@@ -6626,6 +6626,22 @@ mod tests {
         );
     }
 
+    /// A folder can hold several stories. A name that another story uses too is
+    /// not taken.
+    #[test]
+    fn compile_project_keeps_the_names_of_two_stories_apart() {
+        let mut s = EditorSession::new();
+        for (file, text) in [("a.ink", "A"), ("b.ink", "B")] {
+            let source = format!("VAR x = 1\n-> foo\n== foo\n{text}\n-> END\n");
+            s.update_file(file, &source);
+        }
+        for file in ["a.ink", "b.ink"] {
+            let result = s.compile_project(file);
+            assert_eq!(json(&result)["ok"], true, "{file}: {result}");
+            assert_eq!(json(&result)["warnings"], serde_json::json!([]), "{file}");
+        }
+    }
+
     #[test]
     fn compile_project_does_not_perturb_editor_diagnostic_state() {
         // Care point (#1032): assembling the compile artifact points the

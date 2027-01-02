@@ -1450,9 +1450,9 @@ fn ide_check_lints_hint_level_renders_as_hint_in_json_and_text() {
 
 /// `[lints]` `info`/`hint` reach `rename`'s `introducedDiagnostics` too —
 /// the sibling surface `Project::introduced_diagnostics` shared the same
-/// hardcoded-string bug (#1616). Reuses the `intro`/`shop` collision fixture
+/// hardcoded-string bug (#1616). Reuses the rename to `len` that
 /// `rename_no_lint_flags_introduced_collision_stays_a_warning` established
-/// (E022, `Warning` by default), now down-leveled to `Info` via `brink.toml`.
+/// (E035, `Warning` by default), now down-leveled to `Info` via `brink.toml`.
 #[test]
 fn rename_introduced_diagnostics_respects_lints_info_level() {
     let dir = std::env::temp_dir().join(format!(
@@ -1460,11 +1460,11 @@ fn rename_introduced_diagnostics_respects_lints_info_level() {
         std::process::id()
     ));
     fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("brink.toml"), "[lints]\nE022 = \"info\"\n").unwrap();
+    fs::write(dir.join("brink.toml"), "[lints]\nE035 = \"info\"\n").unwrap();
     fs::write(dir.join("story.ink"), FIXTURE).unwrap();
 
     let out = brink()
-        .args(["ide", "rename", "intro", "--to", "shop", "--format", "json"])
+        .args(["ide", "rename", "intro", "--to", "len", "--format", "json"])
         .args(["-e"])
         .arg(dir.join("story.ink"))
         .output()
@@ -1481,16 +1481,16 @@ fn rename_introduced_diagnostics_respects_lints_info_level() {
         1,
         "expected exactly one introduced diagnostic: {v}"
     );
-    assert_eq!(diags[0]["code"], "E022");
+    assert_eq!(diags[0]["code"], "E035");
     assert_eq!(
         diags[0]["severity"], "info",
-        "`[lints] E022 = \"info\"` must reach `introducedDiagnostics` as `\"info\"`, not \
+        "`[lints] E035 = \"info\"` must reach `introducedDiagnostics` as `\"info\"`, not \
          the pre-#1616 hardcoded `\"warning\"`: {v}"
     );
     fs::remove_dir_all(&dir).ok();
 }
 
-/// Same as above for `[lints] E022 = "hint"` — the `hint` tier twin, so both
+/// Same as above for `[lints] E035 = "hint"` — the `hint` tier twin, so both
 /// new severity tiers are pinned on both the `check` and `introducedDiagnostics`
 /// surfaces this PR fixes.
 #[test]
@@ -1500,11 +1500,11 @@ fn rename_introduced_diagnostics_respects_lints_hint_level() {
         std::process::id()
     ));
     fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("brink.toml"), "[lints]\nE022 = \"hint\"\n").unwrap();
+    fs::write(dir.join("brink.toml"), "[lints]\nE035 = \"hint\"\n").unwrap();
     fs::write(dir.join("story.ink"), FIXTURE).unwrap();
 
     let out = brink()
-        .args(["ide", "rename", "intro", "--to", "shop", "--format", "json"])
+        .args(["ide", "rename", "intro", "--to", "len", "--format", "json"])
         .args(["-e"])
         .arg(dir.join("story.ink"))
         .output()
@@ -1521,10 +1521,10 @@ fn rename_introduced_diagnostics_respects_lints_hint_level() {
         1,
         "expected exactly one introduced diagnostic: {v}"
     );
-    assert_eq!(diags[0]["code"], "E022");
+    assert_eq!(diags[0]["code"], "E035");
     assert_eq!(
         diags[0]["severity"], "hint",
-        "`[lints] E022 = \"hint\"` must reach `introducedDiagnostics` as `\"hint\"`, not \
+        "`[lints] E035 = \"hint\"` must reach `introducedDiagnostics` as `\"hint\"`, not \
          the pre-#1616 hardcoded `\"warning\"`: {v}"
     );
     fs::remove_dir_all(&dir).ok();
@@ -1539,10 +1539,8 @@ fn rename_introduced_diagnostics_respects_lints_hint_level() {
 // `resolve_settings`) that #1417 wired to the same
 // `self.lint_overrides`, but nothing proved that wiring end to end: a `check`
 // pass tells us nothing about whether the safety-gate re-analysis honors the
-// override. Reuses `FIXTURE`'s existing `intro`/`shop` knots: renaming
-// `intro` to `shop` collides with the real `shop` knot, introducing
-// `E022` ("duplicate knot definition"), `Warning` by default (see
-// `brink-analyzer::resolve::duplicate_knot_emits_warning`) — so the
+// override. Renaming `FIXTURE`'s knot `intro` to `len` collides with the
+// built-in function, introducing `E035`, `Warning` by default — so the
 // promotion from `"warning"` to `"error"` in `introducedDiagnostics[0]`
 // is a genuine severity flip, not just presence, per the #1383 house rule
 // (assert the observable severity a consumer receives).
@@ -1551,7 +1549,7 @@ fn rename_introduced_diagnostics_respects_lints_hint_level() {
 fn rename_no_lint_flags_introduced_collision_stays_a_warning() {
     let f = fixture("rn-collide-severity-default");
     let out = brink()
-        .args(["ide", "rename", "intro", "--to", "shop", "--format", "json"])
+        .args(["ide", "rename", "intro", "--to", "len", "--format", "json"])
         .args(["-e"])
         .arg(&f)
         .output()
@@ -1568,21 +1566,21 @@ fn rename_no_lint_flags_introduced_collision_stays_a_warning() {
         1,
         "expected exactly one introduced diagnostic: {v}"
     );
-    assert_eq!(diags[0]["code"], "E022");
+    assert_eq!(diags[0]["code"], "E035");
     assert_eq!(
         diags[0]["severity"], "warning",
-        "with no --deny/-D warnings flag, the introduced E022 collision must stay a \
+        "with no --deny/-D warnings flag, the introduced E035 collision must stay a \
          Warning: {v}"
     );
     fs::remove_file(&f).ok();
 }
 
 #[test]
-fn rename_deny_e022_flag_promotes_the_introduced_collision_to_an_error() {
+fn rename_deny_e035_flag_promotes_the_introduced_collision_to_an_error() {
     let f = fixture("rn-collide-severity-deny");
     let out = brink()
-        .args(["ide", "rename", "intro", "--to", "shop", "--format", "json"])
-        .args(["--deny", "E022"])
+        .args(["ide", "rename", "intro", "--to", "len", "--format", "json"])
+        .args(["--deny", "E035"])
         .args(["-e"])
         .arg(&f)
         .output()
@@ -1601,7 +1599,7 @@ fn rename_deny_e022_flag_promotes_the_introduced_collision_to_an_error() {
     );
     assert_eq!(
         diags[0]["severity"], "error",
-        "--deny E022 must promote the diagnostic `introduced_diagnostics` reports for this \
+        "--deny E035 must promote the diagnostic `introduced_diagnostics` reports for this \
          rename to Error: {v}"
     );
     fs::remove_file(&f).ok();
@@ -1611,7 +1609,7 @@ fn rename_deny_e022_flag_promotes_the_introduced_collision_to_an_error() {
 fn rename_short_deny_warnings_flag_promotes_the_introduced_collision_to_an_error() {
     let f = fixture("rn-collide-severity-dw");
     let out = brink()
-        .args(["ide", "rename", "intro", "--to", "shop", "--format", "json"])
+        .args(["ide", "rename", "intro", "--to", "len", "--format", "json"])
         .args(["-D", "warnings"])
         .args(["-e"])
         .arg(&f)
@@ -1632,7 +1630,7 @@ fn rename_short_deny_warnings_flag_promotes_the_introduced_collision_to_an_error
     assert_eq!(
         diags[0]["severity"], "error",
         "-D warnings must promote every Warning `introduced_diagnostics` reports (including \
-         the E022 collision) to Error: {v}"
+         the E035 collision) to Error: {v}"
     );
     fs::remove_file(&f).ok();
 }
@@ -1661,7 +1659,7 @@ fn rename_brink_toml_deny_warnings_promotes_the_introduced_collision_to_an_error
     fs::write(dir.join("story.ink"), FIXTURE).unwrap();
 
     let out = brink()
-        .args(["ide", "rename", "intro", "--to", "shop", "--format", "json"])
+        .args(["ide", "rename", "intro", "--to", "len", "--format", "json"])
         .args(["-e"])
         .arg(dir.join("story.ink"))
         .output()
@@ -1678,12 +1676,12 @@ fn rename_brink_toml_deny_warnings_promotes_the_introduced_collision_to_an_error
         1,
         "expected exactly one introduced diagnostic: {v}"
     );
-    assert_eq!(diags[0]["code"], "E022");
+    assert_eq!(diags[0]["code"], "E035");
     assert_eq!(
         diags[0]["severity"], "error",
         "brink.toml's `[lints] deny-warnings = true` must reach `introduced_diagnostics`'s \
          re-analysis Driver via resolve_settings' apply_project_config branch, \
-         promoting the introduced E022 collision to Error: {v}"
+         promoting the introduced E035 collision to Error: {v}"
     );
     fs::remove_dir_all(&dir).ok();
 }

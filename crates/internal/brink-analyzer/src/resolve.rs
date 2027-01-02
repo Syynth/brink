@@ -2068,7 +2068,7 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_knot_emits_warning() {
+    fn duplicate_knot_is_an_error() {
         let mut m1 = make_manifest(&["start"], &[], &[], &[], &[], &[], vec![]);
         let m2 = make_manifest(&["start"], &[], &[], &[], &[], &[], vec![]);
 
@@ -2078,15 +2078,16 @@ mod tests {
         let files = vec![(FileId(0), &m1), (FileId(1), &m2)];
         let (_index, diags) = merge_manifests(&files);
 
-        // Inklecate permits duplicate definitions — we warn but don't error.
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].code, DiagnosticCode::E022);
+        assert_eq!(diags[0].file, FileId(1));
+        assert!(!DiagnosticCode::E022.is_overridable());
     }
 
     #[test]
     fn cross_file_duplicate_knot_local_does_not_leak_across_files() {
         // #517 (finding-4 fix): file B has a duplicate knot name (`dup`,
-        // warned E022) but does *not* declare its own `t`. Before the
+        // E022) but does *not* declare its own `t`. Before the
         // locals split, `lookup_local_in_scope` searched the merged index
         // and would (wrongly) resolve B's reference against A's
         // same-scoped `t`, since the lookup never checked which file a
@@ -2130,7 +2131,7 @@ mod tests {
 
         let files = vec![(FileId(0), &a), (FileId(1), &b)];
         let (index, merge_diags) = merge_manifests(&files);
-        assert_eq!(merge_diags.len(), 1, "duplicate knot should warn once");
+        assert_eq!(merge_diags.len(), 1, "one error for the duplicate knot");
         assert_eq!(merge_diags[0].code, DiagnosticCode::E022);
 
         let (resolutions, diags) = resolve_refs(&index, &files);

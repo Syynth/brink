@@ -269,7 +269,7 @@ mod tests {
             Some(brink_ir::Severity::Error)
         );
         assert_eq!(
-            effective_severity(DiagnosticCode::E022, &lints),
+            effective_severity(DiagnosticCode::E035, &lints),
             Some(brink_ir::Severity::Error)
         );
     }

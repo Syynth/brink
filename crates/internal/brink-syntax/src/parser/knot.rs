@@ -1,5 +1,5 @@
 use crate::SyntaxKind::{
-    COMMA, DIVERT, EQ, EQ_EQ, IDENTIFIER, KNOT_BODY, KNOT_DEF, KNOT_HEADER, KNOT_PARAM_DECL,
+    COMMA, DIVERT, EOF, EQ, EQ_EQ, IDENTIFIER, KNOT_BODY, KNOT_DEF, KNOT_HEADER, KNOT_PARAM_DECL,
     KNOT_PARAMS, KW_FUNCTION, KW_REF, L_PAREN, NEWLINE, R_PAREN, STITCH_BODY, STITCH_DEF,
     STITCH_HEADER,
 };
@@ -27,12 +27,22 @@ pub(crate) fn at_stitch(p: &Parser<'_, '_>) -> bool {
 /// ```
 pub(crate) fn knot_definition(p: &mut Parser<'_, '_>) {
     p.start_node(KNOT_DEF);
-    knot_header(p);
-    if p.at(NEWLINE) {
-        p.bump();
-    }
+    header_line(p, knot_header);
     knot_body(p);
     p.finish_node();
+}
+
+/// Parse a header and the end of its line. Only a comment can come between
+/// them (#3982).
+fn header_line(p: &mut Parser<'_, '_>, header: fn(&mut Parser<'_, '_>)) {
+    let errors = p.errors.len();
+    header(p);
+    p.skip_ws();
+    if p.at(NEWLINE) {
+        p.bump();
+    } else if !p.at(EOF) && p.errors.len() == errors {
+        p.error("text can't follow the name of a knot or stitch on the same line".into());
+    }
 }
 
 /// Parse a knot header.
@@ -183,10 +193,7 @@ fn knot_body(p: &mut Parser<'_, '_>) {
 /// ```
 pub(crate) fn stitch_definition(p: &mut Parser<'_, '_>) {
     p.start_node(STITCH_DEF);
-    stitch_header(p);
-    if p.at(NEWLINE) {
-        p.bump();
-    }
+    header_line(p, stitch_header);
     stitch_body(p);
     p.finish_node();
 }

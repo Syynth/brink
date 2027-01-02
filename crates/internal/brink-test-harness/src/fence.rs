@@ -56,6 +56,8 @@ pub struct Markers {
     pub choices: Vec<usize>,
     pub compile_only: bool,
     pub types: Option<TypePolicy>,
+    /// `dialect=strict-ink`, for an `.ink` fence about plain ink (`E206`).
+    pub strict_ink: bool,
 }
 
 /// One fenced code block: info string, body, source line, and any markers.
@@ -92,6 +94,8 @@ pub fn parse_markers(comment: &str, errors: &mut Vec<String>, at: &str) -> Marke
                     )),
                 }
             }
+        } else if token == "dialect=strict-ink" {
+            m.strict_ink = true;
         } else if let Some(v) = token.strip_prefix("types=") {
             match v {
                 "strict" => m.types = Some(TypePolicy::Strict),

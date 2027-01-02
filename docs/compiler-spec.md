@@ -151,7 +151,7 @@ For the compiler, `driver.discover()` is a single call that loads the entire pro
 
 `brink-driver` orchestrates analysis via `Driver::analyze()`, which calls `brink_analyzer::analyze()` on the cached HIR/manifest data. Analysis performs three responsibilities in sequence:
 
-1. **Merge manifests** (`manifest::merge_manifests`) — merge per-file symbol manifests into a unified `SymbolIndex`. Duplicate declarations emit warnings (E022/E023/E026) matching inklecate's permissive behavior (first-wins semantics). Names that shadow built-in functions emit E035 — see [E035](diagnostics/E035.md) for which symbol kinds shadow at which positions, including the call-site divergence between a shadowing knot/external (always wins) and a shadowing `VAR`/`CONST` (never wins a real call site).
+1. **Merge manifests** (`manifest::merge_manifests`) — merge per-file symbol manifests into a unified `SymbolIndex`. A second declaration with the same name in the same story is a duplicate (E022/E023/E026), and the index keeps the first. Which files make up a story is an input (`Stories`): one folder can hold several. Names that shadow built-in functions emit E035 — see [E035](diagnostics/E035.md) for which symbol kinds shadow at which positions, including the call-site divergence between a shadowing knot/external (always wins) and a shadowing `VAR`/`CONST` (never wins a real call site).
 2. **Resolve references** (`resolve::resolve_refs`) — name resolution: unresolved `Path` nodes → concrete `DefinitionId`s. Handles scope analysis (temp is function-scoped, VAR/CONST are global). Produces a `ResolutionMap` mapping source ranges to their resolved definitions. Resolution follows ink's hierarchical scoping: local stitches/labels first, then knots, then top-level, then labels by suffix match. Function call arity is checked (E031). A reference whose name also matches a built-in (the classic uppercase ink intrinsics, or the T1b stdlib names) still resolves to a real declared symbol first when one exists — the builtin-name check is a fallback tried only once every declared-symbol lookup has already failed, never a precondition on doing the lookup at all (issue #2856), per the "rules attach to resolved definitions, never names" ruling below. The reserved-name set itself is defined once, in `brink-ir` (`brink_ir::lir::is_builtin_function`/`is_t1b_stdlib_name`, Pass 4's "Built-in function recognition" below) — `resolve::is_builtin_function`/`is_t1b_stdlib_name` delegate to it rather than keeping their own copy, per the 2026-03-06 decision-log ruling and issue #2863.
 3. **Validate** (`validate::validate`) — structural validation passes over the HIR:
    - E029: choices in inline context (conditional/sequence) without explicit divert
@@ -372,7 +372,7 @@ Key semantics from the reference C# ink implementation relevant to compilation:
 
 ## Diagnostic Codes
 
-Every diagnostic the compiler can emit has a stable code (`E001`–`E205`, with
+Every diagnostic the compiler can emit has a stable code (`E001`–`E206`, with
 `E177` reserved and unused) and a
 per-code reference file under [`docs/diagnostics/`](diagnostics/) with a summary,
 explanation, minimal repro, and fix guidance. `DiagnosticCode::as_str` /
@@ -404,7 +404,8 @@ in a still-placeholder page) can never land unchecked. A page still carrying
 the scaffold's placeholder `## Example` text is skipped wholesale (no tag
 needed) until #1623 gives it real content. See that test file's own module
 doc for the full taxonomy, the `<!-- fence: types=strict -->` marker a
-policy-gated code's fence needs, and how a `brink`-tagged fence compiles
+policy-gated code's fence needs (and `dialect=strict-ink` for a code that only
+plain ink has), and how a `brink`-tagged fence compiles
 through the real native driver.
 
 | Code | Summary |
@@ -430,11 +431,11 @@ through the real native driver.
 | [`E019`](diagnostics/E019.md) | RETIRED — the parser only builds a `CHOICE` node after seeing a bullet token, so a bullet-less choice CST... |
 | [`E020`](diagnostics/E020.md) | Inline conditional is missing a condition. |
 | [`E021`](diagnostics/E021.md) | Inline sequence has no branches. |
-| [`E022`](diagnostics/E022.md) | Duplicate knot definition. |
-| [`E023`](diagnostics/E023.md) | Duplicate variable/constant definition. |
+| [`E022`](diagnostics/E022.md) | Two knots, stitches or labels with the same name. |
+| [`E023`](diagnostics/E023.md) | Two `VAR`s, `CONST`s, `LIST`s, `STRUCT`s or `EXTERNAL`s with the same name (two `CONST`s with the same value are fine, as in ink). `Error` by default, `[lints]`-overridable. See "Compat-deny diagnostics" below. |
 | [`E024`](diagnostics/E024.md) | Unresolved divert target. |
 | [`E025`](diagnostics/E025.md) | Unresolved variable reference. |
-| [`E026`](diagnostics/E026.md) | Duplicate list item. |
+| [`E026`](diagnostics/E026.md) | A `LIST` has an item twice. `Error` by default, `[lints]`-overridable. See "Compat-deny diagnostics" below. |
 | [`E027`](diagnostics/E027.md) | Ambiguous bare list item reference. |
 | [`E028`](diagnostics/E028.md) | RETIRED — circular INCLUDE is detected at the discovery phase and surfaces as... |
 | [`E029`](diagnostics/E029.md) | Choice nested in conditional without explicit divert. |
@@ -610,6 +611,7 @@ through the real native driver.
 | [`E203`](diagnostics/E203.md) | `INCLUDE`s that go around in a circle. Raised on each one, by the live project |
 | [`E204`](diagnostics/E204.md) | A `use` of another of the author's files in a `.brink` file with no `brink.toml` above it, which is a project by itself. Raised by the live project |
 | [`E205`](diagnostics/E205.md) | A `{…}` over several lines inside an ink tag. ink ends the tag inside the block, and brink after it (#3952). Warning, `[lints]`-overridable. |
+| [`E206`](diagnostics/E206.md) | In `.ink`, one name for two kinds of things, such as a `VAR` and a knot, as in ink's `CheckForNamingCollisions`. `Error` by default, `[lints]`-overridable. See "Compat-deny diagnostics" below. |
 
 ## Compat-deny diagnostics
 
@@ -669,6 +671,15 @@ not a judgment call made once at admission time and never re-checked.
 
 **Members:**
 
+- [`E023`](diagnostics/E023.md) and [`E026`](diagnostics/E026.md) — a `VAR`,
+  `CONST`, `LIST`, `STRUCT`, `EXTERNAL` or list item that the story has already
+  (RULED 2027-01-02, #3983). The story plays with the last value of a variable,
+  and with the items of both lists. Two knots, stitches or labels with the same
+  name ([`E022`](diagnostics/E022.md)) can't play, so that is a hard error.
+- [`E206`](diagnostics/E206.md) — in `.ink`, one name for two kinds of things,
+  such as a `VAR` and a knot (RULED 2027-01-02). brink tells by the line what
+  the name stands for. Only checked with `dialect = "strict-ink"`
+  (`Checks::one_kind_per_name`).
 - [`E194`](diagnostics/E194.md) — a knot's `~ temp` is not visible from its
   stitches in ink (split out of `E193`'s former shape 4, PR #3369's review):
   brink's `lir::lower::temps::alloc_temps` shares one call frame across a

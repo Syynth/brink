@@ -62,7 +62,8 @@ use rowan::TextRange;
 use crate::hir::{
     Block, BlockStmt, Choice, ChoiceSet, CondKind, Conditional, Content, ContentPart, DivertPath,
     DivertTarget, ElseBranch, ForStmt, HirFile, IfStmt, Knot, LambdaBody, LambdaExpr, LogicBlock,
-    LogicBlockScope, Param, Path, Return, ReturnKind, Sequence, Stmt, StringPart, Tag, WhileStmt,
+    LogicBlockScope, Param, Path, PrefixOp, Return, ReturnKind, Sequence, Stmt, StringPart, Tag,
+    WhileStmt,
 };
 use crate::host_manifest::DocBlock;
 use crate::{Expr, ParamInfo, Scope, SymbolKind, VisibilityMark};
@@ -112,6 +113,10 @@ pub fn project_manifest(hir: &HirFile) -> SymbolManifest {
             c.was.clone(),
             c.doc.clone(),
         );
+        if is_plain_value(&c.value) {
+            let at = c.name.range.start();
+            p.manifest.constant_values.insert(at, c.value.clone());
+        }
         if let Some(ann) = &c.annotation {
             p.walk_type_annotation(ann, None, None);
         }
@@ -1078,6 +1083,19 @@ impl Projector {
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────
+
+/// Whether an expression is a number, a bool or a text without a `{…}`.
+fn is_plain_value(expr: &Expr) -> bool {
+    match expr {
+        Expr::Int(_) | Expr::Float(_) | Expr::Bool(_) => true,
+        Expr::Prefix(PrefixOp::Negate, number) => is_plain_value(number),
+        Expr::String(text) => {
+            let mut parts = text.parts.iter();
+            parts.all(|part| matches!(part, StringPart::Literal(_)))
+        }
+        _ => false,
+    }
+}
 
 fn param_info(p: &Param) -> ParamInfo {
     ParamInfo {

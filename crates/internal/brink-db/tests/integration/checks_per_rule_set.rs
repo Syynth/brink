@@ -242,7 +242,10 @@ const TWO_MODULES: [(&str, [(&str, &str); 2]); 2] = [
     (
         "ink",
         [
-            ("a.ink", "#@module(a)\n=== function f() ===\n~ return\n"),
+            (
+                "a.ink",
+                "#@module(a)\nINCLUDE b.ink\n=== function f() ===\n~ return\n",
+            ),
             ("b.ink", "#@module(b)\n=== function f() ===\n~ return\n"),
         ],
     ),

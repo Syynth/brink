@@ -86,8 +86,11 @@ fn ink_arm_from_db(session: &ProjectDb, db: &brink_db::ProjectDb) -> AnalysisRes
     let refs: Vec<_> = inputs.iter().map(|(id, hir, m)| (*id, hir, m)).collect();
     let checks = brink_db::checks_for(brink_db::RuleSet::for_ink(opts.dialect), opts);
     let manifest_inputs: Vec<_> = refs.iter().map(|&(id, _hir, m)| (id, m, checks)).collect();
-    let (index, mut diagnostics) =
-        brink_analyzer::symbol_index_with_modules(&manifest_inputs, modules);
+    let (index, mut diagnostics) = brink_analyzer::symbol_index_with_modules(
+        &manifest_inputs,
+        modules,
+        &brink_analyzer::Stories::default(),
+    );
     let mut resolutions = brink_ir::ResolutionMap::new();
     let mut scopes = std::collections::BTreeMap::new();
     for &(file_id, hir, manifest) in &refs {

@@ -85,7 +85,8 @@
 //! fires under `types = strict` and would never fire under a native
 //! project's ungated default) — a docs/diagnostics fence compiles
 //! standalone with no `brink.toml` to derive an effective policy from, so a
-//! fence that needs one names it explicitly. `seed=`/`choices=` are BW-5-only
+//! fence that needs one names it explicitly. `dialect=strict-ink`
+//! (`Markers::strict_ink`) does the same for a code that only plain ink has. `seed=`/`choices=` are BW-5-only
 //! (no diagnostics-doc fence runs a story); `compile-only` is meaningless
 //! here (every fence here is compile-only by construction) and unused.
 //!
@@ -123,7 +124,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use brink_compiler::{AnalysisOptions, CompileError, DiagnosticCode, Dialect, TypePolicy};
-use brink_test_harness::fence::{collect_markdown, extract_fences};
+use brink_test_harness::fence::{Markers, collect_markdown, extract_fences};
 
 fn docs_diagnostics_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -254,14 +255,16 @@ impl Drop for ScratchDir {
     }
 }
 
-/// Compile an `ink`-tagged fence in-memory, always under `Dialect::Brink`
-/// (matching BW-5's `compile()` — the dialect default every `.brink`
-/// project runs under, whether the fence's own surface syntax is
-/// ink-compatible or not).
-fn compile_ink(body: &str, types: Option<TypePolicy>) -> Result<Vec<DiagnosticCode>, String> {
+/// Compile an `ink`-tagged fence in-memory, under `Dialect::Brink` like BW-5's
+/// `compile()`, unless the fence asks for plain ink (`dialect=strict-ink`).
+fn compile_ink(body: &str, markers: &Markers) -> Result<Vec<DiagnosticCode>, String> {
     let opts = AnalysisOptions {
-        dialect: Dialect::Brink,
-        types,
+        dialect: if markers.strict_ink {
+            Dialect::StrictInk
+        } else {
+            Dialect::Brink
+        },
+        types: markers.types,
         ..AnalysisOptions::default()
     };
     combine_diagnostics(brink_compiler::compile_with_options(
@@ -318,12 +321,12 @@ fn combine_diagnostics(
 fn compile_fence(
     body: &str,
     native: bool,
-    types: Option<TypePolicy>,
+    markers: &Markers,
 ) -> Result<Vec<DiagnosticCode>, String> {
     if native {
-        compile_brink(body, types)
+        compile_brink(body, markers.types)
     } else {
-        compile_ink(body, types)
+        compile_ink(body, markers)
     }
 }
 
@@ -370,7 +373,6 @@ fn every_fence_in_docs_diagnostics_checks_out() {
 
         for fence in &fences {
             let at = format!("{rel}:{}", fence.line);
-            let types = fence.markers.types;
             match classify(&fence.info) {
                 Kind::Fires { code, native } => {
                     fired += 1;
@@ -382,7 +384,7 @@ fn every_fence_in_docs_diagnostics_checks_out() {
                         ));
                         continue;
                     }
-                    match compile_fence(&fence.body, native, types) {
+                    match compile_fence(&fence.body, native, &fence.markers) {
                         Ok(codes) => {
                             if !codes.iter().any(|c| c.as_str() == code) {
                                 errors.push(format!(
@@ -398,7 +400,7 @@ fn every_fence_in_docs_diagnostics_checks_out() {
                 }
                 Kind::Contrast { native } => {
                     contrasted += 1;
-                    match compile_fence(&fence.body, native, types) {
+                    match compile_fence(&fence.body, native, &fence.markers) {
                         Ok(codes) => {
                             if codes.iter().any(|c| c.as_str() == page_code) {
                                 errors.push(format!(
