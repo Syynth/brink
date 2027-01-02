@@ -246,9 +246,8 @@ fn diagnostics_for_scene1_ink() {
     // Wait for a background pass covering the file to complete. The settling
     // condition is the `$/brink/backgroundAnalysisComplete` signal (#695) —
     // NOT "at least one publishDiagnostics arrived". scene1.ink is a *clean*
-    // file, and the server suppresses an empty first publish for a
-    // never-published file (`DiagnosticsPublisher`, #615, matching the
-    // background loop's long-standing behavior), so a correct run legitimately
+    // file, and the server doesn't publish an empty set for a file that it
+    // never published anything for, so a correct run legitimately
     // emits ZERO diagnostics for it. Requiring a publish is exactly what hung
     // this test once empty publishes were suppressed. Collect any diagnostics
     // publishes that do arrive, for reporting. The message cap is only a
@@ -593,37 +592,11 @@ Bravo content.
 /// and return the diagnostics from the *last background-analysis*
 /// `publishDiagnostics` notification observed for that file's URI.
 ///
-/// Background analysis (`analysis_loop`, #599) runs on a separate tokio task
-/// woken by a `Notify`, so its diagnostics can arrive after a same-id
-/// round-trip response — unlike per-file parse diagnostics, which publish
-/// synchronously inside `did_open`. Rather than polling for a fixed number
-/// of rounds (#695 — that flaked under load: a slow/contended machine could
-/// blow through the deadline before the background pass ever completed),
-/// this waits for the server's own `$/brink/backgroundAnalysisComplete`
-/// completion signal, fired unconditionally at the end of every pass — the
-/// wait condition is "the background analysis actually finished a pass that
-/// includes our file", not "some wall-clock budget elapsed". A generous
-/// message-count hard cap remains as a backstop against a genuine hang/
-/// regression (never firing, or never including the file), matching the
-/// project's "guard against unbounded growth" rule for polling loops.
-///
-/// Only *version-less* publishes count toward the returned diagnostics
-/// (#615). The `did_open` handler's own per-file publish (parse + lowering
-/// only — no analyzer diagnostics) runs on the notification-handler task,
-/// concurrently with the background loop. When the `initialized`-triggered
-/// pass snapshots the db after `didOpen`'s content update, it reports
-/// `file_count == 1` and publishes the full analysis set — but under CI
-/// load, the delayed per-file publish could land on the wire *between*
-/// that pass's publish and its completion signal, so "last publish before
-/// the completion" observed the parse-only set and analyzer-diagnostic
-/// assertions flaked. The server tags per-file publishes with the client
-/// document version (`PublishDiagnosticsParams.version`); background
-/// publishes carry none (they analyze a db snapshot, not a specific
-/// client document version), so filtering to version-less publishes is
-/// order-insensitive: whichever way the tasks interleave, the last
-/// background publish before the first file-covering completion is that
-/// pass's analysis set (or absent, meaning the set is empty — the
-/// background loop suppresses never-published empty sets).
+/// The background check runs on a separate task, so its diagnostics can arrive
+/// after the answer to a later request. This waits for the server's own
+/// `$/brink/backgroundAnalysisComplete`, which it sends at the end of every
+/// check, and not for a number of rounds or seconds, which failed on slow
+/// machines (#695). The cap on messages only stops a test that would hang.
 fn diagnostics_after_background_analysis(dialect: Option<&str>, source: &str) -> Vec<Value> {
     diagnostics_after_background_analysis_with_types(dialect, None, source)
 }
@@ -643,9 +616,7 @@ fn diagnostics_after_background_analysis_with_types(
 /// Same as [`diagnostics_after_background_analysis_with_types`], but also
 /// lets the caller set the session's workspace root (`rootUri`) to
 /// `root_dir` — so a `brink.toml` placed there (#1005) is discovered and
-/// reconciled with `initializationOptions.dialect`/`.types` per the #1030
-/// precedence rule (see `resolve_language_options` in `backend.rs`: the
-/// file supplies the default, an explicit client option always wins).
+/// compared with `initializationOptions.dialect`/`.types`.
 /// `None` keeps `rootUri: null` (no workspace, no discovery), matching
 /// every other test in this file.
 fn diagnostics_after_background_analysis_full(
@@ -711,7 +682,8 @@ fn diagnostics_after_background_analysis_full(
         }),
     );
 
-    let file_uri = "file:///tmp/dialect_test_story.ink";
+    let folder = root_dir.unwrap_or(std::path::Path::new("/tmp"));
+    let file_uri = format!("file://{}", folder.join("dialect_test_story.ink").display());
     send(
         &mut stdin,
         &json!({
@@ -769,10 +741,10 @@ fn diagnostics_after_background_analysis_full(
     last_diags_for_uri
 }
 
-/// #599: the background `analysis_loop` must analyze under the
+/// #599: the background check must analyze under the
 /// client-declared dialect, not always default to `StrictInk`. A
 /// brink-dialect session must NOT see `E051` for valid brink-extension
-/// syntax (postfix indexing) — before the fix, `analysis_loop` called bare
+/// syntax (postfix indexing) — before the fix, it called bare
 /// `brink_analyzer::analyze` with no `AnalysisOptions`, so this always
 /// spuriously fired regardless of the declared dialect.
 #[test]
@@ -824,7 +796,7 @@ Hello.
     }
 }
 
-/// #660: the background `analysis_loop` must analyze under the
+/// #660: the background check must analyze under the
 /// client-declared TM-3 typed-mode policy, not always default to `Gradual`.
 /// `types = strict` under the default `strict-ink` dialect is a
 /// project-level config error (`E064`) — the LSP surface must reach this the
@@ -1051,12 +1023,8 @@ fn brink_toml_dialect_neither_file_nor_option_defaults() {
 
 // ── #1367: `[lints]` re-leveling reaches the published diagnostic severity ──
 //
-// `resolve_language_options` already resolves a discovered `brink.toml`'s
-// `[lints]` table via `AnalysisOptions::from_config` (#1160); this
-// proves that resolved policy actually reaches `LanguageOptions` and every
-// diagnostic-publish site's `effective_severity` call, end to end through
-// the real LSP process — not just the unit-level `convert::diagnostic_to_lsp`
-// coverage in `src/convert.rs`.
+// The published severity is the one that the `[lints]` of the project say, all
+// the way through the real server.
 
 /// A bare `~` logic line — no expression, no statement — lowers to `E014`
 /// ("logic line has no effect"), `Warning` by default
@@ -1144,7 +1112,7 @@ fn diagnostics_for_uri_settled_with_init_options(
         }),
     );
 
-    let file_uri = "file:///tmp/lints_test_story.ink";
+    let file_uri = format!("file://{}", root.join("lints_test_story.ink").display());
     send(
         &mut stdin,
         &json!({
@@ -1212,8 +1180,7 @@ fn brink_toml_lints_no_override_keeps_warning_default() {
 
 /// `[lints] E014 = "deny"` in `brink.toml`: the published diagnostic must be
 /// `Error` (LSP severity `1`), not the raw `Warning` default — the exact
-/// regression #1367 fixes (`diagnostic_to_lsp` previously called the raw
-/// `diag.code.severity()`, never consulting `[lints]` at all).
+/// regression #1367 fixes.
 #[test]
 fn brink_toml_lints_override_promotes_published_severity_to_error() {
     let root = unique_tmp_dir("lints-deny-override");
@@ -1236,8 +1203,7 @@ fn brink_toml_lints_override_promotes_published_severity_to_error() {
 // Extends #1367's file-only `[lints]` resolution (above) with an explicit
 // client-declared tier — the LSP's counterpart of `brink compile`'s
 // `--deny`/`--warn`/`--allow`/`-D warnings` (#1373) and `BrinkPlugin::
-// with_config` (#1394). `resolve_language_options` applies it last, so it
-// always wins over a conflicting `brink.toml` entry for the same code.
+// with_config` (#1394). It always wins over a conflicting `brink.toml` entry for the same code.
 
 /// `initializationOptions.lints.E014 = "deny"`, no `brink.toml` at all: the
 /// published severity must promote to `Error` — the file-only counterpart
@@ -1342,7 +1308,7 @@ fn init_options_lints_hint_publishes_hint_severity() {
 
 // ── #1618: DiagnosticTag::UNNECESSARY on the LSP publish channel ───────
 //
-// `convert::diagnostic_to_lsp`'s `is_unnecessary` classification (unit-level
+// `convert`'s `is_unnecessary` classification (unit-level
 // coverage in `src/convert.rs`) has to actually reach the wire — this proves
 // it through a real `brink-lsp` process and `textDocument/publishDiagnostics`,
 // the same "through the LSP publish channel" bar #1367/#1162's own
@@ -1391,8 +1357,7 @@ fn e033_unreachable_code_publishes_unnecessary_tag() {
 /// from the unnecessary-tag set (see `is_unnecessary`'s doc comment — some of
 /// its emission sites are malformed logic that needs fixing, not deleting),
 /// so it must publish with no `tags` field at all end to end, mirroring
-/// `convert::diagnostic_to_lsp_does_not_tag_unrelated_codes` at the
-/// unit level.
+/// `convert`'s own test.
 #[test]
 fn e014_no_effect_does_not_publish_unnecessary_tag() {
     let root = unique_tmp_dir("unnecessary-tag-e014-excluded");
@@ -1414,13 +1379,10 @@ fn e014_no_effect_does_not_publish_unnecessary_tag() {
 
 // ── #1055: malformed brink.toml diagnostic + live reload ───────────────
 //
-// Two related gaps closed together (see `backend.rs`): (1) a malformed
-// `brink.toml` must surface a client-visible `textDocument/publishDiagnostics`
-// on the file itself, not just a server-side `tracing::warn!`
-// (`config_error_diagnostic`, `resolve_language_options`); (2) the config is
-// re-read on `workspace/didChangeConfiguration` and on a file-watched change
-// to `brink.toml` itself, not only once at `initialize`
-// (`Backend::reload_brink_toml`), so edits apply without a client restart.
+// (1) a malformed `brink.toml` is shown on the file itself, not only in the
+// server's log; (2) the file is read again on
+// `workspace/didChangeConfiguration` and when it changes on disk, so edits
+// apply without a client restart.
 
 /// #1055 gap 1: a `brink.toml` with malformed TOML syntax surfaces a
 /// `textDocument/publishDiagnostics` on the file itself during startup — a
@@ -2311,6 +2273,7 @@ fn native_two_file_workspace_hover_keeps_the_db_backed_effect_row() {
 
     let root = unique_tmp_dir("native-two-file");
     std::fs::create_dir_all(root.join("market")).unwrap();
+    std::fs::write(root.join("brink.toml"), "").unwrap();
     std::fs::write(root.join("market/barter.brink"), NATIVE_BARTER).unwrap();
     std::fs::write(root.join("main.brink"), NATIVE_MAIN).unwrap();
 
@@ -2616,6 +2579,7 @@ fn native_two_file_workspace_goes_to_definition_without_opening_the_sibling() {
 
     let root = unique_tmp_dir("native-cross-file-def");
     std::fs::create_dir_all(root.join("market")).unwrap();
+    std::fs::write(root.join("brink.toml"), "").unwrap();
     std::fs::write(root.join("market/barter.brink"), NATIVE_BARTER).unwrap();
     std::fs::write(root.join("main.brink"), NATIVE_MAIN).unwrap();
 
@@ -2791,6 +2755,7 @@ fn market_vendor_cue_completes_across_files_without_opening_the_declaring_file()
 
     let root = unique_tmp_dir("native-cross-file-cue");
     std::fs::create_dir_all(root.join("market")).unwrap();
+    std::fs::write(root.join("brink.toml"), "").unwrap();
     std::fs::write(root.join("market/vendor.brink"), NATIVE_VENDOR).unwrap();
     std::fs::write(root.join("main.brink"), NATIVE_CUE_MAIN).unwrap();
 
@@ -3001,6 +2966,7 @@ fn cue_completion_does_not_offer_a_multi_word_cue_mid_second_word() {
 
     let root = unique_tmp_dir("native-cue-multiword-no-corrupt");
     std::fs::create_dir_all(root.join("market")).unwrap();
+    std::fs::write(root.join("brink.toml"), "").unwrap();
     std::fs::write(root.join("market/vendor.brink"), NATIVE_MARKET_VENDOR_DECL).unwrap();
     std::fs::write(root.join("main.brink"), NATIVE_CUE_PARTIAL_SECOND_WORD).unwrap();
 
@@ -3244,7 +3210,8 @@ fn native_homonym_flows_coexist_under_the_default_dialect() {
 
 /// A background pass that still has a file when it is closed must not put the
 /// file's diagnostics back: no later pass has the file, so nothing would ever
-/// clear them.
+/// clear them. (This file was never saved. One that was goes back to what is on
+/// disk: `a_closed_file_goes_back_to_what_is_on_disk`.)
 #[test]
 fn closing_a_file_clears_its_diagnostics_for_good() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_brink-lsp"))
@@ -3314,8 +3281,7 @@ fn closing_a_file_clears_its_diagnostics_for_good() {
                 !closed || !shows_an_error(&msg),
                 "diagnostics of a closed file: {msg}"
             );
-            // The change's own quick publish is empty too, but has a version.
-            closed |= !shows_an_error(&msg) && msg["params"]["version"].is_null();
+            closed |= !shows_an_error(&msg);
         } else if msg["method"] == "$/brink/backgroundAnalysisComplete"
             && msg["params"]["file_count"] == 0
             && closed
@@ -3340,24 +3306,15 @@ fn closing_a_file_clears_its_diagnostics_for_good() {
 /// coverage (`brink-ide::rename_detection`'s own unit tests exercise the pure
 /// diff, not the LSP wiring that surfaces it to an author).
 ///
-/// Review finding on #1672 part 2 (blocking): the original version of this
-/// test stopped at the *first* `publishDiagnostics` carrying the hint — the
-/// fast per-file publish. It never proved the hint survived the background
-/// `analysis_loop`'s own follow-up publish for the same file, which
-/// (before the fix) recomputed a set that never carried the hint at all
-/// (its own diff ran against a baseline the per-file publish had already
-/// overwritten) and, being same-or-newer generation, won
-/// `DiagnosticsPublisher`'s anti-downgrade exchange and silently replaced
-/// the client's diagnostics with a set missing the hint. This version keeps
-/// reading past the first hint-carrying publish, through a background
-/// analysis pass (`$/brink/backgroundAnalysisComplete`), and asserts against
-/// the *last* diagnostics set actually shown for the file's URI.
+/// It reads past the first publish with the hint, until a whole check is done
+/// (`$/brink/backgroundAnalysisComplete`), and asserts against the *last* set
+/// that the client shows: a later set without the hint once replaced it.
 ///
 /// `initializationOptions.dialect: "brink"` is required post-fix: the
 /// suspicion is gated on `Dialect::Brink` (`#@was` is a brink-only
 /// directive), so under the default `StrictInk` nothing would ever surface
-/// here at all — see `backend::tests::rename_suspicion_diags_is_gated_on_brink_dialect`
-/// for the StrictInk-suppresses-it half of that gate.
+/// here at all — see
+/// `hand_renaming_a_knot_under_strict_ink_dialect_surfaces_no_rename_suspicion`.
 #[test]
 #[expect(clippy::too_many_lines)]
 fn hand_renaming_a_knot_surfaces_an_undeclared_rename_hint_that_survives_background_analysis() {
@@ -3412,12 +3369,8 @@ fn hand_renaming_a_knot_surfaces_an_undeclared_rename_hint_that_survives_backgro
         }),
     );
 
-    // `did_open`'s own per-file publish records the baseline manifest
-    // ("hub") for the next diff, but never hits the wire: `hub.ink` has no
-    // diagnostics, and `DiagnosticsPublisher`'s anti-downgrade rule (#615)
-    // never sends a *never-published* file's empty set (`publish_decision`:
-    // "so a clean file never generates a spurious empty publish") — so
-    // there's nothing to wait for here. Send the rename edit immediately.
+    // Opening the file records what it declares ("hub"). Nothing is published
+    // for it, because it has no problems, so there is nothing to wait for.
 
     // Hand-rename `hub` -> `plaza`: a plain full-document text replacement,
     // not the IDE's rename refactor, so no `#@was` gets written here.
@@ -3569,12 +3522,9 @@ fn hand_renaming_a_knot_under_strict_ink_dialect_surfaces_no_rename_suspicion() 
     );
 
     // Wait for a background-analysis completion covering the file — by the
-    // time it fires, `did_change`'s `mutate_db` (committing the rename) has
-    // already run, so this pass is guaranteed to have analyzed the renamed
-    // content — then assert no rename-suspicion diagnostic was ever
-    // published. (Waiting for more than one such completion risks a hang:
-    // `analysis_loop` coalesces rapid triggers into a single pass, so a
-    // second one is not guaranteed to ever arrive.)
+    // time it fires, the change has been taken in — then assert no
+    // rename-suspicion diagnostic was ever published. (Waiting for more than
+    // one such completion could hang: several changes can be checked at once.)
     let mut saw_suspicion = false;
     for _ in 0..MAX_MESSAGES {
         let msg = recv(&mut stdout);
@@ -3778,11 +3728,8 @@ fn native_document_diagnostics_show_parse_error() {
 /// [`native_document_diagnostics_show_parse_error`]'s doc for why each case
 /// gets its own isolated session.
 ///
-/// Uses [`wait_for_next_analysis_pass`], not [`diagnostics_for`]: the
-/// `DiagnosticsPublisher` anti-downgrade rule (`publish_decision`, `None =>
-/// … send: nonempty`) deliberately never sends a `publishDiagnostics` at all
-/// for a file's first, clean set — "so a clean file never generates a
-/// spurious empty publish" — so waiting for an explicit empty-array publish
+/// Uses [`wait_for_next_analysis_pass`], not [`diagnostics_for`]: nothing is
+/// published for a file that never had a problem, so waiting for an empty set
 /// would wait forever. `wait_for_next_analysis_pass` instead waits for the
 /// background pass to *complete* and reports whatever was last published for
 /// the uri (defaulting to empty when nothing ever was), which is exactly
@@ -4139,9 +4086,7 @@ fn two_fixable_diagnostics_source_with_e081_suppressed() -> (String, usize, usiz
 
 /// Review finding on PR #3455 (backend.rs:3535, `fix_code_actions`): a
 /// suppressed diagnostic must not get a quick-fix either — the Problems
-/// panel never shows one (`convert::diagnostic_to_lsp` returns `None` for a
-/// `[lints] allow`-leveled code, #3173; `apply_suppressions` drops a
-/// directive-suppressed one outright, #3259) — so a quickfix that fired
+/// panel never shows one (#3173, #3259) — so a quickfix that fired
 /// anyway would offer to fix something the client never displayed. The loop
 /// previously read raw `db.diagnostics(file_id)` with no
 /// `apply_suppressions` call at all, unlike both sibling roads that already

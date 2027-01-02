@@ -129,7 +129,9 @@ versions. *(Done: `brink_db::LiveProject`.)*
 - `.brink` files that import each other need a `brink.toml`.
 
 **4. Move the language server over,** with several projects at once. Fixes #3938,
-#3941, #3943, #3944 and #2204.
+#3941, #3943, #3944 and #2204. *(Done, except that typing still waits:
+`brink-lsp` has a live project for every story in the open folders, each opened like
+`brink compile` does.)*
 
 **5. Move the studios over,** the web one first and then both desktop ones. Adds the
 question about outside folders, conflict marks, and saving before export.

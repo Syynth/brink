@@ -26,8 +26,8 @@ This split has real, practical consequences:
 - **Save-file portability** — the runtime speaks only in `DefinitionId`s (stable
   hashes), so save state isn't tied to a particular compilation.
 
-The same firewall is why the LSP depends on the analyzer but **not** the
-compiler: editor features need parse-through-analysis, not codegen.
+The LSP opens a project with the same code as `brink compile`, so the two report the
+same errors. It runs the phases up to analysis and never makes a compiled story.
 
 > For the full crate inventory, paths, and the exact dependency rules, see
 > [Contributing › Crate Layout](../../contributing/crate-layout.md). For how

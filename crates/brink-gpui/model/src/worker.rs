@@ -2,7 +2,7 @@
 //!
 //! The single [`IdeSession`] lives here, on a thread of its own, and the UI
 //! never touches it. That is possible because `IdeSession` is already
-//! `Send` (`brink-lsp` runs one as `Arc<Mutex<NativeProjects>>` under a
+//! `Send` (`brink-lsp` runs one as `Arc<Mutex<Stories>>` under a
 //! multi-threaded server), so it **moves** rather than being shared: no
 //! salsa snapshot handles, no `ProjectDb: Clone`, and above all no
 //! `cancel_others` blocking a keystroke for an unbounded cooperative-

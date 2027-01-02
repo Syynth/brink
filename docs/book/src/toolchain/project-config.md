@@ -316,15 +316,16 @@ my-project/
 
 - **The project's folder** is the one with `brink.toml`, or the main file's if there is
   none. An `.ink` story can only `INCLUDE` files in it, unless the program is told
-  otherwise: see [`--allow-include`](./cli/compile.md#files-outside-the-projects-folder)
-  and, for `bevy-brink`, `BrinkPlugin::allow_include("shared")`.
+  otherwise: see [`--allow-include`](./cli/compile.md#files-outside-the-projects-folder),
+  `initializationOptions.allowInclude` for `brink-lsp`, and
+  `BrinkPlugin::allow_include("shared")` for `bevy-brink`.
 - **A `.brink` story is every `.brink` file in the folder.** Without a `brink.toml`, a
   `.brink` file is a story by itself, and importing another file is an error. An empty
   `brink.toml` is enough to make the folder a project.
 - **A folder inside with its own `brink.toml`** is another project. Its files aren't part
   of the outer one.
 
-`brink-lsp` and the studios don't follow these rules yet.
+The studios don't follow these rules yet.
 
 ## Directory discovery pruning
 
@@ -368,12 +369,9 @@ the source was silently invisible to every compile. Three things changed:
 Both the escape hatch and the diagnostic live once, as opt-in builders
 (`Walk::allow`, `Walk::warn_on_pruned_sources`) on the shared recursive walk
 every native discovery traversal goes through — so a *new* traversal never
-has to reimplement the pruning policy itself. But each builder is still
-opt-in per traversal: today only the `brink compile` / `brink ide` path
-(`brink-driver`'s `RealFs::list`) wires them up. `brink-lsp`'s own
-workspace-scan walk calls the shared `Walk` unadorned, so an LSP-open
-project honors neither `unprune-dirs` nor the silent-skip diagnostic yet —
-tracked as a follow-up to wire both into `brink-lsp`.
+has to reimplement the pruning policy itself. Each builder is opt-in per
+traversal; `brink compile`, `brink ide` and `brink-lsp` all open a project through
+the one that uses both (`brink-driver`'s `RealFs::list`).
 
 ## Precedence
 
@@ -426,22 +424,26 @@ fallback for a configless project (no `brink.toml`, or one that doesn't set
   every other code in the file's `[lints]` table still applies. Every
   subcommand that loads a project honors it. See
   [`brink ide`](./cli/ide.md#anatomy-of-a-command).
-- **`brink-lsp`** discovers `brink.toml` from the workspace roots the client
-  declares at `initialize`, resolving `[project] dialect`/`types` *and*
-  `[lints]`/`deny-warnings` into its shared `LanguageOptions`. A later
-  `workspace/didChangeConfiguration` notification or a watched edit to
-  `brink.toml` re-resolves and re-stores the policy (`reload_brink_toml`),
-  so published diagnostic severity picks up a `[lints]` change without a
-  client restart. `initializationOptions.lints` (issue #1417) is an object
-  `{ "<CODE>": "deny" | "warn" | "allow" | "info" | "hint" }` (the last two
-  added by issue #1162), and
-  `initializationOptions.denyWarnings` a boolean — both resolved once at
-  `initialize` (mirroring `initializationOptions.dialect`/`.types`) and
-  applied last, so they always win over the same code in the discovered
-  `brink.toml`. An unrecognized per-code level string, or an unrecognized/
-  non-overridable code, is reported through the server's usual
-  `tracing::warn!` channel, never silently dropped. A second, independent
-  mechanism also dims text in the client (issue #1618): `E033` (unreachable
+- **`brink-lsp`** opens every project in the folders that the client has open, and
+  each has its own settings and errors. There is one for each `brink.toml`, also if it
+  is in a folder above the one that is open, and one for each other story: an `.ink`
+  file that isn't included anywhere, or a `.brink` file without a `brink.toml`. A file
+  that several stories include shows the problems it has in any of them; one that it
+  doesn't have in all of them says in which. A change to a `brink.toml` counts straight
+  away, and what is wrong with it is shown on it.
+
+  The client can send these `initializationOptions`, which are for all the projects:
+
+  | Option | Value |
+  |--------|-------|
+  | `dialect`, `types` | They have to match `brink.toml`. A project where they don't has an error on its `brink.toml`. |
+  | `lints` | `{ "<CODE>": level }`, where the level is `"deny"`, `"warn"`, `"allow"`, `"info"` or `"hint"`. Wins over the same code in `brink.toml`. |
+  | `denyWarnings` | `true` or `false`. Wins over `brink.toml`. |
+  | `allowInclude` | A list of folders outside a project's that its story can `INCLUDE` files from, such as `["../shared"]`. A path that isn't absolute starts at the first open folder. |
+
+  A value that isn't valid is skipped, with a warning in the server's log.
+
+  The server also dims text in the client (issue #1618): `E033` (unreachable
   code after a divert) and `E095` (`#@was` self-alias) publish with LSP's
   `DiagnosticTag::UNNECESSARY`, which VS Code and similar clients render as
   faded/dimmed rather than underlined. This tag is orthogonal to

@@ -2559,6 +2559,7 @@ name = "brink-lsp"
 version = "0.0.17"
 dependencies = [
  "brink-analyzer",
+ "brink-compiler",
  "brink-db",
  "brink-environment",
  "brink-ide",
