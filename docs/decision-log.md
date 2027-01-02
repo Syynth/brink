@@ -6818,3 +6818,11 @@
 - **WHAT:** `brink compile -o story.json` and `compileInkJson` write a story in the format of ink's own compiler, from the layout of #3538. Only an `.ink` story in the `strict-ink` dialect can be written, and any other is an error. It's marked as experimental. **This revises** "ink's container layout is an option of lowering, used beside brink's own", which said that no command writes ink JSON.
 - **WHY:** Some engines already have an ink runtime and only want brink's compiler. Compatibility with ink is the point of the output, so it's limited to what ink could compile itself. The maintainer's call.
 - **NOT PROVEN:** it has been played in inkjs, not in ink's C# runtime.
+
+## The npm release uses the release App too
+- **WHEN:** 2027-01-02
+- **PROJECT:** brink
+- **SYSTEM:** release-infra (`npm-release.yml`)
+- **SCOPE:** minor/local
+- **WHAT:** The npm release workflow pushes the version PR, its tags and its GitHub releases with a token from the GitHub App that release-plz uses, instead of the default `GITHUB_TOKEN`. npm itself is still reached through trusted publishing.
+- **WHY:** GitHub holds the checks of a PR pushed with `GITHUB_TOKEN` until someone approves them, so every npm release needed a manual step. The cost is that the version PR's checks now run each time `main` changes while it is open.
