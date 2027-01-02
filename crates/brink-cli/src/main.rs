@@ -87,17 +87,15 @@ enum Commands {
         /// diagnostic; `brink` accepts and compiles the syntax (T1b-2 and
         /// T1b-3 are live). Mount-time only:
         /// never embedded in `.inkb`, never delivered to the runtime.
-        /// Overrides `[project] dialect` in a discovered `brink.toml`
-        /// (#1005) — omit this flag to use the file's value, if any.
+        /// Has to match the project's `brink.toml`, if there is one.
         #[arg(long, value_enum)]
         dialect: Option<DialectArg>,
         /// Typed-mode policy (docs/typed-mode-spec.md §1, TM-3). `gradual`
         /// (default) is today's behavior, byte-identical forever. `strict`
         /// makes `Unknown`/`Conflicted`-escaping inference a compile error
         /// and requires `--dialect brink` (a config error otherwise).
-        /// Mount-time only: never embedded in `.inkb`. Overrides
-        /// `[project] types` in a discovered `brink.toml` (#1005) — omit
-        /// this flag to use the file's value, if any.
+        /// Mount-time only: never embedded in `.inkb`. Has to match the
+        /// project's `brink.toml`, if there is one.
         #[arg(long, value_enum)]
         types: Option<TypesArg>,
         /// Deny a diagnostic code, promoting it to a hard compile error

@@ -44,7 +44,7 @@ brink ide <command> [TARGET] --entry <FILE> [--format text|json] [--deny/--warn/
   (the `brink.toml` `deny-warnings = true` equivalent). Always wins over the
   same code in a discovered `brink.toml`'s `[lints]` table — see
   [Lint severity](../project-config.md#lint-severity) and
-  [Precedence](../project-config.md#precedence-the-file-is-the-default-code-wins).
+  [Precedence](../project-config.md#precedence).
 
 ## Addressing
 

@@ -13,14 +13,14 @@ brink compile <INPUT> [--output <OUTPUT>] [--dialect <strict-ink|brink>] [--type
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--output <FILE>` / `-o` | stdout | Output file path. Format inferred from extension. |
-| `--dialect <DIALECT>` | `strict-ink` (or a discovered [`brink.toml`](../project-config.md)) | For `.ink` files. `strict-ink` rejects [brink-dialect extension syntax](../dialect/index.md) (`~ { … }` blocks, `#[…]`/`#{…}` literals, indexing) with a targeted diagnostic; `brink` accepts it. Mount-time only — never embedded in the compiled output. |
-| `--types <POLICY>` | `strict` with `--dialect brink`, otherwise `gradual` (or a discovered [`brink.toml`](../project-config.md)) | How `.ink` files are typed. `strict` requires `--dialect brink` and makes `Unknown`/`Conflicted`-escaping inference a compile error. A `.brink` file is always strict, whatever this says. Mount-time only. |
+| `--dialect <DIALECT>` | `strict-ink`, or what [`brink.toml`](../project-config.md) says | For `.ink` files. Has to match `brink.toml`. `strict-ink` rejects [brink-dialect extension syntax](../dialect/index.md) (`~ { … }` blocks, `#[…]`/`#{…}` literals, indexing) with a targeted diagnostic; `brink` accepts it. Mount-time only — never embedded in the compiled output. |
+| `--types <POLICY>` | `strict` with `--dialect brink`, otherwise `gradual`, or what [`brink.toml`](../project-config.md) says | How `.ink` files are typed. Has to match `brink.toml`. `strict` requires `--dialect brink` and makes `Unknown`/`Conflicted`-escaping inference a compile error. A `.brink` file is always strict, whatever this says. Mount-time only. |
 | `--deny <CODE>` / `-D <CODE>` | — (repeatable) | Promote diagnostic `CODE` to a hard compile error. Only codes whose *default* severity is not `Error` are overridable — see [Lint severity](../project-config.md#lint-severity). The special code `warnings` (`-D warnings`, mirroring `rustc`) is `deny-warnings`: promote every otherwise-`Warning` diagnostic to `Error`. |
 | `--warn <CODE>` | — (repeatable) | Force `CODE` to `Warning`, still promotable by `-D warnings`/a project's `deny-warnings`. |
 | `--allow <CODE>` | — (repeatable) | Force `CODE` to stay `Warning` even under `-D warnings`/`deny-warnings`. |
 | `--debug-info` | off | Emit the `DebugInfo` section (`.inkb` tag `0x11`) mapping bytecode offsets to source ranges — a dev/studio-compile debug flag (`docs/debugger-spec.md` §1.2/§2). Off by default: a release compile omits the section entirely and the output stays byte-identical to a pre-D6 compile. Mount-time only — no `brink.toml` spelling. |
 
-`--dialect`/`--types`/`--deny`/`--warn`/`--allow`/`-D warnings` are the highest-priority source: any of these, when actually passed, wins over a project's `brink.toml`, which in turn wins over the plain defaults above. See [Project Settings](../project-config.md) for the file's discovery rule and precedence.
+`--deny`, `--warn`, `--allow` and `-D warnings` win over the project's `brink.toml`. `--dialect` and `--types` are for a story without one: with a `brink.toml`, they have to match it, or the command stops and says where the value came from. See [Project Settings](../project-config.md#precedence).
 
 Output format is determined by the file extension:
 

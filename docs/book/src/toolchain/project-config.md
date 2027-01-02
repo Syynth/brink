@@ -217,7 +217,7 @@ channel unknown top-level/`[project]` keys use), never silently dropped.
 
 Every mount now has a CLI/API override tier for `[lints]`/`deny-warnings`,
 same as `dialect`/`types` below — always winning over the same code in a
-discovered `brink.toml` (see [Precedence](#precedence-the-file-is-the-default-code-wins)
+discovered `brink.toml` (see [Precedence](#precedence)
 below):
 
 - **`brink compile`** and **`brink ide`** (issue #1373, extended to
@@ -361,16 +361,20 @@ workspace-scan walk calls the shared `Walk` unadorned, so an LSP-open
 project honors neither `unprune-dirs` nor the silent-skip diagnostic yet —
 tracked as a follow-up to wire both into `brink-lsp`.
 
-## Precedence: the file is the default, code wins
+## Precedence
 
-**An explicit API call or CLI flag always overrides `brink.toml`.** The file
-supplies the *default* for a project; an author who reaches for
-`--dialect`/`--types` on a single invocation, or an embedder that calls
-`setLanguageDialect`/`setTypePolicy` explicitly, is making a deliberate
-one-off choice that the file must not silently overrule.
+- **What the story means**, `dialect` and `types`, comes from `brink.toml`. A flag
+  or option that says something else stops a command, and an editor shows it as a
+  problem on `brink.toml` and uses the file. A `brink.toml` that leaves one out
+  counts as saying the default. Without a `brink.toml`, the flag chooses.
+- **How strict this run is**, `[lints]` and `deny-warnings`, can be changed by a
+  flag or option, which wins over `brink.toml`.
+
+The studios' session doesn't follow the first rule yet: there,
+`setLanguageDialect(...)` and `setTypePolicy(...)` win over `brink.toml`.
 
 `[project] entry` (issue #2331, ruled 2026-08-07 "`[project] entry` beats
-`mountStudio`'s `entryFile`") is the one key that **inverts** this rule, on
+`mountStudio`'s `entryFile`") is the one key that wins over the program, on
 the one mount that honors it: a `brink.toml` naming a valid `entry` wins
 over the wasm editor session's/`ProjectSession`'s own constructor-time
 entry-file argument, not the other way around. The argument is only the
@@ -379,25 +383,24 @@ fallback for a configless project (no `brink.toml`, or one that doesn't set
 
 | Source | Wins over |
 |--------|-----------|
-| `--dialect brink` / `--types strict` (CLI flag actually passed) | `brink.toml`, defaults |
+| `--dialect brink` / `--types strict` (CLI flag), `initializationOptions.dialect`/`.types` (`brink-lsp`) | defaults; has to match `brink.toml` |
 | `--deny`/`--warn`/`--allow <CODE>` / `-D warnings` (`brink compile`/`brink ide`, CLI flag actually passed) | `brink.toml`, defaults |
 | `initializationOptions.lints`/`.denyWarnings` (`brink-lsp`, key actually set at `initialize`) | `brink.toml`, defaults |
 | `setLanguageDialect(...)` / `setTypePolicy(...)` (explicit call) | `brink.toml`, defaults |
 | `setLintOverrides(...)` / `setDenyWarningsOverride(...)` (wasm editor session, explicit call) | `brink.toml`, defaults |
-| `BrinkPlugin::with_config(...)` / `BrinkAssetsPlugin::with_config(...)` (`bevy-brink`, field actually set — reaches `InkLoader` and `compile_story_inline`) | `brink.toml`, defaults |
+| `BrinkPlugin::with_config(...)` / `BrinkAssetsPlugin::with_config(...)` (`bevy-brink`, field actually set — reaches `InkLoader` and `compile_story_inline`) | `brink.toml`, defaults; `dialect` and `types` have to match `brink.toml` |
 | `brink.toml`'s `[project] dialect`/`types` | defaults only |
 | `brink.toml`'s `[lints]`/`deny-warnings` (for a code without a CLI/API override above) | defaults only |
-| `brink.toml`'s `[project] entry`, when it resolves to a real project file (wasm editor session / `ProjectSession` only — the one row in this table that inverts the rule above it) | the embedder's constructor-time entry-file argument |
+| `brink.toml`'s `[project] entry`, when it resolves to a real project file (wasm editor session / `ProjectSession` only) | the embedder's constructor-time entry-file argument |
 | Dialect-keyed default (`brink` → `strict`, `strict-ink` → `gradual`) | — |
 
 ## Per mount
 
 - **`brink compile`** discovers `brink.toml` from the entry file you pass it.
-  `--dialect`/`--types`, when actually given, override the file field-by-field
-  (setting only `--dialect` leaves the file's `types`, if any, in effect).
+  `--dialect`/`--types` have to match it.
   `[lints]`/`deny-warnings` apply too — a build that previously succeeded
   with a warning can now fail. `--deny`/`--warn`/`--allow <CODE>` and `-D
-  warnings` override the file the same way, per code (issue #1373): passing
+  warnings` override the file, per code (issue #1373): passing
   `--allow E014` wins over a `brink.toml` `E014 = "deny"` for that code,
   while any other code in the file's `[lints]` table still applies. See
   [`brink compile`](./cli/compile.md).

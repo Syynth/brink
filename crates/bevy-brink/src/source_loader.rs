@@ -138,16 +138,13 @@ fn overrides_from_config(config: Option<&ProjectConfig>) -> OptionOverrides {
 /// [`override_config`](Self::override_config), set via
 /// [`BrinkPlugin::with_config`](crate::BrinkPlugin::with_config) /
 /// [`BrinkAssetsPlugin::with_config`](crate::BrinkAssetsPlugin::with_config),
-/// is the programmatic escape hatch: when set, its fields win over
-/// whatever `brink.toml` supplies — passed through as
-/// [`OptionOverrides`], the same `explicit call always wins over the file`
-/// precedence [`Project::load`] applies for every mount (CLI included).
+/// is for settings the app gives itself, passed on as [`OptionOverrides`], which
+/// says how they relate to `brink.toml`'s.
 #[derive(Default, TypePath)]
 pub struct InkLoader {
-    /// Out-of-band [`ProjectConfig`] override (#1029). `None` (the
-    /// default) means "the discovered `brink.toml` asset (if any) wins";
-    /// `Some` fields win over the asset's, unset fields still fall
-    /// through to whatever the asset (or the built-in default) supplies.
+    /// Settings the app gives itself (#1029). A field that isn't set is left to
+    /// `brink.toml`. The lint levels win over it. The dialect and the type
+    /// policy have to match it, and choose only when there is none.
     pub override_config: Option<ProjectConfig>,
 }
 
@@ -1189,24 +1186,19 @@ mod config_discovery_tests {
         wait_for_failed(&mut app, &handle);
     }
 
+    /// `with_config` chooses a dialect for a story without a `brink.toml`. One
+    /// that contradicts the story's own fails the load.
     #[test]
-    fn plugin_override_wins_over_conflicting_asset() {
+    fn a_plugin_dialect_that_contradicts_brink_toml_fails_the_load() {
         let (mut app, dir) = make_memory_asset_app();
-        dir.insert_asset_text(Path::new("intro.ink"), BRINK_ONLY_SOURCE);
-        // The asset explicitly sets strict-ink, which alone would reject
-        // `#@private`.
+        dir.insert_asset_text(Path::new("intro.ink"), "Hello.\n");
         dir.insert_asset_text(
             Path::new("brink.toml"),
             "[project]\ndialect = \"strict-ink\"\n",
         );
-
-        // Re-register the loader with a programmatic override that
-        // disagrees with the discovered asset -- override must win
-        // (#1029: override > asset > default).
         app.register_asset_loader(InkLoader {
             override_config: Some(ProjectConfig {
                 dialect: Some(Dialect::Brink),
-                types: None,
                 ..ProjectConfig::default()
             }),
         });
@@ -1215,7 +1207,7 @@ mod config_discovery_tests {
             .world()
             .resource::<AssetServer>()
             .load::<BrinkStoryAsset>("intro.ink");
-        wait_for_loaded(&mut app, &handle);
+        wait_for_failed(&mut app, &handle);
     }
 
     // ── `[lints]` re-level, observable through the bevy load path (#1394) ──

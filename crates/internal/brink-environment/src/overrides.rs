@@ -7,11 +7,12 @@ use brink_project_config::{ConfigWarning, Dialect, LintLevel, TypePolicy};
 
 use crate::AnalysisOptions;
 
-/// Explicit policy a mount supplies that **wins over `brink.toml`** — the
-/// `CLI/API > file > default` precedence rule (#1005). A field left `None`
-/// (or, for `lints`, absent from the map) means "the caller has no explicit
-/// value," so the discovered `brink.toml` (or the default) governs that
-/// field.
+/// What a program was told by its own flags or options. A field that is `None`,
+/// or a code that isn't in `lints`, leaves it to `brink.toml`.
+///
+/// How strict a run is can be said here, and wins over `brink.toml`. What the
+/// story means, `dialect` and `types`, has to match a `brink.toml` that is there
+/// (#1005, revised 2027-01-02).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OptionOverrides {
     /// An explicit dialect (e.g. the CLI `--dialect` flag), if the caller set

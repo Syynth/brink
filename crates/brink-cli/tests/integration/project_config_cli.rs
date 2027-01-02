@@ -1,6 +1,6 @@
 //! Integration tests for the `brink.toml` project settings file (#1005):
-//! discovery + application in `brink compile` and `brink ide`, the explicit
-//! `--dialect`/`--types` override precedence, and the "no file = unchanged
+//! discovery + application in `brink compile` and `brink ide`, that
+//! `--dialect`/`--types` have to match it, and the "no file = unchanged
 //! behavior" guarantee.
 //!
 //! Fixture source uses a brink-extension construct (a `~ { … }` logic block
@@ -166,21 +166,34 @@ fn compile_finds_brink_toml_beside_a_bare_relative_entry_in_cwd() {
 }
 
 #[test]
-fn compile_explicit_flag_overrides_brink_toml() {
-    let dir = project_dir("compile-config-override");
-    let story = write_story(&dir, EXTENSION_FIXTURE);
+fn a_flag_that_contradicts_brink_toml_stops_the_compile_and_says_so() {
+    let dir = project_dir("compile-config-mismatch");
+    let story = write_story(&dir, "Hello.\n-> END\n");
     write_config(&dir, "[project]\ndialect = \"brink\"\n");
+
+    for (flag, value, configured) in [
+        ("--dialect", "strict-ink", "`dialect = \"brink\"`"),
+        ("--types", "gradual", "`types = \"strict\"`"),
+    ] {
+        let out = brink()
+            .arg("compile")
+            .arg(&story)
+            .args([flag, value])
+            .output()
+            .unwrap();
+        let output = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
+        assert!(!out.status.success(), "{flag}: {output}");
+        assert!(output.contains("brink.toml"), "{flag}: {output}");
+        assert!(output.contains(configured), "{flag}: {output}");
+    }
 
     let out = brink()
         .arg("compile")
         .arg(&story)
-        .args(["--dialect", "strict-ink"])
+        .args(["--dialect", "brink", "--types", "strict"])
         .output()
         .unwrap();
-    assert!(
-        !out.status.success(),
-        "an explicit --dialect flag must override brink.toml's dialect"
-    );
+    assert!(out.status.success(), "the same settings are fine: {out:?}");
 
     fs::remove_dir_all(&dir).ok();
 }
