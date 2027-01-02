@@ -523,6 +523,7 @@ The output buffer provides a single-line flush operation used by `continue_line(
    - On `SpanStart(line_id)`: start a new span. Look up `line_id` in the `LinkedLocale` to get `audio_ref`.
    - On `Text(s)`: append to the current span. If no current span exists, start an identity-less span (no `LineId`, no audio ref).
    - On `Text(s)` when current span is identity-less: coalesce (append text to existing span).
+   - Each run of spaces and tabs in the line becomes one space, wherever it came from (`join_spaces`, ink's `CleanOutputWhitespace`). Tags get the same. This is the only place that joins spaces: a captured string and a choice's text keep all of theirs (#3985, #3769).
    - On `Tag(t)`: collect into the line's tag list.
    - Skip resolved Glue/Newline/Checkpoint markers.
 4. Return `(Vec<Span>, Vec<String>)` — resolved spans and tags for the line.

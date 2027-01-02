@@ -6,6 +6,4 @@
 source = "probe"
 property = "inkjs_differential"
 oracle-source = "inkjs"
-
-[source]
-expected_mismatch = "#3985"
+issue = "#3985"
