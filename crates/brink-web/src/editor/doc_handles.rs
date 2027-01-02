@@ -8,7 +8,7 @@ impl EditorSession {
     /// Open a full-file document handle on `path`. Returns the handle id,
     /// or `0` (never a valid id) if the file is not loaded.
     pub fn open_document(&mut self, path: &str) -> u32 {
-        if self.session.file_id(path).is_none() {
+        if self.source_of(path).is_none() {
             return 0;
         }
         self.insert_doc(DocState {
@@ -21,7 +21,7 @@ impl EditorSession {
     /// (UTF-16 offsets, same convention as `set_view_context`). Returns the
     /// handle id, or `0` (never a valid id) if the file is not loaded.
     pub fn open_fragment(&mut self, path: &str, start: u32, end: u32) -> u32 {
-        if self.session.file_id(path).is_none() {
+        if self.source_of(path).is_none() {
             return 0;
         }
         let view = self.compute_view_context(path, start, end);
@@ -70,12 +70,6 @@ impl EditorSession {
     /// unknown handle, a read-only file, or malformed/out-of-bounds
     /// edits; the caller falls back to the full-text push.
     pub fn apply_edits_document(&mut self, doc: u32, edits_json: &str) -> bool {
-        #[derive(serde::Deserialize)]
-        struct EditJs {
-            from: u32,
-            to: u32,
-            insert: String,
-        }
         let Some(state) = self.docs.get(&doc) else {
             return false;
         };
@@ -86,61 +80,12 @@ impl EditorSession {
         if self.is_read_only(&path) {
             return false;
         }
-        let Ok(edits) = serde_json::from_str::<Vec<EditJs>>(edits_json) else {
+        let text = self.source_of(&path);
+        let Some(text) = text.and_then(|text| apply_edits(text, edits_json)) else {
             return false;
         };
-        let Some(mut text) = self
-            .session
-            .file_id(&path)
-            .and_then(|id| self.session.source(id).map(str::to_owned))
-        else {
-            return false;
-        };
-
-        // One forward pass converts every UTF-16 boundary to a byte
-        // offset (edits are ascending and non-overlapping, so their
-        // boundary list is ascending too).
-        let mut positions: Vec<u32> = Vec::with_capacity(edits.len() * 2);
-        for e in &edits {
-            if e.to < e.from || positions.last().is_some_and(|last| e.from < *last) {
-                return false;
-            }
-            positions.push(e.from);
-            positions.push(e.to);
-        }
-        let mut bytes: Vec<usize> = Vec::with_capacity(positions.len());
-        {
-            let mut units: u32 = 0;
-            let mut iter = positions.iter().copied().peekable();
-            for (byte_idx, c) in text.char_indices() {
-                while iter.peek().is_some_and(|p| *p <= units) {
-                    iter.next();
-                    bytes.push(byte_idx);
-                }
-                if iter.peek().is_none() {
-                    break;
-                }
-                units += u32::try_from(c.len_utf16()).unwrap_or(1);
-            }
-            let end = text.len();
-            while iter.next().is_some() {
-                bytes.push(end);
-            }
-        }
-        if bytes.len() != positions.len() {
-            return false;
-        }
-
-        for (i, e) in edits.iter().enumerate().rev() {
-            let (from_b, to_b) = (bytes[2 * i], bytes[2 * i + 1]);
-            if from_b > to_b || to_b > text.len() {
-                return false;
-            }
-            text.replace_range(from_b..to_b, &e.insert);
-        }
-
         crate::perf::time("ide.updateSource", || {
-            self.session.update_source(&path, text);
+            self.write(&path, text);
         });
         true
     }
@@ -154,11 +99,7 @@ impl EditorSession {
             return "null".to_owned();
         }
         let view = state.view;
-        let full = self
-            .session
-            .file_id(&path)
-            .and_then(|id| self.session.source(id).map(str::to_owned))
-            .unwrap_or_default();
+        let full = self.source_of(&path).unwrap_or_default().to_owned();
 
         let spec = if let Some(view) = view {
             let outcome = splice_fragment(&full, &view, source);
@@ -171,7 +112,7 @@ impl EditorSession {
                 end: byte_to_utf16(&full, outcome.replaced_end),
                 text: outcome.inserted_separator.then(|| format!("{source}\n")),
             };
-            super::timed_update_and_analyze(&mut self.session, &path, outcome.spliced);
+            self.write_and_analyze(&path, outcome.spliced);
             spec
         } else {
             #[expect(
@@ -185,7 +126,7 @@ impl EditorSession {
                 end: byte_to_utf16(&full, full_len),
                 text: None,
             };
-            super::timed_update_and_analyze(&mut self.session, &path, source.to_owned());
+            self.write_and_analyze(&path, source.to_owned());
             spec
         };
         serde_json::to_string(&spec).unwrap_or_default()
@@ -225,14 +166,11 @@ impl EditorSession {
     /// `packages/studio-store/src/slices/search.ts`; `file.saveAll` —
     /// `ProjectSession.markAllSaved`) filter on the flag themselves.
     pub fn list_files(&self) -> String {
-        let db = self.session.db();
-        let files: Vec<ProjectFileJs> = db
-            .file_ids()
-            .filter_map(|id| {
-                db.file_path(id).map(|p| ProjectFileJs {
-                    path: p.to_owned(),
-                    mounted: self.session.is_mounted_std(id),
-                })
+        let files = self.files().into_iter();
+        let files: Vec<ProjectFileJs> = files
+            .map(|file| ProjectFileJs {
+                path: file.path.to_owned(),
+                mounted: file.is_library,
             })
             .collect();
         serde_json::to_string(&files).unwrap_or_default()
@@ -240,14 +178,7 @@ impl EditorSession {
 
     /// Get the source text for a file. Returns JSON string or `"null"`.
     pub fn get_file_source(&self, path: &str) -> String {
-        let source = self
-            .session
-            .file_id(path)
-            .and_then(|id| self.session.source(id));
-        match source {
-            Some(s) => serde_json::to_string(s).unwrap_or_default(),
-            None => "null".to_owned(),
-        }
+        serde_json::to_string(&self.source_of(path)).unwrap_or_default()
     }
 
     /// Whether `path` currently resolves to the mounted stdlib copy — the
@@ -261,8 +192,65 @@ impl EditorSession {
     /// refuse a bulk write (search/replace, results-buffer edits, binder
     /// undo) before it ever reaches `update_file`.
     pub fn is_read_only(&self, path: &str) -> bool {
-        self.session
+        self.project
+            .db()
             .file_id(path)
-            .is_some_and(|id| self.session.is_mounted_std(id))
+            .is_some_and(|id| self.project.db().is_library_file(id))
     }
+}
+
+/// `text` with `edits_json` applied, in the shape that
+/// [`EditorSession::apply_edits_document`] takes. `None` if they don't fit.
+pub(crate) fn apply_edits(text: &str, edits_json: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct EditJs {
+        from: u32,
+        to: u32,
+        insert: String,
+    }
+    let edits: Vec<EditJs> = serde_json::from_str(edits_json).ok()?;
+    let mut text = text.to_owned();
+
+    // One forward pass converts every UTF-16 boundary to a byte
+    // offset (edits are ascending and non-overlapping, so their
+    // boundary list is ascending too).
+    let mut positions: Vec<u32> = Vec::with_capacity(edits.len() * 2);
+    for e in &edits {
+        if e.to < e.from || positions.last().is_some_and(|last| e.from < *last) {
+            return None;
+        }
+        positions.push(e.from);
+        positions.push(e.to);
+    }
+    let mut bytes: Vec<usize> = Vec::with_capacity(positions.len());
+    {
+        let mut units: u32 = 0;
+        let mut iter = positions.iter().copied().peekable();
+        for (byte_idx, c) in text.char_indices() {
+            while iter.peek().is_some_and(|p| *p <= units) {
+                iter.next();
+                bytes.push(byte_idx);
+            }
+            if iter.peek().is_none() {
+                break;
+            }
+            units += u32::try_from(c.len_utf16()).unwrap_or(1);
+        }
+        let end = text.len();
+        while iter.next().is_some() {
+            bytes.push(end);
+        }
+    }
+    if bytes.len() != positions.len() {
+        return None;
+    }
+
+    for (i, e) in edits.iter().enumerate().rev() {
+        let (from_b, to_b) = (bytes[2 * i], bytes[2 * i + 1]);
+        if from_b > to_b || to_b > text.len() {
+            return None;
+        }
+        text.replace_range(from_b..to_b, &e.insert);
+    }
+    Some(text)
 }

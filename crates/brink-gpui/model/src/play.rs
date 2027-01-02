@@ -15,7 +15,9 @@
 
 use std::sync::Arc;
 
-use brink_ide::session::IdeSession;
+use brink_db::LiveProject;
+
+use crate::story::{NoStory, compile};
 use brink_runtime::debug_control::{
     BreakpointSet, DEFAULT_DEBUG_BUDGET, DebugStopReason, StepMode,
 };
@@ -214,8 +216,6 @@ pub enum PlayError {
     /// The project has errors, so there is no program to run. Each entry
     /// is `code: message`; the Problems panel has the positions.
     Compile(Vec<String>),
-    /// The compiler produced no story and no error — should not happen.
-    NoStory,
     /// The bytecode failed to link.
     Link(String),
     /// A `Choose` with no session running.
@@ -237,7 +237,6 @@ impl std::fmt::Display for PlayError {
             Self::Compile(errors) => {
                 write!(f, "the story has {} error(s)", errors.len())
             }
-            Self::NoStory => f.write_str("the compiler produced no story"),
             Self::Link(e) => write!(f, "link failed: {e}"),
             Self::NotStarted => f.write_str("no story is running"),
             Self::Runtime(Fault {
@@ -504,18 +503,12 @@ impl PlaySlot {
 ///
 /// `entry` is the project's `[project] entry` as applied; `files` the
 /// author's file keys, for the stand-in rule when there is none.
-pub fn run(
-    session: &mut IdeSession,
-    entry: Option<&str>,
-    files: &[String],
-    slot: &mut PlaySlot,
-    command: PlayCommand,
-) -> PlayOutcome {
+pub fn run(project: &mut LiveProject, slot: &mut PlaySlot, command: PlayCommand) -> PlayOutcome {
     match command {
         PlayCommand::Start { at } => {
             slot.play = None;
             slot.fault = None;
-            match start(session, entry, files, at.as_deref()) {
+            match start(project, at.as_deref()) {
                 Ok(mut started) => {
                     started.origin = Origin::Start(at);
                     let running = slot.play.insert(started);
@@ -539,21 +532,13 @@ pub fn run(
         // it: the panel that asks this is the one an author opens to find
         // out WHY the story died.
         PlayCommand::Lookahead => lookahead(slot),
-        PlayCommand::Reload => reload(session, entry, files, slot),
+        PlayCommand::Reload => reload(project, slot),
         PlayCommand::Save => save(slot),
         PlayCommand::Load {
             state,
             transcript,
             knot,
-        } => load(
-            session,
-            entry,
-            files,
-            slot,
-            &state,
-            transcript.as_deref(),
-            knot,
-        ),
+        } => load(project, slot, &state, transcript.as_deref(), knot),
         PlayCommand::Snapshot => PlayOutcome {
             state: slot
                 .play
@@ -1006,12 +991,7 @@ fn rewind(slot: &mut PlaySlot, to_choice: bool) -> PlayOutcome {
 }
 
 /// See [`PlayCommand::Reload`].
-fn reload(
-    session: &mut IdeSession,
-    entry: Option<&str>,
-    files: &[String],
-    slot: &mut PlaySlot,
-) -> PlayOutcome {
+fn reload(project: &mut LiveProject, slot: &mut PlaySlot) -> PlayOutcome {
     let Some(old) = slot.play.take() else {
         return PlayOutcome::failed(PlayError::NotStarted);
     };
@@ -1023,7 +1003,7 @@ fn reload(
     // again, against the new program, once it is where the story was.
     let wanted = std::mem::take(&mut slot.wanted);
     let watched = std::mem::take(&mut slot.watched);
-    let replayed = replay(session, entry, files, slot, &old);
+    let replayed = replay(project, slot, &old);
     slot.wanted = wanted;
     slot.watched = watched;
     let Some(mut outcome) = replayed else {
@@ -1042,34 +1022,14 @@ fn reload(
 /// Begin `old`'s session again on the current sources and walk it back to
 /// where `old` is. `None` when it could not begin at all — a compile that
 /// failed — so the caller keeps `old`.
-fn replay(
-    session: &mut IdeSession,
-    entry: Option<&str>,
-    files: &[String],
-    slot: &mut PlaySlot,
-    old: &Play,
-) -> Option<PlayOutcome> {
+fn replay(project: &mut LiveProject, slot: &mut PlaySlot, old: &Play) -> Option<PlayOutcome> {
     let mut last = match &old.origin {
-        Origin::Start(at) => run(
-            session,
-            entry,
-            files,
-            slot,
-            PlayCommand::Start { at: at.clone() },
-        ),
+        Origin::Start(at) => run(project, slot, PlayCommand::Start { at: at.clone() }),
         Origin::Load {
             state,
             transcript,
             knot,
-        } => load(
-            session,
-            entry,
-            files,
-            slot,
-            state,
-            transcript.as_deref(),
-            knot.clone(),
-        ),
+        } => load(project, slot, state, transcript.as_deref(), knot.clone()),
     };
     // Nothing ran: the compile failed, or the start was refused. A story
     // that ran and faulted at once is the new program's answer, and shown.
@@ -1113,7 +1073,7 @@ fn replay(
             break 'replay;
         }
         chosen.push(index);
-        last = run(session, entry, files, slot, PlayCommand::Choose(index));
+        last = run(project, slot, PlayCommand::Choose(index));
         steps.append(&mut last.steps);
         warnings.append(&mut last.warnings);
     }
@@ -1171,9 +1131,7 @@ fn save(slot: &PlaySlot) -> PlayOutcome {
 
 /// Start from a checkpoint: see [`PlayCommand::Load`].
 fn load(
-    session: &mut IdeSession,
-    entry: Option<&str>,
-    files: &[String],
+    project: &mut LiveProject,
     slot: &mut PlaySlot,
     state: &str,
     transcript: Option<&str>,
@@ -1188,7 +1146,7 @@ fn load(
     };
     slot.play = None;
     slot.fault = None;
-    let started = match start(session, entry, files, knot.as_deref()) {
+    let started = match start(project, knot.as_deref()) {
         Ok(started) => started,
         Err(e) => return PlayOutcome::failed(e),
     };
@@ -1310,52 +1268,11 @@ fn describe(reason: &DebugStopReason, program: &brink_runtime::Program) -> Strin
     }
 }
 
-/// The file to compile from: the applied entry, else the project's one
-/// file, else a root-level `main.*`.
-pub(crate) fn entry_file<'a>(entry: Option<&'a str>, files: &'a [String]) -> Option<&'a str> {
-    if let Some(entry) = entry {
-        return Some(entry);
-    }
-    if let [only] = files {
-        return Some(only.as_str());
-    }
-    files
-        .iter()
-        .find(|f| matches!(f.as_str(), "main.ink" | "main.brink"))
-        .map(String::as_str)
-}
-
-fn start(
-    session: &mut IdeSession,
-    entry: Option<&str>,
-    files: &[String],
-    at: Option<&str>,
-) -> Result<Play, PlayError> {
-    let entry = entry_file(entry, files).ok_or(PlayError::NoEntry)?;
-    // The debugger needs the `DebugInfo` section: without it a breakpoint
-    // binds to nothing and a stop has no source position. The native studio
-    // always includes it (ruled 2026-12-01: the web's opt-out is dropped,
-    // since the Player itself plays on the debugger's road). The db's own
-    // options carry `AnalysisOptions`'s release default, and this compile
-    // reads those — so it is asked for here, at the one call that runs a
-    // story, rather than read from `IdeSession::emit_debug_info`.
-    let options = brink_db::AnalysisOptions {
-        emit_debug_info: true,
-        ..session.db().analysis_options().clone()
-    };
-    let product = session
-        .compile(entry, &options)
-        .map_err(|e| PlayError::Compile(vec![e.to_string()]))?;
-    if !product.errors.is_empty() {
-        return Err(PlayError::Compile(
-            product
-                .errors
-                .iter()
-                .map(|d| format!("{}: {}", d.code.as_str(), d.message))
-                .collect(),
-        ));
-    }
-    let data = product.story.ok_or(PlayError::NoStory)?;
+fn start(project: &mut LiveProject, at: Option<&str>) -> Result<Play, PlayError> {
+    let (_, data) = compile(project).map_err(|error| match error {
+        NoStory::NoEntry => PlayError::NoEntry,
+        NoStory::Errors { messages, .. } => PlayError::Compile(messages),
+    })?;
     let (program, line_tables) =
         brink_runtime::link(&data).map_err(|e| PlayError::Link(e.to_string()))?;
     let program = Arc::new(program);
@@ -1469,22 +1386,19 @@ fn convert(step: Step) -> PlayStep {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::story::tests::{project_of, write};
 
     /// A driver that carries the play slot the worker owns, so a test
     /// reads as a sequence of commands rather than as plumbing.
     struct Driver {
-        session: IdeSession,
-        files: Vec<String>,
+        project: LiveProject,
         slot: PlaySlot,
     }
 
     impl Driver {
         fn new(source: &str) -> Self {
-            let mut session = IdeSession::new();
-            session.update_source("main.ink", source.to_owned());
             Self {
-                session,
-                files: vec!["main.ink".to_owned()],
+                project: project_of(&[("main.ink", source)]),
                 slot: PlaySlot::default(),
             }
         }
@@ -1492,21 +1406,13 @@ mod tests {
         /// A driver over no project at all.
         fn empty() -> Self {
             Self {
-                session: IdeSession::new(),
-                files: Vec::new(),
+                project: crate::story::new_project(),
                 slot: PlaySlot::default(),
             }
         }
 
         fn go(&mut self, command: PlayCommand) -> PlayOutcome {
-            let entry = (!self.files.is_empty()).then_some("main.ink");
-            run(
-                &mut self.session,
-                entry,
-                &self.files,
-                &mut self.slot,
-                command,
-            )
+            run(&mut self.project, &mut self.slot, command)
         }
     }
 
@@ -1842,8 +1748,11 @@ mod tests {
         let _ = d.go(PlayCommand::Choose(0));
         let _ = d.go(PlayCommand::Next);
 
-        d.session
-            .update_source("main.ink", src.replace("Four.", "Four, edited."));
+        write(
+            &mut d.project,
+            "main.ink",
+            &src.replace("Four.", "Four, edited."),
+        );
         let reloaded = d.go(PlayCommand::Reload);
         let replay = reloaded.reloaded.clone().expect("replayed");
         assert_eq!(replay.chosen, [0], "{reloaded:?}");
@@ -1864,8 +1773,11 @@ mod tests {
         let _ = d.go(PlayCommand::Start { at: None });
         let _ = d.go(PlayCommand::Next);
         let _ = d.go(PlayCommand::Choose(0));
-        d.session
-            .update_source("main.ink", src.replace("Three.", "Three, edited."));
+        write(
+            &mut d.project,
+            "main.ink",
+            &src.replace("Three.", "Three, edited."),
+        );
         let reloaded = d.go(PlayCommand::Reload);
         assert!(reloaded.history >= 2, "{reloaded:?}");
         let back = d.go(PlayCommand::BackToChoice);
@@ -1882,9 +1794,10 @@ mod tests {
         let _ = d.go(PlayCommand::Start { at: None });
         let _ = d.go(PlayCommand::Next);
         let _ = d.go(PlayCommand::Choose(1));
-        d.session.update_source(
+        write(
+            &mut d.project,
             "main.ink",
-            "-> top\n=== top ===\nOne.\n* [A]\n  Aa.\n  -> END\n".to_owned(),
+            "-> top\n=== top ===\nOne.\n* [A]\n  Aa.\n  -> END\n",
         );
         let reloaded = d.go(PlayCommand::Reload);
         let replay = reloaded.reloaded.clone().expect("replayed");
@@ -1903,8 +1816,11 @@ mod tests {
         let src = "-> top\n=== top ===\nOne.\nTwo.\n-> END\n";
         let mut d = Driver::new(src);
         let _ = d.go(PlayCommand::Start { at: None });
-        d.session
-            .update_source("main.ink", "-> nowhere\n=== top ===\nOne.\n".to_owned());
+        write(
+            &mut d.project,
+            "main.ink",
+            "-> nowhere\n=== top ===\nOne.\n",
+        );
         let reloaded = d.go(PlayCommand::Reload);
         assert!(reloaded.reloaded.is_none(), "{reloaded:?}");
         assert!(reloaded.error.is_none(), "{reloaded:?}");
@@ -2093,15 +2009,5 @@ mod tests {
             let out = Driver::empty().go(command);
             assert!(matches!(out.error, Some(PlayError::NotStarted)), "{out:?}");
         }
-    }
-
-    #[test]
-    fn entry_falls_back_to_the_lone_file_then_main() {
-        assert_eq!(entry_file(Some("s.ink"), &["a.ink".into()]), Some("s.ink"));
-        assert_eq!(entry_file(None, &["a.ink".into()]), Some("a.ink"));
-        let two = ["a.ink".to_owned(), "main.ink".to_owned()];
-        assert_eq!(entry_file(None, &two), Some("main.ink"));
-        let none = ["a.ink".to_owned(), "b.ink".to_owned()];
-        assert_eq!(entry_file(None, &none), None);
     }
 }

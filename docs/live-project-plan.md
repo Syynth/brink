@@ -1,6 +1,6 @@
 # Plan: one live project
 
-**Status: approved on 2027-01-02, steps 1 to 4 done.** It follows
+**Status: approved on 2027-01-02, steps 1 to 4 done, and the studios moved over (step 5).** It follows
 [`frontend-split-plan.md`](frontend-split-plan.md) and
 [`editor-tools-plan.md`](editor-tools-plan.md).
 
@@ -143,16 +143,18 @@ versions. *(Done: `brink_db::LiveProject`.)*
 in the open folders, each opened like `brink compile` does, and answers from
 snapshots of them.)*
 
-**5. Move the studios over.** Today they go through `brink-ide`'s `IdeSession`, a
-second thing that holds a project. It goes away: `brink-db` holds the project, and
+**5. Move the studios over.** They went through `brink-ide`'s `IdeSession`, a
+second thing that held a project. It goes away: `brink-db` holds the project, and
 `brink-ide` is only functions that answer questions about one. In this order:
 
 - The functions in `brink-ide` take a project (`ProjectDb`), and never change it. An
   operation that has to know what an edit would do tries it on `ProjectDb::copy`.
   *(Done.)*
-- The studios hold a `LiveProject`, and `IdeSession` is deleted.
-- The web studio and the desktop app built on it get the question about outside
-  folders, conflict marks, and saving before export. Then `brink-gpui` does.
+- The studios hold a `LiveProject`, and `IdeSession` is deleted. *(Done. A studio still
+  has one project open at a time.)*
+- The web studio and the desktop app built on it get several projects in one folder,
+  the question about outside folders, conflict marks, and saving before export. Then
+  `brink-gpui` does.
 
 **6. Remove the old route.** The ink test suite compiles through code that isn't
 shipped. It moves to the real one. Then `brink-driver` and the old code in

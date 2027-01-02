@@ -47,7 +47,7 @@ Brink mirrors this with three crates:
 
 | crate | contains | may depend on |
 |---|---|---|
-| `brink-gpui-model` | `Project`, `Document`, `StorySession` entities over `IdeSession`; the analysis worker; events | gpui, brink-* |
+| `brink-gpui-model` | `Project`, `Document`, `StorySession` entities over `LiveProject`; the analysis worker; events | gpui, brink-* |
 | `brink-gpui-shell` | regions, rails, docks, tabs, commands, layout persistence; the `Item`/`Panel` traits | model, gpui-component |
 | `brink-gpui` | Binder, Editor, Problems, Player, Program Explorer; `main` | shell, model |
 
@@ -124,10 +124,8 @@ for `.brink` — and a native file therefore pays 2.1 ms at 700 lines and
 **#3562** carries the fix; where a native segment boundary falls is a
 language question and wants a ruling before implementation.
 
-**Worker thread — the project.** It owns the single `IdeSession` outright.
-`IdeSession` is already `Send` (`brink-lsp` runs it as
-`Arc<Mutex<Stories>>` under a multi-threaded server), so it *moves*
-rather than being shared. It receives edits and returns **plain data**:
+**Worker thread — the project.** It owns the single `LiveProject` outright.
+That is `Send`, so it *moves* rather than being shared. It receives edits and returns **plain data**:
 diagnostics, the refined `kinds` map, resolved symbol information.
 
 ### 3.4 Why no database snapshots
@@ -428,8 +426,7 @@ documents, commands, persistence — before anything else depends on them.
 Two defects carried from the spike are fixed here, not later:
 
 - it never mounts the stdlib, so no stdlib reference resolves;
-- it hand-rolls `brink.toml` resolution instead of calling
-  `IdeSession::apply_project_config`, which now exists at the shared layer.
+- it hand-rolls `brink.toml` resolution. (Now `LiveProject` does that.)
 
 ## 6. Deliberately deferred
 

@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use brink_ide::session::IdeSession;
+use brink_db::{Change, Found, LiveProject};
+use brink_environment::{AnalysisOptions, ManifestSource, OptionOverrides, SettingsError};
+use brink_project_config::CONFIG_FILE_NAME;
 use wasm_bindgen::prelude::*;
 
 use crate::compile::{CompileResult, DiagnosticJs};
@@ -9,7 +11,7 @@ use crate::compile::{CompileResult, DiagnosticJs};
 mod acceptance_gate;
 mod code_actions;
 mod completion;
-mod doc_handles;
+pub(crate) mod doc_handles;
 mod explain_match;
 mod fix_batch;
 mod folding;
@@ -25,15 +27,13 @@ mod perf_coverage;
 mod perf_probe;
 mod prose;
 mod refactor;
-mod spans;
+pub(crate) mod spans;
 mod story_graph;
 mod transform;
 pub(crate) mod utf16_index;
 
 // ── EditorSession ───────────────────────────────────────────────────
 
-/// Stateful IDE session for the web editor. Wraps `IdeSession` and exposes
-/// all IDE queries as methods that return JSON strings.
 /// A view context scopes the editor to a sub-region of a file.
 /// When active, `update_source` splices the fragment into the full file
 /// at `[start, end)`, and IDE responses adjust offsets relative to the view.
@@ -51,6 +51,35 @@ struct ViewContext {
     trailing_newline: bool,
 }
 
+/// A file that the host has opened, or one of the standard library.
+struct ProjectFile<'a> {
+    path: &'a str,
+    /// `None` for a file that isn't part of a story, such as `brink.toml`.
+    id: Option<brink_ir::FileId>,
+    is_library: bool,
+}
+
+pub(crate) fn parse_dialogue_dialect(json: &str) -> Result<brink_ir::DialogueDialect, JsError> {
+    let invalid = |why: &dyn std::fmt::Display| JsError::new(&format!("invalid dialect: {why}"));
+    let dialect: brink_ir::DialogueDialect =
+        serde_json::from_str(json).map_err(|error| invalid(&error))?;
+    brink_ir::dialect::validate(&dialect).map_err(|errors| invalid(&format_args!("{errors:?}")))?;
+    brink_ir::ResolvedDialect::compile(&dialect).map_err(|error| invalid(&error))?;
+    Ok(dialect)
+}
+
+pub(crate) fn parse_language_dialect(value: &str) -> brink_db::Dialect {
+    match value {
+        "brink" => brink_db::Dialect::Brink,
+        _ => brink_db::Dialect::StrictInk,
+    }
+}
+
+/// The folder a file is in.
+fn folder_of(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
 /// A document handle's state: the file it addresses plus an optional
 /// sub-file view context (fragment handles).
 struct DocState {
@@ -58,9 +87,13 @@ struct DocState {
     view: Option<ViewContext>,
 }
 
+/// The web editor's open project. Everything the editor can ask about it is a
+/// method that returns a JSON string.
 #[wasm_bindgen]
 pub struct EditorSession {
-    session: IdeSession,
+    project: LiveProject,
+    /// What the host's `host`-source semantic types can be now (#174).
+    host_values: brink_ide::HostValues,
     /// The active file path for IDE queries (legacy singleton API).
     active_path: String,
     /// Optional sub-file view context for focused editing (legacy singleton API).
@@ -82,11 +115,10 @@ pub struct EditorSession {
     /// ruled cost compensation (`(line text, projection revision)`
     /// memoization). See `explain_match.rs`'s own doc.
     explain_cache: brink_source_info::ExplainMatchCache,
-    /// The directory of the most recently DISCOVERED `brink.toml` (session
-    /// path convention), so `dialogue = "path.json"` resolves relative to
-    /// the file that named it. `None` after `apply_project_config` (host-
-    /// supplied text has no location) — the path is then tried as-is.
-    config_dir: Option<String>,
+    /// The path of the `brink.toml` whose text came from
+    /// [`Self::apply_project_config`]. It isn't a file the host has opened, so it
+    /// isn't listed as one.
+    applied_config: Option<String>,
     /// The full warning-string set returned by the most recent
     /// `apply_project_config`/`discover_project_config` call (issue #2333)
     /// — read by [`Self::dedupe_config_warnings`], the shared filter both
@@ -111,11 +143,6 @@ pub struct EditorSession {
     /// `brink.toml` must not leave a stale set that silently suppresses the
     /// same warning if a new `brink.toml` reintroduces it later.
     last_config_warnings: BTreeSet<String>,
-    /// The full warning set of the config now applied, in the order it was
-    /// produced — the state [`Self::configured_warnings`] answers, beside
-    /// the delta every apply returns (#3671: the Problems panel shows what
-    /// is wrong now, not what changed).
-    current_config_warnings: Vec<String>,
 }
 
 impl Default for EditorSession {
@@ -127,23 +154,27 @@ impl Default for EditorSession {
 impl EditorSession {
     /// Create a new empty editor session.
     ///
-    /// The stdlib is in the session while it has a `.brink` file of the
-    /// author's, as in a real compile (issues #2231, #3865).
+    /// The stdlib is in it while it has a `.brink` file of the author's, as in a
+    /// real compile (issues #2231, #3865).
     #[wasm_bindgen(constructor)]
     pub fn new() -> EditorSession {
-        let mut session = IdeSession::new();
-        session.set_library(brink_environment::stdlib_library(None));
+        let mut project = LiveProject::new();
+        project.apply([Change::Overrides(OptionOverrides {
+            debug_info: true,
+            host_manifest: ManifestSource::FromConfigIfLoadable,
+            ..OptionOverrides::default()
+        })]);
         EditorSession {
-            session,
+            project,
+            host_values: brink_ide::HostValues::new(),
             active_path: "main.ink".to_owned(),
             view: None,
             docs: BTreeMap::new(),
             next_doc_id: 1,
             fold_runs_enabled: false,
             explain_cache: brink_source_info::ExplainMatchCache::new(),
-            config_dir: None,
+            applied_config: None,
             last_config_warnings: BTreeSet::new(),
-            current_config_warnings: Vec::new(),
         }
     }
 
@@ -153,18 +184,14 @@ impl EditorSession {
     /// gets spliced into the full file at `[view.start, view.end)`.
     pub fn update_source(&mut self, source: &str) {
         if let Some(view) = self.view {
-            let full = self
-                .session
-                .file_id(&self.active_path)
-                .and_then(|id| self.session.source(id).map(str::to_owned))
-                .unwrap_or_default();
-            let outcome = splice_fragment(&full, &view, source);
+            let full = self.source_of(&self.active_path).unwrap_or_default();
+            let outcome = splice_fragment(full, &view, source);
             if let Some(v) = &mut self.view {
                 v.end = outcome.new_view_end;
             }
-            timed_update_and_analyze(&mut self.session, &self.active_path, outcome.spliced);
+            self.write_and_analyze(&self.active_path.clone(), outcome.spliced);
         } else {
-            timed_update_and_analyze(&mut self.session, &self.active_path, source.to_owned());
+            self.write_and_analyze(&self.active_path.clone(), source.to_owned());
         }
     }
 
@@ -172,7 +199,7 @@ impl EditorSession {
     ///
     /// A real file at a mounted stdlib file's path replaces it.
     pub fn update_file(&mut self, path: &str, source: &str) {
-        timed_update_and_analyze(&mut self.session, path, source.to_owned());
+        self.write_and_analyze(path, source.to_owned());
     }
 
     /// Remove a file from the project. Returns `false` (no-op) when `path`
@@ -185,7 +212,15 @@ impl EditorSession {
         if self.is_read_only(path) {
             return false;
         }
-        self.session.remove_file(path);
+        self.apply([
+            Change::Closed {
+                path: path.to_owned(),
+            },
+            Change::OnDisk {
+                path: path.to_owned(),
+                found: Found::Missing,
+            },
+        ]);
         true
     }
 
@@ -196,13 +231,18 @@ impl EditorSession {
     pub fn set_host_manifest(&mut self, json: &str) -> Result<(), JsError> {
         let manifest: brink_ir::HostManifest = serde_json::from_str(json)
             .map_err(|e| JsError::new(&format!("invalid host manifest: {e}")))?;
-        self.session.set_host_manifest(manifest);
+        self.change_overrides(|overrides| {
+            overrides.host_manifest = ManifestSource::Registered(manifest);
+        });
         Ok(())
     }
 
-    /// Clear any registered host manifest, then re-analyze.
+    /// Clear any registered host manifest. The one `brink.toml` names, if it does,
+    /// is used again.
     pub fn clear_host_manifest(&mut self) {
-        self.session.clear_host_manifest();
+        self.change_overrides(|overrides| {
+            overrides.host_manifest = ManifestSource::FromConfigIfLoadable;
+        });
     }
 
     /// Register (or replace) the dialogue dialect (#368) from a JSON string.
@@ -212,20 +252,15 @@ impl EditorSession {
     /// affects the runtime or analysis; consumed at query time by
     /// `line_contexts`/`line_contexts_doc`. Mirrors `set_host_manifest`.
     pub fn set_dialect(&mut self, json: &str) -> Result<(), JsError> {
-        let dialect: brink_ir::DialogueDialect = serde_json::from_str(json)
-            .map_err(|e| JsError::new(&format!("invalid dialect: {e}")))?;
-        brink_ir::dialect::validate(&dialect)
-            .map_err(|errs| JsError::new(&format!("invalid dialect: {errs:?}")))?;
-        brink_ir::ResolvedDialect::compile(&dialect)
-            .map_err(|e| JsError::new(&format!("invalid dialect: {e}")))?;
-        self.session.set_dialect_config(dialect);
+        let dialect = parse_dialogue_dialect(json)?;
+        self.apply([Change::Dialogue(Some(dialect))]);
         Ok(())
     }
 
-    /// Clear the registered dialect. `line_contexts` reverts to plain
-    /// structural classification.
+    /// Clear the registered dialect. `line_contexts` goes back to the one that
+    /// `brink.toml` declares, or to plain structural classification.
     pub fn clear_dialect(&mut self) {
-        self.session.clear_dialect();
+        self.apply([Change::Dialogue(None)]);
     }
 
     /// Enable or disable the machinery/narrative fold runs (#479 — off by
@@ -265,14 +300,14 @@ impl EditorSession {
     /// is safe and does not invalidate an artifact already carrying the
     /// section.
     pub fn set_debug_info_enabled(&mut self, enabled: bool) {
-        self.session.set_emit_debug_info(enabled);
+        self.change_overrides(|overrides| overrides.debug_info = enabled);
     }
 
     /// Whether this session's compiles emit the `DebugInfo` section
     /// (#3229). See [`Self::set_debug_info_enabled`].
     #[must_use]
     pub fn debug_info_enabled(&self) -> bool {
-        self.session.emit_debug_info()
+        self.project.overrides().debug_info
     }
 
     /// Set the T1b compiler dialect (docs/t1b-surface-spec.md §1, #589,
@@ -285,11 +320,13 @@ impl EditorSession {
     /// diagnostic: a `brink`-dialect project no longer shows permanent
     /// spurious `E051` on valid extension syntax. Re-analyzes immediately
     /// (like `set_external_check`/`set_semantic_type_check`).
+    ///
+    /// This is for a project without a `brink.toml`. One that is there has to say
+    /// the same: otherwise it is used, the difference is among
+    /// [`Self::configured_warnings`], and nothing compiles (revised 2027-01-02).
     pub fn set_language_dialect(&mut self, value: &str) {
-        self.session.set_language_dialect(match value {
-            "brink" => brink_db::Dialect::Brink,
-            _ => brink_db::Dialect::StrictInk,
-        });
+        let dialect = parse_language_dialect(value);
+        self.change_overrides(|overrides| overrides.dialect = Some(dialect));
     }
 
     /// Set the TM-3 typed-mode policy (docs/typed-mode-spec.md §1, #660):
@@ -299,23 +336,13 @@ impl EditorSession {
     /// garbage input can never silently opt a brink session out of strict.
     /// Never calling this (and having no `brink.toml` `types` key) leaves
     /// the dialect-keyed default in effect (issue #1127, ruled 2026-07-19):
-    /// `"brink"` → strict, `"strict-ink"` → gradual. An explicit call
-    /// always wins. Mirrors `set_language_dialect`
-    /// exactly — this is the compile-facing counterpart of the compiler
-    /// CLI's `--types strict`, previously reachable only there (PR #656 left
-    /// `IdeSession` hardcoded to `Gradual`). `TypePolicy::Strict` requires
-    /// `language_dialect() == "brink"`, or `compile_project`/the background
-    /// analysis surface a single project-level `E064` config-error
-    /// diagnostic instead of running the normal passes (the caller's
-    /// responsibility, same as the CLI). Re-analyzes immediately (like
-    /// `set_language_dialect`).
+    /// `"brink"` → strict, `"strict-ink"` → gradual. A `brink.toml` that
+    /// says something else is used instead, as with
+    /// [`Self::set_language_dialect`].
     ///
-    /// **wasm-observable**: `compile_project` reads this through
-    /// `IdeSession::analysis_options`, so a project that opts into
-    /// `types = strict` now gets the `E065`/`E066`/`E067` strict-mode
-    /// diagnostics (or the `E064` config error, if `dialect` isn't also
-    /// `"brink"`) surfaced through `@brink-lang/web`'s compile/editor entry
-    /// points — behavior no wasm consumer could previously reach at all.
+    /// `"strict"` needs the `"brink"` dialect, or there is a single `E064`
+    /// instead of the normal checks (the caller's responsibility, same as the
+    /// CLI). Re-analyzes immediately.
     pub fn set_type_policy(&mut self, value: &str) {
         let types = match value {
             "strict" => brink_db::TypePolicy::Strict,
@@ -324,7 +351,7 @@ impl EditorSession {
             // default (and any earlier explicit choice) in effect.
             _ => return,
         };
-        self.session.set_type_policy(types);
+        self.change_overrides(|overrides| overrides.types = Some(types));
     }
 
     /// Set explicit CLI/API-tier per-code lint-level overrides from a JSON
@@ -375,7 +402,13 @@ impl EditorSession {
                 )),
             }
         }
-        warnings.extend(self.session.set_lint_overrides(overrides));
+        let lints = OptionOverrides {
+            lints: overrides.clone(),
+            ..OptionOverrides::default()
+        };
+        let ignored = lints.apply_to(&mut AnalysisOptions::default());
+        warnings.extend(ignored.into_iter().map(|warning| warning.0));
+        self.change_overrides(|all| all.lints = overrides);
         Ok(serde_json::to_string(&warnings).unwrap_or_default())
     }
 
@@ -385,7 +418,7 @@ impl EditorSession {
     /// `initializationOptions.denyWarnings`. Always wins over an applied
     /// `brink.toml`'s `deny-warnings` key. Re-analyzes immediately.
     pub fn set_deny_warnings_override(&mut self, deny: bool) {
-        self.session.set_deny_warnings(Some(deny));
+        self.change_overrides(|overrides| overrides.deny_warnings = Some(deny));
     }
 
     /// Clear the explicit `deny-warnings` override set by
@@ -393,7 +426,7 @@ impl EditorSession {
     /// `brink.toml`'s `deny-warnings` value (or `false`, absent a file).
     /// Re-analyzes immediately.
     pub fn clear_deny_warnings_override(&mut self) {
-        self.session.set_deny_warnings(None);
+        self.change_overrides(|overrides| overrides.deny_warnings = None);
     }
 
     /// Parse a `brink.toml` project-settings file (#1005) and apply its
@@ -408,14 +441,6 @@ impl EditorSession {
     /// straight from a host API (Node `fs`, the File System Access API, …)
     /// without ever loading it into the session, or that want the file text
     /// applied without it being a queryable document.
-    ///
-    /// Call this once, at session construction, before any explicit
-    /// `set_language_dialect`/`set_type_policy` call — a field already set
-    /// explicitly on this session is left untouched (explicit calls always
-    /// win over the file, matching the CLI's `--dialect`/`--types`
-    /// precedence). Re-analyzes immediately for whichever field the file
-    /// actually sets (like `set_language_dialect`/`set_type_policy`
-    /// themselves).
     ///
     /// Returns the *newly surfaced* warning strings for unrecognized keys —
     /// as JSON (a `string[]`) — never an error (forward compat). Errors only
@@ -432,47 +457,26 @@ impl EditorSession {
     /// Every setting starts over from its default, so one that is no longer in
     /// the file stops applying (#1397, #3939).
     pub fn apply_project_config(&mut self, toml: &str) -> Result<String, JsError> {
-        let (config, warnings) = brink_project_config::parse_str(toml)
-            .map_err(|e| JsError::new(&format!("invalid brink.toml: {e}")))?;
-        let mut all_warnings: Vec<String> = warnings.into_iter().map(|w| w.0).collect();
-        all_warnings.extend(
-            self.session
-                .apply_project_config(&config, self.config_dir.as_deref()),
-        );
-        let new_warnings = self.dedupe_config_warnings(all_warnings);
-        Ok(serde_json::to_string(&new_warnings).unwrap_or_default())
+        let path = self.project.config_path();
+        self.write(&path, toml.to_owned());
+        self.applied_config = Some(path);
+        self.config_applied()
+            .map_err(|e| JsError::new(&format!("invalid brink.toml: {e}")))
     }
 
-    /// Discover and apply this session's `brink.toml`, if one exists among
-    /// the currently loaded documents (issue #1414) — the web-mount
-    /// counterpart of `brink compile`/`brink_compiler::project::open`'s
-    /// producer discovery and `brink ide`'s #1403 fix: both resolve
-    /// `brink.toml` by walking a [`brink_source_tree::SourceTree`] via
-    /// [`brink_project_config::discover_from_entry_in_tree`], never a
-    /// path-based filesystem walk. `EditorSession` previously had no
-    /// equivalent — `apply_project_config` only *applies* text the embedder
-    /// already found and read through its own host APIs, so brink-web
-    /// (which is inherently virtual: documents live only in this session's
-    /// memory, there is no real filesystem to walk) was the one mount left
-    /// unable to discover `brink.toml` itself.
+    /// Find the project's `brink.toml` among the files in this session (#1414):
+    /// the nearest one, going up from `entry`'s folder. The folder it is in is the
+    /// project's.
     ///
-    /// Builds a [`brink_source_tree::InMemory`] view of every file currently
-    /// held by this session (whatever `update_file`/`update_source` have
-    /// loaded, keyed exactly as those calls were made) and walks up from
-    /// `entry`'s directory for a `brink.toml`, exactly like every other
-    /// mount. An embedder that serves `brink.toml` as an ordinary document
-    /// — `update_file("brink.toml", text)`, or nested at any ancestor of
-    /// `entry` — needs no host-specific directory-walk code of its own;
-    /// call this once (e.g. right after loading the project's files) in
-    /// place of `apply_project_config`.
+    /// Call this once the project's files are in, and when a `brink.toml` came or
+    /// went. A change to the text of the one in use takes effect by itself; call
+    /// this to get its new warnings.
     ///
     /// `entry` is a session document path (this session's own path
     /// convention — whatever was passed to `update_file`), not a
-    /// filesystem path. The document tree built here is keyed by exactly
-    /// the strings passed to `update_file`/`update_source`, and the
-    /// ancestor walk-up matches candidate keys by exact string equality —
-    /// so `entry` and every `brink.toml`/document path in this session must
-    /// share the same root-relative spelling (no leading `/`). Mixing a
+    /// filesystem path. `entry` and every `brink.toml`/document path in this
+    /// session must share the same root-relative spelling (no leading `/`).
+    /// Mixing a
     /// `/`-prefixed `entry` (or `/`-prefixed document paths) with
     /// unprefixed ones is a silent no-op: the walk-up finds nothing and
     /// this returns `Ok("[]")` exactly as if no `brink.toml` existed, with
@@ -484,55 +488,20 @@ impl EditorSession {
     /// (#2332). Otherwise applies and re-analyzes exactly like
     /// [`Self::apply_project_config`], including which warnings it returns.
     pub fn discover_project_config(&mut self, entry: &str) -> Result<String, JsError> {
-        let db = self.session.db();
-        let files: BTreeMap<String, String> = db
-            .file_ids()
-            .filter_map(|id| {
-                let path = db.file_path(id)?;
-                let source = db.source(id)?;
-                Some((path.to_owned(), source.to_owned()))
-            })
-            .collect();
-        let tree = brink_source_tree::InMemory::new(files);
-
-        let Some(config_key) = brink_project_config::discover_from_entry_in_tree(&tree, entry)
-            .map_err(|e| JsError::new(&format!("failed to discover brink.toml: {e}")))?
-        else {
-            // Everything a `brink.toml` that is now gone had set goes back to
-            // its default (#2332).
-            self.session.clear_project_config();
-            self.config_dir = None;
-            // Issue #2333: a deleted/moved-out-of-reach `brink.toml` must not
-            // leave a stale `last_config_warnings` set behind — otherwise a
-            // *new* `brink.toml` that happens to reintroduce the same
-            // warning string later would be silently suppressed by
-            // `dedupe_config_warnings` as "already emitted", even though
-            // nothing has actually shown that warning since this file
-            // disappeared. This branch returns before ever reaching that
-            // shared filter, so it clears the set directly.
-            self.last_config_warnings.clear();
-            self.current_config_warnings.clear();
-            return Ok("[]".to_owned());
-        };
-        let text = brink_source_tree::SourceTree::read(&tree, &config_key).map_err(|e| {
-            JsError::new(&format!("failed to read project config {config_key}: {e}"))
-        })?;
-        let (config, warnings) = brink_project_config::parse_str_at(config_key.clone(), &text)
-            .map_err(|e| JsError::new(&e.to_string()))?;
-        // The artifact escape hatch (`dialogue = "path.json"`) resolves
-        // relative to the discovered file — remembered before applying.
-        self.config_dir = config_key
-            .rfind('/')
-            .map(|i| config_key[..i].to_owned())
-            .or(Some(String::new()));
-
-        let mut all_warnings: Vec<String> = warnings.into_iter().map(|w| w.0).collect();
-        all_warnings.extend(
-            self.session
-                .apply_project_config(&config, self.config_dir.as_deref()),
-        );
-        let new_warnings = self.dedupe_config_warnings(all_warnings);
-        Ok(serde_json::to_string(&new_warnings).unwrap_or_default())
+        let found = self.nearest_config(entry);
+        let mut changes = Vec::new();
+        if let Some(path) = self.applied_config.take() {
+            changes.push(Change::OnDisk {
+                path,
+                found: Found::Missing,
+            });
+        }
+        let folder = found.as_deref().map_or("", folder_of);
+        if self.project.folder() != folder {
+            changes.push(Change::Folder(folder.to_owned()));
+        }
+        self.apply(changes);
+        self.config_applied().map_err(|e| JsError::new(&e))
     }
 
     /// The `[project] entry` value from the most recently applied
@@ -541,7 +510,8 @@ impl EditorSession {
     /// otherwise (no `brink.toml` found, or one found that doesn't set
     /// `entry`). Read this after [`Self::discover_project_config`]/
     /// [`Self::apply_project_config`] to learn whether the file names the
-    /// project's entry file; per the ruling, a host that gets `Some` here
+    /// project's entry file, as a path of this session; per the ruling, a host
+    /// that gets `Some` here
     /// should use it in place of its own constructor-time entry-file
     /// argument, which is only the fallback for a configless project. This
     /// crate doesn't check the named path resolves to a real file in this
@@ -550,7 +520,7 @@ impl EditorSession {
     /// the project's actual file set.
     #[must_use]
     pub fn configured_entry(&self) -> Option<String> {
-        self.session.project_settings().entry.clone()
+        self.project.configured_main_file()
     }
 
     /// `[project] indent` from the applied `brink.toml` (#3149), or `None`
@@ -563,7 +533,7 @@ impl EditorSession {
     /// baked the resolved number in.
     #[must_use]
     pub fn configured_indent(&self) -> Option<u8> {
-        self.session.project_settings().indent
+        self.project.settings().indent()
     }
 
     /// `[prose] dialect` as written, or `None` when the file set none.
@@ -573,10 +543,8 @@ impl EditorSession {
     /// takes — one vocabulary end to end, so a rename has to break both.
     #[must_use]
     pub fn configured_prose_dialect(&self) -> Option<String> {
-        self.session
-            .project_settings()
-            .prose_dialect
-            .map(|d| d.as_str().to_owned())
+        let dialect = self.config()?.prose_dialect?;
+        Some(dialect.as_str().to_owned())
     }
 
     /// `[prose] enable`, or `None` when the file set none.
@@ -586,7 +554,7 @@ impl EditorSession {
     /// would make a future default change invisible to every consumer.
     #[must_use]
     pub fn configured_prose_enable(&self) -> Option<bool> {
-        self.session.project_settings().prose_enable
+        self.config()?.prose_enable
     }
 
     /// `[prose] dictionary` — the author's own word list, as a JSON string
@@ -597,8 +565,8 @@ impl EditorSession {
     /// disagree with their file every time they hand-grouped it.
     #[must_use]
     pub fn configured_prose_dictionary(&self) -> String {
-        serde_json::to_string(&self.session.project_settings().prose_dictionary)
-            .unwrap_or_else(|_| "[]".to_owned())
+        let words = self.config().map(|config| &config.prose_dictionary[..]);
+        serde_json::to_string(words.unwrap_or_default()).unwrap_or_else(|_| "[]".to_owned())
     }
 
     /// `[dialogue]` from the applied `brink.toml`, RESOLVED, as a JSON
@@ -608,11 +576,8 @@ impl EditorSession {
     /// the Player; it is the single artifact both read.
     #[must_use]
     pub fn configured_dialogue_dialect(&self) -> Option<String> {
-        self.session
-            .project_settings()
-            .dialogue
-            .as_ref()
-            .and_then(|d| serde_json::to_string(d).ok())
+        let dialogue = self.project.settings().dialogue.as_ref()?;
+        serde_json::to_string(dialogue).ok()
     }
 
     /// `[cast]` from the applied `brink.toml` (decision log 2026-10-10), as
@@ -622,10 +587,9 @@ impl EditorSession {
     /// ignoring case.
     #[must_use]
     pub fn configured_cast(&self) -> String {
-        let cast: Vec<serde_json::Value> = self
-            .session
-            .project_settings()
-            .cast
+        let cast = self.config().map(|config| &config.cast[..]);
+        let cast: Vec<serde_json::Value> = cast
+            .unwrap_or_default()
             .iter()
             .filter_map(|m| {
                 let color = m.color.as_deref()?;
@@ -638,14 +602,15 @@ impl EditorSession {
     /// Why `[dialogue]` did not resolve (#3391), or `None` — see the field.
     #[must_use]
     pub fn configured_dialogue_error(&self) -> Option<String> {
-        self.session.project_settings().dialogue_error.clone()
+        self.project.settings().dialogue_error.clone()
     }
 
     /// Why the manifest `[host] manifest` names could not be loaded
     /// (#3671), or `None` when it loaded or none is named.
     #[must_use]
     pub fn configured_host_manifest_error(&self) -> Option<String> {
-        self.session.project_settings().host_manifest_error.clone()
+        let error = self.project.settings().host_manifest_error.as_ref();
+        error.map(ToString::to_string)
     }
 
     /// Every file the applied config reads — `[dialogue]`'s file, the host
@@ -654,15 +619,15 @@ impl EditorSession {
     /// config again when one changes.
     #[must_use]
     pub fn configured_config_reads(&self) -> String {
-        serde_json::to_string(&self.session.project_settings().config_reads)
-            .unwrap_or_else(|_| "[]".to_owned())
+        serde_json::to_string(&self.project.settings().reads).unwrap_or_else(|_| "[]".to_owned())
     }
 
     /// The applied config's whole warning set, JSON `string[]`, in order —
     /// unlike the delta [`Self::apply_project_config`] returns (#3671).
     #[must_use]
     pub fn configured_warnings(&self) -> String {
-        serde_json::to_string(&self.current_config_warnings).unwrap_or_else(|_| "[]".to_owned())
+        serde_json::to_string(&self.project.settings().notices())
+            .unwrap_or_else(|_| "[]".to_owned())
     }
 
     /// Project-relative paths that are **drafts** (issue #3145) — JSON
@@ -680,7 +645,7 @@ impl EditorSession {
     /// definition free to drift from this one. Callers ask this; they do not
     /// re-derive it.
     ///
-    /// Empty before the first compile: [`Self::compilation_closure`] is
+    /// Empty while the story has no main file: [`Self::compilation_closure`] is
     /// empty then, so nothing is known to be unreachable yet, and reporting
     /// every glob match as a draft during that window would flash draft
     /// marks onto files that turn out to be part of the story. That mirrors
@@ -711,14 +676,14 @@ impl EditorSession {
     pub fn set_host_values(&mut self, json: &str) -> Result<(), JsError> {
         let values: brink_ide::HostValues = serde_json::from_str(json)
             .map_err(|e| JsError::new(&format!("invalid host values: {e}")))?;
-        self.session.set_host_values(values);
+        self.host_values = values;
         Ok(())
     }
 
     /// Clear the host-pushed value cache (e.g. on host disconnect). The picker
     /// degrades to plain literal entry for `host`-source params.
     pub fn clear_host_values(&mut self) {
-        self.session.clear_host_values();
+        self.host_values.clear();
     }
 
     /// Set the severity policy for manifest-driven external diagnostics:
@@ -733,7 +698,7 @@ impl EditorSession {
                 )));
             }
         };
-        self.session.set_external_check(severity);
+        self.change_overrides(|overrides| overrides.external_check = Some(severity));
         Ok(())
     }
 
@@ -752,14 +717,14 @@ impl EditorSession {
                 )));
             }
         };
-        self.session.set_semantic_type_check(severity);
+        self.change_overrides(|overrides| overrides.semantic_type_check = Some(severity));
         Ok(())
     }
 
     /// Switch the active file for IDE queries. Returns false if the file is not loaded.
     /// Clears any active view context (view is file-specific).
     pub fn set_active_file(&mut self, path: &str) -> bool {
-        if self.session.file_id(path).is_some() {
+        if self.source_of(path).is_some() {
             path.clone_into(&mut self.active_path);
             self.view = None;
             true
@@ -796,113 +761,46 @@ impl EditorSession {
 
     /// Compile the project using all loaded files. Returns JSON `CompileResult`.
     ///
-    /// The artifact is assembled by querying **the session's own `ProjectDb`**
-    /// — the same db the analysis path reads (#1032) — rather than spinning up
-    /// a fresh compiler driver per call. One db means one file set, one
-    /// lowering, and one analysis-options input shared by both compile and
-    /// analysis, so the two can never diverge on manifest/dialect/policy: the
-    /// class of bug that produced #1004 (manifest missing from compile) is
-    /// structurally unrepresentable. The registered host manifest, T1b dialect,
-    /// and TM-3 type policy are carried in through `analysis_options()`, exactly
-    /// as the background analysis pass reads them.
+    /// It compiles the project that is open, so it can't disagree with what the
+    /// editor shows about any setting (#1004, #1032).
     ///
-    /// Takes `&mut self` because pointing the shared db at this entry and
-    /// syncing its options input are salsa input writes; they do not touch the
-    /// editor's cached diagnostic state (see `IdeSession::compile`).
+    /// When `brink.toml` is broken there is no story, but the errors in the files
+    /// are still returned: they are those of the last settings that could be read.
     ///
     /// [`crate::compile::compile`] and [`crate::compile::compile_fragment`] are
     /// given a whole project on every call and open it afresh. This compiles the
     /// one that is open (#1385).
     pub fn compile_project(&mut self, entry: &str) -> String {
-        let options = self.session.analysis_options();
+        if self.project.main_file().as_deref() != Some(entry) {
+            self.apply([Change::MainFile(Some(entry.to_owned()))]);
+        }
         // `ide.compile` vs the JS-side `wasm.compileProject` boundary span:
-        // the difference is diagnostics/DTO conversion. Its warm-vs-cold
-        // behavior is the #2885 revision-stamp question — see
-        // `perf_compile_probe` for the direct experiment.
-        let compiled = crate::perf::time("ide.compile", || self.session.compile(entry, &options));
-        let product = match compiled {
-            Ok(product) => product,
-            Err(e) => {
-                let resp = CompileResult {
-                    ok: false,
-                    story_bytes: None,
-                    warnings: Vec::new(),
-                    error: Some(format!("{e}")),
-                };
-                return serde_json::to_string(&resp).unwrap_or_default();
+        // the difference is diagnostics/DTO conversion.
+        let compiled = crate::perf::time("ide.compile", || self.project.compile());
+        let (story, problems, error) = match compiled {
+            Ok(mut product) => {
+                product.errors.append(&mut product.warnings);
+                let problems = self.project.with_severity(product.errors);
+                (product.story, problems, None)
+            }
+            Err(blocked) => {
+                let files = self.project.story_files();
+                let problems = files.flat_map(|path| self.project.diagnostics(path));
+                (None, problems.collect(), Some(blocked.to_string()))
             }
         };
-
-        // Diagnostics are keyed by `FileId` into this session's own db, so
-        // resolve each against its OWN file's source and path (offsets are
-        // file-relative) — an INCLUDEd file's error lands on the right tab
-        // instead of collapsing onto the entry. No throwaway-driver id
-        // remapping: the ids are already this db's.
-        //
-        // Offsets convert through a per-file `Utf16Index` built once per
-        // referenced file (#3065) — the naive per-offset scan made this
-        // conversion O(diagnostics × file size).
-        let mut indexes: BTreeMap<brink_ir::FileId, utf16_index::Utf16Index<'_>> = BTreeMap::new();
-        for d in product.errors.iter().chain(product.warnings.iter()) {
-            indexes.entry(d.file).or_insert_with(|| {
-                utf16_index::Utf16Index::new(self.session.source(d.file).unwrap_or(""))
-            });
-        }
-        let to_js = |d: &brink_ir::Diagnostic| {
-            let (start, end) = indexes.get(&d.file).map_or((0, 0), |ix| {
-                (
-                    ix.byte_to_utf16(d.range.start().into()),
-                    ix.byte_to_utf16(d.range.end().into()),
-                )
-            });
-            // Effective severity (issue #1367), not the raw
-            // `DiagnosticCode::severity()` default — `options` is the same
-            // `AnalysisOptions` `compile` above ran under. `None` is
-            // `[lints] allow`: the diagnostic is suppressed and never
-            // reaches the editor (#3173).
-            let severity = brink_db::effective_severity(d.code, &options.lints)?;
-            Some(DiagnosticJs {
-                message: d.message.clone(),
-                start,
-                end,
-                severity: format!("{severity:?}"),
-                code: d.code.as_str().to_owned(),
-                file: self.session.file_path(d.file).unwrap_or("").to_owned(),
-            })
-        };
-
-        if let Some(story) = product.story {
-            let warnings: Vec<DiagnosticJs> = product.warnings.iter().filter_map(to_js).collect();
-
+        let story_bytes = story.map(|story| {
             let mut bytes = Vec::new();
             brink_format::write_inkb(&story, &mut bytes);
-
-            let resp = CompileResult {
-                ok: true,
-                story_bytes: Some(bytes),
-                warnings,
-                error: None,
-            };
-            serde_json::to_string(&resp).unwrap_or_default()
-        } else {
-            // Match the prior driver's failure shape: the diagnostics
-            // channel carries the errors that prevented compilation,
-            // followed by any warnings gathered alongside them.
-            let diagnostics: Vec<DiagnosticJs> = product
-                .errors
-                .iter()
-                .chain(product.warnings.iter())
-                .filter_map(to_js)
-                .collect();
-
-            let resp = CompileResult {
-                ok: false,
-                story_bytes: None,
-                warnings: diagnostics,
-                error: None,
-            };
-            serde_json::to_string(&resp).unwrap_or_default()
-        }
+            bytes
+        });
+        let resp = CompileResult {
+            ok: story_bytes.is_some(),
+            story_bytes,
+            warnings: self.problems_to_js(&problems),
+            error,
+        };
+        serde_json::to_string(&resp).unwrap_or_default()
     }
 
     // ── Perf counters (measure-first ruling, 2026-08-24) ─────────────
@@ -924,37 +822,142 @@ impl EditorSession {
         crate::perf::reset();
     }
 
-    /// The #2885 revision-stamp experiment, run directly: two back-to-back
-    /// `IdeSession::compile` calls with zero edits between them. If salsa
-    /// memoization held across compiles both would be warm-priced; the
-    /// hypothesis under test is that `compile`'s unconditional
-    /// `set_analysis_options` write makes EVERY editor compile cold-priced —
-    /// in which case the second call costs the same as the first. Returns
-    /// `[first_ms, second_ms]`. Diagnostic only: perturbs nothing the next
-    /// real compile would not also set.
+    /// Two back-to-back compiles without an edit in between, as `[first_ms,
+    /// second_ms]` (#2885). The second should cost next to nothing. Diagnostic
+    /// only: perturbs nothing the next real compile would not also set.
     pub fn perf_compile_probe(&mut self, entry: &str) -> String {
-        let options = self.session.analysis_options();
-        let run = |session: &mut brink_ide::session::IdeSession| {
+        self.apply([Change::MainFile(Some(entry.to_owned()))]);
+        let run = || {
             let start = crate::perf::now_ms();
-            let _ = session.compile(entry, &options);
+            let _ = self.project.compile();
             crate::perf::now_ms() - start
         };
-        let first = run(&mut self.session);
-        let second = run(&mut self.session);
+        let (first, second) = (run(), run());
         format!("[{first:.3},{second:.3}]")
     }
 }
 
 impl EditorSession {
-    /// Plain input write with NO eager analysis pull — the classifier
-    /// substrate's write path (`docs/editor-worker-spec.md` §4, W3): a
-    /// `ClassifierSession` must never pay (or warm) project analysis, so
-    /// its full-push fallback routes here instead of `update_file` (whose
-    /// `timed_update_and_analyze` eagerly pulls the analysis bundle).
-    /// The per-segment classifier queries pull lex/parse/lower on read,
-    /// memoized — never the analysis composition.
-    pub(crate) fn write_source_no_analysis(&mut self, path: &str, source: &str) {
-        self.session.update_source(path, source.to_owned());
+    /// Take in what happened. The host is the one that reads files, so a file the
+    /// project has a use for and that isn't here doesn't exist, unless the host
+    /// says so later.
+    fn apply(&mut self, changes: impl IntoIterator<Item = Change>) {
+        self.project.apply(changes);
+        self.project.load(|path| {
+            let is_outside = path.starts_with("../") || path.starts_with('/');
+            if is_outside {
+                Found::NotAllowed("Open the folder that has both files in it".to_owned())
+            } else {
+                Found::Missing
+            }
+        });
+    }
+
+    fn change_overrides(&mut self, change: impl FnOnce(&mut OptionOverrides)) {
+        let mut overrides = self.project.overrides().clone();
+        change(&mut overrides);
+        if overrides != *self.project.overrides() {
+            self.apply([Change::Overrides(overrides)]);
+        }
+    }
+
+    /// The new text of a file, without checking anything yet.
+    fn write(&mut self, path: &str, source: String) {
+        if self.applied_config.as_deref() == Some(path) {
+            self.applied_config = None;
+        }
+        // The host doesn't say whether this is what is on disk or an edit.
+        self.apply([Change::OnDisk {
+            path: path.to_owned(),
+            found: Found::Text(source),
+        }]);
+    }
+
+    /// The new text of a file, with the two parts of the work measured
+    /// separately.
+    fn write_and_analyze(&mut self, path: &str, source: String) {
+        crate::perf::time("ide.updateSource", || self.write(path, source));
+        crate::perf::time("ide.analyze", || {
+            self.project.db().analysis();
+        });
+    }
+
+    fn config(&self) -> Option<&brink_project_config::ProjectConfig> {
+        self.project.settings().config.as_ref()
+    }
+
+    /// The nearest `brink.toml` that the host has opened, going up from `path`.
+    fn nearest_config(&self, path: &str) -> Option<String> {
+        let mut folder = path;
+        while !folder.is_empty() {
+            folder = folder_of(folder);
+            let config = match folder {
+                "" => CONFIG_FILE_NAME.to_owned(),
+                folder => format!("{folder}/{CONFIG_FILE_NAME}"),
+            };
+            let is_open = self.project.text(&config).is_some();
+            if is_open && self.applied_config.as_ref() != Some(&config) {
+                return Some(config);
+            }
+        }
+        None
+    }
+
+    /// The warnings that are new since the last time, as JSON, or what is wrong
+    /// with a `brink.toml` that can't be read.
+    fn config_applied(&mut self) -> Result<String, String> {
+        // What the host registered is from before the config.
+        self.apply([Change::Dialogue(None)]);
+        let settings = self.project.settings();
+        if let Some(SettingsError::Config(error)) = &settings.error {
+            return Err(error.to_string());
+        }
+        let new_warnings = self.dedupe_config_warnings(settings.notices());
+        Ok(serde_json::to_string(&new_warnings).unwrap_or_default())
+    }
+
+    /// The path of every file that the host has opened, and then of every
+    /// standard library file.
+    fn files(&self) -> Vec<ProjectFile<'_>> {
+        let db = self.project.db();
+        let own = self.project.texts().map(|(path, _)| path);
+        let own = own.filter(|path| self.applied_config.as_deref() != Some(*path));
+        let own = own.map(|path| ProjectFile {
+            path,
+            id: db.file_id(path),
+            is_library: false,
+        });
+        let library = db.library_file_ids().filter_map(|id| {
+            Some(ProjectFile {
+                path: db.file_path(id)?,
+                id: Some(id),
+                is_library: true,
+            })
+        });
+        own.chain(library).collect()
+    }
+
+    /// Each problem, at its place in its own file.
+    fn problems_to_js(&self, problems: &[brink_db::Problem]) -> Vec<DiagnosticJs> {
+        let db = self.project.db();
+        // One index per file: scanning from the start of the file for every
+        // offset is O(diagnostics × file size) (#3065).
+        let mut indexes: BTreeMap<brink_ir::FileId, utf16_index::Utf16Index<'_>> = BTreeMap::new();
+        let to_js = |problem: &brink_db::Problem| {
+            let d = &problem.diagnostic;
+            let index = indexes.entry(d.file).or_insert_with(|| {
+                utf16_index::Utf16Index::new(db.source(d.file).unwrap_or_default())
+            });
+            DiagnosticJs {
+                message: d.message.clone(),
+                start: index.byte_to_utf16(d.range.start().into()),
+                end: index.byte_to_utf16(d.range.end().into()),
+                severity: format!("{:?}", problem.severity),
+                code: d.code.as_str().to_owned(),
+                file: db.file_path(d.file).unwrap_or_default().to_owned(),
+            }
+        };
+        problems.iter().map(to_js).collect()
     }
 
     /// Filter a freshly computed `brink.toml`-driven warning set down to
@@ -971,7 +974,6 @@ impl EditorSession {
     /// iterated for output, so this never becomes a
     /// nondeterministic-iteration-order hazard.
     fn dedupe_config_warnings(&mut self, warnings: Vec<String>) -> Vec<String> {
-        self.current_config_warnings.clone_from(&warnings);
         let new_warnings: Vec<String> = warnings
             .iter()
             .filter(|w| !self.last_config_warnings.contains(w.as_str()))
@@ -992,9 +994,9 @@ impl EditorSession {
 
     /// Source text of a file, if loaded.
     fn source_of(&self, path: &str) -> Option<&str> {
-        self.session
-            .file_id(path)
-            .and_then(|id| self.session.source(id))
+        let db = self.project.db();
+        let library = || db.source(db.file_id(path)?);
+        self.project.text(path).or_else(library)
     }
 
     /// Convert a UTF-16 view-relative offset (the boundary convention) to a
@@ -1141,26 +1143,6 @@ fn count_newlines(s: &str) -> u32 {
 // falls past the string, and round a position that lands inside a multi-unit
 // boundary up to the next char start (CodeMirror never produces such inputs,
 // but the clamp keeps us panic-free).
-
-/// The per-keystroke reanalysis, decomposed for the perf counters
-/// (measure-first ruling, 2026-08-24): identical composition to
-/// `IdeSession::update_and_analyze` (update the file input, then
-/// `refresh_analysis` — the guarded options sync + memoized db pull that
-/// replaced the retired snapshot-clone/off-db road under option A). The
-/// old `ide.snapshotClone` / `ide.applyAnalysis` counters retired with
-/// that road; `ide.analyze` now measures the incremental salsa pull.
-pub(crate) fn timed_update_and_analyze(
-    session: &mut brink_ide::session::IdeSession,
-    path: &str,
-    source: String,
-) {
-    if !crate::perf::enabled() {
-        session.update_and_analyze(path, source);
-        return;
-    }
-    crate::perf::time("ide.updateSource", || session.update_source(path, source));
-    crate::perf::time("ide.analyze", || session.refresh_analysis());
-}
 
 /// Convert a byte offset within `s` to a UTF-16 code-unit offset.
 #[expect(
@@ -1395,30 +1377,30 @@ mod tests {
     fn the_stdlib_is_there_only_with_a_brink_file() {
         let mut s = EditorSession::new();
         s.update_file("main.ink", "-> DONE\n");
-        assert_eq!(s.session.mounted_std_ids().count(), 0);
+        assert_eq!(s.project.db().library_file_ids().count(), 0);
 
         s.update_file("native.brink", "");
         for (key, text) in brink_environment::stdlib_sources() {
-            let id = s.session.file_id(key).expect("mounted");
-            assert!(s.session.is_mounted_std(id));
-            assert_eq!(s.session.source(id), Some(*text));
+            let id = s.project.db().file_id(key).expect("mounted");
+            assert!(s.project.db().is_library_file(id));
+            assert_eq!(s.project.db().source(id), Some(*text));
         }
 
         assert!(s.remove_file("native.brink"));
-        assert_eq!(s.session.mounted_std_ids().count(), 0);
+        assert_eq!(s.project.db().library_file_ids().count(), 0);
     }
 
     #[test]
     fn project_file_at_stdlib_key_wins_over_mounted_copy() {
         let (key, mounted_text) = brink_environment::stdlib_sources()[0];
         let mut s = session_with_stdlib();
-        let mounted_id = s.session.file_id(key).expect("mounted");
-        assert_eq!(s.session.source(mounted_id), Some(mounted_text));
+        let mounted_id = s.project.db().file_id(key).expect("mounted");
+        assert_eq!(s.project.db().source(mounted_id), Some(mounted_text));
 
         s.update_file(key, "-> DONE\n");
-        let id = s.session.file_id(key).expect("key still registered");
+        let id = s.project.db().file_id(key).expect("key still registered");
         assert_eq!(id, mounted_id, "overwrite must reuse the same FileId");
-        assert_eq!(s.session.source(id), Some("-> DONE\n"));
+        assert_eq!(s.project.db().source(id), Some("-> DONE\n"));
     }
 
     #[test]
@@ -1544,7 +1526,11 @@ mod tests {
         // apply" sentinel as an unknown handle, and the mounted content is
         // left byte-for-byte unchanged (the silent-fork hole this issue
         // closes).
-        let mounted_text = s.session.source(s.session.file_id(key).unwrap()).unwrap();
+        let mounted_text = s
+            .project
+            .db()
+            .source(s.project.db().file_id(key).unwrap())
+            .unwrap();
         let mounted_text = mounted_text.to_owned();
         let result = s.update_document(doc, "-> DONE\n");
         assert_eq!(
@@ -1552,7 +1538,7 @@ mod tests {
             "update_document on a mounted stdlib handle must be refused"
         );
         assert_eq!(
-            s.session.source(s.session.file_id(key).unwrap()),
+            s.project.db().source(s.project.db().file_id(key).unwrap()),
             Some(mounted_text.as_str()),
             "a refused update_document must not mutate the mounted copy"
         );
@@ -1576,7 +1562,11 @@ mod tests {
             "open_document on a mounted stdlib file must succeed"
         );
 
-        let mounted_text = s.session.source(s.session.file_id(key).unwrap()).unwrap();
+        let mounted_text = s
+            .project
+            .db()
+            .source(s.project.db().file_id(key).unwrap())
+            .unwrap();
         let mounted_text = mounted_text.to_owned();
 
         let resp: serde_json::Value =
@@ -1596,12 +1586,14 @@ mod tests {
         );
 
         assert_eq!(
-            s.session.source(s.session.file_id(key).unwrap()),
+            s.project.db().source(s.project.db().file_id(key).unwrap()),
             Some(mounted_text.as_str()),
             "a refused auto_import_apply_include_doc must not mutate the mounted copy"
         );
         assert!(
-            s.session.is_mounted_std(s.session.file_id(key).unwrap()),
+            s.project
+                .db()
+                .is_library_file(s.project.db().file_id(key).unwrap()),
             "a refused write must not un-mount the stdlib file"
         );
     }
@@ -1621,7 +1613,7 @@ mod tests {
             "update_file must still be able to shadow a mounted key"
         );
         assert_eq!(
-            s.session.source(s.session.file_id(key).unwrap()),
+            s.project.db().source(s.project.db().file_id(key).unwrap()),
             Some("-> DONE\n")
         );
     }
@@ -1642,7 +1634,7 @@ mod tests {
             "remove_file on a mounted stdlib key must be refused (return false)"
         );
         assert!(
-            s.session.file_id(key).is_some(),
+            s.project.db().file_id(key).is_some(),
             "a refused remove_file must leave the mounted file loaded"
         );
     }
@@ -1655,7 +1647,7 @@ mod tests {
             s.remove_file("main.ink"),
             "remove_file on an ordinary project file must succeed (return true)"
         );
-        assert!(s.session.file_id("main.ink").is_none());
+        assert!(s.project.db().file_id("main.ink").is_none());
     }
 
     #[test]
@@ -1669,7 +1661,7 @@ mod tests {
             "rename_file from a mounted stdlib key must be refused: {resp}"
         );
         assert!(
-            s.session.file_id(key).is_some(),
+            s.project.db().file_id(key).is_some(),
             "a refused rename_file must leave the mounted file loaded at its original key"
         );
     }
@@ -2558,44 +2550,6 @@ mod tests {
     }
 
     #[test]
-    fn story_graph_flags_a_mounted_file_knot() {
-        // #2306/#2343: story_graph now lists a mounted file's knots/stitches
-        // alongside real project files' (superseding #2231's exclusion),
-        // flagged `mounted: true` — so the Binder's Library section can
-        // render its own story-graph nodes rather than the mount vanishing
-        // from the graph entirely.
-        //
-        // The real stdlib declares no knots, so it would prove nothing here.
-        let mut s = EditorSession::new();
-        s.session.set_library(vec![(
-            "mounted.brink".to_owned(),
-            "flow waypoint() {\n  Hi. -> END\n}\n".to_owned(),
-        )]);
-        s.update_file("main.ink", GRAPH_MAIN);
-        s.update_file("native.brink", "");
-
-        let json = s.story_graph();
-        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
-        let nodes = v["nodes"].as_array().unwrap();
-        let mounted_node = nodes
-            .iter()
-            .find(|n| n["file"] == "mounted.brink")
-            .expect("the mounted file's knot must still appear in story_graph()");
-        assert_eq!(
-            mounted_node["mounted"], true,
-            "a mounted file's node must be flagged mounted:true, got {mounted_node}"
-        );
-        let real_node = nodes
-            .iter()
-            .find(|n| n["file"] == "main.ink")
-            .expect("real project files' nodes must still appear");
-        assert_eq!(
-            real_node["mounted"], false,
-            "a real project file's node must be flagged mounted:false, got {real_node}"
-        );
-    }
-
-    #[test]
     fn story_graph_deterministic_across_file_insertion_order() {
         let mut a = EditorSession::new();
         a.update_file("main.ink", GRAPH_MAIN);
@@ -2925,8 +2879,8 @@ mod tests {
         s.update_file("main.ink", main);
         assert!(s.set_active_file("main.ink"));
 
-        let file = s.session.file_id("main.ink").expect("loaded");
-        let problems = s.session.db().diagnostics(file).unwrap_or_default();
+        let file = s.project.db().file_id("main.ink").expect("loaded");
+        let problems = s.project.db().diagnostics(file).unwrap_or_default();
         let codes: Vec<&str> = problems.iter().map(|d| d.code.as_str()).collect();
         assert!(codes.contains(&"E201"), "{codes:?}");
 
@@ -3122,7 +3076,7 @@ mod tests {
                 "main.brink",
                 &format!("flow main() {{\n  {{q()}}\n  -> END\n}}\nfn q() {{\n  {body}\n}}\n"),
             );
-            let db = s.session.db();
+            let db = s.project.db();
             let file = db.file_id("main.brink").expect("the file is there");
             let found = db.diagnostics(file).expect("it has diagnostics");
             let codes: Vec<_> = found.iter().map(|d| d.code.as_str()).collect();
@@ -3609,7 +3563,7 @@ mod tests {
         //
         // Note on this assertion's scope: the `LineElement`/nature
         // classification that decides machinery-vs-narrative comes from
-        // `IdeSession::projection`, which is already dialect-correct
+        // `ProjectDb::projection`, which is already dialect-correct
         // regardless of which CST `line_contexts` reads for its trivia
         // (block-comment) facet — `session.hir()`/`session.projection()`
         // dispatch on `is_native` independently (`lowered_query`). So this
@@ -3700,7 +3654,7 @@ mod tests {
         // ink arm it then had and rerunning both tests produced
         // byte-identical JSON output, then restored. That's expected, not a
         // gap this test can close: structural/machinery/narrative
-        // classification here is driven by `IdeSession::projection` (already
+        // classification here is driven by `ProjectDb::projection` (already
         // `is_native`-dispatched independently via `lowered_query`), and
         // `BLOCK_COMMENT` token ranges are lexer-level facts identical under
         // either grammar (`crate::trivia::mark_block_comment`'s doc — "no
@@ -4586,7 +4540,7 @@ mod tests {
     fn strict_ink_default_flags_e051_in_background_analysis() {
         let mut s = EditorSession::new();
         s.update_file("main.ink", BRINK_EXT_SRC);
-        let analysis = s.session.analysis().expect("analysis");
+        let analysis = s.project.db().analysis();
         assert!(
             analysis
                 .diagnostics
@@ -4601,12 +4555,12 @@ mod tests {
     fn set_language_dialect_brink_suppresses_e051_in_background_analysis() {
         // #611: before this fix, `set_language_dialect` only updated the
         // bridge's local `dialect` field (consumed by completions/signature
-        // help) — the `IdeSession`'s background analysis pass never saw it,
+        // help) — the background analysis pass never saw it,
         // so a brink-dialect project kept showing spurious `E051`.
         let mut s = EditorSession::new();
         s.update_file("main.ink", BRINK_EXT_SRC);
         s.set_language_dialect("brink");
-        let analysis = s.session.analysis().expect("analysis");
+        let analysis = s.project.db().analysis();
         assert!(
             !analysis
                 .diagnostics
@@ -4624,7 +4578,7 @@ mod tests {
         let mut s = EditorSession::new();
         s.update_file("main.ink", BRINK_EXT_SRC);
         s.set_language_dialect("strict-ink");
-        let analysis = s.session.analysis().expect("analysis");
+        let analysis = s.project.db().analysis();
         assert!(
             analysis
                 .diagnostics
@@ -4646,7 +4600,7 @@ mod tests {
         // strict-ink cell: gradual — never any strict diagnostic.
         let mut s = EditorSession::new();
         s.update_file("main.ink", "=== noop(x) ===\nHello.\n-> DONE\n");
-        let analysis = s.session.analysis().expect("analysis");
+        let analysis = s.project.db().analysis();
         assert!(
             !analysis.diagnostics.iter().any(|d| matches!(
                 d.code,
@@ -4661,7 +4615,7 @@ mod tests {
         let mut s = EditorSession::new();
         s.set_language_dialect("brink");
         s.update_file("main.ink", "=== noop(x) ===\nHello.\n-> DONE\n");
-        let analysis = s.session.analysis().expect("analysis");
+        let analysis = s.project.db().analysis();
         assert!(
             analysis
                 .diagnostics
@@ -4681,7 +4635,7 @@ mod tests {
         let mut s = EditorSession::new();
         s.update_file("main.ink", "-> END\n");
         s.set_type_policy("strict");
-        let analysis = s.session.analysis().expect("analysis");
+        let analysis = s.project.db().analysis();
         assert!(
             analysis
                 .diagnostics
@@ -4695,7 +4649,7 @@ mod tests {
     /// #660 counterpart: `types = strict` + `dialect = brink` turns on the
     /// Unknown-escape check (`E065`) — proving `set_type_policy` reaches the
     /// real strict-mode checks, not just the config-error path, and that
-    /// `compile_project` (which reads `IdeSession::analysis_options`) would
+    /// `compile_project` would
     /// see the same policy.
     #[test]
     fn set_type_policy_strict_with_brink_dialect_flags_e065() {
@@ -4703,7 +4657,7 @@ mod tests {
         s.set_language_dialect("brink");
         s.set_type_policy("strict");
         s.update_file("main.ink", "=== noop(x) ===\nHello.\n-> DONE\n");
-        let analysis = s.session.analysis().expect("analysis");
+        let analysis = s.project.db().analysis();
         assert!(
             analysis
                 .diagnostics
@@ -4738,7 +4692,7 @@ mod tests {
         s.set_language_dialect("brink");
         s.set_type_policy("gradual");
         s.update_file("main.ink", "=== noop(x) ===\nHello.\n-> DONE\n");
-        let analysis = s.session.analysis().expect("analysis");
+        let analysis = s.project.db().analysis();
         assert!(
             !analysis
                 .diagnostics
@@ -4759,7 +4713,7 @@ mod tests {
         s.set_language_dialect("brink");
         s.set_type_policy("bogus");
         s.update_file("main.ink", "=== noop(x) ===\nHello.\n-> DONE\n");
-        let analysis = s.session.analysis().expect("analysis");
+        let analysis = s.project.db().analysis();
         assert!(
             analysis
                 .diagnostics
@@ -4780,7 +4734,7 @@ mod tests {
             .apply_project_config("[project]\ndialect = \"brink\"\n")
             .expect("valid brink.toml");
         assert_eq!(warnings, "[]");
-        let analysis = s.session.analysis().expect("analysis");
+        let analysis = s.project.db().analysis();
         assert!(
             !analysis
                 .diagnostics
@@ -4881,7 +4835,7 @@ mod tests {
         s.apply_project_config("[project]\ndialect = \"brink\"\ntypes = \"strict\"\n")
             .expect("valid brink.toml");
         s.update_file("main.ink", "=== noop(x) ===\nHello.\n-> DONE\n");
-        let analysis = s.session.analysis().expect("analysis");
+        let analysis = s.project.db().analysis();
         assert!(
             analysis
                 .diagnostics
@@ -4898,7 +4852,7 @@ mod tests {
         s.update_file("main.ink", BRINK_EXT_SRC);
         let warnings = s.apply_project_config("").expect("empty document is valid");
         assert_eq!(warnings, "[]");
-        let analysis = s.session.analysis().expect("analysis");
+        let analysis = s.project.db().analysis();
         assert!(
             analysis
                 .diagnostics
@@ -4909,47 +4863,41 @@ mod tests {
         );
     }
 
-    #[test]
-    fn apply_project_config_after_explicit_set_language_dialect_is_a_no_op_for_dialect() {
-        // #1005 precedence: an explicit `set_language_dialect` call always
-        // wins over a later `apply_project_config` — the file only ever
-        // supplies a default.
-        let mut s = EditorSession::new();
-        s.update_file("main.ink", BRINK_EXT_SRC);
-        s.set_language_dialect("strict-ink");
-        s.apply_project_config("[project]\ndialect = \"brink\"\n")
-            .expect("valid brink.toml");
-        let analysis = s.session.analysis().expect("analysis");
-        assert!(
-            analysis
-                .diagnostics
-                .iter()
-                .any(|d| d.code == brink_ir::DiagnosticCode::E051),
-            "explicit set_language_dialect(\"strict-ink\") must survive a later \
-             apply_project_config(dialect = brink): {:?}",
-            analysis.diagnostics
-        );
+    /// A host that says something else than `brink.toml`: the file is used, the
+    /// difference is shown, and there is no story until it is gone (ruled
+    /// 2027-01-02).
+    fn assert_brink_toml_beats_strict_ink(s: &mut EditorSession) {
+        assert!(!analysis_has(s, brink_ir::DiagnosticCode::E051));
+        let warnings = s.configured_warnings();
+        assert!(warnings.contains("strict-ink"), "{warnings}");
+        let compiled = json(&s.compile_project("main.ink"));
+        assert_eq!(compiled["ok"], false, "{compiled}");
+        let error = compiled["error"].as_str().expect("says why");
+        assert!(error.contains("strict-ink"), "{error}");
+
+        s.set_language_dialect("brink");
+        let compiled = json(&s.compile_project("main.ink"));
+        assert_eq!(compiled["ok"], true, "{compiled}");
     }
 
     #[test]
-    fn apply_project_config_before_explicit_set_language_dialect_lets_explicit_win() {
-        // The opposite ordering: config first (typical embedder flow — load
-        // at mount time), then an explicit call after — last-write-wins,
-        // same as the CLI's flag always overriding the file.
+    fn brink_toml_beats_a_dialect_set_before_it() {
+        let mut s = EditorSession::new();
+        s.update_file("main.ink", BRINK_EXT_SRC);
+        s.set_language_dialect("strict-ink");
+        s.apply_project_config("[project]\ndialect = \"brink\"\n")
+            .expect("valid brink.toml");
+        assert_brink_toml_beats_strict_ink(&mut s);
+    }
+
+    #[test]
+    fn brink_toml_beats_a_dialect_set_after_it() {
         let mut s = EditorSession::new();
         s.update_file("main.ink", BRINK_EXT_SRC);
         s.apply_project_config("[project]\ndialect = \"brink\"\n")
             .expect("valid brink.toml");
         s.set_language_dialect("strict-ink");
-        let analysis = s.session.analysis().expect("analysis");
-        assert!(
-            analysis
-                .diagnostics
-                .iter()
-                .any(|d| d.code == brink_ir::DiagnosticCode::E051),
-            "a later explicit set_language_dialect must win: {:?}",
-            analysis.diagnostics
-        );
+        assert_brink_toml_beats_strict_ink(&mut s);
     }
 
     #[test]
@@ -5240,7 +5188,7 @@ mod tests {
         // offer the author a "draft" they cannot open or edit.
         let mut s = drafts_session("[project]\ndrafts = [\"**\"]\n");
         s.update_file("native.brink", "");
-        assert!(s.session.mounted_std_ids().count() > 0);
+        assert!(s.project.db().library_file_ids().count() > 0);
         let r = glob_report(&s);
         let listed: Vec<String> = r["globs"][0]["drafts"]
             .as_array()
@@ -5257,7 +5205,7 @@ mod tests {
 
     /// A pattern-claiming handler declared inside the project's own
     /// correctly-configured conventions module must NOT be flagged `E169`.
-    /// Before issue #1880's fix, `IdeSession::analysis_options()` hardcoded
+    /// Before issue #1880's fix, the editor session's options hardcoded
     /// `conventions: None` regardless of what `apply_project_config` above
     /// resolved, and `conventions_confinement_diagnostics_query` (#2289)
     /// reads `None` as "no module configured at all" — a misconfiguration —
@@ -5351,7 +5299,7 @@ mod tests {
     /// The zero-handler sibling of the test above, called out explicitly by
     /// the #1880 review: `conventions_unconfigured_diagnostics` maps over
     /// `hir.claim_handlers`, so an empty set must still yield nothing now
-    /// that `IdeSession` actually carries whatever `[project] conventions`
+    /// that the session actually carries whatever `[project] conventions`
     /// says (or doesn't) — verified here rather than assumed, for the
     /// overwhelmingly common case of a project with no `@[convention]`
     /// handlers at all and no `conventions` key configured.
@@ -5441,7 +5389,7 @@ mod tests {
             .discover_project_config("main.ink")
             .expect("discovers and applies the in-memory brink.toml");
         assert_eq!(warnings, "[]");
-        let analysis = s.session.analysis().expect("analysis");
+        let analysis = s.project.db().analysis();
         assert!(
             !analysis
                 .diagnostics
@@ -5498,7 +5446,7 @@ mod tests {
         );
         assert_eq!(s.configured_warnings(), warnings);
         assert_eq!(s.configured_host_manifest_error(), None);
-        let analysis = s.session.analysis().expect("analysis");
+        let analysis = s.project.db().analysis();
         assert!(
             analysis
                 .diagnostics
@@ -5522,7 +5470,10 @@ mod tests {
             .discover_project_config("book/chapters/main.ink")
             .expect("walks up from the nested entry to find brink.toml");
         assert_eq!(warnings, "[]");
-        assert_eq!(s.session.language_dialect(), brink_db::Dialect::Brink);
+        assert_eq!(
+            s.project.db().analysis_options().dialect,
+            brink_db::Dialect::Brink
+        );
     }
 
     #[test]
@@ -5536,7 +5487,7 @@ mod tests {
             .discover_project_config("main.ink")
             .expect("no brink.toml anywhere is not an error");
         assert_eq!(warnings, "[]");
-        let analysis = s.session.analysis().expect("analysis");
+        let analysis = s.project.db().analysis();
         assert!(
             analysis
                 .diagnostics
@@ -5548,26 +5499,14 @@ mod tests {
     }
 
     #[test]
-    fn discover_project_config_after_explicit_set_language_dialect_is_a_no_op_for_dialect() {
-        // #1005 precedence, proven against the discovery path too: an
-        // explicit `set_language_dialect` call always wins over a later
-        // `discover_project_config`.
+    fn a_discovered_brink_toml_beats_the_dialect_of_the_host() {
         let mut s = EditorSession::new();
         s.update_file("brink.toml", "[project]\ndialect = \"brink\"\n");
         s.update_file("main.ink", BRINK_EXT_SRC);
         s.set_language_dialect("strict-ink");
         s.discover_project_config("main.ink")
             .expect("discovers and applies the in-memory brink.toml");
-        let analysis = s.session.analysis().expect("analysis");
-        assert!(
-            analysis
-                .diagnostics
-                .iter()
-                .any(|d| d.code == brink_ir::DiagnosticCode::E051),
-            "explicit set_language_dialect(\"strict-ink\") must survive a later \
-             discover_project_config finding dialect = brink: {:?}",
-            analysis.diagnostics
-        );
+        assert_brink_toml_beats_strict_ink(&mut s);
     }
 
     #[test]
@@ -5923,7 +5862,7 @@ mod tests {
             "leading-slash document keys must not be discoverable by this walk-up"
         );
         assert_eq!(
-            s.session.language_dialect(),
+            s.project.db().analysis_options().dialect,
             brink_db::Dialect::StrictInk,
             "the discovered-but-missed brink.toml's dialect = brink must NOT apply"
         );
@@ -5936,7 +5875,8 @@ mod tests {
         let mut s = EditorSession::new();
         s.update_file("brink.toml", "[project]\nentry = \"story.ink\"\n");
         s.update_file("story.ink", "-> END\n");
-        assert_eq!(s.configured_entry(), None, "nothing applied yet");
+        // A `brink.toml` at the top is in use straight away.
+        assert_eq!(s.configured_entry().as_deref(), Some("story.ink"));
         s.discover_project_config("story.ink")
             .expect("discovers and applies the in-memory brink.toml");
         assert_eq!(s.configured_entry().as_deref(), Some("story.ink"));
@@ -6012,8 +5952,8 @@ mod tests {
             .discover_project_config("main.ink")
             .expect("no config");
         assert_eq!(
-            s.session.analysis_options(),
-            fresh.session.analysis_options()
+            s.project.settings().options,
+            fresh.project.settings().options
         );
     }
 
@@ -6532,9 +6472,8 @@ mod tests {
 
     /// Does the session's cached background analysis carry `code`?
     fn analysis_has(s: &EditorSession, code: brink_ir::DiagnosticCode) -> bool {
-        s.session
-            .analysis()
-            .is_some_and(|a| a.diagnostics.iter().any(|d| d.code == code))
+        let analysis = s.project.db().analysis();
+        analysis.diagnostics.iter().any(|d| d.code == code)
     }
 
     /// Does a `compile_project` result JSON carry a diagnostic with `code`?
@@ -6671,37 +6610,26 @@ mod tests {
         // is a salsa no-op — repeated compiles under the same options reuse
         // the warm db's incremental results").
         //
-        // `s.session.analysis()` alone is a tautology (PR #1048 review
-        // finding): it reads the off-db cached `self.analysis` field, which
-        // `compile()` provably never writes, so comparing it before/after
-        // passes regardless of whether `compile()`'s db-input writes
-        // (`set_entry`/`set_analysis_options`) are actually correct. Add
-        // `db().diagnostics(file)` — a real db-input-derived salsa query —
-        // to the comparison. The *first* compile call legitimately changes
-        // it (it's what first syncs the db's `AnalysisOptions` input to the
-        // editor's already-active dialect/policy, which until then had only
-        // lived in the off-db cached fields `analysis()` reads), so settle
-        // that with a first compile before snapshotting; the *second*
-        // compile (same entry, same options) is the one that must be a
-        // true no-op on both surfaces.
+        // The first compile names the main file, so it is the second one that
+        // must change nothing.
         let mut s = EditorSession::new();
         s.set_language_dialect("brink");
         s.set_type_policy("strict");
         s.update_file("main.ink", "=== noop(x) ===\nHello.\n-> DONE\n");
-        let file = s.session.file_id("main.ink").expect("main.ink loaded");
+        let file = s.project.db().file_id("main.ink").expect("main.ink loaded");
 
         let _ = s.compile_project("main.ink");
 
         let before: Vec<_> = s
-            .session
+            .project
+            .db()
             .analysis()
-            .expect("analysis")
             .diagnostics
             .iter()
             .map(|d| d.code)
             .collect();
         let before_db: Vec<_> = s
-            .session
+            .project
             .db()
             .diagnostics(file)
             .expect("main.ink loaded")
@@ -6717,15 +6645,15 @@ mod tests {
         let _ = s.compile_project("main.ink");
 
         let after: Vec<_> = s
-            .session
+            .project
+            .db()
             .analysis()
-            .expect("analysis")
             .diagnostics
             .iter()
             .map(|d| d.code)
             .collect();
         let after_db: Vec<_> = s
-            .session
+            .project
             .db()
             .diagnostics(file)
             .expect("main.ink loaded")
@@ -6747,12 +6675,11 @@ mod tests {
     // the checks on the COMPILE road ───────────────────────────────────
     //
     // `crates/internal/brink-ide/tests/integration/issue_2318_std_collision_survives_config_document.rs`
-    // already pins this fix on the ANALYSIS road (`IdeSession::snapshot` ->
-    // `analyze_with_modules`). But the issue's own reported diagnostics came
+    // pins this for the analysis. But the issue's own reported diagnostics came
     // from a different road: `packages/ink-editor/src/diagnostics.ts`'s
     // debounced-compile lint -> `document-sessions.ts:828` ->
     // `project-session.ts:218`'s `session.compileProject(entry)` ->
-    // `EditorSession::compile_project` -> `IdeSession::compile` ->
+    // `EditorSession::compile_project` -> `LiveProject::compile` ->
     // `brink-db`'s `symbol_index_query`. Both roads now ask `brink-db`'s
     // `file_checks`, so this pins the road that
     // otherwise has zero coverage — the exact fixture from
@@ -7381,11 +7308,12 @@ mod tests {
         // read after the compile — closure scoping narrows the *build gate*,
         // it is not suppression of the diagnostic itself.
         let scratch = s
-            .session
+            .project
+            .db()
             .file_id("scratch.ink")
             .expect("scratch.ink loaded");
         let scratch_diags = s
-            .session
+            .project
             .db()
             .diagnostics(scratch)
             .expect("scratch.ink loaded");
@@ -7516,6 +7444,11 @@ mod dialect_wasm_tests {
         s.update_file("main.ink", "-> END\n");
         assert!(s.discover_project_config("main.ink").is_err());
     }
+}
+
+#[cfg(test)]
+mod edits_match_a_full_push {
+    use super::*;
 
     /// #3064 C1: `apply_edits_document` — the bounded-edit ingress — must
     /// leave the document byte-identical to the equivalent full-text push,
@@ -7532,8 +7465,8 @@ mod dialect_wasm_tests {
 
         // Two ascending edits against the ORIGINAL coordinates: insert
         // after "Hello" (utf16 pos of 'o'+1) and delete " world".
-        // "=== a€𝄞lpha ===\n" is 16 utf16 units ("𝄞" counts 2).
-        let hello_end = 16 + 5;
+        // "=== a€𝄞lpha ===\n" is 17 utf16 units ("𝄞" counts 2).
+        let hello_end = 17 + 5;
         let world_end = hello_end + 6;
         let edits = format!(
             r#"[{{"from":{hello_end},"to":{hello_end},"insert":"!!"}},{{"from":{hello_end},"to":{world_end},"insert":""}}]"#
@@ -7544,22 +7477,20 @@ mod dialect_wasm_tests {
         oracle.update_file("main.ink", original);
         let odoc = oracle.open_document("main.ink");
         let expected = "=== a€𝄞lpha ===\nHello!!.\n-> END\n";
-        assert!(!oracle.update_document(odoc, expected).is_empty());
+        assert_ne!(oracle.update_document(odoc, expected), "");
 
-        let id = s.session.file_id("main.ink").expect("id");
-        let oid = oracle.session.file_id("main.ink").expect("id");
         assert_eq!(
-            s.session.source(id),
-            oracle.session.source(oid),
+            s.project.text("main.ink"),
+            oracle.project.text("main.ink"),
             "delta ingress diverged from the full push"
         );
         // The segment road serves identical queries off either ingress.
         assert_eq!(s.line_contexts_doc(doc), oracle.line_contexts_doc(odoc));
 
         // Refusals: descending edits apply nothing.
-        let before = s.session.source(id).map(str::to_owned);
+        let before = s.project.text("main.ink").map(str::to_owned);
         assert!(!s.apply_edits_document(doc, r#"[{"from":9,"to":8,"insert":"x"}]"#));
-        assert_eq!(s.session.source(id).map(str::to_owned), before);
+        assert_eq!(s.project.text("main.ink"), before.as_deref());
     }
 }
 

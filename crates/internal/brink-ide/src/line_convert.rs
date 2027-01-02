@@ -57,7 +57,7 @@ pub fn convert_element(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::IdeSession;
+    use brink_db::ProjectDb;
 
     fn do_convert(source: &str, offset: u32, target: ConvertTarget) -> Option<TextEdit> {
         convert_in("test.ink", source, offset, target)
@@ -69,9 +69,9 @@ mod tests {
         offset: u32,
         target: ConvertTarget,
     ) -> Option<TextEdit> {
-        let mut session = IdeSession::new();
-        session.update_source(path, source.to_owned());
-        convert_element(session.open_file(path)?, offset, target)
+        let mut session = ProjectDb::new();
+        session.set_file(path, source.to_owned());
+        convert_element(crate::OpenFile::of(&session, path)?, offset, target)
     }
 
     #[test]

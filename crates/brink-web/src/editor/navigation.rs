@@ -71,15 +71,13 @@ impl EditorSession {
         offset: u32,
         include_declaration: bool,
     ) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file_id) = self.project.db().file_id(path) else {
             return "[]".to_owned();
         };
-        let Some(analysis) = self.session.analysis() else {
-            return "[]".to_owned();
-        };
+        let analysis = self.project.db().analysis();
 
         let abs_offset = self.to_absolute(path, None, offset);
-        let db = self.session.db();
+        let db = self.project.db();
         let refs = brink_ide::navigation::find_references_with_kinds(
             db,
             analysis,
@@ -91,7 +89,7 @@ impl EditorSession {
         let items: Vec<LocationWithKindJs> = refs
             .iter()
             .map(|r| {
-                let src = self.session.source(r.file).unwrap_or("");
+                let src = self.project.db().source(r.file).unwrap_or("");
                 LocationWithKindJs {
                     file: db.file_path(r.file).unwrap_or_default().to_owned(),
                     start: byte_to_utf16(src, r.range.start().into()),
@@ -116,9 +114,7 @@ impl EditorSession {
     /// Otherwise locates the symbol's declaration (file + range start) and returns
     /// its references as a JSON `Location[]` array.
     pub fn references_to_symbol(&self, symbol_name: &str, include_declaration: bool) -> String {
-        let Some(analysis) = self.session.analysis() else {
-            return "[]".to_owned();
-        };
+        let analysis = self.project.db().analysis();
         // Resolve the symbol name to a single definition. Unknown or ambiguous
         // names fail safe to an empty result rather than guessing.
         let ids = match analysis.index.by_name.get(symbol_name) {
@@ -128,10 +124,10 @@ impl EditorSession {
         let Some(info) = analysis.index.symbols.get(&ids[0]) else {
             return "[]".to_owned();
         };
-        let Some(path) = self.session.file_path(info.file) else {
+        let Some(path) = self.project.db().file_path(info.file) else {
             return "[]".to_owned();
         };
-        let Some(source) = self.session.source(info.file) else {
+        let Some(source) = self.project.db().source(info.file) else {
             return "[]".to_owned();
         };
         // The impl expects a UTF-16, view-relative offset; with no view that is
@@ -163,15 +159,13 @@ impl EditorSession {
 
 impl EditorSession {
     fn goto_definition_impl(&self, path: &str, view: Option<&ViewContext>, offset: u32) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file_id) = self.project.db().file_id(path) else {
             return "null".to_owned();
         };
-        let Some(analysis) = self.session.analysis() else {
-            return "null".to_owned();
-        };
+        let analysis = self.project.db().analysis();
 
         let abs_offset = self.to_absolute(path, view, offset);
-        let db = self.session.db();
+        let db = self.project.db();
         match brink_ide::navigation::goto_definition(
             db,
             analysis,
@@ -190,7 +184,7 @@ impl EditorSession {
                     )
                 } else {
                     // Cross-file: convert bytes to UTF-16 in the target file
-                    let src = self.session.source(loc.file).unwrap_or("");
+                    let src = self.project.db().source(loc.file).unwrap_or("");
                     (
                         byte_to_utf16(src, loc.range.start().into()),
                         byte_to_utf16(src, loc.range.end().into()),
@@ -214,15 +208,13 @@ impl EditorSession {
         offset: u32,
         include_declaration: bool,
     ) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file_id) = self.project.db().file_id(path) else {
             return "[]".to_owned();
         };
-        let Some(analysis) = self.session.analysis() else {
-            return "[]".to_owned();
-        };
+        let analysis = self.project.db().analysis();
 
         let abs_offset = self.to_absolute(path, view, offset);
-        let db = self.session.db();
+        let db = self.project.db();
         let refs = brink_ide::navigation::find_references(
             db,
             analysis,
@@ -245,7 +237,7 @@ impl EditorSession {
                     })
                 } else {
                     // Cross-file: convert bytes to UTF-16 in the target file
-                    let src = self.session.source(loc.file).unwrap_or("");
+                    let src = self.project.db().source(loc.file).unwrap_or("");
                     Some(LocationJs {
                         file: db.file_path(loc.file).unwrap_or_default().to_owned(),
                         start: byte_to_utf16(src, loc.range.start().into()),
@@ -259,15 +251,13 @@ impl EditorSession {
     }
 
     fn prepare_rename_impl(&self, path: &str, view: Option<&ViewContext>, offset: u32) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file_id) = self.project.db().file_id(path) else {
             return "null".to_owned();
         };
-        let Some(analysis) = self.session.analysis() else {
-            return "null".to_owned();
-        };
+        let analysis = self.project.db().analysis();
 
         let abs_offset = self.to_absolute(path, view, offset);
-        let db = self.session.db();
+        let db = self.project.db();
         match brink_ide::rename::prepare_rename(db, analysis, file_id, TextSize::new(abs_offset)) {
             Some(range) => {
                 let start = self.to_relative(path, view, range.start().into());

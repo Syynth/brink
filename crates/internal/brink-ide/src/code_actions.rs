@@ -193,12 +193,12 @@ pub fn resolve_structural_action(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::IdeSession;
+    use brink_db::ProjectDb;
 
     fn titles(path: &str, source: &str, at: &str) -> Vec<String> {
-        let mut session = IdeSession::new();
-        session.update_and_analyze(path, source.to_owned());
-        let file = session.open_file(path).unwrap();
+        let mut session = ProjectDb::new();
+        session.set_file(path, source.to_owned());
+        let file = crate::OpenFile::of(&session, path).unwrap();
         code_actions(file, source.find(at).unwrap())
             .into_iter()
             .map(|action| {
@@ -255,9 +255,9 @@ fn a() {
     #[test]
     fn formatting_one_flow_leaves_the_rest() {
         let source = "flow a() {\n  A.\n}\n\nflow b() {\n  B.\n}\n";
-        let mut session = IdeSession::new();
-        session.update_and_analyze("main.brink", source.to_owned());
-        let file = session.open_file("main.brink").unwrap();
+        let mut session = ProjectDb::new();
+        session.set_file("main.brink", source.to_owned());
+        let file = crate::OpenFile::of(&session, "main.brink").unwrap();
         assert_eq!(
             format_region(file, "b", None),
             "flow a() {\n  A.\n}\n\nflow b() {\n    B.\n}\n"

@@ -869,7 +869,7 @@ for spans.
 **Manifest validation has since landed** (issue #1733) — that item's
 stated blocker ("needs the host capability manifest facility, which is a
 separate track") was already stale when written: `brink_ir::HostManifest`
-and its `AnalysisOptions`/`IdeSession`/`EditorHandle.setHostManifest`
+and its `AnalysisOptions`/`EditorHandle.setHostManifest`
 registration path shipped with the Tier 1 + closed Tier 2 MVP
 (`docs/host-capability-manifest.md` § "Implementation status"), so the
 `markup` section layered onto an existing facility rather than waiting on

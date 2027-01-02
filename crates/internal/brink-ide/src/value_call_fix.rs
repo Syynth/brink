@@ -81,14 +81,16 @@ fn fact_at(db: &ProjectDb, d: &Diagnostic) -> Option<ValueCallFact> {
 mod tests {
     use super::*;
     use crate::fix::fixes_at;
-    use crate::session::IdeSession;
+    use brink_db::ProjectDb;
 
-    fn strict_session_with(src: &str) -> IdeSession {
-        let mut session = IdeSession::new();
-        session.set_language_dialect(brink_db::Dialect::Brink);
-        session.set_type_policy(brink_db::TypePolicy::Strict);
-        session.update_source("test.ink", src.to_string());
-        session.update_and_analyze("test.ink", src.to_string());
+    fn strict_session_with(src: &str) -> ProjectDb {
+        let mut session = ProjectDb::new();
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            dialect: brink_db::Dialect::Brink,
+            types: Some(brink_db::TypePolicy::Strict),
+            ..brink_db::AnalysisOptions::default()
+        });
+        session.set_file("test.ink", src.to_string());
         session
     }
 
@@ -117,7 +119,7 @@ mod tests {
         let session = strict_session_with(&src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("(f, 1, 2, 3)").expect("cursor site") - 4).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, file, off);
         let titles: Vec<&String> = fixes.iter().map(|f| &f.title).collect();
         assert_eq!(fixes.len(), 1, "{titles:?}");
@@ -144,11 +146,11 @@ mod tests {
                 )
             };
             let src = source("1, 2, 3");
-            let mut session = IdeSession::new();
-            session.update_and_analyze("test.brink", src.clone());
+            let mut session = ProjectDb::new();
+            session.set_file("test.brink", src.clone());
             let file = session.file_id("test.brink").expect("file id");
             let off = u32::try_from(src.find(verb).expect("cursor site")).expect("fits");
-            let mut fixes = fixes_at(&FixCx::new(session.db()), file, off);
+            let mut fixes = fixes_at(&FixCx::new(&session), file, off);
             fixes.retain(|fix| fix.code == DiagnosticCode::E063);
             assert_eq!(fixes.len(), 1, "{verb}");
             assert_eq!(applied(&src, &fixes[0]), source("1, 2"));
@@ -163,14 +165,14 @@ mod tests {
         let session = strict_session_with(&src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("(f, 1, 2, 3)").expect("cursor site") - 4).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, file, off);
         assert_eq!(fixes.len(), 1);
         let patched = applied(&src, &fixes[0]);
 
         let after = strict_session_with(&patched);
         let file = after.file_id("test.ink").expect("file id");
-        let diags = after.db().diagnostics(file).expect("diagnostics");
+        let diags = after.diagnostics(file).expect("diagnostics");
         assert!(
             diags.iter().all(|d| d.code != DiagnosticCode::E063),
             "{diags:?}"
@@ -188,13 +190,13 @@ mod tests {
         );
         let session = strict_session_with(&src);
         let file = session.file_id("test.ink").expect("file id");
-        let diags = session.db().diagnostics(file).expect("diagnostics");
+        let diags = session.diagnostics(file).expect("diagnostics");
         let e063 = diags.iter().find(|d| d.code == DiagnosticCode::E063);
         assert!(
             e063.is_some(),
             "fixture must still carry an E063 to fix: {diags:?}"
         );
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         assert!(
             ValueCallArityFixer
                 .fixes(&cx, e063.expect("just asserted above"))
@@ -210,7 +212,7 @@ mod tests {
         let session = strict_session_with(&src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("(f, 1, 2, 3)").expect("cursor site") - 4).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, file, off);
         let titles: Vec<&String> = fixes.iter().map(|f| &f.title).collect();
         assert_eq!(fixes.len(), 1, "{titles:?}");
@@ -230,17 +232,22 @@ mod tests {
         let src = format!(
             "{HEAL}=== main ===\n~ temp f = #fn(heal)\n~ temp r = call(f, 1, 2, 3)\n-> DONE\n"
         );
-        let mut session = IdeSession::new();
-        session.set_language_dialect(brink_db::Dialect::Brink);
+        let mut session = ProjectDb::new();
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            dialect: brink_db::Dialect::Brink,
+            ..brink_db::AnalysisOptions::default()
+        });
         // `types` defaults to `Strict` under `dialect = brink` (issue #1127
         // ruling) — force `Gradual` explicitly so this test actually
         // exercises the "no diagnostic under gradual" case it's named for.
-        session.set_type_policy(brink_db::TypePolicy::Gradual);
-        session.update_source("test.ink", src.clone());
-        session.update_and_analyze("test.ink", src.clone());
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            types: Some(brink_db::TypePolicy::Gradual),
+            ..session.analysis_options().clone()
+        });
+        session.set_file("test.ink", src.clone());
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("(f, 1, 2, 3)").expect("cursor site") - 4).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         assert!(fixes_at(&cx, file, off).is_empty());
     }
 
@@ -252,7 +259,7 @@ mod tests {
         let session = strict_session_with(&src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("(f, 1, 2)").expect("cursor site") - 4).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         assert!(fixes_at(&cx, file, off).is_empty());
     }
 }

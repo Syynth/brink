@@ -3,7 +3,7 @@
 //! The reference is `packages/studio-ui/src/Binder.tsx` (2,271 lines of TSX)
 //! plus `studio-store/src/slices/binder.ts` and `binder-order.ts`. This is
 //! the same widget against the same rules, sourcing its data from
-//! `IdeSession` directly instead of through wasm:
+//! the live project directly instead of through wasm:
 //!
 //! - **Two modes** (#3036): Files, and Structure (files open into knots,
 //!   knots into stitches).

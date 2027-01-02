@@ -1,3 +1,4 @@
+use brink_ide::OpenFile;
 use brink_ide::structural_move::MoveError;
 use rowan::TextSize;
 use wasm_bindgen::prelude::*;
@@ -15,7 +16,7 @@ impl EditorSession {
     /// `path`: file containing the knot.
     /// `direction`: 1 = down, -1 = up.
     pub fn reorder_stitch(&self, path: &str, knot: &str, stitch: &str, direction: i32) -> String {
-        let Some(file) = self.session.open_file(path) else {
+        let Some(file) = OpenFile::at(&self.project, path) else {
             return error_json("file not loaded");
         };
 
@@ -35,12 +36,12 @@ impl EditorSession {
     ///
     /// `path`: file containing both knots.
     pub fn move_stitch(&self, path: &str, src_knot: &str, stitch: &str, dest_knot: &str) -> String {
-        let Some(file) = self.session.open_file(path) else {
+        let Some(file) = OpenFile::at(&self.project, path) else {
             return error_json("file not loaded");
         };
 
         match brink_ide::structural_move::move_stitch(file, src_knot, stitch, dest_knot) {
-            Ok(result) => gated_move_json(&self.session, result, path),
+            Ok(result) => gated_move_json(&self.project, result, path),
             Err(e) => error_json(&e.to_string()),
         }
     }
@@ -60,8 +61,8 @@ impl EditorSession {
         if self.is_read_only(old) {
             return error_json("cannot rename: file is part of the read-only library");
         }
-        match brink_ide::file_rename::rename_file(self.session.db(), old, new) {
-            Ok(result) => structural_result_json(&self.session, &result, old),
+        match brink_ide::file_rename::rename_file(self.project.db(), old, new) {
+            Ok(result) => structural_result_json(&self.project, &result, old),
             Err(e) => error_json(&e.to_string()),
         }
     }
@@ -76,8 +77,8 @@ impl EditorSession {
     /// op computes edits only — the caller writes the new files, removes the old
     /// ones, and applies the inbound edits.
     pub fn rename_dir(&self, old_prefix: &str, new_prefix: &str) -> String {
-        match brink_ide::dir_rename::rename_dir(self.session.db(), old_prefix, new_prefix) {
-            Ok(result) => dir_move_result_json(&self.session, &result),
+        match brink_ide::dir_rename::rename_dir(self.project.db(), old_prefix, new_prefix) {
+            Ok(result) => dir_move_result_json(&self.project, &result),
             Err(e) => dir_error_json(&e.to_string()),
         }
     }
@@ -89,7 +90,7 @@ impl EditorSession {
     /// no-op (`already_reachable: true`, no `edit`). Otherwise `edit` is the
     /// byte-range insertion the caller applies to `current`'s source.
     pub fn auto_import_include(&self, current: &str, target: &str) -> String {
-        let resp = match brink_ide::auto_import::ensure_include(self.session.db(), current, target)
+        let resp = match brink_ide::auto_import::ensure_include(self.project.db(), current, target)
         {
             Ok(result) => AutoImportJs {
                 ok: true,
@@ -124,7 +125,7 @@ impl EditorSession {
             .unwrap_or_default();
         };
         let current = d.path.clone();
-        let resp = match brink_ide::auto_import::ensure_include(self.session.db(), &current, target)
+        let resp = match brink_ide::auto_import::ensure_include(self.project.db(), &current, target)
         {
             Ok(result) => {
                 // Convert the byte-offset edit to whole-file UTF-16 so it can be
@@ -196,7 +197,7 @@ impl EditorSession {
             .unwrap_or_default();
         }
         let result =
-            match brink_ide::auto_import::ensure_include(self.session.db(), &current, target) {
+            match brink_ide::auto_import::ensure_include(self.project.db(), &current, target) {
                 Ok(result) => result,
                 Err(e) => {
                     return serde_json::to_string(&AutoImportJs {
@@ -275,7 +276,7 @@ impl EditorSession {
             insert: edit.insert,
         };
 
-        super::timed_update_and_analyze(&mut self.session, &current, merged);
+        self.write_and_analyze(&current, merged);
 
         serde_json::to_string(&AutoImportJs {
             ok: true,
@@ -290,12 +291,12 @@ impl EditorSession {
     ///
     /// `path`: file containing the knot.
     pub fn promote_stitch(&self, path: &str, knot: &str, stitch: &str) -> String {
-        let Some(file) = self.session.open_file(path) else {
+        let Some(file) = OpenFile::at(&self.project, path) else {
             return error_json("file not loaded");
         };
 
         match brink_ide::structural_move::promote_stitch_to_knot(file, knot, stitch) {
-            Ok(result) => gated_move_json(&self.session, result, path),
+            Ok(result) => gated_move_json(&self.project, result, path),
             Err(e) => error_json(&e.to_string()),
         }
     }
@@ -305,7 +306,7 @@ impl EditorSession {
     /// `path`: file containing the knot.
     /// `direction`: 1 = down, -1 = up.
     pub fn reorder_knot(&self, path: &str, knot: &str, direction: i32) -> String {
-        let Some(file) = self.session.open_file(path) else {
+        let Some(file) = OpenFile::at(&self.project, path) else {
             return error_json("file not loaded");
         };
 
@@ -329,7 +330,7 @@ impl EditorSession {
         reason = "wasm-bindgen requires owned Vec<String> across the boundary"
     )]
     pub fn reorder_stitches(&self, path: &str, knot: &str, order: Vec<String>) -> String {
-        let Some(file) = self.session.open_file(path) else {
+        let Some(file) = OpenFile::at(&self.project, path) else {
             return error_json("file not loaded");
         };
 
@@ -346,7 +347,7 @@ impl EditorSession {
         reason = "wasm-bindgen requires owned Vec<String> across the boundary"
     )]
     pub fn reorder_knots(&self, path: &str, order: Vec<String>) -> String {
-        let Some(file) = self.session.open_file(path) else {
+        let Some(file) = OpenFile::at(&self.project, path) else {
             return error_json("file not loaded");
         };
 
@@ -360,12 +361,12 @@ impl EditorSession {
     ///
     /// `path`: file containing both knots.
     pub fn demote_knot(&self, path: &str, knot: &str, dest_knot: &str) -> String {
-        let Some(file) = self.session.open_file(path) else {
+        let Some(file) = OpenFile::at(&self.project, path) else {
             return error_json("file not loaded");
         };
 
         match brink_ide::structural_move::demote_knot_to_stitch(file, knot, dest_knot) {
-            Ok(result) => gated_move_json(&self.session, result, path),
+            Ok(result) => gated_move_json(&self.project, result, path),
             Err(e) => error_json(&e.to_string()),
         }
     }
@@ -381,11 +382,11 @@ impl EditorSession {
     /// `introduced_diagnostics`) or an error.
     pub fn delete_symbol(&self, path: &str, knot: &str, stitch: &str) -> String {
         let stitch = (!stitch.is_empty()).then_some(stitch);
-        let Some(file) = self.session.open_file(path) else {
+        let Some(file) = OpenFile::at(&self.project, path) else {
             return error_json(&MoveError::SourceNotFound.to_string());
         };
         match brink_ide::structural_delete::delete_symbol(file, knot, stitch) {
-            Ok(result) => structural_result_json(&self.session, &result, path),
+            Ok(result) => structural_result_json(&self.project, &result, path),
             Err(e) => error_json(&e.to_string()),
         }
     }
@@ -407,13 +408,13 @@ impl EditorSession {
         end_offset: u32,
         name: &str,
     ) -> String {
-        let Some(file) = self.session.open_file(path) else {
+        let Some(file) = OpenFile::at(&self.project, path) else {
             return error_json("file not loaded");
         };
         let start = utf16_to_byte(file.source(), start_offset) as usize;
         let end = utf16_to_byte(file.source(), end_offset) as usize;
         match brink_ide::extract::extract_to_knot(file, start, end, name) {
-            Ok(result) => structural_result_json(&self.session, &result, path),
+            Ok(result) => structural_result_json(&self.project, &result, path),
             Err(e) => error_json(&e.to_string()),
         }
     }
@@ -429,13 +430,13 @@ impl EditorSession {
         end_offset: u32,
         name: &str,
     ) -> String {
-        let Some(file) = self.session.open_file(path) else {
+        let Some(file) = OpenFile::at(&self.project, path) else {
             return error_json("file not loaded");
         };
         let start = utf16_to_byte(file.source(), start_offset) as usize;
         let end = utf16_to_byte(file.source(), end_offset) as usize;
         match brink_ide::extract::extract_to_function(file, start, end, name) {
-            Ok(result) => structural_result_json(&self.session, &result, path),
+            Ok(result) => structural_result_json(&self.project, &result, path),
             Err(e) => error_json(&e.to_string()),
         }
     }
@@ -448,18 +449,18 @@ impl EditorSession {
     /// breakage report and applies the (already-computed) edits only on an
     /// explicit force. An empty `stitch` renames the knot itself.
     pub fn rename_symbol(&self, path: &str, knot: &str, stitch: &str, new_name: &str) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file_id) = self.project.db().file_id(path) else {
             return error_json("file not loaded");
         };
-        let Some(hir) = self.session.hir(file_id) else {
-            return error_json("no analysis");
+        let Some(hir) = self.project.db().hir(file_id) else {
+            return error_json("file not loaded");
         };
         let stitch = (!stitch.is_empty()).then_some(stitch);
         let Some(offset) = brink_ide::rename::declaration_offset(hir, knot, stitch) else {
             return error_json("symbol not found");
         };
-        match brink_ide::rename::rename_safe(self.session.db(), file_id, offset, new_name) {
-            Some(result) => structural_result_json(&self.session, &result, path),
+        match brink_ide::rename::rename_safe(self.project.db(), file_id, offset, new_name) {
+            Some(result) => structural_result_json(&self.project, &result, path),
             None => error_json("cannot rename this symbol"),
         }
     }
@@ -471,17 +472,17 @@ impl EditorSession {
     /// offset (the caller folds any fragment-view origin in); it is converted
     /// to a byte offset here.
     pub fn rename_symbol_at(&self, path: &str, offset: u32, new_name: &str) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file_id) = self.project.db().file_id(path) else {
             return error_json("file not loaded");
         };
         let abs_offset = self.to_absolute(path, None, offset);
         match brink_ide::rename::rename_safe(
-            self.session.db(),
+            self.project.db(),
             file_id,
             TextSize::new(abs_offset),
             new_name,
         ) {
-            Some(result) => structural_result_json(&self.session, &result, path),
+            Some(result) => structural_result_json(&self.project, &result, path),
             None => error_json("cannot rename this symbol"),
         }
     }

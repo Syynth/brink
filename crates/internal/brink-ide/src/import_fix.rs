@@ -32,7 +32,7 @@ use crate::language::source_tools;
 /// Reads the **module-qualified** db surface ([`brink_db::ProjectDb::diagnostics`] /
 /// [`brink_db::ProjectDb::symbol_index`] / [`brink_db::ProjectDb::resolve`]) — the same one that
 /// produces the editor's live `E025` squiggle. The whole-project
-/// `IdeSession::analysis` snapshot hashes names bare (no module
+/// `ProjectDb::analysis` snapshot hashes names bare (no module
 /// qualification), so it never carries `E025`; keying off it would leave this
 /// quick-fix permanently dead.
 pub struct ImportFixer;
@@ -191,15 +191,15 @@ fn line_start_byte(source: &str, line: u32) -> usize {
 mod tests {
     use super::*;
     use crate::fix::fixes_at;
-    use crate::session::IdeSession;
+    use brink_db::ProjectDb;
 
-    fn session_with(files: &[(&str, &str)]) -> IdeSession {
-        let mut session = IdeSession::new();
+    fn session_with(files: &[(&str, &str)]) -> ProjectDb {
+        let mut session = ProjectDb::new();
         for (path, src) in files {
-            session.update_source(path, (*src).to_string());
+            session.set_file(path, (*src).to_string());
         }
         for (path, src) in files {
-            session.update_and_analyze(path, (*src).to_string());
+            session.set_file(path, (*src).to_string());
         }
         session
     }
@@ -207,7 +207,7 @@ mod tests {
     fn edit(source: &str, module: &str, name: &str, native: bool) -> Option<(TextSize, String)> {
         let path = if native { "test.brink" } else { "test.ink" };
         let session = session_with(&[(path, source)]);
-        let hir = session.db().hir(session.file_id(path)?)?;
+        let hir = session.hir(session.file_id(path)?)?;
         let line = source_tools(path).import(module, name);
         import_edit(source, hir, module, name, &line)
     }
@@ -355,7 +355,7 @@ mod tests {
         let town = session.file_id("town.ink").expect("town id");
         let src = session.source(town).expect("src");
         let off = u32::try_from(src.find("ambush").expect("ref")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, town, off);
         assert_eq!(fixes.len(), 1, "one add-import offer");
         assert_eq!(fixes[0].title, "Import `ambush` from `quest`");
@@ -385,7 +385,7 @@ mod tests {
         let file = session.file_id("market/barter.brink").expect("file id");
         let src = session.source(file).expect("src");
         let off = u32::try_from(src.find("ambush").expect("ref")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, file, off);
         assert_eq!(fixes.len(), 1, "one add-import offer");
         assert_eq!(fixes[0].edits[0].new_text, "use quest::ambush;\n");
@@ -404,7 +404,7 @@ mod tests {
         let file = session.file_id("main.brink").expect("file id");
         let src = session.source(file).expect("src");
         let off = u32::try_from(src.find("Mood").expect("ref")).expect("fits");
-        let fixes = fixes_at(&FixCx::new(session.db()), file, off);
+        let fixes = fixes_at(&FixCx::new(&session), file, off);
         assert_eq!(fixes.len(), 1, "one add-import offer");
         assert_eq!(fixes[0].title, "Import `Mood` from `story::inn`");
         assert_eq!(fixes[0].edits[0].new_text, "use story::inn::Mood;\n");
@@ -416,7 +416,7 @@ mod tests {
         let town = session.file_id("town.ink").expect("town id");
         let src = session.source(town).expect("src");
         let off = u32::try_from(src.find("hub").expect("ref")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         assert!(fixes_at(&cx, town, off).is_empty());
     }
 }

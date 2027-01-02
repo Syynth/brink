@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use brink_analyzer::{ExternalCheckSeverity, SemanticTypeDiagnosticSeverity};
 use brink_ir::HostManifest;
 use brink_project_config::{ConfigWarning, Dialect, LintLevel, TypePolicy};
 
@@ -45,15 +46,19 @@ pub struct OptionOverrides {
     /// — which wins — or none at all, for a mount that is not a tooling
     /// mount.
     pub host_manifest: ManifestSource,
+    /// How bad it is when a story doesn't fit the host manifest.
+    pub external_check: Option<ExternalCheckSeverity>,
+    /// Whether an unknown semantic type is an error without a host manifest.
+    pub semantic_type_check: Option<SemanticTypeDiagnosticSeverity>,
 }
 
 impl OptionOverrides {
     /// Put these on top of `options`, which has the values from `brink.toml`.
     /// Returns a warning for each one that has no effect.
     ///
-    /// [`ManifestSource::FromConfig`] and [`ManifestSource::NotLoaded`] leave
-    /// the manifest alone: [`Settings`](crate::Settings) uses them to choose
-    /// whether to load one.
+    /// Every [`ManifestSource`] but [`Registered`](ManifestSource::Registered)
+    /// leaves the manifest alone: [`Settings`](crate::Settings) uses them to
+    /// choose whether to load one.
     pub fn apply_to(&self, options: &mut AnalysisOptions) -> Vec<ConfigWarning> {
         if let Some(dialect) = self.dialect {
             options.dialect = dialect;
@@ -64,6 +69,9 @@ impl OptionOverrides {
         if let ManifestSource::Registered(manifest) = &self.host_manifest {
             options.host_manifest = Some(manifest.clone());
         }
+        options.external_check = self.external_check.unwrap_or(options.external_check);
+        let semantic_type_check = self.semantic_type_check;
+        options.semantic_type_check = semantic_type_check.unwrap_or(options.semantic_type_check);
         options.emit_debug_info = self.debug_info;
         options.apply_lint_overrides(&self.lints, self.deny_warnings)
     }
@@ -78,6 +86,12 @@ pub enum ManifestSource {
     /// what the manifest gates (E164/E165, externals).
     #[default]
     FromConfig,
+    /// The same, but going on without one that can't be loaded, for a program to
+    /// write in: the host may be about to write the file again (decision log
+    /// 2026-10-09). [`Settings::host_manifest_error`] says what is wrong.
+    ///
+    /// [`Settings::host_manifest_error`]: crate::Settings::host_manifest_error
+    FromConfigIfLoadable,
     /// A manifest the caller registered through an API — it wins over the
     /// file, which is then not read at all ("explicit API wins").
     Registered(HostManifest),

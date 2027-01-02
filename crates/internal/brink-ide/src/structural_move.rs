@@ -573,28 +573,28 @@ fn path_to<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::IdeSession;
+    use brink_db::ProjectDb;
 
     // ── doc-block attachment tests ──────────────────────────────────
 
     /// A project of one `.ink` file.
-    fn ink(source: &str) -> IdeSession {
+    fn ink(source: &str) -> ProjectDb {
         project(&[("main.ink", source)])
     }
 
-    fn project(files: &[(&str, &str)]) -> IdeSession {
-        let mut session = IdeSession::new();
+    fn project(files: &[(&str, &str)]) -> ProjectDb {
+        let mut session = ProjectDb::new();
         for (path, source) in files {
-            session.update_and_analyze(path, (*source).to_owned());
+            session.set_file(path, (*source).to_owned());
         }
         session
     }
 
     /// The first file of the project.
-    fn open(session: &IdeSession) -> OpenFile<'_> {
+    fn open(session: &ProjectDb) -> OpenFile<'_> {
         ["main.ink", "main.brink"]
             .iter()
-            .find_map(|path| session.open_file(path))
+            .find_map(|path| crate::OpenFile::of(session, path))
             .expect("the file is in the project")
     }
 
@@ -1286,16 +1286,16 @@ Dest.
 
     // ── `.brink` ────────────────────────────────────────────────────
 
-    fn native(source: &str) -> IdeSession {
+    fn native(source: &str) -> ProjectDb {
         project(&[("main.brink", source)])
     }
 
     /// The text after a move, which mustn't break anything.
-    fn safe(session: &IdeSession, result: Result<StructuralResult, MoveError>) -> String {
+    fn safe(session: &ProjectDb, result: Result<StructuralResult, MoveError>) -> String {
         let result = result.unwrap();
         let source = result.new_source.unwrap();
         let introduced = crate::structural_result::gate_with_source(
-            session.db(),
+            session,
             open(session).path(),
             &source,
             &result.cross_file_edits,

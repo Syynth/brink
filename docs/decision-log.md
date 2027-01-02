@@ -6827,3 +6827,11 @@
 - **WHAT:** A line without text is only dropped if it shows captured output and nothing was printed into it: a handler's empty block, or a call to a function that returned nothing. Printing `""` counts as printing. **This narrows** "An empty content/Fragment capture renders nothing" (#2091), which also dropped a line with a captured call that returned `""`. Separately, the line breaks at the end of a printed string are one line break of the story, and the ones at its start go where a line break would go, such as after glue. The ones in the middle stay in the string. Both rules hold for `.ink` and `.brink`.
 - **WHY:** ink does both, and brink already kept the blank line for `{f()}` alone and dropped it for `{f()}{no:a}`. The reason for #2091, a cue with no lines under it, isn't affected.
 - **Still different from ink:** a string or tag that starts with a line break after other text on its line, as in `T # {s}` or `T {"{x:` … `}"}`. brink drops that break and ink keeps it. An empty tag such as `# {""}` is also kept where ink drops it (#3977).
+
+## The npm release uses the release App too
+- **WHEN:** 2027-01-02
+- **PROJECT:** brink
+- **SYSTEM:** release-infra (`npm-release.yml`)
+- **SCOPE:** minor/local
+- **WHAT:** The npm release workflow pushes the version PR, its tags and its GitHub releases with a token from the GitHub App that release-plz uses, instead of the default `GITHUB_TOKEN`. npm itself is still reached through trusted publishing.
+- **WHY:** GitHub holds the checks of a PR pushed with `GITHUB_TOKEN` until someone approves them, so every npm release needed a manual step. The cost is that the version PR's checks now run each time `main` changes while it is open.

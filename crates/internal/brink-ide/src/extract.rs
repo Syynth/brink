@@ -357,11 +357,11 @@ fn is_valid_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{extract_to_function, extract_to_knot, is_valid_name};
-    use crate::session::IdeSession;
+    use brink_db::ProjectDb;
 
-    fn session(src: &str) -> IdeSession {
-        let mut s = IdeSession::new();
-        s.update_and_analyze("main.ink", src.to_owned());
+    fn session(src: &str) -> ProjectDb {
+        let mut s = ProjectDb::new();
+        s.set_file("main.ink", src.to_owned());
         s
     }
 
@@ -377,7 +377,7 @@ mod tests {
         let start = line_start(src, "Hello there.");
         let end = line_start(src, "-> END");
         let r = extract_to_knot(
-            s.open_file("main.ink").expect("there"),
+            crate::OpenFile::of(&s, "main.ink").expect("there"),
             start,
             end,
             "greeting",
@@ -419,8 +419,13 @@ mod tests {
         let s = session(src);
         let start = line_start(src, "A\n");
         let end = line_start(src, "-> END");
-        let r = extract_to_knot(s.open_file("main.ink").expect("there"), start, end, "body")
-            .expect("extract");
+        let r = extract_to_knot(
+            crate::OpenFile::of(&s, "main.ink").expect("there"),
+            start,
+            end,
+            "body",
+        )
+        .expect("extract");
         let out = r.new_source.as_deref().expect("new_source");
 
         let before = run_story(src);
@@ -438,8 +443,13 @@ mod tests {
         let s = session(src);
         let start = line_start(src, "{2 + 3}");
         let end = line_start(src, "-> END");
-        let r = extract_to_function(s.open_file("main.ink").expect("there"), start, end, "calc")
-            .expect("extract");
+        let r = extract_to_function(
+            crate::OpenFile::of(&s, "main.ink").expect("there"),
+            start,
+            end,
+            "calc",
+        )
+        .expect("extract");
         let out = r.new_source.as_deref().expect("new_source");
         assert!(
             out.contains("=== function calc() ==="),
@@ -456,7 +466,7 @@ mod tests {
         let start = line_start(src, "~ x = 1");
         let end = line_start(src, "-> END");
         let r = extract_to_function(
-            s.open_file("main.ink").expect("there"),
+            crate::OpenFile::of(&s, "main.ink").expect("there"),
             start,
             end,
             "mutate",
@@ -479,7 +489,7 @@ mod tests {
         let start = line_start(src, "{count}");
         let end = line_start(src, "-> END");
         let r = extract_to_knot(
-            s.open_file("main.ink").expect("there"),
+            crate::OpenFile::of(&s, "main.ink").expect("there"),
             start,
             end,
             "shower",
@@ -504,7 +514,12 @@ mod tests {
         // Selection spanning from a's content through b's header.
         let start = line_start(src, "Content.");
         let end = line_start(src, "-> END");
-        let r = extract_to_knot(s.open_file("main.ink").expect("there"), start, end, "x");
+        let r = extract_to_knot(
+            crate::OpenFile::of(&s, "main.ink").expect("there"),
+            start,
+            end,
+            "x",
+        );
         assert!(matches!(
             r,
             Err(super::ExtractError::Cut(super::Cut::Header))
@@ -517,7 +532,12 @@ mod tests {
         let s = session(src);
         let start = line_start(src, "Content.");
         let end = line_start(src, "-> END\n=== taken");
-        let r = extract_to_knot(s.open_file("main.ink").expect("there"), start, end, "taken");
+        let r = extract_to_knot(
+            crate::OpenFile::of(&s, "main.ink").expect("there"),
+            start,
+            end,
+            "taken",
+        );
         assert!(matches!(r, Err(super::ExtractError::NameCollision(_))));
     }
 
@@ -530,7 +550,12 @@ mod tests {
         let s = session(src);
         let start = line_start(src, "Content.");
         let end = line_start(src, "-> END");
-        let r = extract_to_knot(s.open_file("main.ink").expect("there"), start, end, "foo");
+        let r = extract_to_knot(
+            crate::OpenFile::of(&s, "main.ink").expect("there"),
+            start,
+            end,
+            "foo",
+        );
         assert!(matches!(r, Err(super::ExtractError::VarCollision(_))));
     }
 
@@ -541,7 +566,12 @@ mod tests {
         let s = session(src);
         let start = line_start(src, "{2 + 3}");
         let end = line_start(src, "-> END");
-        let r = extract_to_function(s.open_file("main.ink").expect("there"), start, end, "foo");
+        let r = extract_to_function(
+            crate::OpenFile::of(&s, "main.ink").expect("there"),
+            start,
+            end,
+            "foo",
+        );
         assert!(matches!(r, Err(super::ExtractError::VarCollision(_))));
     }
 
@@ -551,7 +581,12 @@ mod tests {
         let s = session(src_const);
         let start = line_start(src_const, "{2 + 3}");
         let end = line_start(src_const, "-> END");
-        let r = extract_to_function(s.open_file("main.ink").expect("there"), start, end, "bar");
+        let r = extract_to_function(
+            crate::OpenFile::of(&s, "main.ink").expect("there"),
+            start,
+            end,
+            "bar",
+        );
         assert!(
             matches!(r, Err(super::ExtractError::VarCollision(_))),
             "const collision"
@@ -561,7 +596,12 @@ mod tests {
         let s = session(src_list);
         let start = line_start(src_list, "{2 + 3}");
         let end = line_start(src_list, "-> END");
-        let r = extract_to_function(s.open_file("main.ink").expect("there"), start, end, "baz");
+        let r = extract_to_function(
+            crate::OpenFile::of(&s, "main.ink").expect("there"),
+            start,
+            end,
+            "baz",
+        );
         assert!(
             matches!(r, Err(super::ExtractError::VarCollision(_))),
             "list collision"
@@ -576,14 +616,24 @@ mod tests {
         let s = session(src);
         let start = line_start(src, "Hi.");
         let end = line_start(src, "=== other ===");
-        let r = extract_to_function(s.open_file("main.ink").expect("there"), start, end, "f");
+        let r = extract_to_function(
+            crate::OpenFile::of(&s, "main.ink").expect("there"),
+            start,
+            end,
+            "f",
+        );
         assert!(
             matches!(r, Err(super::ExtractError::IllegalFunctionBody)),
             "divert in function body rejected: {:?}",
             r.as_ref().err()
         );
         // extract_to_knot has no such restriction — the same selection is fine.
-        let k = extract_to_knot(s.open_file("main.ink").expect("there"), start, end, "f");
+        let k = extract_to_knot(
+            crate::OpenFile::of(&s, "main.ink").expect("there"),
+            start,
+            end,
+            "f",
+        );
         assert!(k.is_ok(), "knot extraction allows diverts");
     }
 
@@ -593,7 +643,12 @@ mod tests {
         let s = session(src);
         let start = line_start(src, "* [Go]");
         let end = line_start(src, "-> END");
-        let r = extract_to_function(s.open_file("main.ink").expect("there"), start, end, "f");
+        let r = extract_to_function(
+            crate::OpenFile::of(&s, "main.ink").expect("there"),
+            start,
+            end,
+            "f",
+        );
         assert!(
             matches!(r, Err(super::ExtractError::IllegalFunctionBody)),
             "choice/gather in function body rejected"
@@ -605,7 +660,12 @@ mod tests {
         let src = "=== start ===\nContent.\n-> END\n";
         let s = session(src);
         let at = line_start(src, "Content.");
-        let r = extract_to_knot(s.open_file("main.ink").expect("there"), at, at, "x");
+        let r = extract_to_knot(
+            crate::OpenFile::of(&s, "main.ink").expect("there"),
+            at,
+            at,
+            "x",
+        );
         assert!(matches!(r, Err(super::ExtractError::EmptySelection)));
     }
 
@@ -616,8 +676,13 @@ mod tests {
         let s = session(src);
         let start = line_start(src, "* [Go]");
         let end = line_start(src, "-> END");
-        let r = extract_to_knot(s.open_file("main.ink").expect("there"), start, end, "menu")
-            .expect("extract");
+        let r = extract_to_knot(
+            crate::OpenFile::of(&s, "main.ink").expect("there"),
+            start,
+            end,
+            "menu",
+        )
+        .expect("extract");
         let out = r.new_source.as_deref().expect("new_source");
         assert!(out.contains("* [Go] You went."), "choice preserved: {out}");
         assert!(out.contains("- End of options."), "gather preserved: {out}");
@@ -647,10 +712,10 @@ mod tests {
     ) -> Result<crate::structural_result::StructuralResult, super::ExtractError> {
         let start = src.find('|').expect("a start");
         let end = src.rfind('|').expect("an end") - 1;
-        let mut s = IdeSession::new();
-        s.update_and_analyze(path, src.replace('|', ""));
+        let mut s = ProjectDb::new();
+        s.set_file(path, src.replace('|', ""));
         super::extract(
-            s.open_file(path).expect("there"),
+            crate::OpenFile::of(&s, path).expect("there"),
             (start, end),
             "lifted",
             kind,
@@ -789,12 +854,12 @@ mod tests {
         let start = src.find('|').expect("a start");
         let end = src.rfind('|').expect("an end") - 1;
         let source = src.replace('|', "").replace('#', "|q: int|");
-        let mut s = IdeSession::new();
-        s.update_and_analyze("story.brink", source);
+        let mut s = ProjectDb::new();
+        s.set_file("story.brink", source);
         let end = end + "|q: int|".len() - 1;
         assert!(
             extract_to_function(
-                s.open_file("story.brink").expect("there"),
+                crate::OpenFile::of(&s, "story.brink").expect("there"),
                 start,
                 end,
                 "lifted"
@@ -810,12 +875,12 @@ mod tests {
         let result = marked("story.brink", src, Function).expect("extracts");
         assert!(!result.safe, "{:?}", result.new_source);
         // A name that can't be one: the new file has syntax errors.
-        let mut s = IdeSession::new();
+        let mut s = ProjectDb::new();
         let src = "flow main() {\n  One.\n  -> END\n}\n";
-        s.update_and_analyze("story.brink", src.to_owned());
+        s.set_file("story.brink", src.to_owned());
         let start = line_start(src, "One.");
         let result = extract_to_knot(
-            s.open_file("story.brink").expect("there"),
+            crate::OpenFile::of(&s, "story.brink").expect("there"),
             start,
             start + 4,
             "while",

@@ -652,9 +652,8 @@ fn bench_synthetic_stages_cold(project: &BTreeMap<String, String>, runs: usize) 
 
 // ── 3. Warm recompile after a one-line edit ──────────────────────────
 
-/// Warm path: one persistent `ProjectDb` — the exact structure `brink-lsp`
-/// and `brink-ide`'s `IdeSession` keep alive across edits — re-driven through
-/// the production compile stages after `update_file` applies a one-line edit.
+/// Warm path: one persistent `ProjectDb`, as a `LiveProject` keeps alive across
+/// edits, re-driven through the production compile stages after `update_file` applies a one-line edit.
 ///
 /// `update_file` is today's entire incremental layer: it re-parses the edited
 /// file and re-lowers only its changed knots (green-node identity diff).
@@ -665,7 +664,7 @@ fn bench_synthetic_stages_cold(project: &BTreeMap<String, String>, runs: usize) 
 /// Reported rows:
 /// - `update_file` — the per-knot-cached re-parse/re-lower of one file
 /// - `reanalyze_ide` — `update_file` + analyze: what
-///   `IdeSession::update_and_analyze` / the LSP do per edit
+///   an editor does per edit
 /// - `full_recompile` — all stages through codegen: a warm "rebuild
 ///   `StoryData`" as a studio play-after-edit would do
 fn bench_synthetic_warm(project: &BTreeMap<String, String>, runs: usize) -> Result<(), String> {
@@ -721,7 +720,7 @@ fn bench_synthetic_warm(project: &BTreeMap<String, String>, runs: usize) -> Resu
     );
     row(
         "synthetic_warm.reanalyze_ide",
-        "update_file + analyze (IdeSession path)",
+        "update_file + analyze (an edit in an editor)",
         &reanalyze,
     );
     row(

@@ -85,45 +85,48 @@ fn quoted_hex_value(arg_text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::ColorHint;
-    use crate::session::IdeSession;
+    use brink_db::ProjectDb;
 
     fn hints(src: &str) -> Vec<ColorHint> {
         use brink_ir::{
             BaseType, ExternalKind, HostManifest, ManifestExternal, ManifestParam, SemanticTypeDef,
             TypeRef, WidgetDecl,
         };
-        let mut session = IdeSession::new();
-        session.update_and_analyze("test.ink", src.to_string());
-        session.set_host_manifest(HostManifest {
-            markup: Vec::new(),
-            externals: vec![ManifestExternal {
-                name: "set_tint".into(),
-                params: vec![ManifestParam {
-                    name: "color".into(),
-                    ty: TypeRef("hex_color".into()),
-                }],
-                returns: TypeRef::default(),
-                kind: ExternalKind::Effect,
-                doc: None,
+        let mut session = ProjectDb::new();
+        session.set_file("test.ink", src.to_string());
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            host_manifest: Some(HostManifest {
+                markup: Vec::new(),
+                externals: vec![ManifestExternal {
+                    name: "set_tint".into(),
+                    params: vec![ManifestParam {
+                        name: "color".into(),
+                        ty: TypeRef("hex_color".into()),
+                    }],
+                    returns: TypeRef::default(),
+                    kind: ExternalKind::Effect,
+                    doc: None,
 
-                widgets: vec![],
-                path: Vec::new(),
-            }],
-            types: vec![SemanticTypeDef {
-                name: "hex_color".into(),
-                base: BaseType::String,
-                constraint: None,
-                values: None,
-                widget: Some(WidgetDecl {
-                    kind: "color".into(),
-                }),
-            }],
+                    widgets: vec![],
+                    path: Vec::new(),
+                }],
+                types: vec![SemanticTypeDef {
+                    name: "hex_color".into(),
+                    base: BaseType::String,
+                    constraint: None,
+                    values: None,
+                    widget: Some(WidgetDecl {
+                        kind: "color".into(),
+                    }),
+                }],
+            }),
+            ..session.analysis_options().clone()
         });
-        let analysis = session.analysis().expect("analysis");
+        let analysis = session.analysis();
         let file = session.file_id("test.ink").expect("loaded");
         super::color_hints(
             analysis,
-            session.db(),
+            &session,
             file,
             rowan::TextRange::new(0.into(), rowan::TextSize::of(src)),
         )
@@ -150,38 +153,41 @@ mod tests {
             BaseType, ExternalKind, HostManifest, ManifestExternal, ManifestParam, SemanticTypeDef,
             TypeRef, WidgetDecl,
         };
-        let mut session = IdeSession::new();
-        session.update_and_analyze("test.brink", src.to_string());
-        session.set_host_manifest(HostManifest {
-            markup: Vec::new(),
-            externals: vec![ManifestExternal {
-                name: "set_tint".into(),
-                params: vec![ManifestParam {
-                    name: "color".into(),
-                    ty: TypeRef("hex_color".into()),
-                }],
-                returns: TypeRef::default(),
-                kind: ExternalKind::Effect,
-                doc: None,
+        let mut session = ProjectDb::new();
+        session.set_file("test.brink", src.to_string());
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            host_manifest: Some(HostManifest {
+                markup: Vec::new(),
+                externals: vec![ManifestExternal {
+                    name: "set_tint".into(),
+                    params: vec![ManifestParam {
+                        name: "color".into(),
+                        ty: TypeRef("hex_color".into()),
+                    }],
+                    returns: TypeRef::default(),
+                    kind: ExternalKind::Effect,
+                    doc: None,
 
-                widgets: vec![],
-                path: Vec::new(),
-            }],
-            types: vec![SemanticTypeDef {
-                name: "hex_color".into(),
-                base: BaseType::String,
-                constraint: None,
-                values: None,
-                widget: Some(WidgetDecl {
-                    kind: "color".into(),
-                }),
-            }],
+                    widgets: vec![],
+                    path: Vec::new(),
+                }],
+                types: vec![SemanticTypeDef {
+                    name: "hex_color".into(),
+                    base: BaseType::String,
+                    constraint: None,
+                    values: None,
+                    widget: Some(WidgetDecl {
+                        kind: "color".into(),
+                    }),
+                }],
+            }),
+            ..session.analysis_options().clone()
         });
-        let analysis = session.analysis().expect("analysis");
+        let analysis = session.analysis();
         let file = session.file_id("test.brink").expect("loaded");
         super::color_hints(
             analysis,
-            session.db(),
+            &session,
             file,
             rowan::TextRange::new(0.into(), rowan::TextSize::of(src)),
         )

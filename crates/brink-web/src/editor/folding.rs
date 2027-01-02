@@ -32,16 +32,18 @@ impl EditorSession {
 
 impl EditorSession {
     fn folding_ranges_impl(&self, path: &str, view: Option<&ViewContext>) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file_id) = self.project.db().file_id(path) else {
             return "[]".to_owned();
         };
-        let (Some(hir), Some(source)) = (self.session.hir(file_id), self.session.source(file_id))
-        else {
+        let (Some(hir), Some(source)) = (
+            self.project.db().hir(file_id),
+            self.project.db().source(file_id),
+        ) else {
             return "[]".to_owned();
         };
 
         // One cached projection feeds both fold families (#476, #480).
-        let Some(projection) = self.session.projection(file_id) else {
+        let Some(projection) = self.project.db().projection(file_id) else {
             return "[]".to_owned();
         };
 
@@ -61,7 +63,7 @@ impl EditorSession {
         // registered dialect's declared `nature` (#368) flows into the fold
         // computation exactly as it flows into `line_contexts`. Gated (#479):
         // only hosts that opt in via `set_fold_runs_enabled` pay for it.
-        // `IdeSession::line_contexts` reads the file with its own language's
+        // `ProjectDb::line_contexts` reads the file with its own language's
         // parser (#2291).
         if self.fold_runs_enabled {
             // #3064 B5: the per-line classification comes from the
@@ -71,7 +73,7 @@ impl EditorSession {
             // the whole-file parse. (Before B5 this block recomputed
             // whole-file `line_contexts` from scratch on every call —
             // the duplicate of exactly the work B3 memoized.)
-            if let Some(ctx) = self.session.line_contexts(file_id) {
+            if let Some(ctx) = self.project.db().line_contexts(file_id) {
                 ranges.extend(brink_ide::folding::machinery_and_narrative_folds(
                     &projection,
                     source,

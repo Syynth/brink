@@ -193,8 +193,8 @@ mod tests {
     use brink_ir::SymbolKind;
 
     fn manifest_of(src: &str) -> brink_ir::SymbolManifest {
-        let mut s = crate::session::IdeSession::new();
-        let id = s.update_and_analyze("t.ink", src.to_string());
+        let mut s = brink_db::ProjectDb::new();
+        let id = s.set_file("t.ink", src.to_string());
         s.manifest(id).expect("manifest").clone()
     }
 

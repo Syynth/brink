@@ -59,17 +59,17 @@ impl EditorSession {
     pub(crate) fn prose_dictionary_list(&self) -> Vec<String> {
         let mut words: Vec<String> = Vec::new();
 
-        let db = self.session.db();
+        let db = self.project.db();
         for file_id in db.file_ids() {
             // A mounted stdlib file is not the author's project.
-            if self.session.is_mounted_std(file_id) {
+            if self.project.db().is_library_file(file_id) {
                 continue;
             }
 
             if let (Some(hir), Some(manifest), Some(source)) = (
-                self.session.hir(file_id),
-                self.session.manifest(file_id),
-                self.session.source(file_id),
+                self.project.db().hir(file_id),
+                self.project.db().manifest(file_id),
+                self.project.db().source(file_id),
             ) {
                 for symbol in brink_ide::document::document_symbols(hir, manifest, source) {
                     collect_symbol_words(&symbol, &mut words);
@@ -80,10 +80,10 @@ impl EditorSession {
             // character cue; a dialect may name it otherwise, so the
             // character-kind content is taken as well rather than trusting
             // one spelling.
-            let Some(contexts) = self.session.line_contexts(file_id) else {
+            let Some(contexts) = self.project.db().line_contexts(file_id) else {
                 continue;
             };
-            let source = self.session.source(file_id).unwrap_or("");
+            let source = self.project.db().source(file_id).unwrap_or("");
             let lines: Vec<&str> = source.lines().collect();
             for (idx, context) in contexts.iter().enumerate() {
                 let Some(dialect) = context.dialect.as_ref() else {

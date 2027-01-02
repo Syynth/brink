@@ -1,3 +1,4 @@
+use brink_ide::OpenFile;
 use wasm_bindgen::prelude::*;
 
 use super::{EditorSession, ViewContext};
@@ -60,7 +61,7 @@ impl EditorSession {
         };
 
         let abs_offset = self.to_absolute(path, view, offset);
-        let Some(file) = self.session.open_file(path) else {
+        let Some(file) = OpenFile::at(&self.project, path) else {
             return "null".to_owned();
         };
         match brink_ide::line_convert::convert_element(file, abs_offset, convert_target) {
@@ -83,15 +84,15 @@ impl EditorSession {
     }
 
     fn format_document_impl(&self, path: &str) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file_id) = self.project.db().file_id(path) else {
             return "\"\"".to_owned();
         };
-        let Some(source) = self.session.source(file_id) else {
+        let Some(source) = self.project.db().source(file_id) else {
             return "\"\"".to_owned();
         };
 
         // A file that can't be formatted comes back as it is.
-        let formatted = brink_ide::format(path, source, self.session.project_settings().indent)
+        let formatted = brink_ide::format(path, source, self.project.settings().indent())
             .unwrap_or_else(|_| source.to_owned());
         serde_json::to_string(&formatted).unwrap_or_default()
     }

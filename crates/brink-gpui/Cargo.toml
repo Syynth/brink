@@ -137,7 +137,6 @@ brink-source-info = { path = "../internal/brink-source-info" }
 brink-syntax = { path = "../internal/brink-syntax" }
 brink-syntax-native = { path = "../internal/brink-syntax-native" }
 brink-analyzer = { path = "../internal/brink-analyzer" }
-brink-driver = { path = "../internal/brink-driver" }
 brink-project-config = { path = "../internal/brink-project-config" }
 brink-environment = { path = "../internal/brink-environment" }
 brink-runtime = { path = "../brink-runtime" }

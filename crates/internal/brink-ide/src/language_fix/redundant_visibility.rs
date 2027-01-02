@@ -2,14 +2,16 @@
 
 use super::*;
 use crate::fix::fixes_at;
-use crate::session::IdeSession;
+use brink_db::ProjectDb;
 use brink_ir::Visibility;
 
-fn session_with(dialect: brink_db::Dialect, path: &str, src: &str) -> IdeSession {
-    let mut session = IdeSession::new();
-    session.set_language_dialect(dialect);
-    session.update_source(path, src.to_string());
-    session.update_and_analyze(path, src.to_string());
+fn session_with(dialect: brink_db::Dialect, path: &str, src: &str) -> ProjectDb {
+    let mut session = ProjectDb::new();
+    session.set_analysis_options(brink_db::AnalysisOptions {
+        dialect,
+        ..brink_db::AnalysisOptions::default()
+    });
+    session.set_file(path, src.to_string());
     session
 }
 
@@ -29,8 +31,8 @@ fn applied(src: &str, fix: &Fix) -> String {
 /// The `Visibility` the analyzer resolves for the symbol named `name` —
 /// used to prove visibility resolution is unchanged by the fix, not just
 /// that the diagnostic clears.
-fn resolved_visibility(session: &IdeSession, name: &str) -> Visibility {
-    let index = session.db().symbol_index();
+fn resolved_visibility(session: &ProjectDb, name: &str) -> Visibility {
+    let index = session.symbol_index();
     let ids = index.by_name.get(name);
     assert!(ids.is_some(), "no symbol named `{name}` in the index");
     let ids = ids.expect("just asserted above");
@@ -69,7 +71,7 @@ fn e092_ink_var_redundant_public_removes_the_whole_line() {
     let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
     let file = session.file_id("test.ink").expect("file id");
     let off = u32::try_from(src.find("score").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let fixes = fixes_at(&cx, file, off);
     let fix = only_fix(&fixes);
     assert_eq!(
@@ -90,7 +92,7 @@ fn e092_visibility_resolution_is_identical_before_and_after() {
 
     let file = before_session.file_id("test.ink").expect("file id");
     let off = u32::try_from(src.find("score").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(before_session.db());
+    let cx = FixCx::new(&before_session);
     let fixes = fixes_at(&cx, file, off);
     let fix = only_fix(&fixes);
     let patched = applied(src, fix);
@@ -109,14 +111,14 @@ fn e092_reanalysis_clears_the_diagnostic() {
     let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
     let file = session.file_id("test.ink").expect("file id");
     let off = u32::try_from(src.find("score").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let fixes = fixes_at(&cx, file, off);
     let fix = only_fix(&fixes);
     let patched = applied(src, fix);
 
     let after = session_with(brink_db::Dialect::Brink, "test.ink", &patched);
     let after_file = after.file_id("test.ink").expect("file id");
-    let diags = after.db().diagnostics(after_file).expect("diagnostics");
+    let diags = after.diagnostics(after_file).expect("diagnostics");
     assert!(
         diags.iter().all(|d| d.code != DiagnosticCode::E092),
         "{diags:?}"
@@ -131,7 +133,7 @@ fn e092_ink_const_redundant_public_removes_the_whole_line() {
     let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
     let file = session.file_id("test.ink").expect("file id");
     let off = u32::try_from(src.find("SPEED").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let fixes = fixes_at(&cx, file, off);
     let fix = only_fix(&fixes);
     assert_eq!(applied(src, fix), "CONST SPEED = 3\nGo.\n-> DONE\n");
@@ -143,7 +145,7 @@ fn e092_ink_external_redundant_public_removes_the_whole_line() {
     let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
     let file = session.file_id("test.ink").expect("file id");
     let off = u32::try_from(src.find("ping").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let fixes = fixes_at(&cx, file, off);
     let fix = only_fix(&fixes);
     assert_eq!(applied(src, fix), "EXTERNAL ping()\nHi.\n-> DONE\n");
@@ -161,7 +163,7 @@ fn e092_ink_knot_redundant_private_in_declared_module_removes_the_whole_line() {
     let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
     let file = session.file_id("test.ink").expect("file id");
     let off = u32::try_from(src.find("ambush").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let fixes = fixes_at(&cx, file, off);
     let fix = only_fix(&fixes);
     assert_eq!(
@@ -176,14 +178,14 @@ fn e092_ink_knot_reanalysis_clears_the_diagnostic() {
     let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
     let file = session.file_id("test.ink").expect("file id");
     let off = u32::try_from(src.find("ambush").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let fixes = fixes_at(&cx, file, off);
     let fix = only_fix(&fixes);
     let patched = applied(src, fix);
 
     let after = session_with(brink_db::Dialect::Brink, "test.ink", &patched);
     let after_file = after.file_id("test.ink").expect("file id");
-    let diags = after.db().diagnostics(after_file).expect("diagnostics");
+    let diags = after.diagnostics(after_file).expect("diagnostics");
     assert!(
         diags.iter().all(|d| d.code != DiagnosticCode::E092),
         "{diags:?}"
@@ -200,7 +202,7 @@ fn e092_ink_stitch_redundant_public_removes_the_whole_line() {
     let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
     let file = session.file_id("test.ink").expect("file id");
     let off = u32::try_from(src.find("market").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let fixes = fixes_at(&cx, file, off);
     let fix = only_fix(&fixes);
     assert_eq!(
@@ -228,18 +230,17 @@ fn e092_native_no_fix_regardless_of_dispatch() {
     let file = session.file_id("test.brink").expect("file id");
     assert!(
         session
-            .db()
             .diagnostics(file)
             .expect("diagnostics")
             .iter()
             .all(|d| d.code != DiagnosticCode::E092),
         "native `pub` is not redundant here — declared defaults Private"
     );
-    assert!(session.db().is_native(file));
+    assert!(session.is_native(file));
 
     let off = u32::try_from(src.find("score").expect("cursor site")).expect("fits");
     let name_range = {
-        let index = session.db().symbol_index();
+        let index = session.symbol_index();
         let id = index.by_name.get("score").expect("declared")[0];
         index.symbols.get(&id).expect("info").range
     };
@@ -250,7 +251,7 @@ fn e092_native_no_fix_regardless_of_dispatch() {
         message: DiagnosticCode::E092.title().to_owned(),
         code: DiagnosticCode::E092,
     };
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     assert!(crate::fix::fixes_for(&cx, &d).is_empty());
 }
 
@@ -267,13 +268,13 @@ fn e092_no_fix_when_two_visibility_directives_stack() {
     let src = "#@public\n#@private\nVAR score = 0\nHello.\n-> DONE\n";
     let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
     let file = session.file_id("test.ink").expect("file id");
-    let diags = session.db().diagnostics(file).expect("diagnostics");
+    let diags = session.diagnostics(file).expect("diagnostics");
     assert!(
         diags.iter().any(|d| d.code == DiagnosticCode::E092),
         "fixture must actually raise E092: {diags:?}"
     );
     let off = u32::try_from(src.find("score").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     assert!(fixes_at(&cx, file, off).is_empty());
 }
 
@@ -284,13 +285,13 @@ fn e092_no_offer_when_the_directive_is_not_redundant() {
     let src = "#@private\nVAR secret = 0\nHello.\n-> DONE\n";
     let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
     let file = session.file_id("test.ink").expect("file id");
-    let diags = session.db().diagnostics(file).expect("diagnostics");
+    let diags = session.diagnostics(file).expect("diagnostics");
     assert!(
         diags.iter().all(|d| d.code != DiagnosticCode::E092),
         "{diags:?}"
     );
     let off = u32::try_from(src.find("secret").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     assert!(fixes_at(&cx, file, off).is_empty());
 }
 
@@ -305,7 +306,7 @@ fn e092_an_annotation_beside_the_tag_changes_nothing() {
         let off = u32::try_from(src.find("ambush").expect("cursor site")).expect("fits");
         let before = resolved_visibility(&session, "ambush");
 
-        let fixes = fixes_at(&FixCx::new(session.db()), file, off);
+        let fixes = fixes_at(&FixCx::new(&session), file, off);
         let patched = applied(&src, only_fix(&fixes));
 
         assert_eq!(patched, src.replace("#@public\n", ""));
@@ -319,7 +320,7 @@ fn e092_an_annotation_alone_is_not_redundant() {
     let src = "=== ambush ===\n@[public]\nHi\n-> DONE\n";
     let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
     let file = session.file_id("test.ink").expect("file id");
-    let diags = session.db().diagnostics(file).expect("diagnostics");
+    let diags = session.diagnostics(file).expect("diagnostics");
     let codes: Vec<_> = diags.iter().map(|d| d.code).collect();
     assert_eq!(codes, [DiagnosticCode::E111]);
 }
@@ -341,7 +342,7 @@ fn e092_knot_leading_run_excludes_a_tag_line_attached_to_a_following_var() {
     let src = "#@module(quest)\nStart {score}.\n-> ambush\n\n=== ambush ===\n#@private\n# roomtag\n#@private\nVAR score = 0\nHi\n-> DONE\n";
     let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
     let file = session.file_id("test.ink").expect("file id");
-    let diags = session.db().diagnostics(file).expect("diagnostics");
+    let diags = session.diagnostics(file).expect("diagnostics");
     let e092_count = diags
         .iter()
         .filter(|d| d.code == DiagnosticCode::E092)
@@ -354,7 +355,7 @@ fn e092_knot_leading_run_excludes_a_tag_line_attached_to_a_following_var() {
     // `src.find("ambush")` would match the `-> ambush` divert first; the
     // knot header's own occurrence is the one after `=== `.
     let ambush_off = u32::try_from(src.find("=== ambush").expect("cursor site") + 4).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let fixes = fixes_at(&cx, file, ambush_off);
     let fix = only_fix(&fixes);
     // Deletes exactly the FIRST `#@private` — the knot's own — leaving
@@ -375,7 +376,7 @@ fn e092_indented_tag_line_removes_its_own_leading_whitespace_too() {
     let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
     let file = session.file_id("test.ink").expect("file id");
     let off = u32::try_from(src.find("score").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let fixes = fixes_at(&cx, file, off);
     let fix = only_fix(&fixes);
     assert_eq!(applied(src, fix), "VAR score = 0\nHello, world.\n-> DONE\n");

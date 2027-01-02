@@ -33,16 +33,17 @@ impl EditorSession {
 
     /// Get document symbols for a specific file. Returns JSON `DocumentSymbol[]`.
     pub fn file_symbols(&self, path: &str) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file_id) = self.project.db().file_id(path) else {
             return "[]".to_owned();
         };
-        let (Some(hir), Some(manifest)) =
-            (self.session.hir(file_id), self.session.manifest(file_id))
-        else {
+        let (Some(hir), Some(manifest)) = (
+            self.project.db().hir(file_id),
+            self.project.db().manifest(file_id),
+        ) else {
             return "[]".to_owned();
         };
 
-        let source = self.session.source(file_id).unwrap_or("");
+        let source = self.project.db().source(file_id).unwrap_or("");
         let syms = brink_ide::document::document_symbols(hir, manifest, source);
         let index = Utf16Index::new(source);
         let items: Vec<DocumentSymbolJs> = syms
@@ -75,19 +76,20 @@ impl EditorSession {
     /// this difference. Read-only: never perturbs the entry or any salsa
     /// input, so calling it after a compile recomputes nothing.
     pub fn compilation_closure(&self) -> String {
-        serde_json::to_string(&self.session.compilation_closure_paths()).unwrap_or_default()
+        let files: Vec<&str> = self.project.story_files().collect();
+        serde_json::to_string(&files).unwrap_or_default()
     }
 
     /// Get resolved INCLUDE paths for a file. Returns JSON `[{path, resolved, loaded}]`.
     pub fn file_includes(&self, path: &str) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file_id) = self.project.db().file_id(path) else {
             return "[]".to_owned();
         };
-        let Some(hir) = self.session.hir(file_id) else {
+        let Some(hir) = self.project.db().hir(file_id) else {
             return "[]".to_owned();
         };
 
-        let db = self.session.db();
+        let db = self.project.db();
         let items: Vec<IncludeInfoJs> = hir
             .includes
             .iter()
@@ -95,7 +97,7 @@ impl EditorSession {
                 let resolved = db
                     .resolve_include(file_id, &inc.file_path)
                     .unwrap_or_default();
-                let loaded = db.file_id(&resolved).is_some();
+                let loaded = self.source_of(&resolved).is_some();
                 IncludeInfoJs {
                     path: inc.file_path.clone(),
                     resolved,
@@ -115,7 +117,7 @@ impl EditorSession {
     /// (`brink_ide::drafts`) so both studio surfaces get the same answer —
     /// see the decision log, "Both studio consumers sit on the same layer".
     pub(crate) fn draft_path_list(&self) -> Vec<String> {
-        self.session.draft_paths()
+        brink_ide::drafts::draft_paths(&self.project)
     }
 
     /// JSON behind [`EditorSession::draft_glob_report`] —
@@ -153,7 +155,7 @@ impl EditorSession {
 
     fn draft_glob_report_inner(&self) -> DraftGlobReportJs {
         // Marshalling only: the attribution is computed at the session layer.
-        let report = self.session.draft_glob_report();
+        let report = brink_ide::drafts::draft_glob_report(&self.project);
         DraftGlobReportJs {
             compiled: report.compiled,
             globs: report
@@ -169,15 +171,16 @@ impl EditorSession {
     }
 
     fn project_outline_inner(&self) -> String {
-        let db = self.session.db();
+        let db = self.project.db();
         let mut outline: Vec<FileOutlineJs> = Vec::new();
 
-        for id in db.file_ids() {
-            let mounted = self.session.is_mounted_std(id);
-            let Some(path) = db.file_path(id) else {
-                continue;
-            };
-            let (Some(hir), Some(manifest)) = (db.hir(id), db.manifest(id)) else {
+        for file in self.files() {
+            let mounted = file.is_library;
+            let path = file.path;
+            let parts = file
+                .id
+                .and_then(|id| Some((id, db.hir(id)?, db.manifest(id)?)));
+            let Some((id, hir, manifest)) = parts else {
                 outline.push(FileOutlineJs {
                     path: path.to_owned(),
                     symbols: Vec::new(),
@@ -206,16 +209,17 @@ impl EditorSession {
     }
 
     fn document_symbols_impl(&self, path: &str) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file_id) = self.project.db().file_id(path) else {
             return "[]".to_owned();
         };
-        let (Some(hir), Some(manifest)) =
-            (self.session.hir(file_id), self.session.manifest(file_id))
-        else {
+        let (Some(hir), Some(manifest)) = (
+            self.project.db().hir(file_id),
+            self.project.db().manifest(file_id),
+        ) else {
             return "[]".to_owned();
         };
 
-        let source = self.session.source(file_id).unwrap_or("");
+        let source = self.project.db().source(file_id).unwrap_or("");
         let syms = brink_ide::document::document_symbols(hir, manifest, source);
         let index = Utf16Index::new(source);
         let items: Vec<DocumentSymbolJs> = syms

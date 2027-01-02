@@ -606,6 +606,102 @@ fn a_brink_file_without_a_brink_toml_stands_alone() {
     assert!(plays(&project));
 }
 
+#[test]
+fn a_brink_file_without_a_brink_toml_is_checked_but_not_compiled_with_another() {
+    let mut project = open(&[]);
+    project.apply([
+        write("main.brink", "flow main() {\n  Hello.\n}\n"),
+        write("draft.brink", "flow draft() {\n  -> nowhere\n}\n"),
+        Change::MainFile(Some("main.brink".to_owned())),
+    ]);
+    assert_ne!(errors(&project, "draft.brink"), vec![]);
+    assert!(plays(&project));
+
+    project.apply([write("brink.toml", "")]);
+    assert!(!plays(&project), "now the draft is part of the story");
+}
+
+// ── A folder inside the one that paths start at ──────────────────────
+
+const IN_GAME: &[(&str, &str)] = &[
+    (
+        "brink.toml",
+        "[project]\nentry = \"main.ink\"\n\n[host]\nmanifest = \"host.json\"\n",
+    ),
+    ("main.ink", "INCLUDE parts/shop.ink\n-> shop\n"),
+    ("parts/shop.ink", "=== shop ===\n{~Open.|Closed.}\n-> END\n"),
+    ("host.json", "{}"),
+];
+
+#[test]
+fn a_project_in_a_sub_folder_compiles_to_the_same_story() {
+    let at_the_top = open(IN_GAME);
+    let mut in_game = open(&[]);
+    let files = IN_GAME.iter();
+    in_game.apply(files.map(|(path, text)| write(&format!("game/{path}"), text)));
+    in_game.apply([Change::Folder("game".to_owned())]);
+    in_game.load(|_| Found::Missing);
+
+    assert_eq!(in_game.main_file().as_deref(), Some("game/main.ink"));
+    assert!(in_game.settings().error.is_none());
+    let story = |project: &LiveProject| project.compile().unwrap().story.unwrap();
+    assert_eq!(
+        format!("{:?}", story(&in_game)),
+        format!("{:?}", story(&at_the_top))
+    );
+    assert_eq!(in_game.environment(), at_the_top.environment());
+}
+
+#[test]
+fn files_next_to_the_projects_folder_are_outside_it() {
+    let mut project = LiveProject::new();
+    project.apply([
+        Change::Folder("game".to_owned()),
+        write("game/brink.toml", "[project]\nentry = \"main.ink\"\n"),
+        write("game/main.ink", "INCLUDE ../shared/shop.ink\n-> shop\n"),
+        write("shared/shop.ink", "=== shop ===\nOpen.\n-> END\n"),
+        write("shared/other.ink", "=== shop ===\nClosed.\n-> END\n"),
+    ]);
+    assert!(plays(&project), "an included one is used");
+    assert!(project.db().file_id("shared/other.ink").is_none());
+}
+
+#[test]
+fn modules_are_named_from_the_projects_folder() {
+    let mut project = LiveProject::new();
+    project.apply([
+        Change::Folder("game".to_owned()),
+        write("game/brink.toml", "[project]\nentry = \"main.brink\"\n"),
+        write(
+            "game/main.brink",
+            "use story::shop::{shop};\nflow main() {\n  -> shop\n}\n",
+        ),
+        write("game/shop.brink", SHOP),
+    ]);
+    project.load(|_| Found::Missing);
+    assert_eq!(errors(&project, "game/main.brink"), []);
+    assert!(plays(&project));
+}
+
+#[test]
+fn a_program_can_choose_the_dialogue_conventions() {
+    let config = "[dialogue]\npreset = \"at-cue\"\n";
+    let mut project = open(&[("brink.toml", config), ("main.ink", "Hello.\n")]);
+    let name = |project: &LiveProject| {
+        let dialogue = project.db().dialect_config();
+        dialogue.map(|dialogue| dialogue.name.clone())
+    };
+    assert_eq!(name(&project).as_deref(), Some("at-cue"));
+    let own = brink_ir::DialogueDialect {
+        name: "own".to_owned(),
+        ..brink_ir::DialogueDialect::default()
+    };
+    project.apply([Change::Dialogue(Some(own))]);
+    assert_eq!(name(&project).as_deref(), Some("own"));
+    project.apply([Change::Dialogue(None)]);
+    assert_eq!(name(&project).as_deref(), Some("at-cue"));
+}
+
 // ── Last good versions ───────────────────────────────────────────────
 
 /// The names of a project, sorted.

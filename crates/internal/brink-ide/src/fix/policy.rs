@@ -22,6 +22,7 @@
 
 use std::collections::BTreeMap;
 
+use brink_db::LiveProject;
 use brink_ir::DiagnosticCode;
 
 use super::Applicability;
@@ -112,6 +113,13 @@ impl FixPolicy {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The policy that `[fix]` in the project's `brink.toml` sets.
+    #[must_use]
+    pub fn of(project: &LiveProject, ceiling: Option<brink_project_config::FixPolicy>) -> Self {
+        let config = project.settings().config.as_ref();
+        config.map_or_else(Self::new, |config| Self::from_table(&config.fix, ceiling))
     }
 
     /// The policy that a project's `[fix]` table sets, held down to

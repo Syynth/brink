@@ -188,13 +188,15 @@ fn acts(expr: &Expr) -> bool {
 mod tests {
     use super::*;
     use crate::fix::fixes_at;
-    use crate::session::IdeSession;
+    use brink_db::ProjectDb;
 
-    fn session_with(dialect: brink_db::Dialect, path: &str, src: &str) -> IdeSession {
-        let mut session = IdeSession::new();
-        session.set_language_dialect(dialect);
-        session.update_source(path, src.to_string());
-        session.update_and_analyze(path, src.to_string());
+    fn session_with(dialect: brink_db::Dialect, path: &str, src: &str) -> ProjectDb {
+        let mut session = ProjectDb::new();
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            dialect,
+            ..brink_db::AnalysisOptions::default()
+        });
+        session.set_file(path, src.to_string());
         session
     }
 
@@ -225,7 +227,7 @@ mod tests {
         let session = session_with(brink_db::Dialect::Brink, "test.ink", &src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("greet(\"Al\"").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, file, off);
         assert_eq!(
             fixes.len(),
@@ -257,7 +259,7 @@ mod tests {
                 .expect("cursor site"),
         )
         .expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         assert!(fixes_at(&cx, file, off).is_empty());
     }
 
@@ -268,14 +270,14 @@ mod tests {
         let session = session_with(brink_db::Dialect::Brink, "test.ink", &src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("greet(\"Al\"").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, file, off);
         assert_eq!(fixes.len(), 1);
         let patched = applied(&src, &fixes[0]);
 
         let after = session_with(brink_db::Dialect::Brink, "test.ink", &patched);
         let file = after.file_id("test.ink").expect("file id");
-        let diags = after.db().diagnostics(file).expect("diagnostics");
+        let diags = after.diagnostics(file).expect("diagnostics");
         assert!(
             diags.iter().all(|d| d.code != DiagnosticCode::E031),
             "{diags:?}"
@@ -288,7 +290,7 @@ mod tests {
         let session = session_with(brink_db::Dialect::Brink, "test.ink", &src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("greet(\"Al\")").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         assert!(fixes_at(&cx, file, off).is_empty());
     }
 
@@ -303,7 +305,7 @@ mod tests {
         let file = session.file_id("test.ink").expect("file id");
         let off =
             u32::try_from(src.find("accuse(\"Hastings\"").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, file, off);
         assert_eq!(
             fixes.len(),
@@ -328,7 +330,7 @@ mod tests {
         let file = session.file_id("test.ink").expect("file id");
         let off =
             u32::try_from(src.find("accuse(sideEffect()").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         assert!(fixes_at(&cx, file, off).is_empty());
     }
 
@@ -339,14 +341,14 @@ mod tests {
         let file = session.file_id("test.ink").expect("file id");
         let off =
             u32::try_from(src.find("accuse(\"Hastings\"").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, file, off);
         assert_eq!(fixes.len(), 1);
         let patched = applied(&src, &fixes[0]);
 
         let after = session_with(brink_db::Dialect::Brink, "test.ink", &patched);
         let file = after.file_id("test.ink").expect("file id");
-        let diags = after.db().diagnostics(file).expect("diagnostics");
+        let diags = after.diagnostics(file).expect("diagnostics");
         assert!(
             diags.iter().all(|d| d.code != DiagnosticCode::E176),
             "{diags:?}"
@@ -360,7 +362,7 @@ mod tests {
         let file = session.file_id("test.ink").expect("file id");
         let off =
             u32::try_from(src.find("accuse(\"Hastings\")").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         assert!(fixes_at(&cx, file, off).is_empty());
     }
 
@@ -372,7 +374,7 @@ mod tests {
         let session = session_with(brink_db::Dialect::Brink, "test.brink", src);
         let file = session.file_id("test.brink").expect("file id");
         let off = u32::try_from(src.find("greet(\"Al\"").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, file, off);
         assert_eq!(
             fixes.len(),
@@ -395,7 +397,7 @@ mod tests {
         let file = session.file_id("test.brink").expect("file id");
         let off =
             u32::try_from(src.find("accuse(\"Hastings\"").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, file, off);
         assert_eq!(
             fixes.len(),
@@ -428,7 +430,7 @@ mod tests {
         let session = session_with(brink_db::Dialect::Brink, "test.ink", &src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("greet(\"Al\"").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         assert!(fixes_at(&cx, file, off).is_empty());
     }
 
@@ -439,7 +441,7 @@ mod tests {
         let session = session_with(brink_db::Dialect::Brink, "test.brink", src);
         let file = session.file_id("test.brink").expect("file id");
         let off = u32::try_from(src.find("greet(\"Al\"").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         assert!(fixes_at(&cx, file, off).is_empty());
     }
 
@@ -460,11 +462,11 @@ mod tests {
         ] {
             let session = session_with(brink_db::Dialect::Brink, path, src);
             let file = session.file_id(path).expect("file id");
-            let diagnostics = session.db().diagnostics(file).expect("diagnostics");
+            let diagnostics = session.diagnostics(file).expect("diagnostics");
             let codes: Vec<_> = diagnostics.iter().map(|d| d.code).collect();
             assert!(codes.contains(&DiagnosticCode::E031), "{path}: {codes:?}");
             let off = u32::try_from(src.find("f(1, 2)").expect("cursor site")).expect("fits");
-            let titles: Vec<_> = fixes_at(&FixCx::new(session.db()), file, off)
+            let titles: Vec<_> = fixes_at(&FixCx::new(&session), file, off)
                 .into_iter()
                 .map(|fix| fix.title)
                 .collect();
@@ -479,7 +481,7 @@ mod tests {
         let session = session_with(brink_db::Dialect::Brink, "test.ink", &src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("greet(\"Al\"").expect("cursor site")).expect("fits");
-        let fixes = fixes_at(&FixCx::new(session.db()), file, off);
+        let fixes = fixes_at(&FixCx::new(&session), file, off);
         assert_eq!(fixes.len(), 1);
         assert_eq!(applied(&src, &fixes[0]), src.replace("\"Al\", ", ""));
     }
@@ -498,7 +500,7 @@ mod tests {
         let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("heal(hp, hp").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         assert!(fixes_at(&cx, file, off).is_empty());
     }
 
@@ -515,7 +517,7 @@ mod tests {
         let session = session_with(brink_db::Dialect::Brink, "test.ink", &src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("shout(\"extra\")").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, file, off);
         assert_eq!(fixes.len(), 1);
         let patched = applied(&src, &fixes[0]);
@@ -532,7 +534,7 @@ mod tests {
             "trimmed source must still parse cleanly: {:?}",
             parse.errors()
         );
-        let diags = after.db().diagnostics(after_file).expect("diagnostics");
+        let diags = after.diagnostics(after_file).expect("diagnostics");
         assert!(
             diags.iter().all(|d| d.code != DiagnosticCode::E031),
             "{diags:?}"
@@ -545,7 +547,7 @@ mod tests {
         let session = session_with(brink_db::Dialect::Brink, "test.brink", src);
         let file = session.file_id("test.brink").expect("file id");
         let off = u32::try_from(src.find("shout(\"extra\")").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, file, off);
         assert_eq!(fixes.len(), 1);
         let patched = applied(src, &fixes[0]);
@@ -562,7 +564,7 @@ mod tests {
             "trimmed source must still parse cleanly: {:?}",
             parse.errors()
         );
-        let diags = after.db().diagnostics(after_file).expect("diagnostics");
+        let diags = after.diagnostics(after_file).expect("diagnostics");
         assert!(
             diags.iter().all(|d| d.code != DiagnosticCode::E031),
             "{diags:?}"
@@ -577,7 +579,7 @@ mod tests {
         let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("target.stitch.lbl").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, file, off);
         assert_eq!(
             fixes.len(),
@@ -599,7 +601,7 @@ mod tests {
             "trimmed source must still parse cleanly: {:?}",
             parse.errors()
         );
-        let diags = after.db().diagnostics(after_file).expect("diagnostics");
+        let diags = after.diagnostics(after_file).expect("diagnostics");
         assert!(
             diags.iter().all(|d| d.code != DiagnosticCode::E176),
             "{diags:?}"
@@ -616,7 +618,7 @@ mod tests {
         let file = session.file_id("test.ink").expect("file id");
         let off =
             u32::try_from(src.find("accuse(\"Hastings\"").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, file, off);
         assert_eq!(
             fixes.len(),
@@ -638,7 +640,7 @@ mod tests {
         let session = session_with(brink_db::Dialect::Brink, "test.brink", src);
         let file = session.file_id("test.brink").expect("file id");
         let off = u32::try_from(src.find("options(\"gold\"").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, file, off);
         assert_eq!(
             fixes.len(),
@@ -664,7 +666,7 @@ mod tests {
         let file = session.file_id("test.ink").expect("file id");
         let off =
             u32::try_from(src.find("accuse(\"Hastings\"").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, file, off);
         assert_eq!(
             fixes.len(),
@@ -686,7 +688,7 @@ mod tests {
         let session = session_with(brink_db::Dialect::Brink, "test.ink", src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("b(5, 3)").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(session.db());
+        let cx = FixCx::new(&session);
         let fixes = fixes_at(&cx, file, off);
         assert_eq!(
             fixes.len(),

@@ -199,7 +199,7 @@
     "auto_import_apply_include_doc:unknown-handle": "unknown document handle",
     "auto_import_include_doc:unknown-handle": "unknown document handle",
     "compile_ink_json:missing-entry": "there is no file `ghost.ink`",
-    "compile_project:missing-entry": "entry file not found in session: ghost.ink",
+    "compile_project:missing-entry": "there is no file `ghost.ink`",
     "delete_symbol:missing-file": "source knot not found",
     "delete_symbol:missing-stitch-in-knot": "stitch 'nowhere' not found in knot",
     "delete_symbol:missing-symbol": "source knot not found",

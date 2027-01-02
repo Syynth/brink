@@ -382,9 +382,6 @@ the one that uses both (`brink-driver`'s `RealFs::list`).
 - **How strict this run is**, `[lints]` and `deny-warnings`, can be changed by a
   flag or option, which wins over `brink.toml`.
 
-The studios' session doesn't follow the first rule yet: there,
-`setLanguageDialect(...)` and `setTypePolicy(...)` win over `brink.toml`.
-
 `[project] entry` (issue #2331, ruled 2026-08-07 "`[project] entry` beats
 `mountStudio`'s `entryFile`") is the one key that wins over the program, on
 the one mount that honors it: a `brink.toml` naming a valid `entry` wins
@@ -395,10 +392,9 @@ fallback for a configless project (no `brink.toml`, or one that doesn't set
 
 | Source | Wins over |
 |--------|-----------|
-| `--dialect brink` / `--types strict` (CLI flag), `initializationOptions.dialect`/`.types` (`brink-lsp`) | defaults; has to match `brink.toml` |
+| `--dialect brink` / `--types strict` (CLI flag), `initializationOptions.dialect`/`.types` (`brink-lsp`), `setLanguageDialect(...)` / `setTypePolicy(...)` (wasm editor session) | defaults; has to match `brink.toml` |
 | `--deny`/`--warn`/`--allow <CODE>` / `-D warnings` (`brink compile`/`brink ide`, CLI flag actually passed) | `brink.toml`, defaults |
 | `initializationOptions.lints`/`.denyWarnings` (`brink-lsp`, key actually set at `initialize`) | `brink.toml`, defaults |
-| `setLanguageDialect(...)` / `setTypePolicy(...)` (explicit call) | `brink.toml`, defaults |
 | `setLintOverrides(...)` / `setDenyWarningsOverride(...)` (wasm editor session, explicit call) | `brink.toml`, defaults |
 | `BrinkPlugin::with_config(...)` / `BrinkAssetsPlugin::with_config(...)` (`bevy-brink`, field actually set — reaches `InkLoader` and `compile_story_inline`) | `brink.toml`, defaults; `dialect` and `types` have to match `brink.toml` |
 | `brink.toml`'s `[project] dialect`/`types` | defaults only |
@@ -489,11 +485,10 @@ fallback for a configless project (no `brink.toml`, or one that doesn't set
   for (const w of warnings) console.warn(w);
   ```
 
-  Call `discoverProjectConfig` once, after the project's files are loaded
-  and before any explicit `setLanguageDialect`/`setTypePolicy` call — a
-  field the session already has an explicit value for is left untouched, so
-  a later explicit call always wins over an earlier `discoverProjectConfig`,
-  matching the CLI's flag precedence. Returns `[]` (never throws) when no
+  Call `discoverProjectConfig` once, after the project's files are loaded. If
+  the host also calls `setLanguageDialect`/`setTypePolicy` and the file says
+  something else, the file is used, the difference is among the warnings and
+  nothing compiles until the two agree. Returns `[]` (never throws) when no
   `brink.toml` is found anywhere from the entry's directory up to the tree
   root.
 

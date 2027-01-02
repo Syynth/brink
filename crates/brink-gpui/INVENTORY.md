@@ -39,7 +39,7 @@ Legend — **kind**:
 expose it (a `QueryKind` plus the UI);
 **engine gap** = the shared layer lacks the concept, so the port needs
 engine work first (and by the layering ruling, that work goes below
-`IdeSession`, never into `app/`). Toolkit work in the `gpui-kit` fork
+`brink-web`, never into `app/`). Toolkit work in the `gpui-kit` fork
 counts here too ("Per-editor presentation goes into the gpui-kit fork, not
 around it", 2026-10-03);
 **open ruling** = blocked on a decision an agent must not make (§6);
@@ -171,7 +171,7 @@ smart Home; paste re-indent; text zoom (⌘= ⌘- ⌘0).
 | Colour swatch picker | **unverified** | web | #3645 | The 2026-09-07 row said clicking a swatch opens the kit's picker; #3645 says the kit paints the literal with no clickable swatch or tooltip. Not driven in this audit. |
 | Structural rails (HIR overlay) and the rail tooltip | parity gap | web | #3646 | `ink-editor/src/hir-overlay.ts`. Styling only (no widgets), per `EDITOR-SWEEP.md`. |
 | Out-of-scope banner with *Add INCLUDE*, and the "file not analyzed" note | parity gap | web | no issue | `studio-ui/src/InkFileDocument.tsx` (`isOutOfScope`, per-file dismissal ruled 2026-08-28). The Binder dims such files; the editor says nothing. |
-| Out-of-scope completions that insert the `INCLUDE` | engine gap | web | no issue | Lives in `crates/brink-web/src/editor/completion.rs`, i.e. ABOVE `IdeSession`: another member of the stranded set (layering ruling 2026-09-04). It has to move down before the native worker can offer it. |
+| Out-of-scope completions that insert the `INCLUDE` | engine gap | web | no issue | Lives in `crates/brink-web/src/editor/completion.rs`, i.e. ABOVE `brink-ide`: another member of the stranded set (layering ruling 2026-09-04). It has to move down before the native worker can offer it. |
 | Screenplay editing keys (Enter/Backspace/Delete on `@Name:<>` cue lines) | parity gap | web | no issue | `ink-editor/src/keybindings.ts` `handleKey`. Applies wherever the at-cue dialect is on, so `.ink` too. |
 | Inline element picker (⌥↩, `editor.insertElement`) | parity gap | web | no issue | The conversion itself is built (`QueryKind::ConvertLine`); the picker is not. |
 | Screenplay depth widgets; hanging indent past a sigil | engine gap (kit) | web | no issue | The web uses replace/widget decorations; the kit's wrap indent is whitespace-only. Sigil *hiding* is a ruled drop (§4). |
@@ -222,7 +222,7 @@ leaves its state readable.
 | Breakpoint enable/disable checkbox; disable-all | parity gap | web | no issue | `studio-ui/src/DebuggerPanel.tsx`. |
 | Flows section, interactive frames (select a frame, scope its locals, band it in the editor), step-diff highlight | parity gap | web | no issue | Same panel (W8/#3301). |
 | Live value editing (W16, paused, scalars only) | parity gap | web | no issue | |
-| Watch expressions (W17) | engine gap | web | no issue | The web evaluates through `crates/brink-web/src/speculation.rs`, named in the 2026-09-04 stranded set. It must move below `IdeSession` first. |
+| Watch expressions (W17) | engine gap | web | no issue | The web evaluates through `crates/brink-web/src/speculation.rs`, named in the 2026-09-04 stranded set. It must move below `brink-web` first. |
 | F5/F10/F11 on a real macOS keyboard | done | — | #3594 | Tried 2026-12-02 with standard F-keys on: F5, F9, F10, shift-F12 work. F11 is macOS's Show Desktop, so Step Instruction is F7 on macOS (ruled 2026-12-02). |
 
 ### Program Explorer (`model/src/program.rs`, `app/src/program.rs`, `treemap.rs`)
@@ -404,10 +404,10 @@ studio UI on the web either, #2377).
   root `exclude`, and every PR gates by hand. Ruled 2026-12-01: Linux
   tests on every PR touching it, plus a required macOS lane that opens a
   real Metal window (§6, item 3).
-- **The editor acceptance gate has not moved down** onto `IdeSession`, which
+- **The editor acceptance gate has not moved down** onto `LiveProject`, which
   the 2026-09-04 layering ruling requires. It still lives in
   `crates/brink-web/src/editor/acceptance_gate.rs`.
-- **The stranded set is not empty.** Above `IdeSession`, in `brink-web`:
+- **The stranded set is not empty.** Still in `brink-web`:
   `speculation.rs` (blocks watch expressions) and out-of-scope completion
   in `editor/completion.rs` (blocks auto-`INCLUDE`). `program_model` and
   drafts have moved down.

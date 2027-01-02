@@ -5,18 +5,28 @@
 // functions are not covered by clippy.toml's test carve-out.
 #![allow(clippy::expect_used)]
 
-use brink_db::Dialect;
+use brink_db::{Change, Dialect, Found, LiveProject};
+use brink_environment::OptionOverrides;
 use brink_ide::rename::rename;
-use brink_ide::session::IdeSession;
 
 fn renamed(source: &str, at: &str, to: &str) -> String {
-    let mut session = IdeSession::new();
-    session.set_language_dialect(Dialect::Brink);
-    let id = session.update_and_analyze("story.ink", source.to_owned());
-    let analysis = session.analysis().expect("analysis");
+    let mut project = LiveProject::new();
+    project.apply([
+        Change::Overrides(OptionOverrides {
+            dialect: Some(Dialect::Brink),
+            ..OptionOverrides::default()
+        }),
+        Change::OnDisk {
+            path: "story.ink".to_owned(),
+            found: Found::Text(source.to_owned()),
+        },
+    ]);
+    project.load(|_| Found::Missing);
+    let db = project.db();
+    let id = db.file_id("story.ink").expect("is open");
     let at = source.find(at).expect("is in the story");
     let at = u32::try_from(at).expect("is a short story").into();
-    let result = rename(session.db(), analysis, id, at, to).expect("can be renamed");
+    let result = rename(db, db.analysis(), id, at, to).expect("can be renamed");
     let mut edits = result.edits;
     edits.sort_by_key(|edit| std::cmp::Reverse(edit.range.start()));
     let mut text = source.to_owned();

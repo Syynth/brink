@@ -58,8 +58,8 @@ flowchart TD
 | the directive or annotation at a position | a formatted file |
 
 **What this enforces.** `brink-ide` can't name a parser or a frontend, because it
-doesn't depend on one. `scripts/check-layers.mjs` keeps it that way. `IdeSession`
-also stops handing out syntax trees, which is how `brink-web` and `brink-gpui` get
+doesn't depend on one. `scripts/check-layers.mjs` keeps it that way. The project also
+stops handing out syntax trees, which is how `brink-web` and `brink-gpui` get
 them today. Two things are left to review: a decision that slips into a tools
 crate, and a new `if` on the language.
 
