@@ -294,8 +294,7 @@ ancestor directories, so a non-repository tree (no VCS at all, hence no
 either. Either way, a `brink.toml` that lives outside the bound is never
 picked up by these mounts, even by accident — but it isn't treated as
 silently as if it didn't exist: discovery reports it back as a warning
-(logged by `brink-lsp`; returned alongside the result by
-`brink_project_config::load_from_entry`), naming the skipped file so an
+(shown by `brink compile`; logged by `brink-lsp`), naming the skipped file so an
 author can tell why it wasn't applied.
 
 The virtual mounts have no filesystem or `.git` to bound against, so each is
@@ -371,7 +370,7 @@ Both the escape hatch and the diagnostic live once, as opt-in builders
 every native discovery traversal goes through — so a *new* traversal never
 has to reimplement the pruning policy itself. Each builder is opt-in per
 traversal; `brink compile`, `brink ide` and `brink-lsp` all open a project through
-the one that uses both (`brink-driver`'s `RealFs::list`).
+the one that uses both (`brink_compiler::project::ProjectFolder`).
 
 ## Precedence
 
@@ -521,38 +520,20 @@ fallback for a configless project (no `brink.toml`, or one that doesn't set
 
 ## Driving the compiler as a library
 
-`AnalysisOptions` itself has no notion of a config file — it's the plain
-input every mount eventually builds. If you're driving `brink-compiler`
-directly (not through the CLI), read and apply `brink.toml` with
-`brink-project-config`:
+`compile_path` compiles the same way `brink compile` does: it finds the
+`brink.toml` and applies it. `OptionOverrides` is what a command's flags are, for
+settings of your own:
 
 ```rust,no_run
 # extern crate brink_compiler;
-# extern crate brink_project_config;
 use std::path::Path;
-use brink_compiler::{AnalysisOptions, compile_path_with_options};
+use brink_compiler::{LintLevel, OptionOverrides, compile_path_with_options};
 
-let entry = Path::new("story.ink");
-let (loaded, discovery_warnings) = brink_project_config::load_from_entry(entry)?;
-// A `brink.toml` the bounded discovery walk stepped over (a workspace/git
-// boundary, or the ancestor-depth cap for a VCS-less tree) is reported here
-// rather than silently ignored — never applied, but worth telling the
-// author about (issue #1435).
-for warning in &discovery_warnings {
-    eprintln!("{warning}");
-}
-let mut options = AnalysisOptions::default();
-if let Some(loaded) = loaded {
-    for warning in &loaded.warnings {
-        eprintln!("{warning}");
-    }
-    let (from_file, warnings) = AnalysisOptions::from_config(&loaded.config);
-    for warning in &warnings {
-        eprintln!("{warning}");
-    }
-    options = from_file;
-}
-let output = compile_path_with_options(entry, options)?;
+let options = OptionOverrides {
+    lints: [("E014".to_owned(), LintLevel::Deny)].into(),
+    ..OptionOverrides::default()
+};
+let output = compile_path_with_options(Path::new("story.ink"), options)?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 

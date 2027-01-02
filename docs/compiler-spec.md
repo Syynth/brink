@@ -1,6 +1,6 @@
 # brink compiler specification
 
-`brink-compiler` turns `.ink` source text into `.inkb` bytecode through a multi-pass pipeline. It depends on `brink-driver` (pipeline orchestration) and `brink-codegen-inkb` (bytecode emission). The driver in turn composes `brink-db` (incremental file caching), `brink-ir` (HIR and LIR lowering), and `brink-analyzer` (semantic analysis). See [format-spec](format-spec.md) for the types and file formats the compiler produces, [brink-driver-spec](brink-driver-spec.md) for the orchestration layer, and [brink-ide-spec](brink-ide-spec.md) for the IDE query layer.
+`brink-compiler` turns `.ink` source text into `.inkb` bytecode through a multi-pass pipeline. It opens a project in `brink-db` and asks it for the story. `brink-db` runs the passes, from `brink-ir` (HIR and LIR lowering), `brink-analyzer` (semantic analysis) and `brink-codegen-inkb` (bytecode emission), and keeps their results. See [format-spec](format-spec.md) for the types and file formats the compiler produces, [live-project-plan](live-project-plan.md) for how a project is opened and kept, and [brink-ide-spec](brink-ide-spec.md) for the IDE query layer.
 
 ## Compilation pipeline
 
@@ -8,13 +8,13 @@ The pipeline is organized as a sequence of passes:
 
 ```
 Pass 1:  Parse + Lower    (brink-syntax, brink-ir::hir)  per-file     → HIR + SymbolManifest + diagnostics
-Pass 2:  Discover          (brink-driver)                 cross-file   → resolved INCLUDE graph
-Pass 3:  Analyze           (brink-driver → brink-analyzer) cross-file  → SymbolIndex + ResolutionMap + diagnostics
+Pass 2:  Load              (brink-db)                     cross-file   → resolved INCLUDE graph
+Pass 3:  Analyze           (brink-db → brink-analyzer)  cross-file     → SymbolIndex + ResolutionMap + diagnostics
 Pass 4:  LIR Lower         (brink-ir::lir)                whole-program → Program (container tree + definitions)
 Pass 5:  Codegen           (brink-codegen-inkb)           per-container → StoryData (bytecode + tables)
 ```
 
-`brink-driver` orchestrates passes 2–3 and diagnostic collection. `brink-db` caches pass 1 results per file with incremental knot-level re-lowering. The LSP and compiler both use `brink-driver` for orchestration; the LSP additionally uses `brink-ide` for interactive queries (goto-def, hover, completions, etc.). The compiler runs all 5 passes.
+`brink-db` runs all of them as cached queries, and lowers only the changed knots of a file again. The LSP and the compiler both hold a `brink_db::LiveProject`; the LSP additionally uses `brink-ide` for interactive queries (goto-def, hover, completions, etc.). The compiler runs all 5 passes.
 
 One backend consumes the LIR:
 - **Bytecode backend** (`brink-codegen-inkb`): linearizes to opcodes + line tables → `.inkb`
@@ -129,12 +129,12 @@ The weave folder (`fold_weave`) converts a flat stream of `WeaveItem`s (choices,
 - **No container boundary decisions** — the HIR has knots, stitches, choices, gathers as semantic nodes; LIR lowering decides which become bytecode containers
 - **No temp slot allocation** — handled by LIR lowering
 
-### Pass 2: Discover (brink-driver)
+### Pass 2: Load (brink-db)
 
 - **Input:** entry file path + `read_file` callback
 - **Output:** fully populated `ProjectDb` with all reachable files parsed and lowered
 
-`brink-driver::Driver::discover()` performs BFS INCLUDE resolution starting from the entry file — each discovered file is parsed and lowered (pass 1) via `ProjectDb::set_file()`, and its INCLUDE declarations are followed transitively. As in ink, every path starts at the folder of the entry file, whichever file the INCLUDE is in (#3837); `ProjectDb::main_path` gives the file it starts at where no entry is set. Include path resolution is string-based (splits on `/`), not `std::path`-based, since ink uses `/` as path separator universally.
+A `LiveProject` lists the files it needs: the entry file, `brink.toml`, and every file that a loaded file `INCLUDE`s. Whoever holds it reads them (`LiveProject::load`) until nothing is missing. As in ink, every path starts at the folder of the entry file, whichever file the INCLUDE is in (#3837); `ProjectDb::main_path` gives the file it starts at where no entry is set. Include path resolution is string-based (splits on `/`), not `std::path`-based, since ink uses `/` as path separator universally.
 
 `ProjectDb` is the stateful, incremental cache used by both the compiler (one-shot) and LSP (long-lived). It caches:
 - Parsed CST (rowan green tree) per file
@@ -142,14 +142,14 @@ The weave folder (`fold_weave`) converts a flat stream of `WeaveItem`s (choices,
 - Per-file diagnostics (parse errors + HIR lowering diagnostics)
 - Suppression directives per file
 
-For the compiler, `driver.discover()` is a single call that loads the entire project. For the LSP, `db.set_file()` / `db.update_file()` updates a single file incrementally — only changed knots are re-lowered (detected via rowan green node identity), and the INCLUDE graph is updated. See [brink-driver-spec](brink-driver-spec.md) for the full orchestration API.
+For the compiler, `brink_compiler::project::open` is a single call that loads the entire project. In the LSP, an edit is a `Change` to one file — only changed knots are re-lowered (detected via rowan green node identity). See [live-project-plan](live-project-plan.md).
 
-### Pass 3: Analyze (brink-driver → brink-analyzer)
+### Pass 3: Analyze (brink-db → brink-analyzer)
 
 - **Input:** `Vec<(FileId, &HirFile, &SymbolManifest)>` from all files
 - **Output:** `AnalysisResult { index: SymbolIndex, resolutions: ResolutionMap, diagnostics: Vec<Diagnostic> }`
 
-`brink-driver` orchestrates analysis via `Driver::analyze()`, which calls `brink_analyzer::analyze()` on the cached HIR/manifest data. Analysis performs three responsibilities in sequence:
+`brink-db` calls the functions of `brink-analyzer` on the cached HIR/manifest data. Analysis performs three responsibilities in sequence:
 
 1. **Merge manifests** (`manifest::merge_manifests`) — merge per-file symbol manifests into a unified `SymbolIndex`. A second declaration with the same name in the same story is a duplicate (E022/E023/E026), and the index keeps the first. Which files make up a story is an input (`Stories`): one folder can hold several. Names that shadow built-in functions emit E035 — see [E035](diagnostics/E035.md) for which symbol kinds shadow at which positions, including the call-site divergence between a shadowing knot/external (always wins) and a shadowing `VAR`/`CONST` (never wins a real call site).
 2. **Resolve references** (`resolve::resolve_refs`) — name resolution: unresolved `Path` nodes → concrete `DefinitionId`s. Handles scope analysis (temp is function-scoped, VAR/CONST are global). Produces a `ResolutionMap` mapping source ranges to their resolved definitions. Resolution follows ink's hierarchical scoping: local stitches/labels first, then knots, then top-level, then labels by suffix match. Function call arity is checked (E031). A reference whose name also matches a built-in (the classic uppercase ink intrinsics, or the T1b stdlib names) still resolves to a real declared symbol first when one exists — the builtin-name check is a fallback tried only once every declared-symbol lookup has already failed, never a precondition on doing the lookup at all (issue #2856), per the "rules attach to resolved definitions, never names" ruling below. The reserved-name set itself is defined once, in `brink-ir` (`brink_ir::lir::is_builtin_function`/`is_t1b_stdlib_name`, Pass 4's "Built-in function recognition" below) — `resolve::is_builtin_function`/`is_t1b_stdlib_name` delegate to it rather than keeping their own copy, per the 2026-03-06 decision-log ruling and issue #2863.
@@ -159,7 +159,7 @@ For the compiler, `driver.discover()` is a single call that loads the entire pro
    - E033: unreachable code after divert/return/tunnel (warning)
    - E034: choice set consisting entirely of fallback choices (warning)
 
-After analysis, `brink-driver::Driver::collect_diagnostics()` gathers both per-file lowering diagnostics and cross-file analysis diagnostics, applies suppression directives (`brink-disable`, `brink-expect`, and the native-dialect declaration-scoped `@[allow(…)]` annotation), and partitions into errors and warnings. See [brink-driver-spec](brink-driver-spec.md).
+After analysis, `LiveProject::compile` gathers both per-file lowering diagnostics and cross-file analysis diagnostics, applies suppression directives (`brink-disable`, `brink-expect`, and the native-dialect declaration-scoped `@[allow(…)]` annotation), and partitions into errors and warnings.
 
 ### Pass 4: LIR Lower (brink-ir::lir)
 
@@ -342,7 +342,7 @@ See [intl-spec](intl-spec.md) for full details on the localization pipeline, lin
 
 Thin protocol adapter over `brink-ide`. The LSP owns concurrency (tokio, Arc/Mutex, debounced background analysis) and protocol handling (tower-lsp). All IDE intelligence lives in `brink-ide`, which the LSP calls and converts results to LSP types. See [brink-ide-spec](brink-ide-spec.md).
 
-The LSP holds a long-lived `ProjectDb`, updates incrementally on file edits (per-knot re-lowering via green node identity), and serves queries against cached analysis results. The compiler creates a one-shot `Driver`, discovers all files, and runs the full pipeline.
+The LSP holds a long-lived `LiveProject`, updates incrementally on file edits (per-knot re-lowering via green node identity), and serves queries against cached analysis results. The compiler opens one, compiles it and drops it.
 
 Implemented features:
 - Diagnostics (streamed on every change, with suppression directives)

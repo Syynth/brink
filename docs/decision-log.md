@@ -6864,3 +6864,12 @@
 - **Only within one story:** a name is taken if one main file `INCLUDE`s both places, or if both are in `.brink` modules (`Stories`). One folder can hold several stories, and the editor has all of them open at once. An error there for a name from another story would stop a good story from compiling.
 - **E206 only checks `dialect = "strict-ink"`.** Other `.ink` files aren't meant for ink's compiler, and eight of this repo's own stories name a parameter like a `VAR`.
 - **Stricter than ink on purpose:** a label directly in knot `a` can't have the name of a stitch of `a`, because both would be `a.b`, which a saved game uses to find its place. A `VAR` and a `CONST` can't share a name, where ink drops the `VAR` without a message.
+
+## There is one way to compile a story, and a check keeps it that way
+- **WHEN:** 2027-01-02
+- **PROJECT:** brink
+- **SYSTEM:** brink-compiler, brink-db, brink-test-harness, `scripts/check-layers.mjs`
+- **SCOPE:** moderate
+- **WHAT:** The last step of `docs/live-project-plan.md`. `compile_path`, `compile_path_with_options`, `compile` and `compile_with_options` in `brink-compiler` open a project and compile it like `brink compile` does. They used to be a route of their own, which only the tests could call (the `test-util` feature). `brink-driver`, that feature and the analysis of a part of a project (`subset_analysis_query`) are deleted. `check-layers.mjs` fails if a crate other than `brink-db` generates code or makes a `ProjectDb` outside its tests.
+- **WHY:** The ink test suite tested code that no program ran, so a mistake in the real route could pass it. The book already told people to call `compile_path` (#2175).
+- **What changes for a caller:** these functions read `brink.toml`, and a `.brink` story has the standard library. An `INCLUDE` of a file outside the project's folder is an error, a missing or circular one is a diagnostic on its line (E202, E203), and a missing main file is `CompileError::Blocked`. A test that needs a setting which disagrees with `brink.toml` changes the file.

@@ -2,7 +2,7 @@
 
 brink-studio is a standalone, pro-grade ink story editor with a screenplay-mode editing experience, built on CodeMirror 6 with a Rust/wasm backend (`brink-ide`). It ships as both a standalone web application (like Inky, but better) and a reusable component library that can be embedded in host applications like s92-studio.
 
-See also: [brink-ide-spec](brink-ide-spec.md) (the query layer powering IDE features), [brink-driver-spec](brink-driver-spec.md) (pipeline orchestration), [compiler-spec](compiler-spec.md) (compilation pipeline), [runtime-spec](runtime-spec.md) (story execution).
+See also: [brink-ide-spec](brink-ide-spec.md) (the query layer powering IDE features), [compiler-spec](compiler-spec.md) (compilation pipeline), [runtime-spec](runtime-spec.md) (story execution).
 
 ## Motivation
 
@@ -82,7 +82,7 @@ The same components that make up the standalone app are individually exportable 
 │    - brink-compiler (ink source → bytecode)                     │
 │    - brink-runtime (bytecode execution)                         │
 ├─────────────────────────────────────────────────────────────────┤
-│  brink-syntax / brink-ir / brink-analyzer / brink-driver         │
+│  brink-syntax / brink-ir / brink-analyzer / brink-db             │
 │  (consumed transitively through brink-ide and brink-compiler)   │
 └─────────────────────────────────────────────────────────────────┘
 ```

@@ -24,10 +24,9 @@ brink is organized as a Cargo workspace with strict dependency rules. The centra
 | `brink-frontend-native` | `crates/internal/brink-frontend-native/` | Lowers `.brink` to HIR, and prints HIR as `.brink` |
 | `brink-source-info` | `crates/internal/brink-source-info/` | What an editor shows for each line and token |
 | `brink-analyzer` | `crates/internal/brink-analyzer/` | Cross-file semantic analysis, symbol resolution |
-| `brink-driver` | `crates/internal/brink-driver/` | Pipeline orchestration: file discovery + cross-file analysis |
 | `brink-codegen-inkb` | `crates/internal/brink-codegen-inkb/` | Bytecode codegen: LIR to `StoryData` |
 | `brink-format` | `crates/internal/brink-format/` | Binary interface between compiler and runtime |
-| `brink-db` | `crates/internal/brink-db/` | Incremental project database, file discovery |
+| `brink-db` | `crates/internal/brink-db/` | The open project: its files, and cached queries over them |
 | `brink-source-tree` | `crates/internal/brink-source-tree/` | `SourceTree` trait: host-agnostic seam for enumerating/reading `.brink` source files |
 | `brink-tools-ink` | `crates/internal/brink-tools-ink/` | The parts of the editor tools that read and write `.ink` text: its formatter |
 | `brink-tools-native` | `crates/internal/brink-tools-native/` | The same for `.brink` |
