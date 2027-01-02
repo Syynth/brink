@@ -357,13 +357,43 @@ fn try_recognize_template(content: &hir::Content, _ctx: &LowerCtx<'_>) -> bool {
 
 fn is_template_admissible(parts: &[hir::ContentPart]) -> bool {
     parts.iter().all(|p| match p {
-        hir::ContentPart::Text(_) | hir::ContentPart::Interpolation(_) => true,
+        hir::ContentPart::Text(_) => true,
+        hir::ContentPart::Interpolation(expr) => !can_divert(expr),
         hir::ContentPart::Span(span) => is_template_admissible(&span.children),
         hir::ContentPart::Glue
         | hir::ContentPart::Spring
         | hir::ContentPart::InlineConditional(_)
         | hir::ContentPart::InlineSequence(_) => false,
     })
+}
+
+/// Whether a string in `expr` has a divert in it, as in `"q {x:-> k} r"`.
+///
+/// A template is printed after all of its values are worked out. A divert in
+/// one of them leaves before that, and the text before the value would be
+/// lost (issue #3958). ink prints that text first.
+fn can_divert(expr: &hir::Expr) -> bool {
+    struct Diverts(bool);
+
+    impl hir::visit::HirVisitor for Diverts {
+        fn enter_stmt(&mut self, stmt: &hir::Stmt) {
+            self.0 |= matches!(
+                stmt,
+                hir::Stmt::Divert(_)
+                    | hir::Stmt::TunnelCall(_)
+                    | hir::Stmt::ThreadStart(_)
+                    | hir::Stmt::Return(_)
+            );
+        }
+
+        fn visit_exprs(&self) -> bool {
+            true
+        }
+    }
+
+    let mut diverts = Diverts(false);
+    hir::visit::walk_expr(expr, &mut diverts);
+    diverts.0
 }
 
 fn content_has_span_or_interpolation(parts: &[hir::ContentPart]) -> bool {

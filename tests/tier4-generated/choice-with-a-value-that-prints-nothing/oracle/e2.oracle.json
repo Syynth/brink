@@ -1,0 +1,56 @@
+{
+  "steps": [
+    {
+      "text": "",
+      "tags": [],
+      "outcome": {
+        "Choices": {
+          "presented": [
+            {
+              "text": "Hi  b",
+              "index": 0,
+              "tags": []
+            },
+            {
+              "text": "Hi  there",
+              "index": 1,
+              "tags": []
+            },
+            {
+              "text": "One   two",
+              "index": 2,
+              "tags": []
+            },
+            {
+              "text": "Go  on",
+              "index": 3,
+              "tags": []
+            }
+          ],
+          "selected": 2
+        }
+      },
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "One two\n",
+      "tags": [],
+      "outcome": "Ended",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    }
+  ],
+  "outcome": "Ended",
+  "choice_path": [
+    2
+  ],
+  "initial_state": {
+    "variables": {
+      "e": ""
+    },
+    "turn_index": 0
+  }
+}
