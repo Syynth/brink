@@ -361,7 +361,7 @@ pub(crate) fn error_json(msg: &str) -> String {
 #[cfg(test)]
 mod refusal_shape {
     use super::{AutoImportJs, dir_error_json, error_json};
-    use crate::compile::CompileResult;
+    use crate::compile::{CompileResult, InkJsonResult};
     use crate::editor::EditorSession;
 
     const FIXTURE: &str = include_str!("../fixtures/refusal-shapes.json");
@@ -423,6 +423,13 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
             error: Some(REFUSAL_MSG.to_owned()),
         };
         let compile_json = serde_json::to_string(&compile).expect("CompileResult serializes");
+        let ink_json = InkJsonResult {
+            ok: false,
+            ink_json: None,
+            warnings: Vec::new(),
+            error: Some(REFUSAL_MSG.to_owned()),
+        };
+        let ink_json = serde_json::to_string(&ink_json).expect("InkJsonResult serializes");
         serde_json::json!({
             "$comment": COMMENT,
             "error": REFUSAL_MSG,
@@ -430,6 +437,7 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
                 "AutoImportJs": parse(&auto_import_json),
                 "CompileResult": parse(&compile_json),
                 "DirMoveResultJs": parse(&dir_error_json(REFUSAL_MSG)),
+                "InkJsonResult": parse(&ink_json),
                 "StructuralResultJs": parse(&error_json(REFUSAL_MSG)),
             },
             "messages": driven_messages(),
@@ -1011,6 +1019,10 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
             "compile_project:missing-entry": refusal_message(
                 "compile_project (missing entry)",
                 &compile.compile_project("ghost.ink"),
+            ),
+            "compile_ink_json:missing-entry": refusal_message(
+                "compile_ink_json (missing entry)",
+                &crate::compile::compile_ink_json("ghost.ink", r#"{"main.ink":"Hi."}"#),
             ),
         })
     }

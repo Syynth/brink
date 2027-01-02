@@ -11,6 +11,7 @@
 import init, {
   compile as wasmCompile,
   compile_fragment as wasmCompileFragment,
+  compile_ink_json as wasmCompileInkJson,
   program_checksum as wasmProgramChecksum,
   program_model_of as wasmProgramModelOf,
   program_inkt_of as wasmProgramInktOf,
@@ -36,6 +37,7 @@ import * as brinkWebModule from "brink-web";
 
 import type {
   CompileResult,
+  InkJsonResult,
   SemanticToken,
   HirProjection,
   CompletionItem,
@@ -151,6 +153,27 @@ export async function initWasm(
 export function compile(source: string): CompileResult {
   const json = wasmCompile(source);
   return JSON.parse(json) as CompileResult;
+}
+
+/**
+ * Compile a project to ink JSON, the format that ink's own compiler writes, to
+ * play it in an ink runtime such as inkjs.
+ *
+ * `files` has the text of every file of the project by its path, with
+ * `brink.toml` if there is one. `entry` is the path of the main file.
+ *
+ * Only for a story that ink itself could compile: one in `.ink`, in the
+ * `strict-ink` dialect. For any other, `error` says so.
+ *
+ * @experimental The result has only been played in inkjs, and a few stories
+ * play differently there.
+ */
+export function compileInkJson(
+  entry: string,
+  files: Record<string, string>,
+): InkJsonResult {
+  const json = wasmCompileInkJson(entry, JSON.stringify(files));
+  return JSON.parse(json) as InkJsonResult;
 }
 
 /**

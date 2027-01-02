@@ -43,26 +43,29 @@ fn compile_result_json<'a>(
             serde_json::to_string(&resp).unwrap_or_default()
         }
         Err(e) => {
-            let mut diagnostics = Vec::new();
-            let mut error_msg = None;
-
-            match e {
-                brink_compiler::CompileError::Diagnostics(diags) => {
-                    diagnostics = diagnostics_to_js(&diags, options, source_of);
-                }
-                other => {
-                    error_msg = Some(format!("{other}"));
-                }
-            }
-
+            let (warnings, error) = failure_to_js(e, options, source_of);
             let resp = CompileResult {
                 ok: false,
                 story_bytes: None,
-                warnings: diagnostics,
-                error: error_msg,
+                warnings,
+                error,
             };
             serde_json::to_string(&resp).unwrap_or_default()
         }
+    }
+}
+
+/// Why there is no story, as the `warnings` and `error` of a result.
+fn failure_to_js<'a>(
+    error: brink_compiler::CompileError,
+    options: &brink_db::AnalysisOptions,
+    source_of: impl Fn(&str) -> &'a str,
+) -> (Vec<DiagnosticJs>, Option<String>) {
+    match error {
+        brink_compiler::CompileError::Diagnostics(diags) => {
+            (diagnostics_to_js(&diags, options, source_of), None)
+        }
+        other => (Vec::new(), Some(format!("{other}"))),
     }
 }
 
@@ -93,17 +96,18 @@ fn diagnostics_to_js<'a>(
 ///
 /// The settings come back too: the diagnostics are shown with the severity they
 /// have in this project (#1367).
-fn compile_over_tree(
+fn compile_over_tree<T>(
     tree: &InMemory,
     entry: &str,
+    compile: fn(&brink_db::LiveProject) -> Result<T, brink_compiler::CompileError>,
 ) -> (
     brink_db::AnalysisOptions,
-    Result<brink_compiler::CompileOutput, brink_compiler::CompileError>,
+    Result<T, brink_compiler::CompileError>,
 ) {
     match project::open(tree, entry, &OptionOverrides::default()) {
         Ok(project) => {
             let options = project.settings().options.clone();
-            (options, project::compile(&project))
+            (options, compile(&project))
         }
         Err(error) => (brink_db::AnalysisOptions::default(), Err(error.into())),
     }
@@ -116,8 +120,51 @@ pub fn compile(source: &str) -> String {
         "main.ink".to_string(),
         source.to_owned(),
     )]));
-    let (options, result) = compile_over_tree(&tree, "main.ink");
+    let (options, result) = compile_over_tree(&tree, "main.ink", project::compile);
     compile_result_json(&options, result, |_path| source)
+}
+
+/// Compile a project to ink JSON, the format that ink's own compiler writes.
+/// Experimental: see `brink_compiler::project::compile_ink_json`.
+///
+/// `sources_json` is `{ "path": "content", ... }` for every file of the
+/// project, with its `brink.toml` if it has one, and `entry` is the path of the
+/// main file. Returns an [`InkJsonResult`] as JSON.
+#[wasm_bindgen]
+pub fn compile_ink_json(entry: &str, sources_json: &str) -> String {
+    let sources: BTreeMap<String, String> = match serde_json::from_str(sources_json) {
+        Ok(sources) => sources,
+        Err(e) => {
+            let resp = InkJsonResult {
+                ok: false,
+                ink_json: None,
+                warnings: Vec::new(),
+                error: Some(format!("sources decode error: {e}")),
+            };
+            return serde_json::to_string(&resp).unwrap_or_default();
+        }
+    };
+    let tree = InMemory::new(sources.clone());
+    let (options, result) = compile_over_tree(&tree, entry, project::compile_ink_json);
+    let source_of = |path: &str| sources.get(path).map_or("", String::as_str);
+    let resp = match result {
+        Ok(output) => InkJsonResult {
+            ok: true,
+            ink_json: Some(output.json),
+            warnings: diagnostics_to_js(&output.warnings, &options, source_of),
+            error: None,
+        },
+        Err(e) => {
+            let (warnings, error) = failure_to_js(e, &options, source_of);
+            InkJsonResult {
+                ok: false,
+                ink_json: None,
+                warnings,
+                error,
+            }
+        }
+    };
+    serde_json::to_string(&resp).unwrap_or_default()
 }
 
 /// The source-identity checksum of compiled `.inkb` bytes, formatted as
@@ -247,7 +294,7 @@ pub fn compile_fragment(entry: &str, sources_json: &str, synthetic_source: &str)
         .collect();
 
     let tree = InMemory::new(served.clone());
-    let (options, result) = compile_over_tree(&tree, entry);
+    let (options, result) = compile_over_tree(&tree, entry, project::compile);
     compile_result_json(&options, result, |path| {
         served.get(path).map_or("", String::as_str)
     })
@@ -258,6 +305,18 @@ pub(crate) struct CompileResult {
     pub(crate) ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) story_bytes: Option<Vec<u8>>,
+    pub(crate) warnings: Vec<DiagnosticJs>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) error: Option<String>,
+}
+
+/// [`CompileResult`] with ink JSON instead of brink's own format.
+#[derive(Serialize)]
+pub(crate) struct InkJsonResult {
+    pub(crate) ok: bool,
+    /// The text of the JSON file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) ink_json: Option<String>,
     pub(crate) warnings: Vec<DiagnosticJs>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) error: Option<String>,
@@ -794,5 +853,79 @@ mod size_report_tests {
             serde_json::from_str(&super::size_report_of(&bytes).expect("report")).expect("json");
         assert_eq!(report["debug"], 0);
         assert_eq!(report["shipping"], report["total"]);
+    }
+}
+
+#[cfg(test)]
+mod ink_json_tests {
+    use super::compile_ink_json;
+
+    fn compile(entry: &str, files: &serde_json::Value) -> serde_json::Value {
+        let result = compile_ink_json(entry, &files.to_string());
+        serde_json::from_str(&result).expect("valid JSON")
+    }
+
+    #[test]
+    fn a_project_becomes_the_text_of_one_json_file() {
+        let files = serde_json::json!({
+            "main.ink": "INCLUDE there.ink\n-> there\n",
+            "there.ink": "== there\nYou are there.\n-> END\n",
+        });
+        let result = compile("main.ink", &files);
+        assert_eq!(result["ok"], true, "{result}");
+        let text = result["ink_json"].as_str().expect("text");
+        let story: serde_json::Value = serde_json::from_str(text).expect("valid JSON");
+        assert_eq!(story["inkVersion"], 21);
+        assert!(text.contains("^You are there."), "{text}");
+    }
+
+    /// In UTF-16, like every position this crate gives: `é` is two bytes.
+    #[test]
+    fn an_error_says_where_it_is() {
+        let files = serde_json::json!({
+            "main.ink": "INCLUDE other.ink\nHi.\n-> END\n",
+            "other.ink": "== other\né -> nowhere\n",
+        });
+        let result = compile("main.ink", &files);
+        assert_eq!(result["ok"], false, "{result}");
+        assert!(result["ink_json"].is_null(), "{result}");
+        let problem = &result["warnings"][0];
+        assert_eq!(problem["code"], "E024", "{result}");
+        assert_eq!(problem["file"], "other.ink");
+        assert_eq!(
+            (&problem["start"], &problem["end"]),
+            (&14.into(), &21.into())
+        );
+    }
+
+    #[test]
+    fn a_warning_does_not_stop_it() {
+        let tag = "Hello. #mood {true:\n  happy\n  } today\n-> END\n";
+        let result = compile("main.ink", &serde_json::json!({ "main.ink": tag }));
+        assert_eq!(result["ok"], true, "{result}");
+        assert_eq!(result["warnings"][0]["code"], "E205", "{result}");
+    }
+
+    #[test]
+    fn what_is_not_strict_ink_is_refused() {
+        let native = serde_json::json!({ "main.brink": "flow main() {\n  Hi.\n  -> END\n}\n" });
+        let dialect = serde_json::json!({
+            "main.ink": "Hi.\n-> END\n",
+            "brink.toml": "[project]\ndialect = \"brink\"\n",
+        });
+        for (entry, files) in [("main.brink", native), ("main.ink", dialect)] {
+            let result = compile(entry, &files);
+            assert_eq!(result["ok"], false, "{result}");
+            let error = result["error"].as_str().unwrap_or_default();
+            assert!(error.contains("`strict-ink`"), "{result}");
+        }
+    }
+
+    #[test]
+    fn bad_input_is_an_error() {
+        let missing = compile("other.ink", &serde_json::json!({ "main.ink": "Hi.\n" }));
+        assert!(missing["error"].is_string(), "{missing}");
+        let garbage = compile("main.ink", &serde_json::json!([1]));
+        assert!(garbage["error"].is_string(), "{garbage}");
     }
 }

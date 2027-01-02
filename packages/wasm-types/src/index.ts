@@ -30,6 +30,17 @@ export interface CompileResult {
   error?: string;
 }
 
+/** What `compileInkJson` returns. */
+export interface InkJsonResult {
+  ok: boolean;
+  /** The text of the JSON file, for an ink runtime such as inkjs. */
+  ink_json?: string;
+  /** The warnings, or what has to be fixed if `ok` is false. */
+  warnings: Diagnostic[];
+  /** Why there is no JSON, if that isn't in `warnings`. */
+  error?: string;
+}
+
 // ── Semantic tokens ─────────────────────────────────────────────
 
 export interface SemanticToken {

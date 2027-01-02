@@ -41,8 +41,29 @@ Output format is determined by the file extension:
 |-----------|--------|
 | `.inkb` | Binary bytecode (production format) |
 | `.inkt` | Human-readable text dump (debugging) |
+| `.json` | Ink's own format, for an ink runtime ([experimental](#ink-json)) |
 
 When no `-o` flag is given, `.inkt` is printed to stdout.
+
+### Ink JSON
+
+A `.json` file has the format of ink's own compiler, so that an engine with an
+ink runtime can play a story that brink compiled:
+
+```sh
+brink compile story.ink -o story.ink.json
+```
+
+This is experimental:
+
+- It only works for `.ink` in the `strict-ink` dialect. A `.brink` story, or one
+  with `--dialect brink`, is an error.
+- The result has been played in [inkjs](https://github.com/y-lohse/inkjs), but
+  not in ink's C# runtime or its Unity plugin.
+- A few things play differently from a story that ink compiled. The
+  [list](https://github.com/Syynth/brink/blob/main/crates/internal/brink-codegen-json/README.md#what-still-differs)
+  is in the brink repository.
+- `--debug-info` has no effect on it.
 
 ## Examples
 

@@ -85,7 +85,9 @@ enum Commands {
     Compile {
         /// Entry-point .ink file
         input: PathBuf,
-        /// Output file (format inferred from extension, defaults to stdout as .inkt)
+        /// Output file (format inferred from extension, defaults to stdout as
+        /// .inkt). `.json` writes ink's own format. That is experimental, and
+        /// only for `.ink` in the `strict-ink` dialect
         #[arg(short, long)]
         output: Option<PathBuf>,
         /// Compiler dialect (docs/t1b-surface-spec.md §1). `strict-ink`
@@ -561,22 +563,40 @@ fn log_diagnostic(path: &str, d: &brink_compiler::ResolvedDiagnostic) {
 }
 
 /// Compile the project that `main` belongs to, and print what is wrong with it.
-/// Every command that takes a story's source goes through here.
 fn compile_source(
     main: &std::path::Path,
     overrides: &OptionOverrides,
     includes: &IncludeArgs,
 ) -> Result<(LiveProject, brink_format::StoryData), Box<dyn std::error::Error>> {
+    compile_with(main, overrides, includes, |project| {
+        let output = brink_compiler::project::compile(project)?;
+        Ok((output.data, output.warnings))
+    })
+}
+
+/// A compiled story, and the warnings about it.
+type Compiled<T> =
+    Result<(T, Vec<brink_compiler::ResolvedDiagnostic>), brink_compiler::CompileError>;
+
+/// Open the project that `main` belongs to, compile it with `compile`, and
+/// print what is wrong with it. Every command that takes a story's source goes
+/// through here.
+fn compile_with<T>(
+    main: &std::path::Path,
+    overrides: &OptionOverrides,
+    includes: &IncludeArgs,
+    compile: impl FnOnce(&LiveProject) -> Compiled<T>,
+) -> Result<(LiveProject, T), Box<dyn std::error::Error>> {
     let (folder, project) = open_project(main, overrides, includes)?;
     let print = |diagnostics: &[brink_compiler::ResolvedDiagnostic]| {
         for d in diagnostics {
             log_diagnostic(&folder.shown(&d.path), d);
         }
     };
-    match brink_compiler::project::compile(&project) {
-        Ok(output) => {
-            print(&output.warnings);
-            Ok((project, output.data))
+    match compile(&project) {
+        Ok((output, warnings)) => {
+            print(&warnings);
+            Ok((project, output))
         }
         Err(error) => {
             if let brink_compiler::CompileError::Diagnostics(diagnostics) = &error {
@@ -593,12 +613,21 @@ fn run_compile(
     overrides: &OptionOverrides,
     includes: &IncludeArgs,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (project, data) = compile_source(input, overrides, includes)?;
-
     let out_ext = output
         .and_then(|p| p.extension())
         .and_then(|e| e.to_str())
         .unwrap_or("inkt");
+
+    if let Some(path) = output.filter(|_| out_ext == "json") {
+        let (_, json) = compile_with(input, overrides, includes, |project| {
+            let output = brink_compiler::project::compile_ink_json(project)?;
+            Ok((output.json, output.warnings))
+        })?;
+        std::fs::write(path, json)?;
+        return Ok(());
+    }
+
+    let (project, data) = compile_source(input, overrides, includes)?;
 
     if out_ext == "inkb" {
         let mut buf = Vec::new();
@@ -721,12 +750,15 @@ fn run_convert(
     output: Option<&std::path::Path>,
     includes: &IncludeArgs,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let data = load_story_data(input, includes)?;
-
     let out_ext = output
         .and_then(|p| p.extension())
         .and_then(|e| e.to_str())
         .unwrap_or("inkt");
+    if out_ext == "json" {
+        return Err("only `brink compile` can write ink JSON".into());
+    }
+
+    let data = load_story_data(input, includes)?;
 
     if out_ext == "inkb" {
         let mut buf = Vec::new();

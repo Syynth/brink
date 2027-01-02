@@ -1353,6 +1353,12 @@ export class EditorSession {
     return JSON.stringify({ ok: false, warnings, error });
   }
 
+  /** A refused {@link compile_ink_json} (`InkJsonResult`). It is here, beside
+   *  the other refusals, though the function isn't part of a session. */
+  private static inkJsonRefusal(error: string): string {
+    return JSON.stringify({ ok: false, warnings: [], error });
+  }
+
   /**
    * Mock of the real `rename_symbol` op (pure — computes edits, does not
    * mutate the session). Rewrites the symbol's header plus `->`/`<-` diverts
@@ -2705,6 +2711,15 @@ export function setMockCompile(compiler: typeof mockCompile): void {
 
 export function compile(_source: string): string {
   return JSON.stringify({ ok: true });
+}
+
+/** The studio doesn't use it, so this only knows a main file that isn't there. */
+export function compile_ink_json(entry: string, sourcesJson: string): string {
+  const files = JSON.parse(sourcesJson) as Record<string, string>;
+  if (!(entry in files)) {
+    return EditorSession["inkJsonRefusal"](`there is no file \`${entry}\``);
+  }
+  return JSON.stringify({ ok: true, ink_json: "{}", warnings: [] });
 }
 
 /** Deterministic stand-in for the source-identity checksum: a stable hash of

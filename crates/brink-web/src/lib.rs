@@ -2,7 +2,7 @@
 //!
 //! Split by responsibility (issue #651, mechanical — no behavior change):
 //! - [`compile`] — stateless compile entrypoints (`compile`, `compile_fragment`,
-//!   `program_checksum`) and the shared `CompileResult`/`DiagnosticJs` wire types.
+//!   `compile_ink_json`, `program_checksum`) and the shared `CompileResult`/`DiagnosticJs` wire types.
 //! - [`value_marshal`] — `Value`/`Line`/`DebugSnapshot` ↔ JS/JSON marshaling
 //!   shared by every stateful surface below.
 //! - [`external_binding`] — the ink↔JS external-function call boundary
@@ -42,7 +42,7 @@ mod story_runner;
 mod value_marshal;
 
 pub use classifier::ClassifierSession;
-pub use compile::{compile, compile_fragment, program_checksum};
+pub use compile::{compile, compile_fragment, compile_ink_json, program_checksum};
 pub use editor::EditorSession;
 pub use editor_dto::{diagnostic_registry, token_modifier_names, token_type_names};
 pub use intl::{compile_locale, export_xliff, regenerate_xliff};

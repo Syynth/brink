@@ -120,7 +120,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { isSafeRename } from "@brink-lang/editor";
 
-import { EditorSession } from "../__mocks__/brink-web";
+import { compile_ink_json, EditorSession } from "../__mocks__/brink-web";
 
 /**
  * The Rust crate owns the fixture; this is the read side. Resolved from this
@@ -803,6 +803,15 @@ const compileRefusals: Array<{ site: string; error: string; call: () => string }
     site: "compile_project (entry file not found)",
     error: productionMessage("compile_project:missing-entry"),
     call: () => sessionWith({ "main.ink": MAIN }).compile_project("ghost.ink"),
+  },
+];
+
+/** `compile_ink_json` answers its own struct, with `ink_json` for the story. */
+const inkJsonRefusals: typeof compileRefusals = [
+  {
+    site: "compile_ink_json (main file not found)",
+    error: productionMessage("compile_ink_json:missing-entry"),
+    call: () => compile_ink_json("ghost.ink", JSON.stringify({ "main.ink": "Hi." })),
   },
 ];
 
@@ -1648,6 +1657,7 @@ describe("mock refusal payloads match the Rust structs (#2568)", () => {
       "AutoImportJs",
       "CompileResult",
       "DirMoveResultJs",
+      "InkJsonResult",
       "StructuralResultJs",
     ]);
   });
@@ -1666,6 +1676,7 @@ describe("mock refusal payloads match the Rust structs (#2568)", () => {
       "auto_import_apply_include_doc:read-only-mount",
       "auto_import_apply_include_doc:unknown-handle",
       "auto_import_include_doc:unknown-handle",
+      "compile_ink_json:missing-entry",
       "compile_project:missing-entry",
       "delete_symbol:missing-file",
       "delete_symbol:missing-stitch-in-knot",
@@ -1755,6 +1766,12 @@ describe("mock refusal payloads match the Rust structs (#2568)", () => {
   for (const { site, error, call } of compileRefusals) {
     it(`${site} answers a full CompileResult`, () => {
       expect(JSON.parse(call()) as unknown).toEqual(refusalShape("CompileResult", error));
+    });
+  }
+
+  for (const { site, error, call } of inkJsonRefusals) {
+    it(`${site} answers a full InkJsonResult`, () => {
+      expect(JSON.parse(call()) as unknown).toEqual(refusalShape("InkJsonResult", error));
     });
   }
 
@@ -1992,13 +2009,14 @@ describe("no mock call site answers ok: false outside the refusal helpers (#2568
   }
 
   /** One named helper per Rust refusal struct the mock can answer with. Adding
-   *  a fifth helper means adding it here — the arrays above list SITES, this
+   *  another helper means adding it here — the arrays above list SITES, this
    *  lists the seams they are required to route through. */
   const REFUSAL_HELPERS = [
     "structuralRefusal",
     "autoImportRefusal",
     "dirMoveRefusal",
     "compileRefusal",
+    "inkJsonRefusal",
   ];
 
   const helperBodies = REFUSAL_HELPERS.map((name) => ({

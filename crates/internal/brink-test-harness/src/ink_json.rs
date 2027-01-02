@@ -1,7 +1,8 @@
 //! Compile a story to ink JSON, in the layout ink's own compiler gives it.
 //!
-//! For checking that layout against ink's. Nothing that authors use writes ink
-//! JSON.
+//! For checking that layout against ink's, in `.brink` stories too. What authors
+//! use is [`brink_compiler::project::compile_ink_json`], which only takes strict
+//! ink.
 
 use std::path::Path;
 

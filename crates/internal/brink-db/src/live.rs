@@ -21,7 +21,7 @@ use brink_project_config::{CONFIG_FILE_NAME, ConfigError};
 use brink_source_tree::Language;
 
 use crate::queries::is_source_file;
-use crate::{CompileProduct, FileDiagnostics, ProjectDb, partition_diagnostics};
+use crate::{CompileProduct, FileDiagnostics, LirProduct, ProjectDb, partition_diagnostics};
 
 /// What a program found where a file should be.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -489,13 +489,34 @@ impl LiveProject {
         self.check_ready()?;
         let product = self.db.story_data().ok_or(Blocked::NoMainFile)?;
         let mut product = product.clone();
-        for id in self.db.compilation_closure() {
-            product.errors.extend(self.file_errors(id));
-        }
+        product.errors.extend(self.story_file_errors());
         if !product.errors.is_empty() {
             product.story = None;
         }
         Ok(product)
+    }
+
+    /// The story's program with its containers laid out as ink's compiler does
+    /// it, for writing it as ink JSON. Its errors are the ones of
+    /// [`compile`](Self::compile), minus any about brink's own format.
+    pub fn ink_layout(&self) -> Result<LirProduct, Blocked<'_>> {
+        self.check_ready()?;
+        let product = self.db.ink_layout().ok_or(Blocked::NoMainFile)?;
+        let mut product = product.clone();
+        product.errors.extend(self.story_file_errors());
+        if !product.errors.is_empty() {
+            product.program = None;
+        }
+        Ok(product)
+    }
+
+    /// [`Self::file_errors`] of every file in the story.
+    fn story_file_errors(&self) -> Vec<Diagnostic> {
+        let files = self.db.compilation_closure();
+        files
+            .into_iter()
+            .flat_map(|id| self.file_errors(id))
+            .collect()
     }
 
     /// The project's files and everything worked out from them.

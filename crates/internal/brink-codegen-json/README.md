@@ -1,13 +1,17 @@
 # brink-codegen-json
 
 Writes a story as ink JSON, in the same layout that ink's own compiler gives
-it. It's here for two reasons:
+it. It's here for three reasons:
 
 - ink seeds a shuffle with the path of its container, and the path depends on
   the whole layout before it (#3538). `shuffle_paths` works that path out, for
   each knot that has a shuffle.
 - The layout can be checked against ink's. `emit`'s output is a story that
-  inkjs can play. No command writes it.
+  inkjs can play.
+- An engine with an ink runtime can play what brink compiled. `brink compile -o
+  story.json` and `compileInkJson` in `@brink-lang/web` write it, for `.ink` in
+  the `strict-ink` dialect. That is experimental: it has only been played in
+  inkjs.
 
 ## How it works
 

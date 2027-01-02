@@ -12,7 +12,7 @@ use brink_environment::OptionOverrides;
 use brink_project_config::CONFIG_FILE_NAME;
 use brink_source_tree::{Language, SourceTree};
 
-use crate::{CompileError, CompileOutput, ResolvedDiagnostic};
+use crate::{CompileError, CompileOutput, Dialect, InkJsonOutput, ResolvedDiagnostic};
 
 mod folder;
 
@@ -125,6 +125,34 @@ pub fn compile(project: &LiveProject) -> Result<CompileOutput, CompileError> {
     };
     Ok(CompileOutput {
         data: Arc::unwrap_or_clone(story),
+        warnings: resolve(product.warnings),
+    })
+}
+
+/// Compile a project to ink JSON, for an engine that plays ink's own format.
+///
+/// **Experimental.** The result has only been played in inkjs, and a few
+/// stories play differently there. They are listed in the README of
+/// `brink-codegen-json`.
+///
+/// Only for a story that ink itself could compile: one in `.ink`, in the
+/// `strict-ink` dialect. Any other gets [`CompileError::NotStrictInk`].
+pub fn compile_ink_json(project: &LiveProject) -> Result<InkJsonOutput, CompileError> {
+    let product = project.ink_layout()?;
+    let main = project.main_file();
+    let is_ink = main.is_some_and(|main| Language::of(&main) == Language::Ink);
+    if !is_ink || project.settings().options.dialect != Dialect::StrictInk {
+        return Err(CompileError::NotStrictInk);
+    }
+    let resolve = |diagnostics| resolve_problems(project, project.with_severity(diagnostics));
+    let Some(program) = product.program else {
+        let mut all = product.errors;
+        all.extend(product.warnings);
+        return Err(CompileError::Diagnostics(resolve(all)));
+    };
+    let story = brink_codegen_json::emit(&program)?;
+    Ok(InkJsonOutput {
+        json: serde_json::to_string(&story).map_err(io::Error::from)?,
         warnings: resolve(product.warnings),
     })
 }

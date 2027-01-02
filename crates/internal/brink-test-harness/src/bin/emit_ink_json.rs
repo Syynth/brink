@@ -6,7 +6,18 @@
 #![allow(clippy::print_stdout)]
 
 use std::error::Error;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use brink_compiler::CompileError;
+use brink_compiler::project::{ProjectFolder, compile_ink_json, open};
+use brink_environment::OptionOverrides;
+
+/// What `brink compile` writes.
+fn compile(story: &Path) -> Result<String, CompileError> {
+    let (folder, _) = ProjectFolder::of(story);
+    let project = open(&folder, &folder.key(story), &OptionOverrides::default())?;
+    Ok(compile_ink_json(&project)?.json)
+}
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
@@ -21,10 +32,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         let case = entry.path().parent().unwrap_or(root).strip_prefix(root)?;
         let dir = out.join(case);
         std::fs::create_dir_all(&dir)?;
-        match brink_test_harness::ink_json::compile_to_ink_json(entry.path()) {
+        match compile(entry.path()) {
             Ok(json) => {
                 written += 1;
-                std::fs::write(dir.join("out.json"), serde_json::to_string(&json)?)?;
+                std::fs::write(dir.join("out.json"), json)?;
             }
             Err(error) => {
                 failed += 1;
