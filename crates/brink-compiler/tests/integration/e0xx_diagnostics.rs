@@ -450,9 +450,9 @@ fn e022_duplicate_knot_stitch_or_label() {
 }
 
 #[test]
-fn e023_duplicate_variable_warns() {
+fn e023_duplicate_variable() {
     let source = "VAR x = 1\nVAR x = 2\nHi\n";
-    assert_warning_at(source, default_options(), DiagnosticCode::E023, "VAR x = 2");
+    assert_error_at(source, default_options(), DiagnosticCode::E023, "VAR x = 2");
 }
 
 #[test]
@@ -476,9 +476,9 @@ fn e025_unresolved_variable_reference() {
 }
 
 #[test]
-fn e026_duplicate_list_item_warns() {
+fn e026_duplicate_list_item() {
     let source = "LIST l = a, a\nHi\n";
-    assert_warning_at(source, default_options(), DiagnosticCode::E026, ", a");
+    assert_error_at(source, default_options(), DiagnosticCode::E026, ", a");
 }
 
 #[test]

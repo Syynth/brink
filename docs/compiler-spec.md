@@ -431,10 +431,10 @@ through the real native driver.
 | [`E020`](diagnostics/E020.md) | Inline conditional is missing a condition. |
 | [`E021`](diagnostics/E021.md) | Inline sequence has no branches. |
 | [`E022`](diagnostics/E022.md) | Two knots, stitches or labels with the same name. |
-| [`E023`](diagnostics/E023.md) | Duplicate variable/constant definition. |
+| [`E023`](diagnostics/E023.md) | Two `VAR`s, `CONST`s, `LIST`s, `STRUCT`s or `EXTERNAL`s with the same name (two `CONST`s with the same value are fine, as in ink). `Error` by default, `[lints]`-overridable. See "Compat-deny diagnostics" below. |
 | [`E024`](diagnostics/E024.md) | Unresolved divert target. |
 | [`E025`](diagnostics/E025.md) | Unresolved variable reference. |
-| [`E026`](diagnostics/E026.md) | Duplicate list item. |
+| [`E026`](diagnostics/E026.md) | A `LIST` has an item twice. `Error` by default, `[lints]`-overridable. See "Compat-deny diagnostics" below. |
 | [`E027`](diagnostics/E027.md) | Ambiguous bare list item reference. |
 | [`E028`](diagnostics/E028.md) | RETIRED — circular INCLUDE is detected at the discovery phase and surfaces as... |
 | [`E029`](diagnostics/E029.md) | Choice nested in conditional without explicit divert. |
@@ -669,6 +669,11 @@ not a judgment call made once at admission time and never re-checked.
 
 **Members:**
 
+- [`E023`](diagnostics/E023.md) and [`E026`](diagnostics/E026.md) — a `VAR`,
+  `CONST`, `LIST`, `STRUCT`, `EXTERNAL` or list item that the story has already
+  (RULED 2027-01-02, #3983). The story plays with the last value of a variable,
+  and with the items of both lists. Two knots, stitches or labels with the same
+  name ([`E022`](diagnostics/E022.md)) can't play, so that is a hard error.
 - [`E194`](diagnostics/E194.md) — a knot's `~ temp` is not visible from its
   stitches in ink (split out of `E193`'s former shape 4, PR #3369's review):
   brink's `lir::lower::temps::alloc_temps` shares one call frame across a

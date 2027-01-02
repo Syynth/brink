@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use brink_ir::{DeclaredSymbol, Diagnostic, DiagnosticCode, FileId, SymbolKind, SymbolManifest};
+use brink_ir::{
+    DeclaredSymbol, Diagnostic, DiagnosticCode, Expr, FileId, SymbolKind, SymbolManifest,
+};
 
 use crate::manifest::is_cross_declared_module_collision;
 use crate::{Checks, ModuleMap, Stories};
@@ -11,6 +13,8 @@ struct Declared<'a> {
     module: Option<&'a str>,
     names_per_module: bool,
     kind: SymbolKind,
+    /// The value of a constant that ink could find again.
+    value: Option<&'a Expr>,
 }
 
 const KINDS: [SymbolKind; 9] = [
@@ -47,6 +51,7 @@ pub(crate) fn check(
                     module: module.map(|m| m.name.as_str()),
                     names_per_module: checks.names_per_module,
                     kind,
+                    value: manifest.constant_values.get(&symbol.range.start()),
                 };
                 let others = seen.entry((story, symbol.name.as_str())).or_default();
                 found =
@@ -63,12 +68,13 @@ pub(crate) fn check(
 
 /// Whether two things with the same whole name can't both be there. Places in
 /// the story share their ids, whatever they are, and so do a `VAR` and a
-/// `CONST`.
+/// `CONST`. Two `CONST`s with the same value are fine, as in ink.
 fn clash(a: &Declared<'_>, b: &Declared<'_>) -> bool {
     let apart = a.names_per_module
         && b.names_per_module
         && is_cross_declared_module_collision(a.module, b.module);
-    a.kind.definition_tag() == b.kind.definition_tag() && !apart
+    let same_value = a.kind == b.kind && a.value.is_some() && a.value == b.value;
+    a.kind.definition_tag() == b.kind.definition_tag() && !apart && !same_value
 }
 
 fn duplicate(

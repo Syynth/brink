@@ -2618,7 +2618,7 @@ impl DiagnosticCode {
             Self::E020 => "inline conditional is missing a condition",
             Self::E021 => "inline sequence has no branches",
             Self::E022 => "duplicate knot, stitch or label",
-            Self::E023 => "duplicate variable/constant definition",
+            Self::E023 => "duplicate variable, constant, list, struct or external function",
             Self::E024 => "unresolved divert target",
             Self::E025 => "unresolved variable reference",
             Self::E026 => "duplicate list item",
@@ -2939,8 +2939,6 @@ impl DiagnosticCode {
     pub fn severity(self) -> Severity {
         match self {
             Self::E014
-            | Self::E023
-            | Self::E026
             | Self::E031
             | Self::E033
             | Self::E034
@@ -3057,7 +3055,7 @@ impl DiagnosticCode {
     /// user wants, it's annoying").
     #[must_use]
     pub fn is_compat_deny(self) -> bool {
-        matches!(self, Self::E194)
+        matches!(self, Self::E023 | Self::E026 | Self::E194)
     }
 
     /// Whether this code can only ever arise on the NATIVE (`.brink`)
