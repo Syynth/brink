@@ -1,6 +1,6 @@
 //! Fixes and refactors, as the client's code actions.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use brink_ide::code_actions::CodeActionData;
 use brink_ide::fix::Select;
@@ -195,7 +195,7 @@ pub(crate) fn fix_code_actions(
 /// Some edits as one the client can make. `None` if it can't make all of them.
 pub(crate) fn workspace_edit(
     story: Story<'_>,
-    edits: &[brink_ide::rename::FileEdit],
+    edits: &[brink_ide::file_edit::FileEdit],
 ) -> Option<WorkspaceEdit> {
     let mut changes: HashMap<_, Vec<TextEdit>> = HashMap::new();
     for edit in edits {
@@ -214,9 +214,6 @@ pub(crate) fn workspace_edit(
 /// Every fix that can be made without asking, in one edit that replaces the whole
 /// text of each changed file (`docs/autofix-spec.md` §7).
 ///
-/// It runs on a [copy](brink_ide::session::IdeSession::copy_of) of the story,
-/// because clients ask for code actions all the time, and may never make the
-/// edit.
 pub(crate) fn fix_all_action(story: Story<'_>) -> Option<CodeActionOrCommand> {
     let select = Select::all().excluding_codes(brink_ide::fix::hidden_codes(story.lints()));
     Some(CodeActionOrCommand::CodeAction(CodeAction {
@@ -232,34 +229,17 @@ pub(crate) fn fix_all_action(story: Story<'_>) -> Option<CodeActionOrCommand> {
 /// of the changes would be worse than none.
 pub(crate) fn fix_all_edit(story: Story<'_>, select: &Select) -> Option<WorkspaceEdit> {
     let db = story.db();
-    let mut scratch = brink_ide::session::IdeSession::copy_of(db);
-    let report = brink_ide::fix::fix_all(
-        &mut scratch,
-        select,
-        &story.fix_policy(),
-        brink_ide::fix::DEFAULT_MAX_ROUNDS,
-    );
-    if report.applied.is_empty() {
-        return None;
-    }
+    let max_rounds = brink_ide::fix::DEFAULT_MAX_ROUNDS;
+    let report = brink_ide::fix::fix_all(db, select, &story.fix_policy(), max_rounds);
 
-    let originals: BTreeMap<&str, brink_ir::FileId> = (db.file_ids())
-        .filter_map(|id| Some((db.file_path(id)?, id)))
-        .collect();
     let mut changes = HashMap::new();
-    for (key, id) in originals {
+    for (path, new_text) in report.files {
+        let id = db.file_id(&path)?;
         let original = db.source(id)?;
-        let fixed = scratch.db().file_id(key);
-        let Some(fixed) = fixed.and_then(|id| scratch.db().source(id)) else {
-            continue;
-        };
-        if fixed == original {
-            continue;
-        }
         let whole = rowan::TextRange::up_to(rowan::TextSize::of(original));
         let edit = TextEdit {
             range: convert::to_lsp_range(whole, &LineIndex::new(original)),
-            new_text: fixed.to_owned(),
+            new_text,
         };
         changes.insert(story.url(id)?, vec![edit]);
     }

@@ -32,11 +32,11 @@
 
 use std::collections::BTreeMap;
 
+use brink_db::ProjectDb;
 use brink_ir::{DiagnosticCode, FileId, suppressions::apply_suppressions};
 use rowan::TextRange;
 
-use crate::rename::FileEdit;
-use crate::session::IdeSession;
+use crate::file_edit::{FileEdit, edited_files};
 
 use super::policy::FixPolicy;
 use super::select::Select;
@@ -80,6 +80,8 @@ pub struct Round {
 
 /// The result of [`fix_all`].
 pub struct Report {
+    /// The new text of every file that changes, by its path.
+    pub files: BTreeMap<String, String>,
     /// Every fix applied, in the order the rounds applied them.
     pub applied: Vec<FixSite>,
     /// How many times a fix was deferred to a later round because its edits
@@ -87,7 +89,8 @@ pub struct Report {
     /// next round counts once.
     pub skipped_overlap: usize,
     /// Diagnostics the policy still admits a fix for when the loop stopped.
-    /// Empty on convergence; non-empty exactly when the round cap was hit.
+    /// Empty on convergence; non-empty exactly when the round cap was hit. The
+    /// ranges are in the new text.
     pub remaining: Vec<FixSite>,
     /// How many rounds actually applied something.
     pub rounds: u8,
@@ -225,88 +228,57 @@ pub fn apply_round(cx: &FixCx<'_>, select: &Select, policy: &FixPolicy) -> Round
     plan(collect(cx, select, policy))
 }
 
-/// Run rounds to a fixpoint: apply a round's edits, re-analyze the
-/// compilation, repeat until a round applies nothing or `max_rounds` is
-/// spent.
+/// Run rounds to a fixpoint: apply a round's edits, analyze the result, and
+/// repeat until a round applies nothing or `max_rounds` is spent.
 ///
-/// The session is the compilation — re-analysis is a mutation, which is why
-/// this takes the session that owns the [`ProjectDb`](brink_db::ProjectDb)
-/// rather than the read-only [`FixCx`] the spec sketch names.
-pub fn fix_all(
-    session: &mut IdeSession,
-    select: &Select,
-    policy: &FixPolicy,
-    max_rounds: u8,
-) -> Report {
+/// The project itself doesn't change. The edits are made to a copy, and the
+/// report has the text of the files that they change.
+#[must_use]
+pub fn fix_all(db: &ProjectDb, select: &Select, policy: &FixPolicy, max_rounds: u8) -> Report {
+    let mut fixed: Option<ProjectDb> = None;
+    let mut files = BTreeMap::new();
     let mut applied = Vec::new();
     let mut skipped_overlap = 0usize;
     let mut rounds = 0u8;
 
     while rounds < max_rounds {
-        let round = apply_round(&FixCx::new(session.db()), select, policy);
+        let now = fixed.as_ref().unwrap_or(db);
+        let round = apply_round(&FixCx::new(now), select, policy);
         if round.edits.is_empty() {
             break;
         }
         rounds += 1;
         skipped_overlap += round.skipped_overlap.len();
         applied.extend(round.applied);
-        apply_edits(session, &round.edits);
+        let edited = edited_files(now, &round.edits);
+        let fixed = fixed.get_or_insert_with(|| db.copy());
+        for (path, text) in &edited {
+            fixed.set_file(path, text.clone());
+        }
+        files.extend(edited);
     }
+    files.retain(|path, text| {
+        let before = db.file_id(path).and_then(|id| db.source(id));
+        before != Some(text.as_str())
+    });
 
     // One more selection pass, no edits: whatever is still admitted is work
     // the cap cut off (or a fixer that never discharged its diagnostic).
-    let remaining: Vec<FixSite> = collect(&FixCx::new(session.db()), select, policy)
+    let now = FixCx::new(fixed.as_ref().unwrap_or(db));
+    let remaining: Vec<FixSite> = collect(&now, select, policy)
         .into_iter()
         .map(|c| c.site)
         .collect();
     let cap_hit = !remaining.is_empty();
 
     Report {
+        files,
         applied,
         skipped_overlap,
         remaining,
         rounds,
         cap_hit,
     }
-}
-
-/// Splice a round's edits into the session's sources and re-analyze.
-///
-/// Within a file the edits are non-overlapping (that is what [`plan`]
-/// guarantees), so splicing from the end keeps every earlier offset valid.
-/// The bounds/boundary guard mirrors [`gate`](crate::structural_result::gate):
-/// a malformed edit is skipped rather than panicking the batch.
-fn apply_edits(session: &mut IdeSession, edits: &[FileEdit]) {
-    let mut by_file: BTreeMap<FileId, Vec<&FileEdit>> = BTreeMap::new();
-    for e in edits {
-        by_file.entry(e.file).or_default().push(e);
-    }
-
-    let mut writes: Vec<(String, String)> = Vec::new();
-    for (file, mut file_edits) in by_file {
-        let (Some(path), Some(src)) = (session.file_path(file), session.source(file)) else {
-            continue;
-        };
-        let path = path.to_owned();
-        let mut out = src.to_owned();
-        file_edits.sort_by_key(|e| std::cmp::Reverse(e.range.start()));
-        for e in file_edits {
-            let (start, end) = (usize::from(e.range.start()), usize::from(e.range.end()));
-            if start <= end
-                && end <= out.len()
-                && out.is_char_boundary(start)
-                && out.is_char_boundary(end)
-            {
-                out.replace_range(start..end, &e.new_text);
-            }
-        }
-        writes.push((path, out));
-    }
-
-    for (path, source) in writes {
-        session.update_source(&path, source);
-    }
-    session.refresh_analysis();
 }
 
 #[cfg(test)]

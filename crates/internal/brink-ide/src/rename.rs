@@ -3,19 +3,12 @@ use brink_db::ProjectDb;
 use brink_ir::{FileId, HirFile};
 use rowan::{TextRange, TextSize};
 
+use crate::file_edit::{FileEdit, edited_text};
 use crate::language::source_tools;
 use crate::navigation::{
     Declared, analysis_identity_of, db_identity_of, find_def_at_offset, is_local, local_declared_at,
 };
-use crate::session::IdeSession;
 use crate::structural_result::{StructuralResult, gate};
-
-/// A single text edit within a file.
-pub struct FileEdit {
-    pub file: FileId,
-    pub range: TextRange,
-    pub new_text: String,
-}
 
 /// The result of a rename operation.
 pub struct RenameResult {
@@ -432,52 +425,37 @@ pub fn declaration_offset(hir: &HirFile, knot: &str, stitch: Option<&str>) -> Op
     }
 }
 
-/// Apply `edits` to `src`, splicing from the end so earlier offsets stay valid.
-fn apply_edits(src: &str, mut edits: Vec<&FileEdit>) -> String {
-    let mut s = src.to_owned();
-    edits.sort_by_key(|e| std::cmp::Reverse(e.range.start()));
-    for e in edits {
-        let (start, end) = (usize::from(e.range.start()), usize::from(e.range.end()));
-        if start <= end && end <= s.len() && s.is_char_boundary(start) && s.is_char_boundary(end) {
-            s.replace_range(start..end, &e.new_text);
-        }
-    }
-    s
-}
-
 /// Compute a rename and the diagnostics it would introduce, by overlaying the
 /// edits and re-analyzing the whole project (via the op-agnostic [`gate`]). The
 /// primary file (`file_id`)'s edits are folded into `new_source`; edits in other
-/// files travel out as `cross_file_edits`. The session is not mutated.
+/// files travel out as `cross_file_edits`. Nothing is changed.
 #[must_use]
 pub fn rename_safe(
-    session: &IdeSession,
+    db: &ProjectDb,
     file_id: FileId,
     offset: TextSize,
     new_name: &str,
 ) -> Option<StructuralResult> {
-    let analysis = session.analysis()?;
-    let result = rename(session.db(), analysis, file_id, offset, new_name)?;
+    let result = rename(db, db.analysis(), file_id, offset, new_name)?;
 
     // The gate overlays every edit (primary + cross-file) and re-analyzes.
-    let mut introduced = gate(session, &result.edits);
+    let mut introduced = gate(db, &result.edits);
 
     // External rename (ruled 2026-08-24): ALWAYS unsafe — the name is the
     // story↔engine contract, so the report carries the E190 host-binding
     // entry and the rename applies only through the Force path.
     if let Some((decl_file, decl_range)) = result.external_binding {
-        let (path, old_name, line, col) =
-            match (session.file_path(decl_file), session.source(decl_file)) {
-                (Some(p), Some(src)) => {
-                    let idx = crate::LineIndex::new(src);
-                    let (l, c) = idx.line_col(decl_range.start());
-                    let name = src
-                        .get(usize::from(decl_range.start())..usize::from(decl_range.end()))
-                        .unwrap_or("");
-                    (p.to_owned(), name.to_owned(), l + 1, c + 1)
-                }
-                _ => (String::new(), String::new(), 1, 1),
-            };
+        let (path, old_name, line, col) = match (db.file_path(decl_file), db.source(decl_file)) {
+            (Some(p), Some(src)) => {
+                let idx = crate::LineIndex::new(src);
+                let (l, c) = idx.line_col(decl_range.start());
+                let name = src
+                    .get(usize::from(decl_range.start())..usize::from(decl_range.end()))
+                    .unwrap_or("");
+                (p.to_owned(), name.to_owned(), l + 1, c + 1)
+            }
+            _ => (String::new(), String::new(), 1, 1),
+        };
         introduced.push(crate::structural_result::IntroducedDiagnostic {
             severity: brink_ir::Severity::Warning,
             code: brink_ir::DiagnosticCode::E190,
@@ -491,8 +469,9 @@ pub fn rename_safe(
     }
 
     // Fold the primary file's edits into its new source; the rest are cross-file.
-    let primary: Vec<&FileEdit> = result.edits.iter().filter(|e| e.file == file_id).collect();
-    let new_source = session.source(file_id).map(|src| apply_edits(src, primary));
+    let primary = result.edits.iter().filter(|e| e.file == file_id);
+    let primary = primary.map(|e| (e.range, e.new_text.as_str()));
+    let new_source = db.source(file_id).map(|src| edited_text(src, primary));
     let cross_file_edits: Vec<FileEdit> = result
         .edits
         .into_iter()
@@ -520,7 +499,7 @@ mod tests {
         let id = s.update_and_analyze("t.ink", src.to_string());
         let call = src.rfind("play_se(").expect("call") + 1;
         let res = rename_safe(
-            &s,
+            s.db(),
             id,
             TextSize::from(u32::try_from(call).expect("fits")),
             "sfx",
@@ -596,7 +575,7 @@ mod tests {
         let (s, id) = session("-> hello\n=== hello ===\nHi.\n-> END\n");
         let hir = s.hir(id).expect("hir");
         let offset = declaration_offset(hir, "hello", None).expect("offset");
-        let res = rename_safe(&s, id, offset, "greeting").expect("rename");
+        let res = rename_safe(s.db(), id, offset, "greeting").expect("rename");
 
         // Both the divert reference and the declaration (same file) are folded
         // into new_source — no cross-file edits, and the old name is gone.
@@ -647,7 +626,7 @@ mod tests {
         files.sort_by_key(|file| file.0);
         assert_eq!(files, [main_id, main_id, scene_id]);
 
-        let res = rename_safe(&s, scene_id, used, "seen").expect("rename");
+        let res = rename_safe(s.db(), scene_id, used, "seen").expect("rename");
         assert!(res.introduced.is_empty(), "{:?}", res.introduced);
         assert_eq!(res.new_source.as_deref(), Some("I see {seen}.\n"));
         assert_eq!(res.cross_file_edits.len(), 2);
@@ -659,7 +638,7 @@ mod tests {
         let (s, id) = session("-> a\n=== a ===\n-> END\n=== b ===\n-> END\n");
         let hir = s.hir(id).expect("hir");
         let offset = declaration_offset(hir, "a", None).expect("offset");
-        let res = rename_safe(&s, id, offset, "b").expect("rename");
+        let res = rename_safe(s.db(), id, offset, "b").expect("rename");
 
         assert!(
             res.introduced
@@ -827,7 +806,7 @@ fn main() {
         let decl_pos =
             u32::try_from(UFCS_FREE_FN_SRC.find("greet(g").expect("decl")).expect("offset");
 
-        let res = rename_safe(&s, id, TextSize::from(decl_pos), "salute").expect("rename");
+        let res = rename_safe(s.db(), id, TextSize::from(decl_pos), "salute").expect("rename");
 
         let new_source = res.new_source.as_deref().expect("new_source");
         assert!(
@@ -899,7 +878,7 @@ fn main() {
         let decl_pos =
             u32::try_from(UFCS_FREE_FN_SRC.find("g = Guest").expect("decl")).expect("offset");
 
-        let res = rename_safe(&s, id, TextSize::from(decl_pos), "newname").expect("rename");
+        let res = rename_safe(s.db(), id, TextSize::from(decl_pos), "newname").expect("rename");
 
         let new_source = res.new_source.as_deref().expect("new_source");
         assert!(
@@ -1120,7 +1099,7 @@ fn main() {
         let decl_pos =
             u32::try_from(FIELD_ACCESS_SRC.find("p = Guest").expect("decl")).expect("offset");
 
-        let res = rename_safe(&s, id, TextSize::from(decl_pos), "newname").expect("rename");
+        let res = rename_safe(s.db(), id, TextSize::from(decl_pos), "newname").expect("rename");
 
         let new_source = res.new_source.as_deref().expect("new_source");
         assert!(
@@ -1286,7 +1265,7 @@ fn main() {
         let hir = s.hir(id).expect("hir");
         let decl_pos = declaration_offset(hir, "hub", Some("market")).expect("stitch decl");
 
-        let res = rename_safe(&s, id, decl_pos, "newname").expect("rename");
+        let res = rename_safe(s.db(), id, decl_pos, "newname").expect("rename");
 
         let new_source = res.new_source.as_deref().expect("new_source");
         assert!(
@@ -1522,7 +1501,7 @@ fn main() {
             // The record comes before the name, and it isn't a use of it.
             let at = source.rfind(old).expect("a declaration or a use");
             let at = TextSize::from(u32::try_from(at).expect("a short source"));
-            let result = rename_safe(&session, file, at, new).expect("rename");
+            let result = rename_safe(session.db(), file, at, new).expect("rename");
             assert!(result.safe, "{:?}, {source}", result.introduced);
             result.new_source.expect("the file has changed")
         };
@@ -1600,7 +1579,7 @@ fn main() {
         let hir = s.hir(id).expect("hir");
         let offset = declaration_offset(hir, "hello", None).expect("offset");
 
-        let res = rename_safe(&s, id, offset, "greeting").expect("rename");
+        let res = rename_safe(s.db(), id, offset, "greeting").expect("rename");
 
         let new_source = res.new_source.as_deref().expect("new_source");
         assert!(
@@ -1662,7 +1641,7 @@ fn main() {
         let (s, id) = brink_session(src);
         let decl_pos = u32::try_from(src.find("hello").expect("decl")).expect("offset");
 
-        let res = rename_safe(&s, id, TextSize::from(decl_pos), "greeting").expect("rename");
+        let res = rename_safe(s.db(), id, TextSize::from(decl_pos), "greeting").expect("rename");
 
         let new_source = res.new_source.as_deref().expect("new_source");
         assert!(
@@ -1686,7 +1665,7 @@ fn main() {
         let (s, id) = brink_session(src);
         let decl_pos = u32::try_from(src.find("hello").expect("decl")).expect("offset");
 
-        let res = rename_safe(&s, id, TextSize::from(decl_pos), "greeting").expect("rename");
+        let res = rename_safe(s.db(), id, TextSize::from(decl_pos), "greeting").expect("rename");
 
         let new_source = res.new_source.as_deref().expect("new_source");
         assert!(
@@ -1702,7 +1681,7 @@ fn main() {
         let (s, id) = brink_session(src);
         let decl_pos = u32::try_from(src.find("Colors").expect("decl")).expect("offset");
 
-        let res = rename_safe(&s, id, TextSize::from(decl_pos), "Palette").expect("rename");
+        let res = rename_safe(s.db(), id, TextSize::from(decl_pos), "Palette").expect("rename");
 
         let new_source = res.new_source.as_deref().expect("new_source");
         assert!(
@@ -1723,7 +1702,7 @@ fn main() {
         let hir = s.hir(id).expect("hir");
         let offset = declaration_offset(hir, "hello", None).expect("offset");
 
-        let res = rename_safe(&s, id, offset, "greeting").expect("rename");
+        let res = rename_safe(s.db(), id, offset, "greeting").expect("rename");
 
         let new_source = res.new_source.as_deref().expect("new_source");
         assert!(
@@ -1750,7 +1729,7 @@ fn main() {
         let (s, id) = brink_session(src);
         let decl_pos = u32::try_from(src.find("hello").expect("decl")).expect("offset");
 
-        let res = rename_safe(&s, id, TextSize::from(decl_pos), "greeting").expect("rename");
+        let res = rename_safe(s.db(), id, TextSize::from(decl_pos), "greeting").expect("rename");
 
         let new_source = res.new_source.as_deref().expect("new_source");
         assert!(
@@ -1857,7 +1836,8 @@ flow main() {
 
         // End-to-end: applying every edit must leave the claimed line
         // byte-identical, and still rename the declaration.
-        let res = rename_safe(&s, id, TextSize::from(decl_pos), "exterior").expect("rename_safe");
+        let res =
+            rename_safe(s.db(), id, TextSize::from(decl_pos), "exterior").expect("rename_safe");
         let new_source = res.new_source.as_deref().expect("new_source");
         assert!(
             new_source.contains("INT. MARKET SQUARE"),

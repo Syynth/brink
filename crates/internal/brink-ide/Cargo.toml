@@ -52,8 +52,7 @@ brink-runtime = { path = "../../brink-runtime" }
 brink-environment = { workspace = true }
 # `parse_str` (issue #2885): native test fixtures resolve their
 # `AnalysisOptions` through a real `brink.toml` + `apply_project_config`,
-# the same seam `brink-cli`'s `Project::ide_session()` and `brink-web`'s
-# `EditorSession::apply_parsed_config` use — not a bare, unconfigured
+# the same seam `brink-web`'s `EditorSession::apply_parsed_config` uses — not a bare, unconfigured
 # session. See `crate::hover::tests::native_session`.
 insta.workspace = true
 

@@ -238,7 +238,7 @@ impl EditorSession {
         }
 
         // Back to brink-ide's currency: file-absolute *byte* ranges.
-        let mut edits: Vec<brink_ide::rename::FileEdit> = Vec::with_capacity(fix.edits.len());
+        let mut edits: Vec<brink_ide::file_edit::FileEdit> = Vec::with_capacity(fix.edits.len());
         for e in &fix.edits {
             let Some(file) = self.session.file_id(&e.path) else {
                 return error_json("fix names a file that is not loaded");
@@ -256,7 +256,7 @@ impl EditorSession {
             if start > end {
                 return error_json("fix has an inverted edit range");
             }
-            edits.push(brink_ide::rename::FileEdit {
+            edits.push(brink_ide::file_edit::FileEdit {
                 file,
                 range: rowan::TextRange::new(start.into(), end.into()),
                 new_text: e.new_text.clone(),
@@ -269,24 +269,16 @@ impl EditorSession {
         let Some(source) = self.session.source(primary) else {
             return error_json("no source");
         };
-        let primary_edits: Vec<(usize, usize, String)> = edits
-            .iter()
-            .filter(|e| e.file == primary)
-            .map(|e| {
-                (
-                    usize::from(e.range.start()),
-                    usize::from(e.range.end()),
-                    e.new_text.clone(),
-                )
-            })
-            .collect();
+        let primary_edits = edits.iter().filter(|e| e.file == primary);
+        let primary_edits = primary_edits.map(|e| (e.range, e.new_text.as_str()));
+        let new_source = brink_ide::file_edit::edited_text(source, primary_edits);
 
         // A fix is offered only where the analyzer already reports a problem
         // and is pinned by §3's discharge obligation, so it applies directly:
         // `safe` with an empty breakage report, exactly as the three
         // diagnostic-keyed quick-fixes behaved before #3377.
         let result = brink_ide::structural_result::StructuralResult {
-            new_source: Some(crate::editor_refactor::apply_edits(source, primary_edits)),
+            new_source: Some(new_source),
             cross_file_edits: edits,
             safe: true,
             introduced: Vec::new(),
@@ -427,7 +419,7 @@ flow start() {
             code: brink_ir::DiagnosticCode::E025,
             title: "hand-built cross-file fix".to_owned(),
             applicability: brink_ide::fix::Applicability::Suggested,
-            edits: vec![brink_ide::rename::FileEdit {
+            edits: vec![brink_ide::file_edit::FileEdit {
                 // A `FileId` this session never loaded a source for.
                 file: brink_ir::FileId(999_999),
                 range: rowan::TextRange::new(0.into(), 0.into()),

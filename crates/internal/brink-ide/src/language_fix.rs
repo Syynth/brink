@@ -3,9 +3,9 @@
 
 use brink_ir::{Diagnostic, DiagnosticCode};
 
+use crate::file_edit::FileEdit;
 use crate::fix::{Applicability, Fix, FixCx, Fixer};
 use crate::language::source_tools;
-use crate::rename::FileEdit;
 
 #[cfg(test)]
 mod effects_tag;

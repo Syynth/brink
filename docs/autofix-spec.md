@@ -238,9 +238,9 @@ here:
   candidates by their earliest edit — `(file, start, end)`, then code and
   title as a stable tiebreak — so the same input always yields the same edit
   order.
-- **`fix_all` takes the session, not `FixCx`.** `FixCx` is a read-only
-  borrow of the `ProjectDb`, and re-analysis is a mutation, so the fixpoint
-  loop takes the `IdeSession` that owns the db.
+- **`fix_all` never changes the project.** It makes the edits of each round to
+  a `ProjectDb::copy`, and `Report::files` has the new text of every file that
+  changes. The caller writes them.
 - **The cap is reported by re-running the selection.** After the loop,
   `fix_all` collects once more without applying: whatever the policy still
   admits is `Report::remaining`, and `Report::cap_hit` says the loop ran out
@@ -421,14 +421,9 @@ anything.
   `source.fixAll.brink` applies every fix that the project's policy batches:
   the Safe ones, and those that its `[fix]` table sets to `"auto"` (#3489).
   Codes that `[lints]` allow are left out (#3494), and a fix that `[fix]`
-  sets to `"off"` is no quick fix either. It runs on
-  `IdeSession::copy_of(db)`, which has the live project's files, options,
-  entry and module roots, so it finds the same diagnostics (#3458).
-  **Never the live db** itself: a
-  `codeAction` request fires continually to populate a client's lightbulb
-  menu, not only right before an edit is accepted, so a batching pass that
-  mutated the live project here would silently pre-fix files whose open
-  buffers had not actually changed. The fixpoint's final state is reduced
+  sets to `"off"` is no quick fix either. Clients ask for code actions all the
+  time, not only right before an edit is accepted, which is fine because
+  `fix_all` leaves the project alone. Its result is reduced
   to one whole-file `TextEdit` per changed file (not a minimal per-line
   diff) — simple and always valid, at the cost of not preserving an
   unrelated concurrent edit to the same file made between the request and

@@ -14,11 +14,11 @@
 //! re-analyzed as a whole (files at their *new* keys) and any introduced
 //! diagnostic (e.g. a divert that would dangle) surfaces in the report.
 
+use brink_db::ProjectDb;
 use std::collections::BTreeMap;
 
+use crate::file_edit::FileEdit;
 use crate::include_moves::move_edits;
-use crate::rename::FileEdit;
-use crate::session::IdeSession;
 use crate::structural_result::IntroducedDiagnostic;
 
 /// Errors from a directory rename/move.
@@ -97,7 +97,7 @@ fn remap_path(path: &str, old_prefix: &str, new_prefix: &str) -> String {
 /// [`DirRenameError::DestinationExists`] if any moved file's destination path is
 /// already occupied by a file that is not itself moving.
 pub fn rename_dir(
-    session: &IdeSession,
+    db: &ProjectDb,
     old_prefix: &str,
     new_prefix: &str,
 ) -> Result<DirMoveResult, DirRenameError> {
@@ -107,8 +107,8 @@ pub fn rename_dir(
     // 1. Resolve the moved set against the pre-move snapshot: old path → new
     //    path, deterministically ordered by old path (BTreeMap keys).
     let mut moved: BTreeMap<String, String> = BTreeMap::new();
-    for fid in session.db().file_ids() {
-        let Some(path) = session.file_path(fid) else {
+    for fid in db.file_ids() {
+        let Some(path) = db.file_path(fid) else {
             continue;
         };
         if under_dir(path, old_prefix) {
@@ -120,20 +120,20 @@ pub fn rename_dir(
     }
     if old_prefix == new_prefix {
         // No-op move: every file keeps its path and content.
-        return Ok(no_op_result(session, &moved));
+        return Ok(no_op_result(db, &moved));
     }
 
     // Destination collision: a new path already taken by a non-moving file.
     for new_path in moved.values() {
-        if let Some(existing) = session.file_id(new_path) {
-            let existing_path = session.file_path(existing).unwrap_or_default();
+        if let Some(existing) = db.file_id(new_path) {
+            let existing_path = db.file_path(existing).unwrap_or_default();
             if !moved.contains_key(existing_path) {
                 return Err(DirRenameError::DestinationExists(new_path.clone()));
             }
         }
     }
 
-    let mut edits = move_edits(session.db(), &moved);
+    let mut edits = move_edits(db, &moved);
     let moved_files = moved
         .into_iter()
         .filter_map(|(old_path, new_path)| {
@@ -155,12 +155,12 @@ pub fn rename_dir(
 
 /// The no-op result for a move whose destination equals its source: every file
 /// keeps its path and content, no edits, trivially safe.
-fn no_op_result(session: &IdeSession, moved: &BTreeMap<String, String>) -> DirMoveResult {
+fn no_op_result(db: &ProjectDb, moved: &BTreeMap<String, String>) -> DirMoveResult {
     let mut moved_files = Vec::new();
     for old_path in moved.keys() {
-        let source = session
+        let source = db
             .file_id(old_path)
-            .and_then(|id| session.source(id))
+            .and_then(|id| db.source(id))
             .unwrap_or_default()
             .to_owned();
         moved_files.push(MovedFile {
@@ -207,7 +207,7 @@ mod tests {
             ("main.ink", "INCLUDE chapters/one.ink\n-> END\n"),
             ("chapters/one.ink", "=== one ===\n-> END\n"),
         ]);
-        let r = rename_dir(&s, "chapters", "parts").unwrap();
+        let r = rename_dir(s.db(), "chapters", "parts").unwrap();
         assert_eq!(r.moved_files.len(), 1);
         assert_eq!(r.moved_files[0].new_path, "parts/one.ink");
         assert_eq!(r.cross_file_edits.len(), 1);
@@ -219,6 +219,28 @@ mod tests {
         );
     }
 
+    /// Modules are named after where they are in the source folder, and the check
+    /// of a move has to name them like that too.
+    #[test]
+    fn rename_dir_in_a_source_folder_is_safe() {
+        let mut db = brink_db::ProjectDb::new();
+        db.set_native_root(Some("game".to_owned()));
+        for (path, text) in [
+            ("game/lib.brink", "pub fn two(): int {\n  return 2;\n}\n"),
+            (
+                "game/old/main.brink",
+                "use story::lib::{two};\nflow main() {\n  {two()} -> END\n}\n",
+            ),
+        ] {
+            db.set_file(path, text.to_owned());
+        }
+        db.set_entry("game/old/main.brink");
+        let before = &db.analysis().diagnostics;
+        assert!(before.is_empty(), "{before:?}");
+        let moved = rename_dir(&db, "game/old", "game/new").unwrap();
+        assert!(moved.safe, "{:?}", moved.introduced_msgs());
+    }
+
     #[test]
     fn rename_dir_rewrites_moved_files_outbound_includes() {
         // A file inside the folder includes a file OUTSIDE it (../lib.ink). After
@@ -227,7 +249,7 @@ mod tests {
             ("lib.ink", "=== helper ===\n-> END\n"),
             ("chapters/one.ink", "INCLUDE ../lib.ink\n-> END\n"),
         ]);
-        let r = rename_dir(&s, "chapters", "book/chapters").unwrap();
+        let r = rename_dir(s.db(), "chapters", "book/chapters").unwrap();
         let src = moved_src(&r, "book/chapters/one.ink");
         assert!(
             src.contains("INCLUDE ../../lib.ink"),
@@ -244,7 +266,7 @@ mod tests {
             ("chapters/one.ink", "INCLUDE two.ink\n=== one ===\n-> END\n"),
             ("chapters/two.ink", "INCLUDE one.ink\n=== two ===\n-> END\n"),
         ]);
-        let r = rename_dir(&s, "chapters", "parts").unwrap();
+        let r = rename_dir(s.db(), "chapters", "parts").unwrap();
         let one = moved_src(&r, "parts/one.ink");
         let two = moved_src(&r, "parts/two.ink");
         // Both siblings move together, so the bare-name sibling include is
@@ -272,7 +294,7 @@ mod tests {
             ("chapters/a/one.ink", "INCLUDE ../b/two.ink\n-> END\n"),
             ("chapters/b/two.ink", "=== two ===\n-> END\n"),
         ]);
-        let r = rename_dir(&s, "chapters", "parts").unwrap();
+        let r = rename_dir(s.db(), "chapters", "parts").unwrap();
         let one = moved_src(&r, "parts/a/one.ink");
         assert!(
             one.contains("INCLUDE ../b/two.ink"),
@@ -300,7 +322,7 @@ mod tests {
                 .any(|d| d.code.as_str() == "E024"),
             "precondition: pre-existing E024 must be present"
         );
-        let r = rename_dir(&s, "chapters", "parts").unwrap();
+        let r = rename_dir(s.db(), "chapters", "parts").unwrap();
         assert!(
             r.safe,
             "pre-existing diagnostic must not be reported as introduced: {:?}",
@@ -316,8 +338,6 @@ mod tests {
         // the gate surfaces the newly-introduced E024. We drive the gate helper
         // directly with a projection that *omits* a knot an outside file diverts
         // to — the same diff the op runs, exercised on a breaking projection.
-        use std::collections::BTreeMap;
-
         let mut s = IdeSession::new();
         // Baseline: main diverts to `target`, which exists in chapters/one.ink.
         s.update_and_analyze("main.ink", "-> target\n".to_owned());
@@ -332,23 +352,12 @@ mod tests {
             "precondition: baseline divert resolves"
         );
 
-        // A projection in which the moved file lost its `target` knot: the divert
-        // now dangles. This is exactly the diff shape the gate computes, so the
-        // gate must report the newly-introduced E024.
-        let mut projection: BTreeMap<String, String> = BTreeMap::new();
-        projection.insert("main.ink".to_owned(), "-> target\n".to_owned());
-        projection.insert(
-            "parts/one.ink".to_owned(),
-            "=== other ===\n-> END\n".to_owned(),
-        );
-        let baseline = s.analysis().unwrap();
-        let (new_analysis, new_db) = s.analyze_projection(&projection, None);
-        let options = s.analysis_options();
-        let introduced = crate::structural_result::introduced_diagnostics(
-            (baseline, s.db()),
-            (&new_analysis, &new_db),
-            &options.lints,
-        );
+        // A move in which the file lost its `target` knot: the divert now dangles,
+        // and the gate must report the new E024.
+        let mut after = s.db().copy();
+        after.remove_file("chapters/one.ink");
+        after.set_file("parts/one.ink", "=== other ===\n-> END\n".to_owned());
+        let introduced = crate::structural_result::introduced_diagnostics(s.db(), &after);
         assert!(
             introduced.iter().any(|d| d.code.as_str() == "E024"),
             "gate should report the introduced dangling divert: {:?}",
@@ -359,7 +368,7 @@ mod tests {
     #[test]
     fn rename_dir_errors_when_no_files_under_prefix() {
         let s = session(&[("a.ink", "-> END\n")]);
-        assert!(rename_dir(&s, "ghost", "x").is_err());
+        assert!(rename_dir(s.db(), "ghost", "x").is_err());
     }
 
     #[test]
@@ -369,7 +378,7 @@ mod tests {
             ("parts/one.ink", "-> END\n"),
         ]);
         // parts/one.ink already exists and is not itself moving.
-        assert!(rename_dir(&s, "chapters", "parts").is_err());
+        assert!(rename_dir(s.db(), "chapters", "parts").is_err());
     }
 
     #[test]
@@ -385,7 +394,7 @@ mod tests {
             ),
             ("chapters/scene.ink", "=== scene ===\n-> END\n"),
         ]);
-        let r = rename_dir(&s, "chapters", "book/chapters").unwrap();
+        let r = rename_dir(s.db(), "chapters", "book/chapters").unwrap();
 
         // Inbound: main re-points into the new folder.
         assert_eq!(r.cross_file_edits.len(), 1);
@@ -413,7 +422,7 @@ mod tests {
             ("lib/one.ink", "INCLUDE ../lib/two.ink\n"),
             ("lib/two.ink", "=== two ===\n-> END\n"),
         ]);
-        let r = rename_dir(&s, "story", "books/first").unwrap();
+        let r = rename_dir(s.db(), "story", "books/first").unwrap();
         assert_eq!(
             moved_src(&r, "books/first/main.ink"),
             "INCLUDE a.ink\nINCLUDE ../../lib/one.ink\n-> END\n"

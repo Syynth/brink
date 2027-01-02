@@ -18,19 +18,19 @@
 //! computed with [`compute_relative_path`] and a leading `./` is normalized
 //! away to match how hand-written includes look.
 
+use brink_db::ProjectDb;
 use brink_db::compute_relative_path;
 
 use crate::include_block::{include_block_span, is_header_line};
 use crate::line_convert::TextEdit;
-use crate::session::IdeSession;
 
 /// Errors from an auto-import request.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum AutoImportError {
-    /// The `current` file is not loaded in the session.
+    /// The `current` file is not in the project.
     #[error("current file '{0}' not found")]
     CurrentNotFound(String),
-    /// The `target` file is not loaded in the session.
+    /// The `target` file is not in the project.
     #[error("target file '{0}' not found")]
     TargetNotFound(String),
 }
@@ -52,36 +52,36 @@ pub struct AutoImport {
 ///
 /// # Errors
 /// [`AutoImportError::CurrentNotFound`] / [`AutoImportError::TargetNotFound`]
-/// when either path is not loaded in the session.
+/// when either path is not in the project.
 pub fn ensure_include(
-    session: &IdeSession,
+    db: &ProjectDb,
     current: &str,
     target: &str,
 ) -> Result<AutoImport, AutoImportError> {
-    let current_id = session
+    let current_id = db
         .file_id(current)
         .ok_or_else(|| AutoImportError::CurrentNotFound(current.to_owned()))?;
-    let target_id = session
+    let target_id = db
         .file_id(target)
         .ok_or_else(|| AutoImportError::TargetNotFound(target.to_owned()))?;
 
     // Idempotent: reachability already satisfied (entry is reachable from
     // itself, so importing a file into itself is also a no-op).
-    if session.db().reachable_from(current_id).contains(&target_id) {
+    if db.reachable_from(current_id).contains(&target_id) {
         return Ok(AutoImport {
             already_reachable: true,
             edit: None,
         });
     }
 
-    let source = session
+    let source = db
         .source(current_id)
         .ok_or_else(|| AutoImportError::CurrentNotFound(current.to_owned()))?;
-    let hir = session
+    let hir = db
         .hir(current_id)
         .ok_or_else(|| AutoImportError::CurrentNotFound(current.to_owned()))?;
 
-    let main = session.db().main_path(current_id).unwrap_or(current);
+    let main = db.main_path(current_id).unwrap_or(current);
     let rel = relative_include(main, target);
     let edit = insertion_edit(hir, source, &rel);
 
@@ -183,6 +183,7 @@ fn line_start_byte(source: &str, line: u32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::IdeSession;
 
     fn hir_of(src: &str) -> brink_ir::HirFile {
         let parsed = brink_syntax::parse(src);
@@ -321,7 +322,7 @@ mod tests {
             ("main.ink", "INCLUDE util.ink\n== hub ==\n"),
             ("util.ink", "== helper ==\n"),
         ]);
-        let result = ensure_include(&session, "main.ink", "util.ink").expect("ensure");
+        let result = ensure_include(session.db(), "main.ink", "util.ink").expect("ensure");
         assert_eq!(
             result,
             AutoImport {
@@ -338,7 +339,7 @@ mod tests {
             ("mid.ink", "INCLUDE leaf.ink\n== m ==\n"),
             ("leaf.ink", "== l ==\n"),
         ]);
-        let result = ensure_include(&session, "main.ink", "leaf.ink").expect("ensure");
+        let result = ensure_include(session.db(), "main.ink", "leaf.ink").expect("ensure");
         assert!(result.already_reachable);
         assert_eq!(result.edit, None);
     }
@@ -346,7 +347,7 @@ mod tests {
     #[test]
     fn ensure_include_idempotent_for_self() {
         let session = session_with(&[("main.ink", "== hub ==\n")]);
-        let result = ensure_include(&session, "main.ink", "main.ink").expect("ensure");
+        let result = ensure_include(session.db(), "main.ink", "main.ink").expect("ensure");
         assert!(result.already_reachable);
         assert_eq!(result.edit, None);
     }
@@ -358,7 +359,7 @@ mod tests {
             ("a.ink", "== a ==\n"),
             ("b.ink", "== b ==\n"),
         ]);
-        let result = ensure_include(&session, "main.ink", "b.ink").expect("ensure");
+        let result = ensure_include(session.db(), "main.ink", "b.ink").expect("ensure");
         assert!(!result.already_reachable);
         let edit = result.edit.expect("edit");
         let after = applied("INCLUDE a.ink\n== hub ==\n", &edit);
@@ -373,7 +374,7 @@ mod tests {
             ("sub/a.ink", "== a ==\n"),
             ("sub/b.ink", "== b ==\n"),
         ]);
-        let result = ensure_include(&session, "sub/a.ink", "sub/b.ink").expect("ensure");
+        let result = ensure_include(session.db(), "sub/a.ink", "sub/b.ink").expect("ensure");
         let after = applied("== a ==\n", &result.edit.expect("edit"));
         assert_eq!(after, "INCLUDE sub/b.ink\n== a ==\n");
     }
@@ -381,14 +382,14 @@ mod tests {
     #[test]
     fn ensure_include_current_not_found() {
         let session = session_with(&[("target.ink", "== t ==\n")]);
-        let err = ensure_include(&session, "missing.ink", "target.ink").unwrap_err();
+        let err = ensure_include(session.db(), "missing.ink", "target.ink").unwrap_err();
         assert_eq!(err, AutoImportError::CurrentNotFound("missing.ink".into()));
     }
 
     #[test]
     fn ensure_include_target_not_found() {
         let session = session_with(&[("main.ink", "== hub ==\n")]);
-        let err = ensure_include(&session, "main.ink", "missing.ink").unwrap_err();
+        let err = ensure_include(session.db(), "main.ink", "missing.ink").unwrap_err();
         assert_eq!(err, AutoImportError::TargetNotFound("missing.ink".into()));
     }
 }

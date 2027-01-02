@@ -14,6 +14,7 @@ use rowan::TextSize;
 
 use super::*;
 use crate::fix::{Applicability, FixMode};
+use crate::session::IdeSession;
 
 // ── Fixtures ─────────────────────────────────────────────────────────
 
@@ -73,6 +74,20 @@ fn one_import_each_file() -> IdeSession {
 /// registered fixers declare `Suggested`.
 fn promoted() -> FixPolicy {
     FixPolicy::new().with(DiagnosticCode::E025, FixMode::Auto)
+}
+
+/// Make the fixes, and go on with the project that they give.
+fn fix_and_keep(
+    session: &mut IdeSession,
+    select: &Select,
+    policy: &FixPolicy,
+    max_rounds: u8,
+) -> Report {
+    let report = fix_all(session.db(), select, policy, max_rounds);
+    for (path, text) in &report.files {
+        session.update_and_analyze(path, text.clone());
+    }
+    report
 }
 
 fn e025_count(session: &IdeSession, paths: &[&str]) -> usize {
@@ -138,7 +153,7 @@ fn a_round_drops_a_fix_whose_edit_touches_a_kept_one() {
 #[test]
 fn fix_all_reaches_a_fixpoint_after_the_deferred_fix_lands() {
     let mut session = two_imports_one_file();
-    let report = fix_all(
+    let report = fix_and_keep(
         &mut session,
         &Select::all(),
         &promoted(),
@@ -169,13 +184,13 @@ fn fix_all_reaches_a_fixpoint_after_the_deferred_fix_lands() {
 #[test]
 fn fix_all_on_a_fixpoint_applies_nothing() {
     let mut session = two_imports_one_file();
-    let _ = fix_all(
+    let _ = fix_and_keep(
         &mut session,
         &Select::all(),
         &promoted(),
         DEFAULT_MAX_ROUNDS,
     );
-    let again = fix_all(
+    let again = fix_and_keep(
         &mut session,
         &Select::all(),
         &promoted(),
@@ -195,7 +210,7 @@ fn fix_all_on_a_fixpoint_applies_nothing() {
 #[test]
 fn a_round_cap_breach_is_reported_and_names_what_is_left() {
     let mut session = two_imports_one_file();
-    let report = fix_all(&mut session, &Select::all(), &promoted(), 1);
+    let report = fix_and_keep(&mut session, &Select::all(), &promoted(), 1);
 
     assert_eq!(report.rounds, 1);
     assert_eq!(report.applied.len(), 1);
@@ -218,7 +233,7 @@ fn a_round_cap_breach_is_reported_and_names_what_is_left() {
 #[test]
 fn a_zero_round_cap_applies_nothing_and_still_reports() {
     let mut session = two_imports_one_file();
-    let report = fix_all(&mut session, &Select::all(), &promoted(), 0);
+    let report = fix_and_keep(&mut session, &Select::all(), &promoted(), 0);
 
     assert_eq!(report.rounds, 0);
     assert!(report.applied.is_empty(), "{:?}", report.applied);
@@ -232,7 +247,7 @@ fn a_zero_round_cap_applies_nothing_and_still_reports() {
 #[test]
 fn the_author_is_left_with_both_imports_written_out() {
     let mut session = two_imports_one_file();
-    let _ = fix_all(
+    let _ = fix_and_keep(
         &mut session,
         &Select::all(),
         &promoted(),
@@ -281,7 +296,7 @@ fn one_round_fixes_both_surfaces_across_files() {
         native.map(|e| &e.new_text)
     );
 
-    let report = fix_all(
+    let report = fix_and_keep(
         &mut session,
         &Select::all(),
         &promoted(),
@@ -401,7 +416,7 @@ fn fix_all_over_an_in_file_selection_still_reaches_a_diagnostic_shifted_by_an_ea
     let town = session.file_id("town.ink").expect("fixture file is loaded");
     let select = Select::all().in_file(town);
 
-    let report = fix_all(&mut session, &select, &promoted(), DEFAULT_MAX_ROUNDS);
+    let report = fix_and_keep(&mut session, &select, &promoted(), DEFAULT_MAX_ROUNDS);
 
     assert_eq!(
         report.applied.len(),

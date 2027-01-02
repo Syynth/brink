@@ -27,8 +27,8 @@ use brink_db::ProjectDb;
 use brink_ir::{Diagnostic, DiagnosticCode, FileId, suppressions::apply_suppressions};
 use rowan::TextSize;
 
+use crate::file_edit::FileEdit;
 use crate::language_fix::LanguageFixer;
-use crate::rename::FileEdit;
 
 pub mod batch;
 pub mod policy;

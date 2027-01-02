@@ -901,7 +901,7 @@ fn rename(
         return Some(None);
     };
 
-    let introduced = brink_ide::structural_result::gate(session, &result.edits)
+    let introduced = brink_ide::structural_result::gate(session.db(), &result.edits)
         .into_iter()
         .map(|d| Introduced {
             severity: d.severity,
@@ -1509,7 +1509,7 @@ fn best(
             item.detail = Some(format!("from {target}"));
             if let Ok(brink_ide::auto_import::AutoImport {
                 edit: Some(edit), ..
-            }) = brink_ide::auto_import::ensure_include(session, path, target)
+            }) = brink_ide::auto_import::ensure_include(session.db(), path, target)
             {
                 item.extra_edits = vec![(edit.insert, edit.from..edit.to)];
             }
@@ -1587,11 +1587,14 @@ fn extract(
     name: &str,
     function: bool,
 ) -> StructuralOutcome {
+    let Some(file) = session.open_file(path) else {
+        return StructuralOutcome::Refused(format!("{path} is not in this project."));
+    };
     let (start, end) = (start as usize, end as usize);
     let result = if function {
-        brink_ide::extract::extract_to_function(session, path, start, end, name)
+        brink_ide::extract::extract_to_function(file, start, end, name)
     } else {
-        brink_ide::extract::extract_to_knot(session, path, start, end, name)
+        brink_ide::extract::extract_to_knot(file, start, end, name)
     };
     let what = if function { "function" } else { "knot" };
     match result {
@@ -1662,7 +1665,7 @@ fn demote(
 /// The IDE's edits as the studio's: paths rather than file ids.
 fn text_edits(
     session: &brink_ide::session::IdeSession,
-    edits: &[brink_ide::rename::FileEdit],
+    edits: &[brink_ide::file_edit::FileEdit],
 ) -> Vec<TextEdit> {
     edits
         .iter()
@@ -1717,7 +1720,7 @@ fn move_file(session: &brink_ide::session::IdeSession, from: &str, to: &str) -> 
 /// Move a folder: `brink_ide::dir_rename`, every rewrite computed against
 /// one pre-move snapshot so sibling `INCLUDE`s stay consistent.
 fn move_folder(session: &brink_ide::session::IdeSession, from: &str, to: &str) -> MoveOutcome {
-    match brink_ide::dir_rename::rename_dir(session, from, to) {
+    match brink_ide::dir_rename::rename_dir(session.db(), from, to) {
         Ok(result) => {
             let from = from.trim_end_matches('/');
             let to = to.trim_end_matches('/');
@@ -1819,7 +1822,7 @@ fn plan(
     // op has only the text. So it is run here, on the whole-source shape
     // (`gate_with_source`), which is what a structural move produces.
     let introduced = brink_ide::structural_result::gate_with_source(
-        session,
+        session.db(),
         path,
         &new_source,
         &result.cross_file_edits,

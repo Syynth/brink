@@ -12,11 +12,10 @@
 //!   the batch would take, for "Fix all safe (N)". The count is `collect`'s
 //!   own length (the `admits` gate applied, identical fixes collapsed),
 //!   never a tally of the offers: the button promises what pressing it does.
-//! - **fix all** (§5's fixpoint), run on the live session and **rolled
-//!   back** before it answers. The host owns the write: it applies each
-//!   changed file through its own edit seam, so every editor over that file
-//!   follows and undo sees the change. A session left holding the fixed
-//!   text would make the host's undo snapshot the fixed text.
+//! - **fix all** (§5's fixpoint), which answers each changed file's new text
+//!   and changes nothing. The host owns the write: it applies each file
+//!   through its own edit seam, so every editor over that file follows and
+//!   undo sees the change.
 //!
 //! Two filters apply before a fix is ever offered, both matching what the
 //! Problems panel shows (the intersection #3459 names): a suppressed
@@ -24,8 +23,6 @@
 //! `apply_suppressions`, and a `[lints] "allow"`-levelled code — the one
 //! `effective_severity` answers `None` for — is skipped, so no surface offers,
 //! counts or applies a fix for a problem with no row.
-
-use std::collections::BTreeMap;
 
 use brink_ide::fix::{Applicability, FixCx, FixPolicy, Select, collect, fixes_for, hidden_codes};
 use brink_ide::session::IdeSession;
@@ -263,10 +260,9 @@ pub(crate) fn offers(session: &IdeSession) -> FixOffers {
     }
 }
 
-/// Run the batch to its fixpoint and answer the text it produced, leaving
-/// the session exactly as found. `None` when a file scope names a file the
+/// Run the batch to its fixpoint and answer the text it produced. `None` when a file scope names a file the
 /// session does not hold.
-pub(crate) fn fix_all(session: &mut IdeSession, scope: &FixScope) -> Option<FixAllReport> {
+pub(crate) fn fix_all(session: &IdeSession, scope: &FixScope) -> Option<FixAllReport> {
     let select = batch_select(session, scope)?;
     let policy = policy(session);
 
@@ -280,44 +276,10 @@ pub(crate) fn fix_all(session: &mut IdeSession, scope: &FixScope) -> Option<FixA
         return Some(FixAllReport::default());
     }
 
-    // Every loaded file, so a rewrite in a file the selection never named
-    // (a cross-file fix, §4) is rolled back too.
-    let before: BTreeMap<String, String> = session
-        .db()
-        .file_ids()
-        .filter_map(|id| {
-            Some((
-                session.db().file_path(id)?.to_owned(),
-                session.db().source(id)?.to_owned(),
-            ))
-        })
-        .collect();
-
-    let report = brink_ide::fix::fix_all(
-        session,
-        &select,
-        &policy,
-        brink_ide::fix::DEFAULT_MAX_ROUNDS,
-    );
-
-    let mut files = Vec::new();
-    for (path, old) in &before {
-        let now = session.file_id(path).and_then(|id| session.source(id));
-        if let Some(now) = now
-            && now != old
-        {
-            files.push((path.clone(), now.to_owned()));
-        }
-    }
-    if !files.is_empty() {
-        for (path, old) in &before {
-            session.update_source(path, old.clone());
-        }
-        session.refresh_analysis();
-    }
-
+    let max_rounds = brink_ide::fix::DEFAULT_MAX_ROUNDS;
+    let report = brink_ide::fix::fix_all(session.db(), &select, &policy, max_rounds);
     Some(FixAllReport {
-        files,
+        files: report.files.into_iter().collect(),
         applied: report.applied.len(),
         skipped_overlap: report.skipped_overlap,
         remaining: report.remaining.len(),

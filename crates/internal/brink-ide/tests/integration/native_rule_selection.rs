@@ -20,9 +20,8 @@
 //! tests non-vacuous: it proves the fixture really does provoke the rule
 //! under the ink arm, so a passing assertion is evidence the native arm was
 //! selected, not evidence the fixture happens to be clean. The
-//! `analyze_overlay`/`analyze_projection` tests run the ink arm off the
-//! throwaway `ProjectDb` the gate itself returns, since that db owns the
-//! `FileId`s the gate's result is keyed against. The same-named-flow test
+//! tests of a gate run the ink arm on the same copy of the project as the
+//! gate. The same-named-flow test
 //! doesn't need a guard: its assertion (`greets == 2`) is inherently
 //! non-vacuous — the ink arm would collapse it to `1`, not silently pass.
 
@@ -77,9 +76,9 @@ fn has(result: &AnalysisResult, code: DiagnosticCode) -> bool {
     result.diagnostics.iter().any(|d| d.code == code)
 }
 
-/// The same non-vacuity guard as `ink_arm`, but for a gate's throwaway db
-/// (`analyze_overlay`/`analyze_projection`): that db reassigns `FileId`s, so
-/// the ink arm has to run off the same db the gate did, not the session's.
+/// The same non-vacuity guard as `ink_arm`, but for a gate's copy of
+/// the project: the ink arm has to run off the same one the gate did, not the
+/// session's.
 fn ink_arm_from_db(session: &IdeSession, db: &brink_db::ProjectDb) -> AnalysisResult {
     let opts = session.analysis_options();
     let modules = db.module_map();
@@ -176,14 +175,15 @@ fn a_native_file_is_strictly_typed_whatever_types_says() {
     );
 }
 
-/// The safe-rename / refactor gate (`analyze_overlay`) analyzes off-db too,
+/// The safe-rename / refactor gate analyzes a copy of the project,
 /// and reports the diagnostics an edit *would* introduce. Judged by the ink
 /// rule set it condemned every native rename as introducing `E051`.
 #[test]
 fn the_overlay_gate_uses_the_native_rule_set_too() {
     let session = native_session();
-    let overlay = std::collections::BTreeMap::from([("main.brink".to_owned(), MAIN.to_owned())]);
-    let (result, db) = session.analyze_overlay(&overlay);
+    let mut db = session.db().copy();
+    db.set_file("main.brink", MAIN.to_owned());
+    let result = db.analysis();
 
     assert!(
         has(&ink_arm_from_db(&session, &db), DiagnosticCode::E051),
@@ -191,19 +191,20 @@ fn the_overlay_gate_uses_the_native_rule_set_too() {
          test proves nothing"
     );
     assert!(
-        !has(&result, DiagnosticCode::E051),
+        !has(result, DiagnosticCode::E051),
         "the overlay gate must judge native source by the native rules: {:?}",
         result.diagnostics
     );
 }
 
-/// The directory rename/move gate (`analyze_projection`), same argument.
+/// The directory rename/move gate, same argument.
 #[test]
 fn the_projection_gate_uses_the_native_rule_set_too() {
     let session = native_session();
-    let projection =
-        std::collections::BTreeMap::from([("moved/main.brink".to_owned(), MAIN.to_owned())]);
-    let (result, db) = session.analyze_projection(&projection, None);
+    let mut db = session.db().copy();
+    db.remove_file("main.brink");
+    db.set_file("moved/main.brink", MAIN.to_owned());
+    let result = db.analysis();
 
     assert!(
         has(&ink_arm_from_db(&session, &db), DiagnosticCode::E051),
@@ -211,7 +212,7 @@ fn the_projection_gate_uses_the_native_rule_set_too() {
          test proves nothing"
     );
     assert!(
-        !has(&result, DiagnosticCode::E051),
+        !has(result, DiagnosticCode::E051),
         "the projection gate must judge native source by the native rules: {:?}",
         result.diagnostics
     );

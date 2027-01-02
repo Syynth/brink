@@ -1,3 +1,4 @@
+use brink_ide::structural_move::MoveError;
 use rowan::TextSize;
 use wasm_bindgen::prelude::*;
 
@@ -75,7 +76,7 @@ impl EditorSession {
     /// op computes edits only — the caller writes the new files, removes the old
     /// ones, and applies the inbound edits.
     pub fn rename_dir(&self, old_prefix: &str, new_prefix: &str) -> String {
-        match brink_ide::dir_rename::rename_dir(&self.session, old_prefix, new_prefix) {
+        match brink_ide::dir_rename::rename_dir(self.session.db(), old_prefix, new_prefix) {
             Ok(result) => dir_move_result_json(&self.session, &result),
             Err(e) => dir_error_json(&e.to_string()),
         }
@@ -88,7 +89,8 @@ impl EditorSession {
     /// no-op (`already_reachable: true`, no `edit`). Otherwise `edit` is the
     /// byte-range insertion the caller applies to `current`'s source.
     pub fn auto_import_include(&self, current: &str, target: &str) -> String {
-        let resp = match brink_ide::auto_import::ensure_include(&self.session, current, target) {
+        let resp = match brink_ide::auto_import::ensure_include(self.session.db(), current, target)
+        {
             Ok(result) => AutoImportJs {
                 ok: true,
                 already_reachable: result.already_reachable,
@@ -122,7 +124,8 @@ impl EditorSession {
             .unwrap_or_default();
         };
         let current = d.path.clone();
-        let resp = match brink_ide::auto_import::ensure_include(&self.session, &current, target) {
+        let resp = match brink_ide::auto_import::ensure_include(self.session.db(), &current, target)
+        {
             Ok(result) => {
                 // Convert the byte-offset edit to whole-file UTF-16 so it can be
                 // applied against the file source (or a whole-file view).
@@ -192,18 +195,19 @@ impl EditorSession {
             })
             .unwrap_or_default();
         }
-        let result = match brink_ide::auto_import::ensure_include(&self.session, &current, target) {
-            Ok(result) => result,
-            Err(e) => {
-                return serde_json::to_string(&AutoImportJs {
-                    ok: false,
-                    already_reachable: false,
-                    edit: None,
-                    error: Some(e.to_string()),
-                })
-                .unwrap_or_default();
-            }
-        };
+        let result =
+            match brink_ide::auto_import::ensure_include(self.session.db(), &current, target) {
+                Ok(result) => result,
+                Err(e) => {
+                    return serde_json::to_string(&AutoImportJs {
+                        ok: false,
+                        already_reachable: false,
+                        edit: None,
+                        error: Some(e.to_string()),
+                    })
+                    .unwrap_or_default();
+                }
+            };
 
         // Already reachable, or no edit produced: nothing to apply.
         let Some(edit) = result.edit.filter(|_| !result.already_reachable) else {
@@ -377,7 +381,10 @@ impl EditorSession {
     /// `introduced_diagnostics`) or an error.
     pub fn delete_symbol(&self, path: &str, knot: &str, stitch: &str) -> String {
         let stitch = (!stitch.is_empty()).then_some(stitch);
-        match brink_ide::structural_delete::delete_symbol(&self.session, path, knot, stitch) {
+        let Some(file) = self.session.open_file(path) else {
+            return error_json(&MoveError::SourceNotFound.to_string());
+        };
+        match brink_ide::structural_delete::delete_symbol(file, knot, stitch) {
             Ok(result) => structural_result_json(&self.session, &result, path),
             Err(e) => error_json(&e.to_string()),
         }
@@ -400,12 +407,12 @@ impl EditorSession {
         end_offset: u32,
         name: &str,
     ) -> String {
-        let Some(source) = self.source_of(path) else {
+        let Some(file) = self.session.open_file(path) else {
             return error_json("file not loaded");
         };
-        let start = utf16_to_byte(source, start_offset) as usize;
-        let end = utf16_to_byte(source, end_offset) as usize;
-        match brink_ide::extract::extract_to_knot(&self.session, path, start, end, name) {
+        let start = utf16_to_byte(file.source(), start_offset) as usize;
+        let end = utf16_to_byte(file.source(), end_offset) as usize;
+        match brink_ide::extract::extract_to_knot(file, start, end, name) {
             Ok(result) => structural_result_json(&self.session, &result, path),
             Err(e) => error_json(&e.to_string()),
         }
@@ -422,12 +429,12 @@ impl EditorSession {
         end_offset: u32,
         name: &str,
     ) -> String {
-        let Some(source) = self.source_of(path) else {
+        let Some(file) = self.session.open_file(path) else {
             return error_json("file not loaded");
         };
-        let start = utf16_to_byte(source, start_offset) as usize;
-        let end = utf16_to_byte(source, end_offset) as usize;
-        match brink_ide::extract::extract_to_function(&self.session, path, start, end, name) {
+        let start = utf16_to_byte(file.source(), start_offset) as usize;
+        let end = utf16_to_byte(file.source(), end_offset) as usize;
+        match brink_ide::extract::extract_to_function(file, start, end, name) {
             Ok(result) => structural_result_json(&self.session, &result, path),
             Err(e) => error_json(&e.to_string()),
         }
@@ -451,7 +458,7 @@ impl EditorSession {
         let Some(offset) = brink_ide::rename::declaration_offset(hir, knot, stitch) else {
             return error_json("symbol not found");
         };
-        match brink_ide::rename::rename_safe(&self.session, file_id, offset, new_name) {
+        match brink_ide::rename::rename_safe(self.session.db(), file_id, offset, new_name) {
             Some(result) => structural_result_json(&self.session, &result, path),
             None => error_json("cannot rename this symbol"),
         }
@@ -469,7 +476,7 @@ impl EditorSession {
         };
         let abs_offset = self.to_absolute(path, None, offset);
         match brink_ide::rename::rename_safe(
-            &self.session,
+            self.session.db(),
             file_id,
             TextSize::new(abs_offset),
             new_name,

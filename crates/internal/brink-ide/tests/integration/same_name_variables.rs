@@ -47,7 +47,7 @@ fn check(path: &str, source: &str, name: &str) {
     for &mark in &marks {
         let place = &source[mark..];
 
-        let result = brink_ide::rename::rename_safe(&session, file, at(mark), "renamed")
+        let result = brink_ide::rename::rename_safe(session.db(), file, at(mark), "renamed")
             .expect("it can be renamed");
         assert_eq!(
             result.new_source.as_deref(),

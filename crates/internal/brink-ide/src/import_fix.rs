@@ -20,11 +20,11 @@
 use brink_ir::{Diagnostic, DiagnosticCode, HirFile};
 use rowan::{TextRange, TextSize};
 
+use crate::file_edit::FileEdit;
 use crate::fix::{Applicability, Fix, FixCx, Fixer};
 use crate::import_block::import_block_span;
 use crate::include_block::include_block_span;
 use crate::language::source_tools;
-use crate::rename::FileEdit;
 
 /// The `E025` import-required fixer (`docs/autofix-spec.md` §9, "Migrated,
 /// unchanged in meaning").

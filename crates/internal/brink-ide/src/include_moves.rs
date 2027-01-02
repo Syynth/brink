@@ -10,11 +10,11 @@
 
 use std::collections::BTreeMap;
 
-use brink_db::{AnalysisOptions, ProjectDb, compute_relative_path, resolve_include_path};
+use brink_db::{ProjectDb, compute_relative_path, resolve_include_path};
 use brink_ir::FileId;
 use rowan::TextRange;
 
-use crate::rename::FileEdit;
+use crate::file_edit::{FileEdit, edited_text};
 use crate::structural_result::{IntroducedDiagnostic, introduced_diagnostics};
 
 /// What a move does to the files' text.
@@ -32,19 +32,19 @@ pub(crate) struct MoveEdits {
 pub(crate) fn move_edits(db: &ProjectDb, moved: &BTreeMap<String, String>) -> MoveEdits {
     let mut moved_sources = BTreeMap::new();
     let mut cross_file_edits = Vec::new();
-    let mut projection = BTreeMap::new();
+    let mut changed = BTreeMap::new();
     let mut edits = include_edits(db, moved);
     for file in db.file_ids() {
         let (Some(path), Some(source)) = (db.file_path(file), db.source(file)) else {
             continue;
         };
         let edits = edits.remove(&file).unwrap_or_default();
-        let source = apply(source, &edits);
+        let source = edited_text(source, edits.iter().map(|(at, text)| (*at, &**text)));
         if let Some(new_path) = moved.get(path) {
-            projection.insert(new_path.clone(), source.clone());
+            changed.insert(new_path.clone(), source.clone());
             moved_sources.insert(path.to_owned(), source);
-        } else {
-            projection.insert(path.to_owned(), source);
+        } else if !edits.is_empty() {
+            changed.insert(path.to_owned(), source);
             cross_file_edits.extend(edits.into_iter().map(|(range, new_text)| FileEdit {
                 file,
                 range,
@@ -55,7 +55,7 @@ pub(crate) fn move_edits(db: &ProjectDb, moved: &BTreeMap<String, String>) -> Mo
     MoveEdits {
         moved_sources,
         cross_file_edits,
-        introduced: introduced(db, moved, &projection),
+        introduced: introduced(db, moved, changed),
     }
 }
 
@@ -89,47 +89,23 @@ fn include_edits(
     edits
 }
 
-/// Analyze the whole project as it is after the move, `projection`, and return
-/// the diagnostics it didn't have before (#316).
+/// The diagnostics that the project has after the move, with this text in the
+/// files that change, and not before it (#316).
 fn introduced(
     db: &ProjectDb,
     moved: &BTreeMap<String, String>,
-    projection: &BTreeMap<String, String>,
+    changed: BTreeMap<String, String>,
 ) -> Vec<IntroducedDiagnostic> {
     let entry = db.entry().and_then(|entry| db.file_path(entry));
-    let entry = entry.map(|entry| moved.get(entry).map_or(entry, String::as_str));
-    let options = db.analysis_options();
-    let moved_db = project_of(projection, entry, options.clone());
-    introduced_diagnostics(
-        (db.analysis(), db),
-        (moved_db.analysis(), &moved_db),
-        &options.lints,
-    )
-}
-
-/// A project of these files, with `entry` as its main file.
-pub(crate) fn project_of(
-    files: &BTreeMap<String, String>,
-    entry: Option<&str>,
-    options: AnalysisOptions,
-) -> ProjectDb {
-    let mut db = ProjectDb::new();
-    for (path, source) in files {
-        db.update_file(path, source.clone());
+    let mut after = db.copy();
+    for path in moved.keys() {
+        after.remove_file(path);
+    }
+    for (path, text) in changed {
+        after.set_file(&path, text);
     }
     if let Some(entry) = entry {
-        db.set_entry(entry);
+        after.set_entry(moved.get(entry).map_or(entry, String::as_str));
     }
-    // The defaults would judge the files by other settings (#1553).
-    db.set_analysis_options(options);
-    db
-}
-
-/// `source` with `edits` made, which are in order and don't overlap.
-fn apply(source: &str, edits: &[(TextRange, String)]) -> String {
-    let mut out = source.to_owned();
-    for (range, text) in edits.iter().rev() {
-        out.replace_range(std::ops::Range::<usize>::from(*range), text);
-    }
-    out
+    introduced_diagnostics(db, &after)
 }

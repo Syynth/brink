@@ -92,26 +92,6 @@ impl IdeSession {
         }
     }
 
-    /// A session of its own with `db`'s files, options, entry and module roots,
-    /// so that it finds the same diagnostics.
-    #[must_use]
-    pub fn copy_of(db: &ProjectDb) -> Self {
-        let mut copy = Self::new();
-        for file in db.file_ids() {
-            if let (Some(path), Some(source)) = (db.file_path(file), db.source(file)) {
-                copy.db.set_file(path, source.to_owned());
-            }
-        }
-        copy.db.set_native_root(db.native_root().map(str::to_owned));
-        copy.db.set_ink_root(db.ink_root().map(str::to_owned));
-        if let Some(entry) = db.entry().and_then(|entry| db.file_path(entry)) {
-            copy.db.set_entry(entry);
-        }
-        copy.set_analysis_options(db.analysis_options().clone());
-        copy.refresh_analysis();
-        copy
-    }
-
     /// Whether `id` is a mounted stdlib file rather than the author's own. It
     /// is never their draft, and never theirs to edit, rename or delete.
     #[must_use]
@@ -505,86 +485,6 @@ impl IdeSession {
     /// consumer does exactly that), never across a `&mut self` call.
     pub fn analysis(&self) -> Option<&AnalysisResult> {
         Some(self.db.analysis())
-    }
-
-    /// Re-analyze the project with `overlay` (project-relative path → source)
-    /// replacing the on-disk content of matching files, **without mutating this
-    /// session**. Files absent from the overlay keep their current source.
-    ///
-    /// Returns the fresh analysis paired with the throwaway `ProjectDb` it was
-    /// run against — the db reassigns `FileId`s, so callers must resolve any
-    /// `FileId` in the result (paths, sources) through the returned db, not
-    /// through this session.
-    ///
-    /// Used by safe-rename (and other hypothetical refactors) to gate on the
-    /// diagnostics an edit *would* introduce before applying it. This re-lowers
-    /// every file, so it is for one-shot author actions — never a hot path.
-    #[must_use]
-    pub fn analyze_overlay(
-        &self,
-        overlay: &std::collections::BTreeMap<String, String>,
-    ) -> (AnalysisResult, ProjectDb) {
-        let mut db = ProjectDb::new();
-        for id in self.db.file_ids() {
-            let Some(path) = self.db.file_path(id) else {
-                continue;
-            };
-            let source = overlay
-                .get(path)
-                .cloned()
-                .or_else(|| self.db.source(id).map(str::to_owned))
-                .unwrap_or_default();
-            db.update_file(path, source);
-        }
-        if let Some(entry) = self.db.entry().and_then(|entry| self.db.file_path(entry)) {
-            db.set_entry(entry);
-        }
-        // The gate db's own options input (#1553), so any query a caller
-        // reads back off the returned db is judged under the same policy as
-        // the session's — not `AnalysisOptions::default()`.
-        db.set_analysis_options(self.analysis_options());
-        // The throwaway db's OWN `analysis_query` (option A, 2026-08-24 —
-        // one engine): the gate's baseline is the session db's analysis, so
-        // the overlay must be judged by the exact same road, or the
-        // road-difference reads as "introduced" diagnostics. That was a real
-        // bug in the monolith-road version this replaced: the db road
-        // classifies nativeness per FILE while `analyze_with_modules` took
-        // one project-wide flag, so a mixed set (mounted `.brink` stdlib in
-        // an ink project) got the ink arm's `E051` over the stdlib in the
-        // overlay result only — every structural op read as unsafe. Module
-        // identity (#1526), module-map diagnostics (#1553), and per-file
-        // nativeness (#1358) are all inside `analysis_query` already.
-        let result = db.analysis().clone();
-        (result, db)
-    }
-
-    /// Analyze a *complete* project projection — an explicit `path → source`
-    /// map that stands in for the entire file set, **without mutating this
-    /// session**. Unlike [`analyze_overlay`](Self::analyze_overlay) (which keeps
-    /// the current paths and only substitutes sources), this replaces the whole
-    /// project, so files may appear at *different* paths than they do now. Used
-    /// by directory rename/move (#314), where the gate must model files that
-    /// have relocated to new keys. `entry` is the entry file's path there: which
-    /// folder `INCLUDE` paths start at depends on it.
-    ///
-    /// Returns the fresh analysis paired with the throwaway `ProjectDb` it ran
-    /// against — the db owns the new `FileId`s, so callers must resolve any
-    /// `FileId` in the result (paths, sources) through the returned db.
-    #[must_use]
-    pub fn analyze_projection(
-        &self,
-        projection: &std::collections::BTreeMap<String, String>,
-        entry: Option<&str>,
-    ) -> (AnalysisResult, ProjectDb) {
-        let db = crate::include_moves::project_of(projection, entry, self.analysis_options());
-        // The projected db's OWN `analysis_query` (option A, 2026-08-24 —
-        // one engine, same reasoning as `analyze_overlay`). Everything the
-        // monolith-road version threaded by hand is inside the query:
-        // path-derived module identity after the move (#1526), the map's
-        // stem-collision diagnostics a move can introduce (#1553), and
-        // per-file extension-derived nativeness at the NEW keys (#1358).
-        let result = db.analysis().clone();
-        (result, db)
     }
 
     /// The settings the project is analyzed with, for callers that run an
@@ -1037,37 +937,6 @@ EXTERNAL add_state(who)
         );
     }
 
-    #[test]
-    fn analyze_overlay_and_analyze_projection_respect_declared_dialect() {
-        let mut session = IdeSession::new();
-        session.update_and_analyze("t.ink", "-> END\n".to_string());
-        session.set_language_dialect(Dialect::Brink);
-
-        let mut overlay = std::collections::BTreeMap::new();
-        overlay.insert("t.ink".to_string(), BRINK_EXT_SRC.to_string());
-        let (overlay_result, _db) = session.analyze_overlay(&overlay);
-        assert!(
-            !overlay_result
-                .diagnostics
-                .iter()
-                .any(|d| d.code == DiagnosticCode::E051),
-            "analyze_overlay: brink dialect carries through: {:?}",
-            overlay_result.diagnostics
-        );
-
-        let mut projection = std::collections::BTreeMap::new();
-        projection.insert("t.ink".to_string(), BRINK_EXT_SRC.to_string());
-        let (projection_result, _db) = session.analyze_projection(&projection, None);
-        assert!(
-            !projection_result
-                .diagnostics
-                .iter()
-                .any(|d| d.code == DiagnosticCode::E051),
-            "analyze_projection: brink dialect carries through: {:?}",
-            projection_result.diagnostics
-        );
-    }
-
     /// #660/#1127: with no explicit `set_type_policy`, the effective policy
     /// is the dialect-keyed default (2026-07-19 ruling) — `Gradual` under
     /// the default `StrictInk` dialect (byte-identical to pre-#619
@@ -1202,47 +1071,6 @@ EXTERNAL add_state(who)
                 .any(|d| d.code == brink_ir::DiagnosticCode::E065),
             "explicit gradual opt-out must not flag E065: {:?}",
             analysis.diagnostics
-        );
-    }
-
-    /// #660: `analyze_overlay`/`analyze_projection` must carry the declared
-    /// types policy through to their gate-check passes too, mirroring the
-    /// existing dialect coverage.
-    #[test]
-    fn analyze_overlay_and_analyze_projection_respect_declared_type_policy() {
-        let mut session = IdeSession::new();
-        session.update_and_analyze("t.ink", "-> END\n".to_string());
-        session.set_language_dialect(Dialect::Brink);
-        session.set_type_policy(TypePolicy::Strict);
-
-        let mut overlay = std::collections::BTreeMap::new();
-        overlay.insert(
-            "t.ink".to_string(),
-            "=== noop(x) ===\nHello.\n-> DONE\n".to_string(),
-        );
-        let (overlay_result, _db) = session.analyze_overlay(&overlay);
-        assert!(
-            overlay_result
-                .diagnostics
-                .iter()
-                .any(|d| d.code == brink_ir::DiagnosticCode::E065),
-            "analyze_overlay: strict types policy carries through: {:?}",
-            overlay_result.diagnostics
-        );
-
-        let mut projection = std::collections::BTreeMap::new();
-        projection.insert(
-            "t.ink".to_string(),
-            "=== noop(x) ===\nHello.\n-> DONE\n".to_string(),
-        );
-        let (projection_result, _db) = session.analyze_projection(&projection, None);
-        assert!(
-            projection_result
-                .diagnostics
-                .iter()
-                .any(|d| d.code == brink_ir::DiagnosticCode::E065),
-            "analyze_projection: strict types policy carries through: {:?}",
-            projection_result.diagnostics
         );
     }
 
