@@ -454,6 +454,17 @@ export class EditorSessionHandle {
   }
 
   /**
+   * Say that there is no text for a file that an `INCLUDE` names. `howToAllow`
+   * is for one that the author could allow the story to include: it's the end
+   * of the error, like "You can allow it in Settings". `null` is for a file
+   * that doesn't exist.
+   */
+  setFileUnavailable(path: string, howToAllow: string | null): void {
+    this.bump();
+    this.session.set_file_unavailable(path, howToAllow);
+  }
+
+  /**
    * Register (or replace) the host-capability manifest, then re-analyze.
    * Describes the host's external-function vocabulary for author-time
    * validation and richer hover/completion. Throws on an invalid manifest.

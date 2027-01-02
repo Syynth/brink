@@ -24,6 +24,7 @@ mod bundles;
 /// Fetching and verifying an OTA web bundle — the `minShellVersion` gate,
 /// the hash and signature checks, and the archive-entry rules.
 mod bundle_update;
+mod outside;
 mod spellcheck;
 
 /// Shell I/O errors. Serialized as their display string across the IPC
@@ -324,6 +325,26 @@ struct WatchState {
     /// project files, so a host regenerating its manifest is picked up.
     /// Shared with the debounce thread, which reads it per event.
     config_files: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+    /// Shared with the debounce thread too.
+    outside: std::sync::Arc<std::sync::Mutex<FollowedOutside>>,
+}
+
+/// The files outside the project's folder that its story includes and the author
+/// allowed, whether they exist or not.
+#[derive(Default)]
+struct FollowedOutside {
+    root: String,
+    /// Where each one is, with the project's name for it.
+    files: std::collections::BTreeMap<PathBuf, String>,
+}
+
+impl FollowedOutside {
+    /// The folders to watch besides the project's.
+    fn folders(&self) -> std::collections::BTreeSet<&Path> {
+        let outside = |file: &&PathBuf| !file.starts_with(&self.root);
+        let files = self.files.keys().filter(outside);
+        files.filter_map(|file| file.parent()).collect()
+    }
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -337,7 +358,8 @@ struct ExternalChangeOut {
 /// and the same file filter — or one of `config_files`, the exact files
 /// the config names (#3671), which are followed wherever they sit inside
 /// the root: a manifest the host writes into `dist/` is still the
-/// config's. None ⇒ neither, ignore. Nothing outside `root` is ever a key.
+/// config's. None ⇒ neither, ignore. Nothing outside `root` has a key here;
+/// see [`FollowedOutside`].
 fn watch_key(
     root: &Path,
     abs: &Path,
@@ -366,8 +388,9 @@ fn watch_key(
 /// The files the applied `brink.toml` reads (#3671), as the webview's
 /// `ProjectSession` reports them: the watcher follows these besides the
 /// project files, replacing the previous set. A path that would leave the
-/// project folder is dropped — the shell never watches outside it
-/// (decision log 2026-10-09, `docs/desktop-shell-spec.md`).
+/// project folder is dropped: the only files that the shell follows outside it
+/// are included ones in a folder that the author allowed (decision log
+/// 2026-10-09, `docs/desktop-shell-spec.md`).
 #[tauri::command]
 #[expect(
     clippy::needless_pass_by_value,
@@ -408,6 +431,16 @@ async fn start_watch(
             path: root.clone(),
             source: std::io::Error::other(e),
         })?;
+    {
+        let mut outside = lock(&state.outside);
+        if outside.root != root {
+            *outside = FollowedOutside::default();
+        }
+        for folder in outside.folders() {
+            // Without it, a change is only noticed when the project opens again.
+            let _ = watcher.watch(folder, notify::RecursiveMode::NonRecursive);
+        }
+    }
 
     // Replacing any previous watcher stops its delivery; its debounce
     // thread exits when the dropped watcher's channel disconnects.
@@ -417,6 +450,7 @@ async fn start_watch(
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(watcher);
 
     let config_files = std::sync::Arc::clone(&state.config_files);
+    let outside = std::sync::Arc::clone(&state.outside);
     let root_path = PathBuf::from(root);
     std::thread::spawn(move || {
         let mut pending: std::collections::BTreeSet<PathBuf> = std::collections::BTreeSet::new();
@@ -430,7 +464,9 @@ async fn start_watch(
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .clone();
                     for abs in std::mem::take(&mut pending) {
-                        let Some(key) = watch_key(&root_path, &abs, &named) else {
+                        let inside = watch_key(&root_path, &abs, &named);
+                        let outside = lock(&outside).files.get(&abs).cloned();
+                        let Some(key) = inside.or(outside) else {
                             continue;
                         };
                         let content = match std::fs::read_to_string(&abs) {
@@ -457,6 +493,99 @@ async fn stop_watch(state: tauri::State<'_, WatchState>) -> Result<(), ShellErro
         .watcher
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    Ok(())
+}
+
+// ── Included files outside the project's folder (`outside.rs`) ──
+
+/// Held while the author's answers are changed.
+struct OutsideAnswersLock(std::sync::Mutex<()>);
+
+fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn outside_answers_path(app: &tauri::AppHandle) -> Result<PathBuf, ShellError> {
+    use tauri::Manager;
+    let folder = app.path().app_data_dir().map_err(|e| ShellError::Io {
+        path: "app-data dir".to_owned(),
+        source: std::io::Error::other(e),
+    })?;
+    Ok(folder.join("outside-folders.json"))
+}
+
+/// The text of a file outside the project's folder that its story includes, if
+/// the author allowed it. From then on, changes to it are reported.
+#[tauri::command]
+async fn read_outside_file(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, WatchState>,
+    root: String,
+    path: String,
+) -> Result<outside::OutsideFile, ShellError> {
+    use notify::Watcher;
+
+    let answers = outside::Answers::load(&outside_answers_path(&app)?);
+    let found = answers.find(&root, &path);
+    if Path::new(&path).extension().is_some_and(|e| e == "ink") && answers.allow(&root, &path) {
+        let file = outside::full_path(&root, &path);
+        let folder = file.parent().map(Path::to_path_buf);
+        let is_new = {
+            let mut outside = lock(&state.outside);
+            if outside.root != root {
+                *outside = FollowedOutside {
+                    root,
+                    ..FollowedOutside::default()
+                };
+            }
+            outside.files.insert(file, path).is_none()
+        };
+        if let (true, Some(folder), Some(watcher)) = (is_new, folder, lock(&state.watcher).as_mut())
+        {
+            let _ = watcher.watch(&folder, notify::RecursiveMode::NonRecursive);
+        }
+    }
+    Ok(found)
+}
+
+/// The folders that the author was asked about for a project.
+#[tauri::command]
+async fn outside_folders(
+    app: tauri::AppHandle,
+    root: String,
+) -> Result<Vec<outside::OutsideFolder>, ShellError> {
+    Ok(outside::Answers::load(&outside_answers_path(&app)?).of(&root))
+}
+
+/// Remember whether a project may include the `.ink` files in a folder.
+#[tauri::command]
+async fn answer_outside_folder(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, WatchState>,
+    answers_lock: tauri::State<'_, OutsideAnswersLock>,
+    root: String,
+    folder: String,
+    allowed: bool,
+) -> Result<(), ShellError> {
+    let path = outside_answers_path(&app)?;
+    let _held = lock(&answers_lock.0);
+    let mut answers = outside::Answers::load(&path);
+    answers.set(&root, &folder, allowed);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| io_err(parent, e))?;
+    }
+    let json = serde_json::to_string_pretty(&answers).map_err(|e| ShellError::Io {
+        path: path.display().to_string(),
+        source: std::io::Error::other(e),
+    })?;
+    atomic_write(&path, json.as_bytes()).map_err(|e| io_err(&path, e))?;
+
+    let mut outside = lock(&state.outside);
+    if outside.root == root {
+        outside.files.retain(|_, path| answers.allow(&root, path));
+    }
     Ok(())
 }
 
@@ -2560,7 +2689,9 @@ pub fn run() -> tauri::Result<()> {
         .manage(WatchState {
             watcher: std::sync::Mutex::new(None),
             config_files: std::sync::Arc::default(),
+            outside: std::sync::Arc::default(),
         })
+        .manage(OutsideAnswersLock(std::sync::Mutex::new(())))
         .manage(RecentsLock(std::sync::Mutex::new(())))
         .manage(PendingOpens(std::sync::Mutex::new(Some(Vec::new()))))
         .setup(|app| {
@@ -2666,6 +2797,9 @@ pub fn run() -> tauri::Result<()> {
             start_watch,
             stop_watch,
             watch_config_files,
+            read_outside_file,
+            outside_folders,
+            answer_outside_folder,
             pick_project_folder,
             pick_project_file,
             discover_project_config,

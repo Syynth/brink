@@ -46,7 +46,31 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { FileChange, FileProvider } from "@brink-lang/editor";
 
+/** What the shell's `read_outside_file` answers. */
+type OutsideFile =
+  | { kind: "text"; text: string }
+  | { kind: "missing" }
+  | { kind: "ask"; folder: string }
+  | { kind: "refused"; folder: string };
+
+/** A folder outside the project's that its story includes files from. */
+export interface OutsideFolder {
+  folder: string;
+  /** `null` until the author has answered. */
+  allowed: boolean | null;
+}
+
 export class TauriFileProvider implements FileProvider {
+  /**
+   * The answer for every included file that isn't in the project's folder, or
+   * isn't there at all.
+   */
+  private outside = new Map<string, OutsideFile>();
+  private externalChange: ((path: string, content: string | null) => void) | null = null;
+  /** Called with the folders that the author has to be asked about, when those
+   *  change. */
+  onAsk: ((folders: string[]) => void) | null = null;
+  private asked: string[] = [];
   /** Latest editor content per path, staged by `onFileChanged`. */
   private staged = new Map<string, string>();
   /**
@@ -109,10 +133,74 @@ export class TauriFileProvider implements FileProvider {
 
   async requestFile(path: string): Promise<string | null> {
     try {
-      return await this.readFile(path);
+      const text = await this.readFile(path);
+      this.outside.delete(path);
+      return text;
     } catch {
+      // It doesn't exist, or it's outside the project's folder.
+    }
+    const found = await this.readOutsideFile(path);
+    return found?.kind === "text" ? found.text : null;
+  }
+
+  private async readOutsideFile(path: string): Promise<OutsideFile | null> {
+    try {
+      const found = await invoke<OutsideFile>("read_outside_file", { root: this.root, path });
+      this.outside.set(path, found);
+      return found;
+    } catch {
+      // The shell is from before it could do this.
+      this.outside.delete(path);
       return null;
     }
+  }
+
+  whyUnavailable(path: string): string | null | undefined {
+    const found = this.outside.get(path);
+    if (found === undefined) return undefined;
+    const canBeAllowed = found.kind === "ask" || found.kind === "refused";
+    return canBeAllowed ? "You can allow it in Settings › Outside folders" : null;
+  }
+
+  /** A question is over when the author removes the `INCLUDE` it's about. */
+  onUnavailableIncludes(paths: readonly string[]): void {
+    const missing = new Set(paths);
+    for (const [path, found] of [...this.outside]) {
+      if (found.kind !== "text" && !missing.has(path)) this.outside.delete(path);
+    }
+    this.reportQuestions();
+  }
+
+  private reportQuestions(): void {
+    const folders = new Set<string>();
+    for (const found of this.outside.values()) {
+      if (found.kind === "ask") folders.add(found.folder);
+    }
+    const asked = [...folders].sort();
+    if (asked.join("\n") === this.asked.join("\n")) return;
+    this.asked = asked;
+    this.onAsk?.(asked);
+  }
+
+  /** Every folder that the author answered about or still has to. */
+  async outsideFolders(): Promise<OutsideFolder[]> {
+    const answered = await invoke<OutsideFolder[]>("outside_folders", { root: this.root });
+    const open = this.asked.map((folder) => ({ folder, allowed: null }));
+    return [...answered, ...open].sort((a, b) => (a.folder < b.folder ? -1 : 1));
+  }
+
+  /** Remember the author's answer, and add or remove the files it's about. */
+  async answerOutsideFolder(folder: string, allowed: boolean): Promise<void> {
+    await invoke("answer_outside_folder", { root: this.root, folder, allowed });
+    for (const [path, before] of [...this.outside]) {
+      const now = await this.readOutsideFile(path);
+      if (now?.kind === "text") {
+        if (before.kind !== "text") this.externalChange?.(path, now.text);
+      } else if (before.kind === "text") {
+        this.externalChange?.(path, null);
+      }
+    }
+    this.reportQuestions();
   }
 
   /**
@@ -359,6 +447,7 @@ export class TauriFileProvider implements FileProvider {
    */
   onExternalChange(callback: (path: string, content: string | null) => void): () => void {
     let live = true;
+    this.externalChange = callback;
     const unlistenPromise = listen<{ path: string; content: string | null }>(
       "fs:external-change",
       (event) => {
@@ -399,6 +488,7 @@ export class TauriFileProvider implements FileProvider {
     });
     return () => {
       live = false;
+      this.externalChange = null;
       void unlistenPromise.then((unlisten) => unlisten());
       void invoke("stop_watch").catch(() => {});
     };

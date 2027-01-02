@@ -94,3 +94,24 @@ describe("refreshExternal", () => {
     container2.remove();
   });
 });
+
+describe("markOrphaned", () => {
+  it("puts back a deleted file that the author has open, unless it's read-only", async () => {
+    await initWasm();
+    for (const readOnly of [false, true]) {
+      const provider = new InMemoryFileProvider({ "main.ink": MAIN_INK, "inn.ink": "An inn.\n" });
+      const project = new ProjectSession({ provider, entryFile: "main.ink" });
+      await project.initialize();
+      const documents = new DocumentSessions(project);
+      const container = document.createElement("div");
+      const dispose = documents.mountView("inn.ink", "g1", container);
+      vi.spyOn(project, "isReadOnly").mockReturnValue(readOnly);
+
+      provider.pushExternalChange("inn.ink", null);
+      documents.markOrphaned("inn.ink");
+      const text = project.getSession().getFileSource("inn.ink");
+      expect(text).toBe(readOnly ? null : "An inn.\n");
+      dispose();
+    }
+  });
+});

@@ -300,6 +300,8 @@ interface StudioApi {
   getFiles(): Record<string, string>;
   /** Files diverging from the last-saved/notified baseline (#154). */
   getDirtyFiles(): string[];
+  /** Files with unsaved edits that also changed on disk (#320). */
+  getConflictedFiles(): string[];
   /** Files deleted externally while a kept editor buffer survives (#2371). */
   getOrphanedFiles(): string[];
   /** The latest successful compile's story bytes, or `null` if none (#2391). */

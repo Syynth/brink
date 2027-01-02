@@ -91,7 +91,7 @@ const mountStudio = vi.fn((..._args: unknown[]) => {
   };
   mountedApis.push(api);
   return Promise.resolve({
-    api: { ...api, notify: vi.fn(), select: vi.fn(), getStoryBytes: vi.fn(() => null) },
+    api: { ...api, getConflictedFiles: () => [], notify: vi.fn(), select: vi.fn(), getStoryBytes: vi.fn(() => null) },
     entryFile: "main.ink",
     unmount: vi.fn(),
   });
@@ -176,7 +176,7 @@ describe("desktop autosave ticker is replaced, not duplicated, on project reopen
     // additional dispatch("file.saveAll") calls here, on top of the one
     // legitimate close-time flush above.
     expect(apiA?.dispatch.mock.calls.length).toBe(apiACallsAtReopen);
-    expect(apiB?.dispatch).toHaveBeenCalledWith("file.saveAll");
+    expect(apiB?.dispatch).toHaveBeenCalledWith("file.saveAll", { leaveConflicts: true });
   });
 
   // The reopen case above passes even if the clear is moved OUT of

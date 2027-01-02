@@ -152,9 +152,10 @@ second thing that held a project. It goes away: `brink-db` holds the project, an
   *(Done.)*
 - The studios hold a `LiveProject`, and `IdeSession` is deleted. *(Done. A studio still
   has one project open at a time.)*
-- The web studio and the desktop app built on it get several projects in one folder,
-  the question about outside folders, conflict marks, and saving before export. Then
-  `brink-gpui` does.
+- The web studio and the desktop app built on it get the question about outside folders,
+  conflict marks, and saving before export. *(Done.)*
+- They get several projects in one folder.
+- `brink-gpui` gets the same.
 
 **6. Remove the old route.** The ink test suite compiles through code that isn't
 shipped. It moves to the real one. Then `brink-driver` and the old code in

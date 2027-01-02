@@ -95,6 +95,18 @@ fn cross_file_edits(
         .collect()
 }
 
+/// Why a change can't be made, if it's also to a file that the author can't
+/// change here. Making the rest of it would break the story.
+fn read_only_refusal<'a>(
+    project: &LiveProject,
+    mut changed: impl Iterator<Item = &'a str>,
+) -> Option<String> {
+    let path = changed.find(|path| crate::editor::is_read_only(project, path))?;
+    Some(format!(
+        "this would also change `{path}`, which is read-only"
+    ))
+}
+
 /// Serialize a fully-formed [`StructuralResult`](brink_ide::structural_result::StructuralResult)
 /// (already carrying `safe` / `introduced`) to the unified `StructuralResultJs`
 /// JSON. Used by rename, file-rename, and delete — ops that gate themselves.
@@ -104,6 +116,15 @@ pub(crate) fn structural_result_json(
     path: &str,
 ) -> String {
     let cross_file_edits = cross_file_edits(project, &result.cross_file_edits, Some(path));
+    let own_change = result.new_source.as_deref().filter(|new| {
+        let id = project.db().file_id(path);
+        id.and_then(|id| project.db().source(id)) != Some(*new)
+    });
+    let changed = own_change.map(|_| path).into_iter();
+    let changed = changed.chain(cross_file_edits.iter().map(|edit| edit.path.as_str()));
+    if let Some(refusal) = read_only_refusal(project, changed) {
+        return error_json(&refusal);
+    }
     let introduced_diagnostics: Vec<RenameDiagJs> = result.introduced.iter().map(diag_js).collect();
     let resp = StructuralResultJs {
         ok: true,
@@ -189,6 +210,10 @@ pub(crate) fn dir_move_result_json(
         .collect();
 
     let cross_file_edits = cross_file_edits(project, &result.cross_file_edits, None);
+    let changed = cross_file_edits.iter().map(|edit| edit.path.as_str());
+    if let Some(refusal) = read_only_refusal(project, changed) {
+        return dir_error_json(&refusal);
+    }
     let introduced_diagnostics: Vec<RenameDiagJs> = result.introduced.iter().map(diag_js).collect();
     let resp = DirMoveResultJs {
         ok: true,

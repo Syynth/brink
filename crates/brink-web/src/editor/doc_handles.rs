@@ -170,7 +170,7 @@ impl EditorSession {
         let files: Vec<ProjectFileJs> = files
             .map(|file| ProjectFileJs {
                 path: file.path.to_owned(),
-                mounted: file.is_library,
+                mounted: file.is_read_only,
             })
             .collect();
         serde_json::to_string(&files).unwrap_or_default()
@@ -181,7 +181,8 @@ impl EditorSession {
         serde_json::to_string(&self.source_of(path)).unwrap_or_default()
     }
 
-    /// Whether `path` currently resolves to the mounted stdlib copy — the
+    /// Whether `path` is outside the project's folder, or currently resolves to
+    /// the mounted stdlib copy — the
     /// session-level read-only fence (issue #2306, ruled 2026-08-06 "Mounted
     /// stdlib presents as a read-only library node"). `false` for an unknown
     /// path, an ordinary project file, and a path that *used to* be a mount
@@ -192,10 +193,7 @@ impl EditorSession {
     /// refuse a bulk write (search/replace, results-buffer edits, binder
     /// undo) before it ever reaches `update_file`.
     pub fn is_read_only(&self, path: &str) -> bool {
-        self.project
-            .db()
-            .file_id(path)
-            .is_some_and(|id| self.project.db().is_library_file(id))
+        super::is_read_only(&self.project, path)
     }
 }
 

@@ -144,7 +144,10 @@ impl EditorSession {
         // every other narrowing: a `[lints]` `"allow"` code is withdrawn
         // from `fix_offers`, `fix_count` and `fix_all` alike, including
         // when the caller names it explicitly in `codes`.
-        let mut select = Select::all().excluding_codes(self.suppressed_codes());
+        let read_only = self.files().into_iter().filter(|file| file.is_read_only);
+        let mut select = Select::all()
+            .excluding_codes(self.suppressed_codes())
+            .excluding_files(read_only.filter_map(|file| file.id).collect());
         if let Some(codes) = &request.codes {
             // An unrecognized spelling drops out: the resulting list may be
             // empty, which selects NOTHING. That is the honest reading of

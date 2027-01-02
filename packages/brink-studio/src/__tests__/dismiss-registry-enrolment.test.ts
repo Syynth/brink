@@ -365,7 +365,9 @@ const EXPECTED_LISTENER_FILES: Record<string, string[]> = {
   // landing screen, OUTSIDE any studio mount, so there is no live
   // dismiss-registry to enrol in; its Escape listener carries a
   // DISMISS-NET-EXEMPT marker instead (see that file for the lifecycle).
-  "brink-desktop": ["new-project-dialog.ts"],
+  // The question before an export is a dialog of the shell too. It's above
+  // the studio, so it listens first and keeps the Escape for itself.
+  "brink-desktop": ["ask-to-save.ts", "new-project-dialog.ts"],
 };
 
 describe("scanListenerSites ignores a listener call quoted inside a block comment (#2846 point 4)", () => {

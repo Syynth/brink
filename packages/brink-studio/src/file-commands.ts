@@ -39,6 +39,16 @@ import {
 export const FILE_SAVE_COMMAND_ID = "file.save";
 export const FILE_SAVE_ALL_COMMAND_ID = "file.saveAll";
 
+/** What `file.saveAll` can be given. */
+export interface SaveAllArgs {
+  /**
+   * Don't save a file that changed on disk while it had unsaved edits, since
+   * that replaces a version nobody has looked at. For a save that the author
+   * didn't ask for.
+   */
+  leaveConflicts?: boolean;
+}
+
 export interface FileCommandDeps {
   project: ProjectSession;
   documents: DocumentSessions;
@@ -353,7 +363,11 @@ export function registerFileCommands(
     commands.register({
       id: FILE_SAVE_ALL_COMMAND_ID,
       title: "File: Save All",
-      run: () => {
+      run: (args) => {
+        const { leaveConflicts = false } = (args ?? {}) as SaveAllArgs;
+        const leftOut = new Set(leaveConflicts ? project.conflictedPaths() : []);
+        const toSave = (): string[] =>
+          project.dirtyPaths().filter((path) => !leftOut.has(path));
         // Push every mounted view first, so the dirty set (and the egress
         // batch) reflects the very latest editor text.
         documents.flushAll();
@@ -361,8 +375,8 @@ export function registerFileCommands(
         // file before the batch write. Read the dirty set AFTER, so a file
         // the fixes rewrote is in the set this save retires — running it on
         // an already-captured list would leave the rewrite unsaved.
-        for (const path of project.dirtyPaths()) applyFixOnSave(path);
-        const dirty = project.dirtyPaths();
+        for (const path of toSave()) applyFixOnSave(path);
+        const dirty = toSave();
         project.flushFileChanges();
         const report = (savedCount: number): void =>
           notify({
@@ -381,10 +395,11 @@ export function registerFileCommands(
         // `OverlayPersistence.saveDirty`, PR #2420). `markAllSaved` itself
         // is only safe on the no-host-save (synchronous) path below, where
         // nothing could have moved on.
-        if (project.hasHostSave()) {
+        // `markAllSaved` can't leave a file out either.
+        if (project.hasHostSave() || leftOut.size > 0) {
           hostSaveBatch(
             dirty,
-            undefined,
+            leftOut.size > 0 ? dirty : undefined,
             ({ saved, stale }) => {
               if (stale > 0) {
                 notify({

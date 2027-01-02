@@ -9,6 +9,7 @@ import {
 } from "./BinderContextMenu.js";
 import { dispatchSymbolAction } from "./symbolMenuActions.js";
 import type { Diagnostic, FileOutline, DocumentSymbol } from "@brink/wasm-types";
+import { isOutsideFolder } from "@brink-lang/editor";
 import type { TabTarget } from "@brink/studio-store";
 import {
   EMPTY_BINDER_ORDER,
@@ -51,6 +52,9 @@ import {
 /** Synthetic row key for the Library section's own collapse toggle \u2014 distinct
  *  from any real file/folder key (which never contain a NUL byte). */
 export const LIBRARY_ROW_KEY = "\u0000library";
+
+/** The same for the files that the story includes from outside its folder. */
+export const OUTSIDE_ROW_KEY = "\u0000outside";
 
 /** Prefix applied to a mounted folder's own key so it never collides with the
  *  identically-named real-project folder key in the shared `collapsed` set. */
@@ -800,7 +804,14 @@ function BinderInner() {
   );
   const diagnosticsList = useStudioStore((s) => s.diagnosticsList);
   const marksByFile = useMemo(() => fileMarks(diagnosticsList), [diagnosticsList]);
-  const libraryFiles = useMemo(() => rawOutline.filter((f) => f.mounted), [rawOutline]);
+  const libraryFiles = useMemo(
+    () => rawOutline.filter((f) => f.mounted && !isOutsideFolder(f.path)),
+    [rawOutline],
+  );
+  const outsideFiles = useMemo(
+    () => rawOutline.filter((f) => f.mounted && isOutsideFolder(f.path)),
+    [rawOutline],
+  );
   const closureFiles = useStudioStore((s) => s.closureFiles);
   const draftFiles = useStudioStore((s) => s.draftFiles);
   const entryFile = useStudioStore((s) => s.entryFile);
@@ -1981,7 +1992,7 @@ function BinderInner() {
     );
   }
 
-  function renderLibraryFile(file: FileOutline, depth: number) {
+  function renderLibraryFile(file: FileOutline, depth: number, label = displayName(file.path)) {
     const fileKey = file.path;
     const isActive = activeDocKey === fileKey;
     const target: TabTarget = { kind: "file", path: file.path };
@@ -1991,7 +2002,7 @@ function BinderInner() {
         rowKey={fileKey}
         depth={depth}
         kind="file"
-        label={displayName(file.path)}
+        label={label}
         expandable={false}
         isExpanded={false}
         isActive={isActive}
@@ -2026,7 +2037,42 @@ function BinderInner() {
     );
   }
 
+  function renderReadOnlySection(
+    key: string,
+    label: string,
+    isExpanded: boolean,
+    toggle: () => void,
+  ) {
+    return (
+      <BinderRow
+        rowKey={key}
+        depth={0}
+        kind="library"
+        label={label}
+        expandable
+        isExpanded={isExpanded}
+        isActive={false}
+        isSelected={false}
+        isFocused={false}
+        isDragging={false}
+        isDropInto={false}
+        dropLinePosition={null}
+        draggable={false}
+        onChevronClick={toggle}
+        onClick={toggle}
+        onDoubleClick={() => {}}
+        onContextMenu={(e) => e.preventDefault()}
+        onDragStart={(e) => e.preventDefault()}
+        onDragEnd={() => {}}
+        onDragEnter={(e) => e.preventDefault()}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => e.preventDefault()}
+      />
+    );
+  }
+
   const libraryTree = buildBinderTree(libraryFiles);
+  const outsideExpanded = !collapsed.has(OUTSIDE_ROW_KEY);
 
   // Every expandable key, for collapse-all (#3036): folders, files with
   // symbol children (Structure mode only), knots with stitches, and the
@@ -2137,32 +2183,22 @@ function BinderInner() {
       )}
       {renderTree(buildBinderTree(visibleOutline, treeOptions), 0)}
       {renderCreateGroup("", 0, true)}
+      {outsideFiles.length > 0 && (
+        <div className="brink-binder-library-section">
+          {renderReadOnlySection(OUTSIDE_ROW_KEY, "Outside this folder", outsideExpanded, () =>
+            toggleCollapsed(OUTSIDE_ROW_KEY),
+          )}
+          {outsideExpanded && outsideFiles.map((file) => renderLibraryFile(file, 1, file.path))}
+        </div>
+      )}
       {libraryFiles.length > 0 && !projectIsInk && (
         <div className="brink-binder-library-section">
-          <BinderRow
-            rowKey={LIBRARY_ROW_KEY}
-            depth={0}
-            kind="library"
-            label="Library"
-            expandable
-            isExpanded={libraryExpanded}
-            isActive={false}
-            isSelected={false}
-            isFocused={false}
-            isDragging={false}
-            isDropInto={false}
-            dropLinePosition={null}
-            draggable={false}
-            onChevronClick={toggleLibraryExpanded}
-            onClick={toggleLibraryExpanded}
-            onDoubleClick={() => {}}
-            onContextMenu={(e) => e.preventDefault()}
-            onDragStart={(e) => e.preventDefault()}
-            onDragEnd={() => {}}
-            onDragEnter={(e) => e.preventDefault()}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => e.preventDefault()}
-          />
+          {renderReadOnlySection(
+            LIBRARY_ROW_KEY,
+            "Library",
+            libraryExpanded,
+            toggleLibraryExpanded,
+          )}
           {libraryExpanded && renderLibraryTree(libraryTree, 1)}
         </div>
       )}

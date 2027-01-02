@@ -334,7 +334,8 @@
       }
 
       /* ── New Project dialog (NewProject.dc.html) ────────────── */
-      #new-project-overlay {
+      #new-project-overlay,
+      .np-overlay {
         position: fixed;
         inset: 0;
         background: rgba(17, 17, 27, 0.55);
@@ -481,6 +482,10 @@
         color: #f38ba8;
         margin-top: 8px;
         line-height: 1.5;
+      }
+      .np-panel-files {
+        max-height: 40vh;
+        overflow-y: auto;
       }
       .np-footer {
         padding: 0 20px 18px;

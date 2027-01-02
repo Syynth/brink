@@ -632,7 +632,7 @@ describe("StudioApi egress surface", () => {
 // survives delivery — only ⌘S clears it. These run against the real wasm
 // session + a real ProjectSession, so they pin the whole-stack contract.
 
-class HostSaveProvider extends InMemoryFileProvider {
+class HostSaveProvider extends WatchedFileProvider {
   saves: Array<string[] | undefined> = [];
   failNext = false;
   /**
@@ -820,6 +820,39 @@ describe("host-save (overlay contract)", () => {
     h.commands.dispatch("file.saveAll");
     await microtasks();
     expect(egress.host.saves).toEqual([undefined]); // unnarrowed = everything
+    expect(egress.project.dirtyPaths()).toEqual([]);
+
+    h.dispose();
+    h.container.remove();
+  });
+
+  it("file.saveAll with leaveConflicts doesn't replace a file that changed on disk", async () => {
+    const egress = await makeOverlayProject();
+    const h = commandHarness(egress);
+    const store = createStudioStore();
+    const api = createStudioApi({
+      store,
+      commands: h.commands,
+      notifications: h.notifications,
+    });
+    expect(api.getConflictedFiles()).toEqual([]); // before the project binds
+    store.setState({ _project: egress.project });
+
+    egress.project.applyEdit("main.ink", "mine");
+    egress.project.applyEdit("side.ink", "bulk edited");
+    egress.host.emitExternalChange("main.ink", "theirs");
+    expect(api.getConflictedFiles()).toEqual(["main.ink"]);
+
+    h.commands.dispatch("file.saveAll", { leaveConflicts: true });
+    await microtasks();
+    expect(egress.host.saves).toEqual([["side.ink"]]);
+    expect(egress.project.dirtyPaths()).toEqual(["main.ink"]);
+    expect(egress.project.conflictedPaths()).toEqual(["main.ink"]);
+
+    // The author's own Save All still saves everything.
+    h.commands.dispatch("file.saveAll");
+    await microtasks();
+    expect(egress.host.saves).toEqual([["side.ink"], undefined]);
     expect(egress.project.dirtyPaths()).toEqual([]);
 
     h.dispose();

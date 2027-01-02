@@ -175,7 +175,7 @@ impl EditorSession {
         let mut outline: Vec<FileOutlineJs> = Vec::new();
 
         for file in self.files() {
-            let mounted = file.is_library;
+            let mounted = file.is_read_only;
             let path = file.path;
             let parts = file
                 .id
