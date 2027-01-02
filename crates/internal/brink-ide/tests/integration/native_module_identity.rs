@@ -147,7 +147,7 @@ fn cross_file_hover_content(session: &ProjectDb, main_id: brink_ir::FileId) -> O
     let files = session.file_metadata();
     let info = hover(
         analysis,
-        &session,
+        session,
         main_id,
         MAIN,
         TextSize::from(offset),

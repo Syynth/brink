@@ -86,7 +86,7 @@ fn fix_and_keep(
     policy: &FixPolicy,
     max_rounds: u8,
 ) -> Report {
-    let report = fix_all(&session, select, policy, max_rounds);
+    let report = fix_all(session, select, policy, max_rounds);
     for (path, text) in &report.files {
         session.set_file(path, text.clone());
     }

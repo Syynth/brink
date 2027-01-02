@@ -594,7 +594,7 @@ mod tests {
     fn open(session: &ProjectDb) -> OpenFile<'_> {
         ["main.ink", "main.brink"]
             .iter()
-            .find_map(|path| crate::OpenFile::of(&session, path))
+            .find_map(|path| crate::OpenFile::of(session, path))
             .expect("the file is in the project")
     }
 
@@ -1295,7 +1295,7 @@ Dest.
         let result = result.unwrap();
         let source = result.new_source.unwrap();
         let introduced = crate::structural_result::gate_with_source(
-            &session,
+            session,
             open(session).path(),
             &source,
             &result.cross_file_edits,

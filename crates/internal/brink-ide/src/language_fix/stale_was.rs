@@ -30,7 +30,7 @@ fn applied(src: &str, fix: &Fix) -> String {
 fn one_fix_at(session: &ProjectDb, path: &str, needle: &str, src: &str) -> Fix {
     let file = session.file_id(path).expect("file id");
     let off = u32::try_from(src.find(needle).expect("cursor site")).expect("fits");
-    let cx = FixCx::new(&session);
+    let cx = FixCx::new(session);
     let mut fixes = fixes_at(&cx, file, off);
     assert_eq!(
         fixes.len(),

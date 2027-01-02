@@ -134,7 +134,7 @@ mod tests {
             ("lib/two.ink", "VAR x = 1\n"),
         ]);
         let edits = |s: &ProjectDb| -> Vec<String> {
-            let result = rename_file(&s, "a/main.ink", "c/main.ink").unwrap();
+            let result = rename_file(s, "a/main.ink", "c/main.ink").unwrap();
             let edits = result.cross_file_edits.into_iter();
             edits.map(|edit| edit.new_text).collect()
         };

@@ -89,12 +89,10 @@ impl EditorSession {
         start: u32,
         end: u32,
     ) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file_id) = self.project.db().file_id(path) else {
             return "[]".to_owned();
         };
-        let Some(analysis) = self.session.analysis() else {
-            return "[]".to_owned();
-        };
+        let analysis = self.project.db().analysis();
 
         let abs_start = self.to_absolute(path, view, start);
         let abs_end = self.to_absolute(path, view, end);
@@ -102,10 +100,10 @@ impl EditorSession {
 
         let hints = brink_ide::inlay_hints::inlay_hints(
             analysis,
-            self.session.db(),
+            self.project.db(),
             file_id,
             range,
-            Some(self.session.host_values()),
+            Some(&self.host_values),
         );
 
         let items: Vec<InlayHintJs> = hints
@@ -131,18 +129,16 @@ impl EditorSession {
         start: u32,
         end: u32,
     ) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file_id) = self.project.db().file_id(path) else {
             return "[]".to_owned();
         };
-        let Some(analysis) = self.session.analysis() else {
-            return "[]".to_owned();
-        };
+        let analysis = self.project.db().analysis();
 
         let abs_start = self.to_absolute(path, view, start);
         let abs_end = self.to_absolute(path, view, end);
         let range = TextRange::new(TextSize::new(abs_start), TextSize::new(abs_end));
 
-        let hints = brink_ide::color::color_hints(analysis, self.session.db(), file_id, range);
+        let hints = brink_ide::color::color_hints(analysis, self.project.db(), file_id, range);
 
         let items: Vec<ColorHintJs> = hints
             .iter()
@@ -168,12 +164,10 @@ impl EditorSession {
         end: u32,
     ) -> String {
         use brink_ide::argument_widgets::SlotState;
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file_id) = self.project.db().file_id(path) else {
             return "[]".to_owned();
         };
-        let Some(analysis) = self.session.analysis() else {
-            return "[]".to_owned();
-        };
+        let analysis = self.project.db().analysis();
 
         let abs_start = self.to_absolute(path, view, start);
         let abs_end = self.to_absolute(path, view, end);
@@ -181,10 +175,10 @@ impl EditorSession {
 
         let sites = brink_ide::argument_widgets::argument_widgets(
             analysis,
-            self.session.db(),
+            self.project.db(),
             file_id,
             range,
-            Some(self.session.host_values()),
+            Some(&self.host_values),
         );
 
         let out: Vec<CallWidgetSiteJs> = sites
@@ -319,17 +313,16 @@ impl EditorSession {
     }
 
     fn signature_help_impl(&self, path: &str, view: Option<&ViewContext>, offset: u32) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file_id) = self.project.db().file_id(path) else {
             return "null".to_owned();
         };
-        let (Some(analysis), Some(source)) =
-            (self.session.analysis(), self.session.source(file_id))
-        else {
+        let Some(source) = self.project.db().source(file_id) else {
             return "null".to_owned();
         };
+        let analysis = self.project.db().analysis();
 
         let abs_offset = self.to_absolute(path, view, offset);
-        let Some(rules) = self.session.db().rules(file_id) else {
+        let Some(rules) = self.project.db().rules(file_id) else {
             return "null".to_owned();
         };
         match brink_ide::signature::signature_help_with_builtins(

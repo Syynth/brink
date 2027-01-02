@@ -1313,7 +1313,7 @@ fn main() {
         let pos = u32::try_from(src.find(needle).expect("needle present")).expect("offset");
 
         let off_db = session.analysis();
-        let off_db_content = hover(off_db, &session, file_id, src, TextSize::from(pos), &[])
+        let off_db_content = hover(off_db, session, file_id, src, TextSize::from(pos), &[])
             .expect("off-db hover")
             .content;
         assert!(
@@ -1328,7 +1328,7 @@ fn main() {
         );
 
         let db_direct = session.analysis();
-        let db_content = hover(db_direct, &session, file_id, src, TextSize::from(pos), &[])
+        let db_content = hover(db_direct, session, file_id, src, TextSize::from(pos), &[])
             .expect("db-direct hover")
             .content;
         assert!(

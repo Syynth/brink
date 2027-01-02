@@ -1,3 +1,4 @@
+use brink_ide::OpenFile;
 use wasm_bindgen::prelude::*;
 
 use super::{EditorSession, ViewContext, byte_to_utf16, utf16_to_byte};
@@ -106,7 +107,7 @@ impl EditorSession {
 
 impl EditorSession {
     fn code_actions_impl(&self, path: &str, view: Option<&ViewContext>, offset: u32) -> String {
-        let Some(file) = self.session.open_file(path) else {
+        let Some(file) = OpenFile::at(&self.project, path) else {
             return "[]".to_owned();
         };
 
@@ -136,7 +137,7 @@ impl EditorSession {
         data_json: &str,
         _offset: u32,
     ) -> String {
-        let Some(file) = self.session.open_file(path) else {
+        let Some(file) = OpenFile::at(&self.project, path) else {
             return error_json("file not loaded");
         };
 
@@ -148,7 +149,7 @@ impl EditorSession {
         // A structural move (move / promote / demote) can change other files and
         // break things. Format, sort and reorder can't.
         if let Some(result) = brink_ide::code_actions::resolve_structural_action(file, &data) {
-            return gated_move_json(&self.session, result, path);
+            return gated_move_json(&self.project, result, path);
         }
 
         match brink_ide::code_actions::resolve_code_action(file, &data) {
@@ -166,11 +167,11 @@ impl EditorSession {
     }
 
     fn fixes_at_impl(&self, path: &str, view: Option<&ViewContext>, offset: u32) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file_id) = self.project.db().file_id(path) else {
             return "[]".to_owned();
         };
         let abs_offset = self.to_absolute(path, view, offset);
-        let cx = brink_ide::fix::FixCx::new(self.session.db());
+        let cx = brink_ide::fix::FixCx::new(self.project.db());
         // Resolve every edit fallibly, and drop the WHOLE fix if any edit
         // names a file with no loaded source/path — cross-file edits are the
         // reason `Fix::edits` exists (docs/autofix-spec.md §4), so a partial
@@ -204,9 +205,9 @@ impl EditorSession {
             .edits
             .iter()
             .map(|e| {
-                let src = self.session.source(e.file)?;
+                let src = self.project.db().source(e.file)?;
                 Some(FileEditJs {
-                    path: self.session.file_path(e.file)?.to_owned(),
+                    path: self.project.db().file_path(e.file)?.to_owned(),
                     start: byte_to_utf16(src, e.range.start().into()),
                     end: byte_to_utf16(src, e.range.end().into()),
                     new_text: e.new_text.clone(),
@@ -219,9 +220,9 @@ impl EditorSession {
             applicability: fix.applicability.as_str().to_owned(),
             edits,
             caret: fix.caret.and_then(|(file, at)| {
-                let src = self.session.source(file)?;
+                let src = self.project.db().source(file)?;
                 Some(FixCaretJs {
-                    path: self.session.file_path(file)?.to_owned(),
+                    path: self.project.db().file_path(file)?.to_owned(),
                     offset: byte_to_utf16(src, at.into()),
                 })
             }),
@@ -240,10 +241,10 @@ impl EditorSession {
         // Back to brink-ide's currency: file-absolute *byte* ranges.
         let mut edits: Vec<brink_ide::file_edit::FileEdit> = Vec::with_capacity(fix.edits.len());
         for e in &fix.edits {
-            let Some(file) = self.session.file_id(&e.path) else {
+            let Some(file) = self.project.db().file_id(&e.path) else {
                 return error_json("fix names a file that is not loaded");
             };
-            let Some(src) = self.session.source(file) else {
+            let Some(src) = self.project.db().source(file) else {
                 return error_json("fix names a file that is not loaded");
             };
             let start = utf16_to_byte(src, e.start);
@@ -263,10 +264,10 @@ impl EditorSession {
             });
         }
 
-        let Some(primary) = self.session.file_id(path) else {
+        let Some(primary) = self.project.db().file_id(path) else {
             return error_json("file not loaded");
         };
-        let Some(source) = self.session.source(primary) else {
+        let Some(source) = self.project.db().source(primary) else {
             return error_json("no source");
         };
         let primary_edits = edits.iter().filter(|e| e.file == primary);
@@ -283,7 +284,7 @@ impl EditorSession {
             safe: true,
             introduced: Vec::new(),
         };
-        crate::editor_refactor::structural_result_json(&self.session, &result, path)
+        crate::editor_refactor::structural_result_json(&self.project, &result, path)
     }
 }
 

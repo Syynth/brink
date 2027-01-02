@@ -460,7 +460,7 @@ impl LiveProject {
         let members = self.db.file_ids().filter_map(|id| self.db.file_path(id));
         let members = members.chain(self.referenced_files());
         let files = members.filter_map(|path| Some((key(path), self.text(path)?.to_owned())));
-        let main = self.main_file().map(|main| key(&main)).unwrap_or_default();
+        let main = self.main_file().map_or_else(String::new, |main| key(&main));
         Environment::new(main, files.collect(), self.overrides.clone())
     }
 
@@ -510,11 +510,16 @@ impl LiveProject {
     /// The path of the story's main file.
     #[must_use]
     pub fn main_file(&self) -> Option<String> {
-        let configured = || self.settings.config.as_ref()?.entry.as_deref();
-        let config = self.config_path();
         self.chosen_main
             .clone()
-            .or_else(|| configured().map(|main| resolve_config_path(&config, main)))
+            .or_else(|| self.configured_main_file())
+    }
+
+    /// The path of the main file that `brink.toml` names.
+    #[must_use]
+    pub fn configured_main_file(&self) -> Option<String> {
+        let main = self.settings.config.as_ref()?.entry.as_deref()?;
+        Some(resolve_config_path(&self.config_path(), main))
     }
 
     /// The paths of the files that the story is compiled from. None if it has no

@@ -614,7 +614,7 @@ fn a_brink_file_without_a_brink_toml_is_checked_but_not_compiled_with_another() 
         write("draft.brink", "flow draft() {\n  -> nowhere\n}\n"),
         Change::MainFile(Some("main.brink".to_owned())),
     ]);
-    assert!(!errors(&project, "draft.brink").is_empty());
+    assert_ne!(errors(&project, "draft.brink"), vec![]);
     assert!(plays(&project));
 
     project.apply([write("brink.toml", "")]);

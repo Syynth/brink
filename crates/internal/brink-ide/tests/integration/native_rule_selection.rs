@@ -69,7 +69,7 @@ fn native_session() -> ProjectDb {
 /// engine's own parts, existing precisely to hold a flag production code
 /// can no longer hold wrong.
 fn ink_arm(session: &ProjectDb) -> AnalysisResult {
-    ink_arm_from_db(session, &session)
+    ink_arm_from_db(session, session)
 }
 
 fn has(result: &AnalysisResult, code: DiagnosticCode) -> bool {
@@ -84,7 +84,7 @@ fn ink_arm_from_db(session: &ProjectDb, db: &brink_db::ProjectDb) -> AnalysisRes
     let modules = db.module_map();
     let inputs = db.analysis_inputs();
     let refs: Vec<_> = inputs.iter().map(|(id, hir, m)| (*id, hir, m)).collect();
-    let checks = brink_db::checks_for(brink_db::RuleSet::for_ink(opts.dialect), &opts);
+    let checks = brink_db::checks_for(brink_db::RuleSet::for_ink(opts.dialect), opts);
     let manifest_inputs: Vec<_> = refs.iter().map(|&(id, _hir, m)| (id, m, checks)).collect();
     let (index, mut diagnostics) =
         brink_analyzer::symbol_index_with_modules(&manifest_inputs, modules);

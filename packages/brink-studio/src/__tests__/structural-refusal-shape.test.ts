@@ -545,13 +545,10 @@ const structuralRefusals: Array<{ site: string; error: string; call: () => strin
     // ("'symbol not found' after the knot was edited away") as one it notifies
     // the author about, and the branch was unreachable under the mock.
     //
-    // The op's other two literals get no mock counterpart, decided per string
-    // (#2634's Ask): `no analysis` fires only for a non-source extension, which
-    // has no outline and therefore no symbol menu
-    // (`rename_symbol_says_no_analysis_only_for_a_non_source_extension`), and
-    // `cannot rename this symbol` sits below the guard added here, unreachable
-    // once a declaration resolved — its wording is already pinned through the
-    // F2 road at `rename_symbol_at (cannot rename this symbol)` below
+    // `cannot rename this symbol` gets no mock counterpart (#2634): it sits
+    // below the guard added here, unreachable once a declaration resolved. Its
+    // wording is already pinned through the F2 road at `rename_symbol_at
+    // (cannot rename this symbol)` below
     // (`rename_symbol_answers_once_a_declaration_resolves`).
     site: "rename_symbol (symbol not found)",
     error: productionMessage("rename_symbol:missing-symbol"),

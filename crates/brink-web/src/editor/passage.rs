@@ -32,20 +32,20 @@ impl EditorSession {
 
 impl EditorSession {
     fn passage_lines_inner(&self, path: &str) -> String {
-        let db = self.session.db();
+        let db = self.project.db();
         for file_id in db.file_ids() {
-            let Some(hir) = self.session.hir(file_id) else {
+            let Some(hir) = self.project.db().hir(file_id) else {
                 continue;
             };
-            let source = self.session.source(file_id).unwrap_or("");
-            let Some(contexts) = self.session.line_contexts(file_id) else {
+            let source = self.project.db().source(file_id).unwrap_or("");
+            let Some(contexts) = self.project.db().line_contexts(file_id) else {
                 continue;
             };
             let Some(lines) = brink_ide::passage::passage_lines(hir, source, &contexts, path)
             else {
                 continue;
             };
-            let file = self.session.file_path(file_id).unwrap_or("");
+            let file = self.project.db().file_path(file_id).unwrap_or("");
             let items: Vec<PassageLineJs<'_>> = lines
                 .into_iter()
                 .map(|l| PassageLineJs {
