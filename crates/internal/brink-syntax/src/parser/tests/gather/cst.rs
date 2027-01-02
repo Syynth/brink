@@ -1118,7 +1118,7 @@ fn a_header_right_after_the_dash() {
         assert_eq!(headers(src), count, "{src}");
         assert!(parse(src).errors().is_empty(), "{src}");
     }
-    assert!(!parse("{x:\n-== foo\n}\n").errors().is_empty());
+    assert_ne!(parse("{x:\n-== foo\n}\n").errors(), []);
 }
 
 #[test]
