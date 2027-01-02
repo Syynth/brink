@@ -1,6 +1,6 @@
 {
   "name": "@brink-lang/dialect",
-  "version": "0.18.0",
+  "version": "0.18.1",
   "description": "Brink dialogue dialects — the pure-TS artifact, validator, parser, and run rule an editor or a game engine shares.",
   "license": "MIT",
   "repository": {

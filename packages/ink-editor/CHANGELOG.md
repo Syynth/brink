@@ -1,5 +1,41 @@
 # @brink-lang/editor
 
+## 0.18.1
+
+### Patch Changes
+
+- ca4a936: Four differences from ink in `.ink` files are gone:
+
+  - `- == foo` and `- = bar` start a knot or a stitch. They used to be printed as
+    text. At the start of a branch in a `{…}` block they are an error.
+  - `= 3` is text. It used to be an error about a stitch without a name. A line
+    with only `=` is still that error.
+  - `-` and `+` right before a `=` work like any other at the start of a line:
+    `-== foo` starts a knot, and `+= foo` is a choice with the text `= foo`.
+  - A line has no tag for a `#` with nothing after it, as in `T #`, or `T # {x}`
+    with an empty `x`. A choice still has an empty one. This holds for `.brink`
+    as well.
+
+  `brink fmt` leaves `- == foo` on its line.
+
+- a54523a: A `FileProvider` can say why an included file isn't there (`whyUnavailable`), and hears
+  which ones are still missing (`onUnavailableIncludes`). `ProjectSession` looks for the
+  files that a changed file includes, and calls `onIncludesResolved` when it found
+  something new. `isOutsideFolder(path)` tells whether a file is from outside the
+  project's folder.
+- Updated dependencies [bd0d8fa]
+- Updated dependencies [a1f1d5a]
+- Updated dependencies [bae53b9]
+- Updated dependencies [ca4a936]
+- Updated dependencies [44b0bbb]
+- Updated dependencies [9ddcb05]
+- Updated dependencies [ed4eb93]
+- Updated dependencies [a54523a]
+- Updated dependencies [2eb19f8]
+- Updated dependencies [3c9bbf9]
+  - @brink-lang/web@0.18.1
+  - @brink-lang/dialect@0.18.1
+
 ## 0.18.0
 
 ### Minor Changes
