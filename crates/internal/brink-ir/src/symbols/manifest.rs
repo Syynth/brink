@@ -39,6 +39,26 @@ pub struct SymbolManifest {
     pub docs: BTreeMap<(SymbolKind, String), DocBlock>,
 }
 
+impl SymbolManifest {
+    /// What this file declares of one kind. Parameters and temps aren't here:
+    /// they are in [`locals`](Self::locals).
+    #[must_use]
+    pub fn declared(&self, kind: SymbolKind) -> &[DeclaredSymbol] {
+        match kind {
+            SymbolKind::Knot => &self.knots,
+            SymbolKind::Stitch => &self.stitches,
+            SymbolKind::Variable => &self.variables,
+            SymbolKind::Constant => &self.constants,
+            SymbolKind::List => &self.lists,
+            SymbolKind::ListItem => &self.list_items,
+            SymbolKind::External => &self.externals,
+            SymbolKind::Label => &self.labels,
+            SymbolKind::Struct => &self.structs,
+            SymbolKind::Param | SymbolKind::Temp => &[],
+        }
+    }
+}
+
 /// A symbol declared in this file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeclaredSymbol {

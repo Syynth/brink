@@ -34,6 +34,8 @@ mod issue_805_external_scalar_inline_return_check;
 mod issue_815_unreachable_file_narrowing;
 mod library_files;
 mod lir_severity_partition;
+mod live_project;
+mod live_project_edits;
 mod local_signature;
 mod native_project_grouping;
 mod t1d_2b_handle_kind_inference;

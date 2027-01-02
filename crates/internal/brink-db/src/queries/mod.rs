@@ -209,6 +209,7 @@ impl Default for BrinkDatabase {
                 .ingredient::<lowered_query>()
                 .ingredient::<suppressions_query>()
                 .ingredient::<include_graph_query>()
+                .ingredient::<included_files_query>()
                 // Layer 2.
                 .ingredient::<include_paths_query>()
                 .ingredient::<main_files_query>()
@@ -414,9 +415,10 @@ pub(crate) struct SourceFile {
     pub text: String,
 }
 
-/// The project-level input: the file set (sorted by [`FileId`]), the compile
-/// entry point, the analysis options (host manifest + external-check
-/// severity), and the native source root.
+/// The project-level input: the file set (sorted by path, so that the order in
+/// which files were added makes no difference), the compile entry point, the
+/// analysis options (host manifest + external-check severity), and the native
+/// source root.
 #[salsa::input]
 pub(crate) struct ProjectInput {
     #[returns(ref)]
@@ -707,7 +709,7 @@ pub(crate) fn suppressions_query(db: &dyn salsa::Database, file: SourceFile) -> 
 ///
 /// Reads [`raw_lowered_query`] for the reason [`include_graph_query`] does.
 #[salsa::tracked(returns(ref), lru = 4096)]
-fn include_paths_query(db: &dyn salsa::Database, file: SourceFile) -> Vec<String> {
+pub(crate) fn include_paths_query(db: &dyn salsa::Database, file: SourceFile) -> Vec<String> {
     // Issue #2329: a non-source document (`brink.toml`, `.md`, `.json`,
     // `.ink.json`) never lowers through the ink frontend here. It can still be
     // the target of an `INCLUDE`.
@@ -739,9 +741,7 @@ pub(crate) fn main_files_query(
     let files = project.files(db);
     let path_to_id = ids_by_path(db, files);
     let by_id: LookupMap<FileId, SourceFile> = files.iter().map(|f| (f.file_id(db), *f)).collect();
-    let mut by_path: Vec<SourceFile> = files.clone();
-    by_path.sort_by_key(|file| file.path(db));
-    let by_path: Vec<FileId> = by_path.iter().map(|file| file.file_id(db)).collect();
+    let by_path: Vec<FileId> = files.iter().map(|file| file.file_id(db)).collect();
 
     main_files(&by_path, project.entry(db), |main| {
         let mut included = BTreeSet::new();
@@ -768,6 +768,28 @@ pub(crate) fn main_path(db: &dyn salsa::Database, project: ProjectInput, file: S
         files.find(|other| other.file_id(db) == *main)
     });
     main.unwrap_or(&file).path(db)
+}
+
+/// The path of every file that an `INCLUDE` in the project names, in the project
+/// or not, with the files that name it.
+#[salsa::tracked(returns(ref))]
+pub(crate) fn included_files_query(
+    db: &dyn salsa::Database,
+    project: ProjectInput,
+) -> BTreeMap<String, BTreeSet<FileId>> {
+    let mut included: BTreeMap<String, BTreeSet<FileId>> = BTreeMap::new();
+    for file in project.files(db) {
+        let paths = include_paths_query(db, *file);
+        if paths.is_empty() {
+            continue;
+        }
+        let main = main_path(db, project, *file);
+        for path in paths {
+            let target = resolve_include_path(main, path);
+            included.entry(target).or_default().insert(file.file_id(db));
+        }
+    }
+    included
 }
 
 /// The file each `INCLUDE` in `including` names, resolved as
@@ -838,9 +860,9 @@ pub(crate) fn include_graph_query(db: &dyn salsa::Database, project: ProjectInpu
 /// only `entry` and every sibling `.brink` module would silently miss codegen
 /// (issue #1296). The decision-log ruling *"Native multi-file linking"*
 /// (2026-07-23) makes the **discovered module set the compilation unit**: the
-/// closure is *every* discovered `.brink` module, ordered by `FileId` — which
-/// `brink_driver::discover_native` mints in sorted-key order, so the order is
-/// deterministic and mount-independent. Consequences that follow directly:
+/// closure is *every* discovered `.brink` module, ordered by path, so the order
+/// depends neither on the mount nor on which file was added first. Consequences
+/// that follow directly:
 ///
 /// - All discovered modules link into the one `StoryData`; the entry file
 ///   still only designates the *start flow* (compilation universe ≠ execution
@@ -869,16 +891,13 @@ pub(crate) fn compilation_closure_files(
         .is_some_and(|f| Language::of(f.path(db)) == Language::Native);
 
     if entry_is_native {
-        // Every discovered `.brink` module is the compilation unit. Sort by
-        // `FileId` (minted in sorted-key order by `discover_native`) so the
-        // order is deterministic regardless of session-db insertion order.
-        let mut ids: Vec<FileId> = files
+        // Every discovered `.brink` module is the compilation unit, in the
+        // order of the project's files: by path.
+        files
             .iter()
             .filter(|f| Language::of(f.path(db)) == Language::Native)
             .map(|f| f.file_id(db))
-            .collect();
-        ids.sort_unstable_by_key(|id| id.0);
-        ids
+            .collect()
     } else {
         include_graph_query(db, project).topological_order(entry)
     }

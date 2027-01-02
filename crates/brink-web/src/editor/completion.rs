@@ -1,7 +1,28 @@
+use std::cell::LazyCell;
+use std::collections::{BTreeSet, HashMap};
+
+use brink_ir::{FileId, SymbolInfo, SymbolKind};
 use wasm_bindgen::prelude::*;
 
 use super::{EditorSession, ViewContext};
-use crate::editor_dto::{CompletionItemJs, dedupe_out_of_scope, symbol_kind_str, typed_detail};
+use crate::editor_dto::{
+    CompletionItemJs, dedupe_out_of_scope, include_distance, symbol_kind_str, typed_detail,
+};
+
+type FilesByName<'a> = HashMap<(SymbolKind, &'a str), Vec<FileId>>;
+
+/// What an `INCLUDE` makes available: everything but parameters and temps.
+const IMPORTABLE: [SymbolKind; 9] = [
+    SymbolKind::Knot,
+    SymbolKind::Stitch,
+    SymbolKind::Variable,
+    SymbolKind::Constant,
+    SymbolKind::List,
+    SymbolKind::ListItem,
+    SymbolKind::External,
+    SymbolKind::Label,
+    SymbolKind::Struct,
+];
 
 #[wasm_bindgen]
 impl EditorSession {
@@ -59,6 +80,45 @@ impl EditorSession {
 }
 
 impl EditorSession {
+    /// The files that declare each name. The index has one file for a name, even
+    /// if several declare it.
+    fn files_by_name(&self) -> FilesByName<'_> {
+        let db = self.session.db();
+        let mut files = FilesByName::new();
+        for file in db.file_ids() {
+            let Some(manifest) = db.manifest(file) else {
+                continue;
+            };
+            for kind in IMPORTABLE {
+                for symbol in manifest.declared(kind) {
+                    let name = (kind, symbol.name.as_str());
+                    files.entry(name).or_default().push(file);
+                }
+            }
+        }
+        files
+    }
+
+    /// The file to `INCLUDE` in `path` to use `symbol`: the nearest that
+    /// declares it. `None` if `path` reaches one of them already.
+    fn file_to_include(
+        &self,
+        path: &str,
+        reachable: &BTreeSet<FileId>,
+        files_by_name: &FilesByName<'_>,
+        symbol: &SymbolInfo,
+    ) -> Option<String> {
+        let name = (symbol.kind, symbol.name.as_str());
+        let declaring = files_by_name.get(&name).map_or(&[][..], Vec::as_slice);
+        if declaring.iter().any(|file| reachable.contains(file)) {
+            return None;
+        }
+        (declaring.iter().chain([&symbol.file]))
+            .filter_map(|file| self.session.file_path(*file))
+            .min_by_key(|file| include_distance(path, file))
+            .map(str::to_owned)
+    }
+
     fn completions_impl(&self, path: &str, view: Option<&ViewContext>, offset: u32) -> String {
         let Some(file_id) = self.session.file_id(path) else {
             return "[]".to_owned();
@@ -130,6 +190,7 @@ impl EditorSession {
         let ref_root = brink_ide::ref_arg_root_prefix(source, abs_offset as usize);
 
         let native = db.is_native(file_id);
+        let files_by_name = LazyCell::new(|| self.files_by_name());
         let symbol_items = brink_ide::visible_symbols(&analysis.index, &ctx, &scope)
             .into_iter()
             // `.ink` and `.brink` files can't use each other (#3864).
@@ -140,17 +201,12 @@ impl EditorSession {
                     info.kind,
                     brink_ir::SymbolKind::Param | brink_ir::SymbolKind::Temp
                 );
-                // A symbol is out of scope when its declaring file is not
+                // A symbol is out of scope when no file that declares it is
                 // reachable from the current file. Locals are never imported.
-                let out_of_scope = !is_local
-                    && reachable
-                        .as_ref()
-                        .is_some_and(|set| !set.contains(&info.file));
-                let source_file = if out_of_scope {
-                    self.session.file_path(info.file).map(str::to_owned)
-                } else {
-                    None
-                };
+                let source_file = (reachable.as_ref())
+                    .filter(|set| !is_local && !set.contains(&info.file))
+                    .and_then(|set| self.file_to_include(path, set, &files_by_name, info));
+                let out_of_scope = source_file.is_some();
                 CompletionItemJs {
                     name: info.name.clone(),
                     kind: symbol_kind_str(info.kind).to_owned(),
