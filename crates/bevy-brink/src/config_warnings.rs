@@ -5,7 +5,7 @@
 //! way a discovered `brink.toml`'s `[lints]` table is (issue #1416): an
 //! unknown code, or one whose *default* severity isn't `Warning`, is rejected
 //! rather than silently applied. That rejection previously only reached a
-//! `tracing::warn!` call inside `brink_environment::Project::load` — fine for
+//! `tracing::warn!` call inside `brink_compiler::project::Project::load` — fine for
 //! a real bevy app with `LogPlugin` installed, but a headless/embedding host
 //! that never installs `bevy_log` (or any `tracing` subscriber) got nothing
 //! at all, the silent-drop problem one layer out. [`BrinkConfigWarnings`] is
@@ -41,7 +41,7 @@ use brink_project_config::ProjectConfig;
 /// codes) — an empty `Vec` means "nothing was rejected by this plugin
 /// instance's own `with_config`," not necessarily "no `[lints]` override was
 /// ever rejected." Message text is byte-identical to what
-/// `AnalysisOptions::apply_lint_overrides` (`brink-analyzer`) produces, the
+/// `AnalysisOptions::apply_lint_overrides` (`brink-environment`) produces, the
 /// same wording the `tracing::warn!` channel logs.
 ///
 /// A later `BrinkPlugin<M>::with_config` whose *entire* `ProjectConfig` is

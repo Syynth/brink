@@ -14,6 +14,9 @@ brink-ir = { workspace = true }
 brink-format = { workspace = true }
 brink-codegen-inkb = { workspace = true }
 brink-driver = { workspace = true }
+brink-environment = { workspace = true }
+brink-project-config = { workspace = true }
+brink-source-tree = { workspace = true }
 rowan.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
@@ -37,7 +40,7 @@ brink-compiler = { path = ".", features = ["test-util"] }
 [features]
 # Gates the legacy closure/path-based compile entry points (`compile`,
 # `compile_path`, `compile_with_options`, `compile_path_with_options` — see
-# `src/lib.rs`). `brink_environment::compile(&Environment)` (#1306) is the
+# `src/lib.rs`). `brink_compiler::project::compile(&Environment)` (#1306) is the
 # ruled determinism boundary and the sole production road into compilation;
 # this feature exists so tests/benches/examples that still compile inline
 # ink source without an `Environment` keep working, while the functions

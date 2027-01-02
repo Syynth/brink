@@ -259,8 +259,8 @@ fn unknown_host_manifest_key_is_a_warning() {
 /// never fail it — the exact same "warn, never silently drop" contract
 /// `compile_unknown_config_key_is_a_warning_not_a_compile_failure` above
 /// pins for an unrecognized `[project]` key, now for `[fix]`
-/// (`AnalysisOptions::apply_project_config`'s new `[fix]`-code gate in
-/// `brink-analyzer`, reached through `brink_environment::resolve_options` —
+/// (`AnalysisOptions::from_config`'s new `[fix]`-code gate in
+/// `brink-environment`, reached through `Settings` —
 /// the compile road `docs/autofix-spec.md` §6.1 named this gap against).
 #[test]
 fn compile_unrecognized_fix_code_is_a_warning_not_a_compile_failure() {
@@ -300,9 +300,9 @@ fn compile_unrecognized_fix_code_is_a_warning_not_a_compile_failure() {
 
 /// #1369 (house rule 11): a malformed `brink.toml` must fail `brink compile`
 /// and the error must name `brink.toml`, not just report a bare parse
-/// error — the CLI-visible, black-box proof of `LoadError::Config`'s
+/// error — the CLI-visible, black-box proof of `LoadError::Settings`'s
 /// `path` field actually reaching the user, not just the in-crate unit
-/// tests around `brink_environment::Project::load` directly.
+/// tests around `brink_compiler::project::Project::load` directly.
 #[test]
 fn compile_malformed_brink_toml_names_the_file_in_the_error() {
     let dir = project_dir("compile-config-malformed");
@@ -613,11 +613,11 @@ You have {gold} gold.
 ";
 
 /// The `compile_walks_up_from_entry_to_find_brink_toml` companion for
-/// `brink ide` (issue #1403): `resolve_analysis_options` now discovers over
+/// `brink ide` (issue #1403): `resolve_settings` now discovers over
 /// the `SourceTree` seam (`brink_project_config::discover_from_entry_in_tree`)
 /// rather than the path-based `load_from_entry` — this proves the walk-up
 /// behavior survived the swap end-to-end, not just in the unit-level
-/// `resolve_analysis_options_source_tree_seam_tests`.
+/// `resolve_settings_source_tree_seam_tests`.
 #[test]
 fn ide_check_walks_up_from_entry_to_find_brink_toml() {
     let dir = project_dir("ide-config-nested");
@@ -646,7 +646,7 @@ fn ide_check_walks_up_from_entry_to_find_brink_toml() {
 /// this specific gap: every existing `ide_check_*` test above either has no
 /// config at all or one sitting beside/at cwd — none with `brink.toml`
 /// *above* cwd and a bare relative entry). `brink ide check` discovers its
-/// config over `resolve_analysis_options`'s `SourceTree` seam
+/// config over `resolve_settings`'s `SourceTree` seam
 /// (`brink_project_config::discover_from_entry_in_tree`,
 /// `find_config_in_tree`), a different discovery path than `brink compile`'s
 /// path-based `native_source_root`/`find_config` — so this is not redundant

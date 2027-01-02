@@ -114,9 +114,9 @@ use brink_source_tree::Language;
 use brink_syntax::Parse;
 use brink_syntax_native::Parse as NativeParse;
 
-use crate::db::resolve_include_path;
 use crate::determinism::{LookupMap, LookupSet};
-use crate::include_graph::{IncludeGraph, main_files};
+use brink_environment::resolve_include_path;
+use brink_environment::{IncludeGraph, main_files};
 
 mod analysis;
 mod heap_size;
@@ -438,14 +438,14 @@ pub(crate) struct ProjectInput {
     /// the LSP keys by absolute OS path). `None` — every compile path, where
     /// `discover_native` already keys root-relative — means "the keys are
     /// already root-relative", and is byte-identical to the pre-#1572 world.
-    /// Only [`crate::modules::root_relative_key`] reads it, for native module
+    /// Only [`brink_environment::root_relative_key`] reads it, for native module
     /// identity ([`module_map_query`]'s native branch).
     #[returns(ref)]
     pub native_root: Option<String>,
     /// The directory `.ink` keys are root-relative *to*, for
     /// [`hir::root_content_scope_path`](brink_ir::hir::root_content_scope_path)'s
     /// qualifier (issue #1696) — ink's sibling of `native_root` above, reusing
-    /// the same [`crate::modules::root_relative_key`] mechanism #1572 built.
+    /// the same [`brink_environment::root_relative_key`] mechanism #1572 built.
     /// Unlike native, ink's CLI discovery has no `RealFs`-scoped tree to key
     /// root-relative "for free": `brink-driver`'s `discover` BFS registers
     /// files under whatever spelling the caller passed `prepare_driver`
@@ -975,7 +975,7 @@ pub(crate) fn module_map_query(
     // `resolve_modules` as if it were real ink source, minting it a bogus
     // stem-derived module entry that could then collide with (or shadow) a
     // real file's declared module.
-    let ink_inputs: Vec<crate::modules::FileModuleInput> = files
+    let ink_inputs: Vec<brink_environment::FileModuleInput> = files
         .iter()
         .filter(|f| is_source_file(f.path(db)) && Language::of(f.path(db)) == Language::Ink)
         .map(|f| {
@@ -986,16 +986,16 @@ pub(crate) fn module_map_query(
             // `external_claim_handlers_query`, which itself reads this
             // very query to resolve the conventions module's file.
             let hir_module = raw_lowered_query(db, *f).hir.module.as_ref();
-            crate::modules::FileModuleInput {
+            brink_environment::FileModuleInput {
                 file: f.file_id(db),
-                stem: crate::modules::file_stem(f.path(db)).to_string(),
+                stem: brink_environment::file_stem(f.path(db)).to_string(),
                 declared: hir_module.map(|m| m.name.clone()),
                 was: hir_module.and_then(|m| m.was.as_ref().map(|(old, _)| old.clone())),
             }
         })
         .collect();
     let (mut map, diags) =
-        crate::modules::resolve_modules(&ink_inputs, include_graph_query(db, project));
+        brink_environment::resolve_modules(&ink_inputs, include_graph_query(db, project));
 
     // A native file's module NAME is `native_module_path(root-relative key)`,
     // marked `declared` so it always qualifies `DefinitionId` (path on disk =
@@ -1026,11 +1026,11 @@ pub(crate) fn module_map_query(
                 .module
                 .as_ref()
                 .and_then(|m| m.was.as_ref().map(|(old, _)| old.clone()));
-            let key = crate::modules::root_relative_key(native_root, f.path(db));
+            let key = brink_environment::root_relative_key(native_root, f.path(db));
             map.insert(
                 f.file_id(db),
                 brink_analyzer::ResolvedModule {
-                    name: crate::modules::native_module_path(&key),
+                    name: brink_environment::native_module_path(&key),
                     declared: true,
                     was,
                 },
@@ -2393,14 +2393,14 @@ fn stamp(
     // it is an input field of the `SourceFile` it is already keyed on.
     //
     // #1696: the qualifier is the file's *root-relative* key, not its raw
-    // registered path — `crate::modules::root_relative_key` against the
+    // registered path — `brink_environment::root_relative_key` against the
     // project's registered `ink_root` (`None` for every ordinary compile,
     // where it is a no-op), the same normalization `native_root` already
     // gives `.brink` module identity (issue #1572).
     let ink_root = project.ink_root(db).as_deref();
     let file_paths: LookupMap<FileId, String> = std::iter::once((
         file.file_id(db),
-        crate::modules::root_relative_key(ink_root, file.path(db)).into_owned(),
+        brink_environment::root_relative_key(ink_root, file.path(db)).into_owned(),
     ))
     .collect();
     // #3275 (stage 3a): stamp BEFORE normalize — ids are minted on the
@@ -2491,7 +2491,7 @@ pub(crate) fn lir_prelude_decls_query(
         .map(|f| {
             (
                 f.file_id(db),
-                crate::modules::root_relative_key(ink_root, f.path(db)).into_owned(),
+                brink_environment::root_relative_key(ink_root, f.path(db)).into_owned(),
             )
         })
         .collect();
@@ -2607,7 +2607,7 @@ pub(crate) fn chunk_lowering_ctx_query(
         .map(|f| {
             (
                 f.file_id(db),
-                crate::modules::root_relative_key(ink_root, f.path(db)).into_owned(),
+                brink_environment::root_relative_key(ink_root, f.path(db)).into_owned(),
             )
         })
         .collect();
@@ -2879,7 +2879,7 @@ fn assemble(
             by_id.get(id).map(|f| {
                 (
                     *id,
-                    crate::modules::root_relative_key(ink_root, f.path(db)).into_owned(),
+                    brink_environment::root_relative_key(ink_root, f.path(db)).into_owned(),
                 )
             })
         })

@@ -57,7 +57,7 @@ pub struct AnalysisOptions {
     /// `deny_warnings: false`) is a no-op — every diagnostic keeps its
     /// [`brink_ir::DiagnosticCode::severity`] default, byte-identical to
     /// pre-#1160 behavior. Resolved once, here, via
-    /// [`AnalysisOptions::apply_project_config`] — read through
+    /// [`AnalysisOptions::from_config`] — read through
     /// [`crate::effective_severity`], never this field directly.
     pub lints: LintPolicy,
     /// D6 (`docs/debugger-spec.md` §1.2/§2, issue #3184): emit the
@@ -88,12 +88,12 @@ pub struct AnalysisOptions {
     /// accepts the old `[project] elements` spelling as a deprecated,
     /// warning-emitting alias — see [`ProjectConfig::conventions`]'s own
     /// doc comment — but by the time a `ProjectConfig` reaches
-    /// [`Self::apply_project_config`] the two keys have already been
+    /// [`Self::from_config`] the two keys have already been
     /// reconciled into that one field, so there is nothing alias-specific
     /// for this crate to do.
     ///
     /// A preset-shaped value (issue #1874) is validated by
-    /// [`Self::apply_project_config`] against the closed built-in-preset
+    /// [`Self::from_config`] against the closed built-in-preset
     /// set *before* it lands here — an unrecognized bare name never
     /// reaches this field (a `ConfigWarning` is returned instead), the same
     /// "invalid entries never make it into the resolved policy" posture
@@ -123,133 +123,25 @@ impl AnalysisOptions {
         }
     }
 
-    /// Apply a parsed `brink.toml` [`ProjectConfig`] onto these options,
-    /// honoring the #1005 precedence rule: **explicit API calls / CLI flags
-    /// override the file.** `dialect_overridden`/`types_overridden` tell this
-    /// whether the caller already has an explicit value for that field (a CLI
-    /// flag the user actually passed, an editor session's own
-    /// `set_language_dialect`/`set_type_policy` call, …) — when true, that
-    /// field is left untouched regardless of what the file says. The file only
-    /// ever supplies a *default*.
+    /// The options a parsed `brink.toml` gives, and a warning for each thing
+    /// in it that isn't used. A setting the file doesn't have gets its
+    /// default, so the result only depends on `config`.
     ///
-    /// For `dialect`/`types`, fields the file doesn't set are also left
-    /// untouched, so `self` should already carry whatever it would have
-    /// without a config file (typically [`AnalysisOptions::default()`]).
-    /// `lints` does not follow this rule — see below.
+    /// `brink-project-config` doesn't know the diagnostic codes, so this is
+    /// where the keys of `[lints]` and `[fix]` are checked against the real
+    /// ones. A key that isn't a code, or a `[lints]` key whose severity can't
+    /// be changed, gets a warning and isn't used.
     ///
-    /// `lints`/`deny-warnings` (issue #1160) have their own override
-    /// mechanism — [`Self::apply_lint_overrides`], the CLI-flag/editor-API
-    /// tier used by `brink compile`, `brink ide`, `brink-lsp`'s
-    /// `initializationOptions`, and the wasm `EditorSession` — but unlike
-    /// `dialect`/`types` that tier is applied as a *second, separate call*
-    /// rather than an `_overridden` parameter here, so this call always
-    /// resolves `[lints]` from `config` first: the file's `[lints]` table
-    /// is the sole source of truth for what this call sets on
-    /// [`AnalysisOptions::lints`], and it **replaces** `self.lints` wholesale
-    /// with the policy resolved from
-    /// `config` (a code missing from `config.lints`, or an absent `[lints]`
-    /// table entirely, resolves to no override for that code; a missing
-    /// `deny-warnings` resolves to `false`) rather than merging `config`'s
-    /// entries key-by-key into whatever `self.lints` already held.
-    ///
-    /// This differs from `dialect`/`types`' "unset means untouched" rule
-    /// above deliberately (issue #1397): those fields are one-shot,
-    /// CLI-flag-style choices where "unset" genuinely means "the file
-    /// doesn't have an opinion, leave whatever's already resolved alone".
-    /// `[lints]`, in contrast, is a *table* a long-lived caller (the editor
-    /// session re-applies `brink.toml` on every change; see
-    /// `brink-web`'s `EditorSession::apply_parsed_config`) re-resolves from
-    /// scratch each time it calls this — merge semantics meant a code
-    /// deleted from `brink.toml` (or an editor-supplied config) left its
-    /// previously-applied override permanently stuck, since nothing ever
-    /// removed it from [`AnalysisOptions::lints`]. Replacing wholesale is
-    /// safe for every caller: `apply_lint_overrides` (the CLI/API tier) is
-    /// always documented to run *after* this, on top of whatever it just
-    /// resolved, and no caller relies on this call preserving lint state
-    /// this one didn't itself just set — `self.lints` at call time is
-    /// always a fresh [`AnalysisOptions::default()`] (CLI, LSP, `brink ide`,
-    /// the editor session's own throwaway `AnalysisOptions`, or `bevy-brink`
-    /// via `brink-environment::resolve_options`); see the Invariant section
-    /// below for why every caller constructs fresh rather than reusing a
-    /// prior call's output.
-    ///
-    /// `brink-project-config` doesn't know the real `DiagnosticCode` set
-    /// (kept dependency-free, #1234), so it accepts any string key under
-    /// `[lints]` without validation. **This is the point that resolves a
-    /// key against the real code set** (this crate owns `DiagnosticCode`)
-    /// and decides which codes are actually overridable: a key that isn't a
-    /// real code, or names a code whose default severity IS `Error`
-    /// (never reachable through [`crate::effective_severity`]'s hard-error
-    /// exemption anyway — see its doc comment), is *not* included in the
-    /// replaced [`AnalysisOptions::lints`] and instead earns a returned
-    /// [`ConfigWarning`], the same "warn, never silently drop" channel
-    /// unknown top-level/`[project]` keys already use. Every call site that
-    /// already loops over `brink_project_config::parse_str`'s own warnings
-    /// should loop over these the same way. (Issue #3447: `[fix]` keys get
-    /// the same code-set gate below, via `validate_fix_code` — `[fix]` has
-    /// no overridability concept of its own, so that gate only rejects
-    /// codes the compiler has never heard of.)
-    ///
-    /// Lives here rather than in `brink-project-config` so that crate needs no
-    /// workspace dependencies and can publish standalone (#1234) — it owns the
-    /// policy *types*, this crate owns applying them to its own options.
-    ///
-    /// ## Invariant: `self` must be fresh
-    ///
-    /// `[lints]` would be safe to apply onto a `self` mutated by a prior
-    /// call — full replace, not merge, is exactly what makes that safe (see
-    /// above). `dialect`/`types` are **not**: their "unset means untouched"
-    /// rule means whatever `self.dialect`/`self.types` already held before
-    /// this call would silently survive untouched if `config` (and the
-    /// `_overridden` flags) don't set them. No caller relies on that today
-    /// — there is no exception. Every production call site starts each call
-    /// from a **freshly-constructed** [`AnalysisOptions::default()`]:
-    /// `brink-cli`'s `brink ide`; `brink-lsp`'s `resolve_language_options`
-    /// (called fresh both from `initialize` *and* repeatedly from
-    /// `Backend::reload_brink_toml` on every `brink.toml` edit — the
-    /// repeat-call case this invariant is actually about); `brink-web`'s
-    /// `EditorSession::apply_parsed_config`, via its own throwaway
-    /// `AnalysisOptions::default()` (it never reuses a mutated `self` —
-    /// `dialect`/`types` are applied directly to the session elsewhere, not
-    /// through this method); and — the one every mount funnels through —
-    /// `brink-environment::resolve_options`, called fresh inside every
-    /// [`Project::load`](../brink_environment/struct.Project.html#method.load)).
-    /// `bevy-brink` never calls this method directly; it reaches it solely
-    /// through `resolve_options`. Reusing a mutated `self` would let a
-    /// later, unrelated compile silently inherit an earlier one's resolved
-    /// `dialect`/`types` whenever its own `brink.toml` doesn't set them,
-    /// breaking the determinism a caller doing repeat compiles (e.g.
-    /// `bevy-brink`'s `InkLoader` on every asset (re)load) depends on.
-    /// Nothing in this method's signature enforces starting fresh — it
-    /// takes `&mut self`, so it can't tell "fresh" apart from "reused".
-    /// This is a documented invariant rather than a compiler-checked one
-    /// because enforcing it in the type (e.g. an associated constructor
-    /// like `fn from_project_config(config, dialect_overridden,
-    /// types_overridden) -> (Self, Vec<ConfigWarning>)` that owns
-    /// construction) would mean touching all four production call sites
-    /// plus the ~15 `brink-analyzer` unit tests that call
-    /// `apply_project_config` directly on an already-constructed `options`
-    /// — not because any caller needs `&mut self` reuse; see
-    /// `resolve_options`/`repeat_compiles_do_not_leak_options_across_project_load_calls`
-    /// in `brink-environment` for where the fresh-start invariant is
-    /// actually pinned end-to-end.
-    pub fn apply_project_config(
-        &mut self,
-        config: &ProjectConfig,
-        dialect_overridden: bool,
-        types_overridden: bool,
-    ) -> Vec<ConfigWarning> {
-        if !dialect_overridden && let Some(dialect) = config.dialect {
-            self.dialect = dialect;
-        }
-        if !types_overridden && let Some(types) = config.types {
-            self.types = Some(types);
-        }
-        // `conventions` (issue #1844; renamed from `elements` by #2180)
-        // follows `dialect`/`types`' "unset means untouched" rule — no
-        // `_overridden` tier exists for it yet (no caller today sets it any
-        // way but through this file), so there is nothing for an explicit
-        // override to win over.
+    /// What the program was told by its own flags goes on top of the result:
+    /// see [`OptionOverrides::apply_to`](crate::OptionOverrides::apply_to).
+    /// [`Settings`](crate::Settings) does both.
+    #[must_use]
+    pub fn from_config(config: &ProjectConfig) -> (Self, Vec<ConfigWarning>) {
+        let mut options = Self {
+            dialect: config.dialect.unwrap_or_default(),
+            types: config.types,
+            ..Self::default()
+        };
         let mut warnings = Vec::new();
         if let Some(pointer) = config.conventions.as_deref() {
             // Issue #1874: a path-shaped pointer is never validated here —
@@ -258,11 +150,11 @@ impl AnalysisOptions {
             // built around. Only a bare, preset-shaped name is checked
             // against the closed built-in-preset set.
             if is_path_shaped_conventions_pointer(pointer) {
-                self.conventions = Some(pointer.to_owned());
+                options.conventions = Some(pointer.to_owned());
             } else {
                 match validate_conventions_preset(pointer, BUILTIN_CONVENTION_PRESETS) {
                     Ok(()) => {
-                        self.conventions = Some(pointer.to_owned());
+                        options.conventions = Some(pointer.to_owned());
                         // Issue #1720 review finding: recognizing a preset
                         // name in `BUILTIN_CONVENTION_PRESETS` is
                         // validation-only — nothing downstream injects its
@@ -306,57 +198,23 @@ impl AnalysisOptions {
                 Err(warning) => warnings.push(warning),
             }
         }
-        // `[fix]` (issue #3447): `config.fix` is a `BTreeMap`, so this walk
-        // is deterministic. There is nothing to store on `self` — no
-        // `AnalysisOptions` field consumes a fix policy (the real consumers,
-        // `brink-web`'s `EditorSession::fix_policy` and `brink-cli`'s `fix`
-        // subcommand, read `ProjectConfig::fix`/`effective_fix_policy`
-        // directly) — this loop exists purely to run every configured code
-        // through the same "resolve against the real code set, warn rather
-        // than silently drop" gate `[lints]` gets above, closing the gap
-        // `docs/autofix-spec.md` §6.1 names: an unrecognized `[fix]` code
-        // was accepted by `brink-project-config` (dependency-free of
-        // `DiagnosticCode` by design, #1234) and never validated anywhere
-        // downstream. Landing the check here — rather than inside
-        // `EditorSession::fix_policy`/`brink-cli`'s `fix` command — means
-        // both `AnalysisOptions::apply_project_config`'s callers pick it up
-        // for free: `brink_environment::resolve_options` (the compile road)
-        // and `brink-web`'s `apply_parsed_config` (the studio/db road,
-        // feeding `onProjectConfigWarnings`), the same two roads `[lints]`'s
-        // own unrecognized-code warning already reaches.
+        // `options` has nowhere to put a `[fix]` policy: the code that fixes
+        // things reads it from `config`. This only checks the codes.
         for code in config.fix.keys() {
             if let Err(warning) = validate_fix_code(code) {
                 warnings.push(warning);
             }
         }
-        // Replace, not merge (issue #1397) — see the doc comment above for
-        // why: a code (or `deny-warnings`) omitted from `config` must
-        // resolve to its base severity, not whatever a prior call left in
-        // place.
-        self.lints.overrides = overrides;
-        self.lints.deny_warnings = config.deny_warnings.unwrap_or(false);
-        warnings
+        options.lints = LintPolicy {
+            overrides,
+            deny_warnings: config.deny_warnings.unwrap_or(false),
+        };
+        (options, warnings)
     }
 
-    /// Apply explicit CLI/API per-code lint-level overrides on top of
-    /// whatever [`Self::apply_project_config`] already resolved (the
-    /// default, then a discovered `brink.toml`) — the top of the `CLI/API >
-    /// file > default` precedence stack (#1005), completing the "natural
-    /// follow-up" [`Self::apply_project_config`]'s own doc comment flags:
-    /// `[lints]`/`deny-warnings` previously had no override source at all
-    /// (issue #1373). Call this *after* `apply_project_config`, if the
-    /// caller applies both — an entry here replaces whatever the file set
-    /// for the same code, and `deny_warnings: Some(_)` replaces the file's
-    /// `deny-warnings` wholesale, mirroring `dialect`/`types`' own
-    /// `*_overridden` handling above.
-    ///
-    /// Runs every code through the exact same [`validate_lint_code`] gate
-    /// `apply_project_config`'s `[lints]` handling uses — a key that isn't a
-    /// real [`DiagnosticCode`], or names a code whose *default* severity
-    /// IS `Error`, is never merged into [`Self::lints`] and instead
-    /// earns a returned [`ConfigWarning`] on the same "warn, never silently
-    /// drop" channel (#1160's overridability constraint applies identically
-    /// to a CLI/API-set code as to a `brink.toml`-set one).
+    /// Set the severities that the program was told by its own flags or
+    /// options, on top of the ones from `brink.toml`. The codes are checked as
+    /// [`Self::from_config`] checks the file's, with the same warnings.
     pub fn apply_lint_overrides(
         &mut self,
         overrides: &BTreeMap<String, LintLevel>,
@@ -380,7 +238,7 @@ impl AnalysisOptions {
 
 /// Validate `code` against the real [`DiagnosticCode`] set (#1160's "resolve
 /// a key against the real code set" channel, shared by
-/// [`AnalysisOptions::apply_project_config`]'s `[lints]` handling and
+/// [`AnalysisOptions::from_config`]'s `[lints]` handling and
 /// [`AnalysisOptions::apply_lint_overrides`] — #1373): `Ok(())` if `code` is
 /// overridable, otherwise the same-shaped [`ConfigWarning`] both call sites
 /// surface, keeping the wording byte-identical regardless of which tier the
@@ -484,7 +342,7 @@ const BUILTIN_CONVENTION_PRESETS: &[&str] = &["screenplay"];
 /// registration/comptime are both still open. A name present in
 /// [`BUILTIN_CONVENTION_PRESETS`] but absent here is recognized (a
 /// correctly spelled built-in preset name, not an unrecognized-name error)
-/// but not yet reachable — [`AnalysisOptions::apply_project_config`] warns
+/// but not yet reachable — [`AnalysisOptions::from_config`] warns
 /// about that gap explicitly on the same channel rather than silently
 /// no-opping, so an author never sees zero diagnostics *and* zero
 /// behavior for the same value. Move a name from here to
@@ -546,7 +404,7 @@ fn validate_conventions_preset(pointer: &str, presets: &[&str]) -> Result<(), Co
 /// caller) skips the module-confinement check entirely for a preset-shaped
 /// pointer — a preset has no project file to compare a claiming handler's
 /// own module against (see this module's doc above) — and
-/// [`crate::AnalysisOptions::apply_project_config`]'s preset-name
+/// [`crate::AnalysisOptions::from_config`]'s preset-name
 /// validation (issue #1874) skips its closed-set check entirely for a
 /// path-shaped pointer — rejecting a valid custom-module path here would
 /// break the exact case #1844's confinement rule is built around.
@@ -566,167 +424,50 @@ mod tests {
     use brink_project_config::{Dialect, LintLevel, ProjectConfig, TypePolicy};
 
     use super::{AnalysisOptions, validate_conventions_preset};
-    use crate::LintPolicy;
 
     #[test]
-    fn apply_sets_unset_fields_from_config() {
-        let mut options = AnalysisOptions::default();
+    fn from_config_sets_dialect_and_types() {
         let config = ProjectConfig {
             dialect: Some(Dialect::Brink),
             types: Some(TypePolicy::Strict),
             ..ProjectConfig::default()
         };
-        options.apply_project_config(&config, false, false);
+        let (options, _) = AnalysisOptions::from_config(&config);
         assert_eq!(options.dialect, Dialect::Brink);
         assert_eq!(options.types, Some(TypePolicy::Strict));
     }
 
     #[test]
-    fn apply_leaves_overridden_fields_alone() {
-        let mut options = AnalysisOptions {
-            dialect: Dialect::StrictInk,
-            types: Some(TypePolicy::Gradual),
-            ..AnalysisOptions::default()
-        };
-        let config = ProjectConfig {
-            dialect: Some(Dialect::Brink),
-            types: Some(TypePolicy::Strict),
-            ..ProjectConfig::default()
-        };
-        // Both overridden: explicit calls win, file is ignored entirely.
-        options.apply_project_config(&config, true, true);
-        assert_eq!(options.dialect, Dialect::StrictInk);
-        assert_eq!(options.types, Some(TypePolicy::Gradual));
-    }
-
-    #[test]
-    fn apply_mixed_override_only_touches_non_overridden_field() {
-        let mut options = AnalysisOptions {
-            dialect: Dialect::StrictInk,
-            types: Some(TypePolicy::Gradual),
-            ..AnalysisOptions::default()
-        };
-        let config = ProjectConfig {
-            dialect: Some(Dialect::Brink),
-            types: Some(TypePolicy::Strict),
-            ..ProjectConfig::default()
-        };
-        // dialect explicitly overridden (stays StrictInk); types is not
-        // (file wins, becomes Strict).
-        options.apply_project_config(&config, true, false);
-        assert_eq!(options.dialect, Dialect::StrictInk);
-        assert_eq!(options.types, Some(TypePolicy::Strict));
-    }
-
-    #[test]
-    fn apply_with_no_config_values_leaves_options_untouched() {
-        let mut options = AnalysisOptions {
-            dialect: Dialect::Brink,
-            types: Some(TypePolicy::Strict),
-            ..AnalysisOptions::default()
-        };
-        options.apply_project_config(&ProjectConfig::default(), false, false);
-        assert_eq!(options.dialect, Dialect::Brink);
-        assert_eq!(options.types, Some(TypePolicy::Strict));
-    }
-
-    #[test]
-    fn apply_project_config_applies_lint_overrides() {
-        let mut options = AnalysisOptions::default();
+    fn from_config_applies_lint_overrides() {
         let mut config = ProjectConfig::default();
         config.lints.insert("E014".to_owned(), LintLevel::Deny);
         config.lints.insert("E022".to_owned(), LintLevel::Allow);
 
-        options.apply_project_config(&config, false, false);
+        let (options, _) = AnalysisOptions::from_config(&config);
 
         assert_eq!(options.lints.overrides.get("E014"), Some(&LintLevel::Deny));
         assert_eq!(options.lints.overrides.get("E022"), Some(&LintLevel::Allow));
     }
 
     #[test]
-    fn apply_project_config_sets_deny_warnings() {
-        let mut options = AnalysisOptions::default();
+    fn from_config_sets_deny_warnings() {
         let config = ProjectConfig {
             deny_warnings: Some(true),
             ..ProjectConfig::default()
         };
 
-        options.apply_project_config(&config, false, false);
+        let (options, _) = AnalysisOptions::from_config(&config);
 
         assert!(options.lints.deny_warnings);
     }
 
     #[test]
-    fn apply_project_config_absent_lints_clears_lint_policy() {
-        let mut options = AnalysisOptions {
-            lints: LintPolicy {
-                overrides: BTreeMap::from([("E014".to_owned(), LintLevel::Deny)]),
-                deny_warnings: true,
-            },
-            ..AnalysisOptions::default()
-        };
-
-        options.apply_project_config(&ProjectConfig::default(), false, false);
-
-        // Issue #1397: unlike `dialect`/`types`, `[lints]` REPLACES the
-        // resolved policy rather than merging into it — an empty (or
-        // absent) `[lints]` table resolves to no overrides and
-        // `deny-warnings = false`, so a long-lived caller (the editor
-        // session) that re-applies `brink.toml` after the table was deleted
-        // actually reverts, instead of leaving the previous override stuck.
-        assert!(
-            options.lints.overrides.is_empty(),
-            "an absent [lints] table must clear previously-resolved overrides"
-        );
-        assert!(!options.lints.deny_warnings);
-    }
-
-    #[test]
-    fn apply_project_config_omitted_code_reverts_to_base_severity() {
-        // Simulates the editor session's live-reapply scenario (#1397): a
-        // prior call already resolved E014 and E022 overrides plus
-        // deny-warnings; the re-applied config only re-asserts E014 —
-        // E022 and deny-warnings were deleted from `brink.toml` in between.
-        let mut options = AnalysisOptions {
-            lints: LintPolicy {
-                overrides: BTreeMap::from([
-                    ("E014".to_owned(), LintLevel::Deny),
-                    ("E022".to_owned(), LintLevel::Allow),
-                ]),
-                deny_warnings: true,
-            },
-            ..AnalysisOptions::default()
-        };
-        let mut config = ProjectConfig::default();
-        config.lints.insert("E014".to_owned(), LintLevel::Deny);
-
-        options.apply_project_config(&config, false, false);
-
-        assert_eq!(
-            options.lints.overrides.get("E014"),
-            Some(&LintLevel::Deny),
-            "a code still present in the re-applied config keeps its override"
-        );
-        assert!(
-            !options.lints.overrides.contains_key("E022"),
-            "a code omitted from the re-applied config must revert to its \
-             base severity, not stick"
-        );
-        assert!(
-            !options.lints.deny_warnings,
-            "deny-warnings omitted from the re-applied config must revert \
-             to false, not stick"
-        );
-    }
-
-    #[test]
-    fn apply_project_config_rejects_unknown_lint_code() {
-        let mut options = AnalysisOptions::default();
+    fn from_config_rejects_unknown_lint_code() {
         let mut config = ProjectConfig::default();
         // Not a real `DiagnosticCode` — never parses.
         config.lints.insert("E9999".to_owned(), LintLevel::Deny);
 
-        let warnings = options.apply_project_config(&config, false, false);
+        let (options, warnings) = AnalysisOptions::from_config(&config);
 
         assert!(
             options.lints.overrides.is_empty(),
@@ -737,14 +478,13 @@ mod tests {
     }
 
     #[test]
-    fn apply_project_config_rejects_misspelled_lint_code_case() {
-        let mut options = AnalysisOptions::default();
+    fn from_config_rejects_misspelled_lint_code_case() {
         let mut config = ProjectConfig::default();
         // `DiagnosticCode::from_str_code` is case-sensitive — a lowercase
         // spelling of a real code is not itself a real code.
         config.lints.insert("e014".to_owned(), LintLevel::Deny);
 
-        let warnings = options.apply_project_config(&config, false, false);
+        let (options, warnings) = AnalysisOptions::from_config(&config);
 
         assert!(options.lints.overrides.is_empty());
         assert_eq!(warnings.len(), 1);
@@ -752,8 +492,7 @@ mod tests {
     }
 
     #[test]
-    fn apply_project_config_rejects_non_overridable_lint_code() {
-        let mut options = AnalysisOptions::default();
+    fn from_config_rejects_non_overridable_lint_code() {
         let mut config = ProjectConfig::default();
         // E001 is a real code, but its default severity is `Error`, not
         // `Warning` — never reachable through `effective_severity`'s
@@ -764,7 +503,7 @@ mod tests {
         );
         config.lints.insert("E001".to_owned(), LintLevel::Deny);
 
-        let warnings = options.apply_project_config(&config, false, false);
+        let (options, warnings) = AnalysisOptions::from_config(&config);
 
         assert!(options.lints.overrides.is_empty());
         assert_eq!(warnings.len(), 1);
@@ -772,12 +511,11 @@ mod tests {
     }
 
     #[test]
-    fn apply_project_config_reports_no_warnings_for_valid_overridable_codes() {
-        let mut options = AnalysisOptions::default();
+    fn from_config_reports_no_warnings_for_valid_overridable_codes() {
         let mut config = ProjectConfig::default();
         config.lints.insert("E014".to_owned(), LintLevel::Deny);
 
-        let warnings = options.apply_project_config(&config, false, false);
+        let (_, warnings) = AnalysisOptions::from_config(&config);
 
         assert!(warnings.is_empty(), "{warnings:?}");
     }
@@ -787,8 +525,7 @@ mod tests {
     /// still accept a `[lints] E157 = "warn"` override rather than rejecting
     /// it the way the pre-#1674 `Warning`-base-only gate would have.
     #[test]
-    fn apply_project_config_accepts_info_base_lint_code() {
-        let mut options = AnalysisOptions::default();
+    fn from_config_accepts_info_base_lint_code() {
         let mut config = ProjectConfig::default();
         assert_eq!(
             brink_ir::DiagnosticCode::E157.severity(),
@@ -796,23 +533,22 @@ mod tests {
         );
         config.lints.insert("E157".to_owned(), LintLevel::Warn);
 
-        let warnings = options.apply_project_config(&config, false, false);
+        let (options, warnings) = AnalysisOptions::from_config(&config);
 
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(options.lints.overrides.get("E157"), Some(&LintLevel::Warn));
     }
 
     #[test]
-    fn apply_project_config_rejects_unknown_fix_code() {
-        let mut options = AnalysisOptions::default();
+    fn from_config_rejects_unknown_fix_code() {
         let mut config = ProjectConfig::default();
         // Not a real `DiagnosticCode` — never parses. Same fixture
-        // `apply_project_config_rejects_unknown_lint_code` uses for `[lints]`.
+        // `from_config_rejects_unknown_lint_code` uses for `[lints]`.
         config
             .fix
             .insert("E9999".to_owned(), brink_project_config::FixPolicy::Auto);
 
-        let warnings = options.apply_project_config(&config, false, false);
+        let (_, warnings) = AnalysisOptions::from_config(&config);
 
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].0.contains("E9999"), "{warnings:?}");
@@ -824,8 +560,7 @@ mod tests {
     }
 
     #[test]
-    fn apply_project_config_rejects_misspelled_fix_code_case() {
-        let mut options = AnalysisOptions::default();
+    fn from_config_rejects_misspelled_fix_code_case() {
         let mut config = ProjectConfig::default();
         // `DiagnosticCode::from_str_code` is case-sensitive — a lowercase
         // spelling of a real code is not itself a real code.
@@ -833,15 +568,14 @@ mod tests {
             .fix
             .insert("e014".to_owned(), brink_project_config::FixPolicy::Off);
 
-        let warnings = options.apply_project_config(&config, false, false);
+        let (_, warnings) = AnalysisOptions::from_config(&config);
 
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].0.contains("e014"), "{warnings:?}");
     }
 
     #[test]
-    fn apply_project_config_accepts_an_error_default_fix_code() {
-        let mut options = AnalysisOptions::default();
+    fn from_config_accepts_an_error_default_fix_code() {
         let mut config = ProjectConfig::default();
         // Unlike `[lints]`, `[fix]` has no `is_overridable` gate — a code
         // whose default severity is `Error` (E001) is still a real,
@@ -854,33 +588,31 @@ mod tests {
             .fix
             .insert("E001".to_owned(), brink_project_config::FixPolicy::Auto);
 
-        let warnings = options.apply_project_config(&config, false, false);
+        let (_, warnings) = AnalysisOptions::from_config(&config);
 
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 
     #[test]
-    fn apply_project_config_reports_no_warnings_for_a_valid_fix_code() {
-        let mut options = AnalysisOptions::default();
+    fn from_config_reports_no_warnings_for_a_valid_fix_code() {
         let mut config = ProjectConfig::default();
         config
             .fix
             .insert("E014".to_owned(), brink_project_config::FixPolicy::Off);
 
-        let warnings = options.apply_project_config(&config, false, false);
+        let (_, warnings) = AnalysisOptions::from_config(&config);
 
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 
     #[test]
-    fn apply_project_config_rejects_an_unrecognized_bare_preset_name() {
-        let mut options = AnalysisOptions::default();
+    fn from_config_rejects_an_unrecognized_bare_preset_name() {
         let config = ProjectConfig {
             conventions: Some("screnplay".to_owned()),
             ..ProjectConfig::default()
         };
 
-        let warnings = options.apply_project_config(&config, false, false);
+        let (options, warnings) = AnalysisOptions::from_config(&config);
 
         assert_eq!(
             options.conventions, None,
@@ -909,14 +641,13 @@ mod tests {
     /// populated (the name is not rejected as unrecognized), but a
     /// not-yet-injectable warning is still surfaced on the same channel.
     #[test]
-    fn apply_project_config_accepts_screenplay_preset_name_now_that_it_shipped() {
-        let mut options = AnalysisOptions::default();
+    fn from_config_accepts_screenplay_preset_name_now_that_it_shipped() {
         let config = ProjectConfig {
             conventions: Some("screenplay".to_owned()),
             ..ProjectConfig::default()
         };
 
-        let warnings = options.apply_project_config(&config, false, false);
+        let (options, warnings) = AnalysisOptions::from_config(&config);
 
         assert_eq!(options.conventions.as_deref(), Some("screenplay"));
         assert_eq!(warnings.len(), 1, "unexpected warnings: {warnings:?}");
@@ -927,14 +658,13 @@ mod tests {
     }
 
     #[test]
-    fn apply_project_config_accepts_a_bare_path_shaped_conventions_pointer() {
-        let mut options = AnalysisOptions::default();
+    fn from_config_accepts_a_bare_path_shaped_conventions_pointer() {
         let config = ProjectConfig {
             conventions: Some("conventions.brink".to_owned()),
             ..ProjectConfig::default()
         };
 
-        let warnings = options.apply_project_config(&config, false, false);
+        let (options, warnings) = AnalysisOptions::from_config(&config);
 
         assert!(
             warnings.is_empty(),
@@ -947,14 +677,13 @@ mod tests {
     }
 
     #[test]
-    fn apply_project_config_accepts_a_directory_path_shaped_conventions_pointer() {
-        let mut options = AnalysisOptions::default();
+    fn from_config_accepts_a_directory_path_shaped_conventions_pointer() {
         let config = ProjectConfig {
             conventions: Some("scenes/conventions.brink".to_owned()),
             ..ProjectConfig::default()
         };
 
-        let warnings = options.apply_project_config(&config, false, false);
+        let (options, warnings) = AnalysisOptions::from_config(&config);
 
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(
@@ -964,31 +693,29 @@ mod tests {
     }
 
     #[test]
-    fn apply_project_config_leaves_conventions_unset_when_absent() {
-        let mut options = AnalysisOptions::default();
+    fn from_config_leaves_conventions_unset_when_absent() {
         let config = ProjectConfig::default();
 
-        let warnings = options.apply_project_config(&config, false, false);
+        let (options, warnings) = AnalysisOptions::from_config(&config);
 
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(options.conventions, None);
     }
 
-    /// Issue #2180: `apply_project_config` is only ever handed an already-
+    /// Issue #2180: `from_config` is only ever handed an already-
     /// reconciled `ProjectConfig` (the deprecated `elements` alias is
     /// resolved into `conventions` by `brink-project-config::parse_str_at`
     /// before this crate ever sees it) — this proves the deprecated-alias
     /// value flows through this layer identically to a native
     /// `conventions`-keyed one.
     #[test]
-    fn apply_project_config_carries_a_conventions_value_reconciled_from_the_deprecated_alias() {
-        let mut options = AnalysisOptions::default();
+    fn from_config_carries_a_conventions_value_reconciled_from_the_deprecated_alias() {
         let (config, parse_warnings) =
             brink_project_config::parse_str("[project]\nelements = \"conventions.brink\"\n")
                 .expect("deprecated `elements` key must still parse");
         assert_eq!(parse_warnings.len(), 1, "{parse_warnings:?}");
 
-        let warnings = options.apply_project_config(&config, false, false);
+        let (options, warnings) = AnalysisOptions::from_config(&config);
 
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(options.conventions.as_deref(), Some("conventions.brink"));
@@ -1001,7 +728,7 @@ mod tests {
         // own current contents — proves the check is a real membership
         // test, not a hardcoded "always reject a bare name". Since #1720,
         // production's real constant also contains `"screenplay"` (see
-        // `apply_project_config_accepts_screenplay_preset_name_now_that_it_shipped`),
+        // `from_config_accepts_screenplay_preset_name_now_that_it_shipped`),
         // but this test's own point survives regardless of what the
         // constant holds.
         assert!(validate_conventions_preset("screenplay", &["screenplay"]).is_ok());
@@ -1074,11 +801,10 @@ mod tests {
     }
 
     #[test]
-    fn apply_lint_overrides_wins_over_a_prior_apply_project_config_for_the_same_code() {
-        let mut options = AnalysisOptions::default();
+    fn apply_lint_overrides_wins_over_a_prior_from_config_for_the_same_code() {
         let mut config = ProjectConfig::default();
         config.lints.insert("E014".to_owned(), LintLevel::Deny);
-        options.apply_project_config(&config, false, false);
+        let (mut options, _) = AnalysisOptions::from_config(&config);
         assert_eq!(options.lints.overrides.get("E014"), Some(&LintLevel::Deny));
 
         let mut overrides = BTreeMap::new();

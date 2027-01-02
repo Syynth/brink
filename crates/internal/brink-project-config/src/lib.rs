@@ -29,7 +29,7 @@
 //!   [`ConfigError`] it raises, #1384);
 //! - defines the two policy enums the file can set ([`Dialect`],
 //!   [`TypePolicy`]); applying them to an `AnalysisOptions` lives in
-//!   `brink-analyzer` (`AnalysisOptions::apply_project_config`), honoring
+//!   `brink-environment` (`AnalysisOptions::from_config`), honoring
 //!   the precedence rule
 //!   every mount must follow: **an explicit API call / CLI flag always wins
 //!   over the file.** The file supplies the *default*; code wins
@@ -143,7 +143,7 @@
 //! validation — resolving a key against the real code set, and deciding
 //! which codes are actually overridable (a `Warning`-base-severity code
 //! only — see `effective_severity`'s hard-error exemption), is
-//! `AnalysisOptions::apply_project_config`'s job in `brink-analyzer` (which
+//! `AnalysisOptions::from_config`'s job in `brink-environment` (which
 //! owns `DiagnosticCode`): an unknown or non-overridable key is never
 //! merged into the resolved policy, and is surfaced back to the caller as a
 //! [`ConfigWarning`]-shaped string through that function's return value —
@@ -307,9 +307,8 @@ impl ProseDialect {
 /// `brink.toml`. `dialect`/`types` are `None` when the file doesn't set
 /// them — callers fall back to `AnalysisOptions::default()` (or an explicit
 /// override), never to a default invented by this crate. `lints`/
-/// `deny_warnings` follow the same "unset means untouched" rule: an empty
-/// `lints` map and a `None` `deny_warnings` both mean "`[lints]` didn't say,
-/// leave whatever the caller already had."
+/// `deny_warnings` are the same: an empty `lints` map and a `None`
+/// `deny_warnings` both mean "`[lints]` didn't say", so the defaults hold.
 ///
 /// No longer `Copy` (issue #1160): `lints` is a `BTreeMap`, which isn't
 /// `Copy`. Every construction site now needs `.clone()` where it used to
@@ -395,7 +394,7 @@ pub struct ProjectConfig {
     /// prune, layered on top of the standing
     /// [`brink_source_tree::IGNORED_DIR_NAMES`] policy (issue #1407's escape
     /// hatch). Empty (the default) means "the standing policy applies with
-    /// no override" — same "unset means untouched" convention as `lints`.
+    /// no override", as with `lints`.
     /// Raw strings as written in the file; a name outside
     /// [`brink_source_tree::IGNORED_DIR_NAMES`] parses fine (this crate
     /// stays dependency-free of anything beyond `brink_source_tree`, and
@@ -737,8 +736,8 @@ pub fn parse_str(text: &str) -> Result<(ProjectConfig, Vec<ConfigWarning>), Conf
 ///
 /// Every discovery-based caller in the workspace has a path in scope at this
 /// point and should call this rather than [`parse_str`]:
-/// [`load_from_entry`], `brink-environment::resolve_options`, `brink ide`'s
-/// `resolve_analysis_options`, brink-web's `discover_project_config`, and
+/// [`load_from_entry`], `brink_environment::Settings`, `brink ide`'s
+/// `resolve_settings`, brink-web's `discover_project_config`, and
 /// the LSP's `resolve_language_options`.
 pub fn parse_str_at(
     path: impl Into<String>,
@@ -1368,7 +1367,7 @@ fn resolve_conventions_key(
 /// a warning itself; this only enforces the TOML shape (a string, full
 /// stop). Checking a bare (preset-shaped) `conventions`/`elements` value
 /// against the real closed preset-name set is
-/// `brink-analyzer::AnalysisOptions::apply_project_config`'s job (issue
+/// `brink_environment::AnalysisOptions::from_config`'s job (issue
 /// #1874), the same "this crate stays dependency-free; the crate that owns
 /// the closed set validates" split `[lints]`'s `validate_lint_code` uses;
 /// `entry` has no preset-name form to check in the first place —

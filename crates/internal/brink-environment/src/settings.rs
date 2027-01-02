@@ -1,0 +1,302 @@
+//! Working out a project's settings from its `brink.toml` and what the
+//! program was told by its own flags.
+//!
+//! Every program does it with [`Settings`]: `brink compile`, `brink ide`, the
+//! language server, Bevy and the studios. They differ only in where they get
+//! the text from and in what they do about an error.
+
+use std::fmt;
+
+use brink_project_config::{ConfigError, ProjectConfig};
+
+use crate::{
+    AnalysisOptions, HostManifestError, ManifestSource, OptionOverrides, host_manifest_path,
+    load_host_manifest,
+};
+
+/// A `brink.toml` a program found and read.
+#[derive(Debug, Clone, Copy)]
+pub struct ConfigFile<'a> {
+    /// The path as the program's `read` names files, with `/` separators. The
+    /// paths in the file are relative to its folder.
+    pub key: &'a str,
+    /// The path to show people, which may be longer than `key`.
+    pub shown: &'a str,
+    pub text: &'a str,
+}
+
+/// A project's settings.
+#[derive(Debug, Default)]
+pub struct Settings {
+    pub options: AnalysisOptions,
+    /// What `brink.toml` says, for the settings that [`AnalysisOptions`]
+    /// doesn't have. `None` when there isn't one or it can't be read as one.
+    pub config: Option<ProjectConfig>,
+    /// The path of the manifest `[host] manifest` names, whether or not it
+    /// could be loaded.
+    pub host_manifest: Option<String>,
+    /// Things to tell the author that don't stop the project from being used.
+    pub warnings: Vec<SettingsWarning>,
+    /// What is wrong with the settings, if something is. The rest of the
+    /// settings are still filled in, so that an editor can carry on; a compile
+    /// has to stop.
+    pub error: Option<SettingsError>,
+}
+
+/// Something in a project's settings that has no effect, or not the one its
+/// author may have meant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsWarning {
+    /// The `brink.toml` it's about. `None` when it's about a flag, or when the
+    /// message names the file it's about.
+    pub file: Option<String>,
+    pub message: String,
+}
+
+impl fmt::Display for SettingsWarning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(file) = &self.file {
+            write!(f, "[{file}] ")?;
+        }
+        f.write_str(&self.message)
+    }
+}
+
+/// Why a project's settings can't be worked out.
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsError {
+    #[error(transparent)]
+    Config(Box<ConfigError>),
+    #[error(transparent)]
+    HostManifest(#[from] HostManifestError),
+}
+
+impl Settings {
+    /// Work out the settings from the `brink.toml` the program found, if any,
+    /// with `overrides` on top. `read` reads the files `brink.toml` names.
+    #[must_use]
+    pub fn resolve(
+        file: Option<ConfigFile<'_>>,
+        overrides: &OptionOverrides,
+        read: &dyn Fn(&str) -> Result<String, String>,
+    ) -> Self {
+        let Some(file) = file else {
+            let mut settings = Self::default();
+            settings.apply(overrides);
+            return settings;
+        };
+        match brink_project_config::parse_str_at(file.shown, file.text) {
+            Ok((config, unknown_keys)) => {
+                let mut settings = Self::from_config(config, file.key, overrides, read);
+                settings.warnings.splice(
+                    0..0,
+                    unknown_keys.into_iter().map(|warning| SettingsWarning {
+                        file: Some(file.key.to_owned()),
+                        message: warning.0,
+                    }),
+                );
+                for warning in &mut settings.warnings {
+                    if let Some(shown) = &mut warning.file {
+                        file.shown.clone_into(shown);
+                    }
+                }
+                settings
+            }
+            Err(error) => {
+                let mut settings = Self {
+                    error: Some(SettingsError::Config(Box::new(error))),
+                    ..Self::default()
+                };
+                settings.apply(overrides);
+                settings
+            }
+        }
+    }
+
+    /// [`Self::resolve`] for a `brink.toml` that is already parsed. `key` is
+    /// [`ConfigFile::key`].
+    #[must_use]
+    pub fn from_config(
+        config: ProjectConfig,
+        key: &str,
+        overrides: &OptionOverrides,
+        read: &dyn Fn(&str) -> Result<String, String>,
+    ) -> Self {
+        let (options, warnings) = AnalysisOptions::from_config(&config);
+        let mut settings = Self {
+            options,
+            host_manifest: config
+                .host_manifest
+                .as_deref()
+                .map(|written| host_manifest_path(key, written)),
+            warnings: warnings
+                .into_iter()
+                .map(|warning| SettingsWarning {
+                    file: Some(key.to_owned()),
+                    message: warning.0,
+                })
+                .collect(),
+            ..Self::default()
+        };
+        if overrides.host_manifest == ManifestSource::FromConfig {
+            match load_host_manifest(&config, key, read) {
+                Ok(Some(loaded)) => {
+                    settings.options.host_manifest = Some(loaded.manifest);
+                    settings
+                        .warnings
+                        .extend(loaded.warnings.into_iter().map(|message| SettingsWarning {
+                            file: None,
+                            message,
+                        }));
+                }
+                Ok(None) => {}
+                Err(error) => settings.error = Some(error.into()),
+            }
+        }
+        settings.config = Some(config);
+        settings.apply(overrides);
+        settings
+    }
+
+    fn apply(&mut self, overrides: &OptionOverrides) {
+        let warnings = overrides.apply_to(&mut self.options);
+        self.warnings
+            .extend(warnings.into_iter().map(|warning| SettingsWarning {
+                file: None,
+                message: warning.0,
+            }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use brink_project_config::{Dialect, LintLevel, TypePolicy};
+
+    use super::*;
+
+    const FILE: &str = "[project]\ndialect = \"brink\"\ntypes = \"gradual\"\n\n\
+                        [lints]\nE014 = \"deny\"\n\n[host]\nmanifest = \"host.json\"\n";
+
+    fn resolve(text: &str, overrides: &OptionOverrides) -> Settings {
+        let file = ConfigFile {
+            key: "game/brink.toml",
+            shown: "/home/game/brink.toml",
+            text,
+        };
+        Settings::resolve(Some(file), overrides, &|path| {
+            if path == "game/host.json" {
+                Ok("{\"functoins\": []}".to_owned())
+            } else {
+                Err("not found".to_owned())
+            }
+        })
+    }
+
+    fn shown(settings: &Settings) -> Vec<String> {
+        settings.warnings.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn the_file_supplies_the_settings() {
+        let settings = resolve(FILE, &OptionOverrides::default());
+        assert_eq!(settings.options.dialect, Dialect::Brink);
+        assert_eq!(settings.options.types, Some(TypePolicy::Gradual));
+        assert_eq!(
+            settings.options.lints.overrides.get("E014"),
+            Some(&LintLevel::Deny)
+        );
+        assert_eq!(settings.host_manifest.as_deref(), Some("game/host.json"));
+        assert!(settings.options.host_manifest.is_some());
+        assert!(settings.config.is_some());
+        assert!(settings.error.is_none());
+    }
+
+    #[test]
+    fn flags_win_over_the_file() {
+        let overrides = OptionOverrides {
+            dialect: Some(Dialect::StrictInk),
+            types: Some(TypePolicy::Strict),
+            lints: [("E014".to_owned(), LintLevel::Allow)].into(),
+            deny_warnings: Some(true),
+            debug_info: true,
+            host_manifest: ManifestSource::NotLoaded,
+        };
+        let options = resolve(FILE, &overrides).options;
+        assert_eq!(options.dialect, Dialect::StrictInk);
+        assert_eq!(options.types, Some(TypePolicy::Strict));
+        assert_eq!(options.lints.overrides.get("E014"), Some(&LintLevel::Allow));
+        assert!(options.lints.deny_warnings);
+        assert!(options.emit_debug_info);
+        assert!(options.host_manifest.is_none());
+    }
+
+    #[test]
+    fn a_registered_manifest_is_used_and_the_files_is_not_read() {
+        let overrides = OptionOverrides {
+            host_manifest: ManifestSource::Registered(brink_ir::HostManifest::default()),
+            ..OptionOverrides::default()
+        };
+        let settings = resolve("[host]\nmanifest = \"missing.json\"\n", &overrides);
+        assert!(settings.error.is_none(), "{:?}", settings.error);
+        assert!(settings.options.host_manifest.is_some());
+    }
+
+    #[test]
+    fn a_warning_names_the_file_it_is_about() {
+        let overrides = OptionOverrides {
+            lints: [("E9998".to_owned(), LintLevel::Deny)].into(),
+            ..OptionOverrides::default()
+        };
+        let text = format!("typo = 1\n{}", FILE.replace("E014", "E9999"));
+        let warnings = shown(&resolve(&text, &overrides));
+        let starts = [
+            "[/home/game/brink.toml] unknown",
+            "[/home/game/brink.toml] [lints] `E9999`",
+            "unknown key `functoins` in host manifest `game/host.json`",
+            "[lints] `E9998`",
+        ];
+        assert_eq!(warnings.len(), starts.len(), "{warnings:?}");
+        for (warning, start) in warnings.iter().zip(starts) {
+            assert!(warning.starts_with(start), "{warnings:?}");
+        }
+    }
+
+    #[test]
+    fn flags_still_apply_when_the_file_cannot_be_parsed() {
+        let overrides = OptionOverrides {
+            dialect: Some(Dialect::Brink),
+            ..OptionOverrides::default()
+        };
+        let settings = resolve("[project", &overrides);
+        assert_eq!(settings.options.dialect, Dialect::Brink);
+        assert!(settings.config.is_none());
+        let error = settings.error.expect("the file is not TOML").to_string();
+        assert!(error.contains("/home/game/brink.toml"), "{error}");
+    }
+
+    #[test]
+    fn the_rest_of_the_file_still_applies_when_its_manifest_is_missing() {
+        let settings = resolve(
+            "[project]\ndialect = \"brink\"\n\n[host]\nmanifest = \"missing.json\"\n",
+            &OptionOverrides::default(),
+        );
+        assert_eq!(settings.options.dialect, Dialect::Brink);
+        assert_eq!(settings.host_manifest.as_deref(), Some("game/missing.json"));
+        assert!(matches!(
+            settings.error,
+            Some(SettingsError::HostManifest(_))
+        ));
+    }
+
+    #[test]
+    fn flags_are_enough_without_a_file() {
+        let overrides = OptionOverrides {
+            dialect: Some(Dialect::Brink),
+            ..OptionOverrides::default()
+        };
+        let settings = Settings::resolve(None, &overrides, &|_| Err(String::new()));
+        assert_eq!(settings.options.dialect, Dialect::Brink);
+        assert_eq!(settings.options.types, None);
+        assert!(settings.warnings.is_empty() && settings.error.is_none());
+    }
+}

@@ -2233,10 +2233,9 @@ export class EditorSession {
       const idx = dir.lastIndexOf("/");
       dir = idx >= 0 ? dir.slice(0, idx) : "";
     }
-    // No brink.toml found anywhere in the walk-up: mirrors the real
-    // discovery's "missing config = unchanged defaults" contract — a
-    // previously configured entry must not stick around either.
-    this.configuredEntry = undefined;
+    // No brink.toml found anywhere in the walk-up: every setting goes back to
+    // its default, as in the real session (#2332).
+    this.readProjectConfigWarnings("");
     return "[]";
   }
 

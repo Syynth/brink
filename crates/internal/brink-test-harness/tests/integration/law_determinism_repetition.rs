@@ -90,7 +90,7 @@ fn discover_circular_include_message() -> String {
 /// exact text of `DiscoverError::CircularInclude`'s message, which reaches
 /// the user byte-for-byte) depended on that `HashMap`'s per-instance
 /// `RandomState` seed. Fixed by sorting the start candidates before the DFS
-/// (`crates/internal/brink-db/src/include_graph.rs`); this is the
+/// (`crates/internal/brink-environment/src/include_graph.rs`); this is the
 /// fresh-instance repetition regression for that fix.
 #[test]
 fn circular_include_message_is_stable_across_fresh_project_dbs() {

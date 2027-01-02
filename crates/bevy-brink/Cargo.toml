@@ -91,7 +91,7 @@ bevy = { version = "0.20.0", features = ["file_watcher"] }
 # tests work even when someone disables default features. `test-util`
 # (issue #2168) gates the legacy closure-based `compile`/`compile_with_options`
 # entry points these tests and the `examples/` call directly, bypassing
-# `brink_environment::compile(&Environment)` (#1306, the production road
+# `brink_compiler::project::compile(&Environment)` (#1306, the production road
 # `source_loader.rs` actually uses) on purpose.
 brink-compiler = { path = "../brink-compiler", features = ["test-util"] }
 # Enable brink-runtime's `testing` feature so tests can introspect

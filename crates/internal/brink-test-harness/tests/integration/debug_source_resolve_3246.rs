@@ -19,7 +19,8 @@
 
 use std::collections::BTreeMap;
 
-use brink_environment::{OptionOverrides, Project};
+use brink_compiler::project::Project;
+use brink_environment::OptionOverrides;
 use brink_runtime::Program;
 use brink_source_tree::InMemory;
 
@@ -37,7 +38,7 @@ fn compile_with_debug_info(files: &[(&str, &str)], entry: &str) -> (Program, Str
         ..Default::default()
     };
     let env = Project::load(&tree, entry, &overrides).expect("Project::load");
-    let out = brink_environment::compile(&env).expect("compile");
+    let out = brink_compiler::project::compile(&env).expect("compile");
     let (program, _) = brink_runtime::link(&out.data).expect("link");
     (program, entry_text)
 }

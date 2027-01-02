@@ -150,7 +150,7 @@ elements serving as *spellings of structure that already exists*:
   conventions too).
   > **2026-08-02 caveat:** issue #1874 landed validation of a bare
   > preset-shaped `conventions` value against the closed built-in-preset set
-  > (`brink-analyzer::AnalysisOptions::apply_project_config`). Since issue
+  > (`brink-analyzer::AnalysisOptions::from_config`). Since issue
   > #1720, `"screenplay"` — the exact form this section names as an
   > example — is a recognized name in that set
   > (`BUILTIN_CONVENTION_PRESETS`), but recognition is validation-only:

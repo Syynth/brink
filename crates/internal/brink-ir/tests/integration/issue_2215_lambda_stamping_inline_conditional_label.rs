@@ -9,7 +9,7 @@
 //! Filed as "not exercised by #2197's own repro... this issue is filed to
 //! track the gap itself, not a confirmed live bug." Before writing this
 //! test, the gap was confirmed live end to end via the real production
-//! path (`brink_environment::compile`), using two `.brink` files that each
+//! path (`brink_compiler::project::compile`), using two `.brink` files that each
 //! declare a `flow start()` with an identically-named labeled choice
 //! nested inside a `{if …}` conditional embedded mid-line in prose (making
 //! it a `ContentPart::InlineConditional`, per

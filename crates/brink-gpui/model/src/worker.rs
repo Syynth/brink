@@ -267,13 +267,8 @@ pub struct Analyzed {
 /// What the loaded `brink.toml` resolved to, kept on the worker across
 /// edits so the next re-application and the next analysis can report it.
 ///
-/// **Edits re-apply the whole file.** `IdeSession::apply_project_config`
-/// follows the "unset means untouched" convention — a key absent from the
-/// config leaves the session's current value alone — which is right for a
-/// one-shot load and wrong for an editor, where deleting `drafts = [...]`
-/// must stop marking drafts. So a re-application first returns the session
-/// to its defaults (`clear_project_config`, the dialect, the type policy)
-/// and then applies the file as if for the first time.
+/// **Edits re-apply the whole file.** Every setting starts over from its
+/// default, so deleting `drafts = [...]` stops marking drafts.
 ///
 /// **A malformed file keeps the last good config applied.** The author is
 /// typing; every intermediate state of a raw edit is invalid TOML, and
@@ -811,7 +806,7 @@ fn finish_open(session: &mut IdeSession, state: &ConfigState) {
 ///
 /// Discovery is the shared session-level road (decision log 2026-09-04,
 /// "Both studio consumers sit on the same layer"), not the analyzer-level
-/// `AnalysisOptions::apply_project_config` the spike reached for — that one
+/// `AnalysisOptions::from_config` the spike reached for — that one
 /// resolves `[lints]` and `[conventions]` and nothing else, so `[project]
 /// entry`, `drafts`, `[prose]`, `[fix]` and `[dialogue]` were all silently
 /// dropped.
@@ -868,15 +863,6 @@ fn apply_config_text_with(
         Ok((config, parsed)) => {
             let mut warnings: Vec<String> = parsed.into_iter().map(|w| w.0).collect();
             let config_dir = path.rsplit_once('/').map_or("", |(dir, _)| dir).to_owned();
-            // Back to defaults first, so a key deleted from the file stops
-            // applying. The dialect and the type policy are resolved here
-            // wholesale (`apply_project_config`'s own "explicit" tier keeps
-            // whatever the session already had, which is the one-shot
-            // convention this is not).
-            session.clear_project_config();
-            let dialect = config.dialect.unwrap_or_default();
-            session.set_language_dialect(dialect);
-            session.set_type_policy(brink_db::resolve_type_policy(dialect, config.types));
             let root = state.root.clone();
             let artifacts = state.artifacts.clone();
             let asked: RefCell<BTreeSet<String>> = RefCell::new(BTreeSet::new());
@@ -889,14 +875,9 @@ fn apply_config_text_with(
             };
             warnings.extend(session.apply_project_config_with_reader(
                 &config,
-                true,
-                true,
                 Some(&config_dir),
                 &read_file,
             ));
-            // The session reads `[lints]` but leaves it to the host to apply,
-            // which may have settings of its own to put on top.
-            session.set_lint_policy(session.file_lint_policy().clone());
             // The host manifest `[host] manifest` names (#3666) is loaded
             // inside `apply_project_config_with_reader` above, through this
             // same reader — so an unsaved edit to it, or the host rewriting
@@ -1230,7 +1211,7 @@ mod tests {
 
     #[test]
     fn brink_toml_supplies_entry_and_drafts() {
-        // The spike applied `AnalysisOptions::apply_project_config`, which
+        // The spike applied `AnalysisOptions::from_config`, which
         // resolves `[lints]`/`[conventions]` and silently drops everything
         // else. Both assertions below failed under it.
         let tree = Tree::new(
@@ -3028,7 +3009,7 @@ mod tests {
         );
 
         // Repoint the entry and drop `drafts`: the closure moves, and the
-        // draft mark goes — "unset means untouched" would have kept it.
+        // draft mark goes.
         apply_config_text(
             &mut session,
             &mut state,

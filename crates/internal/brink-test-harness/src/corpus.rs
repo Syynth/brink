@@ -322,14 +322,8 @@ pub fn run_native_transcript(brink_path: &Path) -> Result<String, String> {
     drive_native_transcript(&output.data, &brink_path.display().to_string())
 }
 
-/// Discover a `brink.toml` governing `entry`'s project (walking up from it,
-/// [`brink_project_config::load_from_entry`]) and fold it into a fresh
-/// [`brink_db::AnalysisOptions`] the same way every production entry
-/// point does (`dialect`/`types` unset-means-untouched, so passing `false`
-/// for both `_overridden` flags here matches "nothing else has claimed
-/// these yet"). `Ok(AnalysisOptions::default())`, byte-identical to today,
-/// when no `brink.toml` is found — see [`run_native_transcript`]'s own doc
-/// for why this discovery step exists at all.
+/// The settings the `brink.toml` that governs `entry` gives, or the defaults
+/// when there is none.
 ///
 /// `pub`: also used directly by `tier1_native.rs`'s compile-level sibling
 /// tests, which link a fixture themselves (via `brink_compiler::
@@ -338,11 +332,11 @@ pub fn run_native_transcript(brink_path: &Path) -> Result<String, String> {
 pub fn native_analysis_options(entry: &Path) -> Result<brink_db::AnalysisOptions, String> {
     let (loaded, _discovery_warnings) = brink_project_config::load_from_entry(entry)
         .map_err(|e| format!("load brink.toml governing {}: {e}", entry.display()))?;
-    let mut options = brink_db::AnalysisOptions::default();
-    if let Some(loaded) = loaded {
-        let _config_warnings = options.apply_project_config(&loaded.config, false, false);
-    }
-    Ok(options)
+    Ok(
+        loaded.map_or_else(brink_db::AnalysisOptions::default, |loaded| {
+            brink_db::AnalysisOptions::from_config(&loaded.config).0
+        }),
+    )
 }
 
 /// Compile a `.ink` file with the brink compiler, link, and explore.
@@ -374,8 +368,8 @@ pub fn compile_and_explore_from_ink(
 }
 
 /// Compile an entry (`.ink` or `.brink`) through the **real production
-/// path** (issue #2223) — `brink_environment::Project::load` +
-/// `brink_environment::compile`, exactly mirroring `brink-cli`'s
+/// path** (issue #2223) — `brink_compiler::project::Project::load` +
+/// `brink_compiler::project::compile`, exactly mirroring `brink-cli`'s
 /// `compile_entry` (`brink_driver::native_source_root_with_warnings` for
 /// the root, `RealFs` rooted there, default `OptionOverrides`). Every other
 /// helper in this module compiles through `brink_compiler::compile_path`,
@@ -394,9 +388,9 @@ pub fn compile_via_environment(entry_path: &Path) -> Result<brink_format::StoryD
     let tree = brink_driver::RealFs::new(&root);
     let entry_key = brink_driver::relative_key(&root, entry_path);
     let overrides = brink_environment::OptionOverrides::default();
-    let env = brink_environment::Project::load(&tree, &entry_key, &overrides)
+    let env = brink_compiler::project::Project::load(&tree, &entry_key, &overrides)
         .map_err(|e| format!("Environment::load {}: {e}", entry_path.display()))?;
-    let output = brink_environment::compile(&env)
+    let output = brink_compiler::project::compile(&env)
         .map_err(|e| format!("compile(&Environment) {}: {e}", entry_path.display()))?;
     Ok(output.data)
 }
@@ -513,7 +507,7 @@ fn drive_native_transcript(
 
 /// The [`compile_via_environment`] analogue of [`run_native_transcript`] —
 /// compiles a native `.brink` entry through the real production path
-/// (`Project::load` + `brink_environment::compile`, so the stdlib mount
+/// (`Project::load` + `brink_compiler::project::compile`, so the stdlib mount
 /// (#2080) is present exactly as it is for `brink compile`/`brink play`),
 /// links, and runs it to completion. Used by the #2223 parallel gate to
 /// compare against [`run_native_transcript`]'s `compile_path`-based

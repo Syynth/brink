@@ -237,7 +237,7 @@ mod tests {
     /// — lists wider than `.brink` since issue #1404 deleted `RealFs`'s
     /// second, wider list scope; but `brink_source_tree::InMemory`, the tree
     /// `brink-web`'s `compile()` builds and hands to
-    /// `brink_environment::Project::load`, still lists arbitrary `.ink`
+    /// `brink_compiler::project::Project::load`, still lists arbitrary `.ink`
     /// keys today, and nothing at the type level stops it — or a future
     /// `discover_native` caller — from handing such a tree here instead) —
     /// must be rejected wholesale, before any file is loaded, if it is ever

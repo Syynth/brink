@@ -12,29 +12,25 @@
 
 mod db;
 mod determinism;
-mod include_graph;
-mod lints;
 #[cfg(feature = "memory-introspection")]
 mod memory;
-mod modules;
-mod options;
 mod queries;
-mod rules;
 
 pub use brink_analyzer::{
     BodyTypes, EffectAtoms, EffectRow, InferenceResult, InferredSig, Sig, Ty,
 };
+pub use brink_environment::{
+    AnalysisOptions, LintPolicy, RuleSet, checks_for, compute_relative_path, effective_severity,
+    is_path_shaped_conventions_pointer, resolve_include_path, resolve_type_policy,
+};
 pub use brink_ir::FileId;
 pub use brink_project_config::{Dialect, LintLevel, ProjectConfig, TypePolicy};
-pub use db::{ProjectDb, compute_relative_path, resolve_include_path};
-pub use lints::{LintPolicy, effective_severity};
+pub use db::ProjectDb;
 #[cfg(feature = "memory-introspection")]
 pub use memory::{IngredientKind, IngredientMemory};
-pub use options::{AnalysisOptions, is_path_shaped_conventions_pointer};
 pub use queries::{
     CompileProduct, FileDiagnostics, LirProduct, ResolvedProject, partition_diagnostics,
 };
-pub use rules::{RuleSet, checks_for, resolve_type_policy};
 // Extracted to the `brink-source-tree` L0 leaf (decision-log 2026-07-23,
 // issue #1323 ruling on #1325) so `brink-project-config` can depend on the
 // seam without a cycle through this crate. Re-exported here so

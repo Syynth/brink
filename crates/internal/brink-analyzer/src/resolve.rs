@@ -90,7 +90,7 @@ pub(crate) fn import_coverage_for_file(
                 // Dual-reading (issue #1592, doc above): `item.name` might
                 // itself name a submodule of `import.module` rather than an
                 // item of it. `::`-joining is native's real module-path
-                // separator (`brink_db::modules::native_module_path`), but
+                // separator (`brink_environment::native_module_path`), but
                 // `#@module(...)` places no structural constraint on an ink
                 // module's own name either (it accepts any non-empty
                 // string, `::`-joined or not — see

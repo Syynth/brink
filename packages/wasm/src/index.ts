@@ -652,11 +652,11 @@ export class EditorSessionHandle {
    * returns `[]` exactly as if no `brink.toml` existed, with no warning.
    *
    * Returns `[]` when no `brink.toml` is found anywhere from `entry`'s
-   * directory up to the tree root — missing config is unchanged behavior,
-   * never a thrown error. Otherwise applies and re-analyzes exactly like
-   * {@link applyProjectConfig}: an explicit {@link setLanguageDialect}/
-   * {@link setTypePolicy} call still wins over the file, `[lints]` still
-   * always merges, and the returned array carries the same
+   * directory up to the tree root, never a thrown error. Whatever an earlier
+   * `brink.toml` had set then goes back to its default (#2332). Otherwise
+   * applies and re-analyzes exactly like {@link applyProjectConfig}: an
+   * explicit {@link setLanguageDialect}/{@link setTypePolicy} call still wins
+   * over the file, and the returned array carries the same
    * unrecognized-key/lint-code warning strings. The `[lints]`/`deny-warnings`
    * override tier too (#1417): {@link setLintOverrides}/
    * {@link setDenyWarningsOverride} still win over whatever this call

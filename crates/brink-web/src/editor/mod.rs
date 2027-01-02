@@ -75,35 +75,6 @@ pub struct EditorSession {
     /// matter to hosts that implement prose/logic view modes, and computing
     /// them costs a full per-line classification on every folding query.
     fold_runs_enabled: bool,
-    /// The T1b compiler dialect (docs/t1b-surface-spec.md §1), set via
-    /// `set_language_dialect`. Defaults to `StrictInk`, matching
-    /// `AnalysisOptions::default()`. Gates whether stdlib slice 1
-    /// completion/signature help are offered (#589, #600), mirroring
-    /// `brink-lsp`'s `Backend::dialect` — kept as its own field (rather than
-    /// reading back through `session`) because those two call sites need a
-    /// plain value, not an `Option<&_>`/reference. Since #611 it is also
-    /// forwarded to `IdeSession::set_language_dialect`, so it gates the
-    /// background analysis pass's `E051` diagnostic too.
-    dialect: brink_db::Dialect,
-    /// Whether `set_language_dialect` has been called explicitly on this
-    /// session (#1005). `apply_project_config` skips `dialect` when true —
-    /// explicit API calls always override a discovered `brink.toml`'s
-    /// `[project] dialect`, mirroring the CLI's `--dialect` flag precedence.
-    dialect_explicit: bool,
-    /// Same as `dialect_explicit`, for `set_type_policy` (#1005).
-    types_explicit: bool,
-    /// Explicit CLI/API-tier per-code lint-level overrides (issue #1417),
-    /// set via `set_lint_overrides`. The wasm counterpart of the
-    /// compiler CLI's repeatable `--deny`/`--warn`/`--allow` flags (#1373)
-    /// and `brink-lsp`'s `initializationOptions.lints`. Always wins over
-    /// the same code in `file_lint_policy` — applied via
-    /// `reapply_lint_overrides` under the #1005 explicit-over-file-over-default
-    /// precedence rule.
-    lint_overrides: BTreeMap<String, brink_db::LintLevel>,
-    /// Explicit `deny-warnings` override (issue #1417), parallel to
-    /// `lint_overrides`. `None` means unset — `file_lint_policy.deny_warnings`
-    /// (or `false`, absent a file) applies.
-    deny_warnings_override: Option<bool>,
     /// The explain-match query's memoized cache (issue #2113, NS-T seam
     /// 3/6) — kept on the session so it survives across keystrokes, per the
     /// ruled cost compensation (`(line text, projection revision)`
@@ -119,7 +90,7 @@ pub struct EditorSession {
     /// — read by [`Self::dedupe_config_warnings`], the shared filter both
     /// entry points funnel their freshly computed warnings through before
     /// returning. Every edit-flush of `brink.toml` re-runs
-    /// `apply_parsed_config` (re-analyzing the whole project) even when the
+    /// the whole apply (re-analyzing the whole project) even when the
     /// file's *content* didn't change in a way that affects warnings, so
     /// without this filter a config-editing session with one standing
     /// warning (e.g. an unfixed typo) re-returns that identical string on
@@ -167,11 +138,6 @@ impl EditorSession {
             docs: BTreeMap::new(),
             next_doc_id: 1,
             fold_runs_enabled: false,
-            dialect: brink_db::Dialect::StrictInk,
-            dialect_explicit: false,
-            types_explicit: false,
-            lint_overrides: BTreeMap::new(),
-            deny_warnings_override: None,
             explain_cache: brink_source_info::ExplainMatchCache::new(),
             config_dir: None,
             last_config_warnings: BTreeSet::new(),
@@ -318,12 +284,10 @@ impl EditorSession {
     /// spurious `E051` on valid extension syntax. Re-analyzes immediately
     /// (like `set_external_check`/`set_semantic_type_check`).
     pub fn set_language_dialect(&mut self, value: &str) {
-        self.dialect = match value {
+        self.session.set_language_dialect(match value {
             "brink" => brink_db::Dialect::Brink,
             _ => brink_db::Dialect::StrictInk,
-        };
-        self.dialect_explicit = true;
-        self.session.set_language_dialect(self.dialect);
+        });
     }
 
     /// Set the TM-3 typed-mode policy (docs/typed-mode-spec.md §1, #660):
@@ -358,7 +322,6 @@ impl EditorSession {
             // default (and any earlier explicit choice) in effect.
             _ => return,
         };
-        self.types_explicit = true;
         self.session.set_type_policy(types);
     }
 
@@ -370,17 +333,12 @@ impl EditorSession {
     /// `initializationOptions.lints`, extending the same
     /// `AnalysisOptions::apply_lint_overrides` seam those two established
     /// to the embedded editor surface. Wholesale **replaces** this
-    /// session's explicit override map (mirrors `apply_parsed_config`'s
+    /// session's explicit override map (mirrors `apply_project_config`'s
     /// own `[lints]`-replace-not-merge semantics, #1397) — call with
     /// `"{}"` to clear every override.
     ///
     /// Always wins over the same code in an applied `brink.toml`'s
-    /// `[lints]` table, in either call order: this reapplies on top of
-    /// whatever `apply_project_config`/`discover_project_config` last
-    /// resolved from the file, and the file tier itself reapplies these
-    /// overrides on its own next call (`Self::reapply_lint_overrides` is
-    /// the shared tail both funnel through) — so a `brink.toml` reload can
-    /// never silently drop a previously-set explicit override.
+    /// `[lints]` table, in either call order.
     ///
     /// Errors only on malformed JSON. An unrecognized per-code level
     /// string (anything but `"deny"`/`"warn"`/`"allow"`/`"info"`/`"hint"`)
@@ -415,8 +373,7 @@ impl EditorSession {
                 )),
             }
         }
-        self.lint_overrides = overrides;
-        warnings.extend(self.reapply_lint_overrides());
+        warnings.extend(self.session.set_lint_overrides(overrides));
         Ok(serde_json::to_string(&warnings).unwrap_or_default())
     }
 
@@ -426,8 +383,7 @@ impl EditorSession {
     /// `initializationOptions.denyWarnings`. Always wins over an applied
     /// `brink.toml`'s `deny-warnings` key. Re-analyzes immediately.
     pub fn set_deny_warnings_override(&mut self, deny: bool) {
-        self.deny_warnings_override = Some(deny);
-        self.reapply_lint_overrides();
+        self.session.set_deny_warnings(Some(deny));
     }
 
     /// Clear the explicit `deny-warnings` override set by
@@ -435,8 +391,7 @@ impl EditorSession {
     /// `brink.toml`'s `deny-warnings` value (or `false`, absent a file).
     /// Re-analyzes immediately.
     pub fn clear_deny_warnings_override(&mut self) {
-        self.deny_warnings_override = None;
-        self.reapply_lint_overrides();
+        self.session.set_deny_warnings(None);
     }
 
     /// Parse a `brink.toml` project-settings file (#1005) and apply its
@@ -472,23 +427,23 @@ impl EditorSession {
     /// full current set on every call (rather than only what changed) must
     /// track it itself across calls.
     ///
-    /// Also **replaces** the session's resolved lint policy from the file's
-    /// `[lints]` table / `deny-warnings` flag (issue #1160; fixed to
-    /// replace rather than merge in #1397) — see [`Self::apply_parsed_config`],
-    /// the merge point this and [`Self::discover_project_config`] both
-    /// funnel through.
+    /// Every setting starts over from its default, so one that is no longer in
+    /// the file stops applying (#1397, #3939).
     pub fn apply_project_config(&mut self, toml: &str) -> Result<String, JsError> {
         let (config, warnings) = brink_project_config::parse_str(toml)
             .map_err(|e| JsError::new(&format!("invalid brink.toml: {e}")))?;
         let mut all_warnings: Vec<String> = warnings.into_iter().map(|w| w.0).collect();
-        all_warnings.extend(self.apply_parsed_config(&config));
+        all_warnings.extend(
+            self.session
+                .apply_project_config(&config, self.config_dir.as_deref()),
+        );
         let new_warnings = self.dedupe_config_warnings(all_warnings);
         Ok(serde_json::to_string(&new_warnings).unwrap_or_default())
     }
 
     /// Discover and apply this session's `brink.toml`, if one exists among
     /// the currently loaded documents (issue #1414) — the web-mount
-    /// counterpart of `brink compile`/`brink_environment::Project::load`'s
+    /// counterpart of `brink compile`/`brink_compiler::project::Project::load`'s
     /// producer discovery and `brink ide`'s #1403 fix: both resolve
     /// `brink.toml` by walking a [`brink_source_tree::SourceTree`] via
     /// [`brink_project_config::discover_from_entry_in_tree`], never a
@@ -521,18 +476,11 @@ impl EditorSession {
     /// this returns `Ok("[]")` exactly as if no `brink.toml` existed, with
     /// no warning.
     ///
-    /// Returns `"[]"` when no `brink.toml` is found anywhere from `entry`'s
-    /// directory up to the tree root — missing config is unchanged
-    /// behavior, never an error. Otherwise applies and re-analyzes exactly
-    /// like `apply_project_config`: explicit `set_language_dialect`/
-    /// `set_type_policy` calls still win over the file, `[lints]` is still
-    /// fully replaced from the file on every call (see
-    /// [`Self::apply_parsed_config`]; #1397), and the returned JSON carries
-    /// the same unrecognized-key/lint-code warnings — subject to the same
-    /// issue #2333 delta-against-the-previous-call dedupe documented on
-    /// [`Self::apply_project_config`]'s Returns paragraph: a warning already
-    /// returned by the immediately preceding call on this session is
-    /// omitted here, not the full current set.
+    /// Returns `"[]"`, never an error, when no `brink.toml` is found anywhere
+    /// from `entry`'s directory up to the tree root. The settings are then the
+    /// defaults, and whatever an earlier `brink.toml` had set is forgotten
+    /// (#2332). Otherwise applies and re-analyzes exactly like
+    /// [`Self::apply_project_config`], including which warnings it returns.
     pub fn discover_project_config(&mut self, entry: &str) -> Result<String, JsError> {
         let db = self.session.db();
         let files: BTreeMap<String, String> = db
@@ -548,22 +496,8 @@ impl EditorSession {
         let Some(config_key) = brink_project_config::discover_from_entry_in_tree(&tree, entry)
             .map_err(|e| JsError::new(&format!("failed to discover brink.toml: {e}")))?
         else {
-            // No `brink.toml` anywhere from `entry`'s directory up to the
-            // tree root: `apply_parsed_config` (the only writer of
-            // `configured_entry`) never runs on this path, so without this
-            // it would keep whatever value a *previously* discovered
-            // `brink.toml` had set — contradicting this field's own doc,
-            // `Self::configured_entry`'s doc, `EditorSessionHandle
-            // .getConfiguredEntry()`'s doc (packages/wasm/src/index.ts),
-            // and the changeset, all of which say `None`/`null` "when no
-            // brink.toml was found" (issue #2331 review finding). `dialect`
-            // and `conventions` deliberately keep their prior value when no
-            // config is found ("missing config = unchanged defaults"); this
-            // field's contract is different because a stale entry silently
-            // repoints compilation/the initial tab at a file the current
-            // tree no longer names one.
-            // #3387: a vanished `brink.toml` takes its dialect with it too —
-            // "no dialect by default" applies again.
+            // Everything a `brink.toml` that is now gone had set goes back to
+            // its default (#2332).
             self.session.clear_project_config();
             self.config_dir = None;
             // Issue #2333: a deleted/moved-out-of-reach `brink.toml` must not
@@ -591,7 +525,10 @@ impl EditorSession {
             .or(Some(String::new()));
 
         let mut all_warnings: Vec<String> = warnings.into_iter().map(|w| w.0).collect();
-        all_warnings.extend(self.apply_parsed_config(&config));
+        all_warnings.extend(
+            self.session
+                .apply_project_config(&config, self.config_dir.as_deref()),
+        );
         let new_warnings = self.dedupe_config_warnings(all_warnings);
         Ok(serde_json::to_string(&new_warnings).unwrap_or_default())
     }
@@ -1024,72 +961,6 @@ impl EditorSession {
         self.session.update_source(path, source.to_owned());
     }
 
-    /// Apply an already-parsed `[project]`/`[lints]` table to this session —
-    /// the one merge point [`Self::apply_project_config`] (caller-supplied
-    /// text) and [`Self::discover_project_config`] (#1414 — text located by
-    /// walking this session's own in-memory document tree) both funnel
-    /// through, so the two entry points can never disagree on how a parsed
-    /// config is applied.
-    ///
-    /// `dialect`/`types` are skipped when the corresponding
-    /// `set_language_dialect`/`set_type_policy` API was already called
-    /// explicitly on this session (explicit calls always win over the
-    /// file). `[lints]`/`deny-warnings` (issue #1160) and `conventions`
-    /// (issue #1880) have no explicit-call precedence to honor yet, so the
-    /// file's value always **replaces** (not merges onto, issue #1397) the
-    /// session's resolved policy for those two. Replace semantics matter
-    /// specifically here: this is the one call site among
-    /// `apply_project_config`'s callers that's a long-lived,
-    /// repeatedly-re-applied session rather than a fresh one-shot compile,
-    /// so a code (or `deny-warnings`, or `conventions`) deleted from
-    /// `brink.toml` between two calls must actually revert instead of
-    /// staying stuck at whatever an earlier call resolved.
-    ///
-    /// Resolves `dialect`/`types`/`conventions` into one `AnalysisOptions`
-    /// and forwards it via [`IdeSession::apply_analysis_options`] (issue
-    /// #2334) — the same shared seam `brink-cli`'s `Project::ide_session()`
-    /// now uses — instead of three hand-copied setter calls, each
-    /// individually change-guarded.
-    ///
-    /// `lints` is deliberately **not** resolved into that call: it's seeded
-    /// with `self.session.lint_policy()`'s own current value (a guaranteed
-    /// no-op against `apply_analysis_options`'s change guard) rather than
-    /// the file-only `lint_options.lints` computed above, and
-    /// [`Self::reapply_lint_overrides`] below remains the sole pusher of
-    /// the real (file **+** #1417 CLI/API-tier override) lint policy — see
-    /// its own doc comment. Folding the file-only value in here instead
-    /// would make this call itself trip the guard and reanalyze once with
-    /// an override-less policy, and `reapply_lint_overrides` would then
-    /// immediately trip it *again* pushing the real one: two full
-    /// re-analyses (and a lint policy that's briefly wrong) for what should
-    /// be one (#2334 review — this restores the pre-#2334 invariant that
-    /// `apply_parsed_config` itself never pushes `lints`).
-    ///
-    /// Returns the `[lints]`/non-overridable-code and `[fix]`/unrecognized-
-    /// code warning strings (unknown top-level/`[project]` key warnings are
-    /// the caller's own — parsed alongside `config`, not part of it).
-    fn apply_parsed_config(&mut self, config: &brink_project_config::ProjectConfig) -> Vec<String> {
-        // The resolution lives at the session layer
-        // (`brink_ide::project_settings`) so both studio surfaces resolve a
-        // `brink.toml` identically. What stays here is what is genuinely the
-        // host's: the explicit-call precedence tier it tracks, and the
-        // CLI/API lint overrides that outrank the file.
-        let warnings = self.session.apply_project_config(
-            config,
-            self.dialect_explicit,
-            self.types_explicit,
-            self.config_dir.as_deref(),
-        );
-        // Keep this session's own dialect cache (read by completion/
-        // signature-help gating) in lockstep with what was just resolved.
-        self.dialect = self.session.language_dialect();
-        // #1417: the CLI/API tier always wins over what the file just
-        // resolved — reapplied here so a `brink.toml` reload can never
-        // silently drop a previously-set explicit override.
-        let override_warnings = self.reapply_lint_overrides();
-        warnings.into_iter().chain(override_warnings).collect()
-    }
-
     /// Filter a freshly computed `brink.toml`-driven warning set down to
     /// only the entries not already surfaced by the *previous*
     /// `apply_project_config`/`discover_project_config` call (issue #2333)
@@ -1112,33 +983,6 @@ impl EditorSession {
             .collect();
         self.last_config_warnings = warnings.into_iter().collect();
         new_warnings
-    }
-
-    /// Resolve this session's effective `[lints]` policy by layering the
-    /// explicit CLI/API-tier overrides (`self.lint_overrides`/
-    /// `.deny_warnings_override`, issue #1417) on top of
-    /// `self.session.file_lint_policy()` — via the same
-    /// `AnalysisOptions::apply_lint_overrides` seam `brink compile`'s
-    /// `--deny`/`--warn`/`--allow` (#1373) and `brink-lsp`'s
-    /// `initializationOptions.lints` (#1417) already use, reused rather
-    /// than reimplemented. Recomputes from `self.session.file_lint_policy()` (not
-    /// `self.session.lint_policy()`, the already-combined result) every
-    /// call, so a cleared override actually reverts instead of "sticking"
-    /// on top of its own prior application (the same accumulation bug
-    /// #1397 fixed for the file tier). Pushes into the session only if the
-    /// resolved policy actually changed (mirrors `apply_parsed_config`'s
-    /// own no-redundant-reanalyze guard). Returns the override warnings.
-    fn reapply_lint_overrides(&mut self) -> Vec<String> {
-        let mut options = brink_db::AnalysisOptions {
-            lints: self.session.file_lint_policy().clone(),
-            ..brink_db::AnalysisOptions::default()
-        };
-        let warnings =
-            options.apply_lint_overrides(&self.lint_overrides, self.deny_warnings_override);
-        if options.lints != *self.session.lint_policy() {
-            self.session.set_lint_policy(options.lints);
-        }
-        warnings.into_iter().map(|w| w.0).collect()
     }
 
     /// Allocate the next handle id and insert `state`. Ids are monotonically
@@ -5127,7 +4971,7 @@ mod tests {
 
     /// Issue #1874: an unrecognized `[project] conventions` preset name
     /// reaches the wasm-exported `apply_project_config` — proving the
-    /// closed-set check added to `AnalysisOptions::apply_project_config`
+    /// closed-set check added to `AnalysisOptions::from_config`
     /// (`brink-analyzer`) is actually wired into `@brink-lang/web`'s editor
     /// session, not merely covered by an analyzer-crate unit test.
     ///
@@ -5684,16 +5528,14 @@ mod tests {
             .discover_project_config("book/chapters/main.ink")
             .expect("walks up from the nested entry to find brink.toml");
         assert_eq!(warnings, "[]");
-        assert_eq!(s.dialect, brink_db::Dialect::Brink);
+        assert_eq!(s.session.language_dialect(), brink_db::Dialect::Brink);
     }
 
     #[test]
     fn discover_project_config_no_config_in_the_document_set_yields_no_warnings_and_default_dialect()
      {
         // No `brink.toml` loaded anywhere in the session: `Ok("[]")`, never
-        // an error, and the `StrictInk` default stands — mirrors
-        // `Project::load`/`resolve_options`'s "missing config = unchanged
-        // defaults" contract.
+        // an error, and the `StrictInk` default stands.
         let mut s = EditorSession::new();
         s.update_file("main.ink", BRINK_EXT_SRC);
         let warnings = s
@@ -6087,7 +5929,7 @@ mod tests {
             "leading-slash document keys must not be discoverable by this walk-up"
         );
         assert_eq!(
-            s.dialect,
+            s.session.language_dialect(),
             brink_db::Dialect::StrictInk,
             "the discovered-but-missed brink.toml's dialect = brink must NOT apply"
         );
@@ -6140,14 +5982,6 @@ mod tests {
 
     #[test]
     fn removing_brink_toml_entirely_clears_configured_entry() {
-        // Issue #2331 review finding: the not-found branch of
-        // `discover_project_config` returned `Ok("[]")` before ever
-        // reaching `apply_parsed_config` (the sole writer of
-        // `configured_entry`), so deleting/renaming `brink.toml` out of the
-        // tree left a stale `Some(..)` behind — contradicting this field's
-        // own doc, `configured_entry()`'s doc, and
-        // `EditorSessionHandle.getConfiguredEntry()`'s doc, all of which say
-        // `None`/`null` "when no brink.toml was found".
         let mut s = EditorSession::new();
         s.update_file("brink.toml", "[project]\nentry = \"story.ink\"\n");
         s.update_file("story.ink", "-> END\n");
@@ -6165,11 +5999,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn removing_brink_toml_entirely_resets_every_setting() {
+        // Issue #2332: same results as a project opened without the file.
+        let mut s = EditorSession::new();
+        s.update_file(
+            "brink.toml",
+            "[project]\ndialect = \"brink\"\ntypes = \"strict\"\n\n[lints]\nE014 = \"deny\"\n",
+        );
+        s.update_file("main.ink", BRINK_EXT_SRC);
+        s.discover_project_config("main.ink").expect("applies");
+        s.remove_file("brink.toml");
+        s.discover_project_config("main.ink").expect("no config");
+
+        let mut fresh = EditorSession::new();
+        fresh.update_file("main.ink", BRINK_EXT_SRC);
+        fresh
+            .discover_project_config("main.ink")
+            .expect("no config");
+        assert_eq!(
+            s.session.analysis_options(),
+            fresh.session.analysis_options()
+        );
+    }
+
     // ── Issue #1160/#1366: `[lints]` reaches the editor session ────────────
 
     /// A `[lints]` re-leveled code shows its overridden severity through the
     /// *editor session* path (`apply_project_config` → `compile_project`),
-    /// not just through `AnalysisOptions::apply_project_config` in isolation
+    /// not just through `AnalysisOptions::from_config` in isolation
     /// (which #1160 already covered) or `Driver`/CLI compile (#1160/#1367).
     /// `E014` ("logic line has no effect", a bare `~` with nothing after it)
     /// is `Warning` by default; `[lints] E014 = "deny"` must promote it to
@@ -6269,7 +6127,7 @@ mod tests {
 
     /// An unrecognized `[lints]` code is reported through the same
     /// unknown-key warnings channel as `[project]`'s unrecognized keys
-    /// (`AnalysisOptions::apply_project_config`'s `ConfigWarning`s), not
+    /// (`AnalysisOptions::from_config`'s `ConfigWarning`s), not
     /// silently dropped.
     #[test]
     fn apply_project_config_reports_unknown_lint_code_as_warning() {
@@ -6284,7 +6142,7 @@ mod tests {
 
     /// Issue #3447: an unrecognized `[fix]` code is reported through the
     /// exact same channel as `[lints]`'s own unrecognized-code warning
-    /// above — proving `AnalysisOptions::apply_project_config`'s new
+    /// above — proving `AnalysisOptions::from_config`'s new
     /// `[fix]`-code gate (`brink-analyzer`) is wired into
     /// `@brink-lang/web`'s editor session (the studio's Problems-panel-
     /// adjacent `onProjectConfigWarnings` road), not merely covered by an
@@ -7030,7 +6888,7 @@ mod tests {
     /// JSON (`"null"` when the artifact carries no `DebugInfo`).
     // W7/#3300 transcript provenance, over the STUDIO's own compile road
     // (`EditorSession::compile_project` — the db pull, not
-    // `brink_environment::compile`). The choice weave in `top` gives the
+    // `brink_compiler::project::compile`). The choice weave in `top` gives the
     // program child containers, so `second`'s container index diverges
     // from its SCOPE-table index — the exact misalignment that made raw
     // `line_tables[container_idx]` indexing read another scope's line
@@ -7279,13 +7137,6 @@ mod tests {
 
     #[test]
     fn re_reading_project_config_does_not_switch_a_live_debug_session_back_off() {
-        // `apply_parsed_config` rebuilds an `AnalysisOptions` from
-        // `brink.toml` on every config apply. Before #3229 that literal
-        // carried a hardcoded `emit_debug_info: false`; the field is
-        // ignored by `apply_analysis_options`' change guard, but nothing
-        // pinned that, and "honour it here" is a one-line change a future
-        // reader could make in good faith — which would silently kill
-        // debugging on the next config re-read.
         let src = "VAR x = 0\n~ x = 5\nhello\n-> END\n";
         let mut s = EditorSession::new();
         s.update_file("main.ink", src);
