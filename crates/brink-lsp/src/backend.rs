@@ -8,7 +8,7 @@ use brink_ide::{
 };
 use brink_project_config::CONFIG_FILE_NAME;
 use tokio::sync::Notify;
-use tower_lsp::jsonrpc::Result;
+use tower_lsp::jsonrpc::{Error, ErrorCode, Result};
 use tower_lsp::lsp_types::{
     CodeAction, CodeActionKind, CodeActionOptions, CodeActionOrCommand, CodeActionParams,
     CodeActionProviderCapability, CodeActionResponse, CodeLens, CodeLensOptions, CodeLensParams,
@@ -43,8 +43,10 @@ use crate::code_actions::{
     fix_code_actions, wants_kind,
 };
 use crate::convert;
+use crate::navigation;
 use crate::semantic_tokens;
-use crate::stories::{Stories, StoryFile, lock};
+use crate::stories::{Stories, StoryFiles, lock};
+use crate::story::{Snapshot, Story, StoryFile};
 
 pub struct Backend {
     client: Client,
@@ -73,18 +75,66 @@ impl Backend {
     }
 
     /// Ask something about a file. `None` if no story has it.
-    fn ask<T>(&self, uri: &Url, question: impl FnOnce(&StoryFile<'_>) -> Option<T>) -> Option<T> {
-        let path = uri.to_file_path().ok()?;
-        let stories = lock(&self.stories);
-        question(&stories.file(&path)?)
+    async fn ask<T: Send + 'static>(
+        &self,
+        uri: &Url,
+        question: impl Fn(&StoryFile<'_>) -> Option<T> + Send + 'static,
+    ) -> Result<Option<T>> {
+        let Ok(path) = uri.to_file_path() else {
+            return Ok(None);
+        };
+        let answer = self.ask_stories(path.clone(), move |stories| {
+            let Some(nearest) = stories.into_iter().next() else {
+                return Some(None);
+            };
+            nearest.ask(|story| question(&story.at(&path)?))
+        });
+        answer.await
     }
 
-    fn formatted(&self, uri: &Url) -> Option<Vec<TextEdit>> {
-        self.ask(uri, |file| {
+    /// Ask something about a file to the stories that have it. The `question`
+    /// gives `None` if a story changed before there was an answer. If it was the
+    /// file itself that changed, the request was about text that is gone, and
+    /// otherwise it's asked again.
+    ///
+    /// The question runs on another thread, so the server can take in what the
+    /// author types next.
+    async fn ask_stories<T: Send + 'static>(
+        &self,
+        path: PathBuf,
+        question: impl Fn(Vec<Snapshot>) -> Option<T> + Send + 'static,
+    ) -> Result<T> {
+        // Before anything else, so that no later edit gets in first.
+        let (mut asked, text) = {
+            let stories = lock(&self.stories);
+            (stories.with_file(&path), stories.buffer(&path))
+        };
+        let stories = Arc::clone(&self.stories);
+        let answer = tokio::task::spawn_blocking(move || {
+            loop {
+                if let Some(answer) = question(asked) {
+                    return Ok(answer);
+                }
+                let stories = lock(&stories);
+                if stories.buffer(&path) != text {
+                    return Err(Error::new(ErrorCode::ContentModified));
+                }
+                asked = stories.with_file(&path);
+            }
+        });
+        answer.await.unwrap_or_else(|error| {
+            tracing::error!("a request failed: {error}");
+            Err(Error::internal_error())
+        })
+    }
+
+    async fn formatted(&self, uri: &Url) -> Result<Option<Vec<TextEdit>>> {
+        let edits = self.ask(uri, |file| {
             // A file with a syntax error can't be formatted.
             let formatted = brink_ide::format(file.key(), file.source, file.story.indent()).ok()?;
             (formatted != file.source).then(|| diff_to_lsp_edits(file.source, &formatted))
-        })
+        });
+        edits.await
     }
 }
 
@@ -245,16 +295,58 @@ fn watch_story_files(client: &Client) {
     });
 }
 
+/// The names in all the stories that match a search.
+fn symbols_named(stories: &Mutex<Stories>, query: &str) -> Vec<SymbolInformation> {
+    let mut found: Vec<SymbolInformation> = Vec::new();
+    let ids = lock(stories).ids();
+    for id in ids {
+        let in_story = loop {
+            let Some(story) = lock(stories).story(&id) else {
+                break Vec::new();
+            };
+            // If it changes, what it is now is as good an answer.
+            if let Some(symbols) = story.ask(|story| symbols_in(story, query)) {
+                break symbols;
+            }
+        };
+        for symbol in in_story {
+            // A file can be in several stories.
+            if !found.iter().any(|other| other.location == symbol.location) {
+                found.push(symbol);
+            }
+        }
+    }
+    found
+}
+
+fn symbols_in(story: Story<'_>, query: &str) -> Vec<SymbolInformation> {
+    let names = std::iter::once(story.db().names());
+    let symbols = brink_ide::document::workspace_symbols(names, query).into_iter();
+    let symbols = symbols.filter_map(|symbol| {
+        #[expect(deprecated, reason = "SymbolInformation requires this field")]
+        Some(SymbolInformation {
+            location: story.location(symbol.file, symbol.range)?,
+            name: symbol.name,
+            kind: convert::symbol_kind_to_lsp(symbol.kind),
+            tags: None,
+            deprecated: None,
+            container_name: None,
+        })
+    });
+    symbols.collect()
+}
+
 /// What can be written at a place in a file.
 fn completions(
-    stories: &Stories,
+    story_files: &StoryFiles,
     file: &StoryFile<'_>,
     position: Position,
 ) -> Option<Vec<CompletionItem>> {
     let story = file.story;
     let offset: usize = file.offset(position).into();
     let (context, scope) = brink_ide::completion_position(story.db(), file.id, offset)?;
-    let index = &story.analysis().index;
+    let names = story.live.names();
+    let index = &names.index;
     let mut items: Vec<CompletionItem> = Vec::new();
     match &context {
         // Every `@NAME` cue anywhere in the story (#2134,
@@ -274,7 +366,7 @@ fn completions(
         // otherwise, and a path's `/` and `.` split it.
         CompletionContext::IncludePath { start } => {
             let main = story.db().main_path(file.id).unwrap_or(file.key());
-            let files = stories.includable_files(story);
+            let files = story_files.includable(story);
             return Some(include_completion_items(file, main, *start, offset, &files));
         }
         // After `knot.`, only what is in that knot.
@@ -409,17 +501,18 @@ impl LanguageServer for Backend {
     ) -> Result<Option<GotoDefinitionResponse>> {
         let at = params.text_document_position_params;
         tracing::debug!(uri = %at.text_document.uri, "goto_definition");
-        Ok(self.ask(&at.text_document.uri, |file| {
+        self.ask(&at.text_document.uri, move |file| {
             let story = file.story;
             let place = brink_ide::navigation::goto_definition(
                 story.db(),
-                story.analysis(),
+                story.db().names(),
                 file.id,
                 file.offset(at.position),
             )?;
             let place = story.location(place.file, place.range)?;
             Some(GotoDefinitionResponse::Scalar(place))
-        }))
+        })
+        .await
     }
 
     async fn references(&self, params: ReferenceParams) -> Result<Option<Vec<Location>>> {
@@ -429,7 +522,10 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let with_declaration = params.context.include_declaration;
-        let places = lock(&self.stories).references(&path, at.position, with_declaration);
+        let places = self.ask_stories(path.clone(), move |stories| {
+            navigation::references(stories, &path, at.position, with_declaration)
+        });
+        let places = places.await?;
         Ok((!places.is_empty()).then_some(places))
     }
 
@@ -438,9 +534,9 @@ impl LanguageServer for Backend {
     async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
         let at = params.text_document_position_params;
         tracing::debug!(uri = %at.text_document.uri, "hover");
-        Ok(self.ask(&at.text_document.uri, |file| {
+        self.ask(&at.text_document.uri, move |file| {
             let info = brink_ide::hover::hover(
-                file.story.analysis(),
+                file.story.db().names(),
                 file.story.db(),
                 file.id,
                 file.source,
@@ -456,15 +552,16 @@ impl LanguageServer for Backend {
                 }),
                 range: info.range.map(|range| file.range(range)),
             })
-        }))
+        })
+        .await
     }
 
     async fn signature_help(&self, params: SignatureHelpParams) -> Result<Option<SignatureHelp>> {
         let at = params.text_document_position_params;
         tracing::debug!(uri = %at.text_document.uri, "signature_help");
-        Ok(self.ask(&at.text_document.uri, |file| {
+        self.ask(&at.text_document.uri, move |file| {
             let signature = brink_ide::signature::signature_help_with_builtins(
-                file.story.analysis(),
+                file.story.db().names(),
                 file.source,
                 file.offset(at.position).into(),
                 file.rules()?,
@@ -484,7 +581,8 @@ impl LanguageServer for Backend {
                 active_signature: Some(0),
                 active_parameter: Some(signature.active_parameter),
             })
-        }))
+        })
+        .await
     }
 
     // ── Completion ───────────────────────────────────────────────────
@@ -492,12 +590,11 @@ impl LanguageServer for Backend {
     async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
         let at = params.text_document_position;
         tracing::debug!(uri = %at.text_document.uri, "completion");
-        let Ok(path) = at.text_document.uri.to_file_path() else {
-            return Ok(None);
-        };
-        let stories = lock(&self.stories);
-        let file = stories.file(&path);
-        let items = file.and_then(|file| completions(&stories, &file, at.position));
+        let story_files = lock(&self.stories).story_files();
+        let items = self.ask(&at.text_document.uri, move |file| {
+            completions(&story_files, file, at.position)
+        });
+        let items = items.await?;
         Ok(items.map(CompletionResponse::Array))
     }
 
@@ -513,7 +610,7 @@ impl LanguageServer for Backend {
         params: DocumentSymbolParams,
     ) -> Result<Option<DocumentSymbolResponse>> {
         tracing::debug!(uri = %params.text_document.uri, "document_symbol");
-        let symbols = self.ask(&params.text_document.uri, |file| {
+        let symbols = self.ask(&params.text_document.uri, move |file| {
             let db = file.story.db();
             let (hir, manifest) = (db.hir(file.id)?, db.manifest(file.id)?);
             let symbols = brink_ide::document::document_symbols(hir, manifest, file.source);
@@ -524,7 +621,7 @@ impl LanguageServer for Backend {
                     .collect(),
             )
         });
-        Ok(Some(symbols.map_or_else(
+        Ok(Some(symbols.await?.map_or_else(
             || DocumentSymbolResponse::Flat(Vec::new()),
             DocumentSymbolResponse::Nested,
         )))
@@ -535,30 +632,9 @@ impl LanguageServer for Backend {
         params: WorkspaceSymbolParams,
     ) -> Result<Option<Vec<SymbolInformation>>> {
         tracing::debug!(query = %params.query, "workspace_symbol");
-        let stories = lock(&self.stories);
-        let mut found: Vec<SymbolInformation> = Vec::new();
-        for story in stories.stories() {
-            let analysis = std::iter::once(story.analysis());
-            for symbol in brink_ide::document::workspace_symbols(analysis, &params.query) {
-                let Some(location) = story.location(symbol.file, symbol.range) else {
-                    continue;
-                };
-                // A file can be in several stories.
-                if found.iter().any(|other| other.location == location) {
-                    continue;
-                }
-                #[expect(deprecated, reason = "SymbolInformation requires this field")]
-                found.push(SymbolInformation {
-                    name: symbol.name,
-                    kind: convert::symbol_kind_to_lsp(symbol.kind),
-                    tags: None,
-                    deprecated: None,
-                    location,
-                    container_name: None,
-                });
-            }
-        }
-        Ok(Some(found))
+        let stories = Arc::clone(&self.stories);
+        let found = tokio::task::spawn_blocking(move || symbols_named(&stories, &params.query));
+        found.await.map(Some).map_err(|_| Error::internal_error())
     }
 
     // ── Semantic tokens ──────────────────────────────────────────────
@@ -568,14 +644,15 @@ impl LanguageServer for Backend {
         params: SemanticTokensParams,
     ) -> Result<Option<SemanticTokensResult>> {
         tracing::debug!(uri = %params.text_document.uri, "semantic_tokens_full");
-        Ok(self.ask(&params.text_document.uri, |file| {
-            let (db, analysis) = (file.story.db(), file.story.analysis());
-            let tokens = brink_ide::semantic_tokens::semantic_tokens(db, analysis, file.id)?;
+        self.ask(&params.text_document.uri, move |file| {
+            let db = file.story.db();
+            let tokens = brink_ide::semantic_tokens::semantic_tokens(db, db.names(), file.id)?;
             Some(SemanticTokensResult::Tokens(SemanticTokens {
                 result_id: None,
                 data: semantic_tokens::encode(&tokens),
             }))
-        }))
+        })
+        .await
     }
 
     async fn semantic_tokens_range(
@@ -584,10 +661,10 @@ impl LanguageServer for Backend {
     ) -> Result<Option<SemanticTokensRangeResult>> {
         tracing::debug!(uri = %params.text_document.uri, "semantic_tokens_range");
         let range = params.range;
-        Ok(self.ask(&params.text_document.uri, |file| {
+        self.ask(&params.text_document.uri, move |file| {
             let tokens = brink_ide::semantic_tokens::semantic_tokens_range(
                 file.story.db(),
-                file.story.analysis(),
+                file.story.db().names(),
                 file.id,
                 range.start.line,
                 range.end.line,
@@ -596,7 +673,8 @@ impl LanguageServer for Backend {
                 result_id: None,
                 data: semantic_tokens::encode(&tokens),
             }))
-        }))
+        })
+        .await
     }
 
     // ── Refactoring ──────────────────────────────────────────────────
@@ -606,12 +684,13 @@ impl LanguageServer for Backend {
         params: TextDocumentPositionParams,
     ) -> Result<Option<PrepareRenameResponse>> {
         tracing::debug!(uri = %params.text_document.uri, "prepare_rename");
-        Ok(self.ask(&params.text_document.uri, |file| {
-            let (db, analysis) = (file.story.db(), file.story.analysis());
+        self.ask(&params.text_document.uri, move |file| {
+            let db = file.story.db();
             let offset = file.offset(params.position);
-            let range = brink_ide::rename::prepare_rename(db, analysis, file.id, offset)?;
+            let range = brink_ide::rename::prepare_rename(db, db.names(), file.id, offset)?;
             Some(PrepareRenameResponse::Range(file.range(range)))
-        }))
+        })
+        .await
     }
 
     async fn rename(&self, params: RenameParams) -> Result<Option<WorkspaceEdit>> {
@@ -620,14 +699,19 @@ impl LanguageServer for Backend {
         let Ok(path) = at.text_document.uri.to_file_path() else {
             return Ok(None);
         };
-        Ok(lock(&self.stories).rename(&path, at.position, &params.new_name))
+        let new_name = params.new_name;
+        let edit = self.ask_stories(path.clone(), move |stories| {
+            navigation::rename(stories, &path, at.position, &new_name)
+        });
+        edit.await
     }
 
     async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
-        let uri = &params.text_document.uri;
+        let uri = params.text_document.uri;
         tracing::debug!(%uri, "code_action");
         let want_fix_all = wants_kind(params.context.only.as_deref(), FIX_ALL_BRINK_KIND.as_str());
-        let actions = self.ask(uri, |file| {
+        let in_file = uri.to_string();
+        let actions = self.ask(&uri, move |file| {
             let offset = file.offset(params.range.start);
             let mut actions = fix_code_actions(file, offset);
             if want_fix_all {
@@ -643,13 +727,13 @@ impl LanguageServer for Backend {
                 CodeActionOrCommand::CodeAction(CodeAction {
                     title: action.title,
                     kind: Some(kind),
-                    data: Some(code_action_data_to_json(&action.data, uri.as_str())),
+                    data: Some(code_action_data_to_json(&action.data, &in_file)),
                     ..Default::default()
                 })
             }));
             Some(actions)
         });
-        Ok(Some(actions.unwrap_or_default()))
+        Ok(Some(actions.await?.unwrap_or_default()))
     }
 
     async fn code_action_resolve(&self, mut action: CodeAction) -> Result<CodeAction> {
@@ -661,10 +745,11 @@ impl LanguageServer for Backend {
         let uri = text("uri").and_then(|uri| Url::parse(uri).ok());
         let wanted = code_action_data_from_json(text("kind"), data);
         if let (Some(uri), Some(wanted)) = (uri, wanted) {
-            let edits = self.ask(&uri, |file| {
+            let edits = self.ask(&uri, move |file| {
                 let new = brink_ide::code_actions::resolve_code_action(open_file(file), &wanted)?;
                 Some(diff_to_lsp_edits(file.source, &new))
             });
+            let edits = edits.await?;
             action.edit = edits.map(|edits| WorkspaceEdit {
                 changes: Some([(uri, edits)].into()),
                 ..Default::default()
@@ -677,7 +762,7 @@ impl LanguageServer for Backend {
 
     async fn formatting(&self, params: DocumentFormattingParams) -> Result<Option<Vec<TextEdit>>> {
         tracing::debug!(uri = %params.text_document.uri, "formatting");
-        Ok(self.formatted(&params.text_document.uri))
+        self.formatted(&params.text_document.uri).await
     }
 
     async fn range_formatting(
@@ -687,6 +772,7 @@ impl LanguageServer for Backend {
         tracing::debug!(uri = %params.text_document.uri, "range_formatting");
         let mut edits = self
             .formatted(&params.text_document.uri)
+            .await?
             .unwrap_or_default();
         edits.retain(|edit| ranges_overlap(&edit.range, &params.range));
         Ok((!edits.is_empty()).then_some(edits))
@@ -696,7 +782,7 @@ impl LanguageServer for Backend {
 
     async fn folding_range(&self, params: FoldingRangeParams) -> Result<Option<Vec<FoldingRange>>> {
         tracing::debug!(uri = %params.text_document.uri, "folding_range");
-        Ok(self.ask(&params.text_document.uri, |file| {
+        self.ask(&params.text_document.uri, move |file| {
             let (hir, source) = (file.story.db().hir(file.id)?, file.source);
             let projection = brink_ide::hir_projection::project_hir_structural(hir, source);
             let mut folds = brink_ide::folding::folding_ranges(hir, source, &projection);
@@ -710,16 +796,17 @@ impl LanguageServer for Backend {
                 collapsed_text: fold.collapsed_text,
             });
             Some(folds.collect())
-        }))
+        })
+        .await
     }
 
     async fn inlay_hint(&self, params: InlayHintParams) -> Result<Option<Vec<InlayHint>>> {
         tracing::debug!(uri = %params.text_document.uri, "inlay_hint");
-        Ok(self.ask(&params.text_document.uri, |file| {
+        self.ask(&params.text_document.uri, move |file| {
             let (start, end) = (params.range.start, params.range.end);
             let range = rowan::TextRange::new(file.offset(start), file.offset(end));
-            let (db, analysis) = (file.story.db(), file.story.analysis());
-            let hints = brink_ide::inlay_hints::inlay_hints(analysis, db, file.id, range, None);
+            let db = file.story.db();
+            let hints = brink_ide::inlay_hints::inlay_hints(db.names(), db, file.id, range, None);
             let hints = hints.into_iter().map(|hint| {
                 let (line, column) = file.lines.line_col(hint.offset);
                 InlayHint {
@@ -735,7 +822,8 @@ impl LanguageServer for Backend {
             });
             let hints: Vec<_> = hints.collect();
             (!hints.is_empty()).then_some(hints)
-        }))
+        })
+        .await
     }
 
     async fn code_lens(&self, params: CodeLensParams) -> Result<Option<Vec<CodeLens>>> {

@@ -4,8 +4,10 @@ mod checker;
 mod client;
 mod code_actions;
 mod convert;
+mod navigation;
 mod semantic_tokens;
 mod stories;
+mod story;
 
 use std::sync::{Arc, Mutex};
 
@@ -14,6 +16,10 @@ use tower_lsp::{LspService, Server};
 
 use crate::backend::Backend;
 use crate::stories::Stories;
+
+/// How many requests can be worked on at the same time. An edit counts as one, so
+/// with only a few it would wait for the answers to others.
+const MAX_REQUESTS: usize = 64;
 
 #[tokio::main]
 async fn main() {
@@ -34,5 +40,8 @@ async fn main() {
         ));
         Backend::new(client, stories, changed)
     });
-    Server::new(stdin, stdout, socket).serve(service).await;
+    Server::new(stdin, stdout, socket)
+        .concurrency_level(MAX_REQUESTS)
+        .serve(service)
+        .await;
 }

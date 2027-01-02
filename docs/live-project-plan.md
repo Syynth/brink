@@ -58,8 +58,8 @@ flowchart TD
 
 ### When something is broken
 
-- While a file has syntax errors, completion, hover and argument help can use its
-  last good version. Errors, compiling and export never do.
+- A syntax error can hide the names after it. Completion and argument help still know
+  the ones from the file's last good version. Errors, compiling and export don't.
 - While `brink.toml` is broken, its last valid settings stay in use, so story errors
   stay on screen and keep updating. Compiling and exporting stop until it's fixed. A
   project opened with a broken `brink.toml` shows only that error.
@@ -92,16 +92,26 @@ flowchart TD
 
 ### Typing never waits
 
-- What an author needs while typing (colours, outline, completion, hover) uses the
-  file's current text and the last finished check of the rest of the project.
-- The full check starts after a short pause in typing. It runs in small pieces and
-  gives way to the next keystroke. So errors can be a moment behind, and a name added
-  in another file can take a moment to show up in completion.
-- Renaming, compiling and exporting wait, because they have to be exactly right.
+- What an author needs while typing (colours, outline, completion, argument help) only
+  needs the project's names and where they're used. Those are worked out again within
+  milliseconds of an edit, so the answers are always about the current text.
+- The full check also needs everything's type, which takes longer. It starts after a
+  short pause in typing (200 ms), runs in small pieces and gives way to the next
+  keystroke. So errors can be a moment behind.
+- Hover and the types shown in the text need some of those types. They can take longer
+  right after an edit, but typing doesn't wait for them.
+- Renaming and finding references are exact too. Compiling and exporting wait, because
+  they have to be exactly right.
+
+How: a question gets a snapshot of the project (`LiveProject::snapshot`) and is answered
+on another thread. An edit stops the questions that are still running. If one was about
+the file that changed, the editor asks again.
 
 In the language server, every request used to wait for the check of the whole project.
 Right after a keystroke that was 40 ms in a story of 113,000 words, and 330 ms in one
-of 565,000 words (generated stories, January 2027).
+of 565,000 words. Now it's 5 to 25 ms in a story of 139,000 words and 25 to 65 ms in one
+of 556,000 words, whether or not a check is running. Hover and types take up to 55 ms
+and 230 ms (generated stories, January 2027).
 
 ## Steps
 
@@ -129,9 +139,9 @@ versions. *(Done: `brink_db::LiveProject`.)*
 - `.brink` files that import each other need a `brink.toml`.
 
 **4. Move the language server over,** with several projects at once. Fixes #3938,
-#3941, #3943, #3944 and #2204. *(Done, except that typing still waits:
-`brink-lsp` has a live project for every story in the open folders, each opened like
-`brink compile` does.)*
+#3941, #3943, #3944 and #2204. *(Done: `brink-lsp` has a live project for every story
+in the open folders, each opened like `brink compile` does, and answers from
+snapshots of them.)*
 
 **5. Move the studios over,** the web one first and then both desktop ones. Adds the
 question about outside folders, conflict marks, and saving before export.
@@ -152,7 +162,8 @@ watching is only reporting changes.
 - **Programs agree.** The same projects run through the command line, the language
   server and the studios' session, and must give the same errors.
 - **Typing doesn't wait.** A test on a large story fails if an answer takes more than
-  50 ms while the project is being checked.
+  50 ms while the project is being checked. *(For the language server:
+  `answers_come_while_a_large_story_is_checked`.)*
 - **Nothing drifts back.** A check in CI fails if a program works out settings or finds
   a project's files itself.
 - **Ink stays the same.** The oracle episodes give the same results after step 6.

@@ -9,7 +9,7 @@ use tower_lsp::lsp_types::{
 };
 
 use crate::convert::{self, LineIndex};
-use crate::stories::{Story, StoryFile};
+use crate::story::{Story, StoryFile};
 
 /// The `source.fixAll.brink` kind — VS Code's fix-on-save `codeAction`
 /// request names exactly this in `context.only` (`docs/autofix-spec.md` §7).
@@ -167,7 +167,7 @@ pub(crate) fn fix_code_actions(
     let cx = brink_ide::fix::FixCx::new(story.db());
     let mut seen: Vec<FixIdentity> = Vec::new();
     let mut actions = Vec::new();
-    for problem in story.live().diagnostics(file.key()) {
+    for problem in story.live.diagnostics(file.key()) {
         if !problem.diagnostic.range.contains_inclusive(offset) {
             continue;
         }
@@ -194,7 +194,7 @@ pub(crate) fn fix_code_actions(
 
 /// Some edits as one the client can make. `None` if it can't make all of them.
 pub(crate) fn workspace_edit(
-    story: &Story,
+    story: Story<'_>,
     edits: &[brink_ide::rename::FileEdit],
 ) -> Option<WorkspaceEdit> {
     let mut changes: HashMap<_, Vec<TextEdit>> = HashMap::new();
@@ -217,7 +217,7 @@ pub(crate) fn workspace_edit(
 /// It runs on a [copy](brink_ide::session::IdeSession::copy_of) of the story,
 /// because clients ask for code actions all the time, and may never make the
 /// edit.
-pub(crate) fn fix_all_action(story: &Story) -> Option<CodeActionOrCommand> {
+pub(crate) fn fix_all_action(story: Story<'_>) -> Option<CodeActionOrCommand> {
     let select = Select::all().excluding_codes(brink_ide::fix::hidden_codes(story.lints()));
     Some(CodeActionOrCommand::CodeAction(CodeAction {
         title: "Fix all auto-fixable problems".to_owned(),
@@ -230,7 +230,7 @@ pub(crate) fn fix_all_action(story: &Story) -> Option<CodeActionOrCommand> {
 /// The edit that makes all of the `select`ed fixes that the project makes by
 /// itself. `None` if there are none, or a file that changes isn't on disk: half
 /// of the changes would be worse than none.
-pub(crate) fn fix_all_edit(story: &Story, select: &Select) -> Option<WorkspaceEdit> {
+pub(crate) fn fix_all_edit(story: Story<'_>, select: &Select) -> Option<WorkspaceEdit> {
     let db = story.db();
     let mut scratch = brink_ide::session::IdeSession::copy_of(db);
     let report = brink_ide::fix::fix_all(

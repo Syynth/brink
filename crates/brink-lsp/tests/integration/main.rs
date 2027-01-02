@@ -1,5 +1,7 @@
 #![expect(clippy::unwrap_used, clippy::expect_used)]
 
+mod typing;
+
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};

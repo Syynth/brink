@@ -13,37 +13,46 @@
 //!
 //! A file can be in several stories. Each of them gets to know what happens to
 //! it, and its problems are those of all of them together.
+//!
+//! Only changes need the [`Stories`] themselves. Questions and checks take long
+//! enough to get in the way of typing, so they work on a [`Snapshot`].
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
-use brink_analyzer::AnalysisResult;
 use brink_compiler::project::{ProjectFiles, ProjectFolder, has_native_files, open, open_folder};
-use brink_db::{Change, Found, LintPolicy, LiveProject, ProjectDb, RuleSet};
-use brink_environment::{SettingsError, resolve_include_path};
-use brink_ide::fix::FixPolicy;
-use brink_ir::{FileId, SymbolManifest};
-use brink_project_config::{CONFIG_FILE_NAME, Dialect, find_config};
+use brink_db::{Change, Found, LiveProject};
+use brink_environment::resolve_include_path;
+use brink_ir::SymbolManifest;
+use brink_project_config::{CONFIG_FILE_NAME, find_config};
 use brink_source_tree::{Language, Walk, is_ignored_dir};
 use tower_lsp::lsp_types;
 
 use crate::client::ClientSettings;
-use crate::code_actions::workspace_edit;
-use crate::convert::{self, LineIndex};
+use crate::story::{Snapshot, Story};
+
+/// How long the author has to have typed nothing before the stories are checked.
+const PAUSE: Duration = Duration::from_millis(200);
+
+/// What the open files declared when they were opened or last saved.
+type Baselines = BTreeMap<PathBuf, Arc<SymbolManifest>>;
+
+type Problems = BTreeMap<PathBuf, Vec<lsp_types::Diagnostic>>;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum StoryId {
+pub enum StoryId {
     /// The story of the `brink.toml` in this folder.
     Folder(PathBuf),
     /// The story that starts in this file.
     File(PathBuf),
 }
 
-pub struct Story {
-    folder: ProjectFolder,
+struct OpenStory {
+    folder: Arc<ProjectFolder>,
     live: LiveProject,
     /// What the files of the story depend on, as it was when it was opened. If
     /// that changes, the story is opened again.
@@ -52,11 +61,17 @@ pub struct Story {
     files: BTreeSet<PathBuf>,
     /// Those, and the other files that it has a use for, which may not exist.
     uses: BTreeSet<PathBuf>,
-    /// The last finished check.
-    analysis: Option<Arc<AnalysisResult>>,
-    /// What that check found in each file.
-    problems: BTreeMap<PathBuf, Vec<lsp_types::Diagnostic>>,
-    is_checked: bool,
+    /// What the last finished check found.
+    problems: Problems,
+    check: Check,
+}
+
+/// Whether [`OpenStory::problems`] is about the story as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Check {
+    Needed,
+    Running,
+    Done,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -77,8 +92,8 @@ impl Basis {
     }
 }
 
-impl Story {
-    fn open(id: &StoryId, client: &ClientSettings, buffers: &BTreeMap<PathBuf, String>) -> Self {
+impl OpenStory {
+    fn open(id: &StoryId, client: &ClientSettings, buffers: &BTreeMap<PathBuf, Arc<str>>) -> Self {
         let file = match id {
             StoryId::Folder(folder) => &folder.join(CONFIG_FILE_NAME),
             StoryId::File(file) => file,
@@ -102,20 +117,19 @@ impl Story {
         });
         let mut story = Self {
             basis: Basis::of(&live),
-            folder,
+            folder: Arc::new(folder),
             live,
             files: BTreeSet::new(),
             uses: BTreeSet::new(),
-            analysis: None,
             problems: BTreeMap::new(),
-            is_checked: false,
+            check: Check::Needed,
         };
         story.note_files();
         let edits: Vec<Change> = buffers
             .iter()
             .filter_map(|(path, text)| {
                 let path = story.key_to_tell(path)?;
-                let text = text.clone();
+                let text = text.to_string();
                 Some(Change::Edited { path, text })
             })
             .collect();
@@ -151,8 +165,8 @@ impl Story {
     }
 
     /// Returns whether the story has other files now.
-    fn take_in(&mut self, changes: Vec<Change>, buffers: &BTreeMap<PathBuf, String>) -> bool {
-        self.is_checked = false;
+    fn take_in(&mut self, changes: Vec<Change>, buffers: &BTreeMap<PathBuf, Arc<str>>) -> bool {
+        self.check = Check::Needed;
         self.live.apply(changes);
         loop {
             let needed: Vec<String> = self.live.needed_files().map(str::to_owned).collect();
@@ -161,9 +175,9 @@ impl Story {
                 let can_read = self.folder.refuse(&path).is_none();
                 let text = can_read.then(|| buffers.get(&self.folder.full_path(&path)));
                 let found = self.folder.find(&path);
-                changes.extend(text.flatten().cloned().map(|text| Change::Edited {
+                changes.extend(text.flatten().map(|text| Change::Edited {
                     path: path.clone(),
-                    text,
+                    text: text.to_string(),
                 }));
                 changes.push(Change::OnDisk { path, found });
             }
@@ -219,10 +233,7 @@ impl Story {
     }
 
     fn note_files(&mut self) -> bool {
-        let db = self.live.db();
-        let ids = db.file_ids().filter(|id| !db.is_library_file(*id));
-        let keys = ids.filter_map(|id| db.file_path(id));
-        let files: BTreeSet<PathBuf> = keys.map(|key| self.folder.full_path(key)).collect();
+        let files = self.as_story().files();
         let others = self.live.referenced_files();
         let mut uses: BTreeSet<PathBuf> = others.map(|key| self.folder.full_path(key)).collect();
         uses.extend(files.iter().cloned());
@@ -235,163 +246,67 @@ impl Story {
         self.basis != Basis::of(&self.live)
     }
 
-    fn check(&mut self, baselines: &BTreeMap<PathBuf, SymbolManifest>) {
-        let db = self.live.db();
-        self.analysis = Some(Arc::new(db.analysis().clone()));
-        let mut problems = BTreeMap::new();
-        for path in &self.files {
-            let Some(file) = self.at(path) else {
-                continue;
-            };
-            let found = self.live.diagnostics(&self.folder.key(path));
-            let found = found
-                .iter()
-                .map(|problem| convert::problem_to_lsp(problem, &file.lines));
-            let mut found: Vec<_> = found.collect();
-            found.extend(file.rename_hints(baselines.get(path)));
-            problems.insert(path.clone(), found);
+    fn as_story(&self) -> Story<'_> {
+        Story {
+            folder: &self.folder,
+            live: &self.live,
         }
-        let config = self.folder.full_path(CONFIG_FILE_NAME);
-        problems.insert(config, self.settings_problems());
-        self.problems = problems;
-        self.is_checked = true;
     }
 
-    fn settings_problems(&self) -> Vec<lsp_types::Diagnostic> {
-        let settings = self.live.settings();
-        let text = self.live.text(CONFIG_FILE_NAME);
-        let mut problems = Vec::new();
-        problems.extend(settings.error.as_ref().map(|error| match error {
-            SettingsError::Config(error) => convert::config_error_to_lsp(error, text),
-            SettingsError::HostManifest(error) => {
-                convert::manifest_error_to_lsp(error, text.unwrap_or_default())
-            }
-            SettingsError::Mismatch(error) => {
-                convert::config_problem_to_lsp(error.to_string(), brink_ir::Severity::Error)
-            }
-        }));
-        if settings.config.is_some() {
-            let warnings = settings.warnings.iter().map(|warning| &warning.message);
-            let warnings = warnings.chain(&settings.dialogue_error);
-            problems.extend(warnings.map(|message| {
-                convert::config_problem_to_lsp(message.clone(), brink_ir::Severity::Warning)
-            }));
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            folder: Arc::clone(&self.folder),
+            live: self.live.snapshot(),
         }
-        problems
     }
+}
 
-    /// One of the story's files.
-    fn at(&self, path: &Path) -> Option<StoryFile<'_>> {
-        let db = self.live.db();
-        let id = db.file_id(&self.folder.key(path))?;
-        let source = db.source(id)?;
-        let lines = LineIndex::new(source);
-        Some(StoryFile {
-            story: self,
+/// A story to check, away from the other ones.
+pub struct ToCheck {
+    id: StoryId,
+    story: Snapshot,
+    baselines: Baselines,
+}
+
+pub struct Checked {
+    id: StoryId,
+    problems: Problems,
+}
+
+impl ToCheck {
+    /// Check it. `None` if it changed before that was finished.
+    pub fn run(self) -> Option<Checked> {
+        let Self {
             id,
-            source,
-            lines,
-        })
-    }
-
-    /// The file to name the story after.
-    fn main_path(&self) -> PathBuf {
-        let main = self.live.main_file();
-        self.folder
-            .full_path(main.as_deref().unwrap_or(CONFIG_FILE_NAME))
-    }
-
-    /// Where a file is on disk. The standard library's files aren't.
-    pub fn path(&self, id: FileId) -> Option<PathBuf> {
-        let db = self.live.db();
-        let key = db.file_path(id).filter(|_| !db.is_library_file(id))?;
-        Some(self.folder.full_path(key))
-    }
-
-    pub fn url(&self, id: FileId) -> Option<lsp_types::Url> {
-        lsp_types::Url::from_file_path(self.path(id)?).ok()
-    }
-
-    pub fn location(&self, id: FileId, range: rowan::TextRange) -> Option<lsp_types::Location> {
-        let lines = LineIndex::new(self.db().source(id)?);
-        Some(lsp_types::Location {
-            uri: self.url(id)?,
-            range: convert::to_lsp_range(range, &lines),
-        })
-    }
-
-    pub fn db(&self) -> &ProjectDb {
-        self.live.db()
-    }
-
-    /// The last finished check. The texts may have changed since.
-    pub fn analysis(&self) -> &AnalysisResult {
-        match &self.analysis {
-            Some(analysis) => analysis,
-            None => self.db().analysis(),
-        }
-    }
-
-    pub fn live(&self) -> &LiveProject {
-        &self.live
-    }
-
-    pub fn lints(&self) -> &LintPolicy {
-        &self.live.settings().options.lints
-    }
-
-    pub fn fix_policy(&self) -> FixPolicy {
-        let config = self.live.settings().config.as_ref();
-        config.map_or_else(FixPolicy::new, |config| {
-            FixPolicy::from_table(&config.fix, None)
-        })
-    }
-
-    pub fn indent(&self) -> Option<u8> {
-        self.live.settings().config.as_ref()?.indent
+            story,
+            baselines,
+        } = self;
+        let problems = story.ask(|story| story.problems(&baselines))?;
+        Some(Checked { id, problems })
     }
 }
 
-/// A file that the client asks about, in the story to answer from.
-pub struct StoryFile<'a> {
-    pub story: &'a Story,
-    pub id: FileId,
-    pub source: &'a str,
-    pub lines: LineIndex,
+/// The story files there are, on disk or only in the editor.
+pub struct StoryFiles {
+    on_disk: Arc<BTreeSet<PathBuf>>,
+    open: Vec<PathBuf>,
 }
 
-impl StoryFile<'_> {
-    pub fn key(&self) -> &str {
-        self.story.db().file_path(self.id).unwrap_or_default()
+impl StoryFiles {
+    fn all(&self) -> BTreeSet<&PathBuf> {
+        self.on_disk.iter().chain(&self.open).collect()
     }
 
-    pub fn rules(&self) -> Option<RuleSet> {
-        self.story.db().rules(self.id)
-    }
-
-    pub fn range(&self, range: rowan::TextRange) -> lsp_types::Range {
-        convert::to_lsp_range(range, &self.lines)
-    }
-
-    pub fn offset(&self, position: lsp_types::Position) -> rowan::TextSize {
-        convert::to_text_size(position, &self.lines)
-    }
-
-    /// Hints about names that look renamed by hand since the author opened or
-    /// last saved the file (`docs/modules-spec.md` §5). Strict ink can't record
-    /// a rename, so it gets none.
-    fn rename_hints(&self, before: Option<&SymbolManifest>) -> Vec<lsp_types::Diagnostic> {
-        let db = self.story.db();
-        let is_native = db.is_native(self.id);
-        let (Some(before), Some(now)) = (before, db.manifest(self.id)) else {
-            return Vec::new();
-        };
-        if !is_native && db.analysis_options().dialect != Dialect::Brink {
-            return Vec::new();
-        }
-        brink_ide::rename_detection::detect_undeclared_renames(before, now)
-            .iter()
-            .map(|hint| convert::rename_suspicion_to_lsp(hint, is_native, &self.lines))
+    /// The keys of the `.ink` files that a story could include.
+    pub fn includable(&self, story: Story<'_>) -> Vec<String> {
+        let root = story.folder.root();
+        let config = config_in(root);
+        let mut owners = Owners::default();
+        self.all()
+            .into_iter()
+            .filter(|file| file.starts_with(root) && Language::of(file) == Language::Ink)
+            .filter(|file| owners.of(file) == config)
+            .map(|file| story.folder.key(file))
             .collect()
     }
 }
@@ -400,16 +315,18 @@ impl StoryFile<'_> {
 pub struct Stories {
     client: ClientSettings,
     /// The story files on disk, in the folders that are open.
-    on_disk: BTreeSet<PathBuf>,
+    on_disk: Arc<BTreeSet<PathBuf>>,
     /// The folders with a `brink.toml` that were found there, or above.
     configs: BTreeSet<PathBuf>,
     /// The text of every file that is open in the editor.
-    buffers: BTreeMap<PathBuf, String>,
-    /// What each of those declared when it was opened or last saved.
-    baselines: BTreeMap<PathBuf, SymbolManifest>,
-    by_id: BTreeMap<StoryId, Story>,
-    /// Files whose problems may be different from what [`Self::check`] said last.
+    buffers: BTreeMap<PathBuf, Arc<str>>,
+    baselines: Baselines,
+    by_id: BTreeMap<StoryId, OpenStory>,
+    /// Files whose problems may be different from what [`Self::new_problems`]
+    /// said last.
     stale: BTreeSet<PathBuf>,
+    /// When the author typed something, if nothing else happened since.
+    typed: Option<Instant>,
 }
 
 impl Stories {
@@ -422,7 +339,7 @@ impl Stories {
                 if is_config(&path) {
                     self.configs.extend(path.parent().map(Path::to_path_buf));
                 } else if is_story_file(&path) {
-                    self.on_disk.insert(path);
+                    Arc::make_mut(&mut self.on_disk).insert(path);
                 }
             }
         }
@@ -435,7 +352,8 @@ impl Stories {
 
     /// The author opened a file.
     pub fn open(&mut self, path: &Path, text: &str) {
-        self.buffers.insert(path.to_path_buf(), text.to_owned());
+        self.typed = None;
+        self.buffers.insert(path.to_path_buf(), text.into());
         self.tell(path, |_, path| {
             let text = text.to_owned();
             vec![Change::Edited { path, text }]
@@ -446,7 +364,8 @@ impl Stories {
 
     /// The author typed. `text` is the whole file.
     pub fn edit(&mut self, path: &Path, text: &str) {
-        self.buffers.insert(path.to_path_buf(), text.to_owned());
+        self.typed = Some(Instant::now());
+        self.buffers.insert(path.to_path_buf(), text.into());
         let have_other_files = self.tell(path, |_, path| {
             let text = text.to_owned();
             vec![Change::Edited { path, text }]
@@ -459,7 +378,8 @@ impl Stories {
     /// The author saved a file. Some clients don't say with what text.
     pub fn save(&mut self, path: &Path, text: Option<String>) {
         if let Some(text) = text {
-            self.buffers.insert(path.to_path_buf(), text.clone());
+            self.buffers
+                .insert(path.to_path_buf(), text.as_str().into());
             self.tell(path, |_, path| {
                 let text = text.clone();
                 vec![Change::Saved { path, text }]
@@ -479,6 +399,7 @@ impl Stories {
 
     /// Something else created, changed or deleted these files or folders.
     pub fn changed_on_disk(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
+        self.typed = None;
         for path in paths {
             let in_folder: Vec<PathBuf> = (self.on_disk.range(path.clone()..))
                 .take_while(|file| file.starts_with(&path) && **file != path)
@@ -503,18 +424,18 @@ impl Stories {
                 self.configs.remove(folder);
             }
         } else if !is_there {
-            self.on_disk.remove(path);
+            Arc::make_mut(&mut self.on_disk).remove(path);
         } else if is_story_file(path) && self.is_in_open_folder(path) && !self.is_ignored(path) {
-            self.on_disk.insert(path.to_path_buf());
+            Arc::make_mut(&mut self.on_disk).insert(path.to_path_buf());
         }
         // While a file is open, its text is the editor's, even if that is the
         // same as what was on disk before.
         let text = self.buffers.get(path).cloned();
         self.tell(path, |folder, path| {
             let found = folder.find(&path);
-            let edited = text.clone().map(|text| Change::Edited {
+            let edited = text.as_deref().map(|text| Change::Edited {
                 path: path.clone(),
-                text,
+                text: text.to_owned(),
             });
             let on_disk = Change::OnDisk { path, found };
             std::iter::once(on_disk).chain(edited).collect()
@@ -554,14 +475,17 @@ impl Stories {
     }
 
     fn remember_baseline(&mut self, path: &Path) {
-        let manifest = self
-            .file(path)
-            .and_then(|file| file.story.db().manifest(file.id).cloned());
+        let Some(story) = self.stories_with(path).into_iter().next() else {
+            return;
+        };
+        let file = story.as_story().at(path);
+        let manifest = file.and_then(|file| file.story.db().manifest(file.id).cloned());
         if let Some(manifest) = manifest {
-            self.baselines.insert(path.to_path_buf(), manifest);
+            self.baselines
+                .insert(path.to_path_buf(), Arc::new(manifest));
             for story in self.by_id.values_mut() {
                 if story.files.contains(path) {
-                    story.is_checked = false;
+                    story.check = Check::Needed;
                 }
             }
         }
@@ -584,20 +508,23 @@ impl Stories {
 
     // ── Which stories there are ──────────────────────────────────────
 
-    /// The story files there are: on disk or only in the editor.
-    fn story_files(&self) -> BTreeSet<PathBuf> {
+    pub fn story_files(&self) -> StoryFiles {
         let open = self.buffers.keys().filter(|path| is_story_file(path));
-        self.on_disk.iter().chain(open).cloned().collect()
+        StoryFiles {
+            on_disk: Arc::clone(&self.on_disk),
+            open: open.cloned().collect(),
+        }
     }
 
     /// Open the stories that aren't, and close the ones that are gone.
     fn settle(&mut self) {
         let files = self.story_files();
+        let files = files.all();
         let mut owners = Owners::default();
         let mut configs = self.configs.clone();
         configs.extend(files.iter().filter_map(|file| owners.of(file)));
 
-        let is_right = |id: &StoryId, story: &Story, owners: &mut Owners| {
+        let is_right = |id: &StoryId, story: &OpenStory, owners: &mut Owners| {
             !story.is_outdated()
                 && match id {
                     StoryId::Folder(folder) => configs.contains(folder),
@@ -625,8 +552,13 @@ impl Stories {
             .flat_map(|story| story.files.iter().cloned())
             .collect();
         for file in files {
-            if !covered.contains(&file) {
-                covered.extend(self.open_story(StoryId::File(file)).files.iter().cloned());
+            if !covered.contains(file) {
+                covered.extend(
+                    self.open_story(StoryId::File(file.clone()))
+                        .files
+                        .iter()
+                        .cloned(),
+                );
             }
         }
         for id in self.parts_of_other_stories() {
@@ -634,9 +566,9 @@ impl Stories {
         }
     }
 
-    fn open_story(&mut self, id: StoryId) -> &Story {
+    fn open_story(&mut self, id: StoryId) -> &OpenStory {
         self.by_id.entry(id).or_insert_with_key(|id| {
-            let story = Story::open(id, &self.client, &self.buffers);
+            let story = OpenStory::open(id, &self.client, &self.buffers);
             self.stale.extend(story.files.iter().cloned());
             story
         })
@@ -658,7 +590,7 @@ impl Stories {
                 stories_with.entry(file).or_default().push(id);
             }
         }
-        let is_part = |id: &StoryId, story: &Story| {
+        let is_part = |id: &StoryId, story: &OpenStory| {
             let StoryId::File(main) = id else {
                 return false;
             };
@@ -676,78 +608,29 @@ impl Stories {
 
     // ── Answers ──────────────────────────────────────────────────────
 
-    /// A file, in every story that has it. The one to answer from if one is
-    /// enough is first: that of the nearest folder.
-    pub fn in_stories(&self, path: &Path) -> Vec<StoryFile<'_>> {
+    /// The stories that have a file. The one to answer from if one is enough is
+    /// first: that of the nearest folder.
+    fn stories_with(&self, path: &Path) -> Vec<&OpenStory> {
         let stories = self.by_id.values();
-        let mut files: Vec<_> = stories.filter_map(|story| story.at(path)).collect();
-        files.sort_by_key(|file| {
-            let root = file.story.folder.root();
+        let mut stories: Vec<_> = stories.filter(|story| story.files.contains(path)).collect();
+        stories.sort_by_key(|story| {
+            let root = story.folder.root();
             let is_inside = path.starts_with(root);
             Reverse(is_inside.then(|| root.components().count()))
         });
-        files
+        stories
     }
 
-    /// A file, in the story to answer questions about it from.
-    pub fn file(&self, path: &Path) -> Option<StoryFile<'_>> {
-        self.in_stories(path).into_iter().next()
+    /// The stories that have a file, to ask about it. The one to answer from if
+    /// one is enough is first.
+    pub fn with_file(&self, path: &Path) -> Vec<Snapshot> {
+        let stories = self.stories_with(path).into_iter();
+        stories.map(OpenStory::snapshot).collect()
     }
 
-    /// Every place that uses what is at a place in a file.
-    pub fn references(
-        &self,
-        path: &Path,
-        position: lsp_types::Position,
-        with_declaration: bool,
-    ) -> Vec<lsp_types::Location> {
-        let mut places = Vec::new();
-        for file in self.in_stories(path) {
-            let found = brink_ide::navigation::find_references(
-                file.story.db(),
-                file.story.analysis(),
-                file.id,
-                file.offset(position),
-                with_declaration,
-            );
-            for place in found {
-                let place = file.story.location(place.file, place.range);
-                places.extend(place.filter(|place| !places.contains(place)));
-            }
-        }
-        places
-    }
-
-    /// The edits that rename what is at a place in a file, in every story that
-    /// has the file. `None` if they can't all be made.
-    pub fn rename(
-        &self,
-        path: &Path,
-        position: lsp_types::Position,
-        new_name: &str,
-    ) -> Option<lsp_types::WorkspaceEdit> {
-        let mut all: HashMap<lsp_types::Url, Vec<lsp_types::TextEdit>> = HashMap::new();
-        for file in self.in_stories(path) {
-            let (db, analysis) = (file.story.db(), file.story.analysis());
-            let offset = file.offset(position);
-            let renamed = brink_ide::rename::rename(db, analysis, file.id, offset, new_name);
-            let Some(renamed) = renamed else {
-                continue;
-            };
-            let edit = workspace_edit(file.story, &renamed.edits)?;
-            for (url, edits) in edit.changes.into_iter().flatten() {
-                let known = all.entry(url).or_default();
-                for edit in edits {
-                    if !known.contains(&edit) {
-                        known.push(edit);
-                    }
-                }
-            }
-        }
-        (!all.is_empty()).then(|| lsp_types::WorkspaceEdit {
-            changes: Some(all),
-            ..lsp_types::WorkspaceEdit::default()
-        })
+    /// The text of a file that is open in the editor.
+    pub fn buffer(&self, path: &Path) -> Option<Arc<str>> {
+        self.buffers.get(path).cloned()
     }
 
     pub fn takes_relative_patterns(&self) -> bool {
@@ -759,21 +642,12 @@ impl Stories {
         files.collect::<BTreeSet<_>>().len()
     }
 
-    pub fn stories(&self) -> impl Iterator<Item = &Story> {
-        self.by_id.values()
+    pub fn ids(&self) -> Vec<StoryId> {
+        self.by_id.keys().cloned().collect()
     }
 
-    /// The keys of the `.ink` files that a story could include.
-    pub fn includable_files(&self, story: &Story) -> Vec<String> {
-        let root = story.folder.root();
-        let config = config_in(root);
-        let mut owners = Owners::default();
-        self.story_files()
-            .iter()
-            .filter(|file| file.starts_with(root) && Language::of(file) == Language::Ink)
-            .filter(|file| owners.of(file) == config)
-            .map(|file| story.folder.key(file))
-            .collect()
+    pub fn story(&self, id: &StoryId) -> Option<Snapshot> {
+        self.by_id.get(id).map(OpenStory::snapshot)
     }
 
     /// Files to watch that aren't story files in an open folder.
@@ -786,29 +660,67 @@ impl Stories {
         .collect()
     }
 
-    /// Check the stories that changed. Returns the problems of every file whose
-    /// problems may be different now.
-    pub fn check(&mut self) -> BTreeMap<PathBuf, Vec<lsp_types::Diagnostic>> {
-        for story in self.by_id.values_mut().filter(|story| !story.is_checked) {
-            self.stale
-                .extend(std::mem::take(&mut story.problems).into_keys());
-            story.check(&self.baselines);
+    // ── Checking ─────────────────────────────────────────────────────
+
+    /// How long to wait before checking, because the author is typing.
+    pub fn pause(&self) -> Option<Duration> {
+        let left = PAUSE.checked_sub(self.typed?.elapsed())?;
+        (!left.is_zero()).then_some(left)
+    }
+
+    pub fn unchecked(&self) -> Vec<StoryId> {
+        let stories = self.by_id.iter();
+        let unchecked = stories.filter(|(_, story)| story.check != Check::Done);
+        unchecked.map(|(id, _)| id.clone()).collect()
+    }
+
+    /// Start to check a story, if it's still there.
+    pub fn start_check(&mut self, id: &StoryId) -> Option<ToCheck> {
+        let story = self.by_id.get_mut(id)?;
+        story.check = Check::Running;
+        let baselines = self.baselines.iter();
+        let baselines = baselines.filter(|(path, _)| story.files.contains(*path));
+        Some(ToCheck {
+            id: id.clone(),
+            baselines: baselines
+                .map(|(path, manifest)| (path.clone(), Arc::clone(manifest)))
+                .collect(),
+            story: story.snapshot(),
+        })
+    }
+
+    /// Take in what a check found, unless the story changed since it started.
+    pub fn take_checked(&mut self, checked: Checked) {
+        let Some(story) = self.by_id.get_mut(&checked.id) else {
+            return;
+        };
+        if story.check == Check::Running {
+            story.check = Check::Done;
+            let old = std::mem::replace(&mut story.problems, checked.problems);
+            self.stale.extend(old.into_keys());
             self.stale.extend(story.problems.keys().cloned());
         }
+    }
+
+    /// The problems of every file whose problems may be different from last time.
+    /// `None` if there are stories to check first.
+    pub fn new_problems(&mut self) -> Option<Problems> {
+        if self.by_id.values().any(|story| story.check != Check::Done) {
+            return None;
+        }
         let stale = std::mem::take(&mut self.stale).into_iter();
-        stale
-            .map(|path| {
-                let problems = self.problems(&path);
-                (path, problems)
-            })
-            .collect()
+        let problems = stale.map(|path| {
+            let problems = self.problems(&path);
+            (path, problems)
+        });
+        Some(problems.collect())
     }
 
     /// What is wrong with a file in any of its stories. A problem that only some
     /// of them have names those.
     fn problems(&self, path: &Path) -> Vec<lsp_types::Diagnostic> {
         let mut stories = 0;
-        let mut all: Vec<(&lsp_types::Diagnostic, Vec<&Story>)> = Vec::new();
+        let mut all: Vec<(&lsp_types::Diagnostic, Vec<&OpenStory>)> = Vec::new();
         for story in self.by_id.values() {
             let Some(problems) = story.problems.get(path) else {
                 continue;
@@ -830,7 +742,7 @@ impl Stories {
             if with_it.len() < stories {
                 let names = with_it
                     .iter()
-                    .filter_map(|story| in_project(&story.main_path()));
+                    .filter_map(|story| in_project(&story.as_story().main_path()));
                 problem.related_information = Some(names.collect());
             }
             problem

@@ -2,6 +2,18 @@ use std::fmt::Write as _;
 use std::fs;
 
 use super::*;
+use crate::convert::{self, LineIndex};
+use crate::navigation;
+use brink_project_config::Dialect;
+
+/// Check what has to be, and get the problems that may be new.
+fn check(stories: &mut Stories) -> Problems {
+    for id in stories.unchecked() {
+        let to_check = stories.start_check(&id).expect("it's there");
+        stories.take_checked(to_check.run().expect("nothing changes"));
+    }
+    stories.new_problems().expect("all are checked")
+}
 
 /// A folder on disk that is open in the editor, with what the editor was told
 /// about it.
@@ -60,7 +72,7 @@ impl Workspace {
     }
 
     fn check(&mut self) {
-        for (path, problems) in self.stories.check() {
+        for (path, problems) in check(&mut self.stories) {
             if problems.is_empty() {
                 self.shown.remove(&path);
             } else {
@@ -114,7 +126,11 @@ impl Workspace {
     }
 
     fn mains(&self) -> Vec<String> {
-        let mains = self.stories.stories().map(Story::main_path);
+        let mains = self
+            .stories
+            .by_id
+            .values()
+            .map(|story| story.as_story().main_path());
         mains
             .map(|main| {
                 let main = main.strip_prefix(&self.folder).expect("in the folder");
@@ -196,14 +212,16 @@ fn a_rename_in_a_shared_file_reaches_every_story() {
     let files = [("a.ink", main), ("b.ink", main), ("shop.ink", SHOP)];
     let ws = Workspace::new("rename", &files);
     let (shop, at) = (ws.path("shop.ink"), lsp_types::Position::new(0, 5));
-    let edit = ws.stories.rename(&shop, at, "store").expect("an edit");
+    let edit = navigation::rename(ws.stories.with_file(&shop), &shop, at, "store");
+    let edit = edit.flatten().expect("an edit");
     let mut edits: Vec<(PathBuf, usize)> = (edit.changes.into_iter().flatten())
         .map(|(url, edits)| (url.to_file_path().expect("a file"), edits.len()))
         .collect();
     edits.sort();
     let once = |path| (ws.path(path), 1);
     assert_eq!(edits, ["a.ink", "b.ink", "shop.ink"].map(once));
-    assert_eq!(ws.stories.references(&shop, at, true).len(), 3);
+    let places = navigation::references(ws.stories.with_file(&shop), &shop, at, true);
+    assert_eq!(places.map(|places| places.len()), Some(3));
 }
 
 /// A problem that isn't in every story with the file names the ones it's in.
@@ -319,9 +337,10 @@ fn a_file_outside_the_project_needs_permission() {
     };
     ws.load(client);
     ws.shown.retain(|path, _| {
-        ws.stories
-            .file(path)
-            .is_some_and(|file| !file.story.problems.get(path).is_none_or(Vec::is_empty))
+        let stories = ws.stories.stories_with(path);
+        stories
+            .first()
+            .is_some_and(|story| !story.problems.get(path).is_none_or(Vec::is_empty))
     });
     assert_eq!(ws.problems(), [""; 0]);
 }
@@ -425,9 +444,9 @@ fn fix_all_makes_fixes_that_collide_in_one_edit() {
         ("town.ink", town),
     ];
     let ws = Workspace::new("fix-all", &files);
-    let story = ws.stories.stories().next().expect("a story");
+    let story = ws.stories.by_id.values().next().expect("a story");
     let select = brink_ide::fix::Select::all();
-    let edit = crate::code_actions::fix_all_edit(story, &select).expect("an edit");
+    let edit = crate::code_actions::fix_all_edit(story.as_story(), &select).expect("an edit");
     let changes: Vec<_> = edit.changes.into_iter().flatten().collect();
     let [(url, edits)] = &changes[..] else {
         unreachable!("only the town changes: {changes:?}");
@@ -487,6 +506,15 @@ fn the_errors_are_those_of_brink_compile() {
 /// starting the editor again with the same files.
 #[test]
 fn many_changes_end_up_like_a_fresh_start() {
+    std::thread::scope(|threads| {
+        for seed in 0..4 {
+            threads.spawn(move || make_changes(seed));
+        }
+    });
+}
+
+/// Make random changes, and compare after each with starting the editor again.
+fn make_changes(seed: u64) {
     const PATHS: [&str; 8] = [
         "a.ink",
         "b.ink",
@@ -517,7 +545,7 @@ fn many_changes_end_up_like_a_fresh_start() {
         "[project]\nentry = \"f.brink\"\n",
         "[project]\nunprune-dirs = [\"target\"]\n",
     ];
-    let mut state = 11_u64;
+    let mut state = seed;
     let mut pick = |count: usize| {
         state = state
             .wrapping_mul(6_364_136_223_846_793_005)
@@ -525,8 +553,8 @@ fn many_changes_end_up_like_a_fresh_start() {
         usize::try_from(state >> 33).expect("fits") % count
     };
 
-    let mut ws = Workspace::new("random", &[]);
-    for step in 0..110 {
+    let mut ws = Workspace::new(&format!("random-{seed}"), &[]);
+    for step in 0..28 {
         let path = PATHS[pick(PATHS.len())];
         let full = ws.path(path);
         let texts: &[&str] = match path.rsplit_once('.') {
@@ -546,10 +574,10 @@ fn many_changes_end_up_like_a_fresh_start() {
 
         let mut fresh = Stories::default();
         for (path, text) in &ws.stories.buffers {
-            fresh.buffers.insert(path.clone(), text.clone());
+            fresh.buffers.insert(path.clone(), Arc::clone(text));
         }
         fresh.load(ws.stories.client.clone());
-        let mut expected = fresh.check();
+        let mut expected = check(&mut fresh);
         expected.retain(|_, problems| !problems.is_empty());
         for problems in ws.shown.values_mut().chain(expected.values_mut()) {
             problems.retain(|problem| !is_hint(problem));
@@ -559,9 +587,12 @@ fn many_changes_end_up_like_a_fresh_start() {
         let (ids, expected_ids) = (describe(&ws.stories), describe(&fresh));
         assert!(
             ids == expected_ids,
-            "{ids}\n\nafresh: {expected_ids}\n\nstep {step}: {path} {text:?}"
+            "{ids}\n\nafresh: {expected_ids}\n\nseed {seed}, step {step}: {path} {text:?}"
         );
-        assert_eq!(ws.shown, expected, "step {step}: {path} {text:?}");
+        assert_eq!(
+            ws.shown, expected,
+            "seed {seed}, step {step}: {path} {text:?}"
+        );
     }
 }
 
@@ -571,7 +602,7 @@ fn describe(stories: &Stories) -> String {
     for (id, story) in &stories.by_id {
         let _ = write!(all, "\n{id:?}");
         for path in &story.files {
-            let text = story.at(path).map(|file| file.source);
+            let text = story.as_story().at(path).map(|file| file.source);
             let _ = write!(all, "\n    {}: {text:?}", path.display());
         }
     }
