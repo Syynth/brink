@@ -1109,6 +1109,19 @@ fn headers(src: &str) -> usize {
 }
 
 #[test]
+fn a_header_right_after_the_dash() {
+    for (src, count) in [
+        ("-== foo\nhi\n-= bar\n", 2),
+        ("--===foo===\n", 1),
+        ("-= 3\n+= foo\n", 0),
+    ] {
+        assert_eq!(headers(src), count, "{src}");
+        assert!(parse(src).errors().is_empty(), "{src}");
+    }
+    assert!(!parse("{x:\n-== foo\n}\n").errors().is_empty());
+}
+
+#[test]
 fn equals_signs_that_are_text() {
     for src in [
         "= 3\n",

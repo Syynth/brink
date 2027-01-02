@@ -6841,7 +6841,7 @@
 - **PROJECT:** brink
 - **SYSTEM:** brink-syntax, brink-runtime
 - **SCOPE:** moderate
-- **WHAT:** In `.ink`, a header can follow the dashes and the label of a gather: `- == foo` starts the knot `foo`. At the start of a branch in a `{…}` block, it's an error (E037). A single `=` starts a stitch only if a name follows, so `= 3` is text. In both languages, a line has no tag for a `#` with nothing at all after it, and a choice has an empty one.
+- **WHAT:** In `.ink`, a header can follow the dashes and the label of a gather: `- == foo` starts the knot `foo`. At the start of a branch in a `{…}` block, it's an error (E037). A single `=` starts a stitch only if a name follows, so `= 3` is text. At the start of a line, the lexer doesn't join `-=` or `+=` into an operator, so `-== foo` and `-= 3` work without the space too. In both languages, a line has no tag for a `#` with nothing at all after it, and a choice has an empty one.
 - **WHY:** ink does all of this. brink refused stories that ink accepts, and played one that ink refuses.
 - **Different from ink on purpose:** a line with only `=` is still an error in brink (E002), where ink prints `=`. It's most likely a stitch without a name yet.
 - **How files are split:** a header after a dash doesn't start a segment of its own (`segment_file`), because segments are put back together by the line.

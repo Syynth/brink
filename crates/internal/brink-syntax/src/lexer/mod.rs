@@ -83,6 +83,7 @@ pub(crate) fn relex(source: &str, start: usize, mode: Mode) -> Relexer<'_> {
     let mut lexer = Lexer::new(source);
     lexer.pos = start;
     lexer.mode = mode;
+    lexer.is_relexing = true;
     Relexer(lexer)
 }
 
@@ -116,6 +117,8 @@ struct Lexer<'src> {
     pos: usize,
     mode: Mode,
     tokens: Vec<(SyntaxKind, &'src str)>,
+    /// Whether this started after a `"` or a `{` ([`relex`]).
+    is_relexing: bool,
 }
 
 impl<'src> Lexer<'src> {
@@ -126,6 +129,7 @@ impl<'src> Lexer<'src> {
             pos: 0,
             mode: Mode::default(),
             tokens: Vec::new(),
+            is_relexing: false,
         }
     }
 
@@ -254,6 +258,7 @@ impl<'src> Lexer<'src> {
 
         // Multi-char punctuation (greedy, longest-first)
         if let Some((kind, advance)) = lex_punctuation(self.bytes, self.pos) {
+            let (kind, advance) = self.split_bullet(kind).unwrap_or((kind, advance));
             self.pos += advance;
             self.emit(kind, start);
             return;
@@ -278,6 +283,23 @@ impl<'src> Lexer<'src> {
         // Anything else is an error token (one char at a time)
         self.pos += char_len_utf8(self.bytes, self.pos);
         self.emit(SyntaxKind::ERROR_TOKEN, start);
+    }
+
+    /// At the start of a line, the `-` of `-=` is a gather and the `+` of `+=`
+    /// a choice: `-== foo` starts a knot, and `-= 3` shows `= 3`.
+    fn split_bullet(&self, kind: SyntaxKind) -> Option<(SyntaxKind, usize)> {
+        use SyntaxKind::{MINUS, MINUS_EQ, NEWLINE, PLUS, PLUS_EQ};
+        let bullet = match kind {
+            MINUS_EQ => MINUS,
+            PLUS_EQ => PLUS,
+            _ => return None,
+        };
+        let mut before = self.tokens.iter().rev().map(|token| token.0);
+        let is_first = before
+            .find(|&it| !it.is_trivia() && it != MINUS && it != bullet)
+            // Lexing again never starts at the start of a line.
+            .map_or(!self.is_relexing, |it| it == NEWLINE);
+        is_first.then_some((bullet, 1))
     }
 
     /// Try to lex a comment starting at current position (which is `/`).
