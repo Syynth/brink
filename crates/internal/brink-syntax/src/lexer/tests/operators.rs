@@ -7,7 +7,25 @@ fn divert_disambiguation() {
     assert_eq!(kinds("->"), vec![DIVERT]);
     assert_eq!(kinds("-"), vec![MINUS]);
     assert_eq!(kinds("--"), vec![MINUS, MINUS]);
-    assert_eq!(kinds("-="), vec![MINUS_EQ]);
+    assert_eq!(kinds("x-="), vec![IDENT, MINUS_EQ]);
+}
+
+/// At the start of a line, `-` and `+` are a gather and a choice, so they
+/// aren't half of an operator there (#3966).
+#[test]
+fn a_bullet_before_an_equals_sign() {
+    let after =
+        |before: &str, op: &str| kinds(&format!("{before}{op}"))[kinds(before).len()..].to_vec();
+    for start in ["", "  ", "x\n", "- ", "--", "/* c */ ", "\"\n", "{x:\n"] {
+        assert_eq!(after(start, "-="), [MINUS, EQ], "{start:?}");
+        assert_eq!(after(start, "-=="), [MINUS, EQ_EQ], "{start:?}");
+        assert_eq!(after(start, "+="), [PLUS, EQ], "{start:?}");
+    }
+    assert_eq!(after("+ ", "+="), [PLUS, EQ]);
+    for start in ["x ", "~ x", "{x:", "* ", "= ", "\"a\" ", "-- x"] {
+        assert_eq!(after(start, "-="), [MINUS_EQ], "{start:?}");
+        assert_eq!(after(start, "+="), [PLUS_EQ], "{start:?}");
+    }
 }
 
 #[test]
@@ -49,7 +67,7 @@ fn ampersand_disambiguation() {
 #[test]
 fn plus_disambiguation() {
     assert_eq!(kinds("++"), vec![PLUS, PLUS]);
-    assert_eq!(kinds("+="), vec![PLUS_EQ]);
+    assert_eq!(kinds("x+="), vec![IDENT, PLUS_EQ]);
     assert_eq!(kinds("+"), vec![PLUS]);
 }
 

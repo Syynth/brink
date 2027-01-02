@@ -173,6 +173,31 @@ fn divert_arrow_and_eq_runs_are_not_stitches() {
 }
 
 #[test]
+fn a_header_after_dashes_does_not_split() {
+    let texts = |src| {
+        let segs = segment_file(src);
+        assert_tiles(src, &segs);
+        segs.iter()
+            .map(|seg| seg_text(src, seg))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        texts("a\n== beta\n- = b\n- - (END) == gamma\n= c\n== delta\nb\n"),
+        [
+            "a\n",
+            "== beta\n- = b\n- - (END) == gamma\n= c\n",
+            "== delta\nb\n"
+        ]
+    );
+    // Before the first knot, nothing after it splits any more.
+    assert_eq!(texts("a\n- = s\n= t\n== k\n"), ["a\n- = s\n= t\n== k\n"]);
+    assert_eq!(
+        texts("= s\n- (l) == k\n== l\n"),
+        ["", "= s\n- (l) == k\n== l\n"]
+    );
+}
+
+#[test]
 fn function_knot_is_a_knot_segment() {
     let src = "Intro.\n=== function add(a, b) ===\n~ return a + b\n";
     let segs = segment_file(src);
@@ -201,6 +226,8 @@ fn parity_with_parser_on_tricky_fixtures() {
         "=> somewhere\n= = odd\n= lobby\nContent.\n",
         "Intro.\n=== function add(a, b) ===\n~ return a + b\n",
         "  == indented ==\nBody.\n",
+        "a\n= 3\n= \\b\n= lobby\nContent.\n=\nx\n",
+        "- = 3\n- a == b\n= lobby\n- * == c\n* == d\n== alpha ==\n= 3\n",
         "{ x:\n== gamma ==\n", // unterminated multiline block
     ];
     for src in fixtures {

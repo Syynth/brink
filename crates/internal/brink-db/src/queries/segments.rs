@@ -132,7 +132,7 @@ pub(crate) fn file_segments_query(
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LoweredSegment {
     /// `lower_single_knot` per `KNOT_DEF` in the fragment (one for a knot
-    /// segment, none otherwise). `None` knots are malformed headers whose
+    /// segment, none otherwise, and one more for each `- == name`). `None` knots are malformed headers whose
     /// diagnostics still count.
     pub knot_entries: Vec<(Option<Knot>, Vec<Diagnostic>)>,
     /// Stitch-promoted knots (one for a stitch segment, none otherwise).
@@ -1252,6 +1252,20 @@ Gamma body.
         }
     }
 
+    /// `- == foo` starts a knot, but not a segment (#3966).
+    #[test]
+    fn roads_agree_on_headers_after_dashes() {
+        for source in [
+            "a\n= 3\n-> k\n- == k\nb\n= s\nc\n== l\nd\n",
+            "a\n- = s\nb\n= t\nc\n== k\nd\n= u\n",
+            "a\n= s\nb\n- == k\nc\n- = t\n== l\nd\n= u\ne\n",
+            "== k\n* a\n- - (x) == l\nb\n- = s\n= t\n== function f()\n~ return 1\n",
+            "VAR x = 1\n{x:\n- == k\n- 1: = s\n}\n= t\na\n== l\n",
+        ] {
+            assert_roads_agree(source, source);
+        }
+    }
+
     /// Dialect classification parity (#3064 B3): with a dialect config
     /// registered, the assembled per-segment contexts must equal the
     /// whole-file dialect pass — chains, hidden geometry, carry attrs.
@@ -1329,6 +1343,11 @@ Hi.
             ("map literal", "~ temp m = #{q: q, \"b\": len(q)}"),
             ("nested", "~ temp b = Bag#{n: #[#{q: Bag#{n: q}}]}"),
             ("renamed knot", "Text.\n=== b ===\n#@was: old\nText."),
+            (
+                "knot after a dash",
+                "- == b\n/// Doc.\n- (l) = c\nText.\n== d",
+            ),
+            ("text with equals signs", "= 3\n- = 4\n= c\n= 5"),
         ] {
             let source = format!("VAR filler = 1\n=== a ===\n#@was: older\n{body}\n-> DONE\n");
             assert_roads_agree(&source, label);

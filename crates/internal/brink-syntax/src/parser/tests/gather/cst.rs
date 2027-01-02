@@ -1054,3 +1054,114 @@ fn empty_parens_not_label() {
         .any(|n| n.kind() == SyntaxKind::LABEL);
     assert!(!has_label, "empty parens should not produce a LABEL node");
 }
+
+// ── 11. A header after the dashes (#3966) ─────────────────────
+
+/// `- == foo` is a gather and then a knot, as in ink.
+#[test]
+fn a_knot_after_a_gather() {
+    assert_equivalent(
+        parse("- (l) == foo ==\nhi\n- - = bar\nyo\n"),
+        cst!(SOURCE_FILE {
+            GATHER {
+                GATHER_DASHES
+                LABEL {
+                    IDENTIFIER
+                }
+            }
+            KNOT_DEF {
+                KNOT_HEADER {
+                    IDENTIFIER
+                }
+                KNOT_BODY {
+                    CONTENT_LINE {
+                        MIXED_CONTENT {
+                            TEXT
+                        }
+                    }
+                    GATHER {
+                        GATHER_DASHES
+                    }
+                    STITCH_DEF {
+                        STITCH_HEADER {
+                            IDENTIFIER
+                        }
+                        STITCH_BODY {
+                            CONTENT_LINE {
+                                MIXED_CONTENT {
+                                    TEXT
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }),
+    );
+}
+
+fn headers(src: &str) -> usize {
+    let parse = parse(src);
+    assert_eq!(src, parse.syntax().text().to_string());
+    let kinds = [SyntaxKind::KNOT_HEADER, SyntaxKind::STITCH_HEADER];
+    let nodes = parse.syntax().descendants();
+    nodes.filter(|node| kinds.contains(&node.kind())).count()
+}
+
+#[test]
+fn a_header_right_after_the_dash() {
+    for (src, count) in [
+        ("-== foo\nhi\n-= bar\n", 2),
+        ("--===foo===\n", 1),
+        ("-= 3\n+= foo\n", 0),
+    ] {
+        assert_eq!(headers(src), count, "{src}");
+        assert!(parse(src).errors().is_empty(), "{src}");
+    }
+    assert_ne!(parse("{x:\n-== foo\n}\n").errors(), []);
+}
+
+#[test]
+fn equals_signs_that_are_text() {
+    for src in [
+        "= 3\n",
+        "a\n= 3 b\n= {x}\n= \\x\n= = foo\n=> foo\n",
+        "- = 3\n- =\n- = = foo\n- => foo\n- a == foo\n",
+        "* == foo\n* = bar\n- * == foo\n* [a] == foo\n",
+        "{x:\n= 3\n- else: = 3\n}\n",
+        "{x:\n- 1: = 3\n= 3\n- a == foo\n}\n",
+        "{x: == foo}\n",
+    ] {
+        assert_eq!(headers(src), 0, "{src}");
+        assert!(parse(src).errors().is_empty(), "{src}");
+    }
+}
+
+/// In ink a lone `=` is text. Here it's a stitch that has no name yet.
+#[test]
+fn a_lone_equals_sign_is_a_stitch() {
+    for src in ["=\n", "a\n= \nb\n", "a\n=", "= // c\n"] {
+        assert_eq!(headers(src), 1, "{src}");
+        assert!(!parse(src).errors().is_empty(), "{src}");
+    }
+}
+
+/// ink has no knots in a `{…}` block, so it refuses these.
+#[test]
+fn no_header_at_the_start_of_a_branch() {
+    for src in [
+        "{x:\n- == foo\nyes\n}\n",
+        "{x:\n- 1: a\n- === foo ===\n}\n",
+        "{x:\n- 1: == foo\n}\n",
+        "{x:\n- else: = foo\n}\n",
+        "{\n- = function foo()\n}\n",
+        "{stopping:\n- a\n- =foo\n}\n",
+        "{x:\n  a\n- == 3\n}\n",
+    ] {
+        let parse = parse(src);
+        let errors: Vec<_> = parse.errors().iter().map(|e| e.message.as_str()).collect();
+        let expected = "a knot or stitch can't start inside a `{…}` block";
+        assert_eq!(errors, [expected], "{src}");
+        assert_eq!(headers(src), 0, "{src}");
+    }
+}

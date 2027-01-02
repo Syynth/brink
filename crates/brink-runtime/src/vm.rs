@@ -3290,9 +3290,13 @@ fn end_tag(
     // This happens in sequences: non-first branches start with `/#`
     // to close the *previous* branch's tag, but on a fresh visit
     // there's nothing to close. Silently skip in that case.
+    let has_space = flow.output.capture_has_space();
     let Some(mut tag) = flow.output.end_capture(program, line_tables, resolver) else {
         return;
     };
+    // As in ink, a line has no tag for a `#` with nothing after it, but a
+    // choice has an empty one. A space is enough, as in `# {x} # b` (#3977).
+    let blank = tag.is_empty() && !has_space;
     crate::output::tidy_tag(&mut tag);
     flow.in_tag = false;
     note_effect_tag(flow, program);
@@ -3303,8 +3307,8 @@ fn end_tag(
     } else if flow.output.in_fragment_capture() {
         // Inside a fragment — associate with the fragment so the
         // consumer (e.g. BeginChoice) can pull them out.
-        flow.output.push_fragment_tag(tag);
-    } else {
+        flow.output.push_fragment_tag(tag, blank);
+    } else if !blank {
         // Top-level output — associate with the current line.
         flow.output.push_tag(tag);
     }

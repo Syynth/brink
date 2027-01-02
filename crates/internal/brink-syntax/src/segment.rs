@@ -22,9 +22,13 @@
 //! - That holds in a `{…}` as well: ink has no header there, so its `}` is
 //!   missing, and the header ends it (`Parser::up_to_header`, #3942).
 //! - `EQ_EQ` at the start of a line opens a knot (`at_knot`); a single `EQ`
-//!   whose next non-trivia token is neither `EQ` nor `GT` opens a
-//!   top-level stitch (`at_stitch`) — only until the first knot, after
-//!   which stitch headers are internal to their knot's segment.
+//!   with a name after it, or nothing at all, opens a top-level stitch
+//!   (`at_stitch`) — only until the first knot, after which stitch headers are
+//!   internal to their knot's segment.
+//! - A header after the dashes of a gather, as in `- == foo`, never splits:
+//!   segments are put back together by the line (#3966). Its knot or stitch
+//!   stays in the segment before it, and if that is the first knot, so does
+//!   the rest of the file.
 //! - A segment's range extends **backward over the contiguous `///`
 //!   doc-comment block** preceding its header, mirroring
 //!   `collect_doc_lines` in `brink-ir`'s lowering (walk back over
@@ -37,6 +41,7 @@ use rowan::{TextRange, TextSize};
 
 use crate::SyntaxKind;
 use crate::lexer::lex;
+use crate::parser::{is_contextual, starts_stitch};
 
 /// What a [`Segment`] covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -132,6 +137,23 @@ pub fn segment_file(source: &str) -> Vec<Segment> {
                     i += 1;
                     continue;
                 }
+                SyntaxKind::MINUS => {
+                    i += gather_len(&tokens[i..]);
+                    let is_header = match tokens.get(i).map(|token| token.0) {
+                        Some(SyntaxKind::EQ_EQ) => true,
+                        Some(SyntaxKind::EQ) => at_stitch_lookahead(&tokens, i),
+                        _ => false,
+                    };
+                    // Before the first knot, a header here decides whether the
+                    // stitches after it are top-level ones. In a `{…}` it's an
+                    // error and not a header, which only the parser knows. So
+                    // the rest of the file is one segment.
+                    if is_header && !seen_knot {
+                        break;
+                    }
+                    at_line_start = false;
+                    continue;
+                }
                 // Any other token starts an ordinary statement/line.
                 _ => at_line_start = false,
             }
@@ -192,17 +214,33 @@ fn tokens_as_parsed(source: &str) -> Vec<(SyntaxKind, &str)> {
         .collect()
 }
 
-/// The `at_stitch` mirror: the next non-trivia token after the `EQ` is
-/// neither `EQ` (a `= =` run is not a stitch) nor `GT` (`=>`).
+/// The `at_stitch` mirror: the next non-trivia token after the `EQ`
+/// decides.
 fn at_stitch_lookahead(tokens: &[(SyntaxKind, &str)], eq_idx: usize) -> bool {
     let mut j = eq_idx + 1;
     while j < tokens.len() && tokens[j].0.is_trivia() {
         j += 1;
     }
-    !matches!(
-        tokens.get(j).map(|t| t.0),
-        Some(SyntaxKind::EQ | SyntaxKind::GT)
-    )
+    starts_stitch(tokens.get(j).map_or(SyntaxKind::EOF, |t| t.0))
+}
+
+/// How many tokens come before the first one after the dashes of a gather and
+/// its label.
+fn gather_len(tokens: &[(SyntaxKind, &str)]) -> usize {
+    let mut words = (0..tokens.len()).filter(|&i| !tokens[i].0.is_trivia());
+    let mut next = || {
+        let end = (tokens.len(), SyntaxKind::EOF);
+        words.next().map_or(end, |i| (i, tokens[i].0))
+    };
+    let mut first = next();
+    while first.1 == SyntaxKind::MINUS {
+        first = next();
+    }
+    let (name, close) = (next(), next());
+    let is_label = first.1 == SyntaxKind::L_PAREN
+        && (name.1 == SyntaxKind::IDENT || is_contextual(name.1))
+        && close.1 == SyntaxKind::R_PAREN;
+    if is_label { next().0 } else { first.0 }
 }
 
 /// Extend a header boundary backward over the contiguous `///` doc block

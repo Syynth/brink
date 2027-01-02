@@ -2,7 +2,7 @@
 
 use brink_ir::doc_extended_start;
 use brink_ir::source_tools::{Inside, Level, Region, line_start};
-use brink_syntax::{SyntaxKind, SyntaxNode};
+use brink_syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
 use rowan::{GreenNode, TextRange, TextSize};
 
 /// A knot or stitch goes on until the next header, or the docs of that.
@@ -21,7 +21,18 @@ pub(crate) fn region(source: &str, tree: &GreenNode, declaration: TextRange) -> 
     }
     let range = node.text_range();
     // The blanks before a header are in the node above it.
-    let header = |at| size(doc_extended_start(source, line_start(source, at).into()));
+    let header = |at| {
+        // The dash in `- == foo` belongs to what is above it, and docs above
+        // the dash do too.
+        let before = root.token_at_offset(at).left_biased();
+        let after_dash = std::iter::successors(before, SyntaxToken::prev_token)
+            .find(|it| !it.kind().is_trivia())
+            .is_some_and(|it| it.kind() != SyntaxKind::NEWLINE);
+        if after_dash {
+            return Some(at);
+        }
+        size(doc_extended_start(source, line_start(source, at).into()))
+    };
     let start = header(range.start())?;
     let end = if usize::from(range.end()) < source.len() {
         header(range.end())?
@@ -79,6 +90,22 @@ pub(crate) fn relevel(text: &str, from: Level, to: Level) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The dash in `- == foo` belongs to what is above it.
+    #[test]
+    fn a_region_starts_after_the_dash() {
+        let source = "== a\n/// Doc.\n- = b\nx\n= c\n- (l) == d\ny\n";
+        let tree = brink_syntax::parse(source).green().clone();
+        let lines = |name: &str| {
+            let at = TextSize::try_from(source.find(name)?).ok()?;
+            let region = region(source, &tree, TextRange::at(at, TextSize::from(1)))?;
+            Some(&source[region.lines])
+        };
+        assert_eq!(lines("a\n"), source.strip_suffix("== d\ny\n"));
+        assert_eq!(lines("b\n"), Some("= b\nx\n"));
+        assert_eq!(lines("c\n"), Some("= c\n- (l) "));
+        assert_eq!(lines("d\n"), Some("== d\ny\n"));
+    }
 
     #[test]
     fn a_header_keeps_its_params_and_docs() {

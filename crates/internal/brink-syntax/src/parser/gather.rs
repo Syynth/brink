@@ -39,6 +39,13 @@ pub(crate) fn gather_line(p: &mut Parser<'_, '_>) {
         return;
     }
 
+    // So is a header: in ink, `- == foo` starts the knot `foo`.
+    if p.reads_as_header() {
+        p.start_header();
+        p.finish_node();
+        return;
+    }
+
     // Inline choice on the same line (e.g. `- * hello`)
     if matches!(p.current(), STAR | PLUS) {
         super::choice::choice(p);
