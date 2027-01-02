@@ -14,11 +14,12 @@ use brink_compiler::{AnalysisOptions, Dialect};
 use brink_runtime::{DotNetRng, Step, Story};
 
 pub(super) fn play(name: &str, source: &str) -> String {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+
     let options = AnalysisOptions {
         dialect: Dialect::Brink,
         ..AnalysisOptions::default()
     };
-    static NEXT: AtomicU32 = AtomicU32::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("brink-visits-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create a folder");
