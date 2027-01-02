@@ -272,12 +272,15 @@ impl OutputBuffer {
 
     /// Push a tag onto the current fragment being captured: into the list a
     /// choice reads, and in its place among the parts, where it finds its
-    /// line when the fragment ends up inside one (#3791).
-    pub fn push_fragment_tag(&mut self, tag: String) {
+    /// line when the fragment ends up inside one (#3791). A choice keeps a tag
+    /// with nothing in it (`blank`), and a line doesn't (#3977).
+    pub fn push_fragment_tag(&mut self, tag: String, blank: bool) {
         if let Some(pending) = self.fragment_pending_tags.last_mut() {
             pending.push(tag.clone());
         }
-        self.push_part(OutputPart::Tag(tag));
+        if !blank {
+            self.push_part(OutputPart::Tag(tag));
+        }
     }
 
     /// Read access to a finalized fragment's tags.
@@ -353,7 +356,7 @@ mod tests {
         buf.push_text("outer-a");
         buf.begin_fragment();
         buf.push_text("inner");
-        buf.push_fragment_tag("t".to_string());
+        buf.push_fragment_tag("t".to_string(), false);
         let inner = buf.end_fragment().expect("inner capture open");
         buf.push_text("outer-b");
         let outer = buf.end_fragment().expect("outer capture open");

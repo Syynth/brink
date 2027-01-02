@@ -1,0 +1,91 @@
+{
+  "steps": [
+    {
+      "text": "",
+      "tags": [],
+      "outcome": {
+        "Choices": {
+          "presented": [
+            {
+              "text": "A",
+              "index": 0,
+              "tags": [
+                ""
+              ]
+            },
+            {
+              "text": "B",
+              "index": 1,
+              "tags": [
+                "",
+                "b"
+              ]
+            },
+            {
+              "text": "C",
+              "index": 2,
+              "tags": [
+                ""
+              ]
+            },
+            {
+              "text": "D",
+              "index": 3,
+              "tags": [
+                ""
+              ]
+            },
+            {
+              "text": "E",
+              "index": 4,
+              "tags": [
+                ""
+              ]
+            },
+            {
+              "text": "F",
+              "index": 5,
+              "tags": [
+                "",
+                "f"
+              ]
+            }
+          ],
+          "selected": 1
+        }
+      },
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "B\n",
+      "tags": [
+        "",
+        "b"
+      ],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "Next.\n",
+      "tags": [],
+      "outcome": "Ended",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    }
+  ],
+  "outcome": "Ended",
+  "choice_path": [
+    1
+  ],
+  "initial_state": {
+    "variables": {
+      "b": ""
+    },
+    "turn_index": 0
+  }
+}

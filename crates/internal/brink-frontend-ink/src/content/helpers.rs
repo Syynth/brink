@@ -279,8 +279,15 @@ pub(super) fn lower_tag(tag: &ast::Tag, scope: &LowerScope, sink: &mut impl Lowe
             }
         }
     }
-    // ink takes the space off a tag only at the end of the line.
-    let mid_line = scope.layout.is_ink()
+    // ink takes the space off a tag only at the end of the line. The runtime
+    // takes off the rest, so it only matters for a tag that can be empty: in
+    // `# {x} # b`, the space is why ink has a first tag (#3977).
+    let is_text = |part: &ContentPart| match part {
+        ContentPart::Text(t) => !brink_ir::hir::spacing::is_blank(t),
+        _ => false,
+    };
+    let only_values = !parts.is_empty() && !parts.iter().any(is_text);
+    let mid_line = (scope.layout.is_ink() || only_values)
         && std::iter::successors(tag.syntax().last_token(), rowan::SyntaxToken::next_token)
             .skip(1)
             .find(|t| !brink_ir::hir::spacing::is_blank(t.text()))

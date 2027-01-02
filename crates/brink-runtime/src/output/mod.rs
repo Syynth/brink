@@ -1177,7 +1177,7 @@ impl OutputBuffer {
             match part {
                 // A fragment being captured lists its tags too.
                 OutputPart::Tag(tag) if self.capture_depth == 0 && self.fragment_depth > 0 => {
-                    self.push_fragment_tag(tag);
+                    self.push_fragment_tag(tag, false);
                 }
                 part => self.push_printed(part, function),
             }
@@ -1307,6 +1307,16 @@ impl OutputBuffer {
         if let Some(i) = self.open.iter().rposition(is_it) {
             self.open.remove(i);
         }
+    }
+
+    /// Whether a space was printed into the capture that is open, even one that
+    /// [`end_capture`](Self::end_capture) leaves out.
+    pub(crate) fn capture_has_space(&self) -> bool {
+        self.capture
+            .iter()
+            .rev()
+            .take_while(|part| !matches!(part, OutputPart::Checkpoint))
+            .any(|part| matches!(part, OutputPart::Spring))
     }
 
     /// End the most recent capture: drain from the last checkpoint in the

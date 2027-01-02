@@ -86,6 +86,33 @@ fn a_call_that_returns_an_empty_string_makes_a_blank_line() {
     }
 }
 
+/// As in ink, a `#` with nothing after it is a tag on a choice and not on a line
+/// (#3977).
+#[test]
+fn an_empty_tag_is_only_on_a_choice() {
+    let story = |body: &str| {
+        load(
+            "story.brink",
+            &format!("flow main() {{\n{body}  -> END\n}}\n"),
+        )
+    };
+    let mut lines = story("  a #\n  b # # c\n  #\n  d\n");
+    for (text, tags) in [("a\n", vec![]), ("b\n", vec!["c"]), ("d\n", vec![])] {
+        let step = lines.continue_single().expect("runtime");
+        assert!(
+            matches!(&step, Step::Line(line) if line.text == text && line.tags == tags),
+            "{text:?} {tags:?}: {step:?}"
+        );
+    }
+    let step = story("  {?\n  * a #\n  }\n")
+        .continue_single()
+        .expect("runtime");
+    assert!(
+        matches!(&step, Step::Choices(choices) if choices[0].tags == [""]),
+        "{step:?}"
+    );
+}
+
 /// The pieces of the line are in the saved transcript like any others.
 #[test]
 fn a_saved_transcript_keeps_the_lines() {
