@@ -884,4 +884,18 @@ This is about the numbers you write: in an expression, or as the value of a
 it only works for `.ink` files. `.brink` is a different language, where every
 file is a module of its own, so its contents can't be put into an ink story.",
     ),
+    (
+        DiagnosticCode::E202,
+        "An `INCLUDE` puts another file's text, knots and variables into the story, so the
+story can't be checked or played without that file.
+
+`INCLUDE` paths start at the folder of the story's main file, whichever file the
+`INCLUDE` is in. So in a story whose main file is `main.ink`, `chapters/one.ink`
+includes `chapters/two.ink` with `INCLUDE chapters/two.ink`.",
+    ),
+    (
+        DiagnosticCode::E203,
+        "An `INCLUDE` is replaced by the other file's contents. If that file includes this
+one again, there is no end to it. Each `INCLUDE` in the circle gets this error.",
+    ),
 ];
