@@ -101,7 +101,7 @@ fn duplicate(
 }
 
 /// What an author calls it.
-fn word(kind: SymbolKind) -> &'static str {
+pub(crate) fn word(kind: SymbolKind) -> &'static str {
     match kind {
         SymbolKind::Knot => "knot",
         SymbolKind::Stitch => "stitch",

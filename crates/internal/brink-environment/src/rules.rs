@@ -65,6 +65,7 @@ pub fn checks_for(rules: RuleSet, opts: &AnalysisOptions) -> Checks {
             reserved_names: false,
             effects: false,
             names_per_module: false,
+            one_kind_per_name: true,
             words: Words::INK,
             strict_types: if strict {
                 StrictTypes::Unavailable
@@ -81,6 +82,7 @@ pub fn checks_for(rules: RuleSet, opts: &AnalysisOptions) -> Checks {
             reserved_names: true,
             effects: true,
             names_per_module: true,
+            one_kind_per_name: false,
             words: Words::INK,
             strict_types: if strict {
                 StrictTypes::On
@@ -100,6 +102,7 @@ pub fn checks_for(rules: RuleSet, opts: &AnalysisOptions) -> Checks {
             reserved_names: true,
             effects: true,
             names_per_module: true,
+            one_kind_per_name: false,
             words: Words::NATIVE,
             strict_types: StrictTypes::On,
         },

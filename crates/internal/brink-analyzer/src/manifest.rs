@@ -112,6 +112,7 @@ pub fn merge_manifests_with_modules(
 ) -> (SymbolIndex, Vec<Diagnostic>) {
     let mut index = SymbolIndex::default();
     let mut diagnostics = crate::duplicates::check(files, modules, stories);
+    diagnostics.extend(crate::name_clashes::check(files, stories));
     let mut aliases = Vec::new();
     let names_per_module: BTreeSet<FileId> = files
         .iter()

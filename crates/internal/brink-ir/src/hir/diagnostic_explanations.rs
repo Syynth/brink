@@ -974,4 +974,25 @@ of the story goes into it.
 It is a `Warning`, overridable through `[lints]`: the story still compiles, and
 brink plays it in its own way.",
     ),
+    (
+        DiagnosticCode::E206,
+        r#"In ink, these can't have the same name:
+
+- a knot, and anything else
+- a `LIST` or one of its items, and anything else
+- a `VAR`, and a stitch, label, parameter or `~ temp`
+- a parameter or `~ temp`, and a stitch or label anywhere in its knot
+- a label in a stitch, and a stitch or label that stands directly in the knot
+- a label at the top of the story, and a label, parameter or `~ temp` in a knot
+- two parameters or `~ temp`s of the same knot or stitch
+
+An `EXTERNAL` function can have the name of something else.
+
+It is an error, but one that `[lints]` can turn off. brink can tell by the line
+what the name stands for, and plays the story: after `->` it is the knot, and in
+a `{…}` it is the variable. A parameter or `~ temp` comes before a `VAR`.
+
+Only stories in plain ink are checked (`dialect = "strict-ink"`, which is the
+default). With `dialect = "brink"`, and in `.brink`, these names are fine."#,
+    ),
 ];

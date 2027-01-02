@@ -31,6 +31,7 @@ mod manifest;
 mod map_keys;
 mod markup_check;
 mod modules;
+mod name_clashes;
 mod native_admission;
 mod native_choice_dead_end;
 mod no_world_reads;
@@ -142,6 +143,7 @@ pub mod test_support {
         reserved_names: false,
         effects: false,
         names_per_module: false,
+        one_kind_per_name: true,
         words: Words::INK,
         strict_types: StrictTypes::Off,
     };
@@ -155,6 +157,7 @@ pub mod test_support {
         reserved_names: true,
         effects: true,
         names_per_module: true,
+        one_kind_per_name: false,
         words: Words::INK,
         strict_types: StrictTypes::On,
     };
@@ -173,6 +176,7 @@ pub mod test_support {
         reserved_names: true,
         effects: true,
         names_per_module: true,
+        one_kind_per_name: false,
         words: Words::NATIVE,
         strict_types: StrictTypes::On,
     };

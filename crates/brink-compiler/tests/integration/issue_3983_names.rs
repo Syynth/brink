@@ -1,6 +1,6 @@
 //! A name that is there twice. ink refuses such a story, and so does brink,
-//! but brink can play it. So `E023` and `E026` can be turned off (#3983), and
-//! each story here is played that way too.
+//! but brink can play it. So `E023`, `E026` and `E206` can be turned off
+//! (#3983), and each story here is played that way too.
 
 #![allow(clippy::unwrap_used)]
 
@@ -10,9 +10,9 @@ use std::sync::Arc;
 use brink_compiler::{AnalysisOptions, CompileError, CompileOutput, DiagnosticCode, LintLevel};
 use brink_runtime::{DotNetRng, Step, Story};
 
-use DiagnosticCode::{E023, E026};
+use DiagnosticCode::{E023, E026, E206};
 
-const OFF: [DiagnosticCode; 2] = [E023, E026];
+const OFF: [DiagnosticCode; 3] = [E023, E026, E206];
 
 /// Compiles the first file, with these codes as warnings.
 fn compile(files: &[(&str, &str)], warn: &[DiagnosticCode]) -> Result<CompileOutput, CompileError> {
@@ -136,4 +136,151 @@ fn a_name_from_an_included_file() {
     let main = "INCLUDE b.ink\nVAR x = 1\n{x}\n-> END\n";
     let found = errors(&[("main.ink", main), ("b.ink", "VAR x = 2\n")]);
     assert_eq!(found, ["E023 duplicate variable definition: `x`"]);
+}
+
+/// Each is one that ink refuses too.
+#[test]
+fn one_name_for_two_kinds_of_things() {
+    for (source, error, text) in [
+        (
+            "VAR foo = 1\n{foo}\n-> foo\n== foo\nx\n-> END\n",
+            "variable `foo` has the name of a knot",
+            "1\nx\n",
+        ),
+        (
+            "CONST foo = 1\n{foo}\n-> foo\n== foo\nx\n-> END\n",
+            "constant `foo` has the name of a knot",
+            "1\nx\n",
+        ),
+        (
+            "LIST foo = (a)\n{foo}\n-> foo\n== foo\nx\n-> END\n",
+            "list `foo` has the name of a knot",
+            "a\nx\n",
+        ),
+        (
+            "LIST l = (foo)\n{l}\n-> foo\n== foo\nx\n-> END\n",
+            "list item `foo` has the name of a knot",
+            "foo\nx\n",
+        ),
+        (
+            "LIST l = a\nVAR a = 2\n{a}\n-> END\n",
+            "variable `a` has the name of a list item",
+            "2\n",
+        ),
+        (
+            "VAR l = 1\n-> k\n== k\n- (l) x\n-> END\n",
+            "label `l` has the name of a variable",
+            "x\n",
+        ),
+        (
+            "-> k\n== k\n-> b\n= b\nx\n-> END\n== b\ny\n-> END\n",
+            "stitch `b` has the name of a knot",
+            "x\n",
+        ),
+        (
+            "-> k\n== k\n- (k) x\n-> END\n",
+            "label `k` has the name of a knot",
+            "x\n",
+        ),
+        (
+            "-> k.s\n== k\n- (l) x\n-> END\n= s\n- (l) y\n-> END\n",
+            "label `l` has the name of another label",
+            "y\n",
+        ),
+        (
+            "-> k.s\n== k\n= s\n- (t) y\n-> END\n= t\nx\n-> END\n",
+            "label `t` has the name of a stitch",
+            "y\n",
+        ),
+        (
+            "- (l) x\n-> k\n== k\n- (l) y\n-> END\n",
+            "label `l` has the name of another label",
+            "x\ny\n",
+        ),
+    ] {
+        let error = format!("E206 {error}");
+        assert_eq!(errors(&[("main.ink", source)]), [error], "{source}");
+        assert_eq!(play(&[("main.ink", source)], &OFF), text, "{source}");
+    }
+}
+
+#[test]
+fn a_parameter_or_temp_with_a_name_that_is_taken() {
+    for (source, error, text) in [
+        (
+            "VAR x = 1\n-> k(2)\n== k(x)\n{x}\n-> END\n",
+            "parameter `x` has the name of a variable",
+            "2\n",
+        ),
+        (
+            "VAR x = 1\n-> k\n== k\n~ temp x = 2\n{x}\n-> END\n",
+            "temp `x` has the name of a variable",
+            "2\n",
+        ),
+        (
+            "-> k(1)\n== k(x)\n~ temp x = 2\n{x}\n-> END\n",
+            "temp `x` is already declared here",
+            "2\n",
+        ),
+        (
+            "~ temp x = 1\n{x}\n~ temp x = 2\n{x}\n-> END\n",
+            "temp `x` is already declared here",
+            "1\n2\n",
+        ),
+        (
+            "-> k(1)\n== k(t)\n{t}\n-> END\n= s\n- (t) x\n-> END\n",
+            "parameter `t` has the name of a label",
+            "1\n",
+        ),
+        (
+            "-> k.u\n== k\n= s\n- (t) x\n-> END\n= u\n~ temp t = 2\n{t}\n-> END\n",
+            "temp `t` has the name of a label",
+            "2\n",
+        ),
+        (
+            "- (t) x\n-> k\n== k\n~ temp t = 2\n{t}\n-> END\n",
+            "temp `t` has the name of a label",
+            "x\n2\n",
+        ),
+    ] {
+        let error = format!("E206 {error}");
+        assert_eq!(errors(&[("main.ink", source)]), [error], "{source}");
+        assert_eq!(play(&[("main.ink", source)], &OFF), text, "{source}");
+    }
+    // The main file and what it includes are one place.
+    let main = "~ temp x = 1\nINCLUDE b.ink\n{x}\n-> END\n";
+    let found = errors(&[("main.ink", main), ("b.ink", "~ temp x = 2\n")]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0], "E206 temp `x` is already declared here");
+}
+
+/// Each is fine in ink.
+#[test]
+fn names_that_can_be_the_same() {
+    for source in [
+        "EXTERNAL v(x)\nVAR v = 1\n{v}\n-> END\n",
+        "LIST a = x, y\nLIST b = x, z\n{a.x}{b.x}\n-> END\n",
+        "-> k\n== k\n~ temp t = 1\n-> s\n= s\n~ temp t = 2\n{t}\n-> END\n",
+        "-> k(1)\n== k(t)\n{t}\n-> s(2)\n= s(t)\n{t}\n-> END\n",
+        "-> k\n== k\n-> s\n= s\n- (l) x\n-> u\n= u\n- (l) y\n-> END\n",
+        "-> a\n== a\n= s\nx\n-> b\n== b\n= s\ny\n-> END\n",
+        "- (t) x\n-> k\n== k\n= t\ny\n-> END\n",
+        "CONST c = 1\n-> k\n== k\n- (c) x\n-> END\n",
+    ] {
+        assert_eq!(errors(&[("main.ink", source)]), [""; 0], "{source}");
+    }
+}
+
+/// With `dialect = "brink"`, a story isn't for ink's own compiler.
+#[test]
+fn only_plain_ink_is_checked() {
+    let source = "VAR x = 1\n-> k(2)\n== k(x: int)\n{x}\n-> END\n";
+    let options = AnalysisOptions {
+        dialect: brink_compiler::Dialect::Brink,
+        ..AnalysisOptions::default()
+    };
+    let output =
+        brink_compiler::compile_with_options("main.ink", |_| Ok(source.to_owned()), options);
+    let warnings = output.unwrap().warnings;
+    assert!(warnings.is_empty(), "{warnings:?}");
 }

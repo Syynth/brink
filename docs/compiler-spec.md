@@ -372,7 +372,7 @@ Key semantics from the reference C# ink implementation relevant to compilation:
 
 ## Diagnostic Codes
 
-Every diagnostic the compiler can emit has a stable code (`E001`–`E205`, with
+Every diagnostic the compiler can emit has a stable code (`E001`–`E206`, with
 `E177` reserved and unused) and a
 per-code reference file under [`docs/diagnostics/`](diagnostics/) with a summary,
 explanation, minimal repro, and fix guidance. `DiagnosticCode::as_str` /
@@ -610,6 +610,7 @@ through the real native driver.
 | [`E203`](diagnostics/E203.md) | `INCLUDE`s that go around in a circle. Raised on each one, by the live project |
 | [`E204`](diagnostics/E204.md) | A `use` of another of the author's files in a `.brink` file with no `brink.toml` above it, which is a project by itself. Raised by the live project |
 | [`E205`](diagnostics/E205.md) | A `{…}` over several lines inside an ink tag. ink ends the tag inside the block, and brink after it (#3952). Warning, `[lints]`-overridable. |
+| [`E206`](diagnostics/E206.md) | In `.ink`, one name for two kinds of things, such as a `VAR` and a knot, as in ink's `CheckForNamingCollisions`. `Error` by default, `[lints]`-overridable. See "Compat-deny diagnostics" below. |
 
 ## Compat-deny diagnostics
 
@@ -674,6 +675,10 @@ not a judgment call made once at admission time and never re-checked.
   (RULED 2027-01-02, #3983). The story plays with the last value of a variable,
   and with the items of both lists. Two knots, stitches or labels with the same
   name ([`E022`](diagnostics/E022.md)) can't play, so that is a hard error.
+- [`E206`](diagnostics/E206.md) — in `.ink`, one name for two kinds of things,
+  such as a `VAR` and a knot (RULED 2027-01-02). brink tells by the line what
+  the name stands for. Only checked with `dialect = "strict-ink"`
+  (`Checks::one_kind_per_name`).
 - [`E194`](diagnostics/E194.md) — a knot's `~ temp` is not visible from its
   stitches in ink (split out of `E193`'s former shape 4, PR #3369's review):
   brink's `lir::lower::temps::alloc_temps` shares one call frame across a
