@@ -12,38 +12,23 @@ publish = false
 build = "build.rs"
 
 [dependencies]
-brink-frontend-native = { workspace = true }
 brink-runtime = { workspace = true, features = ["testing"] }
 brink-format = { workspace = true, features = ["inkt"] }
-# `test-util` (issue #2168): this crate IS test/bench tooling — `corpus.rs`
-# and the `compile_bench`/`inkb_hashes` bins compile fixture ink source
-# straight off disk via the legacy closure/path entry points, bypassing
-# `brink_compiler::project::compile` (#1306, the production road)
-# on purpose. A normal (non-dev) dependency since those bins need it
-# unconditionally, not just under a test target.
-brink-compiler = { workspace = true, features = ["test-util"] }
-# For the compile_bench bin (#498): stage-level timing through the production
-# driver's own seams (discover / analyze / diagnostics / LIR / codegen).
-brink-driver = { workspace = true }
+brink-compiler = { workspace = true }
 brink-ir = { workspace = true }
-brink-codegen-inkb = { workspace = true }
 # For `ink_json`: ink JSON output, to check ink's container layout against
 # ink's own compiler.
 brink-codegen-json = { workspace = true }
 brink-json = { workspace = true }
-# For `corpus::explore_from_brink_native` (first-light, #1106): the native
-# `.brink` frontend, composed by hand (no `brink-db`/salsa, no INCLUDE
-# graph) — see that function's doc for why this is the honest minimal path.
-brink-syntax-native = { workspace = true }
 # For the editor_session_bench bin (#529): drives ProjectDb directly and
 # reads its salsa memo-table snapshot. `memory-introspection` is brink-db's
 # explicit opt-in to salsa's `salsa_unstable` introspection surface (see that
 # crate's Cargo.toml) — no other consumer in the workspace enables it.
 brink-db = { workspace = true, features = ["memory-introspection"] }
-# For the compile_bench bin's synthetic strict-mode warm run (issue #632 /
-# FG-3): `AnalysisOptions`/`Dialect`/`TypePolicy` to configure `types =
-# strict` on the persistent db before the edit loop.
+# For the compile_bench bin: which definitions have a type to work out.
 brink-analyzer = { workspace = true }
+# For `OptionOverrides`, which is how a compile is given its settings.
+brink-environment = { workspace = true }
 # For the ide_bench bin, which measures an editor's queries, and the tests of
 # the fixes and the formatters.
 brink-ide = { workspace = true }
@@ -51,22 +36,6 @@ brink-ide = { workspace = true }
 # #1433) every recursive traversal in the workspace routes through, instead
 # of each one hand-rolling a `read_dir` recursion.
 brink-source-tree = { workspace = true }
-# `corpus::compile_via_environment` (issue #2223's parallel gate): the real
-# production compile entry point (`brink_compiler::project::compile`,
-# #1306) alongside this crate's existing `compile_path`-based helpers, which
-# all bypass `Environment` (and its stdlib mount, #2080) entirely. A normal
-# (non-dev) dependency because `src/corpus.rs` calls it unconditionally, not
-# just from a test target — the same reasoning as `brink-compiler` above.
-brink-environment = { workspace = true }
-# `corpus::run_native_transcript` (issue #2289): discovers a co-located
-# `brink.toml` (if any) the same way `brink_compiler::project::open`
-# already does, so a `.brink` fixture that needs `[project] conventions`
-# configured (e.g. a conventions module claiming its own file's prose) gets
-# the SAME options on both this crate's `compile_path`-based road and the
-# `Environment`-based one `environment_parallel_gate.rs` compares it
-# against — without this, the two roads would diverge on any fixture that
-# added a `brink.toml` only the `Environment` road would ever read.
-brink-project-config = { workspace = true }
 # `trace::line_identity_diff` (issue #3376): the translation-identity half of
 # the equivalence oracle (`docs/observable-semantics-spec.md` §2.2) diffs the
 # line tables through the REAL exporter — the same `export_lines` XLIFF units
@@ -90,6 +59,9 @@ thiserror = { workspace = true }
 toml = { workspace = true }
 
 [dev-dependencies]
+brink-codegen-inkb = { workspace = true }
+brink-frontend-native = { workspace = true }
+brink-syntax-native = { workspace = true }
 brink-frontend-ink = { workspace = true }
 # The negative-control passes (`tests/integration/opt_negative_control.rs`). Enabled here
 # rather than in `[dependencies]` so nothing outside this crate's test build

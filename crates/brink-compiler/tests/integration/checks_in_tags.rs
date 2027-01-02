@@ -7,16 +7,16 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use brink_compiler::{AnalysisOptions, CompileError, Dialect};
+use brink_compiler::{CompileError, Dialect, OptionOverrides};
 use brink_ir::Severity;
 
 /// Each error's and warning's code, and what it points at.
 fn errors(dialect: Dialect, source: &str) -> Vec<(String, String)> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
 
-    let options = AnalysisOptions {
-        dialect,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(dialect),
+        ..OptionOverrides::default()
     };
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("brink-tags-{}-{n}", std::process::id()));

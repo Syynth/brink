@@ -46,13 +46,11 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use brink_analyzer::{AnalysisResult, Checks, ExternalCheckSeverity, StrictTypes, SymbolMeta};
+use brink_analyzer::{AnalysisResult, ExternalCheckSeverity, StrictTypes, SymbolMeta};
 use brink_format::DefinitionId;
 use brink_ir::{
     Diagnostic, DocBlock, FileId, HirFile, ResolutionMap, SymbolIndex, SymbolKind, SymbolManifest,
 };
-
-use brink_source_tree::Language;
 
 use crate::determinism::LookupSet;
 
@@ -477,8 +475,7 @@ fn expected_conventions_module(db: &dyn salsa::Database, project: ProjectInput) 
 /// renamed from `elements` by issue #2180); this is the db-direct seam that
 /// has both a file's real module identity ([`module_map_query`]'s native
 /// branch, `brink_environment::native_module_path`) and the resolved
-/// `AnalysisOptions` the pointer travels on. The member-set road
-/// ([`subset_analysis_query`]) asks this query too.
+/// `AnalysisOptions` the pointer travels on.
 ///
 /// Lazy in the same shape as [`await_purity_diagnostics_query`]/
 /// [`comparator_contract_diagnostics_query`]: a file with no declared claim
@@ -1502,114 +1499,4 @@ pub(crate) fn has_errors_in_closure_query(db: &dyn salsa::Database, project: Pro
     let (errors, _warnings) =
         super::partition_diagnostics(&inputs, &diagnostics, disable_all, &opts.lints);
     !errors.is_empty()
-}
-
-// ── Subset analysis (option A total, ruled 2026-08-24) ───────────────
-//
-// `brink-lsp` analyzes per PROJECT ROOT, and one db can hold several roots
-// (`ProjectDb::compute_projects` — each include-graph component of the ink
-// files, plus at most one native project). Subset-ness is load-bearing:
-// two unrelated stories in one workspace must not cross-contaminate as
-// duplicate-knot errors. This query is the retired
-// `brink_analyzer::analyze_with_modules` monolith's composition RELOCATED
-// into a member-set-keyed salsa query — same piece functions
-// (`symbol_index_with_modules` → per-file `ImportScope`/`resolve` →
-// `conventions_confinement_diagnostics_query` → `finish_analysis`), same
-// per-subset granularity the LSP always had, now memoized by set (a
-// no-change background pass costs a validation, not a re-analysis) and fed
-// by the per-file `lowered_query` memos instead of cloned-out inputs.
-//
-// The FULL-set case deliberately does NOT route here: the whole-project
-// chain (`analysis_query` and its FG-decomposed constituents) keeps its
-// epic-tuned incremental edges. This query exists for proper subsets only.
-//
-// `strict_inference` is passed `None`: the memoized `type_inference_query`
-// is whole-project, and reusing it for a subset would bleed cross-root
-// inference — `strict_diagnostics`' self-contained fallback runs inference
-// over the subset itself, matching the retired monolith's per-root
-// behavior exactly.
-
-/// A canonical (sorted, deduped) member set — the subset-analysis key.
-#[salsa::interned]
-pub(crate) struct MemberSet<'db> {
-    #[returns(ref)]
-    pub members: Vec<FileId>,
-}
-
-#[salsa::tracked(returns(ref))]
-pub(crate) fn subset_analysis_query<'db>(
-    db: &'db dyn salsa::Database,
-    project: ProjectInput,
-    set: MemberSet<'db>,
-) -> AnalysisResult {
-    let members = set.members(db);
-    let opts = project.analysis_options(db);
-    let (module_map, module_diags) = module_map_query(db, project);
-
-    // Member inputs in db file order (deterministic — the same order the
-    // retired `analysis_inputs_for` road produced), source files only.
-    let lowered: Vec<(SourceFile, &Arc<super::LoweredFile>)> = project
-        .files(db)
-        .iter()
-        .filter(|f| is_source_file(f.path(db)))
-        .filter(|f| members.binary_search(&f.file_id(db)).is_ok())
-        .map(|f| (*f, lowered_query(db, project, *f)))
-        .collect();
-    let files: Vec<(FileId, &HirFile, &SymbolManifest, Checks)> = lowered
-        .iter()
-        .map(|(f, l)| {
-            let checks = file_checks(db, project, *f);
-            (f.file_id(db), &l.hir, &l.manifest, checks)
-        })
-        .collect();
-
-    let manifest_inputs: Vec<(FileId, &SymbolManifest, Checks)> = files
-        .iter()
-        .map(|&(id, _hir, m, checks)| (id, m, checks))
-        .collect();
-    let (index, mut diagnostics) = brink_analyzer::symbol_index_with_modules(
-        &manifest_inputs,
-        module_map,
-        super::stories_query(db, project),
-    );
-
-    // The map's db-only diagnostics half, member-filtered — what the LSP's
-    // retired `fold_module_diagnostics` and the editor's retired
-    // `IdeSnapshot::analyze` each folded by hand (#1553).
-    diagnostics.extend(
-        module_diags
-            .iter()
-            .filter(|d| members.binary_search(&d.file).is_ok())
-            .cloned(),
-    );
-
-    let mut resolutions = brink_ir::ResolutionMap::new();
-    let mut scopes: BTreeMap<FileId, brink_analyzer::ImportScope> = BTreeMap::new();
-    for ((source, _), &(file_id, hir, manifest, _)) in lowered.iter().zip(&files) {
-        let is_ink = Language::of(source.path(db)) == Language::Ink;
-        let declared_module = match module_map.get(&file_id) {
-            Some(resolved) => resolved.declared.then(|| resolved.name.clone()),
-            None => hir.module.as_ref().map(|m| m.name.clone()),
-        };
-        let scope = brink_analyzer::ImportScope::new(declared_module, &hir.imports);
-        let story = super::include_graph_query(db, project).joined_with(file_id);
-        let root_temps = files
-            .iter()
-            .filter(|&&(other, ..)| is_ink && other != file_id && story.contains(&other))
-            .flat_map(|(_, hir, ..)| brink_ir::lir::root_temp_names(&hir.root_content))
-            .collect();
-        let (file_map, file_diags) =
-            brink_analyzer::resolve_with_root_temps(file_id, manifest, &index, &scope, &root_temps);
-        resolutions.extend(Arc::unwrap_or_clone(file_map));
-        diagnostics.extend(file_diags);
-        scopes.insert(file_id, scope);
-    }
-
-    for (file, _) in &lowered {
-        let found = conventions_confinement_diagnostics_query(db, project, *file);
-        diagnostics.extend(found.iter().cloned());
-    }
-
-    let host = opts.host_checks();
-    brink_analyzer::finish_analysis(&files, index, resolutions, diagnostics, host, None, &scopes)
 }

@@ -2356,9 +2356,9 @@ fn native_two_file_workspace_hover_keeps_the_db_backed_effect_row() {
 }
 
 /// Issue #1580 (RULED 2026-08-03): the LSP must discover *every* governing
-/// `brink.toml` in the workspace and give each its own project, applying
-/// `brink_driver::native_source_root` per project instead of once to
-/// `roots.first()` — editor extent must equal compile extent.
+/// `brink.toml` in the workspace and give each its own project, rather than
+/// one for the first folder that is open — editor extent must equal compile
+/// extent.
 ///
 /// The fixture plants **two independent copies** of the exact two-file
 /// native project `native_two_file_workspace_hover_keeps_the_db_backed_
@@ -2366,7 +2366,7 @@ fn native_two_file_workspace_hover_keeps_the_db_backed_effect_row() {
 /// `game/brink.toml`, one under `demo/brink.toml` — as *sibling*
 /// subdirectories of one opened workspace root that itself has no
 /// `brink.toml`. Neither sibling is an ancestor of the other, so
-/// `native_source_root`'s walk-*up*-from-the-first-root alone can never
+/// looking upward from the opened folder alone can never
 /// discover either one; before #1580 the LSP recognized no config at all
 /// here and fell back to the bare workspace root as the *single* native
 /// root, so `game/market/barter.brink` minted the module
@@ -2571,7 +2571,7 @@ fn hover_at(
 ///
 /// Two things had to be wrong for this to fail, and both are fixed here:
 /// the workspace scan enumerated `.ink` only, so `market/barter.brink` never
-/// entered the db at all; and `compute_projects` grouped by INCLUDE
+/// entered the db at all; and projects were told apart by INCLUDE
 /// reachability, which native has none of, so even once both files *were* in
 /// the db they were two disjoint single-file projects and `haggle` was not
 /// in `main.brink`'s navigation scope.

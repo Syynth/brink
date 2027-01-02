@@ -27,11 +27,11 @@
 
 #![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used)]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use brink_compiler::LintLevel;
-use brink_compiler::{AnalysisOptions, DiagnosticCode, Dialect};
+use brink_compiler::{DiagnosticCode, Dialect, OptionOverrides};
 use brink_runtime::{DotNetRng, Step, Story};
 
 fn compile(source: &str) -> brink_compiler::CompileOutput {
@@ -39,29 +39,21 @@ fn compile(source: &str) -> brink_compiler::CompileOutput {
 }
 
 /// Like [`compile`], but with one or more `[lints]`-equivalent overrides
-/// applied first — the CLI/API tier
-/// (`AnalysisOptions::apply_lint_overrides`), the same gate `--allow`/
-/// `--warn`/`--deny` go through. Panics (via `.expect`) if any override is
-/// rejected, since every call site here names a real, overridable code —
-/// see this file's crate-level `#![allow(clippy::expect_used)]`.
+/// applied first, as `--allow`/`--warn`/`--deny` do.
 fn compile_allowing(
     source: &str,
     overrides: &[(&str, LintLevel)],
 ) -> brink_compiler::CompileOutput {
     let files: HashMap<&str, &str> = HashMap::from([("main.ink", source)]);
-    let mut options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
-    };
-    let map: BTreeMap<String, LintLevel> = overrides
+    let lints = overrides
         .iter()
         .map(|(code, level)| ((*code).to_owned(), *level))
         .collect();
-    let warnings = options.apply_lint_overrides(&map, None);
-    assert!(
-        warnings.is_empty(),
-        "an override this test named was rejected: {warnings:?}"
-    );
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        lints,
+        ..OptionOverrides::default()
+    };
     brink_compiler::compile_with_options(
         "main.ink",
         |path| {
@@ -89,10 +81,10 @@ fn compile_with_debug_info(source: &str, emit_debug_info: bool) -> brink_compile
                 )
             })
         },
-        AnalysisOptions {
-            dialect: Dialect::Brink,
-            emit_debug_info,
-            ..AnalysisOptions::default()
+        OptionOverrides {
+            dialect: Some(Dialect::Brink),
+            debug_info: emit_debug_info,
+            ..OptionOverrides::default()
         },
     )
     .expect("compile should succeed — E193 is a warning, not an error")
@@ -116,9 +108,9 @@ fn compile_ink(source: &str) -> brink_compiler::CompileOutput {
                 )
             })
         },
-        AnalysisOptions {
-            dialect: Dialect::StrictInk,
-            ..AnalysisOptions::default()
+        OptionOverrides {
+            dialect: Some(Dialect::StrictInk),
+            ..OptionOverrides::default()
         },
     )
     .expect("compile should succeed")

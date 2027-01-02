@@ -18,7 +18,7 @@
 use std::collections::HashMap;
 
 use brink_compiler::LintLevel;
-use brink_compiler::{AnalysisOptions, DiagnosticCode, Dialect};
+use brink_compiler::{DiagnosticCode, Dialect, OptionOverrides};
 
 fn compile(source: &str) -> brink_compiler::CompileOutput {
     let files: HashMap<&str, &str> = HashMap::from([("main.ink", source)]);
@@ -32,9 +32,9 @@ fn compile(source: &str) -> brink_compiler::CompileOutput {
                 )
             })
         },
-        AnalysisOptions {
-            dialect: Dialect::Brink,
-            ..AnalysisOptions::default()
+        OptionOverrides {
+            dialect: Some(Dialect::Brink),
+            ..OptionOverrides::default()
         },
     )
     .expect("E195 is a warning, not an error — the story still compiles")
@@ -63,19 +63,11 @@ fn issue_repro_compiles_with_e195_warning() {
 #[test]
 fn e195_is_lints_overridable() {
     let files: HashMap<&str, &str> = HashMap::from([("main.ink", ISSUE_REPRO)]);
-    let mut options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        lints: [("E195".to_owned(), LintLevel::Allow)].into(),
+        ..OptionOverrides::default()
     };
-    let overrides: std::collections::BTreeMap<String, LintLevel> =
-        [("E195".to_owned(), LintLevel::Allow)]
-            .into_iter()
-            .collect();
-    let rejected = options.apply_lint_overrides(&overrides, None);
-    assert!(
-        rejected.is_empty(),
-        "E195 = \"allow\" should be a valid override, got rejections: {rejected:?}"
-    );
 
     let out = brink_compiler::compile_with_options(
         "main.ink",

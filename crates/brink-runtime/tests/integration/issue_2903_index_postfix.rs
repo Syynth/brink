@@ -40,13 +40,13 @@
 
 use std::collections::HashMap;
 
-use brink_compiler::{AnalysisOptions, Dialect};
+use brink_compiler::{Dialect, OptionOverrides};
 use brink_runtime::{DotNetRng, Step, Story};
 
-fn brink_options() -> AnalysisOptions {
-    AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+fn brink_options() -> OptionOverrides {
+    OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     }
 }
 

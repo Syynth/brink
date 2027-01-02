@@ -3,7 +3,7 @@
 //! `lir_lowering_query`'s inputs — not just `entry` and its transitive
 //! `INCLUDE` closure.
 //!
-//! `brink-driver::discover` (the CLI/oracle-corpus path) never produces this
+//! A compile of one story (the CLI/oracle-corpus path) never produces this
 //! shape: it only ever loads `entry` plus files it transitively `INCLUDE`s,
 //! so the fallback was always a no-op there (which is why narrowing it
 //! leaves the oracle corpus byte-identical). The shape the fallback actually

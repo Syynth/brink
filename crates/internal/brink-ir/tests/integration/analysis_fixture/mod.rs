@@ -4,8 +4,7 @@
 //!
 //! This existed as the production `brink_analyzer::analyze_with_modules`
 //! monolith until option A total (ruled 2026-08-24) deleted it — production
-//! analysis is `brink-db`'s salsa composition (`analysis_query` /
-//! `subset_analysis_query`), which derives module identity from file
+//! analysis is `brink-db`'s salsa composition (`analysis_query`), which derives module identity from file
 //! *paths* and therefore cannot be handed a synthetic map. These suites'
 //! whole point is synthetic maps (pinning resolution behavior for exact
 //! module shapes without arranging a filesystem layout to induce them), so

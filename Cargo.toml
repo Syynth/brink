@@ -108,7 +108,6 @@ brink-json = { path = "crates/internal/brink-json", version = "0.0.18" }
 brink-codegen-inkb = { path = "crates/internal/brink-codegen-inkb", version = "0.0.18" }
 brink-compiler = { path = "crates/brink-compiler", version = "0.0.18" }
 brink-db = { path = "crates/internal/brink-db", version = "0.0.18" }
-brink-driver = { path = "crates/internal/brink-driver", version = "0.0.18" }
 brink-environment = { path = "crates/internal/brink-environment", version = "0.0.18" }
 brink-tools-ink = { path = "crates/internal/brink-tools-ink", version = "0.0.18" }
 brink-tools-native = { path = "crates/internal/brink-tools-native", version = "0.0.18" }

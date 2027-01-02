@@ -1,7 +1,7 @@
 //! First light (`docs/b0-sequencing.md` §B0.10, issue #1106): the payoff of
 //! the `.brink` respell corpus (`tests/tier1-brink-respell/`) — each
-//! fixture's native source compiled through the honest minimal native
-//! pipeline (`brink_test_harness::corpus::compile_and_explore_from_brink_native`)
+//! fixture's native source compiled
+//! (`brink_test_harness::corpus::compile_and_explore_from_brink_native`)
 //! and diffed against its paired ink oracle episodes.
 //!
 //! **Honesty is the whole point** (the builder brief for this milestone):

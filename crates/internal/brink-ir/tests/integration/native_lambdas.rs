@@ -19,8 +19,7 @@
 //!
 //! Reachability: every fixture is lowered through the production
 //! `brink_frontend_native::lower` entry point over a whole `.brink` source file —
-//! the same call the `.brink` compile path makes (`brink-compiler`'s
-//! `driver::prepare_driver` → `brink-db`'s lowering query), never a
+//! the same call the `.brink` compile path makes, never a
 //! hand-built node. Most fixtures put their lambda where an author would:
 //! in a `let` inside a `fn` body.
 

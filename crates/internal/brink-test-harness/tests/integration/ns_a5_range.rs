@@ -21,14 +21,14 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_compiler::{AnalysisOptions, Dialect, TypePolicy};
+use brink_compiler::{Dialect, OptionOverrides, TypePolicy};
 use brink_runtime::{DotNetRng, RuntimeError, Step, Story};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 fn compile_opts(
     source: &str,
-    options: AnalysisOptions,
+    options: OptionOverrides,
 ) -> Result<brink_compiler::CompileOutput, brink_compiler::CompileError> {
     let files: HashMap<&str, &str> = HashMap::from([("main.ink", source)]);
     brink_compiler::compile_with_options(
@@ -51,10 +51,10 @@ fn compile_brink(source: &str) -> brink_compiler::CompileOutput {
     // header's "under gradual the checks are INERT") is the gradual regime.
     compile_opts(
         source,
-        AnalysisOptions {
-            dialect: Dialect::Brink,
+        OptionOverrides {
+            dialect: Some(Dialect::Brink),
             types: Some(TypePolicy::Gradual),
-            ..AnalysisOptions::default()
+            ..OptionOverrides::default()
         },
     )
     .expect("gradual brink compile must succeed")
@@ -65,10 +65,10 @@ fn compile_strict(
 ) -> Result<brink_compiler::CompileOutput, brink_compiler::CompileError> {
     compile_opts(
         source,
-        AnalysisOptions {
-            dialect: Dialect::Brink,
+        OptionOverrides {
+            dialect: Some(Dialect::Brink),
             types: Some(TypePolicy::Strict),
-            ..AnalysisOptions::default()
+            ..OptionOverrides::default()
         },
     )
 }
@@ -461,9 +461,9 @@ fn strict_ink_rejects_range_syntax_with_e051() {
     let src = "~ temp r = 0\n~ r = 1..6\n{r}\n-> END\n";
     let err = compile_opts(
         src,
-        AnalysisOptions {
-            dialect: Dialect::StrictInk,
-            ..AnalysisOptions::default()
+        OptionOverrides {
+            dialect: Some(Dialect::StrictInk),
+            ..OptionOverrides::default()
         },
     )
     .expect_err("strict-ink must reject range syntax");

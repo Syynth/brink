@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use brink_compiler::{AnalysisOptions, Dialect};
+use brink_compiler::{Dialect, OptionOverrides};
 use brink_runtime::{DotNetRng, ExecMode, RuntimeError, Step, Story};
 
 /// A brink story whose first line is NaN-free (the modes-agree prefix) and
@@ -26,9 +26,9 @@ dirty: {dirty}.\n\
 -> END\n";
 
 fn build_story() -> Story<DotNetRng> {
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     };
     let files = std::collections::HashMap::from([("main.ink", SOURCE)]);
     let output = brink_compiler::compile_with_options(
@@ -92,10 +92,10 @@ fn dev_mode_is_the_default_and_faults_on_the_nan_comparand() {
 /// the runtime).
 fn run_gradual(source: &str) -> Result<String, RuntimeError> {
     use brink_compiler::TypePolicy;
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
         types: Some(TypePolicy::Gradual),
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     let files = std::collections::HashMap::from([("main.ink", source)]);
     let output = brink_compiler::compile_with_options(

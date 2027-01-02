@@ -780,8 +780,8 @@ mod size_report_tests {
     #[test]
     fn sections_sum_to_the_file_and_shipping_is_exact() {
         let src = "=== k ===\nHello there.\n* [a] A. -> END\n* [b] B. -> END\n";
-        let options = brink_db::AnalysisOptions {
-            emit_debug_info: true,
+        let options = brink_compiler::OptionOverrides {
+            debug_info: true,
             ..Default::default()
         };
         let out =

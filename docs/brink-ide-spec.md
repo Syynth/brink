@@ -2,7 +2,7 @@
 
 `brink-ide` is a protocol-agnostic query layer that provides IDE intelligence (navigation, completion, hover, semantic tokens, refactoring, etc.) for ink source files. It depends on `brink-db`, `brink-ir`, `brink-syntax`, `brink-analyzer`, and `brink-fmt`. It does NOT depend on any async runtime, LSP protocol types, or platform-specific APIs.
 
-See also: [compiler-spec](compiler-spec.md) (pipeline that produces the analysis data brink-ide queries), [runtime-spec](runtime-spec.md) (execution of compiled stories), [brink-driver-spec](brink-driver-spec.md) (orchestration layer that brink-ide's shells use to keep analysis current).
+See also: [compiler-spec](compiler-spec.md) (pipeline that produces the analysis data brink-ide queries), [runtime-spec](runtime-spec.md) (execution of compiled stories), [live-project-plan](live-project-plan.md) (the project that brink-ide's shells hold and ask it about).
 
 ## Motivation
 
@@ -27,11 +27,11 @@ The LSP backend (`brink-lsp/src/backend.rs`, ~3100 lines) contains all IDE intel
 │  Domain types (HoverInfo, CompletionItem, SemanticToken) │
 │  LineIndex (byte offset <-> line/col conversion)         │
 ├─────────────────────────────────────────────────────────┤
-│  brink-driver (orchestration)                            │
-│  File discovery, cross-file analysis, diagnostics        │
+│  brink-db (the open project, LiveProject)                │
+│  Files, cross-file analysis, diagnostics, compiling      │
 ├─────────────────────────────────────────────────────────┤
-│  brink-db / brink-analyzer / brink-ir / brink-syntax     │
-│  Data storage, analysis, IR types, parsing               │
+│  brink-analyzer / brink-ir / brink-syntax                │
+│  Analysis, IR types, parsing                             │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -39,7 +39,7 @@ The LSP backend (`brink-lsp/src/backend.rs`, ~3100 lines) contains all IDE intel
 
 ```
 TIER 5 (products):
-    brink-ide → brink-driver, brink-db, brink-syntax, brink-ir, brink-analyzer, brink-fmt
+    brink-ide → brink-db, brink-syntax, brink-ir, brink-analyzer, brink-fmt
 
 TIER 6 (shells):
     brink-lsp → brink-ide, tower-lsp, tokio
@@ -62,7 +62,7 @@ brink-ide MUST compile for `wasm32-unknown-unknown` without feature flags or con
 - No `std::fs`, `std::path::Path`, `std::net`, `std::process`
 - No `tokio`, `async-std`, or any async runtime
 - No `tower-lsp` or other protocol-specific dependencies
-- No platform-specific code (the `resolve_include_path` fix in brink-driver handles the `Path` separator issue)
+- No platform-specific code
 - `rowan::TextSize` / `TextRange` are fine (pure arithmetic)
 
 ## Snapshot pattern
@@ -803,18 +803,6 @@ Existing tests in `backend.rs` (completion context detection, cursor scope, etc.
 
 The extraction is incremental — the LSP continues working throughout. Each step produces a working, committable state.
 
-### Phase 1: Create brink-driver
-
-1. Create `crates/internal/brink-driver/` with `Cargo.toml`
-2. Move `discover()` logic from brink-db (include graph traversal, file discovery via callback)
-3. Move `analyze()` orchestration (cross-file analysis that currently lives in both brink-db and the LSP's analysis_loop)
-4. Move diagnostic collection + suppression + partitioning (currently duplicated between compiler `driver.rs` and LSP `analysis_loop`)
-5. Move `resolve_include_path` from brink-db, fix to use string-based path resolution (`rfind('/')`) instead of `std::path::Path`
-6. Move `compute_projects` (project computation from include relationships)
-7. Simplify brink-db: remove `analyze()`, remove `discover()`, remove `compute_projects()`. brink-db becomes a pure per-file cache (parse, lower, store, query).
-8. Rewrite `brink-compiler` to use brink-driver for orchestration
-9. Rewrite LSP `analysis_loop` to use `brink-driver::collect_diagnostics`
-
 ### Phase 2: Create brink-ide
 
 1. Create `crates/internal/brink-ide/` with `Cargo.toml`
@@ -923,13 +911,3 @@ brink-studio's TypeScript editor currently classifies lines with a regex-based `
 6. **Inline element styling** -- `LineContext.tags`, `LineContext.inline_exprs`, and `LineContext.block_comment` provide ranges for inline decorations that the regex classifier could not produce.
 
 The `classifyLine` function and `ElementType` enum in TypeScript are deleted. `LineElement` (from Rust, serialized via wasm) is the single source of truth.
-
-## Relationship to brink-driver
-
-brink-driver handles *orchestration* (running the pipeline, collecting diagnostics, managing file discovery). brink-ide handles *queries* (answering questions about analyzed code). They are complementary:
-
-- brink-driver produces the `AnalysisResult` that brink-ide queries
-- brink-driver manages the diagnostic pipeline; brink-ide never touches diagnostics
-- A shell (LSP, web) uses brink-driver to keep analysis up to date, and brink-ide to answer user queries against the latest analysis
-
-Neither crate depends on the other.

@@ -22,7 +22,6 @@
 
 use std::path::{Path, PathBuf};
 
-use brink_compiler::{AnalysisOptions, Dialect, TypePolicy};
 use brink_runtime::{DotNetRng, Step, Story};
 
 fn corpus_dir() -> PathBuf {
@@ -35,25 +34,13 @@ fn corpus_dir() -> PathBuf {
         .join("algorithms")
 }
 
-/// Run `story.ink` (brink dialect, gradual types) to completion and
-/// return the concatenated output text — mirrors `tier1_brink.rs::run_case`
-/// exactly (deterministic `DotNetRng`, choice-free straight-line programs
-/// only).
+/// Run `story.ink` to completion and return the concatenated output text —
+/// mirrors `tier1_brink.rs::run_case` exactly (deterministic `DotNetRng`,
+/// choice-free straight-line programs only). `brink.toml` has the settings.
 fn run_case(dir: &Path) -> String {
-    run_case_with_types(dir, TypePolicy::Gradual)
-}
-
-/// Same as [`run_case`], but lets a case opt into `types = strict` — used
-/// by `dijkstra-grid`, whose header documents the strict-mode experiment.
-fn run_case_with_types(dir: &Path, types: TypePolicy) -> String {
     let ink_path = dir.join("story.ink");
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        types: Some(types),
-        ..AnalysisOptions::default()
-    };
     let compile_msg = format!("compile {}", ink_path.display());
-    let output = brink_compiler::compile_path_with_options(&ink_path, options).expect(&compile_msg);
+    let output = brink_compiler::compile_path(&ink_path).expect(&compile_msg);
     let link_msg = format!("link {}", ink_path.display());
     let (program, line_tables) = brink_runtime::link(&output.data).expect(&link_msg);
     let mut story = Story::<DotNetRng>::new(std::sync::Arc::new(program), line_tables);
@@ -82,17 +69,12 @@ fn run_case_with_types(dir: &Path, types: TypePolicy) -> String {
 }
 
 fn assert_case(name: &str) {
-    assert_case_with_types(name, TypePolicy::Gradual);
-}
-
-/// Same as [`assert_case`], but lets a case opt into `types = strict`.
-fn assert_case_with_types(name: &str, types: TypePolicy) {
     let dir = corpus_dir().join(name);
     let case_label = format!("algorithms/{name}");
     let expected =
         brink_test_harness::corpus::load_golden_transcript(&dir.join("expected.txt"), &case_label)
             .expect("golden transcript must be present and non-vacuous");
-    let actual = run_case_with_types(&dir, types);
+    let actual = run_case(&dir);
     assert_eq!(
         actual, expected,
         "case algorithms/{name}: output mismatch\n--- expected ---\n{expected}\n--- actual ---\n{actual}"
@@ -168,7 +150,7 @@ fn bfs_and_dfs_diverge_on_the_shared_grid() {
 
 #[test]
 fn dijkstra_grid_finds_cheapest_route_under_strict_types() {
-    assert_case_with_types("dijkstra-grid", TypePolicy::Strict);
+    assert_case("dijkstra-grid");
 }
 
 #[test]
@@ -182,7 +164,7 @@ fn astar_grid_finds_same_cost_as_dijkstra_with_fewer_nodes_visited() {
 /// just asserted in a comment.
 #[test]
 fn astar_matches_dijkstra_cost_on_the_shared_weighted_grid() {
-    let dijkstra = run_case_with_types(&corpus_dir().join("dijkstra-grid"), TypePolicy::Strict);
+    let dijkstra = run_case(&corpus_dir().join("dijkstra-grid"));
     let astar = run_case(&corpus_dir().join("astar-grid"));
     let dijkstra_cost = dijkstra
         .lines()
@@ -254,7 +236,7 @@ fn utility_ai_scores_actions_by_weighted_considerations() {
 
 #[test]
 fn minimax_tictactoe_finds_wins_and_blocks_under_strict_types() {
-    assert_case_with_types("minimax-tictactoe", TypePolicy::Strict);
+    assert_case("minimax-tictactoe");
 }
 
 #[test]

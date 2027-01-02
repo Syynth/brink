@@ -42,9 +42,9 @@ fn a_glue_joined_line_spans_all_its_source_lines() -> Res<()> {
 /// Compile with debug info, as the studios do: a line's source is then
 /// resolved from where it was emitted (#3670).
 fn debug_story_from_source(src: &str) -> Res<Story<FastRng>> {
-    let options = brink_compiler::AnalysisOptions {
-        emit_debug_info: true,
-        ..brink_compiler::AnalysisOptions::default()
+    let options = brink_compiler::OptionOverrides {
+        debug_info: true,
+        ..brink_compiler::OptionOverrides::default()
     };
     let data =
         brink_compiler::compile_with_options("main.ink", |_p| Ok(src.to_owned()), options)?.data;

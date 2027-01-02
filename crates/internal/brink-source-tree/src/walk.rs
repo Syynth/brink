@@ -13,11 +13,8 @@
 //! *new* traversal is pruned the moment it is written, with nothing to
 //! remember.
 //!
-//! This is host-side code (it touches the real filesystem), sitting here
-//! rather than in `brink-driver` because it is the enforcement half of a
-//! policy this crate already owns. Like `RealFs`/`GitRev`, it is never
-//! *constructed* on a wasm-reachable path — the crate link is not the
-//! constraint (see the [module docs](crate)).
+//! This is host-side code (it touches the real filesystem). It is never
+//! *constructed* on a wasm-reachable path.
 //!
 //! # Issue #1407: escape hatch, gitignore-awareness, diagnostic
 //!
@@ -29,7 +26,7 @@
 //! 1. **Escape hatch: [`Walk::allow`].** Un-prunes specific directory names
 //!    for one `Walk` — the one legal way to widen past the by-construction
 //!    policy (every other builder, [`Walk::prune_also`], can only narrow
-//!    further). `brink-driver`'s `RealFs` wires this to a new `brink.toml`
+//!    further). `brink_compiler::project` wires this to a `brink.toml`
 //!    key, `[project] unprune-dirs`
 //!    (`brink_project_config::ProjectConfig::unprune_dirs`) — an explicit,
 //!    checked-in, per-project override, not an environment variable or CLI
@@ -258,7 +255,7 @@ impl Walk {
     /// policy or [`Walk::prune_also`]; this is the one legal way to widen a
     /// `Walk` past its by-construction pruning (see the [module docs](self))
     /// — every other constructor/builder can only narrow further.
-    /// `brink-driver`'s `RealFs` wires this to `brink.toml`'s
+    /// `brink_compiler::project` wires this to `brink.toml`'s
     /// `[project] unprune-dirs`, so the widening stays an explicit,
     /// checked-in per-project choice rather than something ambient.
     #[must_use]
@@ -424,8 +421,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     /// A fresh, empty temp directory, unique per call (pid + counter +
-    /// nanoseconds) so parallel test runs never collide. Mirrors the same
-    /// helper in `brink-driver`'s `source_tree` tests — this crate is an L0
+    /// nanoseconds) so parallel test runs never collide. This crate is an L0
     /// leaf with no dev-dependencies.
     fn temp_dir(label: &str) -> PathBuf {
         static COUNTER: AtomicU64 = AtomicU64::new(0);

@@ -1274,7 +1274,7 @@ fn noop() {}
 /// The laziness gate itself (`project_has_ufcs_call`) must see a
 /// dotted-callee call sitting inside a `CONST` initializer's own lambda
 /// body — not just the block tree — or `ufcs::resolve` (and
-/// `check_strict`, and `assemble_analyzer_tables`'s `needs_ufcs`) would
+/// `check_strict`) would
 /// never even be invoked for a project whose only UFCS-shaped call is one
 /// of these.
 #[test]

@@ -26,15 +26,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeMap;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use brink_compiler::{AnalysisOptions, Dialect};
-use brink_db::ProjectDb;
-use brink_driver::Driver;
+use brink_compiler::project::{self, ProjectFolder};
+use brink_compiler::{Dialect, OptionOverrides, TypePolicy};
+use brink_db::{LiveProject, ProjectDb};
 use brink_format::DefinitionId;
 use brink_runtime::effect_trace::{self, ObservedRow};
+use brink_source_tree::InMemory;
 use brink_test_harness::explorer::{ExploreConfig, explore};
 
 /// `brink_runtime::effect_trace`'s `OBSERVED` map is a single process-wide
@@ -62,29 +62,23 @@ fn corpus_dir() -> PathBuf {
         .join("tier1-brink")
 }
 
-/// Discover+analyze `entry` into a `ProjectDb` under `options` — the same
-/// `Driver::discover` + `set_entry` path `brink-compiler`'s own driver uses
-/// internally (`brink-compiler/src/driver.rs::prepare_driver`), just
-/// keeping the `ProjectDb` around afterward instead of only pulling
-/// `StoryData` out of it. Using *one* db for both the static `effects()`
-/// query and the compiled `StoryData` the VM runs is what guarantees the
-/// `DefinitionId`s on both sides of the ground-truth comparison agree —
-/// building two separate dbs even from identical source has no such
-/// guarantee.
-fn build_db<F>(entry: &str, read_file: F, options: AnalysisOptions) -> ProjectDb
-where
-    F: FnMut(&str) -> Result<String, io::Error>,
-{
-    let mut driver = Driver::new();
-    driver.set_analysis_options(options);
-    driver
-        .discover(entry, read_file)
-        .unwrap_or_else(|e| panic!("discover {entry}: {e}"));
-    driver
-        .db_mut()
-        .set_entry(entry)
-        .unwrap_or_else(|| panic!("entry not found after discovery: {entry}"));
-    driver.into_db()
+/// Open the story whose main file is at `main`. The rows and the compiled story
+/// have to come from the same project for their `DefinitionId`s to agree.
+fn open_path(main: &Path) -> LiveProject {
+    let (folder, _) = ProjectFolder::of(main);
+    project::open(&folder, &folder.key(main), &OptionOverrides::default()).expect("opens")
+}
+
+/// Open a story that is only this source.
+fn open_source(source: &str) -> LiveProject {
+    let files = BTreeMap::from([("main.ink".to_owned(), source.to_owned())]);
+    // Gradual: these don't write their types down.
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        types: Some(TypePolicy::Gradual),
+        ..OptionOverrides::default()
+    };
+    project::open(&InMemory::new(files), "main.ink", &options).expect("opens")
 }
 
 /// Compile `db`'s project to `StoryData`, link, reset the ground-truth
@@ -226,38 +220,18 @@ fn assert_ground_truth(
 /// ground-truth check like every other corpus case.
 fn check_corpus_case(dir: &Path) {
     let ink_path = dir.join("story.ink");
-    let entry = ink_path.to_string_lossy().into_owned();
-    // NS-A9 (strict brink default): this harness ground-truths *effect rows*
-    // — a regime-independent subject — over fixtures and inline sources
-    // written in the gradual idiom (unannotated params, `VAR x = 0`
-    // placeholders). Explicit gradual, same as `algorithms_ground_truth`'s
-    // helper contract.
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        types: Some(brink_compiler::TypePolicy::Gradual),
-        ..AnalysisOptions::default()
-    };
-    let db = build_db(&entry, |p| std::fs::read_to_string(p), options);
-    let observed = observe(&entry, &db);
-    assert_ground_truth(&entry, &db, &observed);
+    let project = open_path(&ink_path);
+    let label = ink_path.display().to_string();
+    let observed = observe(&label, project.db());
+    assert_ground_truth(&label, project.db(), &observed);
 }
 
 /// Ground-truth one in-memory single-file `source` under the brink
 /// dialect, labeled `label` for failure messages.
 fn check_source(label: &str, source: &str) {
-    // NS-A9 (strict brink default): this harness ground-truths *effect rows*
-    // — a regime-independent subject — over fixtures and inline sources
-    // written in the gradual idiom (unannotated params, `VAR x = 0`
-    // placeholders). Explicit gradual, same as `algorithms_ground_truth`'s
-    // helper contract.
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        types: Some(brink_compiler::TypePolicy::Gradual),
-        ..AnalysisOptions::default()
-    };
-    let db = build_db("main.ink", |_| Ok(source.to_owned()), options);
-    let observed = observe(label, &db);
-    assert_ground_truth(label, &db, &observed);
+    let project = open_source(source);
+    let observed = observe(label, project.db());
+    assert_ground_truth(label, project.db(), &observed);
 }
 
 /// Every `tests/tier1-brink/<name>/story.ink` case (flat, non-nested
@@ -308,22 +282,7 @@ fn formerly_known_mutator_write_gap_cases_now_ground_truth_cleanly() {
         "longest-common-subsequence",
         "memoized-fibonacci",
     ] {
-        let dir = corpus_dir().join("algorithms").join(name);
-        let ink_path = dir.join("story.ink");
-        let entry = ink_path.to_string_lossy().into_owned();
-        // NS-A9 (strict brink default): this harness ground-truths *effect rows*
-        // — a regime-independent subject — over fixtures and inline sources
-        // written in the gradual idiom (unannotated params, `VAR x = 0`
-        // placeholders). Explicit gradual, same as `algorithms_ground_truth`'s
-        // helper contract.
-        let options = AnalysisOptions {
-            dialect: Dialect::Brink,
-            types: Some(brink_compiler::TypePolicy::Gradual),
-            ..AnalysisOptions::default()
-        };
-        let db = build_db(&entry, |p| std::fs::read_to_string(p), options);
-        let observed = observe(&entry, &db);
-        assert_ground_truth(&entry, &db, &observed);
+        check_corpus_case(&corpus_dir().join("algorithms").join(name));
     }
 }
 
@@ -470,28 +429,14 @@ fn division_by_zero_fault_ground_truth() {
 /// recording string-eval capture output as an emit).
 #[test]
 fn pure_silent_total_function_observes_nothing_new() {
-    // NS-A9 (strict brink default): this harness ground-truths *effect rows*
-    // — a regime-independent subject — over fixtures and inline sources
-    // written in the gradual idiom (unannotated params, `VAR x = 0`
-    // placeholders). Explicit gradual, same as `algorithms_ground_truth`'s
-    // helper contract.
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        types: Some(brink_compiler::TypePolicy::Gradual),
-        ..AnalysisOptions::default()
-    };
-    let db = build_db(
-        "main.ink",
-        |_| {
-            Ok("-> knot\n\n\
-                === knot ===\n~ temp x = add(1, 2)\n{x}\n-> END\n\n\
-                === function add(a, b) ===\n~ return a + b\n"
-                .to_owned())
-        },
-        options,
+    let project = open_source(
+        "-> knot\n\n\
+         === knot ===\n~ temp x = add(1, 2)\n{x}\n-> END\n\n\
+         === function add(a, b) ===\n~ return a + b\n",
     );
-    let observed = observe("pure_fn", &db);
-    assert_ground_truth("pure_fn", &db, &observed);
+    let db = project.db();
+    let observed = observe("pure_fn", db);
+    assert_ground_truth("pure_fn", db, &observed);
     let index = db.symbol_index();
     let add_id = index
         .by_name

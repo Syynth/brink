@@ -138,9 +138,8 @@ pub enum DiagnosticCode {
     E026,
     /// Ambiguous bare list item reference.
     E027,
-    /// RETIRED (lane-A audit, #709) — circular INCLUDE is detected at the
-    /// discovery phase and surfaces as `CompileError::CircularInclude`, not as
-    /// a per-construct diagnostic. Code kept reserved, not reused.
+    /// RETIRED (lane-A audit, #709) — a circular INCLUDE is `E203`. Code kept
+    /// reserved, not reused.
     E028,
 
     // ── Compile errors ────────────────────────────────────────────

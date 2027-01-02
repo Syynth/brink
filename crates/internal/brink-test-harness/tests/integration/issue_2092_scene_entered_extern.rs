@@ -25,13 +25,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use brink_compiler::OptionOverrides;
+use brink_compiler::project;
 use brink_format::Value;
 use brink_runtime::{ExternalFnHandler, ExternalResult, Step, Story};
-use brink_test_harness::ExploreConfig;
-use brink_test_harness::corpus::compile_and_explore_from_brink_native;
+use brink_source_tree::InMemory;
 
 /// Path to the shipped preset source, mirroring
 /// `screenplay_preset_std_module.rs`'s `screenplay_preset_path()`. The
@@ -42,6 +44,21 @@ use brink_test_harness::corpus::compile_and_explore_from_brink_native;
 /// finding on out-of-package `include_str!` in a published lib).
 /// `CARGO_MANIFEST_DIR` for this crate is
 /// `crates/internal/brink-test-harness`; one `..` reaches `crates/internal`.
+/// Compile a story that is its own conventions module.
+fn compile(source: String) -> brink_format::StoryData {
+    let config = "[project]\nconventions = \"story.brink\"\n".to_owned();
+    let files = BTreeMap::from([
+        ("brink.toml".to_owned(), config),
+        ("story.brink".to_owned(), source),
+    ]);
+    let files = InMemory::new(files);
+    let project = project::open(&files, "story.brink", &OptionOverrides::default());
+    let output = project::compile(&project.expect("opens"));
+    output
+        .unwrap_or_else(|e| panic!("preset + driver must compile: {e:?}"))
+        .data
+}
+
 fn screenplay_preset_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -115,16 +132,8 @@ impl ExternalFnHandler for RecordingHandler {
 
 #[test]
 fn scene_entered_fires_with_the_claimed_title_and_an_empty_slug() {
-    // `compile_and_explore_from_brink_native` runs the real native pipeline
-    // (parse → brink_frontend_native → analyzer → LIR → codegen → link →
-    // explore) and hands back the compiled `StoryData` alongside its own
-    // `FallbackHandler`-driven episodes (which this test discards) — link
-    // and drive the `StoryData` a second time here with a handler that can
-    // actually observe the call.
     let source = screenplay_preset_with_driver();
-    let (story_data, _episodes) =
-        compile_and_explore_from_brink_native(&source, &ExploreConfig::default())
-            .unwrap_or_else(|e| panic!("preset + driver must compile and link: {e}"));
+    let story_data = compile(source);
 
     let (program, line_tables) =
         brink_runtime::link(&story_data).expect("compiled screenplay preset must link");
@@ -178,9 +187,7 @@ fn scene_entered_fires_with_the_claimed_title_and_an_empty_slug() {
 #[test]
 fn scene_entered_still_receives_an_empty_slug_even_when_the_heading_spells_one() {
     let source = screenplay_preset_with_slugged_driver();
-    let (story_data, _episodes) =
-        compile_and_explore_from_brink_native(&source, &ExploreConfig::default())
-            .unwrap_or_else(|e| panic!("slugged preset + driver must compile and link: {e}"));
+    let story_data = compile(source);
 
     let (program, line_tables) =
         brink_runtime::link(&story_data).expect("compiled screenplay preset must link");

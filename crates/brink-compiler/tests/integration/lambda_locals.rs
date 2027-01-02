@@ -6,7 +6,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use brink_compiler::{AnalysisOptions, CompileError, CompileOutput, TypePolicy};
+use brink_compiler::{CompileError, CompileOutput, OptionOverrides, TypePolicy};
 
 /// Compiles and plays `body` as the body of a function that returns an `int`.
 /// Gives what the story prints, or each error's code and what it points at.
@@ -39,9 +39,9 @@ pub(super) fn run_with(declarations: &str, body: &str) -> Result<String, Vec<(St
 fn compile(source: &str) -> Result<CompileOutput, CompileError> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
 
-    let options = AnalysisOptions {
+    let options = OptionOverrides {
         types: Some(TypePolicy::Strict),
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("brink-lambda-{}-{n}", std::process::id()));

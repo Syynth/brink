@@ -19,7 +19,7 @@
 //!   and **also** bounded by a fixed ancestor-depth cap
 //!   ([`MAX_ANCESTOR_DEPTH`]) so a VCS-less project — no `.git` boundary to
 //!   stop at — still can't climb all the way to the filesystem root (#1435)
-//!   ([`discover_from_entry`], [`find_config`]). A `brink.toml` the bounded
+//!   ([`find_config`], [`discover_from_entry_with_warnings`]). A `brink.toml` the bounded
 //!   walk steps over is never silently dropped: [`find_config_with_warnings`]
 //!   reports it back as a [`ConfigWarning`] instead;
 //! - **parses** it, tolerating unknown keys as warnings rather than errors
@@ -156,10 +156,9 @@ pub use edit::{ConfigDocument, EditError};
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::io;
 use std::path::{Path, PathBuf};
 
-use brink_source_tree::{IGNORED_DIR_NAMES, SourceTree};
+use brink_source_tree::IGNORED_DIR_NAMES;
 
 /// Compiler dialect: gates T1b brink-extension syntax. Default `StrictInk` —
 /// divergence from the oracle-anchored ink subset is a visible, one-time,
@@ -693,17 +692,6 @@ impl ConfigError {
     }
 }
 
-/// A successfully discovered + parsed `brink.toml`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LoadedConfig {
-    /// The path the config was read from (for diagnostics/logging).
-    pub path: PathBuf,
-    /// The parsed `[project]` table.
-    pub config: ProjectConfig,
-    /// Unknown-key warnings (never errors — see [`ConfigWarning`]).
-    pub warnings: Vec<ConfigWarning>,
-}
-
 /// Parse `brink.toml` source text (already read, by whatever means the
 /// caller has — a native `std::fs::read_to_string`, a wasm embedder's own
 /// host filesystem API, …). This is the sandbox-agnostic half of the crate:
@@ -736,7 +724,7 @@ pub fn parse_str(text: &str) -> Result<(ProjectConfig, Vec<ConfigWarning>), Conf
 ///
 /// Every discovery-based caller in the workspace has a path in scope at this
 /// point and should call this rather than [`parse_str`]:
-/// [`load_from_entry`], `brink_environment::Settings`, `brink ide`'s
+/// `brink_environment::Settings`, `brink ide`'s
 /// `resolve_settings`, brink-web's `discover_project_config`, and
 /// the LSP's `resolve_language_options`.
 pub fn parse_str_at(
@@ -1573,9 +1561,7 @@ pub const MAX_ANCESTOR_DEPTH: usize = 32;
 ///
 /// A thin wrapper over [`find_config_with_warnings`] that discards its
 /// [`ConfigWarning`]s — for callers with no warning channel of their own to
-/// report them through. A caller that *does* have one (the LSP's
-/// `tracing::warn!`, [`load_from_entry`]'s returned `Vec<ConfigWarning>` via
-/// [`discover_from_entry_with_warnings`]) should call
+/// report them through. A caller that *does* have one should call
 /// [`find_config_with_warnings`] directly instead, per house rule 9 (silent
 /// drops are always bugs until proven otherwise).
 #[must_use]
@@ -1613,9 +1599,7 @@ pub fn find_config(start_dir: &Path) -> Option<PathBuf> {
 /// exhaustive and there is nothing above to warn about. If a bound *does*
 /// stop it short, a second, equally bounded probe continues past that point
 /// — read-only, purely to check whether a `brink.toml` exists somewhere
-/// above (walk-up call sites in this workspace: [`find_config`],
-/// `brink-lsp`'s `resolve_language_options`, `brink-driver`'s
-/// `native_source_root`) — and if one does, [`ConfigError`]-free but
+/// above — and if one does, [`ConfigError`]-free but
 /// warning-worthy: the returned path is still `None` (it was never a
 /// candidate the bound allowed), but a [`ConfigWarning`] names it so the
 /// caller can tell the author their file was ignored.
@@ -1717,158 +1701,14 @@ fn find_config_inner(
     (None, Vec::new())
 }
 
-/// [`find_config`], starting from an entry `.ink` file's directory rather
-/// than a directory directly. The common case: `brink compile story.ink`
-/// discovers `brink.toml` starting from `story.ink`'s parent.
-#[must_use]
-pub fn discover_from_entry(entry_file: &Path) -> Option<PathBuf> {
-    let start = entry_file.parent().unwrap_or_else(|| Path::new("."));
-    find_config(start)
-}
-
-/// [`discover_from_entry`], surfacing [`find_config_with_warnings`]'s
-/// [`ConfigWarning`]s instead of discarding them. [`load_from_entry`] uses
-/// this rather than [`discover_from_entry`] so a config skipped by the
-/// bounded walk is never silently dropped (#1435, house rule 9).
+/// [`find_config_with_warnings`], starting from the folder of a story's main
+/// file.
 #[must_use]
 pub fn discover_from_entry_with_warnings(
     entry_file: &Path,
 ) -> (Option<PathBuf>, Vec<ConfigWarning>) {
     let start = entry_file.parent().unwrap_or_else(|| Path::new("."));
     find_config_with_warnings(start)
-}
-
-/// [`find_config`], but discovering over a [`SourceTree`] rather than the
-/// real filesystem (#1312) — mount-agnostic: the same walk-up rule serves
-/// the CLI's `RealFs` mount, a wasm sandbox's `InMemory` mount, a git
-/// baseline's `GitRev` mount, or any future host, with no per-mount
-/// discovery code duplicated outside the seam.
-///
-/// `start_key` is a root-relative directory key (`""` for the tree root
-/// itself), in the same forward-slash-joined form [`SourceTree::list`]
-/// returns. Walks `start_key` and every ancestor, closest first, probing
-/// whether `{ancestor}/brink.toml` (bare `brink.toml` at the tree root)
-/// exists via a direct [`SourceTree::read`] of each candidate key — the
-/// tree-relative analog of [`find_config`]'s `Path::is_file` check at each
-/// `Path::parent`.
-///
-/// This is an O(depth) probe, **not** a tree enumeration: unlike an earlier
-/// version of this function, it never calls [`SourceTree::list`] (issue
-/// #1370 — a full recursive tree walk, including `target/`/`.git`/
-/// `node_modules`, just to test a handful of ancestor candidates was the
-/// same waste #1357 removed from the CLI drain, relocated here). A `read`
-/// that fails with [`io::ErrorKind::NotFound`] means "no `brink.toml` at
-/// this candidate, keep walking up"; any other error kind (permission
-/// denied, invalid encoding, ...) means a `brink.toml` *exists* at this
-/// candidate but this probe couldn't read it — treated as "found" (returns
-/// `Some(candidate)`) rather than propagated, so the caller's own
-/// [`SourceTree::read`] of the returned key is what actually surfaces the
-/// failure, with the path correctly attributed (#1369). Propagating this probe's own read error
-/// instead would report the same failure without a path — issue #1370's
-/// fix regressed exactly that for a moment before this doc/behavior was
-/// tightened; `tree`'s own [`SourceTree::read`] already resolves keys
-/// against whatever root the tree was constructed with, so this function
-/// needs no enumeration to know where to look.
-///
-/// Takes no `root` parameter: every current [`SourceTree`] implementation
-/// resolves `read` keys against its own constructor-held root (issue #1371),
-/// so there is nothing for a caller to supply here. An earlier version of
-/// this function accepted (and ignored) a `root: &Path` for shape-symmetry
-/// with [`SourceTree::list`]'s old signature; issue #1395 dropped it once
-/// #1371 made the equivalent parameter dead on `list` too, closing the gap
-/// left when this function's own dead parameter wasn't swept up at the same
-/// time.
-///
-/// Returns the matching key, not file content — callers read it via
-/// [`SourceTree::read`] (mirroring how [`find_config`] returns a path the
-/// caller reads via `std::fs`, not file content).
-///
-/// Already bounded at the tree's own root, so it needed no change for #1425
-/// or #1435 (unlike [`find_config`]'s `.git`-directory and
-/// [`MAX_ANCESTOR_DEPTH`] bounds): a key's ancestors are string-derived
-/// (`rsplit_once('/')`), bottoming out at the empty root key with nothing
-/// further to strip — there is no lexical equivalent of `find_config`'s
-/// `Path::parent` climb here for a depth cap to even apply to. It can only
-/// ever "escape" the project if the `tree` itself is rooted somewhere too
-/// wide (a caller concern, not this function's).
-pub fn find_config_in_tree(tree: &dyn SourceTree, start_key: &str) -> io::Result<Option<String>> {
-    let mut dir = start_key.trim_matches('/');
-    loop {
-        let candidate = if dir.is_empty() {
-            CONFIG_FILE_NAME.to_owned()
-        } else {
-            format!("{dir}/{CONFIG_FILE_NAME}")
-        };
-        match tree.read(&candidate) {
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-            // Found: either the read actually succeeded, or it failed with
-            // some other error kind — which, under the `SourceTree::read`
-            // contract, implies the candidate exists but this probe read
-            // just couldn't consume it. Report it as found either way; the
-            // caller's own read of the same key is what turns a probe-read
-            // failure into a path-attributed error
-            // instead of a bare, pathless one.
-            Ok(_) | Err(_) => return Ok(Some(candidate)),
-        }
-        if dir.is_empty() {
-            return Ok(None);
-        }
-        dir = match dir.rsplit_once('/') {
-            Some((parent, _)) => parent,
-            None => "",
-        };
-    }
-}
-
-/// [`find_config_in_tree`], starting from an entry `.brink`/`.ink` file's
-/// root-relative key rather than a directory key directly — the
-/// [`SourceTree`] analog of [`discover_from_entry`].
-pub fn discover_from_entry_in_tree(
-    tree: &dyn SourceTree,
-    entry_key: &str,
-) -> io::Result<Option<String>> {
-    let start = match entry_key.trim_matches('/').rsplit_once('/') {
-        Some((parent, _)) => parent,
-        None => "",
-    };
-    find_config_in_tree(tree, start)
-}
-
-/// Discover (via [`discover_from_entry_with_warnings`]) and parse (via
-/// [`parse_str`]) the `brink.toml` governing `entry_file`'s project, if one
-/// exists.
-///
-/// Returns `Ok((None, warnings))` — never an error — when no `brink.toml` is
-/// found within the bounded walk (see [`find_config_with_warnings`]):
-/// `warnings` is empty in the ordinary "genuinely no config anywhere" case
-/// (current behavior exactly, no regression), and carries a
-/// [`ConfigWarning`] in the `#1435` case — a `brink.toml` existed above the
-/// walk's workspace/git or ancestor-depth bound and was skipped. Discovery
-/// warnings are returned alongside the result rather than folded into
-/// [`LoadedConfig::warnings`] because there is no [`LoadedConfig`] to hold
-/// them when nothing was loaded; when a config *is* found, this vec is
-/// always empty and [`LoadedConfig::warnings`] (the file's own parse-time
-/// warnings) is the vec to read instead.
-pub fn load_from_entry(
-    entry_file: &Path,
-) -> Result<(Option<LoadedConfig>, Vec<ConfigWarning>), ConfigError> {
-    let (path, discovery_warnings) = discover_from_entry_with_warnings(entry_file);
-    let Some(path) = path else {
-        return Ok((None, discovery_warnings));
-    };
-    let text = std::fs::read_to_string(&path).map_err(|source| ConfigError::Io {
-        path: path.clone(),
-        source,
-    })?;
-    let (config, warnings) = parse_str_at(path.display().to_string(), &text)?;
-    Ok((
-        Some(LoadedConfig {
-            path,
-            config,
-            warnings,
-        }),
-        Vec::new(),
-    ))
 }
 
 #[cfg(test)]
@@ -3140,239 +2980,6 @@ mod tests {
         .unwrap();
 
         assert_eq!(find_config(&deepest), None);
-
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn discover_from_entry_starts_at_entry_parent() {
-        let root = unique_tmp_dir("entry-parent");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(
-            root.join(CONFIG_FILE_NAME),
-            "[project]\ntypes = \"strict\"\n",
-        )
-        .unwrap();
-        let entry = root.join("story.ink");
-        std::fs::write(&entry, "content").unwrap();
-
-        let found = discover_from_entry(&entry).expect("should find brink.toml beside entry");
-        assert_eq!(found, root.join(CONFIG_FILE_NAME));
-
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn load_from_entry_none_when_no_config() {
-        let root = unique_tmp_dir("load-none");
-        std::fs::create_dir_all(&root).unwrap();
-        let entry = root.join("story.ink");
-        std::fs::write(&entry, "content").unwrap();
-
-        let (loaded, warnings) = load_from_entry(&entry).unwrap();
-        assert!(loaded.is_none());
-        assert!(warnings.is_empty(), "got: {warnings:?}");
-
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    /// [`load_from_entry`]'s discovery-warning half of #1435: a config
-    /// skipped by the bounded walk is surfaced through this function's own
-    /// return value, not swallowed by its `Ok(None)` "nothing found" case.
-    #[test]
-    fn load_from_entry_surfaces_discovery_warning_when_config_skipped() {
-        let root = unique_tmp_dir("load-skipped-warning");
-        let repo = root.join("repo");
-        std::fs::create_dir_all(&repo).unwrap();
-        std::fs::create_dir_all(repo.join(".git")).unwrap();
-        let stray = root.join(CONFIG_FILE_NAME);
-        std::fs::write(&stray, "[project]\ndialect = \"brink\"\n").unwrap();
-        let entry = repo.join("story.ink");
-        std::fs::write(&entry, "content").unwrap();
-
-        let (loaded, warnings) = load_from_entry(&entry).unwrap();
-        assert!(
-            loaded.is_none(),
-            "the out-of-repo config must never be loaded"
-        );
-        assert_eq!(warnings.len(), 1, "got: {warnings:?}");
-        assert!(
-            warnings[0].0.contains(&stray.display().to_string()),
-            "warning must name the skipped file, got: {}",
-            warnings[0]
-        );
-
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn find_config_in_tree_walks_up_from_start_key() {
-        use brink_source_tree::InMemory;
-        use std::collections::BTreeMap;
-
-        let mut files = BTreeMap::new();
-        files.insert(
-            CONFIG_FILE_NAME.to_owned(),
-            "[project]\ndialect = \"brink\"\n".to_owned(),
-        );
-        files.insert("a/b/story.ink".to_owned(), "content".to_owned());
-        let tree = InMemory::new(files);
-
-        let found = find_config_in_tree(&tree, "a/b")
-            .expect("list succeeds")
-            .expect("should find brink.toml in an ancestor key");
-        assert_eq!(found, CONFIG_FILE_NAME);
-    }
-
-    #[test]
-    fn find_config_in_tree_returns_none_when_absent() {
-        use brink_source_tree::InMemory;
-        use std::collections::BTreeMap;
-
-        let mut files = BTreeMap::new();
-        files.insert("a/b/story.ink".to_owned(), "content".to_owned());
-        let tree = InMemory::new(files);
-
-        let found = find_config_in_tree(&tree, "a/b").expect("list succeeds");
-        assert_eq!(found, None);
-    }
-
-    /// A `SourceTree` whose `list` errors out — proves `find_config_in_tree`
-    /// resolves purely via direct `read` probes of the O(depth) ancestor
-    /// candidates and never falls back to enumerating the tree (issue
-    /// #1370): if it ever called `list`, that error would propagate and the
-    /// test's `.expect(..)` calls below would fail. Seeded with a huge,
-    /// irrelevant key set (standing in for `target/`/`.git`/`node_modules`
-    /// clutter a real tree walk would have to traverse) that a `list`-based
-    /// implementation would have to comb through but a `read`-probing one
-    /// never touches.
-    struct ErrorsOnList {
-        files: BTreeMap<String, String>,
-    }
-
-    impl SourceTree for ErrorsOnList {
-        fn list(&self) -> io::Result<Vec<String>> {
-            Err(io::Error::other(
-                "find_config_in_tree must not enumerate the tree via SourceTree::list (issue #1370)",
-            ))
-        }
-
-        fn read(&self, key: &str) -> io::Result<String> {
-            self.files
-                .get(key)
-                .cloned()
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{key}: not found")))
-        }
-    }
-
-    #[test]
-    fn find_config_in_tree_probes_directly_without_enumerating_the_tree() {
-        let mut files = BTreeMap::new();
-        files.insert(
-            CONFIG_FILE_NAME.to_owned(),
-            "[project]\ndialect = \"brink\"\n".to_owned(),
-        );
-        for i in 0..10_000 {
-            files.insert(format!("target/build-artifact-{i}.o"), "ignored".to_owned());
-        }
-        let tree = ErrorsOnList { files };
-
-        let found = find_config_in_tree(&tree, "a/b/c/d")
-            .expect("direct probing succeeds without ever calling list")
-            .expect("should find brink.toml at the tree root");
-        assert_eq!(found, CONFIG_FILE_NAME);
-    }
-
-    #[test]
-    fn find_config_in_tree_probes_directly_returns_none_without_enumerating_the_tree() {
-        let mut files = BTreeMap::new();
-        for i in 0..10_000 {
-            files.insert(format!(".git/objects/{i}"), "ignored".to_owned());
-        }
-        let tree = ErrorsOnList { files };
-
-        let found = find_config_in_tree(&tree, "a/b/c/d")
-            .expect("direct probing succeeds without ever calling list");
-        assert_eq!(found, None);
-    }
-
-    /// A `SourceTree` whose `brink.toml` candidate exists but errors on
-    /// `read` with a non-`NotFound` kind (e.g. invalid encoding, permission
-    /// denied) — must be reported as *found* (`Some(candidate)`), not
-    /// propagated as an `Err` from `find_config_in_tree` itself. Regression
-    /// guard for the #1370/#1369 interaction: `find_config_in_tree`'s probe
-    /// read used to propagate this error directly, which — since it carries
-    /// no path — surfaced to callers as a bare I/O error instead of
-    /// the path-attributed one the caller's own `read`
-    /// of the returned key is meant to produce.
-    struct ErrorsOnRead;
-
-    impl SourceTree for ErrorsOnRead {
-        fn list(&self) -> io::Result<Vec<String>> {
-            Ok(vec![CONFIG_FILE_NAME.to_owned()])
-        }
-
-        fn read(&self, key: &str) -> io::Result<String> {
-            if key == CONFIG_FILE_NAME {
-                Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "not valid utf-8",
-                ))
-            } else {
-                Err(io::Error::new(
-                    io::ErrorKind::NotFound,
-                    format!("{key}: not found"),
-                ))
-            }
-        }
-    }
-
-    #[test]
-    fn find_config_in_tree_reports_found_when_the_candidate_read_errors_non_not_found() {
-        let found = find_config_in_tree(&ErrorsOnRead, "a/b")
-            .expect("a non-NotFound read error is not propagated")
-            .expect("the unreadable brink.toml is still reported as found");
-        assert_eq!(found, CONFIG_FILE_NAME);
-    }
-
-    #[test]
-    fn discover_from_entry_in_tree_starts_at_entry_parent_key() {
-        use brink_source_tree::InMemory;
-        use std::collections::BTreeMap;
-
-        let mut files = BTreeMap::new();
-        files.insert(
-            CONFIG_FILE_NAME.to_owned(),
-            "[project]\ntypes = \"strict\"\n".to_owned(),
-        );
-        files.insert("story.ink".to_owned(), "content".to_owned());
-        let tree = InMemory::new(files);
-
-        let found = discover_from_entry_in_tree(&tree, "story.ink")
-            .expect("list succeeds")
-            .expect("should find brink.toml beside entry key");
-        assert_eq!(found, CONFIG_FILE_NAME);
-    }
-
-    #[test]
-    fn load_from_entry_reads_and_parses() {
-        let root = unique_tmp_dir("load-some");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(
-            root.join(CONFIG_FILE_NAME),
-            "[project]\ndialect = \"brink\"\ntypes = \"strict\"\n",
-        )
-        .unwrap();
-        let entry = root.join("story.ink");
-        std::fs::write(&entry, "content").unwrap();
-
-        let (loaded, discovery_warnings) = load_from_entry(&entry).unwrap();
-        let loaded = loaded.expect("config found");
-        assert_eq!(loaded.path, root.join(CONFIG_FILE_NAME));
-        assert_eq!(loaded.config.dialect, Some(Dialect::Brink));
-        assert_eq!(loaded.config.types, Some(TypePolicy::Strict));
-        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
-        assert!(discovery_warnings.is_empty(), "got: {discovery_warnings:?}");
 
         std::fs::remove_dir_all(&root).unwrap();
     }

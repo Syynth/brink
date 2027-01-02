@@ -54,7 +54,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use brink_driver::ProjectDb;
+use brink_db::ProjectDb;
 use regex::Regex;
 
 /// Seeded edits applied to each project.
@@ -323,7 +323,7 @@ fn mutate(
 
 /// Compile `files` in a fresh db (same insertion order as the incremental
 /// db, so `FileId`s line up) and return its `CompileProduct`.
-fn fresh_compile(files: &BTreeMap<String, String>) -> brink_driver::ProjectDb {
+fn fresh_compile(files: &BTreeMap<String, String>) -> ProjectDb {
     let mut db = ProjectDb::new();
     for (path, text) in files {
         db.set_file(path, text.clone());
@@ -333,7 +333,7 @@ fn fresh_compile(files: &BTreeMap<String, String>) -> brink_driver::ProjectDb {
 }
 
 /// Serialize a compiled story to `.inkb` bytes for the bit-identical check.
-fn story_bytes(product: &brink_driver::CompileProduct) -> Option<Vec<u8>> {
+fn story_bytes(product: &brink_db::CompileProduct) -> Option<Vec<u8>> {
     product.story.as_ref().map(|story| {
         let mut buf = Vec::new();
         brink_format::write_inkb(story, &mut buf);

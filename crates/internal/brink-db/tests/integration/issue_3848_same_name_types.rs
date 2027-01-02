@@ -22,8 +22,8 @@ fn project(source: &str) -> (ProjectDb, FileId) {
     (db, file)
 }
 
-/// What each of the three finds, as codes with the marked text.
-fn errors(db: &ProjectDb, file: FileId) -> [Vec<String>; 3] {
+/// What a file and the whole project find, as codes with the marked text.
+fn errors(db: &ProjectDb, file: FileId) -> [Vec<String>; 2] {
     let source = db.source(file).unwrap();
     let codes = |diagnostics: &[brink_ir::Diagnostic]| {
         diagnostics
@@ -38,7 +38,6 @@ fn errors(db: &ProjectDb, file: FileId) -> [Vec<String>; 3] {
     [
         codes(db.diagnostics(file).unwrap()),
         codes(&db.analysis().diagnostics),
-        codes(&db.analysis_for_members(&[file]).diagnostics),
     ]
 }
 
@@ -60,21 +59,21 @@ fn a_mistake_with_one_of_two_comes_and_goes() {
         let (mut db, file) = project(&source(""));
         assert_eq!(
             errors(&db, file),
-            [const { Vec::<String>::new() }; 3],
+            [const { Vec::<String>::new() }; 2],
             "{before}"
         );
 
         db.update_file("main.brink", source("y = 2;"));
         assert_eq!(
             errors(&db, file),
-            [(); 3].map(|()| vec!["E066 y".to_owned()]),
+            [(); 2].map(|()| vec!["E066 y".to_owned()]),
             "{before}"
         );
 
         db.update_file("main.brink", source(""));
         assert_eq!(
             errors(&db, file),
-            [const { Vec::<String>::new() }; 3],
+            [const { Vec::<String>::new() }; 2],
             "{before}"
         );
     }

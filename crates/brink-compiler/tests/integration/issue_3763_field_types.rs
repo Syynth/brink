@@ -9,7 +9,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use brink_compiler::{AnalysisOptions, CompileError, DiagnosticCode, Dialect, TypePolicy};
+use brink_compiler::{CompileError, DiagnosticCode, Dialect, OptionOverrides, TypePolicy};
 use brink_runtime::{DotNetRng, Step, Story};
 
 const NATIVE_PRELUDE: &str = r#"struct Pt {
@@ -75,10 +75,10 @@ fn compile(
     std::fs::create_dir_all(&dir).expect("create the fixture directory");
     let path = dir.join(entry);
     std::fs::write(&path, source).expect("write the fixture");
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
         types,
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     let result = brink_compiler::compile_path_with_options(&path, options);
     std::fs::remove_dir_all(&dir).expect("remove the fixture directory");

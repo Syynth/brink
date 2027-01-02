@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use brink_compiler::{AnalysisOptions, Dialect};
+use brink_compiler::{Dialect, OptionOverrides};
 use brink_format::{DefinitionId, StoryData, Value};
 use brink_runtime::{DotNetRng, FallbackHandler, RuntimeError, Story, link};
 
@@ -23,9 +23,9 @@ const SRC: &str = "#@private\n\
                    -> DONE\n";
 
 fn compiled() -> brink_format::StoryData {
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     };
     brink_compiler::compile_with_options("story.ink", |_p| Ok(SRC.to_owned()), options)
         .unwrap()

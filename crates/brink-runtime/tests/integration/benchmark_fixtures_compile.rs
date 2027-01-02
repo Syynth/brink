@@ -66,14 +66,14 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use brink_compiler::{AnalysisOptions, Dialect, TypePolicy};
+use brink_compiler::{Dialect, OptionOverrides, TypePolicy};
 
 /// The dialect/`TypePolicy` combination a fixture's owning bench scenario
 /// compiles it under (mirrors `runtime.rs`'s `compile_story`/
 /// `compile_story_brink`/`compile_story_brink_typed` helpers exactly).
 #[derive(Clone, Copy, Debug)]
 enum FixturePolicy {
-    /// `compile_story` — default `AnalysisOptions` (dialect `StrictInk`,
+    /// `compile_story` — default `OptionOverrides` (dialect `StrictInk`,
     /// `types: None`, which `resolve_type_policy` keys to `Gradual` for
     /// `StrictInk`). Used by the `hanoi-10`/`crucible-8` `scenarios()`
     /// entries.
@@ -151,18 +151,18 @@ fn every_benchmark_fixture_compiles_under_its_bench_scenarios_policy() {
             FixturePolicy::Default => brink_compiler::compile_path(&path),
             FixturePolicy::BrinkGradual => brink_compiler::compile_path_with_options(
                 &path,
-                AnalysisOptions {
-                    dialect: Dialect::Brink,
+                OptionOverrides {
+                    dialect: Some(Dialect::Brink),
                     types: Some(TypePolicy::Gradual),
-                    ..AnalysisOptions::default()
+                    ..OptionOverrides::default()
                 },
             ),
             FixturePolicy::BrinkStrict => brink_compiler::compile_path_with_options(
                 &path,
-                AnalysisOptions {
-                    dialect: Dialect::Brink,
+                OptionOverrides {
+                    dialect: Some(Dialect::Brink),
                     types: Some(TypePolicy::Strict),
-                    ..AnalysisOptions::default()
+                    ..OptionOverrides::default()
                 },
             ),
         };

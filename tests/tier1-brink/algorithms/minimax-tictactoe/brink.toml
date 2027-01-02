@@ -1,0 +1,4 @@
+# The header of `story.ink` says why this one is strict.
+[project]
+dialect = "brink"
+types = "strict"

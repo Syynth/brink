@@ -18,7 +18,7 @@
 
 use std::collections::HashMap;
 
-use brink_compiler::{AnalysisOptions, Dialect, TypePolicy};
+use brink_compiler::{Dialect, OptionOverrides, TypePolicy};
 use brink_format::{Opcode, StoryData, Value};
 use brink_runtime::{DotNetRng, RuntimeError, Story};
 
@@ -28,10 +28,10 @@ fn compile_mem(
     types: TypePolicy,
 ) -> Result<StoryData, brink_compiler::CompileError> {
     let files: HashMap<&str, &str> = HashMap::from([("main.ink", source)]);
-    let options = AnalysisOptions {
-        dialect,
+    let options = OptionOverrides {
+        dialect: Some(dialect),
         types: Some(types),
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     brink_compiler::compile_with_options(
         "main.ink",

@@ -12,15 +12,15 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_compiler::{AnalysisOptions, Dialect};
+use brink_compiler::{Dialect, OptionOverrides};
 use brink_runtime::{DotNetRng, Step, Story};
 use proptest::prelude::*;
 
 /// Compile+run a choice-free brink program to completion, returning its text.
 fn run_brink(source: &str) -> String {
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     };
     let compile_msg = format!("compile error for:\n{source}");
     let output =

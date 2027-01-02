@@ -10,15 +10,15 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use brink_compiler::{AnalysisOptions, Dialect};
+use brink_compiler::{Dialect, OptionOverrides};
 use brink_runtime::{DotNetRng, Step, Story};
 
 pub(super) fn play(name: &str, source: &str) -> String {
     static NEXT: AtomicU32 = AtomicU32::new(0);
 
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     };
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("brink-visits-{}-{n}", std::process::id()));

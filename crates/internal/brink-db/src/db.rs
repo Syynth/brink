@@ -394,9 +394,8 @@ impl ProjectDb {
     ///
     /// A native file's module — and therefore every `DefinitionId` it
     /// qualifies — is a pure function of its **root-relative** key
-    /// (decision-log 2026-07-22 "Native module identity"). `brink-driver`'s
-    /// `discover_native` already registers such keys, so a compile leaves
-    /// this `None` and nothing changes. A consumer that must key by some
+    /// (decision-log 2026-07-22 "Native module identity"). A compile names
+    /// files that way already and leaves this `None`. A consumer that must key by some
     /// other prefix — the LSP keys by absolute OS path, because every path it
     /// holds round-trips through a `file://` URI — declares that prefix here,
     /// and the identity it mints then matches a real compile of the same
@@ -422,11 +421,8 @@ impl ProjectDb {
     /// consulted by [`hir::root_content_scope_path`](brink_ir::hir::root_content_scope_path)'s
     /// qualifier rather than by module identity.
     ///
-    /// `brink-compiler/src/driver.rs`'s `prepare_driver` registers this for
-    /// every ink compile, using `brink_driver::native_source_root` (the same
-    /// root-discovery rule native compiles already use) fed the entry path.
-    /// `None` — no caller has registered a root — is byte-identical to the
-    /// pre-#1696 world: the qualifier stays the file's raw registered path.
+    /// `None` leaves the qualifier as the file's registered path, which is right
+    /// for a compile: it names files from the project's folder.
     pub fn set_ink_root(&mut self, root: Option<String>) {
         if self.project.ink_root(&self.salsa) != &root {
             self.project.set_ink_root(&mut self.salsa).to(root);
@@ -658,14 +654,6 @@ impl ProjectDb {
         }
     }
 
-    /// Return file IDs in topological include order (included files before
-    /// the files that include them), matching ink's `INCLUDE` paste
-    /// semantics. Only `entry` and files it transitively `INCLUDE`s are
-    /// returned — see `IncludeGraph::topological_order` (issue #815).
-    pub fn file_ids_topo(&self, entry: FileId) -> Vec<FileId> {
-        self.include_graph().topological_order(entry)
-    }
-
     /// The current compile closure — the exact file set codegen builds from
     /// ([`compilation_closure_files`](crate::queries::compilation_closure_files)):
     /// an ink entry's transitive `INCLUDE` closure in topological order, or
@@ -788,13 +776,6 @@ impl ProjectDb {
         Some(suppressions_query(&self.salsa, *file))
     }
 
-    /// Rebuild include graph edges for all files.
-    ///
-    /// No-op since the salsa migration: the include graph is a tracked query
-    /// over the full file set and is always complete. Kept so batch-loading
-    /// call sites need no change.
-    pub fn rebuild_include_graph(&mut self) {}
-
     /// The main file of the story `id` is part of: the entry file if it
     /// includes `id`, else a file that no other includes (#3837). A file that
     /// nothing includes is its own.
@@ -831,63 +812,7 @@ impl ProjectDb {
             .collect()
     }
 
-    /// Detect cycles in the include graph.
-    ///
-    /// Returns the first cycle found as an ordered path of file IDs.
-    pub fn find_cycle(&self) -> Option<Vec<FileId>> {
-        self.include_graph().find_cycle()
-    }
-
-    /// Compute independent projects — the unit every editor surface scopes
-    /// itself to (the LSP analyzes one project at a time, and navigation only
-    /// ever sees the files of the project the cursor's file belongs to).
-    ///
-    /// Returns `(root, members)` pairs sorted by root `FileId`; each
-    /// project's members are sorted by `FileId`.
-    ///
-    /// One rule per frontend:
-    ///
-    /// - **Ink** groups by `INCLUDE` reachability — a root file plus its
-    ///   transitive `INCLUDE` closure (see
-    ///   [`IncludeGraph::compute_projects`](brink_environment::IncludeGraph::compute_projects)).
-    ///   Unchanged.
-    /// - **Native `.brink`** files are *one* project, all of them. Issue
-    ///   #1562: `.brink` has no `INCLUDE` (the module system replaced it), so
-    ///   running them through the ink rule made every native file its own
-    ///   single-file project and broke go-to-definition, find-references,
-    ///   completion, and diagnostics across every real native workspace. The
-    ///   rule here is the one
-    ///   [`compilation_closure_files`](crate::queries::compilation_closure_files)
-    ///   already applies to codegen (decision-log *"Native multi-file
-    ///   linking"*, 2026-07-23): the discovered module set **is** the
-    ///   compilation unit, so it is also the editor's scope. No second
-    ///   discovery mechanism is involved — this partitions the files the db
-    ///   already holds.
-    ///
-    /// The two sets are disjoint, so an `INCLUDE` in an ink file that names a
-    /// `.brink` target (not expressible in native, and meaningless as ink)
-    /// contributes no edge: the native file is in the native project only.
-    pub fn compute_projects(&self) -> Vec<(FileId, Vec<FileId>)> {
-        let (native, ink): (Vec<FileId>, Vec<FileId>) =
-            self.file_ids().partition(|&id| self.is_native(id));
-
-        let mut projects = self.include_graph().compute_projects(&ink);
-        if let Some(root) = self.native_project_root(&native) {
-            projects.push((root, native));
-        }
-        projects.sort_by_key(|(root, _)| root.0);
-        projects
-    }
-
     /// Whether `id` is a native (`.brink`) module rather than an ink file.
-    ///
-    /// `pub` (issue #1562 review finding) so per-root callers —
-    /// `brink-lsp`, which needs the "does this project's dialect axis even
-    /// apply" answer for a project root — can ask it of a `FileId` without
-    /// rederiving [`brink_source_tree::Language`] themselves. (The
-    /// off-db `analyze_with_modules` pass this originally served retired
-    /// with option A, 2026-08-24; per-root analysis now runs
-    /// [`Self::analysis_for_members`].)
     pub fn is_native(&self, id: FileId) -> bool {
         self.file_path(id)
             .is_some_and(|path| Language::of(path) == Language::Native)
@@ -900,26 +825,6 @@ impl ProjectDb {
             .map(|path| crate::queries::file_rules(path, opts))
     }
 
-    /// The root of the single native project: the file whose **path** sorts
-    /// first (`FileId` breaking a tie that paths cannot actually produce).
-    /// `None` when the db holds no native file.
-    ///
-    /// Keyed on the path rather than on the `FileId` — which is how
-    /// [`compilation_closure_files`](crate::queries::compilation_closure_files)
-    /// orders the same file set — because a project root is *identity*, not
-    /// just order: it keys the published per-project analysis and names the
-    /// project in multi-project diagnostics. `FileId`s are minted in
-    /// registration order, which for a long-lived LSP session is `didOpen`
-    /// order and varies run to run; the path does not.
-    fn native_project_root(&self, native: &[FileId]) -> Option<FileId> {
-        native.iter().copied().min_by(|&a, &b| {
-            self.file_path(a)
-                .unwrap_or_default()
-                .cmp(self.file_path(b).unwrap_or_default())
-                .then(a.0.cmp(&b.0))
-        })
-    }
-
     /// All files reachable from `entry` via the forward `INCLUDE` graph,
     /// `entry` included.
     ///
@@ -928,39 +833,6 @@ impl ProjectDb {
     /// internals — callers that compare or render the set get stable output.
     pub fn reachable_from(&self, entry: FileId) -> BTreeSet<FileId> {
         self.include_graph().reachable_from(entry)
-    }
-
-    /// Snapshot analysis inputs for a subset of files.
-    ///
-    /// Like `analysis_inputs()` but filtered to the given set.
-    pub fn analysis_inputs_for(
-        &self,
-        file_ids: &[FileId],
-    ) -> Vec<(FileId, HirFile, SymbolManifest)> {
-        let mut inputs: Vec<_> = file_ids
-            .iter()
-            .filter_map(|&id| {
-                let file = self.files.get(&id)?;
-                let lowered = lowered_query(&self.salsa, self.project, *file);
-                Some((id, lowered.hir.clone(), lowered.manifest.clone()))
-            })
-            .collect();
-        inputs.sort_by_key(|(id, _, _)| id.0);
-        inputs
-    }
-
-    /// Snapshot all analysis inputs for background analysis.
-    ///
-    /// Returns `(FileId, HirFile, SymbolManifest)` tuples cloned out of the db,
-    /// so the caller can run `brink_analyzer::analyze_with_modules` (with
-    /// [`module_map`](Self::module_map), also snapshotted) without holding
-    /// the lock. Issue #1526: a bare `brink_analyzer::analyze()` /
-    /// `analyze_with` over these inputs is module-*blind* and mints
-    /// different `DefinitionId`s than this db's own queries for native
-    /// `.brink` files — see [`module_map`](Self::module_map)'s doc.
-    pub fn analysis_inputs(&self) -> Vec<(FileId, HirFile, SymbolManifest)> {
-        let ids: Vec<_> = self.file_ids().collect();
-        self.analysis_inputs_for(&ids)
     }
 
     /// Snapshot file metadata for diagnostic publishing.
@@ -1042,19 +914,6 @@ impl ProjectDb {
     /// map that qualifies `DefinitionId` identity, built here from file
     /// stems, `#@module` declarations, the INCLUDE graph, and (for native
     /// `.brink` files) the path-derived `story::…` module.
-    ///
-    /// Exposed (issue #1526) for callers that must run
-    /// [`brink_analyzer::analyze_with_modules`] *outside* the db — the LSP's
-    /// background analysis pass and [`analysis_inputs`](Self::analysis_inputs)
-    /// consumers generally — so their `DefinitionId`s match the ones this
-    /// db's per-def queries ([`effects`](Self::effects),
-    /// [`signature`](Self::signature), [`infer_body`](Self::infer_body)) are
-    /// keyed by. Identity is minted here and nowhere else.
-    ///
-    /// The map's *diagnostics* half is
-    /// [`module_map_diagnostics`](Self::module_map_diagnostics) — an
-    /// off-db `analyze_with_modules` pass has to fold it back in itself
-    /// (issue #1553).
     pub fn module_map(&self) -> &brink_analyzer::ModuleMap {
         &module_map_query(&self.salsa, self.project).0
     }
@@ -1099,29 +958,6 @@ impl ProjectDb {
             file,
             DefKey::new(&self.salsa, def),
         )
-    }
-
-    /// Full cross-file analysis over all files, honoring the registered
-    /// [`AnalysisOptions`]. Memoized; module-aware — identical to
-    /// `brink_analyzer::analyze_with_modules` over
-    /// [`analysis_inputs`](Self::analysis_inputs) and
-    /// [`module_map`](Self::module_map) by construction. For native
-    /// `.brink` files this is *not* identical to `analyze_with`
-    /// (module-blind), which mints different `DefinitionId`s — see
-    /// [`module_map`](Self::module_map)'s doc (issue #1526).
-    /// Subset analysis for one project root's member files (option A total,
-    /// 2026-08-24) — the retired `analyze_with_modules` monolith's
-    /// composition, relocated into the member-set-keyed
-    /// `subset_analysis_query` (see its doc). Members are canonicalized
-    /// (sorted, deduped) before interning, so caller ordering never mints a
-    /// distinct memo. For the whole file set, prefer
-    /// [`analysis`](Self::analysis) — the FG-decomposed incremental chain.
-    pub fn analysis_for_members(&self, members: &[FileId]) -> &AnalysisResult {
-        let mut canonical = members.to_vec();
-        canonical.sort_unstable_by_key(|id| id.0);
-        canonical.dedup();
-        let set = crate::queries::MemberSet::new(&self.salsa, canonical);
-        crate::queries::subset_analysis_query(&self.salsa, self.project, set)
     }
 
     /// The project's names: what each is, where it's used and its documentation.
@@ -1810,7 +1646,6 @@ mod remove_readd_tests {
         assert_eq!(db.file_path(sub), None);
         assert!(db.file_ids().all(|id| id != sub));
         assert!(db.file_metadata().iter().all(|(id, _, _)| *id != sub));
-        assert!(db.analysis_inputs().iter().all(|(id, _, _)| *id != sub));
         assert!(db.source(sub).is_none());
         assert!(db.parse(sub).is_none());
         assert!(db.hir(sub).is_none());

@@ -134,8 +134,7 @@ function parseLiteralArg(text: string): ExternalValue | typeof UNPARSEABLE_LITER
 // ── Tier-1 wrap-syntax selection (#1598) ────────────────────────────
 
 /** True when `entry`'s final path segment carries the native `.brink`
- * extension — mirrors `brink_driver::source_tree::is_native`'s
- * `Path::extension()` check (a leading-dot dotfile like `.brink` has no
+ * extension — the rule of Rust's `Path::extension()` (a leading-dot dotfile like `.brink` has no
  * extension in that scheme, so `dot` must not be the first character). Picks
  * which wrap syntax `compileFragment` appends the synthetic symbol in:
  * native `fn`/`flow` blocks for a `.brink` entry, ink `=== ===` knots

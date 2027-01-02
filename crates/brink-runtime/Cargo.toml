@@ -93,11 +93,7 @@ effect-trace = ["std"]
 debug-hooks = []
 
 [dev-dependencies]
-# `test-util` (issue #2168): tests and `benches/runtime.rs` compile
-# inline/fixture ink source directly, bypassing
-# `brink_compiler::project::compile` (#1306, the production road)
-# — gated the same way every such test/bench target is.
-brink-compiler = { path = "../brink-compiler", features = ["test-util"] }
+brink-compiler = { path = "../brink-compiler" }
 # `tests/integration/element.rs`'s `story_from_native_source` (issue #2289): passes an
 # explicit `conventions` pointer through `compile_path_with_options` — a
 # fixture that inlines its own `@[convention]` handlers now needs one

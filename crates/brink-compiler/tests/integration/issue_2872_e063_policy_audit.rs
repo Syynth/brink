@@ -45,7 +45,7 @@
 
 use std::collections::HashMap;
 
-use brink_compiler::{AnalysisOptions, Dialect, TypePolicy};
+use brink_compiler::{Dialect, OptionOverrides, TypePolicy};
 
 /// One audited cell's expected outcome.
 #[derive(Debug, PartialEq, Eq)]
@@ -85,10 +85,10 @@ fn compile_with(
     types: Option<TypePolicy>,
 ) -> Result<brink_compiler::CompileOutput, brink_compiler::CompileError> {
     let files: HashMap<&str, &str> = HashMap::from([("main.ink", source)]);
-    let options = AnalysisOptions {
-        dialect,
+    let options = OptionOverrides {
+        dialect: Some(dialect),
         types,
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     brink_compiler::compile_with_options(
         "main.ink",

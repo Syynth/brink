@@ -1,62 +1,26 @@
-//! Compiler for inkle's ink narrative scripting language.
+//! The compiler for brink's two languages, `.ink` and `.brink`.
 //!
-//! Orchestrates the full compilation pipeline: file discovery, parsing
-//! (`brink-syntax`), HIR lowering (`brink-ir`), semantic analysis
-//! (`brink-analyzer`), and codegen into the `brink-format` binary
-//! representation consumed by `brink-runtime`.
+//! [`compile_path`] compiles a story on disk, and [`compile`] one whose text
+//! comes from anywhere else. Both are short for opening a project with
+//! [`project::open`] and compiling it with [`project::compile`], which is what
+//! brink's own programs do, and what a program needs that keeps a project open.
 //!
-//! ## The `test-util`-gated entry points (issue #2168)
-//!
-//! `project::compile` (#1306) is the ruled
-//! determinism boundary and the **sole production road** into compilation —
-//! `brink-cli` and `brink-web` both go through it. This crate's `compile`,
-//! `compile_path`, `compile_with_options`, and `compile_path_with_options`
-//! take a `read_file` closure (or read straight off disk) and bypass
-//! `Environment` entirely, so once stdlib source is mounted into the
-//! `Environment` manifest (#2080), anything reached through them will not
-//! see the stdlib — the story compiles and conventions silently do not
-//! classify.
-//!
-//! Every call site of these four functions is test/bench/example code
-//! compiling an inline or fixture ink source with no need for a real
-//! `Environment`. They stay available for exactly that under the
-//! `test-util` feature (off by default). `#[cfg(test)]` cannot do this job —
-//! the callers span separate integration-test crates that cannot see this
-//! crate's own `#[cfg(test)]`. A test/bench/example target that needs them
-//! opts in with a `dev-dependencies` edge enabling the feature, e.g.:
-//!
-//! The guarantee this actually gives: an external crates.io consumer, or
-//! any isolated `cargo check -p <crate>` build that does not resolve
-//! `brink-test-harness`, cannot reach these functions without opting in.
-//! It is **not** a guarantee inside a `--workspace` build of this repo —
-//! `brink-test-harness` takes `brink-compiler` with `features =
-//! ["test-util"]` as a **normal** (non-dev) dependency, because its own
-//! `[[bin]]` targets and `src/corpus.rs` call these functions
-//! unconditionally, not just under a test cfg. Cargo's feature unification
-//! then enables `test-util` for every crate sharing that `brink-compiler`
-//! instance across the whole workspace resolve, so a production fn added to
-//! e.g. `brink-cli` would still compile under `cargo check --workspace`.
-//! The CI job's isolated `-p brink-cli -p brink-web -p brink-lsp -p
-//! bevy-brink -p brink-environment` check (added alongside this note) is
-//! what actually proves the fence for those crates, since it never resolves
-//! `brink-test-harness`.
-//!
-//! ```toml
-//! [dev-dependencies]
-//! brink-compiler = { workspace = true, features = ["test-util"] }
-//! ```
+//! The work itself is done by other crates: parsing, `brink-analyzer`'s checks
+//! and `brink-codegen-inkb`, put together in `brink-db`. The result is a
+//! [`StoryData`], for `brink-runtime` to play.
 
-#[cfg(feature = "test-util")]
-mod driver;
 pub mod project;
 
-pub use brink_driver::{AnalysisOptions, Dialect, LintLevel, LintPolicy, TypePolicy};
+pub use brink_db::{AnalysisOptions, Dialect, LintLevel, LintPolicy, TypePolicy};
+pub use brink_environment::{ManifestSource, OptionOverrides};
 pub use brink_ir::{DiagnosticCode, FileId, Severity};
 
-use brink_format::StoryData;
 use std::io;
-#[cfg(feature = "test-util")]
 use std::path::Path;
+
+use brink_db::{Change, Found, LiveProject};
+use brink_format::StoryData;
+use brink_project_config::CONFIG_FILE_NAME;
 
 /// A diagnostic resolved for consumption outside the compiler.
 ///
@@ -111,74 +75,58 @@ pub struct InkJsonOutput {
     pub warnings: Vec<ResolvedDiagnostic>,
 }
 
-/// Compile an ink story from an entry-point file path.
-///
-/// Reads files from disk, follows INCLUDEs, and runs the full compilation
-/// pipeline. Returns the compiled story data or a list of diagnostics.
-///
-/// **Test/bench/example use only** — gated behind the `test-util` feature;
-/// see the module docs. Bypasses `Environment` entirely, so a real consumer
-/// should use `project::compile` instead.
-#[cfg(feature = "test-util")]
+/// Compile the story whose main file is at `path`, with the settings of its
+/// `brink.toml` if it has one.
 pub fn compile_path(path: &Path) -> Result<CompileOutput, CompileError> {
-    compile(path.to_string_lossy().as_ref(), |p| {
-        std::fs::read_to_string(p).map_err(|e| io::Error::new(e.kind(), format!("{p}: {e}")))
-    })
+    compile_path_with_options(path, OptionOverrides::default())
 }
 
-/// Compile an ink story from an entry-point file path with explicit analysis
-/// options — e.g. the T1b `--dialect` flag (`AnalysisOptions::dialect`).
-///
-/// **Test/bench/example use only** — gated behind the `test-util` feature;
-/// see the module docs. Bypasses `Environment` entirely, so a real consumer
-/// should use `project::compile` instead.
-#[cfg(feature = "test-util")]
+/// [`compile_path`] with settings of your own, which go on top of the ones in
+/// `brink.toml`. `dialect` and `types` can't differ from a `brink.toml`.
+#[expect(clippy::needless_pass_by_value, reason = "like `compile_with_options`")]
 pub fn compile_path_with_options(
     path: &Path,
-    options: AnalysisOptions,
+    options: OptionOverrides,
 ) -> Result<CompileOutput, CompileError> {
-    compile_with_options(
-        path.to_string_lossy().as_ref(),
-        |p| std::fs::read_to_string(p).map_err(|e| io::Error::new(e.kind(), format!("{p}: {e}"))),
-        options,
-    )
+    let (folder, warnings) = project::ProjectFolder::of(path);
+    let project = project::open(&folder, &folder.key(path), &options)?;
+    let warnings = warnings.iter().map(ToString::to_string);
+    let settings = project.settings().warnings.iter().map(ToString::to_string);
+    for warning in warnings.chain(settings) {
+        tracing::warn!("{warning}");
+    }
+    project::compile(&project)
 }
 
-/// Compile an ink story with caller-provided file reading.
+/// Compile a story whose files aren't on disk. `read_file` is asked for the text
+/// of the main file and of everything it includes.
 ///
-/// The `read_file` callback is called for the entry point and each
-/// `INCLUDE`d file discovered during parsing. This enables compilation in
-/// WASM, tests, and editor contexts where files are not on disk.
-///
-/// **Test/bench/example use only** — gated behind the `test-util` feature;
-/// see the module docs. Bypasses `Environment` entirely, so a real consumer
-/// should use `project::compile` instead.
-#[cfg(feature = "test-util")]
-pub fn compile<F>(entry: &str, read_file: F) -> Result<CompileOutput, CompileError>
-where
-    F: FnMut(&str) -> Result<String, io::Error>,
-{
-    driver::compile_with_options(entry, read_file, AnalysisOptions::default())
+/// There is no `brink.toml`, so a `.brink` story is only its main file. To have
+/// both, use [`project::open`] with a [`SourceTree`](brink_source_tree::SourceTree).
+pub fn compile(
+    main: &str,
+    read_file: impl FnMut(&str) -> io::Result<String>,
+) -> Result<CompileOutput, CompileError> {
+    compile_with_options(main, read_file, OptionOverrides::default())
 }
 
-/// Compile with explicit analysis options — e.g. a registered host-capability
-/// manifest and external-check severity (the "compiler flag, error by
-/// default"). Manifest-driven diagnostics are surfaced as compile warnings or
-/// errors per the severity policy.
-///
-/// **Test/bench/example use only** — gated behind the `test-util` feature;
-/// see the module docs. Bypasses `Environment` entirely, so a real consumer
-/// should use `project::compile` instead.
-#[cfg(feature = "test-util")]
-pub fn compile_with_options<F>(
-    entry: &str,
-    read_file: F,
-    options: AnalysisOptions,
-) -> Result<CompileOutput, CompileError>
-where
-    F: FnMut(&str) -> Result<String, io::Error>,
-{
-    driver::compile_with_options(entry, read_file, options)
+/// [`compile`] with settings of your own.
+pub fn compile_with_options(
+    main: &str,
+    mut read_file: impl FnMut(&str) -> io::Result<String>,
+    options: OptionOverrides,
+) -> Result<CompileOutput, CompileError> {
+    let mut project = LiveProject::new();
+    project.apply([
+        Change::OnDisk {
+            path: CONFIG_FILE_NAME.to_owned(),
+            found: Found::Missing,
+        },
+        Change::MainFile(Some(main.to_owned())),
+        Change::Overrides(options),
+    ]);
+    project.load(|path| project::found(read_file(path)));
+    project::compile(&project)
 }
 
 /// Errors that can occur during compilation.
@@ -194,9 +142,6 @@ pub enum CompileError {
     /// One or more diagnostics prevented compilation.
     #[error("{} diagnostic(s) prevented compilation", .0.len())]
     Diagnostics(Vec<ResolvedDiagnostic>),
-    /// Circular INCLUDE dependency detected.
-    #[error("circular INCLUDE dependency: {0}")]
-    CircularInclude(String),
     /// Codegen (`brink-codegen-inkb`) refused a `Program` that violates an
     /// invariant an earlier compiler stage is supposed to guarantee — a
     /// compiler bug, not an authoring mistake. See
@@ -210,36 +155,10 @@ pub enum CompileError {
     /// in brink.
     #[error("can't write the story as ink JSON: {0}")]
     InkJson(#[from] brink_codegen_json::EmitError),
-    /// Native (`.brink`) discovery produced a source key that is not
-    /// root-relative (contains a `..` segment) — see
-    /// `brink_driver::DiscoverError::InvalidKey` (issue #1288 review note
-    /// (a)). Not reachable through `RealFs`/`GitRev` today; a save-key-
-    /// identity guardrail against a future `SourceTree` impl that doesn't
-    /// uphold the contract.
-    #[error("invalid source key `{0}` (must be root-relative, no `..`)")]
-    InvalidSourceKey(String),
-    /// Native (`.brink`) discovery was handed a `SourceTree` that listed a
-    /// non-`.brink` key — see `brink_driver::DiscoverError::NonNativeKey`
-    /// (issue #1371). Not reachable through `prepare_driver`'s `RealFs::new`
-    /// today (native-scoped, `.brink`-only); a guardrail against a future
-    /// caller mistakenly widening the tree it hands to native discovery.
-    #[error("source key `{0}` is not a native `.brink` file")]
-    NonNativeSourceKey(String),
 }
 
 impl From<brink_db::Blocked<'_>> for CompileError {
     fn from(blocked: brink_db::Blocked<'_>) -> Self {
         Self::Blocked(blocked.to_string())
-    }
-}
-
-impl From<brink_driver::DiscoverError> for CompileError {
-    fn from(err: brink_driver::DiscoverError) -> Self {
-        match err {
-            brink_driver::DiscoverError::Io(e) => Self::Io(e),
-            brink_driver::DiscoverError::CircularInclude(msg) => Self::CircularInclude(msg),
-            brink_driver::DiscoverError::InvalidKey(key) => Self::InvalidSourceKey(key),
-            brink_driver::DiscoverError::NonNativeKey(key) => Self::NonNativeSourceKey(key),
-        }
     }
 }

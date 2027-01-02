@@ -31,9 +31,9 @@ use brink_intl::{ContentJson, LinesJson};
 fn compile_story(src: &str) -> brink_format::StoryData {
     // `#@was` is a brink-dialect extension (`E051` under strict ink), so the
     // rename cases need `Dialect::Brink`.
-    let options = brink_compiler::AnalysisOptions {
-        dialect: brink_compiler::Dialect::Brink,
-        ..brink_compiler::AnalysisOptions::default()
+    let options = brink_compiler::OptionOverrides {
+        dialect: Some(brink_compiler::Dialect::Brink),
+        ..brink_compiler::OptionOverrides::default()
     };
     brink_compiler::compile_with_options("story.ink", |_p| Ok(src.to_owned()), options)
         .unwrap()
@@ -386,7 +386,7 @@ fn a_renamed_native_flow_keeps_its_translations() {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("main.brink");
         std::fs::write(&path, source).unwrap();
-        let options = brink_compiler::AnalysisOptions::default();
+        let options = brink_compiler::OptionOverrides::default();
         let compiled = brink_compiler::compile_path_with_options(&path, options);
         std::fs::remove_dir_all(&dir).unwrap();
         compiled.unwrap().data

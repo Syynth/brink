@@ -1690,12 +1690,7 @@ mod config_discovery_tests {
     /// `INCLUDE` graph correctly through the real `AssetServer` /
     /// `MemoryAssetReader`, including a parent-traversing (`../`) include
     /// that exercises [`resolve_include_path`]'s `..`-segment
-    /// normalization, alongside a nested one. Before #1360 this
-    /// path went through `brink_compiler::compile_with_options`'s read
-    /// closure; it now goes through `brink_source_tree::InMemory` ->
-    /// `brink_environment::Driver::discover`, so a producer-side change to
-    /// include-graph keying could silently break multi-file loads without
-    /// this test catching it.
+    /// normalization, alongside a nested one.
     #[test]
     fn multi_file_include_graph_loads_through_asset_server() {
         let (mut app, dir) = make_memory_asset_app();

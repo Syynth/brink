@@ -6874,3 +6874,12 @@
 - **WHY:** ink does it this way (`CleanOutputWhitespace`). brink joined spaces wherever two pieces of text met, so `"a {x} b"` with an empty `x` was equal to `"a b"`, and a story could take another path than in ink. Several spaces in a value were printed.
 - **Cost:** text that a game lines up with several spaces loses them in a printed line.
 - **Text written in a line still gets one space when it's compiled**, so that the entries for translators don't change. That leaves two differences from ink, both only inside a choice or a string: the spaces around an empty `{…}` in what a called function prints, and two spaces right before a `[` or at the start of a branch, which count as one.
+
+## There is one way to compile a story, and a check keeps it that way
+- **WHEN:** 2027-01-02
+- **PROJECT:** brink
+- **SYSTEM:** brink-compiler, brink-db, brink-test-harness, `scripts/check-layers.mjs`
+- **SCOPE:** moderate
+- **WHAT:** The last step of `docs/live-project-plan.md`. `compile_path`, `compile_path_with_options`, `compile` and `compile_with_options` in `brink-compiler` open a project and compile it like `brink compile` does. They used to be a route of their own, which only the tests could call (the `test-util` feature). `brink-driver`, that feature and the analysis of a part of a project (`subset_analysis_query`) are deleted. `check-layers.mjs` fails if a crate other than `brink-db` generates code or makes a `ProjectDb` outside its tests.
+- **WHY:** The ink test suite tested code that no program ran, so a mistake in the real route could pass it. The book already told people to call `compile_path` (#2175).
+- **What changes for a caller:** these functions read `brink.toml`, and a `.brink` story has the standard library. An `INCLUDE` of a file outside the project's folder is an error, a missing or circular one is a diagnostic on its line (E202, E203), and a missing main file is `CompileError::Blocked`. A test that needs a setting which disagrees with `brink.toml` changes the file.

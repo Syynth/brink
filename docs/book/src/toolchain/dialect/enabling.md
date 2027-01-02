@@ -82,20 +82,20 @@ The dialect is a **compile-time-only** setting:
   strict-ink and brink-dialect files in the same build.
 
 If you're driving the compiler as a library rather than through the CLI, the
-equivalent is `AnalysisOptions::dialect`:
+equivalent is `OptionOverrides::dialect`:
 
 ```rust,no_run
 # extern crate brink_compiler;
 use std::path::Path;
-use brink_compiler::{AnalysisOptions, Dialect, compile_path_with_options};
+use brink_compiler::{Dialect, OptionOverrides, compile_path_with_options};
 
-let options = AnalysisOptions {
-    dialect: Dialect::Brink,
-    ..AnalysisOptions::default()
+let options = OptionOverrides {
+    dialect: Some(Dialect::Brink),
+    ..OptionOverrides::default()
 };
 let output = compile_path_with_options(Path::new("story.ink"), options)?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-`AnalysisOptions::default()` — and therefore plain `compile_path` /
-`compile` — always means `Dialect::StrictInk`.
+Like the flag, it must not disagree with the project's `brink.toml`. Without either,
+an `.ink` story is `Dialect::StrictInk`.

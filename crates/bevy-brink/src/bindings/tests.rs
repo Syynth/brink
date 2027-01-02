@@ -210,7 +210,7 @@ fn binding_can_return_a_collection_snapshot() {
 /// to a host binding.
 #[test]
 fn ref_projection_argument_to_an_external_call_fails_to_compile() {
-    use brink_compiler::{AnalysisOptions, CompileError, Dialect};
+    use brink_compiler::{CompileError, Dialect, OptionOverrides};
     let src = "EXTERNAL heal(target, amount)\n\
                     STRUCT NPC = #{hp: int}\n\
                     VAR npc = 0\n\
@@ -227,9 +227,9 @@ fn ref_projection_argument_to_an_external_call_fails_to_compile() {
                 Err(std::io::Error::new(std::io::ErrorKind::NotFound, path))
             }
         },
-        AnalysisOptions {
-            dialect: Dialect::Brink,
-            ..AnalysisOptions::default()
+        OptionOverrides {
+            dialect: Some(Dialect::Brink),
+            ..OptionOverrides::default()
         },
     )
     .expect_err("a ref-projection argument to an EXTERNAL target must not compile");

@@ -1,8 +1,8 @@
 //! Issue #2083, db-direct road: calling a fn-valued global `const` from a
 //! call site other than its own declaration must resolve cleanly through
 //! the production `db.diagnostics(file)` seam — the same seam
-//! `brink-compiler`'s `compile_path`/`compile_with_options` and the LSP's
-//! `Driver::diagnostics` both read.
+//! `brink-compiler`'s `compile_path`/`compile_with_options` and the language
+//! server both read.
 //!
 //! RCA (see `crates/internal/brink-analyzer/src/resolve.rs`,
 //! `resolve_function`'s "try variables" arm): the bug was never in

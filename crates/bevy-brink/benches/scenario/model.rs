@@ -477,8 +477,8 @@ pub(crate) fn compile_scenario_story(
     // NS-A9: explicit gradual — `collection_global` generated stories use
     // the placeholder-then-reassign idiom the strict default rejects; the
     // scenario harness measures runtime behavior, not typing regime.
-    let options = brink_compiler::AnalysisOptions {
-        dialect: brink_compiler::Dialect::Brink,
+    let options = brink_compiler::OptionOverrides {
+        dialect: Some(brink_compiler::Dialect::Brink),
         types: Some(brink_compiler::TypePolicy::Gradual),
         ..Default::default()
     };

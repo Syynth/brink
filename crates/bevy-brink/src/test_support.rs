@@ -78,7 +78,7 @@ pub fn compile_test_story_with_effect_rows(
 pub fn compile_test_story_brink(
     source: &str,
 ) -> (Program, Vec<Vec<brink_format::LineEntry>>, World) {
-    use brink_compiler::{AnalysisOptions, Dialect};
+    use brink_compiler::{Dialect, OptionOverrides};
     let output = brink_compiler::compile_with_options(
         "test.ink",
         |path| {
@@ -91,9 +91,9 @@ pub fn compile_test_story_brink(
                 ))
             }
         },
-        AnalysisOptions {
-            dialect: Dialect::Brink,
-            ..AnalysisOptions::default()
+        OptionOverrides {
+            dialect: Some(Dialect::Brink),
+            ..OptionOverrides::default()
         },
     )
     .expect("brink test fixture should compile");
@@ -113,7 +113,7 @@ pub fn compile_test_story_brink(
 pub fn compile_test_story_brink_gradual(
     source: &str,
 ) -> (Program, Vec<Vec<brink_format::LineEntry>>, World) {
-    use brink_compiler::{AnalysisOptions, Dialect, TypePolicy};
+    use brink_compiler::{Dialect, OptionOverrides, TypePolicy};
     let output = brink_compiler::compile_with_options(
         "test.ink",
         |path| {
@@ -126,10 +126,10 @@ pub fn compile_test_story_brink_gradual(
                 ))
             }
         },
-        AnalysisOptions {
-            dialect: Dialect::Brink,
+        OptionOverrides {
+            dialect: Some(Dialect::Brink),
             types: Some(TypePolicy::Gradual),
-            ..AnalysisOptions::default()
+            ..OptionOverrides::default()
         },
     )
     .expect("brink test fixture should compile");

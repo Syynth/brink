@@ -9,7 +9,7 @@
 //! `docs/modules-spec.md` §4 boundary rules 2 and 3.
 #![allow(clippy::unwrap_used, clippy::panic)]
 
-use brink_compiler::{AnalysisOptions, Dialect};
+use brink_compiler::{Dialect, OptionOverrides};
 use brink_format::Value;
 use brink_runtime::{DotNetRng, FallbackHandler, FlowInstance, RuntimeError, link};
 
@@ -36,9 +36,9 @@ const SRC: &str = "#@private\n\
                    ~ return 99\n";
 
 fn compiled() -> brink_format::StoryData {
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     };
     brink_compiler::compile_with_options("story.ink", |_p| Ok(SRC.to_owned()), options)
         .unwrap()

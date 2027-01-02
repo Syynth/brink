@@ -13,7 +13,7 @@
 // cell-value casts below never truncate/wrap in practice.
 #![allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
 
-use brink_compiler::{AnalysisOptions, Dialect};
+use brink_compiler::{Dialect, OptionOverrides};
 use brink_runtime::{DotNetRng, Step, Story};
 use proptest::prelude::*;
 
@@ -21,9 +21,9 @@ use proptest::prelude::*;
 /// Panics (test code, exempt via `clippy.toml`) with the source attached, so
 /// a proptest shrink failure is immediately actionable.
 fn run_brink(source: &str) -> String {
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     };
     let compile_msg = format!("compile error for:\n{source}");
     let output =

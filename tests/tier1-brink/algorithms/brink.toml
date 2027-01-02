@@ -1,0 +1,5 @@
+# The stories here were written for `types = "gradual"`, except where a folder has
+# its own `brink.toml`.
+[project]
+dialect = "brink"
+types = "gradual"

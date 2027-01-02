@@ -46,7 +46,6 @@ mod diagnostic_docs_fences;
 mod diagnostic_docs_validation;
 mod dump_episode;
 mod editor_session_bench_typed_probe;
-mod environment_parallel_gate;
 mod f34_comparator_write_guard;
 mod fg5_memory_ceilings;
 mod field_mutator_take_rmw;

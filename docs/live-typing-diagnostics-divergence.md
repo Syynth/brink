@@ -181,7 +181,7 @@ through `db.analysis()` (deleting the `IdeSnapshot` clone that the
 desktop-perf baseline measured at 91% of large-file keystroke cost,
 #3063), but the **pure path itself is deleted** —
 `brink_analyzer::analyze_with_modules` no longer exists. brink-lsp's
-per-root analysis rides a new member-set-keyed `subset_analysis_query`
+per-root analysis rode a member-set-keyed `subset_analysis_query` (since deleted)
 (the monolith's composition relocated INTO salsa, memoized per set); the
 overlay/dir-move gates judge their throwaway dbs by `db.analysis()`; the
 remaining callers were test harnesses, migrated to piece-function

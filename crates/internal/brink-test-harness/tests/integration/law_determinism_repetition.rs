@@ -27,7 +27,7 @@
 
 use std::fmt::Debug;
 
-use brink_driver::Driver;
+use brink_compiler::CompileError;
 
 /// Call `build` `iterations` times — each call must construct its subject
 /// from scratch, so a `HashMap` inside it picks a fresh `RandomState` seed
@@ -58,41 +58,32 @@ where
     }
 }
 
-/// Run [`Driver::discover`] (the production entry point — the same one
-/// `brink-compiler`/the CLI call) over an in-memory 3-file circular
-/// `INCLUDE` chain (`a -> b -> c -> a`) and return the `CircularInclude`
-/// message text, or panic if discovery unexpectedly succeeded or failed a
-/// different way — every iteration in a fresh-instance run must hit the
-/// cycle.
-fn discover_circular_include_message() -> String {
-    let mut driver = Driver::new();
+/// What the compiler says about three files that include each other.
+fn circular_include_messages() -> Vec<String> {
     let files = [
         ("a.ink", "INCLUDE b.ink\n== start ==\nHi\n-> DONE\n"),
         ("b.ink", "INCLUDE c.ink\n"),
         ("c.ink", "INCLUDE a.ink\n"),
     ];
     let read_file = |path: &str| {
-        files
-            .iter()
-            .find(|(p, _)| *p == path)
-            .map(|(_, src)| (*src).to_string())
-            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, path.to_string()))
+        let file = files.iter().find(|(name, _)| *name == path);
+        file.map(|(_, text)| (*text).to_owned())
+            .ok_or_else(|| std::io::ErrorKind::NotFound.into())
     };
-    match driver.discover("a.ink", read_file) {
-        Err(brink_driver::DiscoverError::CircularInclude(msg)) => msg,
-        other => panic!("expected CircularInclude, got {other:?}"),
-    }
+    let Err(CompileError::Diagnostics(errors)) = brink_compiler::compile("a.ink", read_file) else {
+        panic!("files that include each other don't compile");
+    };
+    let message = |error: &brink_compiler::ResolvedDiagnostic| {
+        format!("{} {:?} {}", error.path, error.code, error.message)
+    };
+    errors.iter().map(message).collect()
 }
 
-/// Issue #801: `IncludeGraph::find_cycle` used to pick its DFS start node by
-/// iterating `self.forward.keys()` — a `HashMap` — directly, so which
-/// rotation of the `a -> b -> c -> a` cycle it reported (and therefore the
-/// exact text of `DiscoverError::CircularInclude`'s message, which reaches
-/// the user byte-for-byte) depended on that `HashMap`'s per-instance
-/// `RandomState` seed. Fixed by sorting the start candidates before the DFS
-/// (`crates/internal/brink-environment/src/include_graph.rs`); this is the
-/// fresh-instance repetition regression for that fix.
+/// The order of the errors about an include cycle once came from a `HashMap`
+/// (#801).
 #[test]
-fn circular_include_message_is_stable_across_fresh_project_dbs() {
-    assert_stable_across_fresh_instances(64, discover_circular_include_message);
+fn circular_include_messages_are_stable_across_fresh_projects() {
+    let messages = circular_include_messages();
+    assert_eq!(messages.len(), 3, "{messages:?}");
+    assert_stable_across_fresh_instances(64, circular_include_messages);
 }

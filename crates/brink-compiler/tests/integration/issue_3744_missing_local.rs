@@ -18,7 +18,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use brink_compiler::{AnalysisOptions, CompileError, DiagnosticCode, Dialect};
+use brink_compiler::{CompileError, DiagnosticCode, Dialect, OptionOverrides};
 use brink_runtime::{DotNetRng, Step, Story};
 
 const NATIVE_PRELUDE: &str = "\
@@ -48,9 +48,9 @@ fn compile(entry: &str, source: &str) -> Result<brink_compiler::CompileOutput, C
     std::fs::write(&path, source).expect("write the fixture");
     // Only `.ink` has to ask for brink's additions, and asking also turns on
     // strict types. `.brink` always has both.
-    let mut options = AnalysisOptions::default();
+    let mut options = OptionOverrides::default();
     if entry == "main.ink" {
-        options.dialect = Dialect::Brink;
+        options.dialect = Some(Dialect::Brink);
     }
     let result = brink_compiler::compile_path_with_options(&path, options);
     std::fs::remove_dir_all(&dir).expect("remove the fixture directory");

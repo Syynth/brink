@@ -18,7 +18,7 @@
 //!    is here, both directions: default-`Error` refuses to compile, and
 //!    `allow`/`warn` compile and play `Stitch sees 7.`.
 //! 2. **`[lints]`/CLI reach**, through the real
-//!    `AnalysisOptions::apply_lint_overrides` gate — `deny`/`warn`/`allow`
+//!    `OptionOverrides::lints` gate — `deny`/`warn`/`allow`
 //!    all resolve the way `docs/compiler-spec.md`'s mechanics section says.
 //! 3. **What does not fire** — a stitch's own declaration shadows the
 //!    knot's, a stitch parameter is never mistaken for it, and reading the
@@ -34,11 +34,11 @@
 
 #![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used)]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use brink_compiler::LintLevel;
-use brink_compiler::{AnalysisOptions, CompileError, DiagnosticCode, Dialect, Severity};
+use brink_compiler::{CompileError, DiagnosticCode, Dialect, OptionOverrides, Severity};
 use brink_runtime::{DotNetRng, Step, Story};
 
 /// The repro from issue #3373's own body: a knot declares `~ temp n`, its
@@ -60,19 +60,15 @@ fn compile_with(
     overrides: &[(&str, LintLevel)],
 ) -> Result<brink_compiler::CompileOutput, CompileError> {
     let files: HashMap<&str, &str> = HashMap::from([("main.ink", source)]);
-    let mut options = AnalysisOptions {
-        dialect: Dialect::StrictInk,
-        ..AnalysisOptions::default()
-    };
-    let map: BTreeMap<String, LintLevel> = overrides
+    let lints = overrides
         .iter()
         .map(|(code, level)| ((*code).to_owned(), *level))
         .collect();
-    let warnings = options.apply_lint_overrides(&map, None);
-    assert!(
-        warnings.is_empty(),
-        "an override this test named was rejected: {warnings:?}"
-    );
+    let options = OptionOverrides {
+        dialect: Some(Dialect::StrictInk),
+        lints,
+        ..OptionOverrides::default()
+    };
     brink_compiler::compile_with_options(
         "main.ink",
         |path| {

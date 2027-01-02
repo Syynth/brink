@@ -1,14 +1,14 @@
 //! A project's folder on disk.
 
+use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use brink_db::Found;
-use brink_driver::{RealFs, native_source_root_with_warnings};
 use brink_environment::is_allowed_include;
-use brink_project_config::ConfigWarning;
-use brink_source_tree::SourceTree;
+use brink_project_config::{CONFIG_FILE_NAME, ConfigWarning, find_config_with_warnings};
+use brink_source_tree::{Language, Walk};
 
-use super::{ProjectFiles, found};
+use super::{ProjectFiles, found, own_native_files};
 
 /// The folder of a project on this computer, which is the one with the nearest
 /// `brink.toml`, or the main file's if there is none.
@@ -27,9 +27,12 @@ impl ProjectFolder {
     /// about a `brink.toml` that was passed over.
     #[must_use]
     pub fn of(file: &Path) -> (Self, Vec<ConfigWarning>) {
-        let (root, warnings) = native_source_root_with_warnings(file);
+        let main = absolute(file);
+        let own = main.parent().unwrap_or(&main);
+        let (config, warnings) = find_config_with_warnings(own);
+        let root = config.as_deref().and_then(Path::parent).unwrap_or(own);
         let folder = Self {
-            root,
+            root: root.to_path_buf(),
             shown_from: (!file.is_absolute()).then(|| absolute(Path::new("."))),
             allowed_includes: Vec::new(),
             how_to_allow: |folder| format!("To use it, add `--allow-include {folder}`"),
@@ -86,6 +89,14 @@ impl ProjectFolder {
         (!allowed).then(|| Found::NotAllowed(self.how_to_allow(path)))
     }
 
+    /// The folders that are searched although their name is one that is usually
+    /// skipped. None if `brink.toml` can't be read, which is an error elsewhere.
+    fn unprune_dirs(&self) -> Vec<String> {
+        let text = std::fs::read_to_string(self.path(CONFIG_FILE_NAME)).unwrap_or_default();
+        let config = brink_project_config::parse_str_at(CONFIG_FILE_NAME, &text);
+        config.map_or_else(|_| Vec::new(), |(config, _)| config.unprune_dirs)
+    }
+
     /// What to add to let the story include a file.
     fn how_to_allow(&self, path: &str) -> String {
         let folder = path.rsplit_once('/').map_or(path, |(folder, _)| folder);
@@ -94,8 +105,33 @@ impl ProjectFolder {
 }
 
 impl ProjectFiles for ProjectFolder {
-    fn native_files(&self) -> std::io::Result<Vec<String>> {
-        RealFs::new(&self.root).list()
+    fn native_files(&self) -> io::Result<Vec<String>> {
+        let is_listed = |path: &Path| {
+            Language::of(path) == Language::Native
+                || path
+                    .file_name()
+                    .is_some_and(|name| name == CONFIG_FILE_NAME)
+        };
+        let mut walk = Walk::new(&self.root)
+            .allow(self.unprune_dirs())
+            .warn_on_pruned_sources([Language::Native.extension()]);
+        let mut paths = Vec::new();
+        for entry in walk.by_ref() {
+            let entry = entry?;
+            if entry.is_file() && is_listed(entry.path()) {
+                paths.push(from_to(&self.root, entry.path()));
+            }
+        }
+        for skipped in walk.pruned_with_sources() {
+            let name = skipped.file_name().unwrap_or_default().to_string_lossy();
+            tracing::warn!(
+                "the `.brink` files in {} aren't part of the story, because a folder with that \
+                 name usually holds files that a program made. If they should be, add \
+                 `unprune-dirs = [\"{name}\"]` under `[project]` in {CONFIG_FILE_NAME}.",
+                skipped.display(),
+            );
+        }
+        Ok(own_native_files(paths))
     }
 
     fn find(&self, path: &str) -> Found {
@@ -172,15 +208,83 @@ mod tests {
         assert_eq!(path("/game", "/game"), ".");
     }
 
+    /// A new folder with these files in it.
+    fn folder_with(name: &str, files: &[(&str, &[u8])]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("brink-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (path, text) in files {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().expect("in the folder")).expect("folder");
+            std::fs::write(path, text).expect("file");
+        }
+        dir
+    }
+
+    #[test]
+    fn a_projects_files_are_the_brink_files_in_its_folder() {
+        let files: [(&str, &[u8]); 12] = [
+            ("brink.toml", b"[project]\nunprune-dirs = [\"target\"]\n"),
+            ("main.brink", b""),
+            ("rooms/inn.brink", b""),
+            // Listing doesn't read a file, so this one is an error only if the
+            // story needs it.
+            ("rooms/broken.brink", &[0xff, 0xfe]),
+            ("rooms/inn.ink", b""),
+            ("notes.md", b""),
+            ("demo/brink.toml", b""),
+            ("demo/main.brink", b""),
+            ("target/made.brink", b""),
+            ("node_modules/a/a.brink", b""),
+            (".git/a.brink", b""),
+            ("rooms/node_modules/a.brink", b""),
+        ];
+        let dir = folder_with("files", &files);
+        let listed = || {
+            let (folder, warnings) = ProjectFolder::of(&dir.join("rooms/inn.brink"));
+            assert!(warnings.is_empty(), "{warnings:?}");
+            assert_eq!(folder.root(), dir);
+            folder.native_files().expect("can be listed")
+        };
+        let usual = ["main.brink", "rooms/broken.brink", "rooms/inn.brink"];
+        assert_eq!(listed(), [&usual[..], &["target/made.brink"]].concat());
+
+        // The error in `brink.toml` is reported when the project is opened.
+        std::fs::write(dir.join("brink.toml"), "[project").expect("write");
+        assert_eq!(listed(), usual);
+        std::fs::remove_dir_all(&dir).expect("clean up");
+    }
+
+    #[test]
+    fn a_projects_folder_is_the_one_with_the_nearest_brink_toml() {
+        let files: [(&str, &[u8]); 5] = [
+            ("brink.toml", b""),
+            ("a/game/brink.toml", b""),
+            ("a/game/rooms/inn.ink", b""),
+            ("other/.git/HEAD", b""),
+            ("other/rooms/inn.ink", b""),
+        ];
+        let dir = folder_with("nearest", &files);
+        let root_of = |file: &str| {
+            let (folder, warnings) = ProjectFolder::of(&dir.join(file));
+            (folder.root().to_path_buf(), warnings.len())
+        };
+        assert_eq!(root_of("a/game/rooms/inn.ink"), (dir.join("a/game"), 0));
+        assert_eq!(root_of("a/main.ink"), (dir.clone(), 0));
+        // A `brink.toml` outside the file's repository isn't used, and there is a
+        // warning about it.
+        let other = dir.join("other/rooms");
+        assert_eq!(root_of("other/rooms/inn.ink"), (other, 1));
+        std::fs::remove_dir_all(&dir).expect("clean up");
+    }
+
     #[test]
     fn files_outside_need_permission_and_the_error_says_how() {
-        let dir = std::env::temp_dir().join(format!("brink-folder-{}", std::process::id()));
-        for folder in ["game", "shared/rooms", "private"] {
-            std::fs::create_dir_all(dir.join(folder)).expect("folder");
-        }
-        for file in ["game/main.ink", "shared/rooms/inn.ink", "private/a.ink"] {
-            std::fs::write(dir.join(file), "Hello.\n").expect("file");
-        }
+        let files: [(&str, &[u8]); 3] = [
+            ("game/main.ink", b"Hello.\n"),
+            ("shared/rooms/inn.ink", b"Hello.\n"),
+            ("private/a.ink", b"Hello.\n"),
+        ];
+        let dir = folder_with("outside", &files);
         let (folder, _) = ProjectFolder::of(&dir.join("game/main.ink"));
         assert!(matches!(folder.find("main.ink"), Found::Text(_)));
         assert_eq!(folder.find("gone.ink"), Found::Missing);

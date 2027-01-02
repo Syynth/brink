@@ -41,8 +41,7 @@
 //! - E019 — RETIRED — the parser only builds a `CHOICE` node after a bullet
 //!   token; bullet-less choices cannot exist in the CST. Code moved to
 //!   `choice.rs::lower_choice` as an unreachable!(…) branch.
-//! - E028 — RETIRED — circular INCLUDE is detected at discovery and surfaces
-//!   as `CompileError::CircularInclude`, not a per-construct diagnostic.
+//! - E028 — RETIRED — a circular INCLUDE is E203.
 //! - E052 — RETIRED (T1c-2, #700) — `#fn(…)` now lowers for real; former
 //!   lowering fence is obsolete. Reserved, not reused.
 //! - E053 — RETIRED (T1b-2, #570) — T1b brink-extension HIR nodes now lower
@@ -66,8 +65,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use brink_compiler::{AnalysisOptions, DiagnosticCode, Dialect, TypePolicy};
-use brink_compiler::{LintLevel, LintPolicy};
+use brink_compiler::{DiagnosticCode, Dialect, OptionOverrides, TypePolicy};
+use brink_compiler::{LintLevel, ManifestSource};
 use brink_ir::host_manifest::{
     BaseType, Constraint, HostManifest, ManifestExternal, ManifestParam, SemanticTypeDef, TypeRef,
 };
@@ -76,7 +75,7 @@ use brink_ir::host_manifest::{
 
 fn compile(
     source: &str,
-    options: AnalysisOptions,
+    options: OptionOverrides,
 ) -> Result<brink_compiler::CompileOutput, brink_compiler::CompileError> {
     let files: HashMap<&str, &str> = HashMap::from([("main.ink", source)]);
     brink_compiler::compile_with_options(
@@ -96,7 +95,7 @@ fn compile(
 fn compile_multifile(
     entry: &str,
     files: &HashMap<&str, &str>,
-    options: AnalysisOptions,
+    options: OptionOverrides,
 ) -> Result<brink_compiler::CompileOutput, brink_compiler::CompileError> {
     brink_compiler::compile_with_options(
         entry,
@@ -112,33 +111,33 @@ fn compile_multifile(
     )
 }
 
-fn default_options() -> AnalysisOptions {
-    AnalysisOptions::default()
+fn default_options() -> OptionOverrides {
+    OptionOverrides::default()
 }
 
-fn brink_options() -> AnalysisOptions {
-    AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+fn brink_options() -> OptionOverrides {
+    OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     }
 }
 
 /// The explicit `types = gradual` opt-out knob (#1127, ruled 2026-07-19:
 /// the brink dialect's implicit default is now strict) — for fixtures that
 /// TEST deliberately-dynamic behavior the strict default would reject.
-fn gradual_options() -> AnalysisOptions {
-    AnalysisOptions {
-        dialect: Dialect::Brink,
+fn gradual_options() -> OptionOverrides {
+    OptionOverrides {
+        dialect: Some(Dialect::Brink),
         types: Some(TypePolicy::Gradual),
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     }
 }
 
-fn strict_options() -> AnalysisOptions {
-    AnalysisOptions {
-        dialect: Dialect::Brink,
+fn strict_options() -> OptionOverrides {
+    OptionOverrides {
+        dialect: Some(Dialect::Brink),
         types: Some(TypePolicy::Strict),
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     }
 }
 
@@ -190,7 +189,7 @@ fn assert_code_at_nth(
 }
 
 /// Compile expecting failure; assert `code` fires at `needle`'s span.
-fn assert_error_at(source: &str, options: AnalysisOptions, code: DiagnosticCode, needle: &str) {
+fn assert_error_at(source: &str, options: OptionOverrides, code: DiagnosticCode, needle: &str) {
     let err = compile(source, options)
         .map(|_| ())
         .expect_err(&format!("expected {} to fail the compile", code.as_str()));
@@ -199,7 +198,7 @@ fn assert_error_at(source: &str, options: AnalysisOptions, code: DiagnosticCode,
 }
 
 /// Compile expecting success; assert `code` fires as a warning at `needle`.
-fn assert_warning_at(source: &str, options: AnalysisOptions, code: DiagnosticCode, needle: &str) {
+fn assert_warning_at(source: &str, options: OptionOverrides, code: DiagnosticCode, needle: &str) {
     let out = compile(source, options).unwrap_or_else(|e| {
         panic!(
             "{} is warning-severity — compile must succeed, got {e:?}",
@@ -326,10 +325,7 @@ fn e014_bare_tilde_logic_line_warns() {
 #[test]
 fn e014_lints_hint_override_reaches_resolved_diagnostic_severity() {
     let mut options = default_options();
-    options
-        .lints
-        .overrides
-        .insert("E014".to_owned(), LintLevel::Hint);
+    options.lints.insert("E014".to_owned(), LintLevel::Hint);
 
     let out = compile("~\nHi\n", options).unwrap_or_else(|e| {
         panic!("[lints] E014 = \"hint\" must stay non-blocking, compile failed: {e:?}")
@@ -613,13 +609,13 @@ fn manifest_external(name: &str, params: &[(&str, &str)]) -> ManifestExternal {
 #[test]
 fn e039_manifest_arity_mismatch() {
     // ink declares 1 param; the registered manifest lists 2.
-    let options = AnalysisOptions {
-        host_manifest: Some(HostManifest {
+    let options = OptionOverrides {
+        host_manifest: ManifestSource::Registered(HostManifest {
             markup: Vec::new(),
             externals: vec![manifest_external("ping", &[("a", "string"), ("b", "int")])],
             types: vec![],
         }),
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     assert_error_at(
         "EXTERNAL ping(x)\nHi\n",
@@ -633,9 +629,9 @@ fn e039_manifest_arity_mismatch() {
 fn e040_unknown_semantic_type() {
     // Policy-conditional: fires only under
     // `SemanticTypeDiagnosticSeverity::Error` (default is Tolerant).
-    let options = AnalysisOptions {
-        semantic_type_check: brink_analyzer::SemanticTypeDiagnosticSeverity::Error,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        semantic_type_check: Some(brink_analyzer::SemanticTypeDiagnosticSeverity::Error),
+        ..OptionOverrides::default()
     };
     assert_error_at(
         "/// @param x {bogus_type}\nEXTERNAL ping(x)\nHi\n",
@@ -663,9 +659,9 @@ fn direction_manifest() -> HostManifest {
 
 #[test]
 fn e041_external_argument_type_mismatch() {
-    let options = AnalysisOptions {
-        host_manifest: Some(direction_manifest()),
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        host_manifest: ManifestSource::Registered(direction_manifest()),
+        ..OptionOverrides::default()
     };
     assert_error_at(
         "EXTERNAL walk(dir)\n~ walk(5)\nHi\n",
@@ -677,9 +673,9 @@ fn e041_external_argument_type_mismatch() {
 
 #[test]
 fn e042_external_argument_out_of_domain() {
-    let options = AnalysisOptions {
-        host_manifest: Some(direction_manifest()),
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        host_manifest: ManifestSource::Registered(direction_manifest()),
+        ..OptionOverrides::default()
     };
     assert_error_at(
         "EXTERNAL walk(dir)\n~ walk(\"west\")\nHi\n",
@@ -705,9 +701,9 @@ fn e042_external_argument_does_not_match_its_pattern() {
             widget: None,
         }],
     };
-    let options = AnalysisOptions {
-        host_manifest: Some(manifest),
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        host_manifest: ManifestSource::Registered(manifest),
+        ..OptionOverrides::default()
     };
     assert_error_at(
         "EXTERNAL tint(c)\n~ tint(\"#12345\")\nHi\n",
@@ -1184,11 +1180,8 @@ fn e113_list_member_named_next_stays_legal_in_brink() {
 // `InfixOp::Coalesce` is produced only by native `brink_frontend_native`
 // (B1, issue #1460) — every fixture above compiles through `brink-syntax`
 // (the ink/brink-extension frontend, dispatched via a `main.ink`-suffixed
-// in-memory entry), which can never reach it. Native discovery
-// (`brink_driver::Driver::discover_native`) also reads straight off disk
-// (`RealFs`), bypassing this file's `compile()` harness's in-memory
-// `read_file` callback entirely — so these two fixtures need their own
-// disk-based helper rather than a `main.brink`-suffixed `compile()` call.
+// in-memory entry), which can never reach it. These two fixtures have a helper
+// that writes a `.brink` file to disk.
 
 /// Compile a native `.brink` entry from disk with explicit analysis
 /// options — mirrors `crates/brink-compiler/tests/integration/driver.rs`'s own
@@ -1197,7 +1190,7 @@ fn e113_list_member_named_next_stays_legal_in_brink() {
 fn compile_native(
     dir_suffix: &str,
     source: &str,
-    options: AnalysisOptions,
+    options: OptionOverrides,
 ) -> Result<brink_compiler::CompileOutput, brink_compiler::CompileError> {
     let dir = std::env::temp_dir().join(format!(
         "brink-compiler-e0xx-coalesce-{dir_suffix}-{}",
@@ -1214,7 +1207,7 @@ fn compile_native(
 #[test]
 fn e066_coalesce_non_option_left_hand_side() {
     let source = "flow main() {\n  {5 or 9}\n  -> END\n}\n";
-    let err = compile_native("left-not-option", source, AnalysisOptions::default())
+    let err = compile_native("left-not-option", source, OptionOverrides::default())
         .map(|_| ())
         .expect_err("a concrete-typed left-hand side must fail under types = strict");
     let diags = errors_of(err);
@@ -1227,7 +1220,7 @@ fn e066_coalesce_non_option_left_hand_side() {
 #[test]
 fn e066_coalesce_mismatched_fallback_type() {
     let source = "flow main() {\n  {some(1) or \"text\"}\n  -> END\n}\n";
-    let err = compile_native("mismatch", source, AnalysisOptions::default())
+    let err = compile_native("mismatch", source, OptionOverrides::default())
         .map(|_| ())
         .expect_err("an int-element Option coalesced against a string fallback must fail");
     let diags = errors_of(err);
@@ -1247,7 +1240,7 @@ fn e066_coalesce_mismatched_fallback_type() {
 #[test]
 fn e066_coalesce_mismatch_at_a_later_chain_step() {
     let source = "flow main() {\n  {some(1) or none or \"text\"}\n  -> END\n}\n";
-    let err = compile_native("chain-mismatch", source, AnalysisOptions::default())
+    let err = compile_native("chain-mismatch", source, OptionOverrides::default())
         .map(|_| ())
         .expect_err("a string fallback on an int-element Option chain must fail");
     let diags = errors_of(err);
@@ -1265,7 +1258,7 @@ fn a_well_typed_coalescing_chain_still_compiles_under_strict() {
         "fn maybe() {\n  return some(7);\n}\n",
         "flow main() {\n  {some(1) or maybe() or 99}\n  -> END\n}\n",
     );
-    let result = compile_native("chain-ok", source, AnalysisOptions::default());
+    let result = compile_native("chain-ok", source, OptionOverrides::default());
     assert!(
         result.is_ok(),
         "a well-typed chain must compile: {:?}",
@@ -1299,7 +1292,7 @@ fn e066_native_string_plus_eq_int_concat_compiles_clean() {
         "}\n",
         "flow main() {\n  {concat_temp()}\n  -> END\n}\n",
     );
-    let result = compile_native("plus-eq-string-int", source, AnalysisOptions::default());
+    let result = compile_native("plus-eq-string-int", source, OptionOverrides::default());
     assert!(
         result.is_ok(),
         "native `string += int` must compile clean under strict, matching infix `+`: {:?}",
@@ -1332,7 +1325,7 @@ fn e140_as_binding_over_a_boolean_composition() {
     for (suffix, op) in [("as-composed-and", "&&"), ("as-composed-or", "||")] {
         let source =
             format!("flow main() ~{{\n  if true {op} some(1) as n {{\n    return n;\n  }}\n}}\n");
-        let Err(err) = compile_native(suffix, &source, AnalysisOptions::default()).map(|_| ())
+        let Err(err) = compile_native(suffix, &source, OptionOverrides::default()).map(|_| ())
         else {
             panic!("`as` over a `{op}` composition must fail");
         };
@@ -1358,7 +1351,7 @@ fn e146_choice_guard_as_binding_no_longer_diagnoses_not_yet_supported() {
   -> END
 }
 ";
-    let output = compile_native("as-guard", source, AnalysisOptions::default())
+    let output = compile_native("as-guard", source, OptionOverrides::default())
         .unwrap_or_else(|err| panic!("guard-`as` must compile cleanly now: {err:?}"));
     assert!(
         output
@@ -1384,7 +1377,7 @@ fn e145_as_binding_over_a_boolean_composition_in_a_choice_guard() {
   -> END
 }
 ";
-    let err = compile_native("as-guard-composed", source, AnalysisOptions::default())
+    let err = compile_native("as-guard-composed", source, OptionOverrides::default())
         .map(|_| ())
         .expect_err("guard-`as` over a `&&` composition must fail");
     let diags = errors_of(err);
@@ -1408,7 +1401,7 @@ fn e147_as_binding_on_a_non_option_condition_in_a_choice_guard() {
   -> END
 }
 ";
-    let err = compile_native("as-guard-not-option", source, AnalysisOptions::default())
+    let err = compile_native("as-guard-not-option", source, OptionOverrides::default())
         .map(|_| ())
         .expect_err("`as` over an int guard condition must fail under types = strict");
     let diags = errors_of(err);
@@ -1436,7 +1429,7 @@ fn e148_write_to_a_choice_guard_as_binding_in_the_choice_body() {
   -> END
 }
 ";
-    let err = compile_native("as-guard-imm-assign", source, AnalysisOptions::default())
+    let err = compile_native("as-guard-imm-assign", source, OptionOverrides::default())
         .map(|_| ())
         .expect_err("writing to a choice guard's `as` binding must fail");
     let diags = errors_of(err);
@@ -1456,7 +1449,7 @@ fn e142_as_binding_on_a_non_option_condition() {
   -> END
 }
 ";
-    let err = compile_native("as-not-option", source, AnalysisOptions::default())
+    let err = compile_native("as-not-option", source, OptionOverrides::default())
         .map(|_| ())
         .expect_err("`as` over an int condition must fail under types = strict");
     let diags = errors_of(err);
@@ -1496,7 +1489,7 @@ fn e143_as_binding_is_immutable() {
             "fn bump(ref x) {{\n  x = x + 1;\n}}\n\nflow main() ~{{\n  if some({value}) as n {{\n    \
              {write}\n  }}\n}}\n"
         );
-        let err = compile_native(suffix, &source, AnalysisOptions::default())
+        let err = compile_native(suffix, &source, OptionOverrides::default())
             .map(|_| ())
             .unwrap_err();
         let diags = errors_of(err);
@@ -1526,7 +1519,7 @@ flow main() ~{
   }
 }
 ";
-    let err = compile_native("as-imm-ufcs-projection", source, AnalysisOptions::default())
+    let err = compile_native("as-imm-ufcs-projection", source, OptionOverrides::default())
         .map(|_| ())
         .unwrap_err();
     let diags = errors_of(err);
@@ -1564,7 +1557,7 @@ flow main() ~{
   }
 }
 ";
-    let err = compile_native("as-imm-field-write", source, AnalysisOptions::default())
+    let err = compile_native("as-imm-field-write", source, OptionOverrides::default())
         .map(|_| ())
         .expect_err("writing to an as-binding's struct field must fail");
     let diags = errors_of(err);
@@ -1595,7 +1588,7 @@ flow main() ~{
   }
 }
 ";
-    let err = compile_native("as-imm-field-mutator", source, AnalysisOptions::default())
+    let err = compile_native("as-imm-field-mutator", source, OptionOverrides::default())
         .map(|_| ())
         .expect_err("mutating an as-binding's struct field must fail");
     let diags = errors_of(err);
@@ -1629,7 +1622,7 @@ flow main() ~{
   push(b.items, 4);
 }
 ";
-    compile_native("not-as-imm-field-write", source, AnalysisOptions::default())
+    compile_native("not-as-imm-field-write", source, OptionOverrides::default())
         .expect("an ordinary let-rooted Temp field write/mutator must still compile");
 }
 
@@ -1775,7 +1768,7 @@ fn e187_does_not_fire_for_a_local_shadowing_a_const_name() {
 fn e187_const_write_native_surface() {
     let source = "const SPEED = 5\n\nflow main() {\n  ~ { SPEED = 10; }\n  Speed is now \
                   {SPEED}.\n  -> DONE\n}\n";
-    let err = compile_native("const-write-native", source, AnalysisOptions::default())
+    let err = compile_native("const-write-native", source, OptionOverrides::default())
         .map(|_| ())
         .expect_err("writing to a native `const` must fail");
     let diags = errors_of(err);
@@ -1894,7 +1887,7 @@ fn remove_on_a_map_unaffected_by_e149() {
 fn e149_ufcs_remove_on_a_statically_known_array() {
     let source = "fn main() {\n  let m = Map { \"a\": 1 };\n  let ks = keys(m);\n  ks.remove(0);\n  \
                   return 1;\n}\n";
-    let err = compile_native("ufcs-remove", source, AnalysisOptions::default())
+    let err = compile_native("ufcs-remove", source, OptionOverrides::default())
         .map(|_| ())
         .unwrap_err();
     let diags = errors_of(err);
@@ -1906,7 +1899,7 @@ fn e149_ufcs_remove_on_a_statically_known_array() {
 #[test]
 fn ufcs_remove_on_a_map_unaffected_by_e149() {
     let source = "fn main() {\n  let m = Map { \"a\": 1 };\n  m.remove(\"a\");\n  return 1;\n}\n";
-    let out = compile_native("ufcs-remove-map", source, AnalysisOptions::default())
+    let out = compile_native("ufcs-remove-map", source, OptionOverrides::default())
         .unwrap_or_else(|e| panic!("`m.remove(k)` on a map must compile clean: {e:?}"));
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
 }
@@ -1917,7 +1910,7 @@ fn ufcs_remove_on_a_map_unaffected_by_e149() {
 fn ufcs_remove_at_on_an_array_is_the_clean_migration_target() {
     let source = "fn main() {\n  let m = Map { \"a\": 1 };\n  let ks = keys(m);\n  \
                   ks.remove_at(0);\n  return 1;\n}\n";
-    let out = compile_native("ufcs-remove-at", source, AnalysisOptions::default())
+    let out = compile_native("ufcs-remove-at", source, OptionOverrides::default())
         .unwrap_or_else(|e| panic!("`ks.remove_at(i)` must compile clean: {e:?}"));
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
 }
@@ -1963,7 +1956,7 @@ fn e063_ufcs_receiver_type_disagrees_with_target_first_param() {
     let err = compile_native(
         "ufcs-arg-mismatch-receiver",
         source,
-        AnalysisOptions::default(),
+        OptionOverrides::default(),
     )
     .map(|_| ())
     .unwrap_err();
@@ -1987,7 +1980,7 @@ fn e063_ufcs_written_argument_disagrees_with_target_param() {
     let err = compile_native(
         "ufcs-arg-mismatch-written",
         source,
-        AnalysisOptions::default(),
+        OptionOverrides::default(),
     )
     .map(|_| ())
     .unwrap_err();
@@ -2021,7 +2014,7 @@ fn e063_ufcs_auto_ref_receiver_type_disagrees_with_target_first_param() {
     let err = compile_native(
         "ufcs-arg-mismatch-auto-ref",
         source,
-        AnalysisOptions::default(),
+        OptionOverrides::default(),
     )
     .map(|_| ())
     .unwrap_err();
@@ -2047,7 +2040,7 @@ fn ufcs_auto_ref_receiver_type_matching_target_param_is_unaffected() {
     let out = compile_native(
         "ufcs-arg-match-auto-ref",
         source,
-        AnalysisOptions::default(),
+        OptionOverrides::default(),
     )
     .unwrap_or_else(|e| panic!("a type-matching auto-ref receiver must compile clean: {e:?}"));
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
@@ -2061,7 +2054,7 @@ fn ufcs_auto_ref_receiver_type_matching_target_param_is_unaffected() {
 fn ufcs_call_with_matching_arg_types_is_unaffected_by_e063() {
     let source = "fn combine(base: int, extra: int): int {\n  return base;\n}\n\n\
                   fn main(): int {\n  let x = 5;\n  x.combine(9);\n  return 1;\n}\n";
-    let out = compile_native("ufcs-arg-match-written", source, AnalysisOptions::default())
+    let out = compile_native("ufcs-arg-match-written", source, OptionOverrides::default())
         .unwrap_or_else(|e| panic!("a type-matching UFCS call must compile clean: {e:?}"));
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
 }
@@ -2092,7 +2085,7 @@ fn e063_ufcs_prelude_map_get_key_type_mismatch() {
     let err = compile_native(
         "ufcs-prelude-get-mismatch",
         source,
-        AnalysisOptions::default(),
+        OptionOverrides::default(),
     )
     .map(|_| ())
     .unwrap_err();
@@ -2110,7 +2103,7 @@ fn e063_ufcs_prelude_map_get_key_type_mismatch() {
 #[test]
 fn ufcs_prelude_map_get_matching_key_type_is_unaffected_by_e063() {
     let source = "fn main(): int {\n  let m = Map { \"a\": 1 };\n  m.get(\"a\");\n  return 1;\n}\n";
-    let out = compile_native("ufcs-prelude-get-match", source, AnalysisOptions::default())
+    let out = compile_native("ufcs-prelude-get-match", source, OptionOverrides::default())
         .unwrap_or_else(|e| panic!("a type-matching prelude UFCS call must compile clean: {e:?}"));
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
 }
@@ -2126,7 +2119,7 @@ fn e063_ufcs_prelude_array_push_item_type_mismatch() {
     let err = compile_native(
         "ufcs-prelude-push-mismatch",
         source,
-        AnalysisOptions::default(),
+        OptionOverrides::default(),
     )
     .map(|_| ())
     .unwrap_err();
@@ -2148,7 +2141,7 @@ fn ufcs_prelude_array_push_matching_item_type_is_unaffected_by_e063() {
     let out = compile_native(
         "ufcs-prelude-push-match",
         source,
-        AnalysisOptions::default(),
+        OptionOverrides::default(),
     )
     .unwrap_or_else(|e| panic!("a type-matching prelude UFCS call must compile clean: {e:?}"));
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
@@ -2164,7 +2157,7 @@ fn e063_ufcs_prelude_map_insert_key_type_mismatch() {
     let err = compile_native(
         "ufcs-prelude-insert-mismatch",
         source,
-        AnalysisOptions::default(),
+        OptionOverrides::default(),
     )
     .map(|_| ())
     .unwrap_err();
@@ -2187,7 +2180,7 @@ fn e063_ufcs_prelude_map_remove_key_type_mismatch() {
     let err = compile_native(
         "ufcs-prelude-remove-mismatch",
         source,
-        AnalysisOptions::default(),
+        OptionOverrides::default(),
     )
     .map(|_| ())
     .unwrap_err();
@@ -2218,7 +2211,7 @@ fn e063_ufcs_prelude_map_remove_key_type_mismatch() {
 #[test]
 fn e150_value_returning_flow_falling_through() {
     let source = "flow main() {\n  Hi.\n}\n\nflow gate(): int {\n  Onward.\n}\n";
-    let err = compile_native("e150", source, AnalysisOptions::default())
+    let err = compile_native("e150", source, OptionOverrides::default())
         .map(|_| ())
         .expect_err("a declared-return-value flow that falls through must fail");
     let diags = errors_of(err);
@@ -2249,7 +2242,7 @@ fn e150_value_returning_flow_reached_only_through_a_fallthrough_stitch_compiles_
     let out = compile_native(
         "e150-stitch-fallthrough",
         source,
-        AnalysisOptions::default(),
+        OptionOverrides::default(),
     )
     .unwrap_or_else(|e| {
         panic!("a value return reached only via a fall-through stitch must compile clean: {e:?}")
@@ -2265,7 +2258,7 @@ fn e150_value_returning_flow_reached_only_through_a_fallthrough_stitch_compiles_
 //
 // Native-only, same `compile_native` posture as E150/E066 above — the `{?
 // … }` choice-point grammar this lint reads only exists on the native
-// surface. `AnalysisOptions::default()` suffices throughout: the lint is
+// surface. `OptionOverrides::default()` suffices throughout: the lint is
 // independent of the `types` policy.
 
 /// The issue's own worked example: one choice diverts (`-> riposte`), its
@@ -2276,7 +2269,7 @@ fn e150_value_returning_flow_reached_only_through_a_fallthrough_stitch_compiles_
 fn e151_mixed_tail_at_a_dead_end_is_flagged() {
     let source = "flow main() {\n  {?\n    * Parry -> riposte\n    * [Dodge] {\n      \
                   You sidestep the blade.\n    }\n  }\n}\n\nflow riposte() {\n}\n";
-    let out = compile_native("e151-dead-end", source, AnalysisOptions::default())
+    let out = compile_native("e151-dead-end", source, OptionOverrides::default())
         .unwrap_or_else(|e| panic!("a Warning-severity lint must not fail the compile: {e:?}"));
     assert!(
         out.warnings.iter().any(|d| d.code == DiagnosticCode::E151),
@@ -2293,7 +2286,7 @@ fn e151_mixed_tail_at_a_dead_end_is_flagged() {
 fn e151_reconverging_into_the_dissolved_gather_is_not_flagged() {
     let source = "flow main() {\n  {?\n    * Parry -> riposte\n    * Dodge\n  }\n  \
                   You catch your breath.\n}\n\nflow riposte() {\n}\n";
-    let out = compile_native("e151-gather", source, AnalysisOptions::default())
+    let out = compile_native("e151-gather", source, OptionOverrides::default())
         .unwrap_or_else(|e| panic!("must compile clean: {e:?}"));
     assert!(
         out.warnings.iter().all(|d| d.code != DiagnosticCode::E151),
@@ -2308,7 +2301,7 @@ fn e151_reconverging_into_the_dissolved_gather_is_not_flagged() {
 fn e151_all_branches_diverging_is_not_flagged() {
     let source = "flow main() {\n  {?\n    * Parry -> riposte\n    * Dodge -> riposte\n  }\n}\n\n\
                   flow riposte() {\n}\n";
-    let out = compile_native("e151-all-diverge", source, AnalysisOptions::default())
+    let out = compile_native("e151-all-diverge", source, OptionOverrides::default())
         .unwrap_or_else(|e| panic!("must compile clean: {e:?}"));
     assert!(
         out.warnings.iter().all(|d| d.code != DiagnosticCode::E151),
@@ -2323,7 +2316,7 @@ fn e151_all_branches_diverging_is_not_flagged() {
 #[test]
 fn e151_all_branches_falling_through_is_not_flagged() {
     let source = "flow main() {\n  {?\n    * Wait\n    * Look\n  }\n}\n";
-    let out = compile_native("e151-all-unit", source, AnalysisOptions::default())
+    let out = compile_native("e151-all-unit", source, OptionOverrides::default())
         .unwrap_or_else(|e| panic!("must compile clean: {e:?}"));
     assert!(
         out.warnings.iter().all(|d| d.code != DiagnosticCode::E151),
@@ -2345,7 +2338,7 @@ fn e151_all_branches_falling_through_is_not_flagged() {
 fn e151_label_absorbed_divert_is_not_flagged() {
     let source = "flow main() {\n  {?\n    * [Talk] {\n      (again) You talk.\n      \
                   -> combat\n    }\n    * Fight -> combat\n  }\n}\n\nflow combat() {\n}\n";
-    let out = compile_native("e151-label-absorbed", source, AnalysisOptions::default())
+    let out = compile_native("e151-label-absorbed", source, OptionOverrides::default())
         .unwrap_or_else(|e| panic!("must compile clean: {e:?}"));
     assert!(
         out.warnings.iter().all(|d| d.code != DiagnosticCode::E151),
@@ -2362,7 +2355,7 @@ fn e151_label_absorbed_divert_is_not_flagged() {
 fn e151_leading_divert_before_a_braced_body_is_not_flagged() {
     let source = "flow main() {\n  {?\n    * [Talk] -> combat {\n      You talk.\n    }\n    \
                   * Fight -> combat\n  }\n}\n\nflow combat() {\n}\n";
-    let out = compile_native("e151-leading-divert", source, AnalysisOptions::default())
+    let out = compile_native("e151-leading-divert", source, OptionOverrides::default())
         .unwrap_or_else(|e| panic!("must compile clean: {e:?}"));
     assert!(
         out.warnings.iter().all(|d| d.code != DiagnosticCode::E151),
@@ -2382,7 +2375,7 @@ fn e151_all_arms_diverging_conditional_is_not_flagged() {
     let out = compile_native(
         "e151-all-arms-conditional",
         source,
-        AnalysisOptions::default(),
+        OptionOverrides::default(),
     )
     .unwrap_or_else(|e| panic!("must compile clean: {e:?}"));
     assert!(
@@ -2401,7 +2394,7 @@ fn e151_trailing_nested_choice_point_is_not_a_dead_end() {
     let source = "flow main() {\n  {?\n    * [Talk] {\n      Hello.\n      {?\n        \
                   * Ask -> combat\n        * Leave -> combat\n      }\n    }\n    \
                   * Fight -> combat\n  }\n}\n\nflow combat() {\n}\n";
-    let out = compile_native("e151-nested-menu", source, AnalysisOptions::default())
+    let out = compile_native("e151-nested-menu", source, OptionOverrides::default())
         .unwrap_or_else(|e| panic!("must compile clean: {e:?}"));
     assert!(
         out.warnings.iter().all(|d| d.code != DiagnosticCode::E151),
@@ -2419,12 +2412,9 @@ fn e151_trailing_nested_choice_point_is_not_a_dead_end() {
 fn e151_denied_through_the_lints_control_plane_becomes_an_error() {
     let source = "flow main() {\n  {?\n    * Parry -> riposte\n    * [Dodge] {\n      \
                   You sidestep the blade.\n    }\n  }\n}\n\nflow riposte() {\n}\n";
-    let options = AnalysisOptions {
-        lints: LintPolicy {
-            overrides: BTreeMap::from([("E151".to_owned(), LintLevel::Deny)]),
-            deny_warnings: false,
-        },
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        lints: BTreeMap::from([("E151".to_owned(), LintLevel::Deny)]),
+        ..OptionOverrides::default()
     };
     let err = compile_native("e151-denied", source, options)
         .map(|_| ())
@@ -2543,11 +2533,8 @@ fn e152_gradual_mode_never_fires_the_static_warning() {
 #[test]
 fn e152_denied_through_the_lints_control_plane_becomes_an_error() {
     let source = "=== main ===\n~ temp x = contains(#{1: \"a\"}, 3.5)\n-> DONE\n";
-    let options = AnalysisOptions {
-        lints: LintPolicy {
-            overrides: BTreeMap::from([("E152".to_owned(), LintLevel::Deny)]),
-            deny_warnings: false,
-        },
+    let options = OptionOverrides {
+        lints: BTreeMap::from([("E152".to_owned(), LintLevel::Deny)]),
         ..strict_options()
     };
     let err = compile(source, options)
@@ -2589,7 +2576,7 @@ fn allow_baseline_the_unannotated_fixture_warns() {
     let out = compile_native(
         "allow-baseline",
         &e151_source(""),
-        AnalysisOptions::default(),
+        OptionOverrides::default(),
     )
     .unwrap_or_else(|e| panic!("must compile: {e:?}"));
     assert!(
@@ -2606,7 +2593,7 @@ fn allow_annotation_suppresses_the_warning_in_its_scope() {
     let out = compile_native(
         "allow-suppresses",
         &e151_source("@[allow(E151)]\n"),
-        AnalysisOptions::default(),
+        OptionOverrides::default(),
     )
     .unwrap_or_else(|e| panic!("must compile: {e:?}"));
     assert!(
@@ -2622,7 +2609,7 @@ fn allow_annotation_suppresses_the_warning_in_its_scope() {
 fn allow_on_a_sibling_declaration_does_not_suppress() {
     let source = "flow main() {\n  {?\n    * Parry -> riposte\n    * [Dodge] {\n      \
                   You sidestep the blade.\n    }\n  }\n}\n\n@[allow(E151)]\nflow riposte() {\n}\n";
-    let out = compile_native("allow-sibling", source, AnalysisOptions::default())
+    let out = compile_native("allow-sibling", source, OptionOverrides::default())
         .unwrap_or_else(|e| panic!("must compile: {e:?}"));
     assert!(
         out.warnings.iter().any(|d| d.code == DiagnosticCode::E151),
@@ -2640,12 +2627,9 @@ fn allow_on_a_sibling_declaration_does_not_suppress() {
 /// `brink.toml` has no way to name one declaration.
 #[test]
 fn a_source_allow_beats_a_project_lints_deny() {
-    let options = AnalysisOptions {
-        lints: LintPolicy {
-            overrides: BTreeMap::from([("E151".to_owned(), LintLevel::Deny)]),
-            deny_warnings: false,
-        },
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        lints: BTreeMap::from([("E151".to_owned(), LintLevel::Deny)]),
+        ..OptionOverrides::default()
     };
     let out = compile_native(
         "allow-beats-deny",
@@ -2667,12 +2651,9 @@ fn a_source_allow_beats_a_project_lints_deny() {
 /// `-D warnings` equivalent, and a source `allow` still wins.
 #[test]
 fn a_source_allow_beats_deny_warnings() {
-    let options = AnalysisOptions {
-        lints: LintPolicy {
-            overrides: BTreeMap::new(),
-            deny_warnings: true,
-        },
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        deny_warnings: Some(true),
+        ..OptionOverrides::default()
     };
     compile_native(
         "allow-beats-deny-warnings",
@@ -2692,7 +2673,7 @@ fn e153_unknown_code_in_an_allow_annotation() {
     let err = compile_native(
         "e153-unknown-code",
         &e151_source("@[allow(E1511)]\n"),
-        AnalysisOptions::default(),
+        OptionOverrides::default(),
     )
     .map(|_| ())
     .expect_err("a misspelled code in `@[allow(…)]` must be a hard error");
@@ -2711,7 +2692,7 @@ fn e154_non_suppressible_code_in_an_allow_annotation() {
     let err = compile_native(
         "e154-error-code",
         &e151_source("@[allow(E103)]\n"),
-        AnalysisOptions::default(),
+        OptionOverrides::default(),
     )
     .map(|_| ())
     .expect_err("an error-severity code in `@[allow(…)]` must be a hard error");
@@ -2728,7 +2709,7 @@ fn e155_allow_annotation_with_no_codes() {
     let err = compile_native(
         "e155-empty-allow",
         &e151_source("@[allow()]\n"),
-        AnalysisOptions::default(),
+        OptionOverrides::default(),
     )
     .map(|_| ())
     .expect_err("`@[allow()]` must be a hard error");
@@ -2768,7 +2749,7 @@ fn e157_ink_unlabeled_once_only_choice_reaches_out_warnings() {
 #[test]
 fn e157_native_unlabeled_once_only_choice_reaches_out_warnings() {
     let source = "flow main() {\n  {?\n    * [Look] You look around.\n  }\n}\n";
-    let out = compile_native("e157-native-unlabeled", source, AnalysisOptions::default())
+    let out = compile_native("e157-native-unlabeled", source, OptionOverrides::default())
         .unwrap_or_else(|e| panic!("an Info-severity lint must not fail the compile: {e:?}"));
     assert!(
         out.warnings.iter().any(|d| d.code == DiagnosticCode::E157),
@@ -2787,12 +2768,9 @@ fn e157_native_unlabeled_once_only_choice_reaches_out_warnings() {
 #[test]
 fn e157_denied_through_the_lints_control_plane_becomes_an_error() {
     let source = "flow main() {\n  {?\n    * [Look] You look around.\n  }\n}\n";
-    let options = AnalysisOptions {
-        lints: LintPolicy {
-            overrides: BTreeMap::from([("E157".to_owned(), LintLevel::Deny)]),
-            deny_warnings: false,
-        },
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        lints: BTreeMap::from([("E157".to_owned(), LintLevel::Deny)]),
+        ..OptionOverrides::default()
     };
     let err = compile_native("e157-denied", source, options)
         .map(|_| ())
@@ -2864,7 +2842,7 @@ fn e065_ufcs_call_result_types_like_the_direct_call_spelling() {
     let source = "fn double(x) {\n  return x * 2;\n}\n\nfn direct_call() {\n  \
                   let n = 21;\n  return double(n);\n}\n\nfn ufcs_call() {\n  \
                   let n = 21;\n  return n.double();\n}\n";
-    let out = compile_native("ufcs-result-ty", source, AnalysisOptions::default())
+    let out = compile_native("ufcs-result-ty", source, OptionOverrides::default())
         .unwrap_or_else(|e| panic!("both call spellings must infer cleanly: {e:?}"));
     assert!(
         out.warnings.iter().all(|d| d.code != DiagnosticCode::E065),
@@ -2885,7 +2863,7 @@ fn e065_ufcs_auto_ref_call_result_types_like_the_direct_call_spelling() {
     let out = compile_native(
         "ufcs-result-ty-auto-ref",
         source,
-        AnalysisOptions::default(),
+        OptionOverrides::default(),
     )
     .unwrap_or_else(|e| panic!("the auto-ref desugar must infer cleanly too: {e:?}"));
     assert!(
@@ -2902,7 +2880,7 @@ fn e065_ufcs_auto_ref_call_result_types_like_the_direct_call_spelling() {
 fn e065_still_escapes_when_the_ufcs_target_returns_nothing() {
     let source = "fn touch(x: int) {\n  hp = x;\n}\n\nvar hp: int = 0\n\nfn caller() {\n  \
                   let n = 21;\n  return n.touch();\n}\n";
-    let err = compile_native("ufcs-result-ty-void", source, AnalysisOptions::default())
+    let err = compile_native("ufcs-result-ty-void", source, OptionOverrides::default())
         .map(|_| ())
         .expect_err("a void desugar target leaves the caller's return type Unknown");
     let diags = errors_of(err);
@@ -2919,7 +2897,7 @@ fn e065_still_escapes_when_the_ufcs_target_returns_nothing() {
 fn ufcs_result_ty_is_not_derived_for_a_wrong_arity_desugar() {
     let source = "fn double(x: int): int {\n  return x * 2;\n}\n\nfn caller() {\n  \
                   let n = 21;\n  return n.double(7);\n}\n";
-    let err = compile_native("ufcs-result-ty-arity", source, AnalysisOptions::default())
+    let err = compile_native("ufcs-result-ty-arity", source, OptionOverrides::default())
         .map(|_| ())
         .expect_err("`n.double(7)` desugars to a 2-argument call to a 1-param function");
     let diags = errors_of(err);

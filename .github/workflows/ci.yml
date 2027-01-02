@@ -408,9 +408,9 @@ jobs:
     needs: plan
     if: ${{ !cancelled() && !contains(needs.plan.outputs.skip, ',static-checks,') }}
     runs-on: ubuntu-latest
-    # Hard backstop against the 360-minute Actions default (#2697): seven
+    # Hard backstop against the 360-minute Actions default (#2697): six
     # cheap-by-design steps (fmt, two clippy legs, two no_std checks, the
-    # test-util fence, the crates.io publishability probe).
+    # crates.io publishability probe).
     timeout-minutes: 20
     permissions:
       contents: read
@@ -462,21 +462,6 @@ jobs:
         id: nostd_runtime
         if: '!cancelled()'
         run: cargo check -p brink-runtime --no-default-features
-
-      # `test-util` fence (#2168): `brink-compiler`'s legacy closure/path
-      # compile entry points are gated behind the `test-util` feature so a
-      # new production consumer can't reach for them by accident — but that
-      # only holds for a build that never resolves `brink-test-harness` (a
-      # normal, non-dev dependency there enables the feature and unifies it
-      # across the whole `--workspace` resolve). This isolated `-p` check
-      # covers every crate that consumes `brink-compiler` in production
-      # (`brink-cli`, `brink-web`, `brink-lsp`, `bevy-brink`,
-      # `brink-environment`) without pulling in the test harness, so it
-      # actually proves the fence a `--workspace` check cannot.
-      - name: Compiler test-util fence holds in isolation
-        id: test_util_fence
-        if: '!cancelled()'
-        run: cargo check --locked -p brink-cli -p brink-web -p brink-lsp -p bevy-brink -p brink-environment
 
       # Publishability pre-flight (#1232). crates.io Trusted Publishing tokens
       # can publish a new VERSION of an existing crate but CANNOT CREATE one —
@@ -808,15 +793,7 @@ jobs:
       # One cargo invocation for the whole package set: rustdoc resolves the
       # examples off -L, and two builds of a crate with different hashes make
       # it bail with E0464. See the `book-test` recipe in the justfile.
-      #
-      # `--features brink-compiler/test-util`: four chapters' fences call
-      # `compile_path`/`compile_path_with_options` (#2168 gated these behind
-      # `test-util`, off by default). This is the interim unblock, not the
-      # fix — those chapters teach an API surface an external crates.io
-      # consumer cannot call. Tracked in #2175: migrate the fences to
-      # `brink_compiler::project::open` + `compile`, add `-p
-      # brink-environment` here, and drop this flag.
-      - run: cargo build -p brink-runtime -p brink-compiler -p brink-format -p brink-intl -p bevy-brink -p brink-project-config --features brink-compiler/test-util
+      - run: cargo build -p brink-runtime -p brink-compiler -p brink-format -p brink-intl -p bevy-brink
         env:
           CARGO_TARGET_DIR: target/book-doctest
       # rustdoc's -L wants one flat directory of artifacts, which cargo stopped

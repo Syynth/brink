@@ -14,7 +14,7 @@
 //! count stays a small constant regardless of the loop bound.
 #![cfg(feature = "bench-counters")]
 
-use brink_compiler::{AnalysisOptions, Dialect, TypePolicy};
+use brink_compiler::{Dialect, OptionOverrides, TypePolicy};
 use brink_runtime::bench_counters;
 use brink_runtime::{DotNetRng, Step, Story};
 
@@ -29,10 +29,10 @@ const MAX_EXPECTED_COW_COPIES: u64 = 4;
 #[test]
 fn field_push_loop_amortizes_to_o1_cow_copies() {
     let src = "STRUCT Bag = #{\n    items: Array<int>,\n}\nVAR a = 0\nVAR total = 0\n~ {\n    a = Bag#{items: #[]}\n    temp i = 0\n    while i < 2000 {\n        push(a.items, i)\n        i = i + 1\n    }\n    total = len(a.items)\n}\n{total}\n-> END\n";
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
         types: Some(TypePolicy::Gradual),
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     let data = brink_compiler::compile_with_options("main.ink", |_p| Ok(src.to_owned()), options)
         .unwrap()

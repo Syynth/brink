@@ -15,7 +15,7 @@ use std::collections::HashMap;
 
 use brink_compiler::LintLevel;
 use brink_compiler::{
-    AnalysisOptions, CompileError, CompileOutput, DiagnosticCode, Dialect, Severity,
+    CompileError, CompileOutput, DiagnosticCode, Dialect, OptionOverrides, Severity,
 };
 use brink_runtime::{DotNetRng, Step, Story};
 
@@ -24,9 +24,9 @@ const BAG: &str = "STRUCT Bag = #{\n  n: int\n}\n";
 
 fn compile(source: &str, dialect: Dialect) -> Result<CompileOutput, CompileError> {
     let files: HashMap<&str, &str> = HashMap::from([("main.ink", source)]);
-    let options = AnalysisOptions {
-        dialect,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(dialect),
+        ..OptionOverrides::default()
     };
     brink_compiler::compile_with_options(
         "main.ink",
@@ -121,10 +121,10 @@ fn a_divert_from_a_stitch_to_the_knots_temp_is_an_error() {
 #[test]
 fn an_allowed_divert_to_the_knots_temp_plays() {
     let source = format!("-> k\n=== k ===\n~ temp x = -> foo\n-> s\n= s\n-> x\n{FOO}");
-    let mut options = AnalysisOptions::default();
-    let allow = std::iter::once(("E194".to_owned(), LintLevel::Allow)).collect();
-    let warnings = options.apply_lint_overrides(&allow, None);
-    assert!(warnings.is_empty(), "{warnings:?}");
+    let options = OptionOverrides {
+        lints: [("E194".to_owned(), LintLevel::Allow)].into(),
+        ..OptionOverrides::default()
+    };
     let output = brink_compiler::compile_with_options("main.ink", |_| Ok(source.clone()), options)
         .expect("compiles");
     assert_eq!(play_output(&output), "Foo.\n");

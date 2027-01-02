@@ -165,7 +165,7 @@ fn has(diags: &[Diagnostic], code: DiagnosticCode) -> bool {
 /// Review finding on PR #2901 (issue #1944, `E185`): the PR's own
 /// integration tests drove only the db-direct road (`brink-db`'s
 /// `db.diagnostics`, and `brink-compiler`'s `compile_with_options` ->
-/// `brink-driver` -> `ProjectDb`) while the PR body claimed "Both analysis
+/// `ProjectDb`) while the PR body claimed "Both analysis
 /// roads ... Proved directly, not just structurally". Both call sites do
 /// converge on the same `brink_analyzer::strict_diagnostics` seam (verified
 /// by reading both), but this module's whole premise — since #1358 — is

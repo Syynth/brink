@@ -29,7 +29,7 @@ dependency closure must be on the registry. We publish the closure.
 `brink-compiler`, `brink-cli`, `brink-lsp`, plus every internal crate in their
 closures (`brink-format`, `brink-syntax`, `brink-ir`, `brink-frontend-ink`,
 `brink-frontend-native`, `brink-source-info`, `brink-analyzer`,
-`brink-db`, `brink-driver`, `brink-tools-ink`, `brink-tools-native`, `brink-ide`, `brink-intl`,
+`brink-db`, `brink-tools-ink`, `brink-tools-native`, `brink-ide`, `brink-intl`,
 `brink-codegen-inkb`, `bevy-brink-derive`, `xliff2`).
 
 The internal crates carry **no semver guarantees** — depend on the front doors,

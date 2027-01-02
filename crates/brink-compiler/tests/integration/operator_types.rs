@@ -7,14 +7,14 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use brink_compiler::{AnalysisOptions, CompileError, CompileOutput, Dialect, TypePolicy};
+use brink_compiler::{CompileError, CompileOutput, Dialect, OptionOverrides, TypePolicy};
 use brink_format::Value;
 
 pub(crate) fn ink(source: &str, types: TypePolicy) -> Result<CompileOutput, CompileError> {
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
         types: Some(types),
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     brink_compiler::compile_with_options("main.ink", |_| Ok(source.to_owned()), options)
 }
@@ -27,7 +27,7 @@ pub(crate) fn brink(source: &str) -> Result<CompileOutput, CompileError> {
     std::fs::create_dir_all(&dir).unwrap();
     let main = dir.join("main.brink");
     std::fs::write(&main, source).unwrap();
-    let result = brink_compiler::compile_path_with_options(&main, AnalysisOptions::default());
+    let result = brink_compiler::compile_path_with_options(&main, OptionOverrides::default());
     std::fs::remove_dir_all(&dir).ok();
     result
 }

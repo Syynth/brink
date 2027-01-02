@@ -5,9 +5,8 @@
 //! Before #1357, `brink compile` drained the *whole* project root eagerly —
 //! reading every `.ink`/`.brink`/`brink.toml` file under it up front — so a
 //! single malformed file anywhere in the tree, even one never reached by the
-//! entry's `INCLUDE` graph, failed the compile. The fix replaces the drain
-//! with a lazy `RealFs` mount: `list` enumerates keys by stat only, and
-//! `read` is only ever called for a key the compile actually needs.
+//! entry's `INCLUDE` graph, failed the compile. Now the folder is only listed,
+//! and a file is read when the compile needs it.
 
 use std::fs;
 use std::path::PathBuf;

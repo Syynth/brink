@@ -7,7 +7,7 @@
 //! **user path**: a `.brink` source with construction literals in it
 //! parses, lowers, analyzes, codegens, links, and *plays* —
 //! `brink_test_harness::corpus::compile_and_explore_from_brink_native` is
-//! the same honest minimal native pipeline `first_light.rs` runs the
+//! what `first_light.rs` runs the
 //! respell corpus through.
 //!
 //! The negative case matters just as much: cascade ruling (A) says a

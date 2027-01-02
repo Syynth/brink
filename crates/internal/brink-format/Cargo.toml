@@ -46,10 +46,7 @@ serde = { version = "1", default-features = false, features = ["alloc", "derive"
 # A workspace build turns it on through another member, which hid that
 # `cargo test -p brink-format` did not compile.
 brink-format = { path = ".", features = ["inkt"] }
-# `test-util` (issue #2168): the `tests/` suite compiles inline/fixture ink
-# source directly, bypassing `brink_compiler::project::compile`
-# (#1306, the production road) — gated the same way every such target is.
-brink-compiler = { path = "../../brink-compiler", features = ["test-util"] }
+brink-compiler = { path = "../../brink-compiler" }
 insta = { workspace = true }
 proptest = { workspace = true }
 serde_json = { workspace = true }

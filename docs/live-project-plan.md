@@ -116,7 +116,7 @@ and 230 ms (generated stories, January 2027).
 ## Steps
 
 Each step is one or more pull requests and leaves everything working. There are no
-new crates, and `brink-driver` is gone at the end.
+new crates, and `brink-driver` is gone.
 
 **1. Gather the rules.** What remembers nothing moves from `brink-db` to
 `brink-environment`: settings, error levels, which checks run, module names and the
@@ -161,7 +161,9 @@ project open at a time, for now"). The command line and the language server have
 
 **6. Remove the old route.** The ink test suite compiles through code that isn't
 shipped. It moves to the real one. Then `brink-driver` and the old code in
-`brink-compiler` go.
+`brink-compiler` go. *(Done: the library functions, such as `compile_path`, open a
+project like the command line does, and so does every test. `scripts/check-layers.mjs`
+stops a second way from coming back.)*
 
 A command that watches a project would be a small addition after step 3, because
 watching is only reporting changes.

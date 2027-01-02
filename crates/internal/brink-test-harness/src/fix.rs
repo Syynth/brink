@@ -637,7 +637,7 @@ fn compile_side(fixture: &FixFixture, entry_src: &str) -> Result<(StoryData, Vec
         let entry = dir.join(&fixture.entry_name);
         std::fs::write(&entry, entry_src)
             .map_err(|e| format!("write {}: {e}", fixture.entry_name))?;
-        let data = crate::corpus::compile_via_environment(&entry)?;
+        let data = crate::corpus::compile_story(&entry)?;
         let bytes = to_inkb(&data);
         Ok((data, bytes))
     })();

@@ -3,7 +3,7 @@
 //! diagnostic, exercised end-to-end through `brink compile` on a real native
 //! (`.brink`) project tree.
 //!
-//! `RealFs`'s discovery walk never descends into `target/`, `.git/`, or
+//! The search for a project's files never descends into `target/`, `.git/`, or
 //! `node_modules/` by default (issues #1381/#1433) — before #1407 that was
 //! absolute: a project keeping real sources under one of those names got no
 //! file and no error. These tests prove both halves of the fix: a

@@ -36,16 +36,22 @@ pub trait ProjectFiles {
 
 impl<T: SourceTree + ?Sized> ProjectFiles for T {
     fn native_files(&self) -> io::Result<Vec<String>> {
-        let mut paths = self.list()?;
-        brink_project_config::drop_inner_projects(&mut paths);
-        paths.retain(|path| Language::of(path) == Language::Native);
-        paths.sort();
-        Ok(paths)
+        Ok(own_native_files(self.list()?))
     }
 
     fn find(&self, path: &str) -> Found {
         found(self.read(path))
     }
+}
+
+/// The `.brink` files among these that belong to the project at the top, sorted.
+/// A folder with its own `brink.toml` is another project.
+#[must_use]
+pub fn own_native_files(mut paths: Vec<String>) -> Vec<String> {
+    brink_project_config::drop_inner_projects(&mut paths);
+    paths.retain(|path| Language::of(path) == Language::Native);
+    paths.sort();
+    paths
 }
 
 /// What the result of reading a file means.

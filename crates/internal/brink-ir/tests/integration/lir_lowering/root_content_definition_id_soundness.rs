@@ -108,10 +108,7 @@ fn root_content_ids_are_distinct_across_files() {
 /// of (b)" section: `discover`'s BFS always seeds the entry first, so an
 /// ordinary from-scratch compile always mints the entry `FileId(0)`
 /// regardless of how many files it `INCLUDE`s. The reachable form of this
-/// bug is editor/LSP file-registration order, not `INCLUDE` count, and is
-/// covered separately by
-/// `brink-driver`'s `root_content_ids_agree_between_discover_and_editor_order`
-/// (`crates/internal/brink-driver/src/discover.rs`).
+/// bug is editor/LSP file-registration order, not `INCLUDE` count.
 #[test]
 fn root_terminus_address_is_independent_of_file_id_assignment() {
     // Same entry file, same root weave — only the number of unrelated

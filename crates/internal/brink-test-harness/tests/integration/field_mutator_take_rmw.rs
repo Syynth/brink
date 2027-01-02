@@ -20,7 +20,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_compiler::{AnalysisOptions, Dialect, TypePolicy};
+use brink_compiler::{Dialect, OptionOverrides, TypePolicy};
 use brink_format::Value;
 use brink_runtime::{DotNetRng, RuntimeError, Step, Story};
 use proptest::prelude::*;
@@ -32,10 +32,10 @@ fn compile(source: &str) -> Story<DotNetRng> {
 }
 
 fn compile_with_types(source: &str, types: TypePolicy) -> Story<DotNetRng> {
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
         types: Some(types),
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     let compile_msg = format!("compile error for:\n{source}");
     let output =

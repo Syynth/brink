@@ -29,22 +29,8 @@ fn story_from_source(src: &str) -> Story<FastRng> {
     Story::new(std::sync::Arc::new(program), line_tables)
 }
 
-/// Compile native (`.brink`) source — the `.brink` extension is what routes
-/// `brink_compiler::compile_path` through the native dialect
-/// (`brink_syntax_native` + `brink_frontend_native`), the only frontend
-/// `@[convention]`/attach-mode dispatch exists in today.
-///
-/// Native compilation goes through `brink_compiler::compile_path` rather
-/// than the closure-based `compile` used by [`story_from_source`] above:
-/// native source discovery is tree-is-universe (every `.brink` file under
-/// the entry's root joins the project, `CLAUDE.md`'s own note on this), so
-/// it needs a real file on a real filesystem to discover from — a bare
-/// per-path read callback with no directory to scan fails with "entry file
-/// not found after discovery." The entry lives alone in its own uniquely-
-/// named temp subdirectory (never a shared one) — "several probe files in
-/// one directory silently become one project" is a known hazard of this
-/// same tree-is-universe discovery, so isolation is per-directory, not
-/// merely per-filename.
+/// Compile `.brink` source from a folder of its own, because every `.brink` file
+/// in a folder is part of the story.
 #[expect(clippy::unwrap_used)]
 fn story_from_native_source(src: &str) -> Story<FastRng> {
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -57,14 +43,10 @@ fn story_from_native_source(src: &str) -> Story<FastRng> {
     // Issue #2289 part 2 (2026-08-05 ruling): a declared `@[convention]`
     // handler with no configured conventions module is now `E169`, not a
     // silent pass — `main.brink` inlines its own handlers, so it is its own
-    // conventions module. `compile_path` never reads a co-located
-    // `brink.toml` (its own doc says it bypasses `Environment`/config
-    // entirely), so this has to be an explicit option, not a written file.
-    let options = brink_compiler::AnalysisOptions {
-        conventions: Some("main.brink".to_owned()),
-        ..brink_compiler::AnalysisOptions::default()
-    };
-    let result = brink_compiler::compile_path_with_options(&path, options);
+    // conventions module.
+    let config = "[project]\nconventions = \"main.brink\"\n";
+    std::fs::write(dir.join("brink.toml"), config).unwrap();
+    let result = brink_compiler::compile_path(&path);
     let _ = std::fs::remove_dir_all(&dir);
     let data = result.unwrap().data;
     let (program, line_tables) = brink_runtime::link(&data).unwrap();
@@ -347,11 +329,9 @@ flow outside() {
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join("main.brink");
     std::fs::write(&path, src).expect("write fixture");
-    let options = brink_compiler::AnalysisOptions {
-        conventions: Some("main.brink".to_owned()),
-        ..brink_compiler::AnalysisOptions::default()
-    };
-    let result = brink_compiler::compile_path_with_options(&path, options);
+    let config = "[project]\nconventions = \"main.brink\"\n";
+    std::fs::write(dir.join("brink.toml"), config).unwrap();
+    let result = brink_compiler::compile_path(&path);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
         result.is_err(),
@@ -396,11 +376,9 @@ flow main() {
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join("main.brink");
     std::fs::write(&path, src).expect("write fixture");
-    let options = brink_compiler::AnalysisOptions {
-        conventions: Some("main.brink".to_owned()),
-        ..brink_compiler::AnalysisOptions::default()
-    };
-    let result = brink_compiler::compile_path_with_options(&path, options);
+    let config = "[project]\nconventions = \"main.brink\"\n";
+    std::fs::write(dir.join("brink.toml"), config).unwrap();
+    let result = brink_compiler::compile_path(&path);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
         result.is_err(),

@@ -82,8 +82,13 @@ fn has(result: &AnalysisResult, code: DiagnosticCode) -> bool {
 fn ink_arm_from_db(session: &ProjectDb, db: &brink_db::ProjectDb) -> AnalysisResult {
     let opts = session.analysis_options();
     let modules = db.module_map();
-    let inputs = db.analysis_inputs();
-    let refs: Vec<_> = inputs.iter().map(|(id, hir, m)| (*id, hir, m)).collect();
+    let refs: Vec<_> = db
+        .file_ids()
+        .map(|id| {
+            let (hir, manifest) = (db.hir(id), db.manifest(id));
+            (id, hir.expect("known"), manifest.expect("known"))
+        })
+        .collect();
     let checks = brink_db::checks_for(brink_db::RuleSet::for_ink(opts.dialect), opts);
     let manifest_inputs: Vec<_> = refs.iter().map(|&(id, _hir, m)| (id, m, checks)).collect();
     let (index, mut diagnostics) = brink_analyzer::symbol_index_with_modules(

@@ -13,18 +13,9 @@
 //! This drives real native `.brink` source all the way through the
 //! production pipeline — `brink_syntax_native::parse` →
 //! `brink_frontend_native::lower` → `brink_analyzer::analyze_with` →
-//! `lir::lower_to_program` — the same low-level pipeline shape
-//! `brink-test-harness::corpus::compile_and_explore_from_brink_native` runs,
-//! stopping one step short of codegen so the test can inspect the
-//! `lir::Container` body shape directly instead of only observing "it
-//! compiled". **Not** the same analyzer configuration as that harness
-//! function any more (issue #1472): this file deliberately hardcodes
-//! `dialect: Dialect::Brink` below to reach `TypePolicy::Strict` — see the
-//! next paragraph — where the harness's fixed version now passes
-//! `dialect: StrictInk` (its real default) with `is_native: true`, since
-//! `resolve_type_policy` has no `is_native` input of its own to force
-//! strict typing by (a gap this issue's investigation surfaced and flagged,
-//! not fixed).
+//! `lir::lower_to_program` — stopping one step short of codegen so the test can
+//! inspect the `lir::Container` body shape directly instead of only observing
+//! "it compiled".
 //!
 //! The iterable (`m`) is an untyped `fn` parameter, not a real map value:
 //! the native surface has no map (or array) literal grammar yet (B5,

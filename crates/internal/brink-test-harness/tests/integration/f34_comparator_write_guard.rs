@@ -20,17 +20,17 @@
 
 use std::sync::Arc;
 
-use brink_compiler::{AnalysisOptions, Dialect, TypePolicy};
+use brink_compiler::{Dialect, OptionOverrides, TypePolicy};
 use brink_runtime::{DotNetRng, ExecMode, RuntimeError, Step, Story};
 
 /// Build a brink-dialect story under gradual types (opaque-comparator
 /// misbehavior is exactly what gradual defers to the runtime) — the
 /// `ns_a4_exec_mode` shape.
 fn build_gradual(source: &str) -> Story<DotNetRng> {
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
         types: Some(TypePolicy::Gradual),
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     let files = std::collections::HashMap::from([("main.ink", source)]);
     let output = brink_compiler::compile_with_options(

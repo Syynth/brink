@@ -16,7 +16,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_compiler::{AnalysisOptions, Dialect};
+use brink_compiler::{Dialect, OptionOverrides};
 use brink_runtime::{DotNetRng, FastRng, Step, Story, StoryRng};
 use std::sync::Arc;
 
@@ -36,9 +36,9 @@ fn compile_and_link(
                 .map(|s| (*s).to_string())
                 .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, path))
         },
-        AnalysisOptions {
-            dialect: Dialect::Brink,
-            ..AnalysisOptions::default()
+        OptionOverrides {
+            dialect: Some(Dialect::Brink),
+            ..OptionOverrides::default()
         },
     )
     .expect("compile");

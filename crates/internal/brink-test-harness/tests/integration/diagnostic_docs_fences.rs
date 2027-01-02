@@ -90,19 +90,12 @@
 //! (no diagnostics-doc fence runs a story); `compile-only` is meaningless
 //! here (every fence here is compile-only by construction) and unused.
 //!
-//! # Native (`brink`) fences compile through the real production driver
+//! # Native (`brink`) fences compile from disk
 //!
 //! An `ink`-tagged fence compiles in-memory, exactly like BW-5's `compile()`
 //! (`brink_compiler::compile_with_options("main.ink", …, Dialect::Brink)`).
-//! A `brink`-tagged fence needs the real native discovery path
-//! (`brink_driver::Driver::discover_native`, which walks a real `RealFs`
-//! root) — so it is written to a fresh, single-file scratch directory
-//! (`ScratchDir`, mirroring `corpus.rs`'s own `ScratchFile` precedent: no
-//! new `tempfile` dependency) and compiled from disk via the same
-//! `brink_compiler::compile_with_options` production entry point, dispatched
-//! to the native driver arm by its own `.brink` extension
-//! (`brink_source_tree::Language`) — the identical dispatch a real `brink
-//! compile scene.brink` CLI invocation goes through.
+//! A `brink`-tagged fence is written to a folder of its own (`ScratchDir`) and
+//! compiled from there, as `brink compile scene.brink` does.
 //!
 //! # Guardrails
 //!
@@ -123,7 +116,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use brink_compiler::{AnalysisOptions, CompileError, DiagnosticCode, Dialect, TypePolicy};
+use brink_compiler::{CompileError, DiagnosticCode, Dialect, OptionOverrides, TypePolicy};
 use brink_test_harness::fence::{Markers, collect_markdown, extract_fences};
 
 fn docs_diagnostics_dir() -> PathBuf {
@@ -220,13 +213,8 @@ fn classify(info: &str) -> Kind {
     Kind::Malformed(format!("unrecognized docs/diagnostics fence tag `{info}`"))
 }
 
-/// A unique, single-file scratch directory for one native fence compile —
-/// `discover_native` walks the whole directory, so each fence needs its own
-/// (no cross-fence file leakage) and no `brink.toml` anywhere in its
-/// ancestry (so `native_source_root_with_warnings` resolves the root to the
-/// scratch directory itself, the single-file-project default). Mirrors
-/// `corpus.rs`'s own `ScratchFile` precedent: `std::env::temp_dir()` rather
-/// than a new `tempfile` dependency (not already a workspace dep).
+/// A folder with one file for one native fence. There may be no `brink.toml`
+/// above it, which would put the other fences in the same project.
 struct ScratchDir(PathBuf);
 
 static NEXT_SCRATCH_ID: AtomicU64 = AtomicU64::new(0);
@@ -258,14 +246,14 @@ impl Drop for ScratchDir {
 /// Compile an `ink`-tagged fence in-memory, under `Dialect::Brink` like BW-5's
 /// `compile()`, unless the fence asks for plain ink (`dialect=strict-ink`).
 fn compile_ink(body: &str, markers: &Markers) -> Result<Vec<DiagnosticCode>, String> {
-    let opts = AnalysisOptions {
-        dialect: if markers.strict_ink {
+    let opts = OptionOverrides {
+        dialect: Some(if markers.strict_ink {
             Dialect::StrictInk
         } else {
             Dialect::Brink
-        },
+        }),
         types: markers.types,
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     combine_diagnostics(brink_compiler::compile_with_options(
         "main.ink",
@@ -278,15 +266,15 @@ fn compile_ink(body: &str, markers: &Markers) -> Result<Vec<DiagnosticCode>, Str
 /// a fresh single-file scratch directory (see [`ScratchDir`]). Dialect is
 /// irrelevant for a native entry — `is_native` (derived from the `.brink`
 /// extension) bypasses the ink-only T1b dialect gate entirely — so this
-/// leaves `AnalysisOptions::dialect` at its default and only ever threads
+/// leaves `OptionOverrides::dialect` at its default and only ever threads
 /// through `types`, for the handful of codes gated by TM-3's effective type
 /// policy.
 fn compile_brink(body: &str, types: Option<TypePolicy>) -> Result<Vec<DiagnosticCode>, String> {
     let scratch = ScratchDir::new()?;
     let path = scratch.write_brink(body)?;
-    let opts = AnalysisOptions {
+    let opts = OptionOverrides {
         types,
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     let entry = path.to_string_lossy().into_owned();
     combine_diagnostics(brink_compiler::compile_with_options(
