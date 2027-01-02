@@ -15,6 +15,7 @@ use brink_db::LiveProject;
 use brink_environment::OptionOverrides;
 use brink_source_tree::Language;
 use clap::{Parser, Subcommand};
+use tracing_subscriber::{EnvFilter, filter::LevelFilter};
 
 use open::{IncludeArgs, open_project};
 
@@ -354,11 +355,18 @@ discharge its own diagnostic, 2 usage/IO error.")]
 }
 
 fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .init();
-
     let cli = Cli::parse();
+    // Without `RUST_LOG`, a compile also says what it warns about.
+    let level = match &cli.command {
+        Some(Commands::Compile { .. }) => LevelFilter::WARN,
+        _ => LevelFilter::ERROR,
+    };
+    let filter = EnvFilter::builder().with_default_directive(level.into());
+    // Not stdout: that is for the story, a patch or a report.
+    tracing_subscriber::fmt()
+        .with_env_filter(filter.from_env_lossy())
+        .with_writer(std::io::stderr)
+        .init();
 
     if let Some(command) = cli.command {
         return run_command(command);

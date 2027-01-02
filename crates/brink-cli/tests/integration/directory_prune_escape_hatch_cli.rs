@@ -10,8 +10,7 @@
 //! `.brink` file under a pruned directory name is invisible by default, is
 //! admitted once `unprune-dirs` names it, and a pruned directory that
 //! shallowly holds a `.brink` file gets a `tracing::warn!` naming it and
-//! suggesting the fix — the same `RUST_LOG=warn`-gated channel
-//! `project_config_cli.rs` already proved reaches CLI stdout.
+//! suggesting the fix, which `brink compile` shows on stderr.
 
 use std::fs;
 use std::path::PathBuf;
@@ -162,10 +161,7 @@ fn unprune_dirs_does_not_widen_an_unnamed_sibling_ignored_dir() {
 /// With no `unprune-dirs`, a `.brink` file sitting directly inside a pruned
 /// `node_modules/` still lets the compile succeed (the file is silently
 /// invisible, same as the control case above) — but now warns, naming the
-/// pruned directory and suggesting the `unprune-dirs` fix, on the same
-/// `RUST_LOG=warn`-gated `tracing::warn!` channel
-/// `project_config_cli.rs`'s `compile_unknown_config_key_is_a_warning_not_a_
-/// compile_failure` already proved reaches CLI stdout.
+/// pruned directory and suggesting the `unprune-dirs` fix.
 #[test]
 fn pruned_dir_holding_a_brink_file_warns_naming_it_and_the_fix() {
     let dir = project_dir("diagnostic-warns");
@@ -175,12 +171,7 @@ fn pruned_dir_holding_a_brink_file_warns_naming_it_and_the_fix() {
     // not another compile failure.
     write(&dir, "node_modules/vendor.brink", VALID_ENTRY);
 
-    let out = brink()
-        .arg("compile")
-        .arg(&entry)
-        .env("RUST_LOG", "warn")
-        .output()
-        .unwrap();
+    let out = brink().arg("compile").arg(&entry).output().unwrap();
 
     assert!(
         out.status.success(),
@@ -188,14 +179,14 @@ fn pruned_dir_holding_a_brink_file_warns_naming_it_and_the_fix() {
          successfully by default, just warn: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stdout.contains("node_modules"),
-        "warning must name the pruned directory, got stdout: {stdout}"
+        stderr.contains("node_modules"),
+        "warning must name the pruned directory, got stderr: {stderr}"
     );
     assert!(
-        stdout.contains("unprune-dirs"),
-        "warning must point at the unprune-dirs fix, got stdout: {stdout}"
+        stderr.contains("unprune-dirs"),
+        "warning must point at the unprune-dirs fix, got stderr: {stderr}"
     );
 
     fs::remove_dir_all(&dir).ok();
@@ -215,12 +206,7 @@ fn pruned_dir_holding_a_nested_brink_file_warns_naming_the_pruned_directory() {
     let entry = write(&dir, "main.brink", VALID_ENTRY);
     write(&dir, "node_modules/vendor-ink/lib.brink", VALID_ENTRY);
 
-    let out = brink()
-        .arg("compile")
-        .arg(&entry)
-        .env("RUST_LOG", "warn")
-        .output()
-        .unwrap();
+    let out = brink().arg("compile").arg(&entry).output().unwrap();
 
     assert!(
         out.status.success(),
@@ -228,15 +214,15 @@ fn pruned_dir_holding_a_nested_brink_file_warns_naming_the_pruned_directory() {
          successfully by default, just warn: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stdout.contains("node_modules"),
+        stderr.contains("node_modules"),
         "warning must name the pruned directory even though the file is nested \
-         one level deeper, got stdout: {stdout}"
+         one level deeper, got stderr: {stderr}"
     );
     assert!(
-        stdout.contains("unprune-dirs"),
-        "warning must point at the unprune-dirs fix, got stdout: {stdout}"
+        stderr.contains("unprune-dirs"),
+        "warning must point at the unprune-dirs fix, got stderr: {stderr}"
     );
 
     fs::remove_dir_all(&dir).ok();
@@ -260,23 +246,18 @@ fn unprune_dirs_silences_the_diagnostic_for_the_directory_it_names() {
     // `DefinitionId` (#1673), which isn't what this test is about.
     write(&dir, "node_modules/vendor.brink", VALID_ENTRY_OTHER_NAME);
 
-    let out = brink()
-        .arg("compile")
-        .arg(&entry)
-        .env("RUST_LOG", "warn")
-        .output()
-        .unwrap();
+    let out = brink().arg("compile").arg(&entry).output().unwrap();
 
     assert!(
         out.status.success(),
         "stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        !stdout.contains("node_modules"),
+        !stderr.contains("node_modules"),
         "an unpruned (admitted) directory must not also be reported as a \
-         silent-skip warning, got stdout: {stdout}"
+         silent-skip warning, got stderr: {stderr}"
     );
 
     fs::remove_dir_all(&dir).ok();
