@@ -256,14 +256,12 @@ Same dependency-free split as `[lints]`: `brink-project-config` validates
 the *value* (a wrong TOML type, or a spelling outside the three above, is a
 compile error — never a panic) but not the *code*. For `[lints]`, a
 downstream crate raises that diagnostic (`validate_lint_code`, in
-`brink-analyzer`); as of issue #3447, `[fix]` gets the same treatment from
+`brink-environment`); as of issue #3447, `[fix]` gets the same treatment from
 a `validate_fix_code` sibling in the same crate. An unrecognized `[fix]`
 code is a warning, never a compile failure or a panic — `[fix] `E9999` is
-not a recognized diagnostic code; ignored` — surfaced through
-`AnalysisOptions::apply_project_config`'s returned warnings on both of
-`[lints]`'s own reader roads: `brink_environment::resolve_options` (the
-compile road) and `EditorSession::apply_parsed_config` (the studio/db
-road, `@brink-lang/web`'s Problems panel).
+not a recognized diagnostic code; ignored` — reported
+with `[lints]`'s own warnings by `brink_environment::Settings`, which every
+program works out its settings with.
 
 An app (the Studio, an embedder) may pass its own *ceiling* — a personal
 "how far may fix-on-save go" setting, in the same three-way space — which
@@ -521,7 +519,6 @@ use std::path::Path;
 use brink_compiler::{AnalysisOptions, compile_path_with_options};
 
 let entry = Path::new("story.ink");
-let mut options = AnalysisOptions::default();
 let (loaded, discovery_warnings) = brink_project_config::load_from_entry(entry)?;
 // A `brink.toml` the bounded discovery walk stepped over (a workspace/git
 // boundary, or the ancestor-depth cap for a VCS-less tree) is reported here
@@ -530,13 +527,16 @@ let (loaded, discovery_warnings) = brink_project_config::load_from_entry(entry)?
 for warning in &discovery_warnings {
     eprintln!("{warning}");
 }
+let mut options = AnalysisOptions::default();
 if let Some(loaded) = loaded {
     for warning in &loaded.warnings {
         eprintln!("{warning}");
     }
-    // `false, false`: no explicit override in this example — an embedder
-    // with its own flags would pass `true` for any field it's setting itself.
-    options.apply_project_config(&loaded.config, false, false);
+    let (from_file, warnings) = AnalysisOptions::from_config(&loaded.config);
+    for warning in &warnings {
+        eprintln!("{warning}");
+    }
+    options = from_file;
 }
 let output = compile_path_with_options(entry, options)?;
 # Ok::<(), Box<dyn std::error::Error>>(())

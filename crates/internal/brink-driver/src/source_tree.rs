@@ -15,7 +15,7 @@
 //! `brink-db`: `RealFs`/`GitRev` are never constructed on any
 //! wasm-reachable path — `brink-web`'s `compile`/`compile_fragment` build
 //! `brink_source_tree::InMemory` directly and feed it to
-//! `brink_environment::Project::load`, which never touches a
+//! `brink_compiler::project::Project::load`, which never touches a
 //! `SourceTree` at all when driven from `Environment`'s inline content;
 //! `brink-compiler`'s `RealFs` branch is CLI-only. (`brink-driver` itself
 //! *is* linked into the wasm build transitively, via `brink-compiler` and
@@ -144,7 +144,7 @@ const CONFIG_FILE_NAME: &str = brink_project_config::CONFIG_FILE_NAME;
 /// the time a `RealFs` is constructed, `root` already **is** the directory
 /// [`native_source_root`] resolved a discovered config to (or the entry's
 /// own directory, if none exists), so a direct `root`-relative read lands on
-/// the same file `brink_environment::Project::load`'s own ancestor
+/// the same file `brink_compiler::project::Project::load`'s own ancestor
 /// walk-up will find moments later, without re-implementing that walk here.
 ///
 /// Failures are swallowed here (no file, malformed TOML, an out-of-range
@@ -620,7 +620,7 @@ mod tests {
     /// `RealFs::list` — the best-effort escape-hatch read swallows the parse
     /// error and behaves as if `unprune-dirs` were unset; the *real*
     /// `ConfigError` for this file is still raised later, by
-    /// `brink_environment::Project::load`'s canonical parse, not silently
+    /// `brink_compiler::project::Project::load`'s canonical parse, not silently
     /// dropped by this crate.
     #[test]
     fn real_fs_list_tolerates_a_malformed_brink_toml() {
@@ -686,7 +686,7 @@ mod tests {
 
     /// `RealFs::list` takes no `root` parameter at all (issue #1371) and
     /// always walks the root it was constructed with — the CLI producer
-    /// mount (`brink_environment::Project::load`) calls `list` with no
+    /// mount (`brink_compiler::project::Project::load`) calls `list` with no
     /// arguments at all now, the #1312 "tree is rooted at `.`" convention
     /// realized as "there is nothing else to pass," and must still see the
     /// real keys.

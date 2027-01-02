@@ -7,7 +7,7 @@
 //!
 //! ## The `test-util`-gated entry points (issue #2168)
 //!
-//! `brink_environment::compile(&Environment)` (#1306) is the ruled
+//! `project::compile(&Environment)` (#1306) is the ruled
 //! determinism boundary and the **sole production road** into compilation —
 //! `brink-cli` and `brink-web` both go through it. This crate's `compile`,
 //! `compile_path`, `compile_with_options`, and `compile_path_with_options`
@@ -48,6 +48,7 @@
 
 #[cfg(feature = "test-util")]
 mod driver;
+pub mod project;
 
 pub use brink_driver::{AnalysisOptions, Dialect, LintLevel, LintPolicy, TypePolicy};
 pub use brink_ir::{DiagnosticCode, FileId, Severity};
@@ -107,7 +108,7 @@ pub struct CompileOutput {
 ///
 /// **Test/bench/example use only** — gated behind the `test-util` feature;
 /// see the module docs. Bypasses `Environment` entirely, so a real consumer
-/// should use `brink_environment::compile(&Environment)` instead.
+/// should use `project::compile(&Environment)` instead.
 #[cfg(feature = "test-util")]
 pub fn compile_path(path: &Path) -> Result<CompileOutput, CompileError> {
     compile(path.to_string_lossy().as_ref(), |p| {
@@ -120,7 +121,7 @@ pub fn compile_path(path: &Path) -> Result<CompileOutput, CompileError> {
 ///
 /// **Test/bench/example use only** — gated behind the `test-util` feature;
 /// see the module docs. Bypasses `Environment` entirely, so a real consumer
-/// should use `brink_environment::compile(&Environment)` instead.
+/// should use `project::compile(&Environment)` instead.
 #[cfg(feature = "test-util")]
 pub fn compile_path_with_options(
     path: &Path,
@@ -141,7 +142,7 @@ pub fn compile_path_with_options(
 ///
 /// **Test/bench/example use only** — gated behind the `test-util` feature;
 /// see the module docs. Bypasses `Environment` entirely, so a real consumer
-/// should use `brink_environment::compile(&Environment)` instead.
+/// should use `project::compile(&Environment)` instead.
 #[cfg(feature = "test-util")]
 pub fn compile<F>(entry: &str, read_file: F) -> Result<CompileOutput, CompileError>
 where
@@ -157,7 +158,7 @@ where
 ///
 /// **Test/bench/example use only** — gated behind the `test-util` feature;
 /// see the module docs. Bypasses `Environment` entirely, so a real consumer
-/// should use `brink_environment::compile(&Environment)` instead.
+/// should use `project::compile(&Environment)` instead.
 #[cfg(feature = "test-util")]
 pub fn compile_with_options<F>(
     entry: &str,

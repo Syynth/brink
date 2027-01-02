@@ -2,8 +2,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use brink_ir::FileId;
 
-use crate::determinism::{LookupMap, LookupSet};
-
 /// Works out each file's main file: the one whose folder the file's `INCLUDE`
 /// paths start at, as in ink (#3837). That is `entry` for every file it
 /// includes. Of the rest it is a file that no other includes, the first one in
@@ -12,7 +10,7 @@ use crate::determinism::{LookupMap, LookupSet};
 ///
 /// `included_by_main` gives everything a file includes, however deep, if it is
 /// the main file.
-pub(crate) fn main_files(
+pub fn main_files(
     files: &[FileId],
     entry: Option<FileId>,
     mut included_by_main: impl FnMut(FileId) -> BTreeSet<FileId>,
@@ -54,15 +52,15 @@ pub(crate) fn main_files(
 
 /// Tracks `INCLUDE` relationships between files.
 ///
-/// Built by the `include_graph` tracked query in [`crate::queries`];
+/// Built by the `include_graph` tracked query in `brink-db`;
 /// `PartialEq` (order-independent on the underlying maps) enables salsa
 /// early-cutoff for dependents when edges are unchanged.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct IncludeGraph {
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct IncludeGraph {
     /// file → files it includes
-    forward: LookupMap<FileId, Vec<FileId>>,
+    forward: BTreeMap<FileId, Vec<FileId>>,
     /// file → files that include it
-    reverse: LookupMap<FileId, Vec<FileId>>,
+    reverse: BTreeMap<FileId, Vec<FileId>>,
 }
 
 impl IncludeGraph {
@@ -89,9 +87,7 @@ impl IncludeGraph {
         }
         reachable
     }
-}
 
-impl IncludeGraph {
     /// Every file joined to `file` by `INCLUDE`s in either direction, `file`
     /// included, in `FileId` order.
     pub fn joined_with(&self, file: FileId) -> Vec<FileId> {
@@ -105,15 +101,9 @@ impl IncludeGraph {
         }
         joined.into_iter().collect()
     }
-}
 
-#[expect(dead_code, reason = "graph queries used by LSP")]
-impl IncludeGraph {
     pub fn new() -> Self {
-        Self {
-            forward: LookupMap::new(),
-            reverse: LookupMap::new(),
-        }
+        Self::default()
     }
 
     /// Replace the include set for `file`. Removes old edges and inserts new ones.
@@ -143,8 +133,8 @@ impl IncludeGraph {
     /// Detect cycles in the include graph. Returns the first cycle found
     /// as an ordered path of file IDs (the last includes the first).
     pub fn find_cycle(&self) -> Option<Vec<FileId>> {
-        let mut visited = LookupSet::new();
-        let mut on_stack = LookupSet::new();
+        let mut visited = BTreeSet::new();
+        let mut on_stack = BTreeSet::new();
 
         // `forward` is a `HashMap`, so its key order is nondeterministic
         // across processes — the DFS start node picks which cycle (if the
@@ -227,7 +217,7 @@ impl IncludeGraph {
         fn dfs(
             node: FileId,
             graph: &IncludeGraph,
-            visited: &mut LookupSet<FileId>,
+            visited: &mut BTreeSet<FileId>,
             order: &mut Vec<FileId>,
         ) {
             if !visited.insert(node) {
@@ -239,7 +229,7 @@ impl IncludeGraph {
             order.push(node);
         }
 
-        let mut visited = LookupSet::new();
+        let mut visited = BTreeSet::new();
         let mut order = Vec::new();
 
         dfs(entry, self, &mut visited, &mut order);
@@ -253,7 +243,7 @@ impl IncludeGraph {
     /// Roots are files in `all_ids` that are not included by any other file.
     /// Returns `(root, members)` pairs sorted by root `FileId`.
     pub fn compute_projects(&self, all_ids: &[FileId]) -> Vec<(FileId, Vec<FileId>)> {
-        let all_set: LookupSet<FileId> = all_ids.iter().copied().collect();
+        let all_set: BTreeSet<FileId> = all_ids.iter().copied().collect();
 
         // Roots: files not included by any other file in the set
         let mut roots: Vec<FileId> = all_ids
@@ -268,13 +258,13 @@ impl IncludeGraph {
         roots.sort_by_key(|id| id.0);
 
         // For each root, DFS forward to collect members
-        let mut claimed: LookupSet<FileId> = LookupSet::new();
+        let mut claimed: BTreeSet<FileId> = BTreeSet::new();
         let mut projects: Vec<(FileId, Vec<FileId>)> = Vec::new();
 
         for &root in &roots {
             let mut members = Vec::new();
             let mut stack = vec![root];
-            let mut visited = LookupSet::new();
+            let mut visited = BTreeSet::new();
 
             while let Some(node) = stack.pop() {
                 if !visited.insert(node) || !all_set.contains(&node) {
@@ -303,43 +293,6 @@ impl IncludeGraph {
 
         projects.sort_by_key(|(root, _)| root.0);
         projects
-    }
-
-    /// Return root file IDs (files not included by any other file in `all_ids`).
-    pub fn roots(&self, all_ids: &[FileId]) -> Vec<FileId> {
-        let all_set: LookupSet<FileId> = all_ids.iter().copied().collect();
-        let mut roots: Vec<FileId> = all_ids
-            .iter()
-            .copied()
-            .filter(|&id| {
-                self.included_by(id)
-                    .iter()
-                    .all(|parent| !all_set.contains(parent))
-            })
-            .collect();
-        roots.sort_by_key(|id| id.0);
-        roots
-    }
-
-    /// Remove a file from the graph entirely.
-    pub fn remove(&mut self, file: FileId) {
-        // Remove forward edges and their reverse entries
-        if let Some(includes) = self.forward.remove(&file) {
-            for target in &includes {
-                if let Some(rev) = self.reverse.get_mut(target) {
-                    rev.retain(|&f| f != file);
-                }
-            }
-        }
-
-        // Remove reverse edges pointing to this file
-        if let Some(included_by) = self.reverse.remove(&file) {
-            for source in &included_by {
-                if let Some(fwd) = self.forward.get_mut(source) {
-                    fwd.retain(|&f| f != file);
-                }
-            }
-        }
     }
 }
 

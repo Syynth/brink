@@ -177,7 +177,7 @@ a file's own HIR alone.
 2026-08-04; generalized to a set of reserved roots by issue #2251):**
 `story::*` is the universe of what the project *author* provided; `std::*`
 — and every future mounted library — is a top-level peer of `story`,
-never nested under it. `brink_db::modules::native_module_path` mints
+never nested under it. `brink_environment::native_module_path` mints
 `std::conventions::screenplay` for the mounted preset, never
 `story::std::conventions::screenplay`; a file's leading root-relative path
 segment decides which root it qualifies under, a structural fact rather

@@ -12,7 +12,7 @@
 //!
 //! ## Async/sync seam (#1360, the `brink-environment` producer consumer)
 //!
-//! [`brink_environment::Project::load`] (and the `compile` it feeds) is
+//! [`brink_compiler::project::Project::load`] (and the `compile` it feeds) is
 //! synchronous — it reads through a [`brink_source_tree::SourceTree`], which
 //! has no `async fn`. Bevy's `AssetReader` is async, and on web targets it
 //! has to be — there's no blocking filesystem. We bridge the two by walking
@@ -22,7 +22,7 @@
 //! to the sync producer as a [`brink_source_tree::InMemory`] tree. The BFS
 //! itself stays here (the mount's async reality); `brink.toml` discovery,
 //! parsing, and override precedence (#1005/#1320) now live entirely in
-//! [`brink_environment::Project::load`] — not re-implemented in this loader.
+//! [`brink_compiler::project::Project::load`] — not re-implemented in this loader.
 
 use std::collections::BTreeMap;
 
@@ -30,7 +30,8 @@ use bevy_app::App;
 use bevy_asset::{AssetLoader, Assets, Handle, LoadContext, io::Reader};
 use bevy_ecs::resource::Resource;
 use bevy_reflect::TypePath;
-use brink_environment::{OptionOverrides, Project};
+use brink_compiler::project::Project;
+use brink_environment::{OptionOverrides, resolve_include_path};
 use brink_project_config::ProjectConfig;
 use brink_source_tree::InMemory;
 
@@ -96,7 +97,7 @@ fn overrides_from_config(config: Option<&ProjectConfig>) -> OptionOverrides {
 /// [`brink_source_tree::InMemory`] tree, then goes through the
 /// [`brink_environment`] producer: [`Project::load`] resolves `brink.toml`
 /// and override precedence and freezes an `Environment`, and
-/// [`brink_environment::compile`] compiles it. Links the result via
+/// [`brink_compiler::project::compile`] compiles it. Links the result via
 /// [`brink_runtime::link`] and emits labeled subassets (`#program`,
 /// `#line_tables`) just like [`InkbLoader`](crate::InkbLoader).
 ///
@@ -165,9 +166,9 @@ pub enum InkLoaderError {
     /// sources into an `Environment` — `INCLUDE` discovery (missing/circular
     /// include) or a malformed discovered `brink.toml` (bad TOML syntax, or
     /// a recognized key with a value outside its enum; unknown keys are
-    /// warnings, never this). See `brink_environment::LoadError`.
+    /// warnings, never this). See `brink_compiler::project::LoadError`.
     #[error("load environment: {0}")]
-    Load(#[from] brink_environment::LoadError),
+    Load(#[from] brink_compiler::project::LoadError),
     #[error("compile: {0}")]
     Compile(#[from] brink_compiler::CompileError),
     #[error("link error: {0}")]
@@ -181,7 +182,7 @@ pub enum CompileStoryInlineError {
     /// tree into an `Environment` — most commonly an unresolvable `INCLUDE`
     /// (the tree has only `name`, so any `INCLUDE`'d path always misses),
     /// but also reachable via a malformed discovered `brink.toml` or a
-    /// circular `INCLUDE`. See `brink_environment::LoadError`.
+    /// circular `INCLUDE`. See `brink_compiler::project::LoadError`.
     ///
     /// The `#[error]` message carries the same authoring guidance the old
     /// (pre-#1372) read closure used to surface directly, since this is
@@ -189,7 +190,7 @@ pub enum CompileStoryInlineError {
     #[error(
         "load environment: {0} (compile_story_inline compiles a single in-memory source; use InkLoader/AssetServer for multi-file stories)"
     )]
-    Load(#[from] brink_environment::LoadError),
+    Load(#[from] brink_compiler::project::LoadError),
     #[error("compile: {0}")]
     Compile(#[from] brink_compiler::CompileError),
     #[error("link error: {0}")]
@@ -212,7 +213,7 @@ pub enum CompileStoryInlineError {
 ///
 /// `name`/`source` are landed as the sole entry in a
 /// [`brink_source_tree::InMemory`] tree, then handed to
-/// [`brink_environment::Project::load`] → [`brink_environment::compile`] —
+/// [`brink_compiler::project::Project::load`] → [`brink_compiler::project::compile`] —
 /// the exact same two-call seam [`InkLoader::load`] uses. This closes the
 /// `brink.toml`-discovery half of the divergence #1360 left open: before,
 /// this function called `brink_compiler::compile` directly, a second compile
@@ -280,7 +281,7 @@ pub fn compile_story_inline(
         .and_then(|r| r.0.as_ref());
     let overrides = overrides_from_config(override_config);
     let env = Project::load(&tree, name, &overrides)?;
-    let output = brink_environment::compile(&env)?;
+    let output = brink_compiler::project::compile(&env)?;
     let (program, tables) = brink_runtime::link(&output.data)?;
     let initial_context = fresh_context(&program);
 
@@ -301,37 +302,6 @@ pub fn compile_story_inline(
             program: program_handle,
             line_tables: line_tables_handle,
         }))
-}
-
-/// Resolve an `INCLUDE` path, which starts at the story's entry file's folder,
-/// whichever file the `INCLUDE` is in (#3837).
-///
-/// String-based (uses `/`) to match `brink-db`'s WASM-safe resolver and
-/// avoid platform separator issues. The joined path is normalized so `.`/`..`
-/// segments collapse to a clean key (matching `brink-db::resolve_include_path`
-/// system-wide; see docs/decision-log.md).
-fn resolve_include_path(entry: &str, include_path: &str) -> String {
-    let joined = match entry.rfind('/') {
-        Some(i) => format!("{}/{include_path}", &entry[..i]),
-        None => include_path.to_string(),
-    };
-    let absolute = joined.starts_with('/');
-    let mut out: Vec<&str> = Vec::new();
-    for seg in joined.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." if matches!(out.last(), Some(&s) if s != "..") => {
-                out.pop();
-            }
-            s => out.push(s),
-        }
-    }
-    let joined = out.join("/");
-    if absolute {
-        format!("/{joined}")
-    } else {
-        joined
-    }
 }
 
 /// Ancestor directories of `entry_path`'s containing directory, nearest
@@ -514,7 +484,7 @@ impl AssetLoader for InkLoader {
         // already behind us.
         let tree = InMemory::new(sources);
         let env = Project::load(&tree, &entry_path, &overrides)?;
-        let output = brink_environment::compile(&env)?;
+        let output = brink_compiler::project::compile(&env)?;
         let (program, tables) = brink_runtime::link(&output.data)?;
         Ok(emit_story_assets(
             load_context,
@@ -532,30 +502,6 @@ impl AssetLoader for InkLoader {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn resolves_with_directory_prefix() {
-        assert_eq!(
-            resolve_include_path("src/main.ink", "utils.ink"),
-            "src/utils.ink"
-        );
-    }
-
-    #[test]
-    fn resolves_without_directory() {
-        assert_eq!(resolve_include_path("story.ink", "other.ink"), "other.ink");
-    }
-
-    #[test]
-    fn resolves_nested_directory() {
-        assert_eq!(resolve_include_path("a/b/c.ink", "d.ink"), "a/b/d.ink");
-    }
-
-    #[test]
-    fn normalizes_parent_traversal() {
-        assert_eq!(resolve_include_path("a/b/c.ink", "../d.ink"), "a/d.ink");
-        assert_eq!(resolve_include_path("a/b/c.ink", "../../d.ink"), "d.ink");
-    }
 
     #[test]
     fn compile_story_inline_inserts_assets_and_returns_handle() {
@@ -624,7 +570,7 @@ mod tests {
     /// #1372: an `INCLUDE` in the inline source is followed through the same
     /// `Project::load` discovery BFS `InkLoader` uses, but the single-key
     /// tree can never satisfy it — surfaces as `CompileStoryInlineError::Load`
-    /// (a `brink_environment::LoadError`, not `brink_compiler::CompileError`
+    /// (a `brink_compiler::project::LoadError`, not `brink_compiler::CompileError`
     /// as it did before this function was rerouted through the producer).
     ///
     /// Also pins the authoring-guidance substring carried in `Load`'s
@@ -1876,7 +1822,7 @@ mod config_discovery_tests {
     /// #1360 regression: the migrated loader still walks a multi-file
     /// `INCLUDE` graph correctly through the real `AssetServer` /
     /// `MemoryAssetReader`, including a parent-traversing (`../`) include
-    /// that exercises [`super::resolve_include_path`]'s `..`-segment
+    /// that exercises [`resolve_include_path`]'s `..`-segment
     /// normalization, alongside a nested one. Before #1360 this
     /// path went through `brink_compiler::compile_with_options`'s read
     /// closure; it now goes through `brink_source_tree::InMemory` ->

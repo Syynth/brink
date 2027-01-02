@@ -17,7 +17,7 @@
 //! `Import.module` is matched **by string equality** against a real module
 //! name — `ImportScope::qualified_modules` / `bare_imports` in resolution and
 //! `modules::import_covers` for the `E025` import-required gate. A native
-//! module's name is `brink_db::modules::native_module_path` of the file's
+//! module's name is `brink_environment::native_module_path` of the file's
 //! root-relative path: `market/barter.brink` → `story::market::barter`,
 //! `::`-joined. Two properties follow, and both were wrong before #1581 —
 //! so no `use` could ever match any module and every native cross-file
@@ -74,7 +74,7 @@ fn diag(file: FileId, range: TextRange, code: DiagnosticCode) -> Diagnostic {
 }
 
 /// Join path-segment tokens into a native module name — `::`-separated, the
-/// spelling `brink_db::modules::native_module_path` mints and every module
+/// spelling `brink_environment::native_module_path` mints and every module
 /// match in the analyzer compares against (see the module doc).
 fn module_name(segments: &[SyntaxToken]) -> String {
     segments

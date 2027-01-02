@@ -30,7 +30,7 @@ pub enum DiscoverError {
     /// stops a caller from handing it an implementation scoped wider than
     /// `.brink` alone — e.g. `brink_source_tree::InMemory`, the tree
     /// `brink-web`'s `compile()` builds (`.ink`-keyed) and hands to
-    /// `brink_environment::Project::load`, not to native discovery — which
+    /// `brink_compiler::project::Project::load`, not to native discovery — which
     /// would let `.ink` text be parsed as brink source. Checked (like
     /// [`InvalidKey`](Self::InvalidKey)) before
     /// any file is loaded, so a violation rejects the whole discovery, not

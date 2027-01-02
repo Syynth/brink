@@ -417,7 +417,7 @@ at index 0 names no real file and carries both empty.
 
 **Paths are project-root-relative, not process-cwd-relative or absolute.**
 Verified on `origin/main`: a *registered* file key is spelled relative to
-the process's cwd at compile time (`brink-db/src/modules.rs:132`,
+the process's cwd at compile time (`brink-environment/src/modules.rs`,
 "LOAD-BEARING" doc on `root_relative_key`) — that's an artifact of how the
 CLI happened to invoke the driver, not a stable identity. `brink-db`
 already normalizes this for portability via `root_relative_key`

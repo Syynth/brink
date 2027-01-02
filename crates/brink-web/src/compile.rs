@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, HashMap};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
-use brink_environment::{OptionOverrides, Project};
+use brink_compiler::project::Project;
+use brink_environment::OptionOverrides;
 use brink_source_tree::InMemory;
 
 use crate::editor::utf16_index::Utf16Index;
@@ -14,17 +15,17 @@ use crate::editor_dto::diagnostic_to_js;
 /// Failure from [`compile_over_tree`]: either loading the [`Project`] (a bad
 /// `SourceTree` read, a malformed `brink.toml`) or the compile itself. Kept
 /// distinct from `brink_compiler::CompileError` — rather than laundering a
-/// [`brink_environment::LoadError`] through `CompileError::Io`'s `"I/O
+/// [`brink_compiler::project::LoadError`] through `CompileError::Io`'s `"I/O
 /// error: "` prefix (which doubled up on `LoadError::Discover`'s own
 /// `"discovery error: "` / `"I/O error: "` prefixes and mislabelled a
-/// `LoadError::Config`/`ConfigRead` as I/O) — so [`compile_result_json`] can
+/// `LoadError::Settings`/`ConfigRead` as I/O) — so [`compile_result_json`] can
 /// surface each variant's own `Display` message verbatim.
 #[derive(Debug, thiserror::Error)]
 enum LoadOrCompileError {
     /// [`Project::load`] failed before compilation ever started.
     #[error(transparent)]
-    Load(#[from] brink_environment::LoadError),
-    /// [`Project::load`] succeeded but [`brink_environment::compile`] failed.
+    Load(#[from] brink_compiler::project::LoadError),
+    /// [`Project::load`] succeeded but [`brink_compiler::project::compile`] failed.
     #[error(transparent)]
     Compile(#[from] brink_compiler::CompileError),
 }
@@ -114,7 +115,7 @@ fn diagnostics_to_js<'a>(
 /// dialect/types/`[lints]` values themselves come from a `brink.toml`
 /// discovered on `tree`, if one is served.
 ///
-/// A [`brink_environment::LoadError`] (a bad `SourceTree` read, a malformed
+/// A [`brink_compiler::project::LoadError`] (a bad `SourceTree` read, a malformed
 /// `brink.toml`) is reported through the same `error` string field a
 /// non-diagnostics [`brink_compiler::CompileError`] uses — the caller only
 /// ever sees the one `CompileResult` JSON shape — but as its own `Display`
@@ -138,7 +139,7 @@ fn compile_over_tree(
     match Project::load(tree, entry, &overrides) {
         Ok(env) => {
             let options = env.options.clone();
-            let result = brink_environment::compile(&env).map_err(LoadOrCompileError::from);
+            let result = brink_compiler::project::compile(&env).map_err(LoadOrCompileError::from);
             (options, result)
         }
         Err(e) => (
@@ -562,7 +563,7 @@ mod compile_fragment_tests {
     #[test]
     fn malformed_served_brink_toml_reports_an_error_not_a_panic() {
         // A discovered-but-unparsable `brink.toml` (bad `dialect` value) is
-        // a `brink_environment::LoadError::Config`, surfaced through
+        // a `brink_compiler::project::LoadError::Settings`, surfaced through
         // `compile_over_tree`'s `LoadOrCompileError::Load` — must be a
         // populated `error` string, never a panic, and never a
         // `story_bytes`/diagnostics result.

@@ -391,7 +391,7 @@ pub struct CommonOpts {
 /// `brink compile` of the same project would enforce. Flattened into every
 /// query/mutation options struct (`CommonOpts`, `MutOpts`,
 /// `EffectsDiffOpts`) so every `brink ide` subcommand carries the flags —
-/// [`super::project::resolve_analysis_options`] is the one place they're
+/// [`super::project::resolve_settings`] is the one place they're
 /// applied, via [`Self::resolve`] and
 /// `AnalysisOptions::apply_lint_overrides`, always winning over a
 /// discovered `brink.toml`'s `[lints]` table for the same code (#1005
@@ -422,17 +422,17 @@ pub struct LintOverrideArgs {
 }
 
 impl LintOverrideArgs {
-    /// Resolve into the `(lints, deny_warnings)` pair
-    /// [`super::project::LintOverrides`] carries, sharing
+    /// The flags as overrides of the project's settings, sharing
     /// [`crate::lint_overrides::resolve_lint_overrides`] with `brink
     /// compile` so the two CLI surfaces can never silently drift on flag
     /// semantics (issue #1417).
-    pub(super) fn resolve(&self) -> super::project::LintOverrides {
+    pub(super) fn resolve(&self) -> brink_environment::OptionOverrides {
         let (lints, deny_warnings) =
             crate::lint_overrides::resolve_lint_overrides(&self.deny, &self.warn, &self.allow);
-        super::project::LintOverrides {
+        brink_environment::OptionOverrides {
             lints,
             deny_warnings,
+            ..Default::default()
         }
     }
 }

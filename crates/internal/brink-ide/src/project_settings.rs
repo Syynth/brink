@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 
+use brink_environment::{AnalysisOptions, OptionOverrides, Settings};
 use brink_project_config::{FixPolicy, ProjectConfig, ProseDialect};
 
 use crate::session::IdeSession;
@@ -22,8 +23,7 @@ use crate::session::IdeSession;
 ///
 /// Every field is **wholesale-replaced** on each application: a key removed
 /// from the file between two calls must stop applying rather than stay stuck
-/// at a stale value. That is why these are settings rather than options —
-/// there is no "unset means untouched" tier here.
+/// at a stale value.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProjectSettings {
     /// `[project] entry` (#2331) — the file compilation starts from.
@@ -58,108 +58,94 @@ pub struct ProjectSettings {
 }
 
 impl IdeSession {
-    /// Apply a parsed `brink.toml` to this session, returning its warnings.
+    /// Use the settings of a parsed `brink.toml`, returning its warnings.
     ///
-    /// `dialect_explicit`/`types_explicit` carry the host's own precedence
-    /// tier (#1005): an explicit `set_language_dialect`/`set_type_policy`
-    /// call always wins over the file, so when either is true the registered
-    /// value is kept and the file supplies nothing. When false the file
-    /// supplies a *default* — its value if it sets one, else whatever was
-    /// already registered.
+    /// Everything starts over from the defaults, so a setting that is no longer
+    /// in the file stops applying (#3939). What the host set itself, through
+    /// `set_language_dialect` and the like, still wins over the file (#1005).
     ///
-    /// `config_dir` is the directory the config was discovered in, for the
-    /// `[dialogue]` artifact escape hatch (`dialogue = "path.json"`), which
-    /// resolves relative to the file that named it.
-    ///
-    /// The CLI/API lint-override tier is **not** applied here — it outranks
-    /// the file, so a host that has one reapplies it after this returns.
+    /// `config_dir` is the directory `brink.toml` is in: the paths in it are
+    /// relative to that.
     pub fn apply_project_config(
         &mut self,
         config: &ProjectConfig,
-        dialect_explicit: bool,
-        types_explicit: bool,
         config_dir: Option<&str>,
     ) -> Vec<String> {
-        self.apply_project_config_with_reader(
-            config,
-            dialect_explicit,
-            types_explicit,
-            config_dir,
-            &|_| None,
-        )
+        self.apply_project_config_with_reader(config, config_dir, &|_| None)
     }
 
-    /// [`Self::apply_project_config`] with a second place to find the
-    /// `[dialogue]` artifact file: `read_file` is asked, by the path as
-    /// written (and prefixed with `config_dir`), for a file the session's
-    /// own document tree does not hold. A host whose session holds only
-    /// story sources — the native studio's analysis worker — serves
-    /// `dialect.json` from the project directory through it; the web
-    /// studio's session holds every file and passes nothing.
+    /// [`Self::apply_project_config`] with a second place to find the files
+    /// `brink.toml` names: `read_file` is asked for one the session doesn't
+    /// have. A host whose session holds only story sources — the native
+    /// studio's analysis worker — serves them from the project directory
+    /// through it; the web studio's session holds every file and passes
+    /// nothing.
     pub fn apply_project_config_with_reader(
         &mut self,
         config: &ProjectConfig,
-        dialect_explicit: bool,
-        types_explicit: bool,
         config_dir: Option<&str>,
         read_file: &dyn Fn(&str) -> Option<String>,
     ) -> Vec<String> {
-        // `apply_project_config` replaces `.lints` wholesale from `config`
-        // (issue #1397), so a throwaway `AnalysisOptions::default()` is
-        // enough here — `dialect`/`types` are resolved separately below, so
-        // passing `true` for both touches nothing but `.lints`/`.conventions`.
-        let mut lint_options = brink_db::AnalysisOptions::default();
-        let lint_warnings = lint_options.apply_project_config(config, true, true);
-        self.set_file_lint_policy(lint_options.lints.clone());
-
-        // `type_policy_override()` (not the dialect-keyed *effective*
-        // value) is read here so an unset override round-trips as `None`
-        // rather than being frozen into an explicit choice.
-        let resolved = brink_db::AnalysisOptions {
-            dialect: if dialect_explicit {
-                self.language_dialect()
-            } else {
-                config.dialect.unwrap_or_else(|| self.language_dialect())
-            },
-            types: if types_explicit {
-                self.type_policy_override()
-            } else {
-                config.types.or_else(|| self.type_policy_override())
-            },
-            // Deliberately the session's own current value, never
-            // `lint_options.lints` — this field must not trip
-            // `apply_analysis_options`'s change guard. The override tier is
-            // the one place that pushes lints into the session.
-            lints: self.lint_policy().clone(),
-            conventions: lint_options.conventions,
-            host_manifest: None,
-            external_check: brink_analyzer::ExternalCheckSeverity::default(),
-            semantic_type_check: brink_analyzer::SemanticTypeDiagnosticSeverity::default(),
-            // D6/#3229: the session's own value, NOT a hardcoded `false`.
-            // `apply_analysis_options` ignores this field entirely, so what
-            // is written changes nothing — but writing `false` would tell
-            // the next reader that re-reading `brink.toml` turns a live
-            // debug session's compiles back off.
-            emit_debug_info: self.emit_debug_info(),
+        self.settings = ProjectSettings {
+            entry: config.entry.clone(),
+            indent: config.indent,
+            prose_dialect: config.prose_dialect,
+            prose_enable: config.prose_enable,
+            prose_dictionary: config.prose_dictionary.clone(),
+            fix: config.fix.clone(),
+            cast: config.cast.clone(),
+            ..ProjectSettings::default()
         };
-        self.apply_analysis_options(&resolved);
-
-        self.settings.entry.clone_from(&config.entry);
         self.set_draft_globs(config.drafts.clone());
-        self.settings.indent = config.indent;
-        self.settings.prose_dialect = config.prose_dialect;
-        self.settings.fix.clone_from(&config.fix);
-        self.settings.prose_enable = config.prose_enable;
-        self.settings
-            .prose_dictionary
-            .clone_from(&config.prose_dictionary);
-        self.settings.cast.clone_from(&config.cast);
 
         let mut warnings: Vec<String> = Vec::new();
         self.apply_dialogue_config(config, config_dir, read_file, &mut warnings);
-        self.apply_host_manifest_config(config, config_dir, read_file, &mut warnings);
-        warnings.extend(lint_warnings.into_iter().map(|w| w.0));
+
+        let config_key = match config_dir {
+            Some("") | None => brink_project_config::CONFIG_FILE_NAME.to_owned(),
+            Some(dir) => format!("{dir}/{}", brink_project_config::CONFIG_FILE_NAME),
+        };
+        // The host's own settings go on top afterwards, so the manifest is
+        // loaded and checked even while a registered one is used instead.
+        let settings = Settings::from_config(
+            config.clone(),
+            &config_key,
+            &OptionOverrides::default(),
+            &|key| self.read_for_config(key, read_file),
+        );
+        warnings.extend(settings.warnings.into_iter().map(|w| w.message));
+        self.settings.config_reads.extend(settings.host_manifest);
+        if let Some(error) = settings.error {
+            // A session goes on without a manifest it can't load.
+            let message = error.to_string();
+            warnings.push(message.clone());
+            self.settings.host_manifest_error = Some(message);
+        }
+        warnings.extend(self.set_file_options(settings.options));
         warnings
+    }
+
+    /// A file `brink.toml` names, from the session or else `read_file`.
+    fn read_for_config(
+        &self,
+        key: &str,
+        read_file: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<String, String> {
+        let db = self.db();
+        db.file_ids()
+            .find(|&id| db.file_path(id) == Some(key))
+            .and_then(|id| db.source(id).map(str::to_owned))
+            .or_else(|| read_file(key))
+            .ok_or_else(|| {
+                if key.starts_with("../") || key == ".." || std::path::Path::new(key).is_absolute()
+                {
+                    "it is outside the project folder, which the studio does not read; \
+                     open the folder that holds both"
+                        .to_owned()
+                } else {
+                    "it is not in the project".to_owned()
+                }
+            })
     }
 
     /// `[dialogue]` (#3387, RULED): resolve and register — or, absent,
@@ -174,124 +160,40 @@ impl IdeSession {
     ) {
         let Some(dialogue) = config.dialogue.as_ref() else {
             self.clear_dialect();
-            self.settings.dialogue = None;
-            self.settings.dialogue_error = None;
             return;
         };
-
-        let db = self.db();
-        let read_file = |path: &str| -> Option<String> {
-            let candidates = match config_dir {
-                Some("") | None => vec![path.to_owned()],
-                Some(dir) => vec![format!("{dir}/{path}"), path.to_owned()],
-            };
-            candidates
+        let candidates = |path: &str| match config_dir {
+            Some("") | None => vec![path.to_owned()],
+            Some(dir) => vec![format!("{dir}/{path}"), path.to_owned()],
+        };
+        if let Some(file) = dialogue.file.as_deref() {
+            self.settings.config_reads = candidates(file);
+        }
+        let read_file = |path: &str| {
+            candidates(path)
                 .iter()
-                .find_map(|key| {
-                    db.file_ids().find_map(|id| {
-                        (db.file_path(id)? == key).then(|| db.source(id).map(str::to_owned))?
-                    })
-                })
-                .or_else(|| candidates.iter().find_map(|key| extra(key)))
+                .find_map(|key| self.read_for_config(key, extra).ok())
         };
         match crate::dialect_config::resolve_dialogue_config(dialogue, &read_file) {
             Ok(dialect) => {
                 self.set_dialect_config(dialect.clone());
                 self.settings.dialogue = Some(dialect);
-                self.settings.dialogue_error = None;
             }
             Err(message) => {
                 warnings.push(format!("[dialogue]: {message}"));
                 self.clear_dialect();
-                self.settings.dialogue = None;
                 self.settings.dialogue_error = Some(message);
             }
         }
     }
 
-    /// `[host] manifest` (#1784, #3671): load the file it names through
-    /// `brink_environment::load_host_manifest`, the loader every producer
-    /// shares, looking in the session's own documents first and then
-    /// `extra`. A manifest that cannot be loaded is a warning, and the
-    /// session goes on without one; a registered manifest still wins over
-    /// whatever this finds (decision log 2026-10-09).
-    fn apply_host_manifest_config(
-        &mut self,
-        config: &ProjectConfig,
-        config_dir: Option<&str>,
-        extra: &dyn Fn(&str) -> Option<String>,
-        warnings: &mut Vec<String>,
-    ) {
-        let config_key = match config_dir {
-            Some("") | None => brink_project_config::CONFIG_FILE_NAME.to_owned(),
-            Some(dir) => format!("{dir}/{}", brink_project_config::CONFIG_FILE_NAME),
-        };
-        // Wholesale, like every setting: what the previous config read is
-        // not what this one reads.
-        self.settings.config_reads.clear();
-        if let Some(dialogue) = config.dialogue.as_ref().and_then(|d| d.file.as_deref()) {
-            let candidates = match config_dir {
-                Some("") | None => vec![dialogue.to_owned()],
-                Some(dir) => vec![format!("{dir}/{dialogue}"), dialogue.to_owned()],
-            };
-            self.settings.config_reads.extend(candidates);
-        }
-        let Some(written) = config.host_manifest.as_deref() else {
-            self.settings.host_manifest_error = None;
-            self.set_config_host_manifest(None);
-            return;
-        };
-        let path = brink_environment::host_manifest_path(&config_key, written);
-        self.settings.config_reads.push(path);
-        let db = self.db();
-        let lookup = |key: &str| -> Result<String, String> {
-            db.file_ids()
-                .find_map(|id| {
-                    (db.file_path(id)? == key).then(|| db.source(id).map(str::to_owned))?
-                })
-                .or_else(|| extra(key))
-                .ok_or_else(|| {
-                    if key.starts_with("../")
-                        || key == ".."
-                        || std::path::Path::new(key).is_absolute()
-                    {
-                        "it is outside the project folder, which the studio does not read; \
-                         open the folder that holds both"
-                            .to_owned()
-                    } else {
-                        "it is not in the project".to_owned()
-                    }
-                })
-        };
-        match brink_environment::load_host_manifest(config, &config_key, &lookup) {
-            Ok(loaded) => {
-                self.settings.host_manifest_error = None;
-                self.set_config_host_manifest(loaded.map(|loaded| {
-                    warnings.extend(loaded.warnings);
-                    loaded.manifest
-                }));
-            }
-            Err(e) => {
-                let message = e.to_string();
-                warnings.push(message.clone());
-                self.settings.host_manifest_error = Some(message);
-                self.set_config_host_manifest(None);
-            }
-        }
-    }
-
-    /// Forget everything a `brink.toml` had set — for a host whose config
-    /// file vanished or moved out of reach.
-    ///
-    /// A stale `entry` is the reason this is not "leave the defaults alone":
-    /// it silently repoints compilation at a file the current tree no longer
-    /// names.
+    /// Forget everything `brink.toml` had set, for a host whose file is gone
+    /// (#2332). What the host set itself stays.
     pub fn clear_project_config(&mut self) {
         self.settings = ProjectSettings::default();
         self.set_draft_globs(Vec::new());
         self.clear_dialect();
-        // The file's manifest goes with the file; a registered one stays.
-        self.set_config_host_manifest(None);
+        self.set_file_options(AnalysisOptions::default());
     }
 
     /// The settings the last applied `brink.toml` resolved to.
@@ -313,7 +215,7 @@ mod tests {
 
     fn apply(session: &mut IdeSession, toml: &str) -> Vec<String> {
         let (config, _) = brink_project_config::parse_str(toml).expect("valid brink.toml");
-        session.apply_project_config(&config, false, false, Some(""))
+        session.apply_project_config(&config, Some(""))
     }
 
     fn manifest_type(session: &IdeSession) -> Option<String> {
@@ -414,5 +316,58 @@ mod tests {
             session.project_settings().config_reads,
             Vec::<String>::new()
         );
+    }
+
+    const BRINK: &str = "[project]\ndialect = \"brink\"\ntypes = \"gradual\"\n\n\
+                         [lints]\nE014 = \"deny\"\n";
+
+    #[test]
+    fn a_setting_removed_from_the_file_goes_back_to_its_default() {
+        let mut session = IdeSession::new();
+        apply(&mut session, BRINK);
+        assert_eq!(session.language_dialect(), brink_db::Dialect::Brink);
+
+        apply(&mut session, "[project]\nentry = \"main.ink\"\n");
+        let mut fresh = IdeSession::new();
+        apply(&mut fresh, "[project]\nentry = \"main.ink\"\n");
+        assert_eq!(session.analysis_options(), fresh.analysis_options());
+    }
+
+    #[test]
+    fn every_setting_goes_back_to_its_default_when_the_file_is_gone() {
+        let mut session = IdeSession::new();
+        session.update_source("build/host.json", manifest("FromFile"));
+        apply(&mut session, &format!("{BRINK}\n{NAMES_MANIFEST}"));
+        session.clear_project_config();
+        assert_eq!(
+            session.analysis_options(),
+            IdeSession::new().analysis_options()
+        );
+    }
+
+    #[test]
+    fn what_the_host_set_itself_wins_over_the_file_in_either_order() {
+        for host_first in [true, false] {
+            let mut session = IdeSession::new();
+            if !host_first {
+                apply(&mut session, BRINK);
+            }
+            session.set_language_dialect(brink_db::Dialect::StrictInk);
+            session.set_lint_overrides(
+                [("E014".to_owned(), brink_project_config::LintLevel::Allow)].into(),
+            );
+            if host_first {
+                apply(&mut session, BRINK);
+            }
+            let options = session.analysis_options();
+            assert_eq!(options.dialect, brink_db::Dialect::StrictInk);
+            assert_eq!(options.types, Some(brink_db::TypePolicy::Gradual));
+            assert_eq!(
+                options.lints.overrides.get("E014"),
+                Some(&brink_project_config::LintLevel::Allow)
+            );
+            session.clear_project_config();
+            assert_eq!(session.language_dialect(), brink_db::Dialect::StrictInk);
+        }
     }
 }

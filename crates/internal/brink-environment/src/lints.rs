@@ -8,12 +8,12 @@ use brink_project_config::LintLevel;
 /// plus the blanket `deny-warnings` flag. Bundled as its own small,
 /// cheaply-`PartialEq`-comparable value — rather than as two loose scalars —
 /// so `brink-db`'s severity-partitioning call sites can share one narrow
-/// salsa projection the same way [`TypePolicy`] already does (see
+/// salsa projection the same way `TypePolicy` already does (see
 /// `brink-db`'s `type_mode_query`/`lint_policy_query` doc comments for the
 /// cutoff argument).
 ///
 /// This is the `AnalysisOptions::lints` field's type — resolved once, at
-/// `Project::load` (via `AnalysisOptions::apply_project_config`), never
+/// `Project::load` (via `AnalysisOptions::from_config`), never
 /// re-derived at a call site (#1160's "apply it at the ONE point" mandate).
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LintPolicy {

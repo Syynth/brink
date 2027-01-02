@@ -6744,3 +6744,35 @@
 - **COST:** nothing without a shuffle. A 742-line story with 49 shuffles in five knots compiles in 21 ms instead of 16, and again after an edit in 13 ms instead of 10. Each knot is kept between compiles.
 - **WITHOUT A PATH, A SHUFFLE STILL WORKS.** A `.brink` knot can use what ink doesn't have, such as a struct, and then has no ink layout. Its shuffles keep brink's own seed, and so would those that a bug in the layout loses. The compile succeeds and logs it. `every_shuffle_is_found_in_the_layout` makes sure the corpus has none of the second kind.
 - **PUBLISHED AGAIN:** `brink-codegen-json` and `brink-json`, because the published `brink-db` depends on them.
+
+## One live project in `brink-db`, used by every program
+- **WHEN:** 2027-01-02
+- **PROJECT:** brink
+- **SYSTEM:** brink-db, brink-environment, brink-compiler, and every program
+- **SCOPE:** architectural
+- **WHAT:** RULED, with the plan in `docs/live-project-plan.md`. **(1)** `brink-db` is the only place that holds a project: the text of its files, saved and unsaved, and the settings the program was given. Everything else is worked out from those. `brink-environment` has the rules and remembers nothing. A program only reports what changed and answers which files it can read. **(2)** `brink.toml` is a file of the project like any other. An `Environment` is a snapshot of the live project, and holds the text of `brink.toml` instead of the settings worked out from it. That amends #1306, and compiling stays a pure function of it. **(3)** After any series of changes, a project is what opening the same files fresh would give. The one exception: while `brink.toml` is broken, its last valid settings stay in use for the errors that are shown, and compiling stops. **(4)** Unsaved edits are never overwritten by the disk. A release export is built from saved files. **(5)** Typing never waits for the whole project to be checked. Errors may be a moment behind.
+- **WHY:** Maintainer: "it should be a single abstraction that a cli, watch process, or LSP server can all rely on in the same way". Four pieces of code loaded a project, and each difference between them was a bug (#3938, #3939, #3941, #3943, #3944, #2204). Holding the state in `brink-environment` and only caching in `brink-db` was rejected, because two holders of state are how those bugs came about.
+
+## `brink.toml` says what a story means, and a flag has to match it
+- **WHEN:** 2027-01-02
+- **PROJECT:** brink
+- **SYSTEM:** every program's flags and options; `brink.toml`
+- **SCOPE:** moderate
+- **WHAT:** RULED. `--dialect` and `--types` have to match `brink.toml`, where a setting it leaves out counts as the default. If they don't, the program stops and says where the value came from. They choose only when there is no `brink.toml`. An editor shows the mismatch as a problem and uses `brink.toml`. Lint flags still win over `brink.toml`, and what a run produces (`--debug-info`, the output) is only ever a flag. **This revises** "an explicit flag always overrides `brink.toml`" for those two. In effect from step 3 of `docs/live-project-plan.md`.
+- **WHY:** Two programs that read one project as two languages can't agree on its errors. uv does the same with `--python` and `requires-python`.
+
+## Reading outside the project folder needs the author's permission
+- **WHEN:** 2027-01-02
+- **PROJECT:** brink
+- **SYSTEM:** `INCLUDE`; every program
+- **SCOPE:** moderate
+- **WHAT:** RULED. An `INCLUDE` that leaves the project folder is an error unless the author allows the folder it leads to: with `--allow-include <folder>` on the command line, the same option in the language server, or by answering a desktop studio's question. The studio keeps the answer on that computer, never in the project. Only `.ink` files can be read that way, and they are read-only. **This narrows** the desktop shell's "never reads outside the project folder" rule a second time, after the host manifest (2026-10-09). In effect from step 3 of `docs/live-project-plan.md`.
+- **WHY:** ink follows such an `INCLUDE` anywhere, and a few real projects use it, so it has to be possible. By default it isn't, because a downloaded story could include a private file, whose text would end up in the compiled story. Maintainer: "i'd want a CLI flag, so users that don't need it are protected by default".
+
+## A `.brink` file with no `brink.toml` stands alone
+- **WHEN:** 2027-01-02
+- **PROJECT:** brink
+- **SYSTEM:** native surface project layer; every program
+- **SCOPE:** moderate
+- **WHAT:** RULED. A `.brink` file with no `brink.toml` above it is a project of one file. Importing another of the author's files is an error that says to add a `brink.toml`; an empty one is enough. The nearest `brink.toml` above a file owns it, in both languages, and the files of an inner project aren't part of the outer one. **This revises** the 2026-07-22 entry, where the other `.brink` files in such a file's folder belonged to the project, and settles the case that #1580 left open. In effect from steps 3 and 4 of `docs/live-project-plan.md`.
+- **WHY:** The name of a module depends on where the project starts, and without a `brink.toml` nothing says where that is. The command line used the folder of the file and the language server the folder that was opened, so an import that one accepted the other rejected (#3944). Requiring a `brink.toml` for every `.brink` file was considered; single-file scripts stay.

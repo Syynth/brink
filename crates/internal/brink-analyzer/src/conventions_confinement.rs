@@ -54,7 +54,7 @@
 //!   the PR description's scope note). The caller skips this pass for a
 //!   non-path-shaped pointer. This module still stays silent on it either
 //!   way — but as of issue #1874 the bare name itself is no longer silently
-//!   *accepted*: `AnalysisOptions::apply_project_config` (a different crate,
+//!   *accepted*: `AnalysisOptions::from_config` (a different crate,
 //!   a different check) validates it against the closed built-in-preset set
 //!   and emits a `ConfigWarning` when it isn't recognized — `"screenplay"`
 //!   is now a recognized name (issue #1720 shipped its authored source at

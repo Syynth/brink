@@ -169,7 +169,7 @@
 //! (`//brink-disable` applies), and is configurable through the project's
 //! `[lints]` table exactly like every other `Warning`-base-severity code
 //! (`brink_project_config`'s `[lints]` schema doc,
-//! `AnalysisOptions::apply_project_config`).
+//! `AnalysisOptions::from_config`).
 
 use brink_ir::hir::{Block, ChoiceSet, Stmt};
 use brink_ir::{Diagnostic, DiagnosticCode, FileId, HirFile};

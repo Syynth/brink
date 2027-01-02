@@ -187,13 +187,7 @@ pub fn gate_with_source(
 /// `lints` is the session's resolved `[lints]` policy (from [`IdeSession::analysis_options`]) — `severity`
 /// renders the [`brink_db::effective_severity`] (issue #1367), not the
 /// raw [`DiagnosticCode::severity`] default. Every caller passes
-/// `IdeSession::analysis_options().lints`, which since #1366 reflects
-/// whatever `IdeSession::set_lint_policy` last resolved (a served
-/// `brink.toml`'s `[lints]` table, merged in by `brink-web`'s
-/// `EditorSession::apply_project_config`, or — since #1393 — the CLI's
-/// `Project::ide_session()` forwarding the policy `Project::load` already
-/// resolved; see `IdeSession::set_lint_policy`'s doc comment) —
-/// `LintPolicy::default()` only when nothing has ever set it.
+/// `IdeSession::analysis_options().lints`.
 /// Taking `lints` as a parameter (rather than manufacturing a fresh
 /// `LintPolicy::default()` in here) is what let that wiring land as a
 /// two-line change at the `IdeSession` seam instead of a change to every

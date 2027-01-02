@@ -893,13 +893,13 @@ mod tests {
 
     fn run_story_at(path: &str, src: &str) -> Vec<String> {
         let tree = brink_db::InMemory::new([(path.to_owned(), src.to_owned())].into());
-        let env = brink_environment::Project::load(
+        let env = brink_compiler::project::Project::load(
             &tree,
             path,
             &brink_environment::OptionOverrides::default(),
         )
         .expect("load");
-        let out = brink_environment::compile(&env).expect("compile");
+        let out = brink_compiler::project::compile(&env).expect("compile");
         let (program, line_tables) = brink_runtime::link(&out.data).expect("link");
         let mut story = brink_runtime::Story::<brink_runtime::FastRng>::new(
             std::sync::Arc::new(program),

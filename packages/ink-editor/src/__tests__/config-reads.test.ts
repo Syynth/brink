@@ -121,4 +121,17 @@ describe("ProjectSession follows the files brink.toml reads (#3671)", () => {
     expect(project.getConfiguredHostManifestError()).toContain(MANIFEST);
     project.destroy();
   });
+
+  it("applies the config again when brink.toml is closed (#2332)", async () => {
+    const { session, project } = await open({
+      "brink.toml": "[project]\n",
+      "story.brink": "flow a() {}\n",
+      [MANIFEST]: "{}",
+    });
+    const before = session.applies;
+    project.closeFile("story.brink");
+    expect(session.applies).toBe(before);
+    project.closeFile("brink.toml");
+    expect(session.applies).toBe(before + 1);
+  });
 });

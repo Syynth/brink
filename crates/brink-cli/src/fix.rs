@@ -20,6 +20,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use brink_environment::OptionOverrides;
 use brink_ide::LineIndex;
 use brink_ide::fix::policy::{FixMode, FixPolicy};
 use brink_ide::fix::{Applicability, FIXERS, FixCx, Select, fix_all, fixes_for, hidden_codes};
@@ -27,7 +28,7 @@ use brink_ir::suppressions::apply_suppressions;
 use brink_ir::{DiagnosticCode, FileId};
 use rowan::TextSize;
 
-use crate::ide::project::{LintOverrides, Project, discover_fix_project_config, resolve_fs_path};
+use crate::ide::project::{Project, resolve_fs_path};
 
 /// `brink fix`'s resolved CLI arguments (see `Commands::Fix` in `main.rs` for
 /// the `clap` surface each field comes from).
@@ -85,9 +86,8 @@ pub fn run(opts: &FixOpts) -> ExitCode {
 }
 
 fn run_inner(opts: &FixOpts) -> Result<ExitCode, String> {
-    let project = Project::load(&opts.path, &LintOverrides::default())?;
-    let config = discover_fix_project_config(&opts.path)?.unwrap_or_default();
-    let policy = build_policy(&config, opts.suggested.as_deref())?;
+    let project = Project::load(&opts.path, &OptionOverrides::default())?;
+    let policy = build_policy(project.config(), opts.suggested.as_deref())?;
     let mut session = project.ide_session();
     let hidden = hidden_codes(session.lint_policy());
     let select = build_select(&opts.code)?.excluding_codes(hidden);
@@ -394,7 +394,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("story.ink"), "Hello.\n-> END\n").unwrap();
-        let project = Project::load(&dir.join("story.ink"), &LintOverrides::default()).unwrap();
+        let project = Project::load(&dir.join("story.ink"), &OptionOverrides::default()).unwrap();
         project.ide_session()
     }
 

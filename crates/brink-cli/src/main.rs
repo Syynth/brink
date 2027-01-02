@@ -607,8 +607,8 @@ fn compile_entry(
         // than quietly stop enforcing what it gates.
         host_manifest: brink_environment::ManifestSource::FromConfig,
     };
-    let env = brink_environment::Project::load(&tree, &entry_key, &overrides)?;
-    brink_environment::compile(&env).map_err(render_fatal_compile_error)
+    let env = brink_compiler::project::Project::load(&tree, &entry_key, &overrides)?;
+    brink_compiler::project::compile(&env).map_err(render_fatal_compile_error)
 }
 
 /// `Commands::Compile`'s dispatch, factored out of [`run_command`] (matching
@@ -794,7 +794,7 @@ fn load_story_data(
         // extension-agnostic: `native_source_root_with_warnings` discovers
         // the project root + `brink.toml` from `entry`'s directory
         // regardless of `entry`'s own extension, and
-        // `brink_environment::Project::load` dispatches on `entry`'s
+        // `brink_compiler::project::Project::load` dispatches on `entry`'s
         // extension internally (`collect_sources`) to compile the *whole*
         // native source tree under that root as one project (tree-is-
         // universe, unlike `.ink`'s `INCLUDE`-reachable set) — the same

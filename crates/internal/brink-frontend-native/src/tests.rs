@@ -351,7 +351,7 @@ fn use_decl_lowers_to_import() {
 
 /// The plain `use path::item;` shape: the leaf is the imported *item*, and
 /// the module is the `::`-joined prefix — exactly the module name
-/// `brink_db::modules::native_module_path` mints for `market/barter.brink`.
+/// `brink_environment::native_module_path` mints for `market/barter.brink`.
 /// Before #1581 this produced `module: "story.market.barter.haggle"`, which
 /// no module could ever equal.
 #[test]

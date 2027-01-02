@@ -1,5 +1,5 @@
 //! Issue #2223: a parallel gate that runs the corpus through
-//! `brink_environment::compile(&Environment)` — the real production
+//! `brink_compiler::project::compile(&Environment)` — the real production
 //! road — **alongside** the existing `compile_path`-based sweeps
 //! (`oracle_snapshots.rs`, `tier1_native.rs`), rather than migrating them.
 //!
@@ -211,7 +211,7 @@ fn oracle_corpus_agrees_between_compile_path_and_environment() {
 
     assert!(
         divergences.is_empty(),
-        "found {} divergence(s) between compile_path and brink_environment::compile across {} \
+        "found {} divergence(s) between compile_path and brink_compiler::project::compile across {} \
          compared oracle-derived cases ({episodes_compared} episode-compared, {} skipped as \
          compile-error/empty-source fixtures):\n{}",
         divergences.len(),
@@ -334,7 +334,7 @@ fn native_corpus_transcripts_agree_between_compile_path_and_environment() {
 
     assert!(
         divergences.is_empty(),
-        "found {} divergence(s) between compile_path and brink_environment::compile across {} \
+        "found {} divergence(s) between compile_path and brink_compiler::project::compile across {} \
          compared tier1-native cases ({transcripts_compared} transcript-compared, {skipped} \
          skipped as missing story.brink):\n{}",
         divergences.len(),

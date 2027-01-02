@@ -7,11 +7,13 @@
 //! incremental salsa pull instead of the retired snapshot-clone +
 //! whole-project off-db re-analysis.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use brink_analyzer::{AnalysisResult, ExternalCheckSeverity, SemanticTypeDiagnosticSeverity};
-use brink_db::{AnalysisOptions, Dialect, LintPolicy, TypePolicy};
+use brink_db::{AnalysisOptions, Dialect, LintLevel, LintPolicy, TypePolicy};
 use brink_db::{CompileProduct, ProjectDb};
+use brink_environment::{ManifestSource, OptionOverrides};
 use brink_ir::{FileId, HirFile, HostManifest, ResolvedDialect, SymbolManifest};
 
 use crate::hir_projection::Projection;
@@ -39,19 +41,13 @@ pub struct IdeSession {
     /// What the last applied `brink.toml` resolved to
     /// (`crate::project_settings`).
     pub(crate) settings: crate::project_settings::ProjectSettings,
-    /// The lint policy the FILE resolved to, before any CLI/API override
-    /// tier is layered on top — the base a host reapplies its overrides
-    /// against (#1417).
-    file_lint_policy: LintPolicy,
-    /// The registered host-capability manifest (tooling/author-time), if any:
-    /// the one a host hands over through the API. It wins over
-    /// [`Self::config_host_manifest`] (decision log 2026-10-09).
-    host_manifest: Option<HostManifest>,
-    /// The manifest the applied `brink.toml`'s `[host] manifest` names
-    /// (#3671), loaded by `apply_project_config`. A separate slot so a
-    /// registered manifest is never overwritten by the file, and clearing
-    /// the config drops only this one.
-    config_host_manifest: Option<HostManifest>,
+    /// The settings as `brink.toml` has them, or the defaults without one.
+    file_options: AnalysisOptions,
+    /// What the host set itself, which wins over the file. Kept apart from it
+    /// so that reading the file again starts over from the defaults (#3939).
+    overrides: OptionOverrides,
+    /// The two together: what the project is analyzed with.
+    options: AnalysisOptions,
     /// Host-pushed values for `host`-source semantic types (Tier 3, #174).
     /// Query-time only — not part of analysis, so a push needs no re-analyze.
     host_values: crate::HostValues,
@@ -66,99 +62,33 @@ pub struct IdeSession {
     /// re-analyze. `None` means no dialect is mounted (plain structural
     /// classification only).
     dialect: Option<ResolvedDialect>,
-    /// The T1b compiler dialect (docs/t1b-surface-spec.md §1, #589/#600),
-    /// set via `set_language_dialect`. Defaults to `Dialect::StrictInk`,
-    /// matching `AnalysisOptions::default()`. Unlike `dialect` above (the
-    /// #368 dialogue-dialect, query-time-only tooling state), this one feeds
-    /// `analyze`/`reanalyze`/`analyze_overlay`/`analyze_projection` — it
-    /// gates the `E051` "brink extension" diagnostic (#611: previously only
-    /// `EditorSession`'s local copy gated completions/signature-help, so a
-    /// `brink`-dialect project got permanent spurious `E051` from the
-    /// background analysis pass regardless of this setting).
-    language_dialect: Dialect,
-    /// TM-3 typed-mode policy (docs/typed-mode-spec.md §1), set via
-    /// `set_type_policy`. `None` until a caller opts in — the effective
-    /// policy is then the dialect-keyed default (issue #1127, ruled
-    /// 2026-07-19: `brink` → strict, `strict-ink` → gradual), resolved by
-    /// `brink_db::resolve_type_policy` via `AnalysisOptions::
-    /// type_policy()`. Mirrors `language_dialect` exactly (#660: PR #656
-    /// left this hardcoded to `Gradual` in both `snapshot` and
-    /// `analysis_options`, so the IDE/LSP/web surface could not reach
-    /// `types = strict` at all — the compiler CLI's `--types strict` was the
-    /// only path). Authoring-time/tooling input only, feeding
-    /// `analyze`/`reanalyze`/`analyze_overlay`/`analyze_projection`, same as
-    /// `language_dialect`.
-    type_policy: Option<TypePolicy>,
-    /// Resolved `[lints]` policy (issue #1160), set via `set_lint_policy`.
-    /// Defaults to `LintPolicy::default()` (a no-op: every diagnostic keeps
-    /// its `DiagnosticCode::severity()` default), matching
-    /// `AnalysisOptions::default()`. Unlike `language_dialect`/`type_policy`
-    /// there is no explicit-vs-file precedence to track here — `[lints]` has
-    /// no CLI-flag/editor-API override source of its own yet (see
-    /// `AnalysisOptions::apply_project_config`'s doc comment), so the file is
-    /// always the source of truth for the *whole table* (issue #1397: a
-    /// fresh `apply_project_config` call replaces the resolved policy
-    /// wholesale, not just the codes it mentions). Feeds
-    /// `analyze`/`reanalyze`/`analyze_overlay`/`analyze_projection` exactly
-    /// like `language_dialect`/`type_policy` (#1366: previously hardcoded to
-    /// `LintPolicy::default()` in both `snapshot` and `analysis_options`, so
-    /// a project's `[lints]` never reached the IDE/LSP/web surface).
-    lints: LintPolicy,
-    /// `brink.toml`'s `[project] conventions` pointer (issue #1844; renamed
-    /// from `elements` by #2180), set via `set_conventions`. `None` means
-    /// "no conventions module configured" — the confinement check
-    /// (`E169`) consuming this reads `None` as a real misconfiguration
-    /// since #2289, not "nothing to check", so this field must reflect
-    /// whatever `brink.toml`'s `[project] conventions` key actually says
-    /// rather than a hardcoded default (issue #1880: before this field
-    /// existed, every session read as unconfigured, firing `E169` on every
-    /// claim handler in every native project opened in the editor).
-    /// Authoring-time/tooling input only, mirroring `language_dialect`/
-    /// `type_policy`/`lints` — feeds
-    /// `analyze`/`reanalyze`/`analyze_overlay`/`analyze_projection` the
-    /// same way.
-    conventions: Option<String>,
-    /// D6/#3229: whether this session's compiles emit the `DebugInfo`
-    /// section (`docs/debugger-spec.md` §1.2's ship policy). **Per-session,
-    /// not per-project** — no `brink.toml` key makes it a property of the
-    /// project. **Default ON since 2026-08-29** (`docs/decision-log.md`
-    /// "debug info on by default"; supersedes the 2026-08-28 default-off
-    /// consequence, mechanism unchanged): every studio compile carries the
-    /// section so breakpoints bind and stepping resolves mid-play with no
-    /// artifact switch; the App-settings opt-out calls
-    /// [`Self::set_emit_debug_info`]`(false)`. Release export is
-    /// unaffected — `AnalysisOptions::default()` (the CLI/release path)
-    /// stays `false`, and only `brink compile --debug-info` or a session
-    /// opts in there.
-    ///
-    /// Unlike `language_dialect`/`type_policy`/`lints`/`conventions` above,
-    /// this is NOT an analysis input: it changes only what codegen emits.
-    /// `debug_info_policy_query`'s narrow salsa projection gives it a cheap
-    /// cutoff, so toggling it re-runs `story_data_query` and leaves every
-    /// diagnostic query backdated — which is exactly why flipping it at
-    /// debug-start is affordable.
-    emit_debug_info: bool,
 }
 
 impl IdeSession {
     /// Create an empty session.
     pub fn new() -> Self {
+        // Stories compiled here can be debugged unless the host turns it off
+        // (decision log, "debug info on by default"). A release export has no
+        // debug info.
+        let overrides = OptionOverrides {
+            debug_info: true,
+            ..OptionOverrides::default()
+        };
+        let options = AnalysisOptions {
+            emit_debug_info: true,
+            ..AnalysisOptions::default()
+        };
         Self {
             db: ProjectDb::new(),
             draft_globs: Vec::new(),
             settings: crate::project_settings::ProjectSettings::default(),
-            file_lint_policy: LintPolicy::default(),
-            host_manifest: None,
-            config_host_manifest: None,
+            file_options: AnalysisOptions::default(),
+            overrides,
+            options,
             host_values: crate::HostValues::new(),
             external_check: ExternalCheckSeverity::default(),
             semantic_type_check: SemanticTypeDiagnosticSeverity::default(),
             dialect: None,
-            language_dialect: Dialect::default(),
-            type_policy: None,
-            lints: LintPolicy::default(),
-            conventions: None,
-            emit_debug_info: true,
         }
     }
 
@@ -177,12 +107,7 @@ impl IdeSession {
         if let Some(entry) = db.entry().and_then(|entry| db.file_path(entry)) {
             copy.db.set_entry(entry);
         }
-        let options = db.analysis_options();
-        copy.host_manifest.clone_from(&options.host_manifest);
-        copy.external_check = options.external_check;
-        copy.semantic_type_check = options.semantic_type_check;
-        copy.emit_debug_info = options.emit_debug_info;
-        copy.apply_analysis_options(options);
+        copy.set_analysis_options(db.analysis_options().clone());
         copy.refresh_analysis();
         copy
     }
@@ -204,17 +129,6 @@ impl IdeSession {
         self.db.set_library(files);
     }
 
-    /// The file-resolved lint policy — see the field.
-    pub(crate) fn set_file_lint_policy(&mut self, lints: LintPolicy) {
-        self.file_lint_policy = lints;
-    }
-
-    /// The lint policy `brink.toml` resolved to, before overrides.
-    #[must_use]
-    pub fn file_lint_policy(&self) -> &LintPolicy {
-        &self.file_lint_policy
-    }
-
     /// `[project] drafts` globs (`crate::drafts`).
     pub fn set_draft_globs(&mut self, globs: Vec<String>) {
         self.draft_globs = globs;
@@ -226,37 +140,49 @@ impl IdeSession {
         &self.draft_globs
     }
 
-    /// Set the manifest the config names (#3671), re-analysing only when
-    /// the manifest analysis sees actually moved — a registered one hides
-    /// it, and a rewrite with the same content changes nothing.
-    pub(crate) fn set_config_host_manifest(&mut self, manifest: Option<HostManifest>) {
-        if self.config_host_manifest == manifest {
-            return;
-        }
-        let before = self.effective_host_manifest().cloned();
-        self.config_host_manifest = manifest;
-        if self.effective_host_manifest() != before.as_ref() {
-            self.reanalyze();
-        }
+    /// Use the settings `brink.toml` has, under whatever the host set itself.
+    /// Returns a warning for each of the host's that has no effect.
+    pub(crate) fn set_file_options(&mut self, options: AnalysisOptions) -> Vec<String> {
+        self.file_options = options;
+        self.update_options()
     }
 
-    /// The manifest analysis uses: the registered one, else the config's.
-    fn effective_host_manifest(&self) -> Option<&HostManifest> {
-        self.host_manifest
-            .as_ref()
-            .or(self.config_host_manifest.as_ref())
+    /// Use exactly `options`, which were worked out elsewhere, and forget any
+    /// the host set here before.
+    pub fn set_analysis_options(&mut self, options: AnalysisOptions) {
+        self.external_check = options.external_check;
+        self.semantic_type_check = options.semantic_type_check;
+        self.overrides = OptionOverrides {
+            debug_info: options.emit_debug_info,
+            ..OptionOverrides::default()
+        };
+        self.file_options = options;
+        self.update_options();
     }
 
-    /// Register (or replace) the host-capability manifest, then re-analyze.
+    /// Put the file's settings and the host's together, and analyze with them.
+    fn update_options(&mut self) -> Vec<String> {
+        let mut options = self.file_options.clone();
+        let warnings = self.overrides.apply_to(&mut options);
+        options.external_check = self.external_check;
+        options.semantic_type_check = self.semantic_type_check;
+        self.options = options;
+        self.reanalyze();
+        warnings.into_iter().map(|warning| warning.0).collect()
+    }
+
+    /// Register (or replace) the host-capability manifest and re-analyze. It
+    /// wins over the one `brink.toml` names (decision log 2026-10-09).
     pub fn set_host_manifest(&mut self, manifest: HostManifest) {
-        self.host_manifest = Some(manifest);
-        self.reanalyze();
+        self.overrides.host_manifest = ManifestSource::Registered(manifest);
+        self.update_options();
     }
 
-    /// Clear the registered host manifest, then re-analyze.
+    /// Clear the registered host manifest and re-analyze. The one `brink.toml`
+    /// names, if any, is used again.
     pub fn clear_host_manifest(&mut self) {
-        self.host_manifest = None;
-        self.reanalyze();
+        self.overrides.host_manifest = ManifestSource::FromConfig;
+        self.update_options();
     }
 
     /// Replace the host-pushed value cache (Tier 3, #174). No re-analyze — these
@@ -318,194 +244,53 @@ impl IdeSession {
         self.dialect.as_ref()
     }
 
-    /// Set the T1b compiler dialect (docs/t1b-surface-spec.md §1, #589/#600),
-    /// then re-analyze — this is the diagnostics-facing counterpart of
-    /// completions/signature-help gating (#611). `Dialect::Brink` drops the
-    /// `E051` "brink extension" diagnostic for extension syntax that already
-    /// lowers and runs under either dialect; `Dialect::StrictInk` (the
-    /// default) restores it.
+    /// Set the dialect of the project's `.ink` files, whatever `brink.toml`
+    /// says, and re-analyze.
     pub fn set_language_dialect(&mut self, dialect: Dialect) {
-        self.language_dialect = dialect;
-        self.reanalyze();
+        self.overrides.dialect = Some(dialect);
+        self.update_options();
     }
 
-    /// The registered T1b compiler dialect (defaults to `Dialect::StrictInk`).
+    /// The dialect of the project's `.ink` files.
     #[must_use]
     pub fn language_dialect(&self) -> Dialect {
-        self.language_dialect
+        self.options.dialect
     }
 
-    /// Set the TM-3 typed-mode policy (docs/typed-mode-spec.md §1, #660),
-    /// then re-analyze — the diagnostics-facing counterpart of the compiler
-    /// CLI's `--types strict`. `TypePolicy::Strict` requires
-    /// `language_dialect() == Dialect::Brink`, or `analyze` reports a single
-    /// project-level `E064` config-error diagnostic instead of running the
-    /// normal passes (see `brink_analyzer::strict::unavailable_error`) — same
-    /// caller responsibility as `set_language_dialect`.
+    /// Set the type checking of the project's `.ink` files, whatever
+    /// `brink.toml` says, and re-analyze. `Strict` in a strict ink project is
+    /// a settings error (`E064`).
     pub fn set_type_policy(&mut self, types: TypePolicy) {
-        self.type_policy = Some(types);
-        self.reanalyze();
+        self.overrides.types = Some(types);
+        self.update_options();
     }
 
-    /// The *effective* TM-3 typed-mode policy: an explicit
-    /// `set_type_policy` value if one was ever registered, else the
-    /// dialect-keyed default (issue #1127 — `brink` → `Strict`,
-    /// `strict-ink` → `Gradual`), resolved through the one
-    /// `brink_db::resolve_type_policy` seam.
+    /// The type checking in effect: what was set, or else the dialect's
+    /// default (#1127).
     #[must_use]
     pub fn type_policy(&self) -> TypePolicy {
-        brink_db::resolve_type_policy(self.language_dialect, self.type_policy)
+        self.options.type_policy()
     }
 
-    /// Set the resolved `[lints]` policy (issue #1160/#1366), then
-    /// re-analyze. Callers resolve the policy themselves — typically by
-    /// running a parsed `brink.toml`'s `[lints]` table through
-    /// `AnalysisOptions::apply_project_config`, which **replaces** the
-    /// policy wholesale from the file rather than merging onto whatever was
-    /// resolved before (issue #1397), and passing the result's `.lints`
-    /// back here. `brink-web`'s
-    /// `EditorSession::apply_project_config` and the CLI's
-    /// `Project::ide_session()` (`brink-cli/src/ide/project.rs`, issue
-    /// #1393) both call this — the CLI resolves `[lints]` once, via
-    /// `resolve_analysis_options`, into the `Driver`'s `AnalysisOptions` for
-    /// compile/analysis, then `Project::ide_session()` forwards that same
-    /// resolved policy here so a `brink ide` structural-op safety gate
-    /// (`structural_result::gate`) sees it too instead of
-    /// `LintPolicy::default()`.
-    pub fn set_lint_policy(&mut self, lints: LintPolicy) {
-        self.lints = lints;
-        self.reanalyze();
+    /// Set the severities the host chose itself, in place of any it chose
+    /// before, and re-analyze. They win over `[lints]` in `brink.toml`.
+    /// Returns a warning for each code that can't be changed.
+    pub fn set_lint_overrides(&mut self, lints: BTreeMap<String, LintLevel>) -> Vec<String> {
+        self.overrides.lints = lints;
+        self.update_options()
     }
 
-    /// The current resolved `[lints]` policy (defaults to
-    /// `LintPolicy::default()`, a no-op).
+    /// Set whether warnings are errors, whatever `brink.toml` says, or with
+    /// `None` leave it to `brink.toml`. Re-analyzes.
+    pub fn set_deny_warnings(&mut self, deny_warnings: Option<bool>) {
+        self.overrides.deny_warnings = deny_warnings;
+        self.update_options();
+    }
+
+    /// The severities in effect.
     #[must_use]
     pub fn lint_policy(&self) -> &LintPolicy {
-        &self.lints
-    }
-
-    /// Set `brink.toml`'s `[project] conventions` pointer (issue #1880),
-    /// then re-analyze — the diagnostics-facing counterpart of the compiler
-    /// CLI/`brink-db`'s already-working salsa path. Mirrors
-    /// `set_type_policy`/`set_lint_policy` exactly: no explicit-vs-file
-    /// precedence tier exists for this field yet (see
-    /// `AnalysisOptions::apply_project_config`'s doc comment on
-    /// `conventions`), so a caller reloading `brink.toml` always passes the
-    /// freshly-resolved value — `None` when the file no longer sets the
-    /// key, `Some(pointer)` otherwise — and this replaces whatever was
-    /// registered before, the same wholesale-replace posture `[lints]` uses
-    /// for the same reason (issue #1397).
-    pub fn set_conventions(&mut self, conventions: Option<String>) {
-        self.conventions = conventions;
-        self.reanalyze();
-    }
-
-    /// The currently registered `[project] conventions` pointer, if any.
-    #[must_use]
-    pub fn conventions(&self) -> Option<&str> {
-        self.conventions.as_deref()
-    }
-
-    /// The raw registered `[project] types` override, if any — `None` means
-    /// "never explicitly set", distinct from [`Self::type_policy`] (the
-    /// *effective* value, which resolves `None` to the dialect-keyed
-    /// default via [`brink_db::resolve_type_policy`]). A producer that
-    /// needs to round-trip [`AnalysisOptions::types`] without collapsing an
-    /// unset override into an explicitly-chosen one (issue #2334's
-    /// `apply_analysis_options` seam — a caller re-deriving a full
-    /// `AnalysisOptions` to hand it back must not accidentally freeze
-    /// today's dialect-keyed default into a permanent explicit choice) reads
-    /// this, never [`Self::type_policy`].
-    #[must_use]
-    pub fn type_policy_override(&self) -> Option<TypePolicy> {
-        self.type_policy
-    }
-
-    /// Apply the `[project]`/`[lints]`-derived subset of `options` —
-    /// [`AnalysisOptions::dialect`]/`.types`/`.lints`/`.conventions` — onto
-    /// this session in one call, then re-analyze at most once (issue #2334).
-    ///
-    /// This is the **one seam** every `IdeSession` producer that already has
-    /// a fully-resolved `AnalysisOptions` in hand (`brink-cli`'s
-    /// `Project::ide_session`, `brink-web`'s `EditorSession::
-    /// apply_parsed_config`) should call instead of hand-copying individual
-    /// `set_language_dialect`/`set_type_policy`/`set_lint_policy`/
-    /// `set_conventions` calls. The same field (`conventions`) was dropped
-    /// from that hand-written forwarding three times in a row across three
-    /// separate producers (#1880 → #2316 fixed two of them, #2317 → #2325
-    /// fixed the third) — routing every producer through this one function
-    /// means a future field only needs a forwarding decision made *here*,
-    /// once, rather than copy-pasted into every call site.
-    ///
-    /// `host_manifest`/`external_check`/`semantic_type_check` are
-    /// deliberately **not** forwarded: those three are tooling-level
-    /// concerns with their own dedicated setters
-    /// ([`Self::set_host_manifest`]/[`Self::set_external_check`]/
-    /// [`Self::set_semantic_type_check`]), sourced independently of
-    /// `brink.toml`/`[project]` (no `ProjectConfig` field maps to any of
-    /// them) — a producer that owns one of those calls its own setter
-    /// directly, exactly as today. Spelled out explicitly below (the same
-    /// "not `..Default::default()`" pattern [`IdeSnapshot::analyze`] and
-    /// [`Self::analysis_options`] already use) so that a *new*
-    /// `AnalysisOptions` field breaks this function's compilation the
-    /// moment it's added — forcing an explicit forward-or-exclude decision
-    /// here rather than a silent, field-shaped hole a producer might never
-    /// notice.
-    ///
-    /// Change-guarded as a whole (mirrors [`Self::sync_db_options`]'s own
-    /// guard): re-analyzes once, only if at least one of the four fields
-    /// actually differs from what this session already has registered —
-    /// never the up-to-four redundant re-analyses a producer hand-calling
-    /// each setter separately would trigger (the "related, same root cause"
-    /// half of issue #2334: `Project::ide_session()` previously ran a full
-    /// re-analysis once per setter call to build a single session).
-    pub fn apply_analysis_options(&mut self, options: &AnalysisOptions) {
-        let AnalysisOptions {
-            host_manifest: _,
-            external_check: _,
-            semantic_type_check: _,
-            dialect,
-            types,
-            lints,
-            // D6/#3229: a compile flag with no diagnostics-relevant
-            // effect — not one of the four fields this method
-            // change-detects, same posture as the three ignored fields
-            // above. Deliberately ignored rather than honoured: since
-            // #3229 the flag is **session-owned state**
-            // (`set_emit_debug_info`), and every caller of this method
-            // rebuilds an `AnalysisOptions` from a `brink.toml` re-read
-            // (`EditorSession::apply_parsed_config`) — honouring it here
-            // would let each such re-apply silently switch a live debug
-            // session's compiles back off.
-            emit_debug_info: _,
-            conventions,
-        } = options.clone();
-        let mut changed = false;
-        if self.language_dialect != dialect {
-            self.language_dialect = dialect;
-            changed = true;
-        }
-        if self.type_policy != types {
-            self.type_policy = types;
-            changed = true;
-        }
-        if self.lints != lints {
-            self.lints = lints;
-            changed = true;
-        }
-        if self.conventions != conventions {
-            self.conventions = conventions;
-            changed = true;
-        }
-        // Option A (2026-08-24): the `|| self.analysis.is_none()` arm that
-        // #2334's review added (re-closing #1393's fresh-session gap) is
-        // gone WITH its gap — `analysis()` now always pulls the db's
-        // memoized query, so a session that never "analyzed" cannot hold a
-        // stale `None`; freshness is the db's job, not a call-ordering
-        // obligation.
-        if changed {
-            self.reanalyze();
-        }
+        &self.options.lints
     }
 
     /// Turn the D6 `DebugInfo` section on or off for **this session's**
@@ -533,10 +318,8 @@ impl IdeSession {
     /// unconditionally on every debug-session start without invalidating
     /// the compiled artifact it already has.
     pub fn set_emit_debug_info(&mut self, enabled: bool) {
-        if self.emit_debug_info == enabled {
-            return;
-        }
-        self.emit_debug_info = enabled;
+        self.overrides.debug_info = enabled;
+        self.options.emit_debug_info = enabled;
         self.sync_db_options();
     }
 
@@ -544,14 +327,14 @@ impl IdeSession {
     /// (#3229). See [`Self::set_emit_debug_info`].
     #[must_use]
     pub fn emit_debug_info(&self) -> bool {
-        self.emit_debug_info
+        self.options.emit_debug_info
     }
 
     /// Set the severity policy for manifest-driven external checks, then
     /// re-analyze.
     pub fn set_external_check(&mut self, severity: ExternalCheckSeverity) {
         self.external_check = severity;
-        self.reanalyze();
+        self.update_options();
     }
 
     /// Set the severity policy for unknown-semantic-type diagnostics
@@ -560,7 +343,7 @@ impl IdeSession {
     /// typo'd host semantic-type tags) even with no manifest registered.
     pub fn set_semantic_type_check(&mut self, severity: SemanticTypeDiagnosticSeverity) {
         self.semantic_type_check = severity;
-        self.reanalyze();
+        self.update_options();
     }
 
     /// Re-establish analysis freshness after an option change: push the
@@ -590,9 +373,8 @@ impl IdeSession {
     /// to its caller-supplied options (#2885's resolution — one db, one
     /// options input, every writer guarded).
     fn sync_db_options(&mut self) {
-        let options = self.analysis_options();
-        if self.db.analysis_options() != &options {
-            self.db.set_analysis_options(options);
+        if self.db.analysis_options() != &self.options {
+            self.db.set_analysis_options(self.options.clone());
         }
     }
 
@@ -814,41 +596,11 @@ impl IdeSession {
         (result, db)
     }
 
-    /// The current analysis options (registered host manifest +
-    /// external-check / semantic-type-check severities + T1b compiler
-    /// dialect + TM-3 typed-mode policy + resolved `[lints]` policy), for
-    /// callers that run their own analysis/compile pass.
-    /// `analyze_overlay`/`analyze_projection` use this, so the declared
-    /// dialect and types policy carry through to their
-    /// gate-check passes too (#611, #660).
+    /// The settings the project is analyzed with, for callers that run an
+    /// analysis or a compile of their own.
+    #[must_use]
     pub fn analysis_options(&self) -> AnalysisOptions {
-        AnalysisOptions {
-            host_manifest: self.effective_host_manifest().cloned(),
-            external_check: self.external_check,
-            semantic_type_check: self.semantic_type_check,
-            dialect: self.language_dialect,
-            types: self.type_policy,
-            // See the matching note on `IdeSnapshot::analyze` (#1160/#1366):
-            // the policy `set_lint_policy` resolved. Spelled out explicitly,
-            // not `..Default::default()` — see that note for why.
-            lints: self.lints.clone(),
-            // D6/#3229: the session's own per-session debug-compile flag
-            // (`set_emit_debug_info`). ON by default since the 2026-08-29
-            // ruling (see the field's doc) — off only when a host's
-            // App-settings opt-out turned it off. This method's result is
-            // what `sync_db_options` writes into `ProjectDb`, so this
-            // field is the single thing standing between a studio session
-            // and a debuggable artifact.
-            emit_debug_info: self.emit_debug_info,
-            // `set_conventions` (issue #1880) — see the matching note on
-            // `IdeSnapshot::analyze` above. This method's result is also
-            // what `sync_db_options` writes into `ProjectDb`, so an
-            // `IdeSession`-mounted project now reaches the `E169`
-            // confinement check identically through both the off-db
-            // snapshot path and the db-direct query surface, matching a
-            // project compiled via `brink compile`/`brink check`.
-            conventions: self.conventions.clone(),
-        }
+        self.options.clone()
     }
 
     /// Compile the project rooted at `entry` on **this session's own
@@ -886,8 +638,8 @@ impl IdeSession {
     /// ## Ruling: this stays on the imperative `set_file`/`set_entry` path (#1385)
     ///
     /// #1361 migrated `brink-web`'s one-shot `compile()`/`compile_fragment()`
-    /// onto the #1306 producer (`brink_environment::Project::load` →
-    /// `brink_environment::compile(&env)`), but deliberately scope-fenced
+    /// onto the #1306 producer (`brink_compiler::project::Project::load` →
+    /// `brink_compiler::project::compile(&env)`), but deliberately scope-fenced
     /// `EditorSession::compile_project` — which delegates to this method —
     /// because it drives a different, incremental, live-editing db shared with
     /// `brink-lsp`. #1385 is the owner issue for resolving that fence, and the
@@ -1598,105 +1350,29 @@ EXTERNAL add_state(who)
         );
     }
 
-    // ── apply_analysis_options (issue #2334's shared seam) ──────────
+    // ── set_analysis_options (issue #2334) ──────────
 
-    /// The one seam every `IdeSession` producer forwards a resolved
-    /// `[project]`/`[lints]` policy through must actually forward all four
-    /// of the fields it claims to — the completeness the issue's own
-    /// "spelled-out-not-Default" fix asks for. Every value here is
-    /// deliberately non-default (a session default could never produce any
-    /// of them), so this only stays green if `apply_analysis_options`
-    /// really writes each field, not merely if some already sat at the
-    /// asserted value.
     #[test]
-    fn apply_analysis_options_forwards_dialect_types_lints_and_conventions_in_one_call() {
+    fn set_analysis_options_uses_exactly_what_it_is_given() {
         let mut session = IdeSession::new();
-        let lints = brink_db::LintPolicy {
-            deny_warnings: true,
-            ..brink_db::LintPolicy::default()
-        };
+        session.set_language_dialect(Dialect::StrictInk);
+        session.set_deny_warnings(Some(false));
         let options = AnalysisOptions {
-            host_manifest: None,
-            external_check: ExternalCheckSeverity::default(),
-            semantic_type_check: SemanticTypeDiagnosticSeverity::default(),
+            host_manifest: Some(color_manifest()),
+            external_check: ExternalCheckSeverity::Off,
+            semantic_type_check: SemanticTypeDiagnosticSeverity::Error,
             dialect: Dialect::Brink,
             types: Some(TypePolicy::Gradual),
-            lints,
+            lints: brink_db::LintPolicy {
+                deny_warnings: true,
+                ..brink_db::LintPolicy::default()
+            },
             emit_debug_info: false,
             conventions: Some("conventions.brink".to_owned()),
         };
-
-        session.apply_analysis_options(&options);
-
-        assert_eq!(
-            session.language_dialect(),
-            Dialect::Brink,
-            "apply_analysis_options must forward dialect"
-        );
-        assert_eq!(
-            session.type_policy_override(),
-            Some(TypePolicy::Gradual),
-            "apply_analysis_options must forward types"
-        );
-        assert!(
-            session.lint_policy().deny_warnings,
-            "apply_analysis_options must forward lints"
-        );
-        assert_eq!(
-            session.conventions(),
-            Some("conventions.brink"),
-            "apply_analysis_options must forward conventions"
-        );
-    }
-
-    /// `apply_analysis_options` must leave `host_manifest`/`external_check`/
-    /// `semantic_type_check` alone — those three are deliberately out of
-    /// scope for this seam (see its own doc comment): a producer manages
-    /// them through their own dedicated setters, so a call built from an
-    /// options value with defaults in those three slots must not clobber a
-    /// manifest/severity a caller registered separately through
-    /// `set_host_manifest`/`set_external_check`/`set_semantic_type_check`.
-    #[test]
-    fn apply_analysis_options_does_not_touch_host_manifest_or_check_severities() {
-        let mut session = IdeSession::new();
-        session.update_and_analyze("t.ink", SRC.to_string());
-        session.set_host_manifest(color_manifest());
-        session.set_semantic_type_check(SemanticTypeDiagnosticSeverity::Error);
-
-        // Must differ from the session's already-registered
-        // `dialect`/`types`/`lints`/`conventions` (all still at their
-        // `IdeSession::new()` defaults here) so `apply_analysis_options`'s
-        // `changed` guard actually trips and the seam runs its body,
-        // instead of the whole call short-circuiting before touching
-        // anything — which is exactly how this test stayed green with
-        // `apply_analysis_options` doing nothing at all (#2334 review).
-        session.apply_analysis_options(&AnalysisOptions {
-            dialect: Dialect::Brink,
-            ..AnalysisOptions::default()
-        });
-
-        // Confirms the seam actually ran (not merely that the `changed`
-        // guard happened to short-circuit before doing any damage).
-        assert_eq!(
-            session.language_dialect(),
-            Dialect::Brink,
-            "sanity: apply_analysis_options must have forwarded the changed dialect"
-        );
-
-        let analysis = session.analysis().expect("analysis");
-        assert!(
-            analysis
-                .diagnostics
-                .iter()
-                .any(|d| d.code == DiagnosticCode::E042),
-            "apply_analysis_options must not clear the registered host manifest: {:?}",
-            analysis.diagnostics
-        );
-        assert_eq!(
-            session.analysis_options().semantic_type_check,
-            SemanticTypeDiagnosticSeverity::Error,
-            "apply_analysis_options must not reset the registered semantic-type-check severity"
-        );
+        session.set_analysis_options(options.clone());
+        assert_eq!(session.analysis_options(), options);
+        assert_eq!(session.db().analysis_options(), &options);
     }
 
     /// Regression for the actual bug pattern (#1880/#2317): a producer that
@@ -1705,12 +1381,12 @@ EXTERNAL add_state(who)
     /// db-direct path does — proving the seam's `conventions` forwarding is
     /// live end to end, not merely a field assignment nobody reads.
     #[test]
-    fn apply_analysis_options_conventions_reaches_the_confinement_check() {
+    fn set_analysis_options_conventions_reaches_the_confinement_check() {
         // Mirrors `brink-web`'s
         // `compile_project_does_not_misfire_e169_once_conventions_reaches_the_editor_session`
         // fixture exactly (a claim handler and the flow it claims into, in
         // one file) — proven end to end there through `EditorSession`; here
-        // through `IdeSession::apply_analysis_options` directly.
+        // through `IdeSession::set_analysis_options` directly.
         const CLAIMING_HANDLER: &str = "@[convention(claims = \"^INT\\\\. (?<place>.+)$\", \
              order = 10)]\nfn interior(place: content) {\n  return place;\n}\n";
         let mut session = IdeSession::new();
@@ -1733,7 +1409,7 @@ EXTERNAL add_state(who)
         );
 
         // Registering the pointer through the seam must clear it.
-        session.apply_analysis_options(&AnalysisOptions {
+        session.set_analysis_options(AnalysisOptions {
             conventions: Some("conventions.brink".to_owned()),
             ..AnalysisOptions::default()
         });
@@ -1743,7 +1419,7 @@ EXTERNAL add_state(who)
                 .diagnostics
                 .iter()
                 .any(|d| d.code == DiagnosticCode::E169),
-            "apply_analysis_options's conventions forwarding must reach the confinement check: {:?}",
+            "set_analysis_options's conventions forwarding must reach the confinement check: {:?}",
             confined.diagnostics
         );
     }

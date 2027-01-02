@@ -30,7 +30,7 @@
 //!
 //! All three tests below compile through the same public `brink_compiler::
 //! compile_with_options` entry point real callers use (`brink-cli compile`,
-//! `brink_environment::compile`), and the two that have clean-compile cells
+//! `brink_compiler::project::compile`), and the two that have clean-compile cells
 //! additionally link and run the compiled `.inkb` through `brink_runtime::
 //! Story` to confirm the real user-visible outcome (a
 //! `RuntimeError::NotCallable` fault, not a silent no-op) for every such

@@ -33,7 +33,9 @@ flowchart LR
 `brink-db` runs all the steps up to `StoryData` as cached queries, so an edit
 only repeats the work it affects. The compiler and the editors use the same
 queries. What a frontend must produce is written down in
-[`hir-admission-contract.md`](hir-admission-contract.md).
+[`hir-admission-contract.md`](hir-admission-contract.md). The programs are
+moving onto one way of loading and updating a project:
+[`live-project-plan.md`](live-project-plan.md).
 
 ## 2. What depends on what
 
@@ -57,10 +59,10 @@ flowchart TD
     prose["brink-prose"]
   end
   subgraph drive["Running a compile"]
-    env["brink-environment"]
     comp["brink-compiler"]
     drv["brink-driver"]
     db["brink-db"]
+    env["brink-environment"]
   end
   subgraph stages["Compiler steps"]
     an["brink-analyzer"]
@@ -81,15 +83,16 @@ flowchart TD
     rt["brink-runtime"]
     opt["brink-opt"]
   end
-  cli --> ide & intl & rt
+  cli --> ide & comp & intl & rt
   lsp --> ide
-  web --> ide & intl & rt
+  web --> ide & comp & intl & rt
   gpui --> ide & intl & rt & prose
   bevy --> rt
-  bevy -. optional .-> env
-  ide --> env & ti & tn
-  env --> comp --> drv --> db
-  db --> an & cg & cfg & si & fi
+  bevy -. optional .-> comp
+  ide --> db & ti & tn
+  comp --> drv --> db
+  db --> env & cg & si & fi
+  env --> an & cfg
   si --> fn & syn
   fi --> ir & syn
   fn --> ir & synn
@@ -132,10 +135,10 @@ flowchart TD
 | `brink-format` | `StoryData` and the `.inkb` format: all that compiler and runtime share | no |
 | `brink-runtime` | Playing a compiled story | no |
 | `brink-opt` | Making a compiled story cheaper to run | no |
-| `brink-db` | Cached queries over a project's files; the project's settings; picks the frontend and the checks for each file | decides it |
+| `brink-db` | Cached queries over a project's files; picks the frontend for each file | through file names |
 | `brink-driver` | Finding files, collecting diagnostics | how files are found, through file names |
-| `brink-compiler` | One compile from start to finish | how files are found |
-| `brink-environment` | Everything a compile reads, as one value; the standard library | through file names |
+| `brink-compiler` | Loading a project, and one compile from start to finish | how files are found |
+| `brink-environment` | The rules: what settings mean, which checks a file gets, what an `INCLUDE` path and a module name are; the standard library; everything a compile reads, as one value. It reads no files itself | decides it |
 | `brink-project-config` | Reading and editing `brink.toml` | holds `dialect` |
 | `brink-source-tree` | Listing and reading source files on any host | no |
 | `brink-ide` | Editor questions: hover, completion, rename, fixes, moving things | each function for itself |
@@ -157,10 +160,9 @@ flowchart TD
   are #1730.
 - **`bevy-brink` can load `.ink` source files but not `.brink`.** Its source
   loader registers only the `ink` extension.
-- **A documented rule doesn't hold.** The book's *Crate Layout* and
-  *Architecture* pages say `brink-lsp` doesn't depend on the compiler. It does:
-  `brink-ide` → `brink-environment` → `brink-compiler`, and `brink-db` →
-  `brink-codegen-inkb`.
+- **A documented rule only partly holds.** The book's *Crate Layout* and
+  *Architecture* pages say `brink-lsp` doesn't depend on the compiler. It doesn't
+  depend on `brink-compiler`, but `brink-db` depends on `brink-codegen-inkb`.
 - **The book describes the ink half.** *Compilation Pipeline*
   starts from `.ink` files.
 
@@ -173,8 +175,8 @@ The rule that `brink-runtime` depends only on `brink-format` does hold.
    it that way.
 2. **Formatter:** one in each tools crate, called through one function in
    `brink-ide` ([`editor-tools-plan.md`](editor-tools-plan.md)).
-3. **Editors and the compiler:** should `brink-ide` stop depending on
-   `brink-compiler` and codegen, or is the documented rule out of date?
+3. **Editors and the compiler:** should `brink-ide` stop depending on codegen,
+   or is the documented rule out of date?
 4. **Frontends:** separate crates, done as
    [`frontend-split-plan.md`](frontend-split-plan.md) describes. (#3861)
 5. **Mixed projects:** may one project contain both `.ink` and `.brink` files?

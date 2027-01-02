@@ -617,7 +617,7 @@ fn split_identity_changes(
 }
 
 /// Write one side of the fixture into a scratch directory and compile it
-/// through the **production** road (`brink_environment::compile`), so a
+/// through the **production** road (`brink_compiler::project::compile`), so a
 /// fixture's `brink.toml` is honoured exactly as it would be in a real
 /// project.
 fn compile_side(fixture: &FixFixture, entry_src: &str) -> Result<(StoryData, Vec<u8>), String> {

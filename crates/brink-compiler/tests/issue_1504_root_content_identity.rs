@@ -252,7 +252,7 @@ fn root_content_translation_scope_id_is_unaffected_by_the_qualifier() {
 /// #1696 (follow-up to #1693's review): the qualifier
 /// [`hir::root_content_scope_path`](brink_ir::hir::root_content_scope_path)
 /// uses is now a **root-relative key**
-/// (`brink_db::modules::root_relative_key` against `ProjectDb::ink_root`,
+/// (`brink_environment::root_relative_key` against `ProjectDb::ink_root`,
 /// registered by `prepare_driver` via `brink_driver::native_source_root` —
 /// the same `brink.toml`-walk-up rule native compiles already used, extended
 /// to ink), not the file's raw registered path. Three spellings of what is,
