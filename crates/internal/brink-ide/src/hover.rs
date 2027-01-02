@@ -541,50 +541,28 @@ mod tests {
     use brink_ir::FileId;
 
     use super::hover;
-    use crate::session::IdeSession;
+    use brink_db::ProjectDb;
 
     /// Hover content for the first occurrence of `needle` in `src`.
     fn hover_at(src: &str, needle: &str) -> String {
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.ink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.ink", src.to_string());
+        let analysis = session.analysis();
         let pos = u32::try_from(src.find(needle).expect("needle present")).expect("offset");
-        hover(
-            analysis,
-            session.db(),
-            file_id,
-            src,
-            TextSize::from(pos),
-            &[],
-        )
-        .expect("hover")
-        .content
+        hover(analysis, &session, file_id, src, TextSize::from(pos), &[])
+            .expect("hover")
+            .content
     }
 
-    /// Load `src` into a session of a project whose `brink.toml` says
-    /// `dialect = "brink"`, as a real native project's does (#2885), instead
-    /// of a bare session with the default settings.
-    fn native_session(path: &str, src: &str) -> (IdeSession, FileId) {
-        let mut session = IdeSession::new();
-        let file_id = session.update_source(path, src.to_string());
-
-        let (config, config_warnings) =
-            brink_project_config::parse_str("[project]\ndialect = \"brink\"\n")
-                .expect("hand-written brink.toml literal must parse");
-        assert!(
-            config_warnings.is_empty(),
-            "unexpected brink.toml warnings: {config_warnings:?}"
-        );
-        let warnings = session.apply_project_config(&config, None);
-        assert!(warnings.is_empty(), "{warnings:?}");
-
-        // Otherwise every "native" hover test would quietly run as strict ink.
-        assert_eq!(session.language_dialect(), brink_db::Dialect::Brink);
-        assert_eq!(
-            session.db().analysis_options().dialect,
-            brink_db::Dialect::Brink
-        );
-
+    /// Load `src` into a db with the `brink` dialect, as a real native project's
+    /// has (#2885).
+    fn native_session(path: &str, src: &str) -> (ProjectDb, FileId) {
+        let mut session = ProjectDb::new();
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            dialect: brink_db::Dialect::Brink,
+            ..brink_db::AnalysisOptions::default()
+        });
+        let file_id = session.set_file(path, src.to_string());
         (session, file_id)
     }
 
@@ -594,17 +572,9 @@ mod tests {
     /// (issue #2885).
     fn hover_at_native(src: &str, needle: &str) -> Option<String> {
         let (session, file_id) = native_session("test.brink", src);
-        let analysis = session.analysis().expect("analysis");
+        let analysis = session.analysis();
         let pos = u32::try_from(src.find(needle).expect("needle present")).expect("offset");
-        hover(
-            analysis,
-            session.db(),
-            file_id,
-            src,
-            TextSize::from(pos),
-            &[],
-        )
-        .map(|info| info.content)
+        hover(analysis, &session, file_id, src, TextSize::from(pos), &[]).map(|info| info.content)
     }
 
     /// A lambda's own variable can have the name of one outside it.
@@ -735,20 +705,13 @@ stalls
     #[test]
     fn hover_shows_inline_types_kind_and_doc() {
         let src = "/// Whether the player holds an item.\n/// @param item {bool}\n/// @returns {bool}\n/// @kind query\nEXTERNAL holds(item)\n-> END\n";
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.ink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.ink", src.to_string());
+        let analysis = session.analysis();
 
         let pos = u32::try_from(src.find("holds(item)").expect("decl present")).expect("offset");
-        let info = hover(
-            analysis,
-            session.db(),
-            file_id,
-            src,
-            TextSize::from(pos),
-            &[],
-        )
-        .expect("hover");
+        let info =
+            hover(analysis, &session, file_id, src, TextSize::from(pos), &[]).expect("hover");
         assert!(info.content.contains("item: bool"), "{}", info.content);
         assert!(info.content.contains("-> bool"), "{}", info.content);
         assert!(info.content.contains("[query]"), "{}", info.content);
@@ -798,18 +761,11 @@ stalls
     #[test]
     fn hover_non_stdlib_word_has_no_stdlib_content() {
         let src = "~ temp x = 1\n-> END\n";
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.ink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.ink", src.to_string());
+        let analysis = session.analysis();
         let pos = u32::try_from(src.find("temp x").expect("present") + 5).expect("offset");
-        let info = hover(
-            analysis,
-            session.db(),
-            file_id,
-            src,
-            TextSize::from(pos),
-            &[],
-        );
+        let info = hover(analysis, &session, file_id, src, TextSize::from(pos), &[]);
         assert!(
             info.is_none() || !info.expect("checked").content.contains("brink stdlib"),
             "`x` is not a stdlib name"
@@ -957,13 +913,13 @@ Spent.
     /// The link side-channel: `[text](#N)` in the content, `N` indexing
     /// `HoverInfo::links`.
     fn hover_info_at(src: &str, needle: &str) -> super::HoverInfo {
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.ink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.ink", src.to_string());
+        let analysis = session.analysis();
         let pos = u32::try_from(src.find(needle).expect("needle present")).expect("offset");
         hover(
             analysis,
-            session.db(),
+            &session,
             file_id,
             src,
             TextSize::from(pos),
@@ -1144,26 +1100,22 @@ Spent.
         // analyzer, `var_id` just isn't in it. Hover must not render
         // `id: var_id` with the same bare confidence a registered type gets.
         let src = "/// @param id {var_id}\nEXTERNAL get_variable(id)\n-> DONE\n";
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.ink", src.to_string());
-        session.set_host_manifest(brink_ir::HostManifest {
-            markup: Vec::new(),
-            externals: vec![],
-            types: vec![actor_id_type()],
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.ink", src.to_string());
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            host_manifest: Some(brink_ir::HostManifest {
+                markup: Vec::new(),
+                externals: vec![],
+                types: vec![actor_id_type()],
+            }),
+            ..session.analysis_options().clone()
         });
-        let analysis = session.analysis().expect("analysis");
+        let analysis = session.analysis();
         let pos =
             u32::try_from(src.find("get_variable(id)").expect("decl present")).expect("offset");
-        let content = hover(
-            analysis,
-            session.db(),
-            file_id,
-            src,
-            TextSize::from(pos),
-            &[],
-        )
-        .expect("hover")
-        .content;
+        let content = hover(analysis, &session, file_id, src, TextSize::from(pos), &[])
+            .expect("hover")
+            .content;
 
         assert!(
             !content.contains("id: var_id)"),
@@ -1189,26 +1141,22 @@ Spent.
         // (`actor_id`) IS registered — hover must render it exactly as
         // before, no warning noise on a genuinely resolved type.
         let src = "/// @param id {actor_id}\nEXTERNAL get_variable(id)\n-> DONE\n";
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.ink", src.to_string());
-        session.set_host_manifest(brink_ir::HostManifest {
-            markup: Vec::new(),
-            externals: vec![],
-            types: vec![actor_id_type()],
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.ink", src.to_string());
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            host_manifest: Some(brink_ir::HostManifest {
+                markup: Vec::new(),
+                externals: vec![],
+                types: vec![actor_id_type()],
+            }),
+            ..session.analysis_options().clone()
         });
-        let analysis = session.analysis().expect("analysis");
+        let analysis = session.analysis();
         let pos =
             u32::try_from(src.find("get_variable(id)").expect("decl present")).expect("offset");
-        let content = hover(
-            analysis,
-            session.db(),
-            file_id,
-            src,
-            TextSize::from(pos),
-            &[],
-        )
-        .expect("hover")
-        .content;
+        let content = hover(analysis, &session, file_id, src, TextSize::from(pos), &[])
+            .expect("hover")
+            .content;
 
         assert!(
             content.contains("id: actor_id)"),
@@ -1339,7 +1287,7 @@ fn main() {
     // "Both roads" (CLAUDE.md): the off-db `IdeSnapshot::analyze` result
     // (`session.analysis()` — what the studio's live-typing/off-db path
     // uses) and the db-direct `ProjectDb::analysis()` result
-    // (`session.db().analysis()` — what the studio's Problems panel
+    // (`session.analysis()` — what the studio's Problems panel
     // renders, per `ProjectDb::analysis`'s own doc comment). A change could
     // be correct on one and wrong on the other, so both are exercised
     // explicitly and separately below rather than picking one.
@@ -1357,15 +1305,15 @@ fn main() {
     /// The ink caller's session has the default settings and the native
     /// caller's is a [`native_session`], as their projects would.
     fn assert_shadowing_hover_wins_on_both_roads(
-        session: &IdeSession,
+        session: &ProjectDb,
         file_id: FileId,
         src: &str,
         needle: &str,
     ) {
         let pos = u32::try_from(src.find(needle).expect("needle present")).expect("offset");
 
-        let off_db = session.analysis().expect("off-db (IdeSnapshot::analyze)");
-        let off_db_content = hover(off_db, session.db(), file_id, src, TextSize::from(pos), &[])
+        let off_db = session.analysis();
+        let off_db_content = hover(off_db, session, file_id, src, TextSize::from(pos), &[])
             .expect("off-db hover")
             .content;
         assert!(
@@ -1379,17 +1327,10 @@ fn main() {
              builtin table despite the shadowing declaration: {off_db_content}"
         );
 
-        let db_direct = session.db().analysis();
-        let db_content = hover(
-            db_direct,
-            session.db(),
-            file_id,
-            src,
-            TextSize::from(pos),
-            &[],
-        )
-        .expect("db-direct hover")
-        .content;
+        let db_direct = session.analysis();
+        let db_content = hover(db_direct, session, file_id, src, TextSize::from(pos), &[])
+            .expect("db-direct hover")
+            .content;
         assert!(
             db_content.contains("**knot**"),
             "db-direct road (ProjectDb::analysis) must resolve to the author's own \
@@ -1417,8 +1358,8 @@ fn main() {
 Done.
 -> END
 ";
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.ink", src.to_string());
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.ink", src.to_string());
         assert_shadowing_hover_wins_on_both_roads(&session, file_id, src, "FLOOR(3)");
     }
 

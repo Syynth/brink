@@ -66,15 +66,15 @@ fn enclosing_callable(analysis: &AnalysisResult, info: &SymbolInfo) -> Option<De
 #[cfg(test)]
 mod tests {
     use super::enclosing_callable;
-    use crate::session::IdeSession;
+    use brink_db::ProjectDb;
     use brink_ir::SymbolKind;
 
     #[test]
     fn finds_the_enclosing_knot_for_a_param() {
         let src = "=== function heal(hp) ===\n~ return hp\n";
-        let mut session = IdeSession::new();
-        session.update_and_analyze("test.ink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        session.set_file("test.ink", src.to_string());
+        let analysis = session.analysis();
 
         let param = analysis
             .index
@@ -96,9 +96,9 @@ mod tests {
     #[test]
     fn finds_the_enclosing_stitch_for_a_temp() {
         let src = "=== hub ===\n= market\n~ temp x = 1\n{x}\n";
-        let mut session = IdeSession::new();
-        session.update_and_analyze("test.ink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        session.set_file("test.ink", src.to_string());
+        let analysis = session.analysis();
 
         let temp = analysis
             .index
@@ -120,9 +120,9 @@ mod tests {
     #[test]
     fn returns_none_for_a_global_symbol() {
         let src = "VAR gold = 100\n-> END\n";
-        let mut session = IdeSession::new();
-        session.update_and_analyze("test.ink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        session.set_file("test.ink", src.to_string());
+        let analysis = session.analysis();
 
         let gold = analysis
             .index

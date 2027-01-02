@@ -851,7 +851,7 @@ export class EditorSession {
   /**
    * Mock of the real `EditorSession::compile_project`
    * (`crates/brink-web/src/editor/mod.rs`), the studio's actual compile
-   * channel — `IdeSession::compile` -> `CompileEntryError::EntryNotFound`
+   * channel — `LiveProject::compile` -> `Blocked`
    * when `entry` doesn't resolve to a loaded file. The mock has no
    * compiler, so a test that wants diagnostics says which, through
    * {@link setMockCompile}. The entry-not-found failure mode it does
@@ -869,7 +869,7 @@ export class EditorSession {
    */
   compile_project(entry: string): string {
     if (!this.files.has(entry)) {
-      return EditorSession.compileRefusal(`entry file not found in session: ${entry}`);
+      return EditorSession.compileRefusal(`there is no file \`${entry}\``);
     }
     this.lastCompiledEntry = entry;
     const { warnings = [], error } = mockCompile?.(this.files) ?? {};

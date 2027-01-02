@@ -1,4 +1,4 @@
-use brink_ide::session::IdeSession;
+use brink_db::LiveProject;
 use serde::Serialize;
 
 // ── Auto-import helper ───────────────────────────────────────────────
@@ -84,11 +84,11 @@ fn diag_js(d: &brink_ide::structural_result::IntroducedDiagnostic) -> RenameDiag
 /// The whole new text of every file that `edits` change, except `path`, whose
 /// new text the result has already.
 fn cross_file_edits(
-    session: &IdeSession,
+    project: &LiveProject,
     edits: &[brink_ide::file_edit::FileEdit],
     path: Option<&str>,
 ) -> Vec<CrossFileEditJs> {
-    brink_ide::file_edit::edited_files(session.db(), edits)
+    brink_ide::file_edit::edited_files(project.db(), edits)
         .into_iter()
         .filter(|(edited, _)| Some(edited.as_str()) != path)
         .map(|(path, new_source)| CrossFileEditJs { path, new_source })
@@ -99,11 +99,11 @@ fn cross_file_edits(
 /// (already carrying `safe` / `introduced`) to the unified `StructuralResultJs`
 /// JSON. Used by rename, file-rename, and delete — ops that gate themselves.
 pub(crate) fn structural_result_json(
-    session: &IdeSession,
+    project: &LiveProject,
     result: &brink_ide::structural_result::StructuralResult,
     path: &str,
 ) -> String {
-    let cross_file_edits = cross_file_edits(session, &result.cross_file_edits, Some(path));
+    let cross_file_edits = cross_file_edits(project, &result.cross_file_edits, Some(path));
     let introduced_diagnostics: Vec<RenameDiagJs> = result.introduced.iter().map(diag_js).collect();
     let resp = StructuralResultJs {
         ok: true,
@@ -122,13 +122,13 @@ pub(crate) fn structural_result_json(
 /// source is a full-file rewrite, so the gate overlays it wholesale and the
 /// cross-file edits onto their own files.
 pub(crate) fn gated_move_json(
-    session: &IdeSession,
+    project: &LiveProject,
     mut result: brink_ide::structural_result::StructuralResult,
     path: &str,
 ) -> String {
     if let Some(new_source) = result.new_source.as_deref() {
         let introduced = brink_ide::structural_result::gate_with_source(
-            session.db(),
+            project.db(),
             path,
             new_source,
             &result.cross_file_edits,
@@ -136,7 +136,7 @@ pub(crate) fn gated_move_json(
         result.safe = introduced.is_empty();
         result.introduced = introduced;
     }
-    structural_result_json(session, &result, path)
+    structural_result_json(project, &result, path)
 }
 
 // ── Directory-move result helpers (#314) ─────────────────────────────
@@ -175,7 +175,7 @@ struct MovedFileJs {
 /// JSON shape. Cross-file (inbound) edits are resolved to full new source
 /// deterministically (BTreeMap-grouped); moved files are already full sources.
 pub(crate) fn dir_move_result_json(
-    session: &IdeSession,
+    project: &LiveProject,
     result: &brink_ide::dir_rename::DirMoveResult,
 ) -> String {
     let moved_files: Vec<MovedFileJs> = result
@@ -188,7 +188,7 @@ pub(crate) fn dir_move_result_json(
         })
         .collect();
 
-    let cross_file_edits = cross_file_edits(session, &result.cross_file_edits, None);
+    let cross_file_edits = cross_file_edits(project, &result.cross_file_edits, None);
     let introduced_diagnostics: Vec<RenameDiagJs> = result.introduced.iter().map(diag_js).collect();
     let resp = DirMoveResultJs {
         ok: true,
@@ -2128,7 +2128,7 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
     /// `error_json("…")` / `dir_error_json("…")` call, and the literal in an
     /// `error: Some("…".to_owned())` struct field. Deliberately literal-only —
     /// a message built from a lower-layer error (`Some(e.to_string())`, e.g.
-    /// `brink-ide`'s `entry file not found in session: {0}`) has no string in
+    /// `brink-db`'s `there is no file`) has no string in
     /// this crate to find, and pretending otherwise is how a scan starts
     /// looking more complete than it is.
     fn refusal_message_literals_in(text: &str) -> Vec<String> {
@@ -2263,44 +2263,15 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
         );
     }
 
-    /// `rename_symbol`'s `"no analysis"` branch gets NO mock counterpart, and
-    /// this is the input that reaches it (#2634).
-    ///
-    /// #2634 asked for a per-string decision on the two refusals its Ask did
-    /// not name. This is the first: `session.hir(file_id)` is `None` only when
-    /// `file_id` resolved but `brink_db`'s `is_source_file` excludes the path
-    /// — i.e. an extension that is neither `.ink` nor `.brink` (`db.rs:304`).
-    /// A `.ink` file that is loaded always has HIR, so the branch is
-    /// unreachable for every path the studio can hand it: `performSymbolRename`
-    /// (`packages/studio-ui/src/symbolMenuActions.ts`) takes `req.path` from
-    /// the outline, and only source files have an outline to open a symbol menu
-    /// on. Mirroring it would model a production answer no studio path can
-    /// produce (#2577's lesson, the same call `current file source
-    /// unavailable` got above).
-    ///
-    /// The half that keeps that reasoning honest is the second assertion: a
-    /// loaded `.ink` file gets *past* the guard. If HIR ever became optional
-    /// for source files, this goes red and the branch earns a mock branch.
     #[test]
-    fn rename_symbol_says_no_analysis_only_for_a_non_source_extension() {
+    fn a_file_that_is_not_part_of_a_story_has_nothing_to_rename() {
         let mut session = session_with(&[("main.ink", MAIN)]);
         session.update_file("notes.md", MAIN);
-
         let message = refusal_message(
-            "rename_symbol (non-source extension)",
+            "rename_symbol (not a source file)",
             &session.rename_symbol("notes.md", "hello", "", "hi"),
         );
-        assert!(
-            message == "no analysis",
-            "expected the `no analysis` guard for a non-source path, got {message:?}"
-        );
-
-        let ink: serde_json::Value = parse(&session.rename_symbol("main.ink", "hello", "", "hi"));
-        assert!(
-            ink["ok"] == serde_json::json!(true),
-            "a loaded `.ink` file must get past the `no analysis` guard, or the \
-             branch is studio-reachable and needs a mock counterpart (#2634): {ink:#}"
-        );
+        assert_eq!(message, "file not loaded");
     }
 
     /// `rename_symbol`'s `"cannot rename this symbol"` branch gets no SECOND

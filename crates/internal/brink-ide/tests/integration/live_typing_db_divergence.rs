@@ -1,7 +1,7 @@
 //! The live-typing diagnostic surface, pinned (issue #1347 — resolved
 //! twice over).
 //!
-//! HISTORY: `IdeSession`'s editor-facing analysis used to run off the db
+//! HISTORY: `ProjectDb`'s editor-facing analysis used to run off the db
 //! (`snapshot().analyze()` over the retired `analyze_with_modules`
 //! monolith) while compiles and direct db queries ran
 //! `per_file_diagnostics_query` — two roads, which diverged on native
@@ -12,19 +12,11 @@
 //! assertions became tautologies and were retired with the road.
 //!
 //! What this suite pins now:
-//!
-//! 1. Every original fixture still yields its expected diagnostic codes on
-//!    the (single) live surface — the regression coverage the divergence
-//!    era bought is kept, re-aimed at the surviving road.
-//! 2. The #2885 closure: `update_and_analyze` alone syncs the session's
-//!    options into the db — the old helper needed a trailing
-//!    `set_type_policy` call AFTER the edit purely to force the sync; that
-//!    workaround is gone (options are set BEFORE the edit, the natural
-//!    order), and `options_reach_the_db_without_a_post_edit_setter` pins
-//!    the closure directly.
+//! every original fixture still yields its expected diagnostic codes, the
+//! regression coverage the divergence era bought.
 
+use brink_db::ProjectDb;
 use brink_db::{Dialect, TypePolicy};
-use brink_ide::session::IdeSession;
 use brink_ir::{Diagnostic, DiagnosticCode};
 
 /// A native file whose only content is ordinary native syntax: a `struct`
@@ -67,26 +59,16 @@ flow main() {
 }
 ";
 
-/// Load `source` into a session under `dialect` with an explicit
-/// `types = gradual`, and return the live-surface diagnostics.
-///
-/// Options are configured BEFORE the edit — the natural order — and no
-/// setter follows it: `update_and_analyze` syncs the session's options into
-/// the db itself since option A (the #2885 closure). The pre-option-A
-/// version of this helper had to call `set_type_policy` AFTER the edit as a
-/// sync workaround; its absence here is load-bearing coverage.
-///
-/// `None` when the session never produced an analysis — surfaced as a
-/// return value rather than an `expect`, because `panic`/`expect_used` are
-/// denied outside `#[test]` fns even in an integration test (the same reason
-/// `dialect_conformance.rs`'s own helper returns `Result`). Callers unwrap it
-/// in the test body, where the lint exemption applies.
-fn live_surface(path: &str, source: &str, dialect: Dialect) -> Option<Vec<Diagnostic>> {
-    let mut session = IdeSession::new();
-    session.set_language_dialect(dialect);
-    session.set_type_policy(TypePolicy::Gradual);
-    session.update_and_analyze(path, source.to_owned());
-    Some(session.analysis()?.diagnostics.clone())
+/// What `source` gets under `dialect` with an explicit `types = gradual`.
+fn live_surface(path: &str, source: &str, dialect: Dialect) -> Vec<Diagnostic> {
+    let mut session = ProjectDb::new();
+    session.set_analysis_options(brink_db::AnalysisOptions {
+        dialect,
+        types: Some(TypePolicy::Gradual),
+        ..brink_db::AnalysisOptions::default()
+    });
+    session.set_file(path, source.to_owned());
+    session.analysis().diagnostics.clone()
 }
 
 fn codes(diags: &[Diagnostic]) -> Vec<DiagnosticCode> {
@@ -106,8 +88,7 @@ fn codes(diags: &[Diagnostic]) -> Vec<DiagnosticCode> {
 #[test]
 fn e084_reaches_both_surfaces_under_every_dialect() {
     for dialect in [Dialect::StrictInk, Dialect::Brink] {
-        let live = live_surface("main.brink", NATIVE_DUP_FIELD, dialect)
-            .expect("session produced an analysis");
+        let live = live_surface("main.brink", NATIVE_DUP_FIELD, dialect);
         assert!(
             has(&live, DiagnosticCode::E084),
             "fixture must provoke E084 under {dialect:?}; saw {:?}",
@@ -128,8 +109,7 @@ fn e084_reaches_both_surfaces_under_every_dialect() {
 /// case. #1358 closes it: live typing no longer emits `E051` here.
 #[test]
 fn live_typing_no_longer_invents_e051_on_native_syntax() {
-    let live = live_surface("main.brink", NATIVE_DUP_FIELD, Dialect::StrictInk)
-        .expect("session produced an analysis");
+    let live = live_surface("main.brink", NATIVE_DUP_FIELD, Dialect::StrictInk);
     assert!(
         !has(&live, DiagnosticCode::E051),
         "#1347 regression: live typing invented E051 on native syntax under \
@@ -152,8 +132,7 @@ fn live_typing_no_longer_invents_e051_on_native_syntax() {
 /// `E084`.
 #[test]
 fn e106_and_e138_reach_both_surfaces_under_default_dialect() {
-    let live = live_surface("main.brink", NATIVE_MAP_KEY_ISSUES, Dialect::StrictInk)
-        .expect("session produced an analysis");
+    let live = live_surface("main.brink", NATIVE_MAP_KEY_ISSUES, Dialect::StrictInk);
     for code in [DiagnosticCode::E106, DiagnosticCode::E138] {
         assert!(
             has(&live, code),
@@ -170,8 +149,7 @@ fn e106_and_e138_reach_both_surfaces_under_default_dialect() {
 #[test]
 fn ink_control_analyzes_clean_under_both_dialects() {
     for dialect in [Dialect::StrictInk, Dialect::Brink] {
-        let live =
-            live_surface("main.ink", INK_PLAIN, dialect).expect("session produced an analysis");
+        let live = live_surface("main.ink", INK_PLAIN, dialect);
         assert!(
             live.is_empty(),
             "the plain-ink control must analyze clean under {dialect:?}: {:?}",
@@ -194,28 +172,30 @@ fn has(diags: &[Diagnostic], code: DiagnosticCode) -> bool {
 /// that convergence at one shared seam does not by itself guarantee the two
 /// *entry points* into it agree; CLAUDE.md's "exercise both roads" rule
 /// wants a direct proof through the off-db road too, the same way every
-/// other test in this file proves it through `IdeSession::analysis`
+/// other test in this file proves it through `ProjectDb::analysis`
 /// (the db's `analysis_query` since option A) rather
-/// than only through `session.db()`.
+/// than only through `&session`.
 #[test]
 fn e185_reaches_both_surfaces_under_strict() {
     let src = "STRUCT Point = #{x: float, y: float}\n\
                VAR p: Point = Point#{x: 0.0, y: 0.0}\n\
                === main ===\n~ p.bogus = 1\n-> DONE\n";
-    let mut session = IdeSession::new();
-    session.set_language_dialect(Dialect::Brink);
-    session.update_and_analyze("main.ink", src.to_owned());
-    session.set_type_policy(TypePolicy::Strict);
+    let mut session = ProjectDb::new();
+    session.set_analysis_options(brink_db::AnalysisOptions {
+        dialect: Dialect::Brink,
+        ..brink_db::AnalysisOptions::default()
+    });
+    session.set_file("main.ink", src.to_owned());
+    session.set_analysis_options(brink_db::AnalysisOptions {
+        types: Some(TypePolicy::Strict),
+        ..session.analysis_options().clone()
+    });
 
-    let live = session
-        .analysis()
-        .expect("session produced an analysis")
-        .diagnostics
-        .clone();
+    let live = session.analysis().diagnostics.clone();
 
     assert!(
         has(&live, DiagnosticCode::E185),
-        "the off-db road (IdeSession::analysis — the db's analysis_query since option A) must report E185 directly, not merely by structural argument about a \
+        "the off-db road (ProjectDb::analysis — the db's analysis_query since option A) must report E185 directly, not merely by structural argument about a \
          shared seam; live saw {:?}",
         codes(&live)
     );
@@ -230,16 +210,18 @@ fn e185_reaches_both_surfaces_under_strict() {
 fn e185_on_unannotated_temp_initializer_reaches_both_surfaces_under_strict_issue_2906() {
     let src = "STRUCT Point = #{x: float, y: float}\n\
                === main ===\n~ temp p = Point#{x: 0.0, y: 0.0}\n~ p.bogus = 1\n-> DONE\n";
-    let mut session = IdeSession::new();
-    session.set_language_dialect(Dialect::Brink);
-    session.update_and_analyze("main.ink", src.to_owned());
-    session.set_type_policy(TypePolicy::Strict);
+    let mut session = ProjectDb::new();
+    session.set_analysis_options(brink_db::AnalysisOptions {
+        dialect: Dialect::Brink,
+        ..brink_db::AnalysisOptions::default()
+    });
+    session.set_file("main.ink", src.to_owned());
+    session.set_analysis_options(brink_db::AnalysisOptions {
+        types: Some(TypePolicy::Strict),
+        ..session.analysis_options().clone()
+    });
 
-    let live = session
-        .analysis()
-        .expect("session produced an analysis")
-        .diagnostics
-        .clone();
+    let live = session.analysis().diagnostics.clone();
 
     assert!(
         has(&live, DiagnosticCode::E185),
@@ -251,7 +233,7 @@ fn e185_on_unannotated_temp_initializer_reaches_both_surfaces_under_strict_issue
 
 /// Issue #2083, off-db road: calling a fn-valued global `const` from a call
 /// site other than its own declaration must resolve cleanly through
-/// `IdeSession::analysis` (`IdeSnapshot::analyze`/`analyze_with_modules`
+/// `ProjectDb::analysis` (`IdeSnapshot::analyze`/`analyze_with_modules`
 /// under the hood) — the analysis road `@brink-lang/web`'s live squiggles
 /// actually run.
 ///
@@ -271,8 +253,7 @@ fn e185_on_unannotated_temp_initializer_reaches_both_surfaces_under_strict_issue
 fn issue_2083_const_bare_name_fn_value_call_site_reaches_both_surfaces() {
     let src = "fn double(n: int): int {\n  return n * 2;\n}\n\nconst twice = double\n\n\
                flow main() {\n  Result: {twice(21)} -> END\n}\n";
-    let live =
-        live_surface("main.brink", src, Dialect::StrictInk).expect("session produced an analysis");
+    let live = live_surface("main.brink", src, Dialect::StrictInk);
 
     assert!(
         !has(&live, DiagnosticCode::E025),
@@ -292,8 +273,7 @@ fn issue_2083_const_bare_name_fn_value_call_site_reaches_both_surfaces() {
 #[test]
 fn issue_2083_const_lambda_literal_fn_value_call_site_reaches_both_surfaces() {
     let src = "const twice = |x| x * 2\n\nflow main() {\n  Result: {twice(21)} -> END\n}\n";
-    let live =
-        live_surface("main.brink", src, Dialect::StrictInk).expect("session produced an analysis");
+    let live = live_surface("main.brink", src, Dialect::StrictInk);
 
     assert!(
         !has(&live, DiagnosticCode::E025),
@@ -305,7 +285,7 @@ fn issue_2083_const_lambda_literal_fn_value_call_site_reaches_both_surfaces() {
 
 /// Issue #1865, off-db road: a `STRUCT` declared with the same name as a
 /// reserved builtin leaf (`content`, issue #1846's capture-contract leaf)
-/// must raise `E188` through `IdeSession::analysis`
+/// must raise `E188` through `ProjectDb::analysis`
 /// (the db's `analysis_query` since option A) — the
 /// analysis road `@brink-lang/web`'s live squiggles actually run — not
 /// merely through `brink-db`'s own direct test
@@ -319,7 +299,7 @@ fn issue_2083_const_lambda_literal_fn_value_call_site_reaches_both_surfaces() {
 #[test]
 fn issue_1865_struct_named_content_reaches_both_surfaces() {
     let src = "STRUCT content = #{x: int}\nVAR v: content = 0\n-> DONE\n";
-    let live = live_surface("main.ink", src, Dialect::Brink).expect("session produced an analysis");
+    let live = live_surface("main.ink", src, Dialect::Brink);
 
     assert!(
         has(&live, DiagnosticCode::E188),
@@ -334,7 +314,7 @@ fn issue_1865_struct_named_content_reaches_both_surfaces() {
 #[test]
 fn issue_1865_ordinary_struct_name_raises_no_e188_on_either_surface() {
     let src = "STRUCT Point = #{x: float, y: float}\n-> DONE\n";
-    let live = live_surface("main.ink", src, Dialect::Brink).expect("session produced an analysis");
+    let live = live_surface("main.ink", src, Dialect::Brink);
 
     assert!(
         !has(&live, DiagnosticCode::E188),
@@ -360,27 +340,33 @@ fn heal(hp: Cue): int {
 /// Build a session with the real stdlib mounted (same mechanism
 /// `issue_2318_std_collision_survives_config_document.rs` uses) plus one
 /// project file that never imports it.
-fn session_with_std_mount_and(path: &str, src: &str) -> IdeSession {
-    let mut session = IdeSession::new();
+fn session_with_std_mount_and(path: &str, src: &str) -> ProjectDb {
+    let mut session = ProjectDb::new();
     for (key, text) in brink_environment::stdlib_sources() {
-        session.update_source(key, (*text).to_owned());
+        session.set_file(key, (*text).to_owned());
     }
-    session.set_language_dialect(Dialect::Brink);
-    session.update_and_analyze(path, src.to_owned());
-    session.set_type_policy(TypePolicy::Gradual);
+    session.set_analysis_options(brink_db::AnalysisOptions {
+        dialect: Dialect::Brink,
+        ..session.analysis_options().clone()
+    });
+    session.set_file(path, src.to_owned());
+    session.set_analysis_options(brink_db::AnalysisOptions {
+        types: Some(TypePolicy::Gradual),
+        ..session.analysis_options().clone()
+    });
     session
 }
 
 /// The headline GREEN assertion (issue #2272): a param type naming a
 /// std-only, unimported struct now raises `E061` — reaching both the
 /// db-direct road (`ProjectDb`'s `diagnostics_query`, the Problems panel)
-/// and the off-db live-typing road (`IdeSession::analysis`) identically,
+/// and the off-db live-typing road (`ProjectDb::analysis`) identically,
 /// the same "exercise both roads" posture every other per-file-diagnostic
 /// fix in this file already proves.
 #[test]
 fn issue_2272_unimported_std_only_struct_param_type_raises_e061_on_both_surfaces() {
     let session = session_with_std_mount_and("main.brink", HEALER_WITH_UNIMPORTED_STD_CUE);
-    let live = session.analysis().expect("analysis").diagnostics.clone();
+    let live = session.analysis().diagnostics.clone();
 
     assert!(
         has(&live, DiagnosticCode::E061),
@@ -388,33 +374,4 @@ fn issue_2272_unimported_std_only_struct_param_type_raises_e061_on_both_surfaces
          live-typing road; live saw {:?}",
         codes(&live)
     );
-}
-
-// ── Option A: the #2885 closure, pinned directly ────────────────────────
-
-/// `update_and_analyze` alone — no setter before or after — must leave the
-/// db's `AnalysisOptions` input equal to the session's own effective
-/// options. Pre-option-A this was the open #2885 gap (the db kept its
-/// construction-time default until a setter or compile happened to write),
-/// and this very suite's helper carried a post-edit `set_type_policy`
-/// workaround for it.
-#[test]
-fn options_reach_the_db_without_a_post_edit_setter() {
-    let mut session = IdeSession::new();
-    session.set_language_dialect(Dialect::Brink);
-    session.set_type_policy(TypePolicy::Gradual);
-    session.update_and_analyze(
-        "main.ink",
-        "=== function f(x: int, y): int ===\n~ return x\n".to_owned(),
-    );
-
-    assert_eq!(
-        session.db().analysis_options(),
-        &session.analysis_options(),
-        "#2885: update_and_analyze must sync the session's options into its db"
-    );
-    // The diagnostics reflect them too: under the default options this file is
-    // `E051`, and with only the dialect set, `y` is `E065`.
-    let live = session.analysis().expect("analysis").diagnostics.clone();
-    assert_eq!(codes(&live), []);
 }

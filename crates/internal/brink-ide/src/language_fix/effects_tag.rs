@@ -2,13 +2,15 @@
 
 use super::*;
 use crate::fix::fixes_at;
-use crate::session::IdeSession;
+use brink_db::ProjectDb;
 
-fn session_with(path: &str, src: &str) -> IdeSession {
-    let mut session = IdeSession::new();
-    session.set_language_dialect(brink_db::Dialect::Brink);
-    session.update_source(path, src.to_string());
-    session.update_and_analyze(path, src.to_string());
+fn session_with(path: &str, src: &str) -> ProjectDb {
+    let mut session = ProjectDb::new();
+    session.set_analysis_options(brink_db::AnalysisOptions {
+        dialect: brink_db::Dialect::Brink,
+        ..brink_db::AnalysisOptions::default()
+    });
+    session.set_file(path, src.to_string());
     session
 }
 
@@ -31,7 +33,7 @@ fn e110_ink_rewrites_reads_clause_to_paren_annotation() {
     let session = session_with("test.ink", src);
     let file = session.file_id("test.ink").expect("file id");
     let off = u32::try_from(src.find("#@effects").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let fixes = fixes_at(&cx, file, off);
     assert_eq!(
         fixes.len(),
@@ -65,7 +67,7 @@ fn e110_keeps_a_comment_after_the_directive() {
         let session = session_with("test.ink", &src);
         let file = session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("#@effects").expect("cursor site")).expect("fits");
-        let fixes = fixes_at(&FixCx::new(session.db()), file, off);
+        let fixes = fixes_at(&FixCx::new(&session), file, off);
         let patched = fixes.first().map(|fix| applied(&src, fix));
         assert_eq!(patched, fixed.map(story), "{line}");
     }
@@ -77,14 +79,14 @@ fn e110_reanalysis_clears_the_diagnostic() {
     let session = session_with("test.ink", src);
     let file = session.file_id("test.ink").expect("file id");
     let off = u32::try_from(src.find("#@effects").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let fixes = fixes_at(&cx, file, off);
     assert_eq!(fixes.len(), 1);
     let patched = applied(src, &fixes[0]);
 
     let after = session_with("test.ink", &patched);
     let after_file = after.file_id("test.ink").expect("file id");
-    let diags = after.db().diagnostics(after_file).expect("diagnostics");
+    let diags = after.diagnostics(after_file).expect("diagnostics");
     // Not just "no E110" — a wrong-grammar rewrite (e.g. the byte-copy
     // mistake `@[effects(reads: mood)]`)
     // would clear E110 and raise E101 in its place, and an
@@ -129,7 +131,7 @@ fn e110_fix_preserves_the_parsed_assertion_shape() {
     let before_session = session_with("test.ink", src);
     let before_file = before_session.file_id("test.ink").expect("file id");
     let off = u32::try_from(src.find("#@effects").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(before_session.db());
+    let cx = FixCx::new(&before_session);
     let fixes = fixes_at(&cx, before_file, off);
     assert_eq!(fixes.len(), 1);
     let patched = applied(src, &fixes[0]);
@@ -138,7 +140,7 @@ fn e110_fix_preserves_the_parsed_assertion_shape() {
     let after_session = session_with("test.ink", &patched);
     let after_file = after_session.file_id("test.ink").expect("file id");
 
-    let before_hir = before_session.db().hir(before_file).expect("hir before");
+    let before_hir = before_session.hir(before_file).expect("hir before");
     let before_assertion = before_hir
         .knots
         .iter()
@@ -150,7 +152,7 @@ fn e110_fix_preserves_the_parsed_assertion_shape() {
     );
     let before_assertion = before_assertion.expect("just asserted above");
 
-    let after_hir = after_session.db().hir(after_file).expect("hir after");
+    let after_hir = after_session.hir(after_file).expect("hir after");
     let after_assertion = after_hir
         .knots
         .iter()
@@ -198,7 +200,7 @@ fn e110_round_trips_every_argument_shape_through_the_real_grammar() {
         let before_session = session_with("test.ink", &src);
         let before_file = before_session.file_id("test.ink").expect("file id");
         let off = u32::try_from(src.find("#@effects").expect("cursor site")).expect("fits");
-        let cx = FixCx::new(before_session.db());
+        let cx = FixCx::new(&before_session);
         let fixes = fixes_at(&cx, before_file, off);
         assert_eq!(
             fixes.len(),
@@ -212,7 +214,7 @@ fn e110_round_trips_every_argument_shape_through_the_real_grammar() {
             "{legacy_args}: the fix must actually change the source"
         );
 
-        let before_hir = before_session.db().hir(before_file).expect("hir before");
+        let before_hir = before_session.hir(before_file).expect("hir before");
         let before_assertion = before_hir
             .knots
             .iter()
@@ -226,13 +228,10 @@ fn e110_round_trips_every_argument_shape_through_the_real_grammar() {
 
         let after_session = session_with("test.ink", &patched);
         let after_file = after_session.file_id("test.ink").expect("file id");
-        let diags = after_session
-            .db()
-            .diagnostics(after_file)
-            .expect("diagnostics");
+        let diags = after_session.diagnostics(after_file).expect("diagnostics");
         assert!(diags.is_empty(), "{legacy_args}: {diags:?}");
 
-        let after_hir = after_session.db().hir(after_file).expect("hir after");
+        let after_hir = after_session.hir(after_file).expect("hir after");
         let after_assertion = after_hir
             .knots
             .iter()
@@ -269,7 +268,7 @@ fn e110_fix_preserves_the_analyzers_inferred_effect_row() {
     let before_session = session_with("test.ink", src);
     let before_file = before_session.file_id("test.ink").expect("file id");
     let off = u32::try_from(src.find("#@effects").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(before_session.db());
+    let cx = FixCx::new(&before_session);
     let fixes = fixes_at(&cx, before_file, off);
     assert_eq!(fixes.len(), 1);
     let patched = applied(src, &fixes[0]);
@@ -278,7 +277,7 @@ fn e110_fix_preserves_the_analyzers_inferred_effect_row() {
     let after_session = session_with("test.ink", &patched);
     let after_file = after_session.file_id("test.ink").expect("file id");
 
-    let before_index = before_session.db().symbol_index();
+    let before_index = before_session.symbol_index();
     let before_def = before_index
         .symbols
         .values()
@@ -286,12 +285,11 @@ fn e110_fix_preserves_the_analyzers_inferred_effect_row() {
         .expect("greet is a known knot")
         .id;
     let before_row = before_session
-        .db()
         .effects(before_def)
         .expect("greet has an inferred effect row before the fix");
     let before_view = crate::effects::EffectRowView::from_row(&before_row, &before_index);
 
-    let after_index = after_session.db().symbol_index();
+    let after_index = after_session.symbol_index();
     let after_def = after_index
         .symbols
         .values()
@@ -299,7 +297,6 @@ fn e110_fix_preserves_the_analyzers_inferred_effect_row() {
         .expect("greet is still a known knot")
         .id;
     let after_row = after_session
-        .db()
         .effects(after_def)
         .expect("greet has an inferred effect row after the fix");
     let after_view = crate::effects::EffectRowView::from_row(&after_row, &after_index);
@@ -327,7 +324,7 @@ fn e110_ink_stitch_leading_run_rewrites_too() {
     let session = session_with("test.ink", src);
     let file = session.file_id("test.ink").expect("file id");
     let off = u32::try_from(src.find("#@effects").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let fixes = fixes_at(&cx, file, off);
     assert_eq!(
         fixes.len(),
@@ -343,7 +340,7 @@ fn e110_ink_stitch_leading_run_rewrites_too() {
 
     let after = session_with("test.ink", &patched);
     let after_file = after.file_id("test.ink").expect("file id");
-    let diags = after.db().diagnostics(after_file).expect("diagnostics");
+    let diags = after.diagnostics(after_file).expect("diagnostics");
     assert!(
         diags.iter().all(|d| d.code != DiagnosticCode::E110),
         "{diags:?}"
@@ -360,7 +357,7 @@ fn e110_ink_top_level_stitch_rewrites_too() {
     let session = session_with("test.ink", src);
     let file = session.file_id("test.ink").expect("file id");
     let off = u32::try_from(src.find("#@effects").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let fixes = fixes_at(&cx, file, off);
     assert_eq!(
         fixes.len(),
@@ -376,7 +373,7 @@ fn e110_ink_top_level_stitch_rewrites_too() {
 
     let after = session_with("test.ink", &patched);
     let after_file = after.file_id("test.ink").expect("file id");
-    let diags = after.db().diagnostics(after_file).expect("diagnostics");
+    let diags = after.diagnostics(after_file).expect("diagnostics");
     assert!(
         diags.iter().all(|d| d.code != DiagnosticCode::E110),
         "{diags:?}"
@@ -394,7 +391,7 @@ fn e110_no_fix_for_a_malformed_clause() {
     let session = session_with("test.ink", &src);
     let file = session.file_id("test.ink").expect("file id");
     let off = u32::try_from(src.find("#@effects").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     assert!(fixes_at(&cx, file, off).is_empty());
 }
 
@@ -408,7 +405,7 @@ fn e110_no_fix_for_a_dynamic_tag() {
     let session = session_with("test.ink", &src);
     let file = session.file_id("test.ink").expect("file id");
     let off = u32::try_from(src.find("#@effects").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     assert!(fixes_at(&cx, file, off).is_empty());
 }
 
@@ -420,6 +417,6 @@ fn e110_no_fix_for_a_bare_tag_with_no_arguments() {
     let session = session_with("test.ink", &src);
     let file = session.file_id("test.ink").expect("file id");
     let off = u32::try_from(src.find("#@effects").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     assert!(fixes_at(&cx, file, off).is_empty());
 }

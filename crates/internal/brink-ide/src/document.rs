@@ -183,9 +183,9 @@ mod tests {
             src.push_str(&i.to_string());
             src.push_str(" ===\ntext\n-> END\n");
         }
-        let mut session = crate::session::IdeSession::new();
-        session.update_and_analyze("test.ink", src);
-        let analysis = session.analysis().expect("analysis");
+        let mut session = brink_db::ProjectDb::new();
+        session.set_file("test.ink", src);
+        let analysis = session.analysis();
         let found = super::workspace_symbols(std::iter::once(analysis), "knot_");
         assert_eq!(found.len(), 40);
         let starts: Vec<_> = found.iter().map(|s| (s.file.0, s.range.start())).collect();

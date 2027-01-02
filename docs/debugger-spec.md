@@ -108,7 +108,7 @@ consequences that are part of the spelling, not incidental to it:
 
 **RULED 2026-08-28 (#3229) — "studio compiles" means a PER-SESSION flag.**
 The editor session owns a `emit_debug_info` toggle
-(`IdeSession::set_emit_debug_info`, reaching the studio as
+(`OptionOverrides::debug_info`, reaching the studio as
 `EditorSession::set_debug_info_enabled` / `@brink-lang/web`'s
 `setDebugInfoEnabled`). A host turns it **on for the session it is about to
 debug and off when that session ends**; it is not a project property and

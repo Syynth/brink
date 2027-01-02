@@ -74,6 +74,7 @@ impl ProjectDb {
             None,
             None,
             None,
+            BTreeSet::new(),
         );
         Self {
             salsa,
@@ -129,6 +130,7 @@ impl ProjectDb {
             self.project.dialect(&self.salsa).clone(),
             self.project.native_root(&self.salsa).clone(),
             self.project.ink_root(&self.salsa).clone(),
+            self.project.left_out(&self.salsa).clone(),
         );
         Self {
             files: (files.iter())
@@ -319,14 +321,15 @@ impl ProjectDb {
         included_files_query(&self.salsa, self.project)
     }
 
-    /// Whether the file's text can't be parsed without errors.
+    /// Whether the file's text can't be parsed without errors. Doesn't parse the
+    /// whole file again when one knot changed.
     pub(crate) fn has_syntax_errors(&self, id: FileId) -> bool {
-        if self.is_native(id) {
-            self.parse_native(id)
-                .is_some_and(|p| !p.errors().is_empty())
-        } else {
-            self.parse(id).is_some_and(|p| !p.errors().is_empty())
-        }
+        let Some(file) = self.files.get(&id) else {
+            return false;
+        };
+        let lowered = crate::queries::raw_lowered_query(&self.salsa, *file);
+        let mut problems = lowered.diagnostics.iter();
+        problems.any(|problem| problem.code == brink_ir::DiagnosticCode::E037)
     }
 
     /// Have no compile entry point.
@@ -357,7 +360,7 @@ impl ProjectDb {
     /// Register (or clear) the screenplay dialect config (#3064 B1).
     /// UNGUARDED like `set_analysis_options` — the salsa write stamps the
     /// revision unconditionally, so callers guard against no-op writes
-    /// (`IdeSession::set_dialect` does).
+    /// (`LiveProject` does).
     pub fn set_dialect(&mut self, dialect: Option<brink_ir::DialogueDialect>) {
         self.project.set_dialect(&mut self.salsa).to(dialect);
     }
@@ -446,8 +449,8 @@ impl ProjectDb {
     }
 
     /// The file's assembled, identity-joined projection (#3064 B2) — the
-    /// per-segment memoized replacement for `IdeSession`'s retired
-    /// wipe-on-every-edit projection cache. `None` for an unknown id.
+    /// per-segment memoized replacement for a cache that
+    /// every edit wiped. `None` for an unknown id.
     pub fn projection(&self, id: FileId) -> Option<Arc<brink_ir::hir::projection::Projection>> {
         let file = *self.files.get(&id)?;
         Some(Arc::clone(
@@ -645,6 +648,14 @@ impl ProjectDb {
         let mut ids: Vec<_> = self.files.keys().copied().collect();
         ids.sort_by_key(|id| id.0);
         ids.into_iter()
+    }
+
+    /// Set which `.brink` files aren't part of a story with a `.brink` main file,
+    /// which has all the others.
+    pub(crate) fn set_left_out(&mut self, files: BTreeSet<FileId>) {
+        if *self.project.left_out(&self.salsa) != files {
+            self.project.set_left_out(&mut self.salsa).to(files);
+        }
     }
 
     /// Return file IDs in topological include order (included files before
@@ -1054,13 +1065,7 @@ impl ProjectDb {
     ///
     /// A db-driven compile picks these up through
     /// [`symbol_index_diagnostics`](Self::symbol_index_diagnostics), which
-    /// folds them in. A caller that instead runs
-    /// [`brink_analyzer::analyze_with_modules`] outside the db (the LSP's
-    /// background pass, `IdeSession`'s editor analysis) gets only the
-    /// analyzer's own diagnostics, so before issue #1553 the collision was
-    /// silently dropped on every editor surface. Such callers must snapshot
-    /// this alongside [`module_map`](Self::module_map) and extend their
-    /// result with the entries belonging to their file set.
+    /// folds them in.
     pub fn module_map_diagnostics(&self) -> &[Diagnostic] {
         &module_map_query(&self.salsa, self.project).1
     }

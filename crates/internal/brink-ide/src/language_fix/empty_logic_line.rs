@@ -2,13 +2,15 @@
 
 use super::*;
 use crate::fix::fixes_at;
-use crate::session::IdeSession;
+use brink_db::ProjectDb;
 
-fn ink_session(src: &str) -> IdeSession {
-    let mut session = IdeSession::new();
-    session.set_language_dialect(brink_db::Dialect::Brink);
-    session.update_source("test.ink", src.to_string());
-    session.update_and_analyze("test.ink", src.to_string());
+fn ink_session(src: &str) -> ProjectDb {
+    let mut session = ProjectDb::new();
+    session.set_analysis_options(brink_db::AnalysisOptions {
+        dialect: brink_db::Dialect::Brink,
+        ..brink_db::AnalysisOptions::default()
+    });
+    session.set_file("test.ink", src.to_string());
     session
 }
 
@@ -32,7 +34,7 @@ fn e014_drops_the_bare_tilde_line() {
     let session = ink_session(src);
     let file = session.file_id("test.ink").expect("file id");
     let off = u32::try_from(src.find("~\n").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let fixes = fixes_at(&cx, file, off);
     assert_eq!(
         fixes.len(),
@@ -54,14 +56,14 @@ fn e014_reanalysis_clears_the_diagnostic() {
     let session = ink_session(src);
     let file = session.file_id("test.ink").expect("file id");
     let off = u32::try_from(src.find("~\n").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let fixes = fixes_at(&cx, file, off);
     assert_eq!(fixes.len(), 1);
     let patched = applied(src, &fixes[0]);
 
     let after = ink_session(&patched);
     let after_file = after.file_id("test.ink").expect("file id");
-    let diags = after.db().diagnostics(after_file).expect("diagnostics");
+    let diags = after.diagnostics(after_file).expect("diagnostics");
     assert!(
         diags.iter().all(|d| d.code != DiagnosticCode::E014),
         "{diags:?}"
@@ -77,7 +79,7 @@ fn e014_drops_an_indented_bare_tilde_inside_a_choice() {
     let session = ink_session(src);
     let file = session.file_id("test.ink").expect("file id");
     let off = u32::try_from(src.find("~\n").expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let fixes = fixes_at(&cx, file, off);
     assert_eq!(
         fixes.len(),
@@ -101,7 +103,7 @@ fn e014_drops_a_bare_tilde_at_eof_with_no_trailing_newline() {
     let session = ink_session(src);
     let file = session.file_id("test.ink").expect("file id");
     let off = u32::try_from(src.find('~').expect("cursor site")).expect("fits");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let fixes = fixes_at(&cx, file, off);
     assert_eq!(fixes.len(), 1);
     assert_eq!(applied(src, &fixes[0]), "Hello.\n");
@@ -120,15 +122,11 @@ fn e014_no_fix_when_temp_decl_is_missing_its_identifier() {
     let src = "=== main ===\n~ temp = 5\n-> DONE\n";
     let session = ink_session(src);
     let file = session.file_id("test.ink").expect("file id");
-    let diags = session
-        .db()
-        .diagnostics(file)
-        .expect("diagnostics")
-        .to_vec();
+    let diags = session.diagnostics(file).expect("diagnostics").to_vec();
     let found = diags.iter().find(|d| d.code == DiagnosticCode::E014);
     assert!(found.is_some(), "expected an E014 diagnostic: {diags:?}");
     let target = found.expect("just asserted above");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let offered = crate::fix::fixes_for(&cx, target);
     assert!(
         offered.is_empty(),
@@ -145,15 +143,11 @@ fn e014_no_fix_when_assignment_is_missing_its_value() {
     let src = "VAR score = 0\n=== main ===\n~ score =\n-> DONE\n";
     let session = ink_session(src);
     let file = session.file_id("test.ink").expect("file id");
-    let diags = session
-        .db()
-        .diagnostics(file)
-        .expect("diagnostics")
-        .to_vec();
+    let diags = session.diagnostics(file).expect("diagnostics").to_vec();
     let found = diags.iter().find(|d| d.code == DiagnosticCode::E014);
     assert!(found.is_some(), "expected an E014 diagnostic: {diags:?}");
     let target = found.expect("just asserted above");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let offered = crate::fix::fixes_for(&cx, target);
     assert!(
         offered.is_empty(),
@@ -167,21 +161,19 @@ fn no_fix_on_native_even_for_its_own_malformed_e014_shape() {
     // Native's own `E014` sites are all malformed-partial (missing
     // name/place/value on `let`/`assign`/`for`) . A content-ground `~ let`
     // with a missing name is one of them.
-    let mut session = IdeSession::new();
-    session.set_language_dialect(brink_db::Dialect::Brink);
+    let mut session = ProjectDb::new();
+    session.set_analysis_options(brink_db::AnalysisOptions {
+        dialect: brink_db::Dialect::Brink,
+        ..brink_db::AnalysisOptions::default()
+    });
     let src = "flow main() {\n  ~ let = 5\n}\n";
-    session.update_source("test.brink", src.to_string());
-    session.update_and_analyze("test.brink", src.to_string());
+    session.set_file("test.brink", src.to_string());
     let file = session.file_id("test.brink").expect("file id");
-    let diags = session
-        .db()
-        .diagnostics(file)
-        .expect("diagnostics")
-        .to_vec();
+    let diags = session.diagnostics(file).expect("diagnostics").to_vec();
     let found = diags.iter().find(|d| d.code == DiagnosticCode::E014);
     assert!(found.is_some(), "expected an E014 diagnostic: {diags:?}");
     let target = found.expect("just asserted above");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let offered = crate::fix::fixes_for(&cx, target);
     assert!(
         offered.is_empty(),
@@ -200,15 +192,11 @@ fn e014_no_fix_when_the_bare_tilde_carries_a_trailing_line_comment() {
     let src = "VAR score = 0\nHello.\n~ // TODO: bump the score here\nScore is {score}.\n-> DONE\n";
     let session = ink_session(src);
     let file = session.file_id("test.ink").expect("file id");
-    let diags = session
-        .db()
-        .diagnostics(file)
-        .expect("diagnostics")
-        .to_vec();
+    let diags = session.diagnostics(file).expect("diagnostics").to_vec();
     let found = diags.iter().find(|d| d.code == DiagnosticCode::E014);
     assert!(found.is_some(), "expected an E014 diagnostic: {diags:?}");
     let target = found.expect("just asserted above");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let offered = crate::fix::fixes_for(&cx, target);
     assert!(
         offered.is_empty(),
@@ -228,15 +216,11 @@ fn e014_no_fix_when_the_bare_tilde_carries_a_multiline_block_comment() {
     let src = "VAR score = 0\nHello.\n~ /* keep\n   this note\n   please */\nScore is {score}.\n-> DONE\n";
     let session = ink_session(src);
     let file = session.file_id("test.ink").expect("file id");
-    let diags = session
-        .db()
-        .diagnostics(file)
-        .expect("diagnostics")
-        .to_vec();
+    let diags = session.diagnostics(file).expect("diagnostics").to_vec();
     let found = diags.iter().find(|d| d.code == DiagnosticCode::E014);
     assert!(found.is_some(), "expected an E014 diagnostic: {diags:?}");
     let target = found.expect("just asserted above");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let offered = crate::fix::fixes_for(&cx, target);
     assert!(
         offered.is_empty(),
@@ -256,15 +240,11 @@ fn e014_no_fix_for_a_malformed_block_statement_temp_decl() {
     let src = "VAR score = 0\n=== main ===\n~ {\n  temp = 5\n}\nScore is {score}.\n-> DONE\n";
     let session = ink_session(src);
     let file = session.file_id("test.ink").expect("file id");
-    let diags = session
-        .db()
-        .diagnostics(file)
-        .expect("diagnostics")
-        .to_vec();
+    let diags = session.diagnostics(file).expect("diagnostics").to_vec();
     let found = diags.iter().find(|d| d.code == DiagnosticCode::E014);
     assert!(found.is_some(), "expected an E014 diagnostic: {diags:?}");
     let target = found.expect("just asserted above");
-    let cx = FixCx::new(session.db());
+    let cx = FixCx::new(&session);
     let offered = crate::fix::fixes_for(&cx, target);
     assert!(
         offered.is_empty(),

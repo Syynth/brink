@@ -66,7 +66,7 @@ use crate::editor_dto::explain_match_to_js;
 // successfully compiled snapshot of this file, so `matched_element_kind`
 // below only *reads* that, never re-derives anything.
 //
-// This is a live read, not a stored snapshot: `self.session.db().hir(..)`
+// This is a live read, not a stored snapshot: `self.project.db().hir(..)`
 // (`brink-db`'s `ProjectDb::hir`) is a salsa query recomputed off the
 // current revision — the same revision `self.source_of` reads text from —
 // and `EditorSession::update_file` re-analyzes synchronously on every edit
@@ -133,7 +133,7 @@ impl EditorSession {
             return "null".to_owned();
         };
 
-        let projection = self.session.db().conventions_projection();
+        let projection = self.project.db().conventions_projection();
         // Issue #2351: when this exact line CST-parses to one of the five
         // claim-candidate shapes `brink_frontend_native::element::candidate`
         // recognizes (`CUE`, `COMPACT_CUE`, `PARENTHETICAL`,
@@ -189,7 +189,7 @@ impl EditorSession {
     /// [`brink_source_info::nearest_element_candidate`] recognizes, or an `.ink` file,
     /// which has no such shapes.
     fn claim_candidate_node_at(&self, path: &str, probe_offset: u32) -> Option<SyntaxNode> {
-        let db = self.session.db();
+        let db = self.project.db();
         let file_id = db.file_id(path)?;
         if !db.is_native(file_id) {
             return None;
@@ -220,7 +220,7 @@ impl EditorSession {
             // a line no handler claims — so a miss has no kind to report.
             return None;
         };
-        let db = self.session.db();
+        let db = self.project.db();
         let file_id = db.file_id(path)?;
         let hir = db.hir(file_id)?;
         let line_range = TextRange::new(
@@ -266,19 +266,8 @@ fn line_containing(source: &str, offset: u32) -> (u32, &str) {
 mod tests {
     use super::EditorSession;
 
-    /// Fixture for the conventions-reaches-the-editor tests below. Until
-    /// issue #1880 landed, `brink_ide::session::IdeSession::analysis_options`
-    /// hardcoded `conventions: None` on every call, so
-    /// `self.session.db().conventions_projection()` — what
-    /// `explain_match_impl` reads — was **always empty** for every project
-    /// configured the only way an embedder can: `apply_project_config`/
-    /// `discover_project_config`. That blocked the *editor* path for
-    /// anything built on `ConventionsProjection` (the `E169` diagnostic
-    /// included) even though the query itself was already proven correct
-    /// against real project data at the `brink-db`/`brink-ir` layer
-    /// (`crates/internal/brink-db/tests/integration/issue_2111_conventions_projection.rs`,
-    /// `brink-source-info`'s own `explain` unit tests) — #1880 is what threads
-    /// the pointer the rest of the way through `IdeSession`.
+    /// Fixture for the tests that a project's `conventions` reach the editor
+    /// through `apply_project_config`/`discover_project_config` (#1880).
     const CONVENTIONS: &str = "\
 struct Cue {
   speaker: string,
@@ -658,13 +647,13 @@ flow main() {
     }
 
     /// Issue #2352's own reachability proof, through the real
-    /// `EditorSession` → `IdeSession` → `ProjectDb` road (not a hand-built
+    /// `EditorSession` → `LiveProject` → `ProjectDb` road (not a hand-built
     /// `ConventionsProjection::from_decls` unit test — those live in
     /// `brink-ir`, see `hir::types::conventions_projection_tests` and
     /// `brink-db`'s `issue_2111_conventions_projection.rs`). Before this
     /// issue's fix, `ConventionsProjection` had no `dispatch` field at all —
     /// a `@[element(args = "…")]` handler was structurally invisible to
-    /// every editor surface reading `self.session.db().conventions_projection()`,
+    /// every editor surface reading `self.project.db().conventions_projection()`,
     /// this crate's own read included. This is the row's existence,
     /// reachable exactly the way `explain_match_impl` itself reaches the
     /// projection.
@@ -681,7 +670,7 @@ flow main() {
     #[test]
     fn the_projection_reaches_a_declared_bang_dispatch_handler_through_editor_session() {
         let s = session_with_declared_bang_dispatch();
-        let projection = s.session.db().conventions_projection();
+        let projection = s.project.db().conventions_projection();
         assert!(
             projection.entries.is_empty(),
             "no @[convention] handler was declared: {projection:?}"

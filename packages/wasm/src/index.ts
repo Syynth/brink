@@ -590,6 +590,10 @@ export class EditorSessionHandle {
    * "brink extension" diagnostic — a `brink`-dialect project no longer shows
    * permanent spurious `E051` on valid extension syntax. Re-analyzes
    * immediately (like `setExternalCheck`/`setSemanticTypeCheck`).
+   *
+   * This is for a project without a `brink.toml`. One that is there has to say
+   * the same. If it doesn't, the file is used, the difference is among
+   * {@link getConfiguredWarnings}, and {@link compileProject} fails.
    */
   setLanguageDialect(value: "brink" | "strict-ink"): void {
     this.bump();
@@ -600,10 +604,10 @@ export class EditorSessionHandle {
    * Set the TM-3 typed-mode policy (docs/typed-mode-spec.md §1, #660):
    * `"strict"` or `"gradual"`. Never calling this keeps the dialect-keyed
    * default (NS-A9, 2026-07-19): `"brink"` sessions resolve `strict`,
-   * `"strict-ink"` sessions resolve `gradual`; an explicit call — or a
-   * `types` field applied via `applyProjectConfig` — always wins over that
-   * default. An unrecognized value is ignored (the resolved policy is
-   * unchanged). Mirrors `setLanguageDialect` exactly.
+   * `"strict-ink"` sessions resolve `gradual`. As with
+   * {@link setLanguageDialect}, a `brink.toml` that says something else is used
+   * instead. An unrecognized value is ignored (the resolved policy is
+   * unchanged).
    * `"strict"` requires `setLanguageDialect("brink")` to also be in effect,
    * or the compile/analysis surface a single project-level `E064`
    * config-error diagnostic instead of running the normal passes (the
@@ -629,12 +633,8 @@ export class EditorSessionHandle {
    * Access API, a bundler import, …) without ever loading it into the
    * session, and just want that text applied.
    *
-   * Call this once, right after construction, before any explicit
-   * {@link setLanguageDialect}/{@link setTypePolicy} call — an explicit
-   * call always overrides the file for `dialect`/`types` (matches the
-   * CLI's `--dialect`/`--types` flag precedence: the file is the default,
-   * code wins). `[lints]`/`deny-warnings` has its own explicit-API
-   * override tier too (#1417): {@link setLintOverrides}/
+   * The file decides `dialect` and `types` (see {@link setLanguageDialect}).
+   * `[lints]`/`deny-warnings` can be overridden (#1417): {@link setLintOverrides}/
    * {@link setDenyWarningsOverride} always win over whatever this call
    * resolves from the file, in either call order. Re-analyzes immediately
    * for whichever field the file sets — including `[lints]`, which can
@@ -677,13 +677,8 @@ export class EditorSessionHandle {
    * Returns `[]` when no `brink.toml` is found anywhere from `entry`'s
    * directory up to the tree root, never a thrown error. Whatever an earlier
    * `brink.toml` had set then goes back to its default (#2332). Otherwise
-   * applies and re-analyzes exactly like {@link applyProjectConfig}: an
-   * explicit {@link setLanguageDialect}/{@link setTypePolicy} call still wins
-   * over the file, and the returned array carries the same
-   * unrecognized-key/lint-code warning strings. The `[lints]`/`deny-warnings`
-   * override tier too (#1417): {@link setLintOverrides}/
-   * {@link setDenyWarningsOverride} still win over whatever this call
-   * resolves from the file. Throws only on malformed TOML or a recognized
+   * applies and re-analyzes exactly like {@link applyProjectConfig}, with the
+   * same warnings. The folder the file is in is the project's. Throws only on malformed TOML or a recognized
    * key with an invalid value.
    */
   discoverProjectConfig(entry: string): string[] {
@@ -693,8 +688,8 @@ export class EditorSessionHandle {
   }
 
   /**
-   * The `[project] entry` value from the most recently applied
-   * `brink.toml` (issue #2331, ruled 2026-08-07 "`[project] entry` beats
+   * The file that `[project] entry` names in the most recently applied
+   * `brink.toml`, as a path of this session (issue #2331, ruled 2026-08-07 "`[project] entry` beats
    * `mountStudio`'s `entryFile`") — `null` when no `brink.toml` was found,
    * or one was found that doesn't set `entry`. Call this after
    * {@link discoverProjectConfig}/{@link applyProjectConfig}; per the

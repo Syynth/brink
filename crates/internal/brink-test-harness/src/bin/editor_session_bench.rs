@@ -1,8 +1,8 @@
 //! Editor-session memory profiling harness (#529).
 //!
 //! Drives a long, deterministic, editor-style session through a single
-//! long-lived [`ProjectDb`] — the same object `brink-lsp` and `brink-ide`'s
-//! `IdeSession` keep alive across edits (see `compile_bench`, #498) — and
+//! long-lived [`ProjectDb`] — the same object a
+//! `LiveProject` keeps alive across edits (see `compile_bench`, #498) — and
 //! reports salsa memo-table/heap growth per query kind at fixed checkpoints.
 //!
 //! This is the measurement half of the scripting-substrate spec's §8 risk

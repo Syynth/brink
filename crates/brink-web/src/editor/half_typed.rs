@@ -65,8 +65,8 @@ impl Town {
 
     /// Each error in `file`, with the text it is at.
     fn errors(&self, file: &str, source: &str) -> Vec<(String, String)> {
-        let id = self.session.session.file_id(file).expect("is loaded");
-        let diagnostics = self.session.session.db().diagnostics(id);
+        let id = self.session.project.db().file_id(file).expect("is loaded");
+        let diagnostics = self.session.project.db().diagnostics(id);
         diagnostics
             .into_iter()
             .flatten()

@@ -107,10 +107,9 @@ impl EditorSession {
     /// keyed by code, and a code absent from `[fix]` would fall through to
     /// its tier default and stay batchable.
     ///
-    /// [`FixPolicy::from_table`] reads the table.
+    /// [`FixPolicy::of`] reads the table.
     fn fix_policy(&self, ceiling: Option<ConfigFixPolicy>) -> Option<FixPolicy> {
-        (ceiling != Some(ConfigFixPolicy::Off))
-            .then(|| FixPolicy::from_table(&self.session.project_settings().fix, ceiling))
+        (ceiling != Some(ConfigFixPolicy::Off)).then(|| FixPolicy::of(&self.project, ceiling))
     }
 
     /// Every diagnostic code this project's `[lints]` table suppresses
@@ -126,8 +125,7 @@ impl EditorSession {
     ///
     /// See [`brink_ide::fix::hidden_codes`].
     pub(super) fn suppressed_codes(&self) -> Vec<DiagnosticCode> {
-        let options = self.session.analysis_options();
-        brink_ide::fix::hidden_codes(&options.lints)
+        brink_ide::fix::hidden_codes(&self.project.settings().options.lints)
     }
 
     /// Turn a caller's `FixSelectJs` into a [`Select`] plus the policy to
@@ -165,7 +163,7 @@ impl EditorSession {
             // A path the session never loaded selects nothing — `in_file`
             // would otherwise be dropped and the request would silently
             // widen to the whole compilation.
-            let Some(file) = self.session.file_id(path) else {
+            let Some(file) = self.project.db().file_id(path) else {
                 return FixRequest::Invalid("the fix selection names a file that is not loaded");
             };
             select = select.in_file(file);
@@ -181,7 +179,7 @@ impl EditorSession {
     /// withdrawn every `[lints] "allow"` code from the selection, so this
     /// sees exactly what the Problems panel sees (§5).
     fn fix_offers_impl(&self, select: &Select, policy: &FixPolicy) -> Vec<FixOfferJs> {
-        let db = self.session.db();
+        let db = self.project.db();
         let cx = FixCx::new(db);
         let mut out = Vec::new();
         for file in select.files(db) {
@@ -253,7 +251,7 @@ impl EditorSession {
         let FixRequest::Run(select, policy) = self.parse_fix_request(select_json) else {
             return 0;
         };
-        let cx = FixCx::new(self.session.db());
+        let cx = FixCx::new(self.project.db());
         u32::try_from(collect(&cx, &select, &policy).len()).unwrap_or(u32::MAX)
     }
 
@@ -269,7 +267,7 @@ impl EditorSession {
             FixRequest::NothingAdmitted => return empty_report(None),
             FixRequest::Invalid(why) => return empty_report(Some(why.to_owned())),
         };
-        let db = self.session.db();
+        let db = self.project.db();
         let report = fix_all(db, &select, &policy, brink_ide::fix::DEFAULT_MAX_ROUNDS);
         // The fixed project's files have the same ids as this one's.
         let site = |s: &brink_ide::fix::FixSite| FixSiteJs {

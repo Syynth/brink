@@ -166,7 +166,7 @@ impl Default for LineContext {
 
 /// Compute per-line context from the HIR, source text, and the file's
 /// projection (compute once via [`brink_ir::hir::projection::project_hir_structural`]
-/// or take it from [`brink_ir::session::IdeSession::projection`] — identity-joined
+/// or take it from `ProjectDb::projection` — identity-joined
 /// projections work identically; the ids are ignored here).
 ///
 /// Returns one `LineContext` per source line. The `root` syntax node is

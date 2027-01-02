@@ -10,31 +10,12 @@
 //! it. `brink compile` on such a project exits `0`; only the editor
 //! disagreed.
 //!
-//! The root cause (traced live, not guessed): every *native* file's module
-//! is always "declared" (path-derived), so two same-name declarations in
-//! different native modules coexist rather than colliding, exactly like
-//! `std::` vs `story::`. But that used to be switched on for the whole
-//! project at once, and off again the moment the db held even one
-//! non-`.brink` file, including a `brink.toml` — and
-//! `IdeSession`'s real callers (`brink-web`'s `EditorSession`, and
-//! `packages/ink-editor/src/project-session.ts`'s `listFiles`/`updateFile`
-//! loop behind it) load `brink.toml` into the very same session as an
-//! ordinary document, so the Binder can list/edit it. A native project with
-//! its own config file open lost the M-2d exemption entirely: the mounted
-//! std declaration and the project's own collided as an ordinary duplicate,
-//! and the project's later-inserted declaration was dropped — which is what
-//! produced the issue's own reported self-contradiction (`Cue` reported as
-//! both a *duplicate* definition and *undeclared except under `std::`* in
-//! one run: the merge saw two, inserted one, and then a struct-construction
-//! reference to the survivor's std-only copy required an explicit
-//! `use std::…`).
-//!
-//! This test mounts the real stdlib source (not a hand-copied stand-in,
-//! which would drift the moment the preset changes), loads `brink.toml` as
-//! an ordinary document exactly as the editor's file-loading contract does,
-//! and asserts the collision-shaped diagnostics never fire.
+//! A native file's module is always declared by its path, so the same name in two
+//! of them is two declarations. That used to be switched on for the whole project
+//! at once, and off again when the db held any file that isn't `.brink`, such as
+//! an open `brink.toml`.
 
-use brink_ide::session::IdeSession;
+use brink_db::{Change, Found, LiveProject};
 
 /// The project's own conventions module — the SAME three names
 /// (`Cue`/`cue`/`heading`) `std/conventions/screenplay.brink` declares,
@@ -71,21 +52,18 @@ entry = \"story.brink\"
 conventions = \"conventions.brink\"
 ";
 
-/// Builds the session the way the editor's own file-loading contract does:
-/// the mounted stdlib first (mirroring `EditorSession::new`), then every
-/// project file — `brink.toml` included, exactly as
-/// `packages/ink-editor/src/project-session.ts`'s `listFiles`/`updateFile`
-/// loop feeds every discovered path into the session with no source-vs-
-/// config distinction.
-fn session_with_config_document() -> IdeSession {
-    let mut session = IdeSession::new();
-    for (key, text) in brink_environment::stdlib_sources() {
-        session.update_source(key, (*text).to_owned());
-    }
-    session.update_source("brink.toml", BRINK_TOML.to_owned());
-    session.update_source("conventions.brink", CONVENTIONS.to_owned());
-    session.update_and_analyze("story.brink", STORY.to_owned());
-    session
+fn open_project() -> LiveProject {
+    let files = [
+        ("brink.toml", BRINK_TOML),
+        ("conventions.brink", CONVENTIONS),
+        ("story.brink", STORY),
+    ];
+    let mut project = LiveProject::new();
+    project.apply(files.map(|(path, text)| Change::OnDisk {
+        path: path.to_owned(),
+        found: Found::Text(text.to_owned()),
+    }));
+    project
 }
 
 /// The user-visible assertion: no duplicate/undeclared diagnostics fire for
@@ -93,8 +71,8 @@ fn session_with_config_document() -> IdeSession {
 /// declaring the same three names.
 #[test]
 fn project_names_matching_the_mounted_stdlib_preset_do_not_collide() {
-    let session = session_with_config_document();
-    let analysis = session.analysis().expect("analysis");
+    let project = open_project();
+    let analysis = project.db().analysis();
 
     let offending: Vec<&brink_ir::Diagnostic> = analysis
         .diagnostics

@@ -38,10 +38,10 @@ impl EditorSession {
         offset: u32,
         abs_offset: u32,
     ) -> String {
-        let db = self.session.db();
+        let db = self.project.db();
         let files = db
             .file_ids()
-            .filter(|&file| !self.session.is_mounted_std(file))
+            .filter(|&file| !self.project.db().is_library_file(file))
             .filter_map(|file| db.file_path(file));
         let typed = abs_offset.saturating_sub(u32::try_from(start).unwrap_or(u32::MAX));
         let replace_from = Some(offset.saturating_sub(typed));
@@ -83,7 +83,7 @@ impl EditorSession {
     /// The files that declare each name. The index has one file for a name, even
     /// if several declare it.
     fn files_by_name(&self) -> FilesByName<'_> {
-        let db = self.session.db();
+        let db = self.project.db();
         let mut files = FilesByName::new();
         for file in db.file_ids() {
             let Some(manifest) = db.manifest(file) else {
@@ -114,23 +114,22 @@ impl EditorSession {
             return None;
         }
         (declaring.iter().chain([&symbol.file]))
-            .filter_map(|file| self.session.file_path(*file))
+            .filter_map(|file| self.project.db().file_path(*file))
             .min_by_key(|file| include_distance(path, file))
             .map(str::to_owned)
     }
 
     fn completions_impl(&self, path: &str, view: Option<&ViewContext>, offset: u32) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file_id) = self.project.db().file_id(path) else {
             return "[]".to_owned();
         };
-        let (Some(analysis), Some(source)) =
-            (self.session.analysis(), self.session.source(file_id))
-        else {
+        let Some(source) = self.project.db().source(file_id) else {
             return "[]".to_owned();
         };
+        let analysis = self.project.db().analysis();
 
         let abs_offset = self.to_absolute(path, view, offset);
-        let db = self.session.db();
+        let db = self.project.db();
         let (Some((ctx, scope)), Some(rules)) = (
             brink_ide::completion_position(db, file_id, abs_offset as usize),
             db.rules(file_id),
@@ -173,9 +172,10 @@ impl EditorSession {
         // insert the INCLUDE on accept. Reachability includes the current file
         // itself; locals (params/temps) carry no owning importable file.
         let reachable = self
-            .session
+            .project
+            .db()
             .file_id(path)
-            .map(|id| self.session.db().reachable_from(id));
+            .map(|id| self.project.db().reachable_from(id));
 
         // T1e (docs/t1e-spec.md §2, issue #850): `ref` argument ROOT
         // position — completion right after `ref ` narrows to durable
@@ -233,7 +233,7 @@ impl EditorSession {
                     analysis,
                     source,
                     abs_offset as usize,
-                    Some(self.session.host_values()),
+                    Some(&self.host_values),
                 )
                 .into_iter()
                 .map(|v| CompletionItemJs {

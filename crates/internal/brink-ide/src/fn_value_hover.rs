@@ -302,15 +302,15 @@ mod tests {
 
     use super::fn_value_slot_signature;
     use crate::navigation::find_def_at_offset;
-    use crate::session::IdeSession;
+    use brink_db::ProjectDb;
 
     fn signature_at(src: &str, needle: &str) -> Option<String> {
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.ink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.ink", src.to_string());
+        let analysis = session.analysis();
         let hir = session.hir(file_id).expect("hir");
         let pos = u32::try_from(src.find(needle).expect("needle present")).expect("offset");
-        let info = find_def_at_offset(session.db(), analysis, file_id, TextSize::from(pos))?;
+        let info = find_def_at_offset(&session, analysis, file_id, TextSize::from(pos))?;
         fn_value_slot_signature(analysis, hir, info)
     }
 
@@ -322,17 +322,17 @@ mod tests {
     /// aren't fooled by a same-`TextRange` resolution living in a different
     /// file of the project-wide `resolutions` vec.
     fn signature_at_multi(files: &[(&str, &str)], needle: &str) -> Option<String> {
-        let mut session = IdeSession::new();
+        let mut session = ProjectDb::new();
         let mut file_id = None;
         for (path, src) in files {
-            file_id = Some(session.update_and_analyze(path, (*src).to_string()));
+            file_id = Some(session.set_file(path, (*src).to_string()));
         }
         let file_id = file_id.expect("at least one file");
         let (_, last_src) = files.last().expect("at least one file");
-        let analysis = session.analysis().expect("analysis");
+        let analysis = session.analysis();
         let hir = session.hir(file_id).expect("hir");
         let pos = u32::try_from(last_src.find(needle).expect("needle present")).expect("offset");
-        let info = find_def_at_offset(session.db(), analysis, file_id, TextSize::from(pos))?;
+        let info = find_def_at_offset(&session, analysis, file_id, TextSize::from(pos))?;
         fn_value_slot_signature(analysis, hir, info)
     }
 

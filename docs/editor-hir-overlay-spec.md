@@ -107,7 +107,7 @@ rails-only detail.
 ## 4. Architecture (mirrors the existing token pipeline)
 
 ```
-HIR tree (retained per-file in ProjectDb; reachable via IdeSession::hir)
+HIR tree (retained per-file in ProjectDb; reachable via ProjectDb::hir)
    + analysis SymbolIndex (named DefinitionIds) + ResolutionMap (resolved targets)
  → [brink-ide]  project_hir(hir, source, analysis, file) -> Vec<ProjectedSpan>
  → [brink-web]  hir_spans_doc(id) -> JSON (absolute line/UTF-16 positions)

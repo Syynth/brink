@@ -26,14 +26,13 @@ impl EditorSession {
 
 impl EditorSession {
     fn hover_impl(&self, path: &str, view: Option<&ViewContext>, offset: u32) -> String {
-        let Some(file_id) = self.session.file_id(path) else {
+        let Some(file_id) = self.project.db().file_id(path) else {
             return "null".to_owned();
         };
-        let (Some(analysis), Some(source)) =
-            (self.session.analysis(), self.session.source(file_id))
-        else {
+        let Some(source) = self.project.db().source(file_id) else {
             return "null".to_owned();
         };
+        let analysis = self.project.db().analysis();
 
         // Every file in the session, not just the hovered one (#1553):
         // `brink_ide::hover` looks the *definition's* file up in here to
@@ -44,12 +43,12 @@ impl EditorSession {
         // source)` shape the LSP's `NavigationSnapshot` builds, sorted by
         // `FileId`; the wasm session holds one project, so no per-project
         // scoping applies here.
-        let project_files = self.session.db().file_metadata();
+        let project_files = self.project.db().file_metadata();
 
         let abs_offset = self.to_absolute(path, view, offset);
         match brink_ide::hover::hover(
             analysis,
-            self.session.db(),
+            self.project.db(),
             file_id,
             source,
             TextSize::new(abs_offset),
@@ -157,7 +156,7 @@ flow start() {
         session.update_file("main.brink", MAIN);
         assert!(session.set_active_file("main.brink"));
 
-        let analysis = session.session.analysis().expect("analysis");
+        let analysis = session.project.db().analysis();
         assert!(
             !analysis
                 .diagnostics

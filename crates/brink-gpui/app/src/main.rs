@@ -5743,8 +5743,9 @@ mod modes_driven {
         h.dispatch(window, ModeWrite);
         analysed(&mut h, window);
         let (x, y) = text_centre(&mut h, window, "a.ink", "b_knot");
-        h.hover_with(window, x, y, gpui::Modifiers::command());
-        h.click_with(window, x, y, gpui::Modifiers::command());
+        let held = h.read(|cx| gpui::Modifiers::secondary_key(cx));
+        h.hover_with(window, x, y, held);
+        h.click_with(window, x, y, held);
         let arrived = h.settle_until(std::time::Duration::from_secs(2), |h| {
             h.redraw(window);
             section_selection(h, window, "b.ink") == "b_knot"

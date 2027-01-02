@@ -12,7 +12,7 @@
 //! lines are the only ones that carry a `dialect` facet at all, so a plain
 //! ink project ships an empty map and pays nothing.
 
-use brink_ide::session::IdeSession;
+use brink_db::LiveProject;
 use brink_ir::FileId;
 use brink_source_info::line_context::LineContext;
 
@@ -109,11 +109,11 @@ pub fn from_contexts(source: &str, contexts: &[LineContext]) -> Vec<CueLine> {
 /// The file's dialect-classified lines, or an empty vec when no dialect is
 /// registered or the file has none.
 #[must_use]
-pub fn cue_lines(session: &IdeSession, id: FileId) -> Vec<CueLine> {
-    if session.dialect().is_none() {
+pub fn cue_lines(project: &LiveProject, id: FileId) -> Vec<CueLine> {
+    if project.db().dialect_config().is_none() {
         return Vec::new();
     }
-    let (Some(source), Some(contexts)) = (session.db().source(id), session.line_contexts(id))
+    let (Some(source), Some(contexts)) = (project.db().source(id), project.db().line_contexts(id))
     else {
         return Vec::new();
     };

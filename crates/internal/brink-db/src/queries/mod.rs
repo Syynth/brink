@@ -459,6 +459,10 @@ pub(crate) struct ProjectInput {
     /// world — `root_relative_key` returns every path unchanged.
     #[returns(ref)]
     pub ink_root: Option<String>,
+    /// The `.brink` files that a story with a `.brink` main file doesn't have in
+    /// it. It has all the others.
+    #[returns(ref)]
+    pub left_out: BTreeSet<FileId>,
 }
 
 // ─── Layer 1: per-file queries ───────────────────────────────────────
@@ -898,6 +902,7 @@ pub(crate) fn compilation_closure_files(
             .iter()
             .filter(|f| Language::of(f.path(db)) == Language::Native)
             .map(|f| f.file_id(db))
+            .filter(|id| !project.left_out(db).contains(id))
             .collect()
     } else {
         include_graph_query(db, project).topological_order(entry)

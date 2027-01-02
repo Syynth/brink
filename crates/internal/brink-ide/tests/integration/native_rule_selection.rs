@@ -1,7 +1,7 @@
-//! Which diagnostic rules an `IdeSession` runs over **native `.brink`
+//! Which diagnostic rules an `ProjectDb` runs over **native `.brink`
 //! source** (issue #1358).
 //!
-//! `IdeSession`'s editor analysis runs off the db — `snapshot()` clones the
+//! `ProjectDb`'s editor analysis runs off the db — `snapshot()` clones the
 //! inputs and `IdeSnapshot::analyze` calls
 //! `brink_analyzer::analyze_with_modules` — which is what backs
 //! `@brink-lang/web`'s live squiggles. That pure path has no file paths and
@@ -28,8 +28,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use brink_analyzer::AnalysisResult;
+use brink_db::ProjectDb;
 use brink_db::TypePolicy;
-use brink_ide::session::IdeSession;
 use brink_ir::DiagnosticCode;
 
 /// `main.brink` — native source whose `struct` declaration and construction
@@ -53,9 +53,9 @@ flow start() {
 /// A single-file native project, analyzed under the session defaults — no
 /// `set_language_dialect` call, i.e. `Dialect::StrictInk`, which is what a
 /// native mount actually runs under (native carries no dialect opinion).
-fn native_session() -> IdeSession {
-    let mut session = IdeSession::new();
-    session.update_and_analyze("main.brink", MAIN.to_owned());
+fn native_session() -> ProjectDb {
+    let mut session = ProjectDb::new();
+    session.set_file("main.brink", MAIN.to_owned());
     session
 }
 
@@ -68,8 +68,8 @@ fn native_session() -> IdeSession {
 /// (index → resolve → finish) directly: a test fixture over the one
 /// engine's own parts, existing precisely to hold a flag production code
 /// can no longer hold wrong.
-fn ink_arm(session: &IdeSession) -> AnalysisResult {
-    ink_arm_from_db(session, session.db())
+fn ink_arm(session: &ProjectDb) -> AnalysisResult {
+    ink_arm_from_db(session, session)
 }
 
 fn has(result: &AnalysisResult, code: DiagnosticCode) -> bool {
@@ -79,12 +79,12 @@ fn has(result: &AnalysisResult, code: DiagnosticCode) -> bool {
 /// The same non-vacuity guard as `ink_arm`, but for a gate's copy of
 /// the project: the ink arm has to run off the same one the gate did, not the
 /// session's.
-fn ink_arm_from_db(session: &IdeSession, db: &brink_db::ProjectDb) -> AnalysisResult {
+fn ink_arm_from_db(session: &ProjectDb, db: &brink_db::ProjectDb) -> AnalysisResult {
     let opts = session.analysis_options();
     let modules = db.module_map();
     let inputs = db.analysis_inputs();
     let refs: Vec<_> = inputs.iter().map(|(id, hir, m)| (*id, hir, m)).collect();
-    let checks = brink_db::checks_for(brink_db::RuleSet::for_ink(opts.dialect), &opts);
+    let checks = brink_db::checks_for(brink_db::RuleSet::for_ink(opts.dialect), opts);
     let manifest_inputs: Vec<_> = refs.iter().map(|&(id, _hir, m)| (id, m, checks)).collect();
     let (index, mut diagnostics) =
         brink_analyzer::symbol_index_with_modules(&manifest_inputs, modules);
@@ -119,7 +119,7 @@ fn ink_arm_from_db(session: &IdeSession, db: &brink_db::ProjectDb) -> AnalysisRe
 #[test]
 fn native_session_never_runs_the_ink_only_dialect_gate() {
     let session = native_session();
-    let analysis = session.analysis().expect("analysis");
+    let analysis = session.analysis();
 
     assert!(
         has(&ink_arm(&session), DiagnosticCode::E051),
@@ -140,8 +140,11 @@ fn native_session_never_runs_the_ink_only_strict_config_error() {
     // `types = strict` is the *only* policy native source has; `E064`
     // rejects it under a non-`brink` **dialect**, an axis native doesn't
     // carry at all.
-    session.set_type_policy(TypePolicy::Strict);
-    let analysis = session.analysis().expect("analysis");
+    session.set_analysis_options(brink_db::AnalysisOptions {
+        types: Some(TypePolicy::Strict),
+        ..session.analysis_options().clone()
+    });
+    let analysis = session.analysis();
 
     assert!(
         has(&ink_arm(&session), DiagnosticCode::E064),
@@ -159,10 +162,13 @@ fn native_session_never_runs_the_ink_only_strict_config_error() {
 /// file gradually typed.
 #[test]
 fn a_native_file_is_strictly_typed_whatever_types_says() {
-    let mut session = IdeSession::new();
-    session.set_type_policy(TypePolicy::Gradual);
-    session.update_and_analyze("main.brink", "fn f(x) {\n  return x;\n}\n".to_owned());
-    let analysis = session.analysis().expect("analysis");
+    let mut session = ProjectDb::new();
+    session.set_analysis_options(brink_db::AnalysisOptions {
+        types: Some(TypePolicy::Gradual),
+        ..brink_db::AnalysisOptions::default()
+    });
+    session.set_file("main.brink", "fn f(x) {\n  return x;\n}\n".to_owned());
+    let analysis = session.analysis();
 
     assert!(
         !has(&ink_arm(&session), DiagnosticCode::E065),
@@ -181,7 +187,7 @@ fn a_native_file_is_strictly_typed_whatever_types_says() {
 #[test]
 fn the_overlay_gate_uses_the_native_rule_set_too() {
     let session = native_session();
-    let mut db = session.db().copy();
+    let mut db = session.copy();
     db.set_file("main.brink", MAIN.to_owned());
     let result = db.analysis();
 
@@ -201,7 +207,7 @@ fn the_overlay_gate_uses_the_native_rule_set_too() {
 #[test]
 fn the_projection_gate_uses_the_native_rule_set_too() {
     let session = native_session();
-    let mut db = session.db().copy();
+    let mut db = session.copy();
     db.remove_file("main.brink");
     db.set_file("moved/main.brink", MAIN.to_owned());
     let result = db.analysis();
@@ -228,10 +234,10 @@ fn the_projection_gate_uses_the_native_rule_set_too() {
 #[test]
 fn native_session_lets_two_modules_coexist_with_a_same_named_flow() {
     const FLOW: &str = "flow greet() {\n  Hello.\n}\n";
-    let mut session = IdeSession::new();
-    session.update_source("market/barter.brink", FLOW.to_owned());
-    session.update_and_analyze("tavern/chat.brink", FLOW.to_owned());
-    let analysis = session.analysis().expect("analysis");
+    let mut session = ProjectDb::new();
+    session.set_file("market/barter.brink", FLOW.to_owned());
+    session.set_file("tavern/chat.brink", FLOW.to_owned());
+    let analysis = session.analysis();
 
     let greets = analysis
         .index
@@ -249,9 +255,9 @@ fn native_session_lets_two_modules_coexist_with_a_same_named_flow() {
 /// The ink path is untouched: an ink session still gets the ink arm, whole.
 #[test]
 fn an_ink_session_still_gets_the_ink_rule_set() {
-    let mut session = IdeSession::new();
-    session.update_and_analyze("story.ink", "~ x = a[0]\n".to_owned());
-    let analysis = session.analysis().expect("analysis");
+    let mut session = ProjectDb::new();
+    session.set_file("story.ink", "~ x = a[0]\n".to_owned());
+    let analysis = session.analysis();
 
     assert!(
         has(analysis, DiagnosticCode::E051),
@@ -266,10 +272,10 @@ fn an_ink_session_still_gets_the_ink_rule_set() {
 /// rules it isn't written under.
 #[test]
 fn a_mixed_session_falls_back_to_the_ink_rule_set() {
-    let mut session = IdeSession::new();
-    session.update_source("main.brink", MAIN.to_owned());
-    session.update_and_analyze("story.ink", "~ x = a[0]\n".to_owned());
-    let analysis = session.analysis().expect("analysis");
+    let mut session = ProjectDb::new();
+    session.set_file("main.brink", MAIN.to_owned());
+    session.set_file("story.ink", "~ x = a[0]\n".to_owned());
+    let analysis = session.analysis();
 
     assert!(
         has(analysis, DiagnosticCode::E051),

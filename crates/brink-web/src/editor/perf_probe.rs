@@ -192,10 +192,8 @@ fn measure(label: &str, rel: &str) {
     );
 
     // #2885: does salsa memoization survive between two compiles with no
-    // edit in between? `IdeSession::compile` writes `set_analysis_options`
-    // unconditionally; if that write is what dirties the db, the second
-    // compile costs the same as the first and every editor compile is
-    // cold-priced.
+    // edit in between? If not, the second compile costs the same as the first
+    // and every editor compile is cold-priced.
     let probe = session.perf_compile_probe("story.ink");
     println!("  back-to-back compile, no edit between [first_ms, second_ms]: {probe}");
 
@@ -268,12 +266,12 @@ fn what_an_edit_invalidates() {
         // The whole-file ink parse. `line_contexts` does NOT pull this (it
         // goes through the assembled per-segment query, #3064 B3/B5), which
         // is why it stays cheap while its neighbour does not.
-        let file_id = session.session.file_id("story.ink").expect("file id");
-        std::hint::black_box(session.session.db().syntax_tree(file_id));
+        let file_id = session.project.db().file_id("story.ink").expect("file id");
+        std::hint::black_box(session.project.db().syntax_tree(file_id));
         let t2 = crate::perf::now_ms();
-        std::hint::black_box(session.session.analysis());
+        std::hint::black_box(session.project.db().analysis());
         let t3 = crate::perf::now_ms();
-        std::hint::black_box(session.session.host_values());
+        std::hint::black_box(&session.host_values);
         let t4 = crate::perf::now_ms();
         std::hint::black_box(session.inlay_hints_doc(doc, 0, doc_len));
         let t5 = crate::perf::now_ms();
@@ -457,9 +455,9 @@ fn code_actions_decomposition() {
     let n = N as f64;
 
     let src = read(LARGE);
-    let mut session = brink_ide::session::IdeSession::new();
-    session.update_and_analyze("main.ink", src.clone());
-    let file = session.open_file("main.ink").expect("just added");
+    let mut session = EditorSession::new();
+    session.update_file("main.ink", &src);
+    let file = brink_ide::OpenFile::at(&session.project, "main.ink").expect("just added");
 
     let (mut parse_ms, mut fmt_ms, mut whole_ms) = (0.0, 0.0, 0.0);
     for _ in 0..N {
@@ -664,7 +662,7 @@ fn what_the_first_pull_after_an_edit_pays_for() {
         // If the hints' first-call cost is really the inference layer being
         // invalidated, this absorbs it and the hint calls all come back cheap.
         let t0 = crate::perf::now_ms();
-        std::hint::black_box(session.session.db().type_inference());
+        std::hint::black_box(session.project.db().type_inference());
         let t1 = crate::perf::now_ms();
         std::hint::black_box(session.inlay_hints_doc(doc, 0, doc_len));
         let t2 = crate::perf::now_ms();

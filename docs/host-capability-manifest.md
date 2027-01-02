@@ -126,7 +126,7 @@ that source files already use** — no LSP crate; `brink-ide` is the query layer
 | `HostManifest` schema (Rust, serde) + inline `ExternalDoc` | `brink-ir` (next to `SymbolInfo`/`SymbolKind`) |
 | TS mirror of the schema | `@brink/wasm-types` |
 | Parse inline `///` tags → `ExternalDoc` | `brink-ir` HIR lowering (from `EXTERNAL_DECL` trivia) |
-| Register the manifest | host → `EditorSession::set_host_manifest` → `IdeSession`/`ProjectDb` |
+| Register the manifest | host → `EditorSession::set_host_manifest` → `OptionOverrides` of the `LiveProject` |
 | Load it from `brink.toml`'s `[host] manifest` | `brink_environment::load_host_manifest`: `project::open`, `brink ide`, brink-lsp, native studio |
 | Merge both sources, enrich `SymbolInfo`, new diagnostics | `brink_analyzer::analyze` |
 | Surface it (completion/hover/signature/diagnostics + code-action) | `brink-ide` (mostly already reads `index.symbols`) |
@@ -445,7 +445,7 @@ The **Tier 1 + closed Tier 2 MVP** is implemented. What shipped:
   mismatch, E042 closed-domain (enum/range) violation. Literals-only — no false
   positives on dynamic values.
 - **Severity flag** (`ExternalCheckSeverity { Error (default), Off }`) plumbed
-  through `AnalysisOptions`, `IdeSession::set_external_check`,
+  through `AnalysisOptions`, `OptionOverrides::external_check`,
   `EditorSession::set_external_check`, and `brink-compiler::compile_with_options`
   (the "compiler flag" — gated behind the `test-util` feature since #2168;
   production callers go through `brink_compiler::project::compile` instead). `Off`
@@ -467,7 +467,7 @@ The **Tier 1 + closed Tier 2 MVP** is implemented. What shipped:
 - **Tier 3 — dynamic host transport landed (#174):** the `host` value source is
   served from a **push-cache** — `EditorSession::set_host_values(json)` /
   `clear_host_values` take a per-type snapshot (`{ "<type>": [{value,label,detail?}] }`)
-  the attached host pushes; it lives on `IdeSession` (query-time, no re-analyze)
+  the attached host pushes; it lives on `EditorSession` (query-time, no re-analyze)
   and the picker + value-label inlay hints resolve `host`-source types from it
   (empty ⇒ plain literal entry). Studio handle: `EditorSessionHandle.setHostValues`.
 - **Tier 3 — studio `argumentProviders` surface landed (#175):**

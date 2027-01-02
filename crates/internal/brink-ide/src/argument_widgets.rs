@@ -368,7 +368,7 @@ fn literal_value(arg_text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{GroupState, SlotState, argument_widgets};
-    use crate::session::IdeSession;
+    use brink_db::ProjectDb;
     use brink_ir::{
         ArgGroupWidget, BaseType, ExternalKind, HostManifest, ManifestExternal, ManifestParam,
         SemanticTypeDef, TypeRef, ValueItem, ValueSource, WidgetDecl,
@@ -503,14 +503,17 @@ mod tests {
     }
 
     fn sites(src: &str) -> Vec<super::CallWidgetSite> {
-        let mut session = IdeSession::new();
-        session.update_and_analyze("test.ink", src.to_string());
-        session.set_host_manifest(manifest());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        session.set_file("test.ink", src.to_string());
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            host_manifest: Some(manifest()),
+            ..session.analysis_options().clone()
+        });
+        let analysis = session.analysis();
         let file = session.file_id("test.ink").expect("loaded");
         argument_widgets(
             analysis,
-            session.db(),
+            &session,
             file,
             rowan::TextRange::new(0.into(), rowan::TextSize::of(src)),
             None,
@@ -643,10 +646,13 @@ mod tests {
     #[test]
     fn host_sourced_value_list_is_surfaced_from_cache() {
         let src = "EXTERNAL go_region(region)\n~ go_region(\"harbor\")\n-> END\n";
-        let mut session = IdeSession::new();
-        session.update_and_analyze("test.ink", src.to_string());
-        session.set_host_manifest(manifest());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        session.set_file("test.ink", src.to_string());
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            host_manifest: Some(manifest()),
+            ..session.analysis_options().clone()
+        });
+        let analysis = session.analysis();
         let file = session.file_id("test.ink").expect("loaded");
         let range = rowan::TextRange::new(0.into(), rowan::TextSize::of(src));
         let host_values: crate::HostValues = std::collections::HashMap::from([(
@@ -658,7 +664,7 @@ mod tests {
             }],
         )]);
 
-        let with = argument_widgets(analysis, session.db(), file, range, Some(&host_values));
+        let with = argument_widgets(analysis, &session, file, range, Some(&host_values));
         let call = with.iter().find(|c| c.callee == "go_region").expect("call");
         let labels: Vec<_> = call.slots[0]
             .values
@@ -672,7 +678,7 @@ mod tests {
         );
 
         // Without the cache, a `host` value-list surfaces nothing.
-        let without = argument_widgets(analysis, session.db(), file, range, None);
+        let without = argument_widgets(analysis, &session, file, range, None);
         let call = without
             .iter()
             .find(|c| c.callee == "go_region")
@@ -698,24 +704,27 @@ mod tests {
         // manifest only defines a *sibling* type (`actor_id`) — the #1004/
         // #1027 case, reproduced on the argument-widget surface.
         let src = "/// @param id {var_id}\nEXTERNAL get_variable(id)\n~ get_variable(5)\n-> END\n";
-        let mut session = IdeSession::new();
-        session.update_and_analyze("test.ink", src.to_string());
-        session.set_host_manifest(HostManifest {
-            markup: Vec::new(),
-            externals: vec![],
-            types: vec![SemanticTypeDef {
-                name: "actor_id".to_string(),
-                base: BaseType::String,
-                constraint: None,
-                values: None,
-                widget: None,
-            }],
+        let mut session = ProjectDb::new();
+        session.set_file("test.ink", src.to_string());
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            host_manifest: Some(HostManifest {
+                markup: Vec::new(),
+                externals: vec![],
+                types: vec![SemanticTypeDef {
+                    name: "actor_id".to_string(),
+                    base: BaseType::String,
+                    constraint: None,
+                    values: None,
+                    widget: None,
+                }],
+            }),
+            ..session.analysis_options().clone()
         });
-        let analysis = session.analysis().expect("analysis");
+        let analysis = session.analysis();
         let file = session.file_id("test.ink").expect("loaded");
         let sites = argument_widgets(
             analysis,
-            session.db(),
+            &session,
             file,
             rowan::TextRange::new(0.into(), rowan::TextSize::of(src)),
             None,
@@ -752,24 +761,27 @@ mod tests {
 
         let src =
             "/// @param id {actor_id}\nEXTERNAL get_variable(id)\n~ get_variable(5)\n-> END\n";
-        let mut session = IdeSession::new();
-        session.update_and_analyze("test.ink", src.to_string());
-        session.set_host_manifest(HostManifest {
-            markup: Vec::new(),
-            externals: vec![],
-            types: vec![SemanticTypeDef {
-                name: "actor_id".to_string(),
-                base: BaseType::String,
-                constraint: None,
-                values: None,
-                widget: None,
-            }],
+        let mut session = ProjectDb::new();
+        session.set_file("test.ink", src.to_string());
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            host_manifest: Some(HostManifest {
+                markup: Vec::new(),
+                externals: vec![],
+                types: vec![SemanticTypeDef {
+                    name: "actor_id".to_string(),
+                    base: BaseType::String,
+                    constraint: None,
+                    values: None,
+                    widget: None,
+                }],
+            }),
+            ..session.analysis_options().clone()
         });
-        let analysis = session.analysis().expect("analysis");
+        let analysis = session.analysis();
         let file = session.file_id("test.ink").expect("loaded");
         let sites = argument_widgets(
             analysis,
-            session.db(),
+            &session,
             file,
             rowan::TextRange::new(0.into(), rowan::TextSize::of(src)),
             None,
@@ -800,14 +812,17 @@ mod tests {
     // ── The same in `.brink` (#2359) ────────────────────────────────────
 
     fn native_sites(src: &str) -> Vec<super::CallWidgetSite> {
-        let mut session = IdeSession::new();
-        session.update_and_analyze("test.brink", src.to_string());
-        session.set_host_manifest(manifest());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        session.set_file("test.brink", src.to_string());
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            host_manifest: Some(manifest()),
+            ..session.analysis_options().clone()
+        });
+        let analysis = session.analysis();
         let file = session.file_id("test.brink").expect("loaded");
         argument_widgets(
             analysis,
-            session.db(),
+            &session,
             file,
             rowan::TextRange::new(0.into(), rowan::TextSize::of(src)),
             None,

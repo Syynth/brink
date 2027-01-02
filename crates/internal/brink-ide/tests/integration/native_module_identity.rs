@@ -6,7 +6,7 @@
 //! `story::market::barter`) and is always *declared*, so it qualifies
 //! `DefinitionId` identity — unlike the undeclared stem-modules the entire
 //! ink corpus uses, where module-blind and module-aware hashing agree by
-//! construction. `IdeSession`'s analysis therefore has to be fed the db's
+//! construction. `ProjectDb`'s analysis therefore has to be fed the db's
 //! resolved [`brink_analyzer::ModuleMap`]; without it every id it hands to
 //! an IDE feature is a bare-name hash that misses in `db.effects` /
 //! `db.signature` / `db.infer_body`, and hover silently drops the effect
@@ -18,8 +18,8 @@
 //! cannot stand in for it.
 
 use brink_db::Dialect;
+use brink_db::ProjectDb;
 use brink_ide::hover::hover;
-use brink_ide::session::IdeSession;
 use rowan::TextSize;
 
 /// `market/barter.brink` — the definition side of the boundary.
@@ -49,18 +49,21 @@ flow start() {
 /// `AnalysisOptions::default()`), which is not the same code path as the
 /// explicit `Dialect::Brink` one: the dialect gates M-2d coexistence in the
 /// db's `symbol_index_query` and several per-file diagnostic queries.
-fn native_session_with(dialect: Option<Dialect>) -> (IdeSession, brink_ir::FileId) {
-    let mut session = IdeSession::new();
+fn native_session_with(dialect: Option<Dialect>) -> (ProjectDb, brink_ir::FileId) {
+    let mut session = ProjectDb::new();
     if let Some(dialect) = dialect {
-        session.set_language_dialect(dialect);
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            dialect,
+            ..session.analysis_options().clone()
+        });
     }
-    session.update_source("market/barter.brink", BARTER.to_owned());
-    let main = session.update_and_analyze("main.brink", MAIN.to_owned());
+    session.set_file("market/barter.brink", BARTER.to_owned());
+    let main = session.set_file("main.brink", MAIN.to_owned());
     (session, main)
 }
 
 /// A two-file native project under an explicit `Dialect::Brink`.
-fn native_session() -> (IdeSession, brink_ir::FileId) {
+fn native_session() -> (ProjectDb, brink_ir::FileId) {
     native_session_with(Some(Dialect::Brink))
 }
 
@@ -72,8 +75,8 @@ fn native_session() -> (IdeSession, brink_ir::FileId) {
 #[test]
 fn native_analysis_ids_key_the_db_per_def_queries() {
     let (session, _main) = native_session();
-    let analysis = session.analysis().expect("analysis");
-    let db = session.db();
+    let analysis = session.analysis();
+    let db = &session;
 
     let db_index = db.symbol_index();
     for (id, info) in &analysis.index.symbols {
@@ -138,13 +141,13 @@ fn native_cross_file_hover_under_default_dialect() {
 
 /// Hover markdown for the `-> haggle` divert target in `main.brink`, or
 /// `None` if the session has no analysis / the offset yields no hover.
-fn cross_file_hover_content(session: &IdeSession, main_id: brink_ir::FileId) -> Option<String> {
-    let analysis = session.analysis()?;
+fn cross_file_hover_content(session: &ProjectDb, main_id: brink_ir::FileId) -> Option<String> {
+    let analysis = session.analysis();
     let offset = u32::try_from(MAIN.find("haggle\n}")?).ok()?;
-    let files = session.db().file_metadata();
+    let files = session.file_metadata();
     let info = hover(
         analysis,
-        session.db(),
+        session,
         main_id,
         MAIN,
         TextSize::from(offset),

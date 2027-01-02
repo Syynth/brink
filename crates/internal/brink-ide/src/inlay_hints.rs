@@ -203,7 +203,7 @@ mod tests {
     use rowan::{TextRange, TextSize};
 
     use super::{InlayHintKind, inlay_hints};
-    use crate::session::IdeSession;
+    use brink_db::ProjectDb;
 
     #[test]
     fn typed_param_hints_include_type_untyped_keep_colon() {
@@ -218,13 +218,13 @@ mod tests {
 ~ temp y = heal(4)
 -> END
 ";
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.ink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.ink", src.to_string());
+        let analysis = session.analysis();
 
         let hints = inlay_hints(
             analysis,
-            session.db(),
+            &session,
             file_id,
             TextRange::new(TextSize::new(0), TextSize::of(src)),
             None,
@@ -244,38 +244,41 @@ mod tests {
         // `color: hex_color` carries the built-in color widget — the swatch
         // conveys the type, so the inlay shows just `color:` (spec §9).
         let src = "EXTERNAL set_tint(color)\n~ set_tint(\"#FF8800\")\n-> END\n";
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.ink", src.to_string());
-        session.set_host_manifest(HostManifest {
-            markup: Vec::new(),
-            externals: vec![ManifestExternal {
-                name: "set_tint".into(),
-                params: vec![ManifestParam {
-                    name: "color".into(),
-                    ty: TypeRef("hex_color".into()),
-                }],
-                returns: TypeRef::default(),
-                kind: ExternalKind::Effect,
-                doc: None,
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.ink", src.to_string());
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            host_manifest: Some(HostManifest {
+                markup: Vec::new(),
+                externals: vec![ManifestExternal {
+                    name: "set_tint".into(),
+                    params: vec![ManifestParam {
+                        name: "color".into(),
+                        ty: TypeRef("hex_color".into()),
+                    }],
+                    returns: TypeRef::default(),
+                    kind: ExternalKind::Effect,
+                    doc: None,
 
-                widgets: vec![],
-                path: Vec::new(),
-            }],
-            types: vec![SemanticTypeDef {
-                name: "hex_color".into(),
-                base: BaseType::String,
-                constraint: None,
-                values: None,
-                widget: Some(WidgetDecl {
-                    kind: "color".into(),
-                }),
-            }],
+                    widgets: vec![],
+                    path: Vec::new(),
+                }],
+                types: vec![SemanticTypeDef {
+                    name: "hex_color".into(),
+                    base: BaseType::String,
+                    constraint: None,
+                    values: None,
+                    widget: Some(WidgetDecl {
+                        kind: "color".into(),
+                    }),
+                }],
+            }),
+            ..session.analysis_options().clone()
         });
-        let analysis = session.analysis().expect("analysis");
+        let analysis = session.analysis();
 
         let hints = inlay_hints(
             analysis,
-            session.db(),
+            &session,
             file_id,
             TextRange::new(TextSize::new(0), TextSize::of(src)),
             None,
@@ -299,49 +302,52 @@ EXTERNAL set_switch(id, on)
 ~ set_switch(9, false)
 -> END
 ";
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.ink", src.to_string());
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.ink", src.to_string());
         // set_switch(id: switch_id, on: bool); switch_id maps "5" -> "HarborGate".
-        session.set_host_manifest(HostManifest {
-            markup: Vec::new(),
-            externals: vec![ManifestExternal {
-                name: "set_switch".into(),
-                params: vec![
-                    ManifestParam {
-                        name: "id".into(),
-                        ty: TypeRef("switch_id".into()),
-                    },
-                    ManifestParam {
-                        name: "on".into(),
-                        ty: TypeRef("bool".into()),
-                    },
-                ],
-                returns: TypeRef::default(),
-                kind: ExternalKind::Effect,
-                doc: None,
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            host_manifest: Some(HostManifest {
+                markup: Vec::new(),
+                externals: vec![ManifestExternal {
+                    name: "set_switch".into(),
+                    params: vec![
+                        ManifestParam {
+                            name: "id".into(),
+                            ty: TypeRef("switch_id".into()),
+                        },
+                        ManifestParam {
+                            name: "on".into(),
+                            ty: TypeRef("bool".into()),
+                        },
+                    ],
+                    returns: TypeRef::default(),
+                    kind: ExternalKind::Effect,
+                    doc: None,
 
-                widgets: vec![],
-                path: Vec::new(),
-            }],
-            types: vec![SemanticTypeDef {
-                name: "switch_id".into(),
-                base: BaseType::Int,
-                constraint: None,
-                values: Some(ValueSource::Static {
-                    items: vec![ValueItem {
-                        value: "5".into(),
-                        label: "HarborGate".into(),
-                        detail: None,
-                    }],
-                }),
-                widget: None,
-            }],
+                    widgets: vec![],
+                    path: Vec::new(),
+                }],
+                types: vec![SemanticTypeDef {
+                    name: "switch_id".into(),
+                    base: BaseType::Int,
+                    constraint: None,
+                    values: Some(ValueSource::Static {
+                        items: vec![ValueItem {
+                            value: "5".into(),
+                            label: "HarborGate".into(),
+                            detail: None,
+                        }],
+                    }),
+                    widget: None,
+                }],
+            }),
+            ..session.analysis_options().clone()
         });
-        let analysis = session.analysis().expect("analysis");
+        let analysis = session.analysis();
 
         let hints = inlay_hints(
             analysis,
-            session.db(),
+            &session,
             file_id,
             TextRange::new(TextSize::new(0), TextSize::of(src)),
             None,
@@ -369,51 +375,48 @@ EXTERNAL set_switch(id, on)
         };
 
         let src = "EXTERNAL give_item(id)\n~ give_item(1)\n-> END\n";
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.ink", src.to_string());
-        session.set_host_manifest(HostManifest {
-            markup: Vec::new(),
-            externals: vec![ManifestExternal {
-                name: "give_item".into(),
-                params: vec![ManifestParam {
-                    name: "id".into(),
-                    ty: TypeRef("item_id".into()),
-                }],
-                returns: TypeRef::default(),
-                kind: ExternalKind::Effect,
-                doc: None,
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.ink", src.to_string());
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            host_manifest: Some(HostManifest {
+                markup: Vec::new(),
+                externals: vec![ManifestExternal {
+                    name: "give_item".into(),
+                    params: vec![ManifestParam {
+                        name: "id".into(),
+                        ty: TypeRef("item_id".into()),
+                    }],
+                    returns: TypeRef::default(),
+                    kind: ExternalKind::Effect,
+                    doc: None,
 
-                widgets: vec![],
-                path: Vec::new(),
-            }],
-            types: vec![SemanticTypeDef {
-                name: "item_id".into(),
-                base: BaseType::Int,
-                constraint: None,
-                values: Some(ValueSource::Host),
-                widget: None,
-            }],
+                    widgets: vec![],
+                    path: Vec::new(),
+                }],
+                types: vec![SemanticTypeDef {
+                    name: "item_id".into(),
+                    base: BaseType::Int,
+                    constraint: None,
+                    values: Some(ValueSource::Host),
+                    widget: None,
+                }],
+            }),
+            ..session.analysis_options().clone()
         });
-        session.set_host_values(crate::HostValues::from([(
+        let host_values = crate::HostValues::from([(
             "item_id".to_string(),
             vec![ValueItem {
                 value: "1".into(),
                 label: "Ether".into(),
                 detail: None,
             }],
-        )]));
-        let analysis = session.analysis().expect("analysis");
+        )]);
+        let analysis = session.analysis();
 
         let range = TextRange::new(TextSize::new(0), TextSize::of(src));
 
         // The pushed cache resolves the host literal's label.
-        let hints = inlay_hints(
-            analysis,
-            session.db(),
-            file_id,
-            range,
-            Some(session.host_values()),
-        );
+        let hints = inlay_hints(analysis, &session, file_id, range, Some(&host_values));
         assert!(
             hints
                 .iter()
@@ -422,7 +425,7 @@ EXTERNAL set_switch(id, on)
         );
 
         // Without the cache (no host attached), no host label.
-        let bare = inlay_hints(analysis, session.db(), file_id, range, None);
+        let bare = inlay_hints(analysis, &session, file_id, range, None);
         assert!(
             !bare.iter().any(|h| matches!(h.kind, InlayHintKind::Value)),
             "no host label without the cache",
@@ -443,24 +446,27 @@ EXTERNAL set_switch(id, on)
         // vocabulary reached the analyzer, `var_id` just isn't in it (the
         // #1004/#1027 case).
         let src = "/// @param id {var_id}\nEXTERNAL get_variable(id)\n~ get_variable(5)\n-> END\n";
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.ink", src.to_string());
-        session.set_host_manifest(HostManifest {
-            markup: Vec::new(),
-            externals: vec![],
-            types: vec![SemanticTypeDef {
-                name: "actor_id".to_string(),
-                base: BaseType::String,
-                constraint: None,
-                values: None,
-                widget: None,
-            }],
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.ink", src.to_string());
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            host_manifest: Some(HostManifest {
+                markup: Vec::new(),
+                externals: vec![],
+                types: vec![SemanticTypeDef {
+                    name: "actor_id".to_string(),
+                    base: BaseType::String,
+                    constraint: None,
+                    values: None,
+                    widget: None,
+                }],
+            }),
+            ..session.analysis_options().clone()
         });
-        let analysis = session.analysis().expect("analysis");
+        let analysis = session.analysis();
 
         let hints = inlay_hints(
             analysis,
-            session.db(),
+            &session,
             file_id,
             TextRange::new(TextSize::new(0), TextSize::of(src)),
             None,
@@ -495,24 +501,27 @@ EXTERNAL set_switch(id, on)
 
         let src =
             "/// @param id {actor_id}\nEXTERNAL get_variable(id)\n~ get_variable(5)\n-> END\n";
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.ink", src.to_string());
-        session.set_host_manifest(HostManifest {
-            markup: Vec::new(),
-            externals: vec![],
-            types: vec![SemanticTypeDef {
-                name: "actor_id".to_string(),
-                base: BaseType::String,
-                constraint: None,
-                values: None,
-                widget: None,
-            }],
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.ink", src.to_string());
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            host_manifest: Some(HostManifest {
+                markup: Vec::new(),
+                externals: vec![],
+                types: vec![SemanticTypeDef {
+                    name: "actor_id".to_string(),
+                    base: BaseType::String,
+                    constraint: None,
+                    values: None,
+                    widget: None,
+                }],
+            }),
+            ..session.analysis_options().clone()
         });
-        let analysis = session.analysis().expect("analysis");
+        let analysis = session.analysis();
 
         let hints = inlay_hints(
             analysis,
-            session.db(),
+            &session,
             file_id,
             TextRange::new(TextSize::new(0), TextSize::of(src)),
             None,
@@ -532,13 +541,13 @@ EXTERNAL set_switch(id, on)
     #[test]
     fn inferred_type_hint_after_unannotated_temp_in_a_function_body() {
         let src = "=== function heal(hp) ===\n~ temp bonus = hp + 1\n~ return bonus\n";
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.ink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.ink", src.to_string());
+        let analysis = session.analysis();
 
         let hints = inlay_hints(
             analysis,
-            session.db(),
+            &session,
             file_id,
             TextRange::new(TextSize::new(0), TextSize::of(src)),
             None,
@@ -563,13 +572,13 @@ EXTERNAL set_switch(id, on)
     #[test]
     fn no_inferred_type_hint_when_temp_already_has_an_annotation() {
         let src = "=== function heal(hp) ===\n~ temp bonus: int = hp + 1\n~ return bonus\n";
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.ink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.ink", src.to_string());
+        let analysis = session.analysis();
 
         let hints = inlay_hints(
             analysis,
-            session.db(),
+            &session,
             file_id,
             TextRange::new(TextSize::new(0), TextSize::of(src)),
             None,
@@ -589,13 +598,13 @@ EXTERNAL set_switch(id, on)
         // `Unknown`, and showing that would be noise, not information.
         let src =
             "=== function heal(hp) ===\n~ temp unused = hp\n~ temp other = 1\n~ return other\n";
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.ink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.ink", src.to_string());
+        let analysis = session.analysis();
 
         let hints = inlay_hints(
             analysis,
-            session.db(),
+            &session,
             file_id,
             TextRange::new(TextSize::new(0), TextSize::of(src)),
             None,
@@ -615,13 +624,13 @@ EXTERNAL set_switch(id, on)
     #[test]
     fn hints_come_in_order_and_stay_inside_the_range() {
         let src = "=== function f(a) ===\n~ temp x = f(1)\n~ temp y = f(2)\n~ return a\n";
-        let mut session = IdeSession::new();
-        let file = session.update_and_analyze("test.ink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file = session.set_file("test.ink", src.to_string());
+        let analysis = session.analysis();
         let offsets = |from: &str| {
             let start = TextSize::try_from(src.find(from).expect("in the source")).expect("small");
             let range = TextRange::new(start, TextSize::of(src));
-            inlay_hints(analysis, session.db(), file, range, None)
+            inlay_hints(analysis, &session, file, range, None)
                 .iter()
                 .map(|hint| u32::from(hint.offset))
                 .collect::<Vec<_>>()
@@ -651,13 +660,13 @@ flow main() {
   ~ let y = heal(4)
 }
 ";
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.brink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.brink", src.to_string());
+        let analysis = session.analysis();
 
         let hints = inlay_hints(
             analysis,
-            session.db(),
+            &session,
             file_id,
             TextRange::new(TextSize::new(0), TextSize::of(src)),
             None,
@@ -675,38 +684,41 @@ flow main() {
         };
 
         let src = "extern set_tint(color)\nflow main() {\n  ~ set_tint(\"#FF8800\")\n}\n";
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.brink", src.to_string());
-        session.set_host_manifest(HostManifest {
-            markup: Vec::new(),
-            externals: vec![ManifestExternal {
-                name: "set_tint".into(),
-                params: vec![ManifestParam {
-                    name: "color".into(),
-                    ty: TypeRef("hex_color".into()),
-                }],
-                returns: TypeRef::default(),
-                kind: ExternalKind::Effect,
-                doc: None,
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.brink", src.to_string());
+        session.set_analysis_options(brink_db::AnalysisOptions {
+            host_manifest: Some(HostManifest {
+                markup: Vec::new(),
+                externals: vec![ManifestExternal {
+                    name: "set_tint".into(),
+                    params: vec![ManifestParam {
+                        name: "color".into(),
+                        ty: TypeRef("hex_color".into()),
+                    }],
+                    returns: TypeRef::default(),
+                    kind: ExternalKind::Effect,
+                    doc: None,
 
-                widgets: vec![],
-                path: Vec::new(),
-            }],
-            types: vec![SemanticTypeDef {
-                name: "hex_color".into(),
-                base: BaseType::String,
-                constraint: None,
-                values: None,
-                widget: Some(WidgetDecl {
-                    kind: "color".into(),
-                }),
-            }],
+                    widgets: vec![],
+                    path: Vec::new(),
+                }],
+                types: vec![SemanticTypeDef {
+                    name: "hex_color".into(),
+                    base: BaseType::String,
+                    constraint: None,
+                    values: None,
+                    widget: Some(WidgetDecl {
+                        kind: "color".into(),
+                    }),
+                }],
+            }),
+            ..session.analysis_options().clone()
         });
-        let analysis = session.analysis().expect("analysis");
+        let analysis = session.analysis();
 
         let hints = inlay_hints(
             analysis,
-            session.db(),
+            &session,
             file_id,
             TextRange::new(TextSize::new(0), TextSize::of(src)),
             None,
@@ -719,13 +731,13 @@ flow main() {
     #[test]
     fn native_inferred_type_hint_after_unannotated_let_in_a_function_body() {
         let src = "fn heal(hp) {\n  let bonus = hp + 1;\n  return bonus;\n}\n";
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.brink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.brink", src.to_string());
+        let analysis = session.analysis();
 
         let hints = inlay_hints(
             analysis,
-            session.db(),
+            &session,
             file_id,
             TextRange::new(TextSize::new(0), TextSize::of(src)),
             None,
@@ -761,13 +773,13 @@ flow main() {
     }
 
     fn check_hints_in_a_lambda(src: &str) {
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.brink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.brink", src.to_string());
+        let analysis = session.analysis();
 
         let hints = inlay_hints(
             analysis,
-            session.db(),
+            &session,
             file_id,
             TextRange::new(TextSize::new(0), TextSize::of(src)),
             None,
@@ -790,13 +802,13 @@ flow main() {
     #[test]
     fn native_no_inferred_type_hint_when_let_already_has_an_annotation() {
         let src = "fn heal(hp) {\n  let bonus: int = hp + 1;\n  return bonus;\n}\n";
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.brink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.brink", src.to_string());
+        let analysis = session.analysis();
 
         let hints = inlay_hints(
             analysis,
-            session.db(),
+            &session,
             file_id,
             TextRange::new(TextSize::new(0), TextSize::of(src)),
             None,

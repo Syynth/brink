@@ -2,27 +2,20 @@
 //! 2026-08-24).
 //!
 //! `compile_bench` (#498) profiles the `ProjectDb` query graph layer by
-//! layer and `editor_session_bench` (#529) its memory growth — this bin
-//! measures the editor's actual per-keystroke composition,
-//! `IdeSession::update_and_analyze`. Under option A (ruled 2026-08-24)
-//! that is update → `refresh_analysis` (guarded options sync + one
-//! incremental `analysis_query` pull); the pre-option-A composition this
-//! bin originally measured — `snapshot()` deep-cloning every `HirFile` +
-//! manifest + module map, then a whole-project off-db
-//! `IdeSnapshot::analyze` — is retired, and its recorded rows in
-//! `docs/desktop-perf-baseline.md` are the before-picture. It answers,
-//! with numbers, the desktop-perf hypotheses:
+//! layer and `editor_session_bench` (#529) its memory growth. This one
+//! measures what an editor does per keystroke with a [`LiveProject`]: take in
+//! the new text, then analyze. Rows recorded in `docs/desktop-perf-baseline.md`
+//! from before 2026-08-24 are of a separate analysis road that is gone. It
+//! answers, with numbers, the desktop-perf hypotheses:
 //!
 //! 1. **Startup is O(N²)**: `ProjectSession.initialize` calls
 //!    `updateFile` per file, and each one runs a full-project analysis —
 //!    the `ide_init.analyze_each.*` curve vs the `ide_init.analyze_once.*`
-//!    counterfactual (seed every file with `update_source`, analyze once).
-//! 2. **Per-keystroke cost at studio scale**: one-line edit →
-//!    `update_and_analyze`, median + per-phase split.
-//! 3. **The #2885 revision-stamp question**: `IdeSession::compile` writes
-//!    `set_analysis_options` unconditionally; if that stamps the salsa
-//!    revision, a repeat compile with ZERO edits is priced like the first.
-//!    `ide_compile.first` vs `ide_compile.repeat_no_edit` is the direct
+//!    counterfactual (give it every file, analyze once).
+//! 2. **Per-keystroke cost at studio scale**: one-line edit,
+//!    median + per-phase split.
+//! 3. **Repeat compiles** (#2885): one without an edit in between should cost
+//!    next to nothing. `ide_compile.first` vs `ide_compile.repeat_no_edit` is the direct
 //!    experiment (native twin of `EditorSession::perf_compile_probe`).
 //! 4. **Per-compile query pulls**: the story-graph build the studio runs
 //!    after every successful compile.
@@ -46,7 +39,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::time::Instant;
 
-use brink_ide::session::IdeSession;
+use brink_db::{Change, Found, LiveProject};
 
 const DEFAULT_RUNS: usize = 5;
 
@@ -94,43 +87,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 // ── Benches ──────────────────────────────────────────────────────────
 
-/// Startup: the `ProjectSession.initialize` shape (`update_and_analyze`
-/// per file — analysis N times over a growing project) vs the batched
-/// counterfactual (`update_source` per file, one analysis at the end).
+/// Startup: the `ProjectSession.initialize` shape (analysis after each file, so
+/// N times over a growing project) vs the batched counterfactual (one analysis
+/// at the end).
 fn bench_init_curve(project: &BTreeMap<String, String>) {
     for n in INIT_CURVE {
         let subset: Vec<(&String, &String)> = project.iter().take(n).collect();
 
         let start = Instant::now();
-        let mut session = IdeSession::new();
+        let mut session = LiveProject::new();
         for (path, source) in &subset {
-            session.update_and_analyze(path, (*source).clone());
+            write(&mut session, path, (*source).clone());
+            pull_analysis(&session);
         }
         let each = ms(start);
 
         let start = Instant::now();
-        let mut session = IdeSession::new();
+        let mut session = LiveProject::new();
         for (path, source) in &subset {
-            session.update_source(path, (*source).clone());
+            write(&mut session, path, (*source).clone());
         }
-        session.refresh_analysis();
+        pull_analysis(&session);
         let once = ms(start);
 
         row(
             &format!("ide_init.analyze_each.files_{n:02}"),
-            "update_and_analyze per file (initialize() shape)",
+            "analysis after each file (initialize() shape)",
             &[each],
         );
         row(
             &format!("ide_init.analyze_once.files_{n:02}"),
-            "update_source per file + one analysis (counterfactual)",
+            "every file + one analysis (counterfactual)",
             &[once],
         );
     }
 }
 
 /// One keystroke at studio scale: a one-line edit to a single knot, then
-/// the full `update_and_analyze` the editor pays synchronously.
+/// the analysis.
 fn bench_keystroke(project: &BTreeMap<String, String>, runs: usize) {
     let mut session = seeded_session(project);
     let path = edit_path();
@@ -138,7 +132,8 @@ fn bench_keystroke(project: &BTreeMap<String, String>, runs: usize) {
     for revision in 1..=runs as u64 {
         let edited = generate_file(EDIT_FILE, revision);
         let start = Instant::now();
-        session.update_and_analyze(&path, edited);
+        write(&mut session, &path, edited);
+        pull_analysis(&session);
         samples.push(ms(start));
     }
     row(
@@ -151,12 +146,8 @@ fn bench_keystroke(project: &BTreeMap<String, String>, runs: usize) {
     );
 }
 
-/// The same keystroke, split into the two phases `update_and_analyze`
-/// composes since option A (2026-08-24) — the same decomposition
-/// `crates/brink-web`'s perf counters report in-browser
-/// (`ide.updateSource` / `ide.analyze`). The old four-phase split
-/// (snapshot clone / off-db analyze / apply) retired with the off-db road;
-/// its recorded rows in docs/desktop-perf-baseline.md are the before-picture.
+/// The same keystroke, split into the two phases that `crates/brink-web`'s perf
+/// counters report in-browser (`ide.updateSource` / `ide.analyze`).
 fn bench_keystroke_phases(project: &BTreeMap<String, String>, runs: usize) {
     let mut session = seeded_session(project);
     let path = edit_path();
@@ -167,11 +158,11 @@ fn bench_keystroke_phases(project: &BTreeMap<String, String>, runs: usize) {
         let edited = generate_file(EDIT_FILE, 1000 + revision);
 
         let start = Instant::now();
-        session.update_source(&path, edited);
+        write(&mut session, &path, edited);
         update.push(ms(start));
 
         let start = Instant::now();
-        session.refresh_analysis();
+        pull_analysis(&session);
         analyze.push(ms(start));
     }
     row(
@@ -181,21 +172,20 @@ fn bench_keystroke_phases(project: &BTreeMap<String, String>, runs: usize) {
     );
     row(
         "ide_keystroke.phase.db_analysis",
-        "guarded options sync + incremental analysis_query pull",
+        "incremental analysis_query pull",
         &analyze,
     );
 }
 
-/// `compile()` twice with zero edits between (#2885): warm memoization
-/// would make the repeat near-free; an unconditional revision stamp prices
-/// it like the first.
+/// `compile()` twice with zero edits between (#2885): the repeat should be
+/// next to free.
 fn bench_compile_repeat(project: &BTreeMap<String, String>, runs: usize) -> Result<(), String> {
     let mut session = seeded_session(project);
-    let options = session.analysis_options();
 
     let start = Instant::now();
+    session.apply([Change::MainFile(Some("main.ink".to_owned()))]);
     session
-        .compile("main.ink", &options)
+        .compile()
         .map_err(|e| format!("first compile failed: {e}"))?;
     let first = ms(start);
 
@@ -203,7 +193,7 @@ fn bench_compile_repeat(project: &BTreeMap<String, String>, runs: usize) -> Resu
     for _ in 0..runs {
         let start = Instant::now();
         session
-            .compile("main.ink", &options)
+            .compile()
             .map_err(|e| format!("repeat compile failed: {e}"))?;
         repeats.push(ms(start));
     }
@@ -220,19 +210,10 @@ fn bench_compile_repeat(project: &BTreeMap<String, String>, runs: usize) -> Resu
 /// compile (`EditorSession::story_graph` minus DTO/JSON conversion).
 fn bench_story_graph(project: &BTreeMap<String, String>, runs: usize) {
     let session = seeded_session(project);
-    // The graph needs an analysis result; seeding used update_and_analyze,
-    // so one is present.
     let mut samples = Vec::with_capacity(runs);
     for _ in 0..runs {
-        let Some(analysis) = session.analysis() else {
-            row(
-                "ide_query.story_graph",
-                "SKIPPED: no analysis available",
-                &[],
-            );
-            return;
-        };
         let db = session.db();
+        let analysis = db.analysis();
         let start = Instant::now();
         let files: Vec<(brink_ir::FileId, &brink_ir::HirFile)> = db
             .file_ids()
@@ -252,9 +233,7 @@ fn bench_story_graph(project: &BTreeMap<String, String>, runs: usize) {
 }
 
 /// One keystroke landing in the ~8k-line file, phases split — the direct
-/// native twin of the reported symptom. `update_source` here re-lowers the
-/// whole big file per keystroke; `snapshot`/`analyze` show how the
-/// project-wide phases scale with one dominant file.
+/// native twin of the reported symptom.
 fn bench_keystroke_large(project: &BTreeMap<String, String>, runs: usize) {
     let mut session = seeded_session(project);
     let path = "large.ink".to_owned();
@@ -266,11 +245,11 @@ fn bench_keystroke_large(project: &BTreeMap<String, String>, runs: usize) {
         let edited = generate_large_file(revision);
 
         let start = Instant::now();
-        session.update_source(&path, edited);
+        write(&mut session, &path, edited);
         update.push(ms(start));
 
         let start = Instant::now();
-        session.refresh_analysis();
+        pull_analysis(&session);
         analyze.push(ms(start));
 
         total.push(update[update.len() - 1] + analyze[analyze.len() - 1]);
@@ -284,7 +263,7 @@ fn bench_keystroke_large(project: &BTreeMap<String, String>, runs: usize) {
     );
     row(
         "ide_large.phase.db_analysis",
-        "guarded options sync + incremental analysis_query pull",
+        "incremental analysis_query pull",
         &analyze,
     );
 }
@@ -294,7 +273,7 @@ fn bench_keystroke_large(project: &BTreeMap<String, String>, runs: usize) {
 /// big-file edit the db queries are pulled in dependency order, each pull
 /// timed — so every row is that layer's *incremental* cost with every row
 /// above it already warm (salsa memoizes; a warm pull re-pays nothing).
-/// The final `refresh_analysis` control row proves the stages covered the
+/// The final control row proves the stages covered the
 /// whole cost: it must be ~0, or a pass escaped the enumeration.
 fn bench_keystroke_large_stages(project: &BTreeMap<String, String>, runs: usize) {
     let mut session = seeded_session(project);
@@ -306,7 +285,10 @@ fn bench_keystroke_large_stages(project: &BTreeMap<String, String>, runs: usize)
     for revision in 1..=runs as u64 {
         // Offset revisions past bench_keystroke_large's so every edit is fresh.
         let edited = generate_large_file(2000 + revision);
-        let large = session.update_source(&path, edited);
+        write(&mut session, &path, edited);
+        let Some(large) = session.db().file_id(&path) else {
+            return;
+        };
         let db = session.db();
 
         let start = Instant::now();
@@ -346,7 +328,7 @@ fn bench_keystroke_large_stages(project: &BTreeMap<String, String>, runs: usize)
         record("9_assembly", ms(start), &mut stages);
 
         let start = Instant::now();
-        session.refresh_analysis();
+        pull_analysis(&session);
         record("control_refresh", ms(start), &mut stages);
 
         // Off the analysis path since the segment road (#3084): the
@@ -397,11 +379,11 @@ fn bench_compile_repeat_large(
     runs: usize,
 ) -> Result<(), String> {
     let mut session = seeded_session(project);
-    let options = session.analysis_options();
 
     let start = Instant::now();
+    session.apply([Change::MainFile(Some("main.ink".to_owned()))]);
     session
-        .compile("main.ink", &options)
+        .compile()
         .map_err(|e| format!("large first compile failed: {e}"))?;
     let first = ms(start);
 
@@ -409,7 +391,7 @@ fn bench_compile_repeat_large(
     for _ in 0..runs {
         let start = Instant::now();
         session
-            .compile("main.ink", &options)
+            .compile()
             .map_err(|e| format!("large repeat compile failed: {e}"))?;
         repeats.push(ms(start));
     }
@@ -428,12 +410,26 @@ fn bench_compile_repeat_large(
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
-/// A session seeded the way the studio actually seeds one (per-file
-/// `update_and_analyze`), left warm.
-fn seeded_session(project: &BTreeMap<String, String>) -> IdeSession {
-    let mut session = IdeSession::new();
+/// Give `project` the new text of a file.
+fn write(project: &mut LiveProject, path: &str, text: String) {
+    project.apply([Change::OnDisk {
+        path: path.to_owned(),
+        found: Found::Text(text),
+    }]);
+    project.load(|_| Found::Missing);
+}
+
+fn pull_analysis(project: &LiveProject) {
+    std::hint::black_box(project.db().analysis());
+}
+
+/// A project filled the way the studio fills one (with an analysis after each
+/// file), left warm.
+fn seeded_session(project: &BTreeMap<String, String>) -> LiveProject {
+    let mut session = LiveProject::new();
     for (path, source) in project {
-        session.update_and_analyze(path, source.clone());
+        write(&mut session, path, source.clone());
+        pull_analysis(&session);
     }
     session
 }
@@ -443,11 +439,11 @@ fn edit_path() -> String {
 }
 
 fn verify_analyzes_clean(project: &BTreeMap<String, String>) -> Result<(), String> {
-    let mut session = IdeSession::new();
+    let mut session = LiveProject::new();
     for (path, source) in project {
-        session.update_source(path, source.clone());
+        write(&mut session, path, source.clone());
     }
-    session.refresh_analysis();
+    pull_analysis(&session);
     let result = session.db().analysis();
     let errors = result
         .diagnostics

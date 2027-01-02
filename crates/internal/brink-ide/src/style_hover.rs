@@ -97,16 +97,16 @@ fn display_token(token: &StyleToken) -> String {
 mod tests {
     use super::style_hover_text;
     use crate::navigation::find_def_at_offset;
-    use crate::session::IdeSession;
+    use brink_db::ProjectDb;
     use rowan::TextSize;
 
     fn style_at(src: &str, needle: &str) -> Option<String> {
-        let mut session = IdeSession::new();
-        let file_id = session.update_and_analyze("test.brink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let mut session = ProjectDb::new();
+        let file_id = session.set_file("test.brink", src.to_string());
+        let analysis = session.analysis();
         let hir = session.hir(file_id).expect("hir");
         let pos = u32::try_from(src.find(needle).expect("needle present")).expect("offset");
-        let info = find_def_at_offset(session.db(), analysis, file_id, TextSize::from(pos))?;
+        let info = find_def_at_offset(&session, analysis, file_id, TextSize::from(pos))?;
         style_hover_text(hir, info)
     }
 
@@ -169,14 +169,14 @@ fn cue(name: string) {
         // `style_annotation` is native-only — always `None` in an
         // ink file, even if a symbol happens to share a name a native
         // fixture would annotate.
-        let mut session = IdeSession::new();
+        let mut session = ProjectDb::new();
         let src = "=== radio ===\nHello.\n-> END\n";
-        let file_id = session.update_and_analyze("test.ink", src.to_string());
-        let analysis = session.analysis().expect("analysis");
+        let file_id = session.set_file("test.ink", src.to_string());
+        let analysis = session.analysis();
         let hir = session.hir(file_id).expect("hir");
         let pos = u32::try_from(src.find("radio").expect("needle")).expect("offset");
         let info =
-            find_def_at_offset(session.db(), analysis, file_id, TextSize::from(pos)).expect("def");
+            find_def_at_offset(&session, analysis, file_id, TextSize::from(pos)).expect("def");
         assert!(style_hover_text(hir, info).is_none());
     }
 }

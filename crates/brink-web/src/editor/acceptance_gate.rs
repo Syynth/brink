@@ -115,14 +115,14 @@ fn gate_session() -> EditorSession {
 /// catching cross-ENGINE divergence like the 2026-08-05 E169 misfire, is
 /// impossible by construction with one engine).
 fn all_diagnostics(s: &EditorSession) -> Vec<String> {
-    let analysis = s.session.analysis().expect("analysis available");
+    let analysis = s.project.db().analysis();
     let mut out: Vec<String> = analysis
         .diagnostics
         .iter()
         .map(|d| {
             format!(
                 "analysis: {}:{} [{}] {}",
-                s.session.file_path(d.file).unwrap_or("?"),
+                s.project.db().file_path(d.file).unwrap_or("?"),
                 u32::from(d.range.start()),
                 d.code.as_str(),
                 d.message
@@ -134,12 +134,12 @@ fn all_diagnostics(s: &EditorSession) -> Vec<String> {
     let mut files: Vec<brink_ir::FileId> =
         ["conventions.brink", "story.brink", "market/barter.brink"]
             .iter()
-            .map(|p| s.session.file_id(p).expect("fixture file loaded"))
+            .map(|p| s.project.db().file_id(p).expect("fixture file loaded"))
             .collect();
-    files.extend(s.session.mounted_std_ids());
+    files.extend(s.project.db().library_file_ids());
     for id in files {
-        let path = s.session.file_path(id).unwrap_or("?").to_owned();
-        for d in s.session.db().diagnostics(id).into_iter().flatten() {
+        let path = s.project.db().file_path(id).unwrap_or("?").to_owned();
+        for d in s.project.db().diagnostics(id).into_iter().flatten() {
             out.push(format!(
                 "db: {path}:{} [{}] {}",
                 u32::from(d.range.start()),
@@ -343,7 +343,7 @@ fn gate_project_wide_symbols_reach_completions() {
 /// This does **not** exercise the `is_native`-gated native-CST path this PR
 /// added: structural folds come from `brink_ide::folding::folding_ranges`,
 /// which reads only `hir`/`source`/`projection` (already dialect-correct
-/// via `IdeSession::hir`/`projection`'s own `is_native` dispatch through
+/// via `ProjectDb::hir`/`projection`'s own `is_native` dispatch through
 /// `lowered_query`) and never touches a syntax tree —
 /// the machinery/narrative fold-run pass this PR gated is off by default
 /// (`fold_runs_enabled`) and this gate never opts in. That routing's own

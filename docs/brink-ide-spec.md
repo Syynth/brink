@@ -53,7 +53,7 @@ brink-ide sits at the same tier as `brink-compiler`. It is a product crate that 
 - **Not an async runtime.** All functions are synchronous. Concurrency (locks, channels, debouncing) is the shell's responsibility.
 - **Not a protocol adapter.** It returns domain types, not LSP types or JsValues.
 - **Not a file system accessor.** It takes data (source text, analysis results, parse trees) as inputs. It never reads from disk.
-- **Stateless queries, stateful session.** All query functions are pure functions of their inputs. `IdeSession` is a stateful wrapper that manages the parse/analyze lifecycle and delegates to these pure functions. Shells should use `IdeSession` rather than orchestrating `ProjectDb` + analysis + query calls themselves. See [IdeSession](#idesession).
+- **Not a holder of projects.** Its functions are given a project and never change it. A program keeps the project in `brink_db::LiveProject`. See [The open project](#the-open-project).
 
 ## Wasm compatibility
 
@@ -93,169 +93,25 @@ type ProjectFiles = [(FileId, String, String)];
 
 The shell constructs this from `ProjectDb` under lock and passes it by reference.
 
-## IdeSession
+## The open project
 
-`IdeSession` is the recommended entry point for all IDE operations. It owns a `ProjectDb` and cached `AnalysisResult`, managing the parse/lower/analyze lifecycle so shells do not reimplement it.
-
-The pure query functions in the [API surface](#api-surface) remain public for unit testing and for callers that already have pre-computed analysis data. However, brink-ide does **not** expose any public convenience helpers that take raw source strings and perform the full parse + lower + analyze pipeline. The expensive orchestration lives exclusively inside `IdeSession`. This is deliberate: making it easy to reparse from scratch on every call is exactly the performance problem that `IdeSession` exists to solve.
-
-**Rationale:** brink-web's current architecture calls `analyze_source(source)` on every IDE query -- full parse, HIR lower, and cross-file analysis from scratch. This pattern emerged because the stateless function API makes it trivially easy to do the wrong thing. `IdeSession` makes the right thing (cached, incremental updates) the path of least resistance.
-
-### API
+`brink_db::LiveProject` holds a project that is open: the text of its files, saved and
+unsaved, the program's own settings, and everything worked out from them
+([`live-project-plan.md`](live-project-plan.md)). `brink-ide` used to have a type of its
+own for this, `IdeSession`. It was deleted on 2027-01-02.
 
 ```rust
-pub struct IdeSession {
-    db: ProjectDb,
-    analysis: AnalysisResult,
-}
+// Say what changed.
+project.apply([Change::Edited { path, text }]);
 
-impl IdeSession {
-    /// Create an empty session.
-    pub fn new() -> Self;
-
-    /// Update source for a file. Triggers parse + HIR lower in the ProjectDb.
-    /// Does NOT re-analyze -- call `update_and_analyze` for single-threaded use,
-    /// or use the snapshot pattern for async shells.
-    pub fn update_source(&mut self, path: &str, source: String);
-
-    /// Take a snapshot of the current state for off-thread analysis.
-    /// The snapshot contains cloned analysis inputs (HIR + manifests).
-    /// The caller can release &mut self, analyze the snapshot, then
-    /// apply results back.
-    pub fn snapshot(&self) -> IdeSnapshot;
-
-    /// Apply analysis results computed from a snapshot.
-    pub fn apply_analysis(&mut self, result: AnalysisResult);
-
-    /// Convenience: update source + re-analyze in one call.
-    /// For single-threaded contexts (wasm) where there is no lock contention.
-    pub fn update_and_analyze(&mut self, path: &str, source: String);
-
-    // -- Query methods --
-    // Each resolves path to FileId, retrieves cached data from
-    // ProjectDb + AnalysisResult, and delegates to the corresponding
-    // pure function.
-
-    pub fn hover(&self, path: &str, offset: TextSize) -> Option<HoverInfo>;
-    pub fn completions(&self, path: &str, offset: usize) -> Vec<CompletionItem>;
-    pub fn goto_definition(&self, path: &str, offset: TextSize) -> Option<LocationResult>;
-    pub fn find_references(
-        &self, path: &str, offset: TextSize, include_declaration: bool,
-    ) -> Vec<LocationResult>;
-    pub fn semantic_tokens(&self, path: &str) -> Vec<SemanticToken>;
-    pub fn line_contexts(&self, path: &str) -> Vec<LineContext>;
-    pub fn document_symbols(&self, path: &str) -> Vec<DocumentSymbol>;
-    pub fn folding_ranges(&self, path: &str) -> Vec<FoldRange>;
-    pub fn inlay_hints(&self, path: &str, range: TextRange) -> Vec<InlayHint>;
-    pub fn signature_help(&self, path: &str, offset: usize) -> Option<SignatureInfo>;
-    pub fn prepare_rename(&self, path: &str, offset: TextSize) -> Option<TextRange>;
-    pub fn rename(
-        &self, path: &str, offset: TextSize, new_name: &str,
-    ) -> Option<RenameResult>;
-    pub fn code_actions(&self, path: &str, offset: usize) -> Vec<CodeAction>;
-    // ... remaining queries follow the same pattern
-}
+// Ask. The functions take the database, or one file of it.
+let analysis = project.db().analysis();
+let file = brink_ide::OpenFile::at(&project, "main.ink");
 ```
 
-### IdeSnapshot
-
-`IdeSnapshot` supports the LSP's lock-release-analyze pattern. It captures the analysis inputs (cloned HIR + manifests) so analysis can run without holding `&mut IdeSession`.
-
-```rust
-pub struct IdeSnapshot {
-    inputs: Vec<(FileId, HirFile, SymbolManifest)>,
-}
-
-impl IdeSnapshot {
-    /// Run cross-file analysis on the snapshot's inputs.
-    /// This is the expensive operation that the LSP runs off-thread.
-    pub fn analyze(&self) -> AnalysisResult;
-}
-```
-
-### Shell usage patterns
-
-**brink-web (single-threaded wasm):**
-
-```rust
-// On document change:
-session.update_and_analyze("main.ink", new_source);
-
-// Queries read from cached state -- no reparse:
-let tokens = session.semantic_tokens("main.ink");
-let contexts = session.line_contexts("main.ink");
-```
-
-**brink-lsp (async, multi-threaded):**
-
-```rust
-// In didChange handler:
-{
-    let mut session = self.session.lock();
-    session.update_source(&path, source);  // parse + lower only
-    let snap = session.snapshot();
-}   // lock released -- other queries can proceed
-
-// Off-thread analysis (expensive, no lock held):
-let result = snap.analyze();
-
-// Apply results:
-{
-    let mut session = self.session.lock();
-    session.apply_analysis(result);
-}
-```
-
-The LSP wraps `IdeSession` in `Arc<Mutex<_>>` (or equivalent). The snapshot pattern lets it release the lock during the expensive analysis pass, keeping the session responsive to concurrent queries.
-
-### What brink-web changes
-
-With `IdeSession`, brink-web's wasm exports become thin methods on a `#[wasm_bindgen]` struct that owns an `IdeSession`:
-
-```rust
-#[wasm_bindgen]
-pub struct EditorSession {
-    session: IdeSession,
-}
-
-#[wasm_bindgen]
-impl EditorSession {
-    #[wasm_bindgen(constructor)]
-    pub fn new() -> Self;
-
-    /// Call on every document change. Reparses only the changed file.
-    pub fn update_source(&mut self, source: &str);
-
-    /// Returns JSON-serialized Vec<LineContext>.
-    pub fn line_contexts(&self) -> String;
-
-    /// Returns JSON-serialized Vec<SemanticToken>.
-    pub fn semantic_tokens(&self) -> String;
-
-    /// Enable or disable the machinery/narrative fold-run pass (#479).
-    /// Defaults to `false` (disabled). The pass is CST-dependent and gated
-    /// at session level: hosts implementing prose/logic view modes typically
-    /// enable this at mount time alongside activating the desired fold kinds
-    /// in the editor (`setActiveFoldKinds`). When disabled, folding queries
-    /// return the always-on structural and block folds only (§Folding),
-    /// avoiding the per-query CST traversal.
-    pub fn set_fold_runs_enabled(&mut self, enabled: bool);
-
-    // ... other session-level configuration (`set_dialect`, `set_type_policy`, etc.)
-    // ... and IDE queries delegate to self.session
-}
-```
-
-#### Document-handle (`*_doc`) entry points: two standing invariants
-
-Most queries have a `*_doc` variant taking a document handle (`open_document` / `open_fragment`) alongside the session-level form that reads `active_path`. Two invariants govern them, each guarded by a named test in `crates/brink-web/src/editor/mod.rs`'s `mod tests`:
-
-1. **A handle's own `view` is honoured.** A handle from `open_fragment` carries `view: Some(..)`; line- and offset-bearing results are rebased onto that view and results preceding it are dropped, not rebased. Guarded for folding by `native_folding_ranges_doc_uses_the_handles_own_fragment_view` (#2500), which asserts both halves against a whole-file handle on the same session.
-2. **A `.brink` file opened through a handle still reaches native lowering**, rather than silently falling back to ink-only parsing. Guarded by `native_folding_ranges_doc_entry_point` (#2458), `native_inlay_hints_doc_reaches_the_native_cst_path` and `native_outline_and_navigation_doc_entry_points_reach_native_lowering` (#2501). The audit of which `*_doc` families carry a brink-web-level `is_native` branch, which dispatch a layer down in `brink_db::queries::raw_lowered_query`, and which have no dialect axis at all, is tabulated in the comment above those tests.
-
-The existing stateless `pub fn semantic_tokens(source: &str) -> String` free functions in brink-web are removed. The `compile()` free function and `StoryRunner` struct remain unchanged -- compilation and runtime are separate concerns.
-
-On the TypeScript side, `packages/brink-studio/src/wasm.ts` replaces its collection of `getSemanticTokens(source)`, `getCompletions(source, offset)`, etc. with methods on the `EditorSession` wasm object. The `BrinkStudioOptions` interface in `extensions.ts` changes accordingly: instead of passing individual callback functions, the editor receives an `EditorSession` handle.
+- `brink-web` and `brink-gpui` ask the project itself.
+- `brink-lsp` takes a `LiveProject::snapshot` and asks that on another thread, so that
+  typing never waits for an answer.
 
 ## Domain types
 
@@ -883,14 +739,14 @@ pub fn line_contexts(
 
 ## What stays in brink-lsp
 
-The LSP crate becomes a thin shell. With `IdeSession`, the `Backend` no longer manages `ProjectDb` directly.
+The LSP crate is a thin shell around one `LiveProject` per story.
 
-1. **`Backend` struct** — owns `Client`, `Arc<Mutex<IdeSession>>`, watch channels, `Notify`, generation counter.
+1. **`Backend` struct** — owns the `Client` and the open stories.
 2. **`LanguageServer` trait impl** — async handler dispatch. Each handler:
    - Extracts path from URI
-   - Calls `IdeSession` query methods (which handle FileId resolution, data retrieval, and query delegation internally)
+   - Calls a `brink-ide` function on a snapshot of the story
    - Converts brink-ide domain result to LSP type
-3. **`analysis_loop`** — background analysis task with debouncing. Uses the `IdeSession` snapshot pattern: `lock -> update_source -> snapshot -> unlock -> analyze -> lock -> apply_analysis -> unlock`. Will use `brink-driver` for diagnostic collection (see migration plan).
+3. **The background check** — after a pause in typing, in small pieces that give way to the next keystroke.
 4. **URI/path conversion** — `Url::to_file_path()`, `Url::from_file_path()`.
 5. **LSP type conversion** — `convert.rs` keeps only the protocol-specific conversions (`SymbolKind -> lsp_types::SymbolKind`, `Severity -> DiagnosticSeverity`, `diagnostic_to_lsp`). `LineIndex` and `to_lsp_range`/`to_text_size` move to brink-ide.
 6. **Multi-project diagnostic annotation** — LSP-specific UX (related information pointing to project roots).
@@ -1018,7 +874,7 @@ brink-ir.workspace = true
 brink-analyzer.workspace = true
 ```
 
-brink-ide depends on brink-db for `IdeSession` (which owns a `ProjectDb`). The pure query functions do not use brink-db -- they take `&AnalysisResult`, `&HirFile`, etc. as arguments. brink-db is wasm-compatible, so this dependency does not affect the wasm target.
+brink-ide depends on brink-db for the project it is asked about. Many functions only take `&AnalysisResult`, `&HirFile`, etc. brink-db is wasm-compatible, so this dependency does not affect the wasm target.
 
 `bitflags` is used workspace-wide (already a dependency of brink-ir and brink-format), so brink-ide uses it for `TokenModifiers`.
 

@@ -545,13 +545,10 @@ const structuralRefusals: Array<{ site: string; error: string; call: () => strin
     // ("'symbol not found' after the knot was edited away") as one it notifies
     // the author about, and the branch was unreachable under the mock.
     //
-    // The op's other two literals get no mock counterpart, decided per string
-    // (#2634's Ask): `no analysis` fires only for a non-source extension, which
-    // has no outline and therefore no symbol menu
-    // (`rename_symbol_says_no_analysis_only_for_a_non_source_extension`), and
-    // `cannot rename this symbol` sits below the guard added here, unreachable
-    // once a declaration resolved — its wording is already pinned through the
-    // F2 road at `rename_symbol_at (cannot rename this symbol)` below
+    // `cannot rename this symbol` gets no mock counterpart (#2634): it sits
+    // below the guard added here, unreachable once a declaration resolved. Its
+    // wording is already pinned through the F2 road at `rename_symbol_at
+    // (cannot rename this symbol)` below
     // (`rename_symbol_answers_once_a_declaration_resolves`).
     site: "rename_symbol (symbol not found)",
     error: productionMessage("rename_symbol:missing-symbol"),
@@ -795,8 +792,8 @@ const autoImportRefusals: Array<{ site: string; error: string; call: () => strin
  *  ships). Its shape was generated into the fixture by #2577 with no mock
  *  call site to check it against; `compile_project` (#2589) is that
  *  counterpart — the studio's real channel is `EditorSession::compile_project`
- *  (`crates/brink-web/src/editor/mod.rs`) -> `IdeSession::compile` ->
- *  `CompileEntryError::EntryNotFound`, and the mock's only reproducible
+ *  (`crates/brink-web/src/editor/mod.rs`) -> `LiveProject::compile` ->
+ *  `Blocked`, and the mock's only reproducible
  *  failure mode mirrors that: `entry` not resolving to a loaded file. */
 const compileRefusals: Array<{ site: string; error: string; call: () => string }> = [
   {

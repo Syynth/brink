@@ -362,16 +362,16 @@ impl HirVisitor for EdgeVisitor<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::{DONE_NODE_ID, END_NODE_ID, StoryEdgeKind, StoryGraph, StoryNodeKind, story_graph};
-    use crate::session::IdeSession;
+    use brink_db::ProjectDb;
 
     /// Build a graph from `(path, source)` pairs through a full analyze pass.
     fn graph_for(files: &[(&str, &str)]) -> StoryGraph {
-        let mut session = IdeSession::new();
+        let mut session = ProjectDb::new();
         for (path, source) in files {
-            session.update_and_analyze(path, (*source).to_string());
+            session.set_file(path, (*source).to_string());
         }
-        let analysis = session.analysis().expect("analysis");
-        let db = session.db();
+        let analysis = session.analysis();
+        let db = &session;
         let hirs: Vec<_> = db
             .file_ids()
             .filter_map(|id| db.hir(id).map(|h| (id, h)))
