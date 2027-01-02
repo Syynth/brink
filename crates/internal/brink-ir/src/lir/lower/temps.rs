@@ -1,4 +1,5 @@
 use crate::hir;
+use crate::hir::visit::{ContentContext, HirVisitor, walk_block, walk_content_part};
 
 use super::context::TempMap;
 
@@ -34,9 +35,13 @@ pub fn alloc_temps(
         }
     }
 
-    // Walk all blocks in the scope to find TempDecl
+    let mut collect = Collect {
+        map: &mut map,
+        next_slot,
+        lambdas: 0,
+    };
     for block in blocks {
-        collect_temps_from_block(block, &mut map, &mut next_slot);
+        walk_block(block, &mut collect);
     }
 
     map
@@ -48,38 +53,49 @@ pub fn root_temp_names(root_content: &hir::Block) -> std::collections::BTreeSet<
     alloc_temps(&[], &[], &[root_content]).into_names()
 }
 
-fn collect_temps_from_block(block: &hir::Block, map: &mut TempMap, next_slot: &mut u16) {
-    for stmt in &block.stmts {
-        collect_temps_from_stmt(stmt, map, next_slot);
-    }
+/// Finds each `~ temp` of a knot, also in a `{…}` that is in a choice's text, a
+/// string or a tag. What a `~ { … }` declares isn't among them: that gets its
+/// slot where it's lowered, and so does what a lambda declares.
+struct Collect<'a> {
+    map: &'a mut TempMap,
+    next_slot: u16,
+    lambdas: usize,
 }
 
-fn collect_temps_from_stmt(stmt: &hir::Stmt, map: &mut TempMap, next_slot: &mut u16) {
-    match stmt {
-        hir::Stmt::TempDecl(decl) if map.get(&decl.name.text).is_none() => {
-            map.insert(decl.name.text.clone(), *next_slot);
-            *next_slot += 1;
+impl HirVisitor for Collect<'_> {
+    fn visit_exprs(&self) -> bool {
+        true
+    }
+
+    fn enter_stmt(&mut self, stmt: &hir::Stmt) {
+        if let hir::Stmt::TempDecl(decl) = stmt
+            && self.lambdas == 0
+            && self.map.get(&decl.name.text).is_none()
+        {
+            self.map.insert(decl.name.text.clone(), self.next_slot);
+            self.next_slot += 1;
         }
-        hir::Stmt::ChoiceSet(cs) => {
-            for choice in &cs.choices {
-                collect_temps_from_block(&choice.body, map, next_slot);
-            }
-            collect_temps_from_block(&cs.continuation, map, next_slot);
+    }
+
+    // The walk itself leaves out tags.
+    fn enter_content(&mut self, content: &hir::Content, ctx: ContentContext) {
+        for part in content.tags.iter().flat_map(|tag| &tag.parts) {
+            walk_content_part(part, ctx, self);
         }
-        hir::Stmt::Conditional(cond) => {
-            for branch in &cond.branches {
-                collect_temps_from_block(&branch.body, map, next_slot);
-            }
+    }
+
+    fn enter_choice(&mut self, choice: &hir::Choice) {
+        for part in choice.tags.iter().flat_map(|tag| &tag.parts) {
+            walk_content_part(part, ContentContext::ChoiceStart, self);
         }
-        hir::Stmt::Sequence(seq) => {
-            for branch in &seq.branches {
-                collect_temps_from_block(&branch.body, map, next_slot);
-            }
-        }
-        hir::Stmt::LabeledBlock(block) => {
-            collect_temps_from_block(block, map, next_slot);
-        }
-        _ => {}
+    }
+
+    fn enter_lambda(&mut self, _: &hir::LambdaExpr) {
+        self.lambdas += 1;
+    }
+
+    fn exit_lambda(&mut self, _: &hir::LambdaExpr) {
+        self.lambdas -= 1;
     }
 }
 
