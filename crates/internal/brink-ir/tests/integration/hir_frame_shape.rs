@@ -31,6 +31,22 @@ fn local_read_after_park_crosses() {
     assert_eq!(s[0].crossing_locals, vec!["x".to_owned()]);
 }
 
+/// The same when only a tag reads it, on a line or on a choice (#3965).
+#[test]
+fn local_read_in_a_tag_after_park_crosses() {
+    for line in [
+        "Guard # {x} left",
+        "# {true:{x}}",
+        "* go # {x}",
+        "* [go # {x}]",
+    ] {
+        let source = format!("=== patrol ===\n~ temp x = 5\n~ await ready\n{line}\n- -> END\n");
+        let found = shapes(&source);
+        assert_eq!(found.len(), 1, "{source}");
+        assert_eq!(found[0].crossing_locals, ["x"], "{source}");
+    }
+}
+
 /// A local that is only assigned *before* the park and never read again
 /// does not cross — its pre-park value is dead.
 #[test]

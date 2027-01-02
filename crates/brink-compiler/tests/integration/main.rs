@@ -7,6 +7,7 @@
 
 mod builtin_types;
 mod checked_types;
+mod checks_in_tags;
 mod driver;
 mod e0xx_diagnostics;
 mod fs2_await;
