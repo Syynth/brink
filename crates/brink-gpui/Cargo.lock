@@ -749,25 +749,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "brink-compiler"
-version = "0.0.17"
-dependencies = [
- "brink-codegen-inkb",
- "brink-driver",
- "brink-format",
- "brink-ir",
- "rowan",
- "thiserror 2.0.20",
- "tracing",
-]
-
-[[package]]
 name = "brink-db"
 version = "0.0.17"
 dependencies = [
  "brink-analyzer",
  "brink-codegen-inkb",
  "brink-codegen-json",
+ "brink-environment",
  "brink-format",
  "brink-frontend-ink",
  "brink-frontend-native",
@@ -801,15 +789,14 @@ dependencies = [
 name = "brink-environment"
 version = "0.0.17"
 dependencies = [
- "brink-compiler",
- "brink-driver",
+ "brink-analyzer",
  "brink-ir",
  "brink-project-config",
  "brink-source-tree",
+ "rowan",
  "serde",
  "serde_json",
  "thiserror 2.0.20",
- "tracing",
 ]
 
 [[package]]

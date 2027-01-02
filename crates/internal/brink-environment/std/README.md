@@ -23,7 +23,7 @@ mounts this directory's source into every compiled project's
 hash-addressed, string-keyed home every project source lives in, embedded
 via `include_str!` so it mounts identically on hosts with no filesystem
 (wasm). Native module identity mints `std::conventions::screenplay` for
-`std/conventions/screenplay.brink` (`brink_db::modules::
+`std/conventions/screenplay.brink` (`brink_environment::
 native_module_path`) — a **peer root** of `story`, not a subdirectory of
 it (issue #2245, decision-log 2026-08-04 "peer roots" ruling): an
 ordinary project file at `market/barter.brink` still mints

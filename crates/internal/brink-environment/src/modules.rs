@@ -31,7 +31,7 @@ use crate::include_graph::IncludeGraph;
 
 /// Per-file resolution input: the file's stem (from its path) and its own
 /// `#@module(name)` declaration, if any.
-pub(crate) struct FileModuleInput {
+pub struct FileModuleInput {
     pub file: FileId,
     pub stem: String,
     pub declared: Option<String>,
@@ -43,7 +43,7 @@ pub(crate) struct FileModuleInput {
 
 /// The file stem of a path: the final path segment with a trailing
 /// `.ink` extension removed. `src/quest_3.ink` → `quest_3`.
-pub(crate) fn file_stem(path: &str) -> &str {
+pub fn file_stem(path: &str) -> &str {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     Language::Ink.strip_extension(name)
 }
@@ -113,7 +113,7 @@ pub(crate) fn file_stem(path: &str) -> &str {
 /// returned unchanged (the original, non-absolutized string) rather than
 /// mangled: a file outside the configured tree keeps whatever key it was
 /// registered under, exactly as before this function existed.
-pub(crate) fn root_relative_key<'a>(root: Option<&str>, path: &'a str) -> Cow<'a, str> {
+pub fn root_relative_key<'a>(root: Option<&str>, path: &'a str) -> Cow<'a, str> {
     let Some(root) = root.filter(|r| !r.is_empty()) else {
         return Cow::Borrowed(path);
     };
@@ -154,7 +154,7 @@ pub(crate) fn root_relative_key<'a>(root: Option<&str>, path: &'a str) -> Cow<'a
 /// (unusual, but expressible) still strips via [`root_relative_key`],
 /// keeping the LSP's absolute-keyed world consistent. With no declared
 /// root both arms are the identity, exactly as before.
-pub(crate) fn conventions_pointer_key<'a>(root: Option<&str>, pointer: &'a str) -> Cow<'a, str> {
+pub fn conventions_pointer_key<'a>(root: Option<&str>, pointer: &'a str) -> Cow<'a, str> {
     if Path::new(pointer).is_absolute() {
         root_relative_key(root, pointer)
     } else {
@@ -192,7 +192,7 @@ pub(crate) fn conventions_pointer_key<'a>(root: Option<&str>, pointer: &'a str) 
 /// order, no other file) may enter it. Unlike ink modules, native modules
 /// never flow through `resolve_modules`: they have no `#@module` inheritance
 /// and no INCLUDE graph, so their identity is this function and nothing more.
-pub(crate) fn native_module_path(relative_path: &str) -> String {
+pub fn native_module_path(relative_path: &str) -> String {
     native_module_path_in(RESERVED_ROOTS, relative_path)
 }
 
@@ -233,7 +233,7 @@ fn native_module_path_in(roots: &[&str], relative_path: &str) -> String {
 /// diagnostics. Deterministic: inputs are processed in `FileId` order and
 /// INCLUDE inheritance propagates first-declared-parent-wins along a
 /// bounded fixpoint (at most one pass per file).
-pub(crate) fn resolve_modules(
+pub fn resolve_modules(
     inputs: &[FileModuleInput],
     graph: &IncludeGraph,
 ) -> (ModuleMap, Vec<Diagnostic>) {

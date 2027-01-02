@@ -5,7 +5,7 @@
 //! way a discovered `brink.toml`'s `[lints]` table is (issue #1416): an
 //! unknown code, or one whose *default* severity isn't `Warning`, is rejected
 //! rather than silently applied. That rejection previously only reached a
-//! `tracing::warn!` call inside `brink_environment::Project::load` — fine for
+//! `tracing::warn!` call inside `brink_compiler::project::Project::load` — fine for
 //! a real bevy app with `LogPlugin` installed, but a headless/embedding host
 //! that never installs `bevy_log` (or any `tracing` subscriber) got nothing
 //! at all, the silent-drop problem one layer out. [`BrinkConfigWarnings`] is

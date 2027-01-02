@@ -518,7 +518,7 @@ fn anonymous_id_map(
     let ink_root = project.ink_root(db).as_deref();
     let file_paths: crate::determinism::LookupMap<brink_ir::FileId, String> = std::iter::once((
         file_id,
-        crate::modules::root_relative_key(ink_root, file.path(db)).into_owned(),
+        brink_environment::root_relative_key(ink_root, file.path(db)).into_owned(),
     ))
     .collect();
     let mut slice = [(file_id, hir.clone())];

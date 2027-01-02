@@ -886,8 +886,8 @@ impl IdeSession {
     /// ## Ruling: this stays on the imperative `set_file`/`set_entry` path (#1385)
     ///
     /// #1361 migrated `brink-web`'s one-shot `compile()`/`compile_fragment()`
-    /// onto the #1306 producer (`brink_environment::Project::load` →
-    /// `brink_environment::compile(&env)`), but deliberately scope-fenced
+    /// onto the #1306 producer (`brink_compiler::project::Project::load` →
+    /// `brink_compiler::project::compile(&env)`), but deliberately scope-fenced
     /// `EditorSession::compile_project` — which delegates to this method —
     /// because it drives a different, incremental, live-editing db shared with
     /// `brink-lsp`. #1385 is the owner issue for resolving that fence, and the

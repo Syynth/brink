@@ -302,7 +302,7 @@ fn compile_unrecognized_fix_code_is_a_warning_not_a_compile_failure() {
 /// and the error must name `brink.toml`, not just report a bare parse
 /// error — the CLI-visible, black-box proof of `LoadError::Config`'s
 /// `path` field actually reaching the user, not just the in-crate unit
-/// tests around `brink_environment::Project::load` directly.
+/// tests around `brink_compiler::project::Project::load` directly.
 #[test]
 fn compile_malformed_brink_toml_names_the_file_in_the_error() {
     let dir = project_dir("compile-config-malformed");

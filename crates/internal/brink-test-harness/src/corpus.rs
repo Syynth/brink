@@ -374,8 +374,8 @@ pub fn compile_and_explore_from_ink(
 }
 
 /// Compile an entry (`.ink` or `.brink`) through the **real production
-/// path** (issue #2223) — `brink_environment::Project::load` +
-/// `brink_environment::compile`, exactly mirroring `brink-cli`'s
+/// path** (issue #2223) — `brink_compiler::project::Project::load` +
+/// `brink_compiler::project::compile`, exactly mirroring `brink-cli`'s
 /// `compile_entry` (`brink_driver::native_source_root_with_warnings` for
 /// the root, `RealFs` rooted there, default `OptionOverrides`). Every other
 /// helper in this module compiles through `brink_compiler::compile_path`,
@@ -394,9 +394,9 @@ pub fn compile_via_environment(entry_path: &Path) -> Result<brink_format::StoryD
     let tree = brink_driver::RealFs::new(&root);
     let entry_key = brink_driver::relative_key(&root, entry_path);
     let overrides = brink_environment::OptionOverrides::default();
-    let env = brink_environment::Project::load(&tree, &entry_key, &overrides)
+    let env = brink_compiler::project::Project::load(&tree, &entry_key, &overrides)
         .map_err(|e| format!("Environment::load {}: {e}", entry_path.display()))?;
-    let output = brink_environment::compile(&env)
+    let output = brink_compiler::project::compile(&env)
         .map_err(|e| format!("compile(&Environment) {}: {e}", entry_path.display()))?;
     Ok(output.data)
 }
@@ -513,7 +513,7 @@ fn drive_native_transcript(
 
 /// The [`compile_via_environment`] analogue of [`run_native_transcript`] —
 /// compiles a native `.brink` entry through the real production path
-/// (`Project::load` + `brink_environment::compile`, so the stdlib mount
+/// (`Project::load` + `brink_compiler::project::compile`, so the stdlib mount
 /// (#2080) is present exactly as it is for `brink compile`/`brink play`),
 /// links, and runs it to completion. Used by the #2223 parallel gate to
 /// compare against [`run_native_transcript`]'s `compile_path`-based

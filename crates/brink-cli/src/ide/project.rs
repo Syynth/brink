@@ -82,7 +82,7 @@ fn mount_stdlib(driver: &mut Driver) {
 ///
 /// Issue #1403: discovers over `tree` (a [`SourceTree`]) via
 /// [`brink_project_config::discover_from_entry_in_tree`] — the identical
-/// probe [`brink_environment::Project::load`]'s producer uses to resolve a
+/// probe [`brink_compiler::project::Project::load`]'s producer uses to resolve a
 /// mount's `brink.toml` (#1312/#1370) — instead of the path-based
 /// `brink_project_config::load_from_entry`. Previously `brink ide` was the
 /// one caller left resolving config straight off `std::fs`, so it could
@@ -1925,7 +1925,7 @@ mod ide_session_project_config_tests {
 }
 
 /// Issue #2198: `brink ide`'s `Project` builds its own `Driver`/`ProjectDb`
-/// universe, entirely separate from `brink_environment::Project::load` (the
+/// universe, entirely separate from `brink_compiler::project::Project::load` (the
 /// one real production compile path that mounts the stdlib, #2080/#2190) —
 /// before this fix, none of `brink ide`'s three from-scratch `Driver`
 /// construction sites (`Project::load`, `introduced_diagnostics`,
@@ -2039,7 +2039,7 @@ mod stdlib_mount_tests {
 /// Regression for issue #1403: `resolve_analysis_options` used to call the
 /// path-based `brink_project_config::load_from_entry`, which reads straight
 /// off `std::fs` and can only ever see the real filesystem — the same
-/// hardcoding `brink_environment::Project::load` (the `brink
+/// hardcoding `brink_compiler::project::Project::load` (the `brink
 /// compile`/brink-web/bevy-brink producer) had already moved off of via the
 /// `SourceTree` seam (#1312/#1370). These tests resolve config from a
 /// `brink_db::InMemory` tree — a `brink.toml` that is never written to disk

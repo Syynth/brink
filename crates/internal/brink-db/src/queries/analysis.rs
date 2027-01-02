@@ -462,8 +462,8 @@ fn expected_conventions_module(db: &dyn salsa::Database, project: ProjectInput) 
     // never be resolved against the process cwd the way a registered file
     // key's relative spelling must be. See that helper's own doc for the
     // `brink-lsp` launch-cwd failure this distinction fixes.
-    Some(crate::modules::native_module_path(
-        &crate::modules::conventions_pointer_key(project.native_root(db).as_deref(), pointer),
+    Some(brink_environment::native_module_path(
+        &brink_environment::conventions_pointer_key(project.native_root(db).as_deref(), pointer),
     ))
 }
 
@@ -474,7 +474,7 @@ fn expected_conventions_module(db: &dyn salsa::Database, project: ProjectInput) 
 /// configured conventions module (`brink.toml`'s `[project] conventions`,
 /// renamed from `elements` by issue #2180); this is the db-direct seam that
 /// has both a file's real module identity ([`module_map_query`]'s native
-/// branch, `crate::modules::native_module_path`) and the resolved
+/// branch, `brink_environment::native_module_path`) and the resolved
 /// `AnalysisOptions` the pointer travels on. The member-set road
 /// ([`subset_analysis_query`]) asks this query too.
 ///

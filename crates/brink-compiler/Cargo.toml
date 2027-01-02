@@ -14,6 +14,9 @@ brink-ir = { workspace = true }
 brink-format = { workspace = true }
 brink-codegen-inkb = { workspace = true }
 brink-driver = { workspace = true }
+brink-environment = { workspace = true }
+brink-project-config = { workspace = true }
+brink-source-tree = { workspace = true }
 rowan.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

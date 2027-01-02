@@ -59,7 +59,7 @@
 //! `brink_analyzer::analyze_with` — an intentionally module-blind
 //! "whole-project convenience path" (see that function's own doc). For a
 //! native `.brink` file, which always carries a real `story::<stem>` module
-//! identity (`brink-db`'s `modules.rs`, "path on disk = path in language"),
+//! identity (`brink-environment`'s `modules.rs`, "path on disk = path in language"),
 //! a module-blind `AnalysisResult` and the db's own index mint *different*
 //! `DefinitionId`s for the same declaration. So the target is looked up in
 //! [`ProjectDb::resolutions_index`] here — the same identity space

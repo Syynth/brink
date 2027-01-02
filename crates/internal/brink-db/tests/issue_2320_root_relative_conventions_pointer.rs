@@ -1,7 +1,7 @@
 //! Issue #2320 — end-to-end regression at the exact shape `brink-lsp`'s
 //! persistent `analysis_loop` uses in production: a `ProjectDb` with an
 //! explicit, absolute `native_root` (LSP always keys `ProjectDb` by
-//! absolute OS path — see `brink_db::modules::root_relative_key`'s own
+//! absolute OS path — see `brink_environment::root_relative_key`'s own
 //! doc), absolute-keyed files, and a *relative* `[project] conventions`
 //! pointer (`"conventions.brink"`) — resolved while the process's own cwd
 //! is a **different, nested** directory (`native_root/scenes`), mirroring
@@ -24,7 +24,7 @@
 //! pointer-unresolvable `E169` fires instead of the confinement `E169` —
 //! either way the wrong outcome for a correctly configured project. The
 //! fix gives the pointer its own resolver
-//! (`brink_db::modules::conventions_pointer_key`, read at
+//! (`brink_environment::conventions_pointer_key`, read at
 //! `expected_conventions_module`) that never consults the process cwd,
 //! leaving `root_relative_key`'s file-key semantics untouched.
 //!

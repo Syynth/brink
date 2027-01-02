@@ -8,7 +8,7 @@ use brink_project_config::LintLevel;
 /// plus the blanket `deny-warnings` flag. Bundled as its own small,
 /// cheaply-`PartialEq`-comparable value — rather than as two loose scalars —
 /// so `brink-db`'s severity-partitioning call sites can share one narrow
-/// salsa projection the same way [`TypePolicy`] already does (see
+/// salsa projection the same way `TypePolicy` already does (see
 /// `brink-db`'s `type_mode_query`/`lint_policy_query` doc comments for the
 /// cutoff argument).
 ///

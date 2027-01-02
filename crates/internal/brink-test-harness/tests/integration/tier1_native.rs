@@ -364,7 +364,7 @@ fn conventions_attach_schema() {
 /// [`brink_test_harness::corpus::run_native_transcript_via_environment`] is
 /// the one road that performs the real "every `.brink` file under the
 /// project root joins the project" discovery
-/// (`brink_environment::Project::load`, the same production path
+/// (`brink_compiler::project::Project::load`, the same production path
 /// `brink compile`/`brink play` use) — the only way this fixture's second
 /// file is ever compiled at all.
 ///

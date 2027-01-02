@@ -21,6 +21,7 @@ brink-source-info = { workspace = true }
 # up into its dependency set so the layer-2/3 queries can be defined here.
 brink-analyzer = { workspace = true }
 brink-codegen-inkb = { workspace = true }
+brink-environment = { workspace = true }
 brink-codegen-json = { workspace = true }
 brink-format = { workspace = true }
 brink-project-config = { workspace = true }

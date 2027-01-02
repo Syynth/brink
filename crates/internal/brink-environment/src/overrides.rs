@@ -1,0 +1,64 @@
+//! What a program was told by its own flags or options.
+
+use std::collections::BTreeMap;
+
+use brink_ir::HostManifest;
+use brink_project_config::{Dialect, LintLevel, TypePolicy};
+
+/// Explicit policy a mount supplies that **wins over `brink.toml`** — the
+/// `CLI/API > file > default` precedence rule (#1005). A field left `None`
+/// (or, for `lints`, absent from the map) means "the caller has no explicit
+/// value," so the discovered `brink.toml` (or the default) governs that
+/// field.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OptionOverrides {
+    /// An explicit dialect (e.g. the CLI `--dialect` flag), if the caller set
+    /// one.
+    pub dialect: Option<Dialect>,
+    /// An explicit type policy (e.g. the CLI `--types` flag), if set.
+    pub types: Option<TypePolicy>,
+    /// Explicit per-code lint-level overrides (e.g. the CLI's repeatable
+    /// `--deny`/`--warn`/`--allow <CODE>` flags, issue #1373), keyed by the
+    /// diagnostic code's string form. Always wins over the same code in a
+    /// discovered `brink.toml`'s `[lints]` table — folded in by
+    /// [`AnalysisOptions::apply_lint_overrides`](crate::AnalysisOptions::apply_lint_overrides), which validates each code
+    /// the same way the file's table is validated (#1160: only codes whose
+    /// *default* severity is `Warning` are overridable).
+    pub lints: BTreeMap<String, LintLevel>,
+    /// An explicit `deny-warnings` (e.g. the CLI's `-D warnings` flag), if
+    /// set. `None` means "the caller has no explicit value," same as
+    /// `dialect`/`types`.
+    pub deny_warnings: Option<bool>,
+    /// D6 (`docs/debugger-spec.md` §1.2/§2, issue #3184): the CLI's
+    /// explicit `--debug-info` flag. Unlike `dialect`/`types`/
+    /// `deny_warnings`, this is a plain `bool` rather than `Option<bool>` —
+    /// there is no `brink.toml` project-file spelling for it to defer to
+    /// (the ship-policy ruling scopes this to mount-time compiles only), so
+    /// there is no "caller didn't say" case to distinguish from "caller
+    /// said off." `false` (the `Default`) never turns the section on.
+    pub debug_info: bool,
+    /// Where the host manifest comes from (#1784; decision log 2026-10-09):
+    /// the file `brink.toml` names, by default, or one the caller registers
+    /// — which wins — or none at all, for a mount that is not a tooling
+    /// mount.
+    pub host_manifest: ManifestSource,
+}
+
+/// Where a program takes the host manifest from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ManifestSource {
+    /// The file `brink.toml`'s `[host] manifest` names, read through the
+    /// same tree as the sources. Named but unreadable or malformed is an
+    /// error: a build must not quietly stop enforcing
+    /// what the manifest gates (E164/E165, externals).
+    #[default]
+    FromConfig,
+    /// A manifest the caller registered through an API — it wins over the
+    /// file, which is then not read at all ("explicit API wins").
+    Registered(HostManifest),
+    /// Do not load one. For mounts the manifest is not meant for: the
+    /// manifest is tooling-only, "never the runtime" (decision log, Track
+    /// B), so a game loading its story (`bevy-brink`) has no use for it,
+    /// and its asset tree need not hold the file.
+    NotLoaded,
+}

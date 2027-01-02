@@ -488,7 +488,7 @@ impl EditorSession {
 
     /// Discover and apply this session's `brink.toml`, if one exists among
     /// the currently loaded documents (issue #1414) — the web-mount
-    /// counterpart of `brink compile`/`brink_environment::Project::load`'s
+    /// counterpart of `brink compile`/`brink_compiler::project::Project::load`'s
     /// producer discovery and `brink ide`'s #1403 fix: both resolve
     /// `brink.toml` by walking a [`brink_source_tree::SourceTree`] via
     /// [`brink_project_config::discover_from_entry_in_tree`], never a
@@ -7030,7 +7030,7 @@ mod tests {
     /// JSON (`"null"` when the artifact carries no `DebugInfo`).
     // W7/#3300 transcript provenance, over the STUDIO's own compile road
     // (`EditorSession::compile_project` — the db pull, not
-    // `brink_environment::compile`). The choice weave in `top` gives the
+    // `brink_compiler::project::compile`). The choice weave in `top` gives the
     // program child containers, so `second`'s container index diverges
     // from its SCOPE-table index — the exact misalignment that made raw
     // `line_tables[container_idx]` indexing read another scope's line
