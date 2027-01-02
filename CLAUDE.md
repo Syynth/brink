@@ -251,7 +251,7 @@ cd packages/brink-desktop/src-tauri && cargo test
 
 | Crate | Path | Purpose |
 |-------|------|---------|
-| `brink-compiler` | `crates/brink-compiler/` | Loads a project and compiles it (`project::{Project::load, compile}`) |
+| `brink-compiler` | `crates/brink-compiler/` | Opens a project and compiles it (`project::{open, compile}`) |
 | `brink-runtime` | `crates/brink-runtime/` | Bytecode VM |
 | `brink-syntax` | `crates/internal/brink-syntax/` | Lexer, parser, CST, AST |
 | `brink-frontend-ink` | `crates/internal/brink-frontend-ink/` | Lowers `.ink` to HIR |

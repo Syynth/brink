@@ -5,7 +5,7 @@ Compile `.ink` source files to bytecode. The input file is the story's entry poi
 As in ink, an `INCLUDE` path starts at the folder of the entry point, whichever file the `INCLUDE` is in. If `story.ink` includes `scenes/one.ink`, that file includes its neighbour with `INCLUDE scenes/two.ink`.
 
 ```sh
-brink compile <INPUT> [--output <OUTPUT>] [--dialect <strict-ink|brink>] [--types <gradual|strict>] [-D <CODE>]... [--warn <CODE>]... [--allow <CODE>]... [--debug-info]
+brink compile <INPUT> [--output <OUTPUT>] [--dialect <strict-ink|brink>] [--types <gradual|strict>] [-D <CODE>]... [--warn <CODE>]... [--allow <CODE>]... [--debug-info] [--allow-include <FOLDER>]...
 ```
 
 ## Options
@@ -19,8 +19,21 @@ brink compile <INPUT> [--output <OUTPUT>] [--dialect <strict-ink|brink>] [--type
 | `--warn <CODE>` | — (repeatable) | Force `CODE` to `Warning`, still promotable by `-D warnings`/a project's `deny-warnings`. |
 | `--allow <CODE>` | — (repeatable) | Force `CODE` to stay `Warning` even under `-D warnings`/`deny-warnings`. |
 | `--debug-info` | off | Emit the `DebugInfo` section (`.inkb` tag `0x11`) mapping bytecode offsets to source ranges — a dev/studio-compile debug flag (`docs/debugger-spec.md` §1.2/§2). Off by default: a release compile omits the section entirely and the output stays byte-identical to a pre-D6 compile. Mount-time only — no `brink.toml` spelling. |
+| `--allow-include <FOLDER>` | — (repeatable) | Let the story `INCLUDE` the `.ink` files in this folder, which is outside the project's. See [Files outside the project's folder](#files-outside-the-projects-folder). |
 
 `--deny`, `--warn`, `--allow` and `-D warnings` win over the project's `brink.toml`. `--dialect` and `--types` are for a story without one: with a `brink.toml`, they have to match it, or the command stops and says where the value came from. See [Project Settings](../project-config.md#precedence).
+
+## Files outside the project's folder
+
+A story can only include files in its project's folder, so that one you downloaded can't read others. That is the folder with [`brink.toml`](../project-config.md#discovery), or the main file's if there is none. Including any other file is an error, which says what to add:
+
+```sh
+brink compile main.ink --allow-include ../shared
+```
+
+Every command that reads a story's source has this option.
+
+## Output formats
 
 Output format is determined by the file extension:
 

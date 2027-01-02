@@ -20,7 +20,7 @@ xliff2 = { workspace = true, features = ["metadata"] }
 
 [dev-dependencies]
 # `test-util` (issue #2168): tests here compile inline/fixture ink source
-# directly, bypassing `brink_compiler::project::compile(&Environment)` (#1306,
+# directly, bypassing `brink_compiler::project::compile` (#1306,
 # the production road) — gated the same way every such test target is.
 brink-compiler = { path = "../../brink-compiler", features = ["test-util"] }
 brink-runtime = { path = "../../brink-runtime" }

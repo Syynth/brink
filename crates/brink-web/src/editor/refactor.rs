@@ -59,7 +59,7 @@ impl EditorSession {
         if self.is_read_only(old) {
             return error_json("cannot rename: file is part of the read-only library");
         }
-        match brink_ide::file_rename::rename_file(&self.session, old, new) {
+        match brink_ide::file_rename::rename_file(self.session.db(), old, new) {
             Ok(result) => structural_result_json(&self.session, &result, old),
             Err(e) => error_json(&e.to_string()),
         }

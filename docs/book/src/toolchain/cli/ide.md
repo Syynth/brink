@@ -31,6 +31,10 @@ brink ide <command> [TARGET] --entry <FILE> [--format text|json] [--deny/--warn/
   starting from the entry file's directory and analyzes under whatever
   `[project] dialect`/`types` it declares (or the plain `strict-ink`/`gradual`
   defaults, unchanged, if none exists).
+- **`--allow-include <FOLDER>`** (repeatable): let the story `INCLUDE` files from
+  [outside the project's folder](./compile.md#files-outside-the-projects-folder).
+- **Paths** in arguments and output start at the folder you are in. A path from the
+  project's folder works in arguments too.
 - **`TARGET`** — what the command operates on: a qualified symbol name, or a
   cursor position via `--at` (see [Addressing](#addressing)). Read queries that
   operate on a whole file take `--file` instead; cursor-only commands
@@ -313,7 +317,7 @@ The new name is the `--to` flag. Preview JSON: `{ "edits": [{ "location", "old",
 
 ### `move-file` — relocate a file, rewriting `INCLUDE`s
 
-Paths are **project-relative**. Rewrites the `INCLUDE`s that name the file.
+A file can't be moved out of the project's folder. Rewrites the `INCLUDE`s that name the file.
 Moving the entry file to another folder rewrites every `INCLUDE` path in the
 story, since they all start at its folder. On `--write`, missing destination
 directories are created.

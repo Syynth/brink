@@ -137,7 +137,7 @@ flowchart TD
 | `brink-opt` | Making a compiled story cheaper to run | no |
 | `brink-db` | The open project (`LiveProject`): its files, saved and unsaved, and cached queries over them; picks the frontend for each file. Programs still load projects their own ways, and move to it one by one ([plan](live-project-plan.md)) | through file names |
 | `brink-driver` | Finding files, collecting diagnostics | how files are found, through file names |
-| `brink-compiler` | Loading a project, and one compile from start to finish | how files are found |
+| `brink-compiler` | Opening a project from disk or from a `SourceTree`, and one compile from start to finish | how files are found |
 | `brink-environment` | The rules: what settings mean, which checks a file gets, what an `INCLUDE` path and a module name are; the standard library; everything a compile reads, as one value. It reads no files itself | decides it |
 | `brink-project-config` | Reading and editing `brink.toml` | holds `dialect` |
 | `brink-source-tree` | Listing and reading source files on any host | no |

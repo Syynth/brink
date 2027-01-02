@@ -554,6 +554,33 @@ fn errors_come_with_the_projects_severity_and_without_what_is_turned_off() {
 
 // ── `.brink` files ───────────────────────────────────────────────────
 
+#[test]
+fn a_brink_file_that_cannot_be_read_stops_the_story_it_is_part_of() {
+    let unreadable = || Change::OnDisk {
+        path: "shop.brink".to_owned(),
+        found: Found::Unreadable("it isn't text".to_owned()),
+    };
+    let main = ("main.brink", "flow main() { Hello. }");
+    let mut project = open(&[("brink.toml", "[project]\nentry = \"main.brink\"\n"), main]);
+    project.apply([unreadable()]);
+    let error = project.compile().expect_err("part of it").to_string();
+    assert_eq!(error, "can't read `shop.brink`: it isn't text");
+
+    let mut project = open(&[("brink.toml", CONFIG), ("main.ink", MAIN)]);
+    project.apply([unreadable()]);
+    assert!(plays(&project));
+}
+
+#[test]
+fn a_brink_file_outside_the_folder_is_never_part_of_the_story() {
+    let mut project = open(&[
+        ("brink.toml", "[project]\nentry = \"main.brink\"\n"),
+        ("main.brink", "flow main() { Hello. }"),
+    ]);
+    project.apply([write("../escape.brink", "flow escape() { Bye. }")]);
+    assert!(project.db().file_id("../escape.brink").is_none());
+}
+
 const SHOP: &str = "pub flow shop() {\n  Closed.\n  -> END\n}\n";
 
 #[test]

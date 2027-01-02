@@ -608,7 +608,7 @@ impl fmt::Display for ConfigWarning {
 /// path in scope (every one of them, in practice — see [`parse_str_at`]) had
 /// to re-derive and hand-format the "which file" prefix itself for every
 /// other variant, a duplicated, easy-to-forget convention that is exactly
-/// how #1369 happened in the first place (`LoadError::Config` lost its path
+/// how #1369 happened in the first place (the error lost its path
 /// for a release when that hand-formatting was dropped). Structural fields
 /// mean a new caller gets it for free.
 #[derive(Debug, Error)]
@@ -1624,6 +1624,18 @@ pub fn find_config_with_warnings(start_dir: &Path) -> (Option<PathBuf>, Vec<Conf
     find_config_inner(start_dir, true)
 }
 
+/// Drop the paths of the files that belong to another project, which are those
+/// in a folder below the top one that has a `brink.toml` itself. `paths` has to
+/// include the `brink.toml`s.
+pub fn drop_inner_projects(paths: &mut Vec<String>) {
+    let folder = |path: &String| {
+        let folder = path.strip_suffix(CONFIG_FILE_NAME)?;
+        folder.ends_with('/').then(|| folder.to_owned())
+    };
+    let inner: Vec<String> = paths.iter().filter_map(folder).collect();
+    paths.retain(|path| !inner.iter().any(|folder| path.starts_with(folder)));
+}
+
 /// Shared implementation behind [`find_config`] and
 /// [`find_config_with_warnings`]. `want_warnings` gates the second, bounded
 /// probe past the stop point: [`find_config`] has nowhere to put a
@@ -1751,8 +1763,7 @@ pub fn discover_from_entry_with_warnings(
 /// candidate but this probe couldn't read it — treated as "found" (returns
 /// `Some(candidate)`) rather than propagated, so the caller's own
 /// [`SourceTree::read`] of the returned key is what actually surfaces the
-/// failure, with the path correctly attributed (see `brink-environment`'s
-/// `LoadError::ConfigRead`, #1369). Propagating this probe's own read error
+/// failure, with the path correctly attributed (#1369). Propagating this probe's own read error
 /// instead would report the same failure without a path — issue #1370's
 /// fix regressed exactly that for a moment before this doc/behavior was
 /// tightened; `tree`'s own [`SourceTree::read`] already resolves keys
@@ -1795,7 +1806,7 @@ pub fn find_config_in_tree(tree: &dyn SourceTree, start_key: &str) -> io::Result
             // contract, implies the candidate exists but this probe read
             // just couldn't consume it. Report it as found either way; the
             // caller's own read of the same key is what turns a probe-read
-            // failure into a path-attributed error (`LoadError::ConfigRead`)
+            // failure into a path-attributed error
             // instead of a bare, pathless one.
             Ok(_) | Err(_) => return Ok(Some(candidate)),
         }
@@ -3291,8 +3302,8 @@ mod tests {
     /// propagated as an `Err` from `find_config_in_tree` itself. Regression
     /// guard for the #1370/#1369 interaction: `find_config_in_tree`'s probe
     /// read used to propagate this error directly, which — since it carries
-    /// no path — surfaced to callers as a bare `LoadError::Io` instead of
-    /// the path-attributed `LoadError::ConfigRead` the caller's own `read`
+    /// no path — surfaced to callers as a bare I/O error instead of
+    /// the path-attributed one the caller's own `read`
     /// of the returned key is meant to produce.
     struct ErrorsOnRead;
 

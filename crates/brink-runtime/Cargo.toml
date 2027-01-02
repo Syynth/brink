@@ -95,7 +95,7 @@ debug-hooks = []
 [dev-dependencies]
 # `test-util` (issue #2168): tests and `benches/runtime.rs` compile
 # inline/fixture ink source directly, bypassing
-# `brink_compiler::project::compile(&Environment)` (#1306, the production road)
+# `brink_compiler::project::compile` (#1306, the production road)
 # — gated the same way every such test/bench target is.
 brink-compiler = { path = "../brink-compiler", features = ["test-util"] }
 # `tests/integration/element.rs`'s `story_from_native_source` (issue #2289): passes an

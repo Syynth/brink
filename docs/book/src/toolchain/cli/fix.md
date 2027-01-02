@@ -10,7 +10,7 @@ for the full model (tiers, batching algorithm, policy).
 
 ```sh
 brink fix <PATH> [--dry-run] [--diff [FILE]] [--suggested [CODES]] \
-                  [--placeholder] [--code CODES] [--max-rounds N]
+                  [--placeholder] [--code CODES] [--max-rounds N] [--allow-include FOLDER]...
 ```
 
 `PATH` is an entry file — an `.ink` or `.brink` source — addressed exactly
@@ -50,6 +50,7 @@ E014 = "off"    # never offer this fixer here
 | `--code CODES` | every code | Restrict the run to these diagnostic codes (comma-separated, e.g. `E025,E080`). An unrecognized code is a hard error, not a silent no-op. |
 | `--placeholder` | off | Also report every Placeholder-tier fix available, on **stderr** — never applied, since a Placeholder fix always leaves a hole. Written to stderr (not stdout) so it never lands inside a `--diff` patch piped to `git apply`. Useful with `--dry-run` to see where an author still needs to fill something in. |
 | `--max-rounds N` | 5 | Round cap for the fixpoint loop. A fixer that never discharges its own diagnostic surfaces as a cap breach naming it, rather than looping forever. |
+| `--allow-include FOLDER` | — (repeatable) | Let the story `INCLUDE` files from [outside the project's folder](./compile.md#files-outside-the-projects-folder). |
 
 With none of `--dry-run`/`--diff` given, `brink fix` writes every file the
 batch actually changed and prints a short report.

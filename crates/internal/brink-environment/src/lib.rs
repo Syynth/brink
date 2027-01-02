@@ -6,9 +6,9 @@
 //! remembers nothing. `brink-db` holds the project and uses these rules.
 //!
 //! [`Environment`] is everything a story is compiled from, as one value that can
-//! be stored, compared and hashed (#1306): the sources, the settings, the entry
-//! and a reserved slot for external modules (#1093). Compiling one needs nothing
-//! else. `brink_compiler::project` makes it from files and compiles it.
+//! be stored, compared and hashed (#1306): the files, `brink.toml` included, the
+//! main file, the program's own flags and a reserved slot for external modules
+//! (#1093). Compiling one needs nothing else. It is made from the live project.
 
 mod dialogue;
 mod environment;
@@ -29,7 +29,7 @@ pub use host_manifest::{
     HostManifestError, LoadedHostManifest, load_host_manifest, resolve_config_path,
 };
 pub use include_graph::{IncludeGraph, main_files};
-pub use include_path::{compute_relative_path, resolve_include_path};
+pub use include_path::{compute_relative_path, is_allowed_include, resolve_include_path};
 pub use lints::{LintPolicy, effective_severity};
 pub use modules::{
     FileModuleInput, conventions_pointer_key, file_stem, native_module_path, resolve_modules,

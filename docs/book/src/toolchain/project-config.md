@@ -312,6 +312,20 @@ my-project/
         └── story.ink    ← brink compile src/chapters/story.ink
 ```
 
+### What belongs to a project
+
+- **The project's folder** is the one with `brink.toml`, or the main file's if there is
+  none. An `.ink` story can only `INCLUDE` files in it, unless the program is told
+  otherwise: see [`--allow-include`](./cli/compile.md#files-outside-the-projects-folder)
+  and, for `bevy-brink`, `BrinkPlugin::allow_include("shared")`.
+- **A `.brink` story is every `.brink` file in the folder.** Without a `brink.toml`, a
+  `.brink` file is a story by itself, and importing another file is an error. An empty
+  `brink.toml` is enough to make the folder a project.
+- **A folder inside with its own `brink.toml`** is another project. Its files aren't part
+  of the outer one.
+
+`brink-lsp` and the studios don't follow these rules yet.
+
 ## Directory discovery pruning
 
 A native (`.brink`) compile's discovery walk enumerates every `.brink` file

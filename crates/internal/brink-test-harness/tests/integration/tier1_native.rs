@@ -364,7 +364,7 @@ fn conventions_attach_schema() {
 /// [`brink_test_harness::corpus::run_native_transcript_via_environment`] is
 /// the one road that performs the real "every `.brink` file under the
 /// project root joins the project" discovery
-/// (`brink_compiler::project::Project::load`, the same production path
+/// (`brink_compiler::project::open`, the same production path
 /// `brink compile`/`brink play` use) — the only way this fixture's second
 /// file is ever compiled at all.
 ///
@@ -408,7 +408,7 @@ fn conventions_cross_file_claiming() {
 /// not this file's own [`assert_case`], for the same reason
 /// `conventions_cross_file_claiming` above is: `assert_case` compiles
 /// through `compile_path`, a single-file entry point that never sees
-/// `other.brink` at all (`Project::load`'s own doc: only a `.brink`
+/// `other.brink` at all (`project::open`'s own doc: only a `.brink`
 /// entry's real multi-file discovery enumerates the whole native source
 /// tree) — the only road this fixture's second file is ever compiled on.
 ///

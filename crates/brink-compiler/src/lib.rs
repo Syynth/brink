@@ -7,7 +7,7 @@
 //!
 //! ## The `test-util`-gated entry points (issue #2168)
 //!
-//! `project::compile(&Environment)` (#1306) is the ruled
+//! `project::compile` (#1306) is the ruled
 //! determinism boundary and the **sole production road** into compilation —
 //! `brink-cli` and `brink-web` both go through it. This crate's `compile`,
 //! `compile_path`, `compile_with_options`, and `compile_path_with_options`
@@ -108,7 +108,7 @@ pub struct CompileOutput {
 ///
 /// **Test/bench/example use only** — gated behind the `test-util` feature;
 /// see the module docs. Bypasses `Environment` entirely, so a real consumer
-/// should use `project::compile(&Environment)` instead.
+/// should use `project::compile` instead.
 #[cfg(feature = "test-util")]
 pub fn compile_path(path: &Path) -> Result<CompileOutput, CompileError> {
     compile(path.to_string_lossy().as_ref(), |p| {
@@ -121,7 +121,7 @@ pub fn compile_path(path: &Path) -> Result<CompileOutput, CompileError> {
 ///
 /// **Test/bench/example use only** — gated behind the `test-util` feature;
 /// see the module docs. Bypasses `Environment` entirely, so a real consumer
-/// should use `project::compile(&Environment)` instead.
+/// should use `project::compile` instead.
 #[cfg(feature = "test-util")]
 pub fn compile_path_with_options(
     path: &Path,
@@ -142,7 +142,7 @@ pub fn compile_path_with_options(
 ///
 /// **Test/bench/example use only** — gated behind the `test-util` feature;
 /// see the module docs. Bypasses `Environment` entirely, so a real consumer
-/// should use `project::compile(&Environment)` instead.
+/// should use `project::compile` instead.
 #[cfg(feature = "test-util")]
 pub fn compile<F>(entry: &str, read_file: F) -> Result<CompileOutput, CompileError>
 where
@@ -158,7 +158,7 @@ where
 ///
 /// **Test/bench/example use only** — gated behind the `test-util` feature;
 /// see the module docs. Bypasses `Environment` entirely, so a real consumer
-/// should use `project::compile(&Environment)` instead.
+/// should use `project::compile` instead.
 #[cfg(feature = "test-util")]
 pub fn compile_with_options<F>(
     entry: &str,
@@ -177,6 +177,10 @@ pub enum CompileError {
     /// File I/O error (missing file, permission denied, etc.).
     #[error("I/O error: {0}")]
     Io(#[from] io::Error),
+    /// There is nothing to compile yet: the settings don't work, or a file is
+    /// missing.
+    #[error("{0}")]
+    Blocked(String),
     /// One or more diagnostics prevented compilation.
     #[error("{} diagnostic(s) prevented compilation", .0.len())]
     Diagnostics(Vec<ResolvedDiagnostic>),
@@ -204,6 +208,12 @@ pub enum CompileError {
     /// caller mistakenly widening the tree it hands to native discovery.
     #[error("source key `{0}` is not a native `.brink` file")]
     NonNativeSourceKey(String),
+}
+
+impl From<brink_db::Blocked<'_>> for CompileError {
+    fn from(blocked: brink_db::Blocked<'_>) -> Self {
+        Self::Blocked(blocked.to_string())
+    }
 }
 
 impl From<brink_driver::DiscoverError> for CompileError {

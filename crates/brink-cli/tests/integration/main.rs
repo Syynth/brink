@@ -14,5 +14,6 @@ mod fmt_cli;
 mod ide_cli;
 mod include_above_root_cli;
 mod native_play_cli;
+mod one_project_cli;
 mod project_config_cli;
 mod unrelated_malformed_file_cli;

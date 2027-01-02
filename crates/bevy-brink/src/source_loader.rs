@@ -10,30 +10,25 @@
 //! Available only when the `dev` feature is enabled. Release builds
 //! should pre-compile to `.inkb` and avoid carrying the compiler.
 //!
-//! ## Async/sync seam (#1360, the `brink-environment` producer consumer)
-//!
-//! [`brink_compiler::project::Project::load`] (and the `compile` it feeds) is
-//! synchronous — it reads through a [`brink_source_tree::SourceTree`], which
-//! has no `async fn`. Bevy's `AssetReader` is async, and on web targets it
-//! has to be — there's no blocking filesystem. We bridge the two by walking
-//! the INCLUDE graph ourselves first (using [`brink_syntax::extract_includes`]
-//! to discover INCLUDEs from cached source), pre-fetching every reachable
-//! file via Bevy's async reader into an in-memory map, then handing that map
-//! to the sync producer as a [`brink_source_tree::InMemory`] tree. The BFS
-//! itself stays here (the mount's async reality); `brink.toml` discovery,
-//! parsing, and override precedence (#1005/#1320) now live entirely in
-//! [`brink_compiler::project::Project::load`] — not re-implemented in this loader.
+//! Bevy reads files asynchronously and the compiler doesn't read any, so the
+//! loader asks a [`LiveProject`] which files it still needs and gives it those
+//! until there are none left. What they mean is the same as for every other
+//! program that opens a project.
 
-use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use bevy_app::App;
-use bevy_asset::{AssetLoader, Assets, Handle, LoadContext, io::Reader};
+use bevy_asset::io::{AssetReaderError, Reader};
+use bevy_asset::{AssetLoader, Assets, Handle, LoadContext, ReadAssetBytesError};
 use bevy_ecs::resource::Resource;
 use bevy_reflect::TypePath;
-use brink_compiler::project::Project;
-use brink_environment::{OptionOverrides, resolve_include_path};
-use brink_project_config::ProjectConfig;
-use brink_source_tree::InMemory;
+use brink_compiler::CompileError;
+use brink_compiler::project::{self, ProjectFiles};
+use brink_db::{Change, Found, LiveProject};
+use brink_environment::{
+    OptionOverrides, compute_relative_path, is_allowed_include, resolve_include_path,
+};
+use brink_project_config::{CONFIG_FILE_NAME, ProjectConfig};
 
 use crate::asset::{
     BrinkStoryAsset, LineTablesAsset, ProgramAsset, emit_story_assets, fresh_context,
@@ -46,31 +41,13 @@ use crate::asset::{
 /// same value (#1380).
 ///
 /// Inserted once, unconditionally, whenever `BrinkAssetsPlugin` builds, from
-/// the exact `self.config` that also seeds `InkLoader` — so the two entry
-/// points read the identical override and can never diverge on it. Both
-/// entry points build their `OptionOverrides` through the one shared
-/// [`overrides_from_config`] mapping fed into `Project::load`'s existing
-/// seam, the same "reuse the resolution path, don't add a second one" fix
-/// applied here that wired `InkLoader` itself.
-/// `None` (the default, or no `BrinkAssetsPlugin` in the app at all) means
-/// [`overrides_from_config`] falls through to [`OptionOverrides::default()`],
-/// byte-identical to pre-#1380 behavior for a host that never calls
-/// `with_config`.
+/// the same `self.config` that `InkLoader` gets. `None`, like an app without
+/// the plugin, is an app that gives itself no settings.
 #[derive(Resource, Debug, Clone, Default)]
 pub(crate) struct BrinkOverrideConfig(pub(crate) Option<ProjectConfig>);
 
-/// Build the [`OptionOverrides`] [`Project::load`] expects from a
-/// `with_config` override — the exact `ProjectConfig` -> `OptionOverrides`
-/// mapping both [`InkLoader::load`] and [`compile_story_inline`] need.
-/// Extracted so the two entry points share one mapping rather than each
-/// hand-rolling their own copy that could silently drift apart (#1380,
-/// following the resolution shape #1553/#1559/#1417 used for the
-/// IDE/LSP/wasm option-propagation gaps).
-///
-/// `config: None` (no override at all) yields
-/// [`OptionOverrides::default()`] — every field unset, so `Project::load`
-/// falls through entirely to the discovered `brink.toml` (or the built-in
-/// default).
+/// The settings that an app gives itself, for both [`InkLoader`] and
+/// [`compile_story_inline`]. What isn't set is left to `brink.toml`.
 fn overrides_from_config(config: Option<&ProjectConfig>) -> OptionOverrides {
     OptionOverrides {
         dialect: config.and_then(|c| c.dialect),
@@ -92,48 +69,14 @@ fn overrides_from_config(config: Option<&ProjectConfig>) -> OptionOverrides {
 
 /// Asset loader for `.ink` (source) files.
 ///
-/// Reads the entry source, walks the `INCLUDE` graph asynchronously
-/// through Bevy's `AssetReader`, lands the drained sources in a
-/// [`brink_source_tree::InMemory`] tree, then goes through the
-/// [`brink_environment`] producer: [`Project::load`] resolves `brink.toml`
-/// and override precedence and freezes an `Environment`, and
-/// [`brink_compiler::project::compile`] compiles it. Links the result via
-/// [`brink_runtime::link`] and emits labeled subassets (`#program`,
-/// `#line_tables`) just like [`InkbLoader`](crate::InkbLoader).
+/// Opens the project that the story belongs to, compiles and links it, and
+/// emits labeled subassets (`#program`, `#line_tables`) just like
+/// [`InkbLoader`](crate::InkbLoader). Every file it reads becomes a dependency,
+/// so changing one loads the story again.
 ///
-/// ## `brink.toml` discovery (#1029, #1360, #1406, #1439)
-///
-/// A `brink.toml` beside (or above) the entry asset supplies the
-/// [`ProjectConfig`] (`dialect`/`types`) that gates T1b brink-extension
-/// syntax — the same file the CLI discovers by walking the real
-/// filesystem (`brink-project-config::load_from_entry`). Bevy's
-/// `AssetReader` may be virtual or packed, so [`load`](AssetLoader::load)
-/// probes for it over the async reader itself: `brink.toml` beside the
-/// entry, then each ancestor directory in turn (nearest first), via
-/// [`LoadContext::read_asset_bytes`] — bounded at the asset source root
-/// (never above it) and naturally finite (the entry path has finitely many
-/// `/`-separated ancestors). As of #1439, [`probe_brink_toml`] stops at the
-/// first candidate it finds — the nearest one, since the walk is
-/// nearest-first — so only that candidate is ever read or registered as a
-/// load dependency; a farther, shadowed `brink.toml` is never fetched, so
-/// editing one in dev mode no longer triggers a hot-reload. The candidate's
-/// text is landed at its own key in the drained source map; parsing it and
-/// applying `CLI/API > file > default` precedence is [`Project::load`]'s job
-/// (`brink_project_config::discover_from_entry_in_tree` over the same map,
-/// walking the same bounded ancestor chain again over whatever the map
-/// contains) — this loader only supplies candidate bytes, it does not
-/// re-implement the resolution policy. Because the probe already stops at
-/// the nearest hit, `Project::load`'s walk finds at most one candidate in
-/// practice, but it is still the one place that applies the precedence
-/// rule; the probe is, deliberately, back to being a second "which
-/// candidate is nearest" decider (the duplication #1406 removed and #1439
-/// reintroduced on purpose, for the perf win — see [`probe_brink_toml`]'s
-/// doc). The two decisions agree by construction today because both walk
-/// [`ancestor_dirs`]-equivalent nearest-first order over the same bounded
-/// chain, but they are two independent implementations: a future change to
-/// `brink-project-config`'s bound/precedence shape would need to be mirrored
-/// here to stay honored on this path. A miss at every level leaves
-/// `AnalysisOptions` at its default — byte-identical to pre-#1029 behavior.
+/// The project's folder is the one with the nearest `brink.toml`, from the
+/// story's folder up to the top of the assets, or the story's folder if there
+/// is none. A farther `brink.toml` isn't read, so editing it changes nothing.
 ///
 /// [`override_config`](Self::override_config), set via
 /// [`BrinkPlugin::with_config`](crate::BrinkPlugin::with_config) /
@@ -146,6 +89,9 @@ pub struct InkLoader {
     /// `brink.toml`. The lint levels win over it. The dialect and the type
     /// policy have to match it, and choose only when there is none.
     pub override_config: Option<ProjectConfig>,
+    /// Folders of the assets that a story can `INCLUDE` from although they are
+    /// outside its project's folder, by their paths from the top of the assets.
+    pub allowed_includes: Vec<String>,
 }
 
 /// Errors that can occur loading an `.ink` source file.
@@ -153,21 +99,12 @@ pub struct InkLoader {
 pub enum InkLoaderError {
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
-    #[error("read asset: {0}")]
-    ReadAsset(#[from] bevy_asset::ReadAssetBytesError),
     #[error("source not valid UTF-8: {0}")]
     InvalidUtf8(#[from] std::string::FromUtf8Error),
     #[error("entry path missing or non-UTF-8")]
     BadEntryPath,
-    /// The `brink-environment` producer failed to resolve the drained
-    /// sources into an `Environment` — `INCLUDE` discovery (missing/circular
-    /// include) or a malformed discovered `brink.toml` (bad TOML syntax, or
-    /// a recognized key with a value outside its enum; unknown keys are
-    /// warnings, never this). See `brink_compiler::project::LoadError`.
-    #[error("load environment: {0}")]
-    Load(#[from] brink_compiler::project::LoadError),
-    #[error("compile: {0}")]
-    Compile(#[from] brink_compiler::CompileError),
+    #[error("compile: {}", with_problems(.0))]
+    Compile(#[from] CompileError),
     #[error("link error: {0}")]
     Link(#[from] brink_runtime::RuntimeError),
 }
@@ -175,30 +112,57 @@ pub enum InkLoaderError {
 /// Errors from [`compile_story_inline`].
 #[derive(Debug, thiserror::Error)]
 pub enum CompileStoryInlineError {
-    /// The `brink-environment` producer failed to resolve the single-file
-    /// tree into an `Environment` — most commonly an unresolvable `INCLUDE`
-    /// (the tree has only `name`, so any `INCLUDE`'d path always misses),
-    /// but also reachable via a malformed discovered `brink.toml` or a
-    /// circular `INCLUDE`. See `brink_compiler::project::LoadError`.
-    ///
-    /// The `#[error]` message carries the same authoring guidance the old
-    /// (pre-#1372) read closure used to surface directly, since this is
-    /// often the only diagnostic a caller sees.
-    #[error(
-        "load environment: {0} (compile_story_inline compiles a single in-memory source; use InkLoader/AssetServer for multi-file stories)"
-    )]
-    Load(#[from] brink_compiler::project::LoadError),
-    #[error("compile: {0}")]
-    Compile(#[from] brink_compiler::CompileError),
+    #[error("compile: {}", with_problems(.0))]
+    Compile(#[from] CompileError),
     #[error("link error: {0}")]
     Link(#[from] brink_runtime::RuntimeError),
 }
 
-/// Compile an in-memory ink source string straight into story assets,
-/// inserting them into `app`'s asset collections and returning the
-/// resulting `Handle<BrinkStoryAsset>` (G3, issue #1060).
-///
-/// Collapses the four-step dance tests/tools otherwise hand-roll —
+/// What stopped a compile, with the problems themselves: this is often all that
+/// a developer sees of them.
+fn with_problems(error: &CompileError) -> String {
+    let mut message = error.to_string();
+    if let CompileError::Diagnostics(problems) = error {
+        for problem in problems {
+            let (path, code) = (&problem.path, problem.code.as_str());
+            let _ = write!(message, "\n{path}: [{code}] {}", problem.message);
+        }
+    }
+    message
+}
+
+/// The only file of a story that [`compile_story_inline`] compiles.
+struct Inline<'a> {
+    name: &'a str,
+    source: &'a str,
+}
+
+impl ProjectFiles for Inline<'_> {
+    fn native_files(&self) -> std::io::Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+
+    fn find(&self, path: &str) -> Found {
+        if path == self.name {
+            Found::Text(self.source.to_owned())
+        } else if path == CONFIG_FILE_NAME {
+            Found::Missing
+        } else {
+            let reason = "`compile_story_inline` compiles a single in-memory source; \
+                          use `InkLoader`/`AssetServer` for multi-file stories";
+            Found::Unreadable(reason.to_owned())
+        }
+    }
+}
+
+/// Log what is wrong with a story's settings that doesn't stop it.
+fn log_warnings(project: &LiveProject) {
+    for warning in &project.settings().warnings {
+        bevy_log::warn!("{warning}");
+    }
+}
+
+/// Compile an in-memory ink source string straight/// Collapses the four-step dance tests/tools otherwise hand-roll —
 /// `brink_compiler::compile` → `brink_runtime::link` →
 /// `FlowInstance::new_at_root` (only to obtain the initial context) →
 /// hand-inserting `ProgramAsset` + `LineTablesAsset` + `BrinkStoryAsset`
@@ -206,32 +170,9 @@ pub enum CompileStoryInlineError {
 /// [`emit_story_assets`]-adjacent logic [`InkLoader`] uses at asset-load
 /// time, but synchronously and without the async `AssetServer`.
 ///
-/// ## Goes through the same producer as [`InkLoader`] (#1372)
-///
-/// `name`/`source` are landed as the sole entry in a
-/// [`brink_source_tree::InMemory`] tree, then handed to
-/// [`brink_compiler::project::Project::load`] → [`brink_compiler::project::compile`] —
-/// the exact same two-call seam [`InkLoader::load`] uses. This closes the
-/// `brink.toml`-discovery half of the divergence #1360 left open: before,
-/// this function called `brink_compiler::compile` directly, a second compile
-/// path with its own (in this case: no) `brink.toml`/precedence resolution,
-/// separate from `InkLoader`'s. Both entry points now run the identical
-/// `resolve_options` codepath over their respective trees, so a future
-/// change to *that* resolution logic can't silently diverge between them
-/// again.
-///
-/// ## Picks up `with_config` too (#1380)
-///
-/// [`BrinkAssetsPlugin::build`](crate::BrinkAssetsPlugin) mirrors whatever
-/// `with_config` override it resolved for [`InkLoader::override_config`]
-/// into a [`BrinkOverrideConfig`] resource. This function reads that
-/// resource back out of `app`'s `World` (absent — no `BrinkAssetsPlugin` in
-/// the app at all — is treated the same as `None`) and runs it through the
-/// same [`overrides_from_config`] mapping `InkLoader::load` uses, so an app
-/// built with `BrinkPlugin::with_config(dialect = Brink)` now compiles
-/// inline sources under `Brink` too, matching its `InkLoader`-loaded
-/// assets — closing the divergence #1372 narrowed down to "one missing
-/// override wire".
+/// It has the settings that the app gives itself with
+/// [`BrinkPlugin::with_config`](crate::BrinkPlugin::with_config), like a story
+/// that [`InkLoader`] loads (#1380).
 ///
 /// **Call this *after* `app.add_plugins(BrinkPlugin::<M>::with_config(...))`
 /// / `BrinkAssetsPlugin::with_config(...)`, not before.** `BrinkOverrideConfig`
@@ -242,23 +183,13 @@ pub enum CompileStoryInlineError {
 /// case as no plugin at all — and silently compiles under
 /// `OptionOverrides::default()` with no diagnostic, even though a
 /// `with_config` override is sitting right there waiting to be installed.
-/// This is the exact kind of silent divergence #1380 set out to kill,
-/// relocated into a call-ordering footgun rather than eliminated; there is
-/// no runtime check for it (a freestanding `fn(&mut App, ...)` can't tell
-/// "no override was ever configured" apart from "the override exists but
-/// its plugin hasn't built yet"). See
+/// There is no runtime check for it: a function that only has the app can't tell
+/// "no settings" from "settings whose plugin isn't there yet". See
 /// `compile_story_inline_before_plugin_add_silently_falls_back_to_default`
 /// for the regression pinning this fallback.
 ///
-/// `name` is the compiler's synthetic entry file name (also its `INCLUDE`
-/// resolution root). Because the tree has exactly one key (`name`), `INCLUDE`
-/// can never resolve here: a directive is still discovered by the same BFS
-/// `InkLoader` uses, but always misses the single-key tree and surfaces as
-/// [`CompileStoryInlineError::Load`] rather than silently doing nothing; a
-/// story spanning multiple files needs [`InkLoader`]/`AssetServer::load`
-/// instead, which walks the graph asynchronously. A `brink.toml` is
-/// discovered the same way — never, for the same single-key reason — so
-/// `AnalysisOptions` always resolves to its default here.
+/// `name` is what the source is called in errors. It is the only file there is,
+/// so an `INCLUDE` in it is an error, and there is no `brink.toml`.
 ///
 /// `app` must already have `AssetPlugin` (or equivalent) installed, so
 /// `Assets<ProgramAsset>`, `Assets<LineTablesAsset>`, and
@@ -269,16 +200,15 @@ pub fn compile_story_inline(
     name: &str,
     source: &str,
 ) -> Result<Handle<BrinkStoryAsset>, CompileStoryInlineError> {
-    let mut sources = BTreeMap::new();
-    sources.insert(name.to_string(), source.to_string());
-    let tree = InMemory::new(sources);
     let override_config = app
         .world()
         .get_resource::<BrinkOverrideConfig>()
         .and_then(|r| r.0.as_ref());
     let overrides = overrides_from_config(override_config);
-    let env = Project::load(&tree, name, &overrides)?;
-    let output = brink_compiler::project::compile(&env)?;
+    let live = project::open(&Inline { name, source }, name, &overrides)
+        .map_err(|error| CompileError::Blocked(error.to_string()))?;
+    log_warnings(&live);
+    let output = project::compile(&live)?;
     let (program, tables) = brink_runtime::link(&output.data)?;
     let initial_context = fresh_context(&program);
 
@@ -301,16 +231,8 @@ pub fn compile_story_inline(
         }))
 }
 
-/// Ancestor directories of `entry_path`'s containing directory, nearest
-/// first, ending at `""` (the asset source root). String-based (matches
-/// [`resolve_include_path`]'s `/`-only convention). E.g.
-/// `"stories/ch1/intro.ink"` yields `["stories/ch1", "stories", ""]`;
-/// `"intro.ink"` (no directory) yields `[""]`.
-///
-/// Finite by construction — each step strictly shortens the remaining
-/// prefix at a `/` boundary, so the walk-up this drives ([`probe_brink_toml`])
-/// is naturally bounded by the entry path's depth (guard against
-/// unbounded growth).
+/// The folders above a file, nearest first, up to `""`, which is the top of the
+/// assets: `["stories/ch1", "stories", ""]` for `"stories/ch1/intro.ink"`.
 fn ancestor_dirs(entry_path: &str) -> Vec<String> {
     let mut dirs = Vec::new();
     let mut current = match entry_path.rfind('/') {
@@ -330,74 +252,74 @@ fn ancestor_dirs(entry_path: &str) -> Vec<String> {
     dirs
 }
 
-/// Bounded ancestor walk-up (#1029): probe for `brink.toml` beside the
-/// entry asset, then each ancestor directory in turn (nearest first), up
-/// to the asset source root — mirroring the CLI's `brink.toml` walk-up
-/// (`brink_project_config::find_config`), but over the async `AssetReader`
-/// since a bevy source tree may be virtual or packed rather than a real
-/// filesystem.
-///
-/// Returns at most one candidate — the nearest `brink.toml` found, or
-/// `None` if no `brink.toml` exists at any ancestor level. The returned
-/// candidate is read via [`LoadContext::read_asset_bytes`], which
-/// registers it as a load dependency, so hot-reload "just works" exactly
-/// like an `INCLUDE`. Returns key + raw text, **not** parsed, and no
-/// precedence applied — this loader's job stops at supplying bytes; the
-/// caller lands it in the drained source map, and [`Project::load`]
-/// (over the resulting `SourceTree`) then parses it and applies the
-/// `CLI/API > file > default` precedence (#1360).
-///
-/// ## Single pass (#1439)
-///
-/// This probe stops at the first match found, collapsing the *async* side
-/// of the ancestor walk to a single pass. Before #1439, this probe fetched
-/// bytes for **every** candidate ancestor through the async `AssetReader`
-/// and landed all of them in the tree; `Project::load`'s own walk
-/// (`discover_from_entry_in_tree`) then re-walked the same bounded ancestor
-/// chain, synchronously, over that tree to pick the nearest one. Stopping
-/// here at the first match (guaranteed to be nearest, since
-/// [`ancestor_dirs`] returns nearest-first) means at most one candidate is
-/// ever landed, so `Project::load`'s subsequent sync walk finds it (or
-/// nothing) on its very first probe. That sync walk was already
-/// stopping at its first hit before this change (`find_config_in_tree`
-/// returns as soon as it finds a candidate), so its own probe count —
-/// the entry-to-nearest-config distance — is unchanged and still
-/// `O(depth)` when no config exists anywhere; what #1439 saves is strictly
-/// the number of async `read_asset_bytes` calls this probe makes (at most
-/// one hit instead of one per ancestor with a `brink.toml`), not the shape
-/// of either walk. Behavior is identical — only the nearest candidate was
-/// ever read as config before this change either.
-///
-/// A miss at every ancestor returns `Ok(None)` — not an error, matching
-/// `brink-project-config`'s "missing config changes nothing" contract.
-async fn probe_brink_toml(
-    load_context: &mut LoadContext<'_>,
-    entry_path: &str,
-) -> Result<Option<(String, String)>, InkLoaderError> {
-    for dir in ancestor_dirs(entry_path) {
-        let candidate = if dir.is_empty() {
-            brink_project_config::CONFIG_FILE_NAME.to_string()
-        } else {
-            format!("{dir}/{}", brink_project_config::CONFIG_FILE_NAME)
+/// The files of a project in Bevy's assets.
+struct AssetFolder<'a, 'b> {
+    assets: &'a mut LoadContext<'b>,
+    /// The path of the project's `brink.toml`, which doesn't have to be there.
+    config: String,
+    /// The folders outside the project's that the story can include from, by
+    /// their paths from the project's folder.
+    allowed_includes: Vec<String>,
+}
+
+impl<'a, 'b> AssetFolder<'a, 'b> {
+    /// Find the folder of the project that the story at `main` belongs to, and
+    /// what its `brink.toml` is.
+    async fn of(
+        main: &str,
+        assets: &'a mut LoadContext<'b>,
+        allowed_includes: &[String],
+    ) -> (Self, Found) {
+        let folders = ancestor_dirs(main);
+        let in_folder = |folder: &str| match folder {
+            "" => CONFIG_FILE_NAME.to_owned(),
+            folder => format!("{folder}/{CONFIG_FILE_NAME}"),
         };
-        if let Ok(bytes) = load_context.read_asset_bytes(candidate.clone()).await {
-            match String::from_utf8(bytes) {
-                Ok(text) => {
-                    // Found the nearest candidate; return immediately (single
-                    // pass, no need to continue walking).
-                    return Ok(Some((candidate, text)));
-                }
-                // An undecodable nearest candidate fails the load — this
-                // candidate governs, and we can't read it, so this is a
-                // genuine failure (not a case for `discover_from_entry_in_tree`
-                // to potentially shadow with a farther ancestor). Farther
-                // ancestors are never consulted.
-                Err(err) => return Err(err.into()),
+        let mut config = in_folder(&folders[0]);
+        let mut found = Found::Missing;
+        for folder in &folders {
+            let candidate = in_folder(folder);
+            let text = read(assets, &candidate).await;
+            if text != Found::Missing {
+                (config, found) = (candidate, text);
+                break;
             }
         }
+        let allowed = allowed_includes.iter();
+        let allowed_includes = allowed
+            .map(|folder| compute_relative_path(&config, folder.trim_end_matches('/')))
+            .collect();
+        let folder = Self {
+            assets,
+            config,
+            allowed_includes,
+        };
+        (folder, found)
     }
-    // No `brink.toml` found at any ancestor level.
-    Ok(None)
+
+    /// What there is at a path from the project's folder.
+    async fn find(&mut self, path: &str) -> Found {
+        let asset = resolve_include_path(&self.config, path);
+        if !is_allowed_include(path, &self.allowed_includes) {
+            let folder = asset.rsplit_once('/').map_or("", |(folder, _)| folder);
+            return Found::NotAllowed(format!(
+                "To use it, add `.allow_include(\"{folder}\")` to `BrinkPlugin`"
+            ));
+        }
+        read(self.assets, &asset).await
+    }
+}
+
+/// Read an asset, which becomes a dependency of the one that is loading.
+async fn read(assets: &mut LoadContext<'_>, path: &str) -> Found {
+    match assets.read_asset_bytes(path.to_owned()).await {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(text) => Found::Text(text),
+            Err(error) => Found::Unreadable(error.to_string()),
+        },
+        Err(ReadAssetBytesError::AssetReaderError(AssetReaderError::NotFound(_))) => Found::Missing,
+        Err(error) => Found::Unreadable(error.to_string()),
+    }
 }
 
 impl AssetLoader for InkLoader {
@@ -411,9 +333,6 @@ impl AssetLoader for InkLoader {
         _settings: &Self::Settings,
         load_context: &mut LoadContext<'_>,
     ) -> Result<Self::Asset, Self::Error> {
-        // Read the entry source. AssetPath includes optional source +
-        // label; for our purposes the underlying filesystem path is what
-        // INCLUDE resolution needs.
         let entry_path = load_context
             .path()
             .path()
@@ -425,63 +344,35 @@ impl AssetLoader for InkLoader {
         reader.read_to_end(&mut entry_bytes).await?;
         let entry_source = String::from_utf8(entry_bytes)?;
 
-        // BFS the INCLUDE graph, fetching every transitive dep through
-        // Bevy's async reader (which registers each as a dependency for
-        // automatic hot-reload). `BTreeMap` (not `HashMap`): it lands
-        // directly in an `InMemory` `SourceTree` below, whose contract is a
-        // deterministic key order.
-        let mut sources: BTreeMap<String, String> = BTreeMap::new();
-        let mut queue: Vec<String> = brink_syntax::extract_includes(&entry_source)
-            .into_iter()
-            .map(|inc| resolve_include_path(&entry_path, &inc))
-            .collect();
-        sources.insert(entry_path.clone(), entry_source);
-
-        while let Some(path) = queue.pop() {
-            if sources.contains_key(&path) {
-                continue;
+        let (mut folder, config) =
+            AssetFolder::of(&entry_path, load_context, &self.allowed_includes).await;
+        let main = compute_relative_path(&folder.config, &entry_path);
+        let on_disk = |path: &str, found| Change::OnDisk {
+            path: path.to_owned(),
+            found,
+        };
+        let mut live = LiveProject::new();
+        live.apply([
+            Change::MainFile(Some(main.clone())),
+            Change::Overrides(overrides_from_config(self.override_config.as_ref())),
+            Change::ConfigShownAs(folder.config.clone()),
+            on_disk(CONFIG_FILE_NAME, config),
+            on_disk(&main, Found::Text(entry_source)),
+        ]);
+        // Every answer is the last word on its file, so this ends.
+        loop {
+            let needed: Vec<String> = live.needed_files().map(str::to_owned).collect();
+            if needed.is_empty() {
+                break;
             }
-            let bytes = load_context.read_asset_bytes(path.clone()).await?;
-            let source = String::from_utf8(bytes)?;
-            for inc in brink_syntax::extract_includes(&source) {
-                let resolved = resolve_include_path(&entry_path, &inc);
-                if !sources.contains_key(&resolved) {
-                    queue.push(resolved);
-                }
+            let mut answers = Vec::new();
+            for path in needed {
+                answers.push(on_disk(&path, folder.find(&path).await));
             }
-            sources.insert(path, source);
+            live.apply(answers);
         }
-
-        // #1029/#1360/#1439: bounded ancestor walk-up for `brink.toml`
-        // through the async AssetReader (see [`probe_brink_toml`]'s doc).
-        // Single-pass discovery (#1439): the probe stops at the first match
-        // (guaranteed nearest), so only one candidate (or none) is added to
-        // the tree — saving async `read_asset_bytes` calls for shadowed
-        // farther candidates. [`Project::load`] below still performs its own
-        // bounded sync walk over the tree to apply precedence; that walk's
-        // shape (and its O(depth) cost when nothing is found) is unchanged
-        // by this optimization.
-        if let Some((config_path, text)) = probe_brink_toml(load_context, &entry_path).await? {
-            sources.insert(config_path, text);
-        }
-
-        // The `CLI/API > file > default` precedence's explicit-override
-        // side (#1005): `override_config` — set via
-        // `BrinkPlugin::with_config` — wins over whatever `brink.toml` (just
-        // landed above) supplies. `brink.toml` itself, and applying that
-        // precedence, is entirely `Project::load`'s job. #1394's lint tier
-        // and #1380's `compile_story_inline` wiring both go through this
-        // same `overrides_from_config` mapping — no second implementation.
-        let overrides = overrides_from_config(self.override_config.as_ref());
-
-        // Land the drained map in a `SourceTree` and go through the
-        // producer: `Project::load` resolves `brink.toml` + precedence and
-        // freezes an `Environment`; `compile` is the pure function over it.
-        // Both are synchronous — the only asynchrony (the BFS above) is
-        // already behind us.
-        let tree = InMemory::new(sources);
-        let env = Project::load(&tree, &entry_path, &overrides)?;
-        let output = brink_compiler::project::compile(&env)?;
+        log_warnings(&live);
+        let output = project::compile(&live)?;
         let (program, tables) = brink_runtime::link(&output.data)?;
         Ok(emit_story_assets(
             load_context,
@@ -538,16 +429,8 @@ mod tests {
         );
     }
 
-    /// #1372: `compile_story_inline` now goes through the same
-    /// `Project::load` → `compile` producer seam as [`InkLoader`], instead of
-    /// calling `brink_compiler::compile` directly. Pin the precedence
-    /// consequence both entry points now share: with no `brink.toml`
-    /// reachable (here, structurally — the tree has only the single inline
-    /// source), `AnalysisOptions` resolves to its default (`StrictInk`),
-    /// which rejects the brink-extension `#@private` form — the exact same
-    /// fixture and expectation as
-    /// `config_discovery_tests::missing_brink_toml_leaves_default_dialect_unchanged`
-    /// for `InkLoader`.
+    /// Without a `brink.toml` a story is strict ink, which doesn't have
+    /// `#@private` (#1372).
     #[test]
     fn compile_story_inline_has_no_brink_toml_and_uses_default_dialect() {
         let mut app = crate::test_support::make_test_app();
@@ -564,31 +447,19 @@ mod tests {
         );
     }
 
-    /// #1372: an `INCLUDE` in the inline source is followed through the same
-    /// `Project::load` discovery BFS `InkLoader` uses, but the single-key
-    /// tree can never satisfy it — surfaces as `CompileStoryInlineError::Load`
-    /// (a `brink_compiler::project::LoadError`, not `brink_compiler::CompileError`
-    /// as it did before this function was rerouted through the producer).
-    ///
-    /// Also pins the authoring-guidance substring carried in `Load`'s
-    /// `#[error]` message (the old read closure's hint, since #1372 turned
-    /// this into the sole diagnostic every `.expect()`-ing demo call site
-    /// sees) so it cannot silently rot away in a future edit.
+    /// There is nothing to include, and the error says what to use instead: it
+    /// is often all that a developer sees.
     #[test]
-    fn compile_story_inline_surfaces_load_error_for_unresolvable_include() {
+    fn compile_story_inline_says_what_to_use_for_a_story_with_an_include() {
         let mut app = crate::test_support::make_test_app();
 
         let err = compile_story_inline(&mut app, "inline.ink", "INCLUDE missing.ink\n-> END\n")
-            .expect_err("an INCLUDE can never resolve in a single-key inline tree");
+            .expect_err("there is only one file");
+        let message = err.to_string();
+        assert!(message.contains("inline.ink: [E202]"), "{message}");
         assert!(
-            matches!(err, CompileStoryInlineError::Load(_)),
-            "got {err:?}"
-        );
-        assert!(
-            err.to_string().contains(
-                "compile_story_inline compiles a single in-memory source; use InkLoader/AssetServer for multi-file stories"
-            ),
-            "error message should carry authoring guidance, got: {err}"
+            message.contains("use `InkLoader`/`AssetServer`"),
+            "{message}"
         );
     }
 
@@ -604,7 +475,7 @@ mod tests {
     // — can flip (house rule 19q).
 
     /// `dialect = Brink`, set via `BrinkPlugin::with_config`, must reach
-    /// `compile_story_inline`'s `Project::load` call the same way it
+    /// `compile_story_inline`'s settings the same way it
     /// already reaches `InkLoader::load` — proven by compiling the same
     /// `#@private` brink-extension source the no-override baseline test
     /// rejects.
@@ -678,7 +549,7 @@ mod tests {
         "=== function f(x) ===\n~ return x\n\n=== start ===\n{f(1)}\n-> END\n";
 
     /// `types = Gradual`, set via `BrinkPlugin::with_config` alongside
-    /// `dialect = Brink`, must reach `compile_story_inline`'s `Project::load`
+    /// `dialect = Brink`, must reach `compile_story_inline`'s `the project`
     /// call the same way it already reaches `InkLoader::load`
     /// (`plugin_with_config_types_reaches_ink_loader` in
     /// `config_discovery_tests`) — mirrored here since #1380's fix covers
@@ -1066,15 +937,15 @@ mod config_discovery_tests {
 
     /// #1406/#1439 regression: with a `brink.toml` at *two* ancestor levels
     /// (conflicting settings), the nearest one must still govern.
-    /// [`super::probe_brink_toml`] stops at the first (nearest) hit as of
+    /// [`super::AssetFolder::of`] stops at the first (nearest) hit as of
     /// #1439, so the farther, root-level `brink.toml` is never even fetched
-    /// — it does not land in the drained tree at all, and `Project::load`'s
+    /// — it does not land in the drained tree at all, and `the project`'s
     /// own walk sees only the nearer candidate. The farther file sets
     /// `dialect = "strict-ink"`, which alone would reject `BRINK_ONLY_SOURCE`
     /// (`#@private`) — only the nearer `stories/ch1/brink.toml`'s
     /// `dialect = "brink"` makes it compile, so a `Loaded` outcome here
     /// pins that the nearer candidate is the one actually used, both by the
-    /// probe (which never reads the farther file) and by `Project::load`'s
+    /// probe (which never reads the farther file) and by `the project`'s
     /// precedence resolution.
     ///
     /// `single_pass_discovery_finds_nearest_config_for_nested_entry` below
@@ -1137,11 +1008,11 @@ mod config_discovery_tests {
     /// w-review regression, retained post-#1439: an *undecodable* farther
     /// ancestor `brink.toml` must not fail a load whose nearest, decodable
     /// candidate is the one that actually governs. As of #1439,
-    /// `probe_brink_toml` stops at the first (nearest) candidate it finds,
+    /// `AssetFolder::of` stops at the first (nearest) candidate it finds,
     /// so the farther, non-UTF-8 root-level `brink.toml` here is never even
     /// fetched — the load succeeds simply because that file is never read,
     /// not because of a decode-error-skipping branch (that guard was
-    /// removed by #1439; see `probe_brink_toml`'s doc). This test is kept
+    /// removed by #1439; see `AssetFolder::of`'s doc). This test is kept
     /// as a regression guard for the outcome — a farther, shadowed,
     /// undecodable candidate must never be able to fail a load — even
     /// though the mechanism that guarantees it changed.
@@ -1167,7 +1038,7 @@ mod config_discovery_tests {
     /// w-review regression: the mirror of
     /// `undecodable_farther_ancestor_brink_toml_does_not_fail_the_load`
     /// above — an *undecodable nearest* `brink.toml` must fail the load,
-    /// since it is the candidate that governs and `probe_brink_toml`
+    /// since it is the candidate that governs and `AssetFolder::of`
     /// propagates its `String::from_utf8` error rather than silently
     /// treating it as "no config" or falling through to a farther ancestor.
     #[test]
@@ -1201,6 +1072,7 @@ mod config_discovery_tests {
                 dialect: Some(Dialect::Brink),
                 ..ProjectConfig::default()
             }),
+            ..InkLoader::default()
         });
 
         let handle = app
@@ -1213,7 +1085,7 @@ mod config_discovery_tests {
     // ── `[lints]` re-level, observable through the bevy load path (#1394) ──
     //
     // A served `brink.toml`'s `[lints]`/`deny-warnings` table was already
-    // reaching `Project::load` before this issue — `resolve_options` there
+    // reaching `the project` before this issue — `resolve_options` there
     // applies the discovered file's config unconditionally, regardless of
     // `OptionOverrides` (see `sibling_brink_toml_lints_deny_relevels_...`
     // below, both regression guards for that pre-existing file tier, not
@@ -1289,6 +1161,7 @@ mod config_discovery_tests {
                 lints,
                 ..ProjectConfig::default()
             }),
+            ..InkLoader::default()
         });
 
         let handle = app
@@ -1316,6 +1189,7 @@ mod config_discovery_tests {
                 deny_warnings: Some(true),
                 ..ProjectConfig::default()
             }),
+            ..InkLoader::default()
         });
 
         let handle = app
@@ -1663,15 +1537,15 @@ mod config_discovery_tests {
     /// on `plugin_with_config_non_overridable_lint_code_reaches_brink_config_warnings_resource`
     /// above for those, and #1625, filed as the follow-up). This closes a
     /// different gap: `compile_story_inline` shares the exact same
-    /// `Project::load` seam `InkLoader::load` uses (#1380's own doc
+    /// `the project` seam `InkLoader::load` uses (#1380's own doc
     /// comment: "the exact same two-call seam `InkLoader::load` uses") —
     /// so a `with_config` lint-code rejection must warn through
     /// `compile_story_inline`'s call too, not just the asset-loader path
     /// `plugin_override_unknown_and_non_overridable_lint_codes_warn_but_valid_entry_still_applies`
     /// already covers. That test (and the `BrinkConfigWarnings`-resource
     /// tests above) only ever drove the rejection through
-    /// `AssetServer::load` -> `InkLoader::load` -> `Project::load`;
-    /// `compile_story_inline`'s own `Project::load` call
+    /// `AssetServer::load` -> `InkLoader::load` -> `the project`;
+    /// `compile_story_inline`'s own settings
     /// (`source_loader.rs`, `compile_story_inline`) had no coverage proving
     /// it reaches the same `tracing::warn!` channel.
     #[test]
@@ -1698,7 +1572,7 @@ mod config_discovery_tests {
         assert!(
             joined.contains("[lints] `E9998_INLINE_TYPO` is not a recognized diagnostic code"),
             "an invalid with_config lint code must warn through \
-             compile_story_inline's own Project::load call too, not just \
+             compile_story_inline's own the project call too, not just \
              InkLoader's; captured: {joined}"
         );
     }
@@ -1831,6 +1705,8 @@ mod config_discovery_tests {
         // Parent traversal: "../shared/util.ink" from "stories/ch1/" must
         // resolve to "stories/shared/util.ink", not "stories/ch1/../shared/util.ink".
         dir.insert_asset_text(Path::new("stories/shared/util.ink"), "VAR shared_var = 1\n");
+        // Both folders belong to the project whose `brink.toml` is above them.
+        dir.insert_asset_text(Path::new("stories/brink.toml"), "");
         dir.insert_asset_text(
             Path::new("stories/ch1/sub/local.ink"),
             "INCLUDE sub/more.ink\nVAR local_var = 2\n",
@@ -1845,6 +1721,58 @@ mod config_discovery_tests {
         wait_for_loaded(&mut app, &handle);
     }
 
+    /// A file outside the project's folder takes permission (the decision log,
+    /// "`INCLUDE` outside the project").
+    #[test]
+    fn a_story_includes_from_outside_its_project_only_with_permission() {
+        let files = [
+            (
+                "stories/main.ink",
+                "INCLUDE ../shared/rooms/inn.ink\n-> inn\n",
+            ),
+            ("shared/rooms/inn.ink", "=== inn\nHi.\n-> END\n"),
+        ];
+        let load = |allow: Option<&str>| {
+            let (mut app, dir) = make_memory_asset_app();
+            for (path, text) in files {
+                dir.insert_asset_text(Path::new(path), text);
+            }
+            app.register_asset_loader(InkLoader {
+                allowed_includes: allow.into_iter().map(str::to_owned).collect(),
+                ..InkLoader::default()
+            });
+            let server = app.world().resource::<AssetServer>();
+            let story = server.load::<BrinkStoryAsset>("stories/main.ink");
+            (app, story)
+        };
+        let (mut app, story) = load(None);
+        wait_for_failed(&mut app, &story);
+        let (mut app, story) = load(Some("elsewhere"));
+        wait_for_failed(&mut app, &story);
+        for folder in ["shared", "shared/rooms/", ""] {
+            let (mut app, story) = load(Some(folder));
+            wait_for_loaded(&mut app, &story);
+        }
+    }
+
+    #[test]
+    fn the_error_for_an_include_says_what_is_wrong() {
+        let (mut app, dir) = make_memory_asset_app();
+        let main = "INCLUDE ../shared/inn.ink\nINCLUDE gone.ink\nHi.\n";
+        dir.insert_asset_text(Path::new("stories/main.ink"), main);
+        let server = app.world().resource::<AssetServer>().clone();
+        let story = server.load::<BrinkStoryAsset>("stories/main.ink");
+        wait_for_failed(&mut app, &story);
+        let state = server.load_state(&story);
+        let message = match &state {
+            bevy_asset::LoadState::Failed(error) => error.to_string(),
+            _ => String::new(),
+        };
+        let allow = ".allow_include(\"shared\")";
+        assert!(message.contains(allow), "{message}");
+        assert!(message.contains("there is no file `gone.ink`"), "{message}");
+    }
+
     // ── served `brink.toml`'s own warnings reach the loader path (#1625) ──
     //
     // #1430's review thread named two gaps neither #1436's tests
@@ -1852,8 +1780,7 @@ mod config_discovery_tests {
     // `compile_story_inline_invalid_lint_code_warns_via_tracing`, both above)
     // nor any other existing test actually closed: a *served* `brink.toml`
     // -- one discovered next to the story asset through the real
-    // `AssetServer::load` -> `InkLoader::load` -> `Project::load` ->
-    // `resolve_options` seam, not a `with_config`/`InkLoader::override_config`
+    // `AssetServer::load` -> `InkLoader::load` -> settings seam, not a `with_config`/`InkLoader::override_config`
     // override -- whose `[lints]` table rejects an entry, or whose top-level
     // keys include an unknown one, must still warn via `tracing::warn!`.
     // `resolve_options` (`brink-environment/src/lib.rs`) already does this
@@ -1910,7 +1837,7 @@ mod config_discovery_tests {
             "a served brink.toml's rejected [lints] entry must warn with the \
              full resolve_options-produced message (config-key-prefixed, not \
              just the code substring) through the real AssetServer -> \
-             InkLoader -> Project::load path; captured: {joined}"
+             InkLoader path; captured: {joined}"
         );
         assert!(
             joined.contains(
@@ -1955,7 +1882,7 @@ mod config_discovery_tests {
             ),
             "a served brink.toml's unknown top-level key must warn with the \
              full resolve_options-produced message through the real \
-             AssetServer -> InkLoader -> Project::load path, distinguishable \
+             AssetServer -> InkLoader path, distinguishable \
              from the [lints]-rejection class; captured: {joined}"
         );
     }

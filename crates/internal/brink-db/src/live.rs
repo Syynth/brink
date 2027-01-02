@@ -89,8 +89,9 @@ impl Problem {
 pub enum Blocked<'a> {
     #[error("the story has no main file")]
     NoMainFile,
+    /// A file that has to be there isn't, or can't be read.
     #[error("{0}")]
-    MainFile(String),
+    File(String),
     /// The program hasn't said yet what is in these files.
     #[error("files that haven't been loaded: {}", .0.join(", "))]
     NeedsFiles(Vec<&'a str>),
@@ -436,6 +437,14 @@ impl LiveProject {
             .collect()
     }
 
+    /// How bad each of these is with the project's settings.
+    #[must_use]
+    pub fn with_severity(&self, diagnostics: Vec<Diagnostic>) -> Vec<Problem> {
+        let lints = &self.settings.options.lints;
+        let problem = |diagnostic| Problem::new(diagnostic, lints);
+        diagnostics.into_iter().filter_map(problem).collect()
+    }
+
     /// Whether the main file turns off every check of the story.
     fn all_disabled(&self) -> bool {
         let main = self.db.entry().and_then(|main| self.db.suppressions(main));
@@ -446,16 +455,18 @@ impl LiveProject {
     /// paths.
     #[must_use]
     pub fn all_diagnostics(&self) -> Vec<Problem> {
-        let files = self
-            .db
-            .file_ids()
-            .filter(|id| !self.db.is_library_file(*id));
-        let paths = files.filter_map(|id| self.db.file_path(id));
-        paths.flat_map(|path| self.diagnostics(path)).collect()
+        let files = self.db.file_ids();
+        let files = files.filter(|id| !self.db.is_library_file(*id));
+        let paths: BTreeSet<&str> = files.filter_map(|id| self.db.file_path(id)).collect();
+        paths
+            .into_iter()
+            .flat_map(|path| self.diagnostics(path))
+            .collect()
     }
 
-    /// Compile the story, with the edits that aren't saved.
-    pub fn compile(&self) -> Result<CompileProduct, Blocked<'_>> {
+    /// Whether there is a story to compile, and why not. One with errors in it
+    /// is ready.
+    pub fn check_ready(&self) -> Result<(), Blocked<'_>> {
         if let Some(error) = &self.settings.error {
             return Err(Blocked::Settings(error));
         }
@@ -464,9 +475,19 @@ impl LiveProject {
             return Err(Blocked::NeedsFiles(needed));
         }
         let main = self.main_file().ok_or(Blocked::NoMainFile)?;
-        let Some(product) = self.db.story_data() else {
-            return Err(Blocked::MainFile(self.why_not(&main)));
-        };
+        if self.db.entry().is_none() {
+            return Err(Blocked::File(self.why_not(&main)));
+        }
+        match self.unreadable_part(&main) {
+            Some(path) => Err(Blocked::File(self.why_not(path))),
+            None => Ok(()),
+        }
+    }
+
+    /// Compile the story, with the edits that aren't saved.
+    pub fn compile(&self) -> Result<CompileProduct, Blocked<'_>> {
+        self.check_ready()?;
+        let product = self.db.story_data().ok_or(Blocked::NoMainFile)?;
         let mut product = product.clone();
         for id in self.db.compilation_closure() {
             product.errors.extend(self.file_errors(id));
@@ -481,6 +502,29 @@ impl LiveProject {
     #[must_use]
     pub fn db(&self) -> &ProjectDb {
         &self.db
+    }
+
+    /// A file of the story that can't be read and that no `INCLUDE` names: every
+    /// `.brink` file in the folder is part of a `.brink` story.
+    fn unreadable_part(&self, main: &str) -> Option<&str> {
+        let is_native = |path: &str| Language::of(path) == Language::Native;
+        if !is_native(main) || self.settings.config.is_none() {
+            return None;
+        }
+        let mut unreadable = self.documents.iter().filter(|(path, document)| {
+            let found = document.saved.as_ref();
+            is_native(path)
+                && !is_outside(path)
+                && document.text().is_none()
+                && matches!(found, Some(Found::Unreadable(_)))
+        });
+        unreadable.next().map(|(path, _)| path.as_str())
+    }
+
+    /// The program's own settings, which go on top of `brink.toml`'s.
+    #[must_use]
+    pub fn overrides(&self) -> &OptionOverrides {
+        &self.overrides
     }
 
     /// Why there is no text at a path.
@@ -840,7 +884,8 @@ impl LiveProject {
         referenced.extend(self.nearby_files());
 
         self.documents.retain(|path, document| {
-            let in_folder = !is_outside(path) && document.saved_text().is_some();
+            let exists = matches!(document.saved, Some(Found::Text(_) | Found::Unreadable(_)));
+            let in_folder = !is_outside(path) && exists;
             in_folder
                 || document.unsaved.is_some()
                 || referenced.contains(path)

@@ -53,12 +53,9 @@ use crate::request::fulfill_flow_requests;
 pub struct BrinkPlugin<M: Send + Sync + 'static = ()> {
     policy: WorldPolicy,
     exec_mode: ExecMode,
-    // #1029: out-of-band `ProjectConfig` override, threaded to the dev-mode
-    // `InkLoader` (via `BrinkAssetsPlugin`) when this plugin is the one that
-    // adds it. `dev`-only: the config only matters to the source-compiling
-    // asset loader, which doesn't exist without the `dev` feature.
-    #[cfg(feature = "dev")]
-    config: Option<brink_project_config::ProjectConfig>,
+    /// The asset machinery to add if it isn't there yet, with the settings
+    /// that this plugin was given for it.
+    assets: BrinkAssetsPlugin,
     _marker: PhantomData<fn() -> M>,
 }
 
@@ -71,8 +68,7 @@ impl<M: Send + Sync + 'static> Default for BrinkPlugin<M> {
             // in release. Diverges from core `ExecMode::default` (always
             // `Dev`); a host overrides with `with_exec_mode`.
             exec_mode: BrinkExecMode::<M>::default().mode,
-            #[cfg(feature = "dev")]
-            config: None,
+            assets: BrinkAssetsPlugin::default(),
             _marker: PhantomData,
         }
     }
@@ -163,7 +159,7 @@ impl<M: Send + Sync + 'static> BrinkPlugin<M> {
     /// `--deny`/`--warn`/`--allow`/`-D warnings` flags (issue #1373) —
     /// `InkLoader` forwards `config.lints`/`.deny_warnings` into the same
     /// [`OptionOverrides`](brink_environment::OptionOverrides) seam used for
-    /// `dialect`/`types`, so `Project::load` folds everything in at one
+    /// `dialect`/`types`, so the project folds everything in at one
     /// resolution point (`AnalysisOptions::apply_lint_overrides`).
     /// (Previously scoped to `dialect`/`types` only per the issue #1382
     /// audit — that gap is what #1394 closed.)
@@ -171,7 +167,7 @@ impl<M: Send + Sync + 'static> BrinkPlugin<M> {
     /// An unknown code (not a real `DiagnosticCode`) or a non-overridable
     /// one (a code whose *base* severity isn't `Warning`) in `config.lints`
     /// is never silently applied — `apply_lint_overrides` rejects it and
-    /// `Project::load` surfaces the rejection via `tracing::warn!` (issue
+    /// the loader surfaces the rejection via `tracing::warn!` (issue
     /// #1416), the same "warn, never drop" channel every other mount's
     /// `[lints]` handling uses. Since `bevy_log`'s logging macros are
     /// `tracing`'s own, re-exported verbatim, and `LogPlugin` installs a
@@ -186,7 +182,21 @@ impl<M: Send + Sync + 'static> BrinkPlugin<M> {
     #[cfg(feature = "dev")]
     #[must_use]
     pub fn with_config(mut self, config: brink_project_config::ProjectConfig) -> Self {
-        self.config = Some(config);
+        self.assets = self.assets.with_config(config);
+        self
+    }
+
+    /// Let stories `INCLUDE` the `.ink` files in this folder of the assets, such
+    /// as `"shared"`, although it is outside their project's folder. By default
+    /// a story can only include files in the folder with its `brink.toml`, or
+    /// in its own if there is none.
+    ///
+    /// Like [`with_config`](Self::with_config), it only works on the plugin that
+    /// is added first.
+    #[cfg(feature = "dev")]
+    #[must_use]
+    pub fn allow_include(mut self, folder: impl Into<String>) -> Self {
+        self.assets = self.assets.allow_include(folder);
         self
     }
 }
@@ -195,12 +205,7 @@ impl<M: Send + Sync + 'static> Plugin for BrinkPlugin<M> {
     fn build(&self, app: &mut App) {
         let assets_already_present = app.is_plugin_added::<BrinkAssetsPlugin>();
         if !assets_already_present {
-            #[cfg(feature = "dev")]
-            let assets_plugin =
-                BrinkAssetsPlugin::default().with_config_option(self.config.clone());
-            #[cfg(not(feature = "dev"))]
-            let assets_plugin = BrinkAssetsPlugin::default();
-            app.add_plugins(assets_plugin);
+            app.add_plugins(self.assets.clone());
         }
         // Issue #1382 sweep: `Self::with_config`'s own doc comment already
         // documented that a *second* `BrinkPlugin<M>` registration's
@@ -215,15 +220,15 @@ impl<M: Send + Sync + 'static> Plugin for BrinkPlugin<M> {
         // both channels now, matching every other silent-drop fix in this
         // sweep (#1394/#1416/#1417).
         #[cfg(feature = "dev")]
-        if assets_already_present && self.config.is_some() {
+        if assets_already_present && !self.assets.is_default() {
             let message = format!(
-                "BrinkPlugin::<{}>::with_config's ProjectConfig override was \
+                "what BrinkPlugin::<{}>::with_config or allow_include set was \
                  ignored: BrinkAssetsPlugin was already added to this app (by \
                  an earlier BrinkPlugin<M> registration, or added directly) — \
                  only the BrinkPlugin<M>/BrinkAssetsPlugin instance that \
                  actually adds BrinkAssetsPlugin can set the shared \
-                 InkLoader's config override. Call BrinkAssetsPlugin::with_config \
-                 directly before adding any BrinkPlugin<M>, or set the override \
+                 InkLoader's settings. Call BrinkAssetsPlugin::with_config \
+                 directly before adding any BrinkPlugin<M>, or set them \
                  on whichever BrinkPlugin<M> is added to the app first.",
                 std::any::type_name::<M>()
             );
@@ -426,13 +431,16 @@ fn register_deferred_call_resolvers<M: Send + Sync + 'static>(app: &mut App) {
 /// present, so you rarely need to add it manually — but you can if you
 /// want the asset machinery without any marker-specific plumbing (e.g.
 /// for a headless asset-processing binary).
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct BrinkAssetsPlugin {
     // #1029: threaded to the dev-mode `InkLoader` (see `BrinkPlugin::with_config`
     // for the full precedence contract). `dev`-only for the same reason
     // `BrinkPlugin::config` is.
     #[cfg(feature = "dev")]
     config: Option<brink_project_config::ProjectConfig>,
+    /// Folders outside a project's that its story can include from.
+    #[cfg(feature = "dev")]
+    allowed_includes: Vec<String>,
 }
 
 impl BrinkAssetsPlugin {
@@ -455,14 +463,19 @@ impl BrinkAssetsPlugin {
         self
     }
 
-    /// Same as [`Self::with_config`] but takes the already-`Option`al form
-    /// `BrinkPlugin::build` holds, so it can thread its own (possibly unset)
-    /// override through without an `if let` at the call site.
+    /// Let stories include the `.ink` files in this folder of the assets: see
+    /// [`BrinkPlugin::allow_include`].
     #[cfg(feature = "dev")]
     #[must_use]
-    fn with_config_option(mut self, config: Option<brink_project_config::ProjectConfig>) -> Self {
-        self.config = config;
+    pub fn allow_include(mut self, folder: impl Into<String>) -> Self {
+        self.allowed_includes.push(folder.into());
         self
+    }
+
+    /// Whether nothing was set.
+    #[cfg(feature = "dev")]
+    fn is_default(&self) -> bool {
+        self.config.is_none() && self.allowed_includes.is_empty()
     }
 }
 
@@ -479,6 +492,7 @@ impl Plugin for BrinkAssetsPlugin {
         #[cfg(feature = "dev")]
         app.register_asset_loader(crate::source_loader::InkLoader {
             override_config: self.config.clone(),
+            allowed_includes: self.allowed_includes.clone(),
         });
         // #1380: mirror the same override into a resource so
         // `compile_story_inline` — a freestanding function with no

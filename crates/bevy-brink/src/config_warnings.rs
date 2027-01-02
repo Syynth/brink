@@ -5,7 +5,7 @@
 //! way a discovered `brink.toml`'s `[lints]` table is (issue #1416): an
 //! unknown code, or one whose *default* severity isn't `Warning`, is rejected
 //! rather than silently applied. That rejection previously only reached a
-//! `tracing::warn!` call inside `brink_compiler::project::Project::load` — fine for
+//! `tracing::warn!` call in the loader — fine for
 //! a real bevy app with `LogPlugin` installed, but a headless/embedding host
 //! that never installs `bevy_log` (or any `tracing` subscriber) got nothing
 //! at all, the silent-drop problem one layer out. [`BrinkConfigWarnings`] is
@@ -15,13 +15,13 @@
 //! [`BrinkAssetsPlugin::build`](crate::BrinkAssetsPlugin) inserts this once,
 //! eagerly, at plugin-build time — before any asset ever loads — by running
 //! the `with_config` override through the exact same
-//! [`AnalysisOptions::apply_lint_overrides`] gate `Project::load` uses later
+//! [`AnalysisOptions::apply_lint_overrides`] gate the loader uses later
 //! at compile time. The two validations are redundant by design (the
 //! `tracing::warn!` channel stays, per #1426's "keep the `bevy_log` warning
 //! too") and always agree: `apply_lint_overrides`'s rejections depend only on
 //! the override map + `deny_warnings`, not on any prior resolution state, so
 //! calling it against a scratch [`AnalysisOptions::default()`] here produces
-//! byte-identical messages to the ones `Project::load` will log once a story
+//! byte-identical messages to the ones the loader will log once a story
 //! actually compiles.
 //!
 //! Scoped to `config.lints`/`config.deny_warnings` — a served `brink.toml`'s
@@ -59,7 +59,7 @@ pub struct BrinkConfigWarnings(pub Vec<String>);
 
 impl BrinkConfigWarnings {
     /// Validate `config`'s `lints`/`deny_warnings` against the real
-    /// diagnostic-code set, the same gate `Project::load` applies at compile
+    /// diagnostic-code set, the same gate the loader applies at compile
     /// time. `config: None` (no `with_config` override) is the empty/no-op
     /// case — `ProjectConfig::default()`'s `lints` map is empty, so there is
     /// nothing to reject.

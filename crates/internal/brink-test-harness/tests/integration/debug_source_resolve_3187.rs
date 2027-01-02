@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 
-use brink_compiler::project::Project;
+use brink_compiler::project;
 use brink_environment::OptionOverrides;
 use brink_runtime::{DebugPosition, FastRng, Program, Story};
 use brink_source_tree::InMemory;
@@ -25,10 +25,10 @@ use brink_source_tree::InMemory;
 type LineTables = Vec<Vec<brink_format::LineEntry>>;
 
 /// Compile `entry` (with `--debug-info` semantics on) over an in-memory
-/// tree and link it — the real `Project::load` → `brink_compiler::project::compile`
+/// tree and link it — the real `project::open` → `brink_compiler::project::compile`
 /// → `brink_runtime::link` production road (#1306), not `brink_compiler`'s
 /// lower-level entry points. Works for both `.ink` and `.brink` entries:
-/// `Project::load`'s own doc says a `.brink` entry's universe is "the whole
+/// `project::open`'s own doc says a `.brink` entry's universe is "the whole
 /// native source tree," discovered via the tree's own `list` — no real
 /// filesystem needed, unlike `brink_compiler::compile_path`.
 fn compile_with_debug_info(files: &[(&str, &str)], entry: &str) -> (Program, LineTables, String) {
@@ -46,8 +46,8 @@ fn compile_with_debug_info(files: &[(&str, &str)], entry: &str) -> (Program, Lin
         debug_info: true,
         ..Default::default()
     };
-    let env = Project::load(&tree, entry, &overrides).expect("Project::load");
-    let out = brink_compiler::project::compile(&env).expect("compile");
+    let project = project::open(&tree, entry, &overrides).expect("opens");
+    let out = brink_compiler::project::compile(&project).expect("compile");
     let (program, line_tables) = brink_runtime::link(&out.data).expect("link");
     (program, line_tables, entry_text)
 }
@@ -210,8 +210,8 @@ fn resolve_debug_position_is_none_without_debug_info() {
 
     // Default overrides: `debug_info: false` — the release/non-studio compile.
     let overrides = OptionOverrides::default();
-    let env = Project::load(&tree, "main.ink", &overrides).expect("Project::load");
-    let out = brink_compiler::project::compile(&env).expect("compile");
+    let project = project::open(&tree, "main.ink", &overrides).expect("opens");
+    let out = brink_compiler::project::compile(&project).expect("compile");
     let (program, line_tables) = brink_runtime::link(&out.data).expect("link");
     let mut story = Story::<FastRng>::new(std::sync::Arc::new(program), line_tables);
 

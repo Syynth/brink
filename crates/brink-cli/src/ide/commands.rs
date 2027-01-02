@@ -11,6 +11,8 @@ use brink_ide::structural_move::Direction;
 use brink_ir::symbols::SymbolKind;
 use clap::{Args, Subcommand, ValueEnum};
 
+use crate::open::IncludeArgs;
+
 use super::handlers::{
     run_actions, run_check, run_def, run_effects_diff, run_graph, run_hover, run_lines,
     run_move_file, run_refactor, run_references, run_rename, run_signature, run_symbols,
@@ -255,6 +257,8 @@ pub struct EffectsDiffOpts {
     pub(super) format: Format,
     #[command(flatten)]
     pub(super) lints: LintOverrideArgs,
+    #[command(flatten)]
+    pub(super) includes: IncludeArgs,
 }
 
 /// A structural refactor operation. Each addresses a knot/stitch by its
@@ -382,6 +386,8 @@ pub struct CommonOpts {
     pub(super) format: Format,
     #[command(flatten)]
     pub(super) lints: LintOverrideArgs,
+    #[command(flatten)]
+    pub(super) includes: IncludeArgs,
 }
 
 /// `--deny`/`--warn`/`--allow <CODE>` (`-D warnings`) — `brink ide`'s
@@ -468,6 +474,8 @@ pub struct MutOpts {
     pub(super) flags: ModeFlags,
     #[command(flatten)]
     pub(super) lints: LintOverrideArgs,
+    #[command(flatten)]
+    pub(super) includes: IncludeArgs,
 }
 
 /// The mutually-exclusive mutation output mode (default: preview).

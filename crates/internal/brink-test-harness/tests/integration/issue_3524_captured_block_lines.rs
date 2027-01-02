@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use brink_compiler::project::Project;
+use brink_compiler::project;
 use brink_environment::OptionOverrides;
 use brink_runtime::{DotNetRng, Step, Story};
 use brink_source_tree::InMemory;
@@ -34,13 +34,13 @@ fn a_captured_block_is_split_into_its_lines() {
         ("brink.toml".to_owned(), CONFIG.to_owned()),
         ("story.brink".to_owned(), STORY.to_owned()),
     ]);
-    let environment = Project::load(
+    let project = project::open(
         &InMemory::new(files),
         "story.brink",
         &OptionOverrides::default(),
     )
     .expect("loads");
-    let output = brink_compiler::project::compile(&environment).expect("compiles");
+    let output = brink_compiler::project::compile(&project).expect("compiles");
     let (program, line_tables) = brink_runtime::link(&output.data).expect("links");
     let mut story = Story::<DotNetRng>::new(Arc::new(program), line_tables);
     let mut lines = Vec::new();

@@ -7,7 +7,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::{self, Write};
-use std::path::Path;
 use std::process::ExitCode;
 
 use brink_ide::LineIndex;
@@ -32,14 +31,14 @@ use super::commands::{
     Address, CommonOpts, ConvertTo, EffectsDiffOpts, Format, MutOpts, RefactorOp, kind_name,
 };
 use super::project::{
-    DiagEntry, EditEntry, Loc, Project, SymEntry, doc_to_entry, file_diff, load_git_baseline,
-    parse_at, print_tree, push_diff_line, resolve_fs_path, to_json,
+    DiagEntry, EditEntry, Loc, Project, SymEntry, doc_to_entry, file_diff, parse_at, print_tree,
+    push_diff_line, to_json,
 };
 
 // ── Commands ────────────────────────────────────────────────────────
 
 pub(super) fn run_def(addr: &Address, opts: &CommonOpts) -> Result<ExitCode, String> {
-    let project = Project::load(&opts.entry, &opts.lints.resolve())?;
+    let project = Project::load(&opts.entry, &opts.lints.resolve(), &opts.includes)?;
     let sym = project.resolve(addr, opts.kind)?;
     let loc = project.location_of(sym.file, sym.range);
 
@@ -63,13 +62,13 @@ pub(super) fn run_references(
     count: bool,
     opts: &CommonOpts,
 ) -> Result<ExitCode, String> {
-    let project = Project::load(&opts.entry, &opts.lints.resolve())?;
+    let project = Project::load(&opts.entry, &opts.lints.resolve(), &opts.includes)?;
     let sym = project.resolve(addr, opts.kind)?;
     // The definition offset is a valid query position: find_references resolves
     // the symbol there and collects every use (optionally including the decl).
     let refs = find_references(
-        project.driver.db(),
-        &project.analysis,
+        project.db(),
+        project.analysis(),
         sym.file,
         sym.range.start(),
         include_decl,
@@ -119,12 +118,12 @@ pub(super) fn run_symbols(
     search: Option<&str>,
     opts: &CommonOpts,
 ) -> Result<ExitCode, String> {
-    let project = Project::load(&opts.entry, &opts.lints.resolve())?;
+    let project = Project::load(&opts.entry, &opts.lints.resolve(), &opts.includes)?;
     let mut out = io::stdout().lock();
 
     let entries: Vec<SymEntry> = if let Some(query) = search {
         // Project-wide name search (flat list).
-        workspace_symbols(std::iter::once(&project.analysis), query)
+        workspace_symbols(std::iter::once(project.analysis()), query)
             .into_iter()
             .filter(|s| opts.kind.is_none_or(|k| k.matches(s.kind)))
             .map(|s| SymEntry {
@@ -138,13 +137,8 @@ pub(super) fn run_symbols(
     } else {
         // Outline of one file (default: the entry file). The full tree is kept;
         // `--kind` applies to search/unused, not the hierarchical outline.
-        let db = project.driver.db();
-        let file_id = match file {
-            Some(f) => db
-                .file_id(f)
-                .ok_or_else(|| format!("file not in project: {f}"))?,
-            None => project.entry_id,
-        };
+        let db = project.db();
+        let file_id = project.file_or_entry(file)?;
         let hir = db.hir(file_id).ok_or("no HIR for that file")?;
         let manifest = db.manifest(file_id).ok_or("no manifest for that file")?;
         let source = db.source(file_id).unwrap_or_default();
@@ -164,16 +158,16 @@ pub(super) fn run_symbols(
 }
 
 pub(super) fn run_unused(opts: &CommonOpts) -> Result<ExitCode, String> {
-    let project = Project::load(&opts.entry, &opts.lints.resolve())?;
-    let db = project.driver.db();
+    let project = Project::load(&opts.entry, &opts.lints.resolve(), &opts.includes)?;
+    let db = project.db();
     let mut unused: Vec<SymEntry> = project
-        .analysis
+        .analysis()
         .index
         .symbols
         .values()
         .filter(|info| opts.kind.is_none_or(|k| k.matches(info.kind)))
         .filter(|info| {
-            find_references(db, &project.analysis, info.file, info.range.start(), false).is_empty()
+            find_references(db, project.analysis(), info.file, info.range.start(), false).is_empty()
         })
         .map(|info| SymEntry {
             name: info.name.clone(),
@@ -206,24 +200,9 @@ pub(super) fn run_unused(opts: &CommonOpts) -> Result<ExitCode, String> {
 }
 
 pub(super) fn run_check(opts: &CommonOpts) -> Result<ExitCode, String> {
-    let project = Project::load(&opts.entry, &opts.lints.resolve())?;
-    let report = project
-        .driver
-        .collect_diagnostics(&project.analysis, Some(project.entry_id));
-
-    // `diag_entry` resolves each diagnostic's actual severity via
-    // `effective_severity` rather than trusting which of `report`'s two
-    // buckets it came from (issue #1616) — `report.errors`/`report.warnings`
-    // is a binary partition, so a `[lints]` code down-leveled to `Info`/
-    // `Hint` still lands in `warnings` and must not render as `"warning"`.
-    let mut diags: Vec<DiagEntry> = report
-        .errors
-        .iter()
-        .chain(report.warnings.iter())
-        // `filter_map`: a `[lints] allow` code yields no entry at all
-        // (#3173).
-        .filter_map(|d| project.diag_entry(d))
-        .collect();
+    let project = Project::load(&opts.entry, &opts.lints.resolve(), &opts.includes)?;
+    let mut diags = project.problems();
+    let has_errors = diags.iter().any(|d| d.severity == "error");
     diags.sort_by(|a, b| {
         (&a.location.path, a.location.byte_start).cmp(&(&b.location.path, b.location.byte_start))
     });
@@ -245,10 +224,10 @@ pub(super) fn run_check(opts: &CommonOpts) -> Result<ExitCode, String> {
             }
         }
     }
-    Ok(if report.errors.is_empty() {
-        ExitCode::SUCCESS
-    } else {
+    Ok(if has_errors {
         ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
     })
 }
 
@@ -269,11 +248,11 @@ pub(super) fn run_rename(
     unsafe_mode: bool,
     opts: &CommonOpts,
 ) -> Result<ExitCode, String> {
-    let project = Project::load(&opts.entry, &opts.lints.resolve())?;
+    let project = Project::load(&opts.entry, &opts.lints.resolve(), &opts.includes)?;
     let sym = project.resolve(addr, opts.kind)?;
     let result = rename(
-        project.driver.db(),
-        &project.analysis,
+        project.db(),
+        project.analysis(),
         sym.file,
         sym.range.start(),
         new_name,
@@ -300,14 +279,7 @@ pub(super) fn run_rename(
         edited,
         edits: Some(result.edits),
     };
-    emit_mutation(
-        &project,
-        &opts.entry,
-        &mutation,
-        &mode,
-        opts.format,
-        unsafe_mode,
-    )
+    emit_mutation(&project, &mutation, &mode, opts.format, unsafe_mode)
 }
 
 // ── Mutation pipeline (rename / move-file / refactor *) ──────────────
@@ -327,13 +299,12 @@ pub(super) struct Mutation {
 /// diagnostic unless `unsafe_mode`. Returns the process exit code.
 pub(super) fn emit_mutation(
     project: &Project,
-    entry: &Path,
     mutation: &Mutation,
     mode: &Mode,
     format: Format,
     unsafe_mode: bool,
 ) -> Result<ExitCode, String> {
-    let introduced = project.introduced_diagnostics(entry, &mutation.edited, None)?;
+    let introduced = project.introduced_diagnostics(&mutation.edited, None);
 
     if !matches!(mode, Mode::Preview) && !introduced.is_empty() && !unsafe_mode {
         let mut err = io::stderr().lock();
@@ -377,7 +348,7 @@ pub(super) fn emit_mutation(
         }
         Mode::Write => {
             for (path, src) in &mutation.edited {
-                let fs_path = resolve_fs_path(entry, path);
+                let fs_path = project.fs_path(path);
                 std::fs::write(&fs_path, src).map_err(|e| format!("{}: {e}", fs_path.display()))?;
             }
             writeln!(out, "wrote {} file(s)", mutation.edited.len()).map_err(|e| e.to_string())?;
@@ -399,7 +370,7 @@ fn emit_diff_preview(
     let diff = project.unified_diff(edited)?;
     match format {
         Format::Json => {
-            let files: Vec<&String> = edited.keys().collect();
+            let files: Vec<String> = edited.keys().map(|path| project.shown(path)).collect();
             let v = serde_json::json!({
                 "diff": diff,
                 "files": files,
@@ -480,9 +451,9 @@ fn emit_rename_preview(
 }
 
 pub(super) fn run_hover(addr: &Address, opts: &CommonOpts) -> Result<ExitCode, String> {
-    let project = Project::load(&opts.entry, &opts.lints.resolve())?;
+    let project = Project::load(&opts.entry, &opts.lints.resolve(), &opts.includes)?;
     let sym = project.resolve(addr, opts.kind)?;
-    let db = project.driver.db();
+    let db = project.db();
     let source = db.source(sym.file).unwrap_or_default();
     let ids: Vec<FileId> = db.file_ids().collect();
     let project_files: Vec<(FileId, String, String)> = ids
@@ -496,7 +467,7 @@ pub(super) fn run_hover(addr: &Address, opts: &CommonOpts) -> Result<ExitCode, S
         })
         .collect();
     let info = hover(
-        &project.analysis,
+        project.analysis(),
         db,
         sym.file,
         source,
@@ -523,18 +494,16 @@ pub(super) fn run_hover(addr: &Address, opts: &CommonOpts) -> Result<ExitCode, S
 }
 
 pub(super) fn run_signature(at: &str, opts: &CommonOpts) -> Result<ExitCode, String> {
-    let project = Project::load(&opts.entry, &opts.lints.resolve())?;
+    let project = Project::load(&opts.entry, &opts.lints.resolve(), &opts.includes)?;
     let (file, line, col) = parse_at(at)?;
-    let db = project.driver.db();
-    let file_id = db
-        .file_id(&file)
-        .ok_or_else(|| format!("file not in project: {file}"))?;
+    let db = project.db();
+    let file_id = project.file(&file)?;
     let source = db.source(file_id).unwrap_or_default();
     let offset = LineIndex::new(source).offset(line.saturating_sub(1), col.saturating_sub(1));
     let offset = u32::from(offset) as usize;
     let sig = db
         .rules(file_id)
-        .and_then(|rules| signature_help_with_builtins(&project.analysis, source, offset, rules))
+        .and_then(|rules| signature_help_with_builtins(project.analysis(), source, offset, rules))
         .ok_or("no call signature at that position")?;
 
     let mut out = io::stdout().lock();
@@ -563,14 +532,14 @@ pub(super) fn run_signature(at: &str, opts: &CommonOpts) -> Result<ExitCode, Str
 }
 
 pub(super) fn run_graph(dot: bool, opts: &CommonOpts) -> Result<ExitCode, String> {
-    let project = Project::load(&opts.entry, &opts.lints.resolve())?;
-    let db = project.driver.db();
+    let project = Project::load(&opts.entry, &opts.lints.resolve(), &opts.includes)?;
+    let db = project.db();
     let ids: Vec<FileId> = db.file_ids().collect();
     let files: Vec<(FileId, &HirFile)> = ids
         .iter()
         .filter_map(|&id| db.hir(id).map(|h| (id, h)))
         .collect();
-    let graph = story_graph(&project.analysis, &files);
+    let graph = story_graph(project.analysis(), &files);
 
     let mut out = io::stdout().lock();
     if dot {
@@ -596,14 +565,9 @@ pub(super) fn run_graph(dot: bool, opts: &CommonOpts) -> Result<ExitCode, String
 }
 
 pub(super) fn run_lines(file: Option<&str>, opts: &CommonOpts) -> Result<ExitCode, String> {
-    let project = Project::load(&opts.entry, &opts.lints.resolve())?;
-    let db = project.driver.db();
-    let file_id = match file {
-        Some(f) => db
-            .file_id(f)
-            .ok_or_else(|| format!("file not in project: {f}"))?,
-        None => project.entry_id,
-    };
+    let project = Project::load(&opts.entry, &opts.lints.resolve(), &opts.includes)?;
+    let db = project.db();
+    let file_id = project.file_or_entry(file)?;
     let ctxs = db.line_contexts(file_id).ok_or("no lines for that file")?;
 
     let mut out = io::stdout().lock();
@@ -635,9 +599,9 @@ pub(super) fn run_lines(file: Option<&str>, opts: &CommonOpts) -> Result<ExitCod
 // ── Mutating commands: move-file / refactor / actions ───────────────
 
 pub(super) fn run_move_file(old: &str, new: &str, mode: &MutOpts) -> Result<ExitCode, String> {
-    let project = Project::load(&mode.entry, &mode.lints.resolve())?;
-    let session = project.ide_session();
-    let result = rename_file(&session, old, new).map_err(|e| e.to_string())?;
+    let project = Project::load(&mode.entry, &mode.lints.resolve(), &mode.includes)?;
+    let (old, new) = &project.move_keys(old, new)?;
+    let result = rename_file(project.db(), old, new).map_err(|e| e.to_string())?;
 
     // A file move changes the file *set*: the old path is removed and `new`
     // appears with `result.new_source`. Inbound `INCLUDE` rewrites land on other
@@ -647,7 +611,7 @@ pub(super) fn run_move_file(old: &str, new: &str, mode: &MutOpts) -> Result<Exit
         .ok_or("file rename produced no primary source")?;
     let mut edited = project.apply_edits(&result.cross_file_edits)?;
     edited.remove(old);
-    edited.insert(new.to_string(), new_source);
+    edited.insert(new.clone(), new_source);
 
     // The destination is a brand-new path, so the whole-project re-analysis in
     // the safety gate must read it. `introduced_diagnostics` already overlays the
@@ -656,21 +620,20 @@ pub(super) fn run_move_file(old: &str, new: &str, mode: &MutOpts) -> Result<Exit
         edited,
         edits: None,
     };
-    emit_move_mutation(&project, &mode.entry, old, new, &mutation, mode)
+    emit_move_mutation(&project, old, new, &mutation, mode)
 }
 
 /// Emit a file move. Like `emit_mutation`, but the diff/write must account for
 /// the path change (delete `old`, create `new`) rather than an in-place edit.
 fn emit_move_mutation(
     project: &Project,
-    entry: &Path,
     old: &str,
     new: &str,
     mutation: &Mutation,
     mode: &MutOpts,
 ) -> Result<ExitCode, String> {
     let m = mode.flags.mode();
-    let introduced = project.introduced_diagnostics(entry, &mutation.edited, Some((old, new)))?;
+    let introduced = project.introduced_diagnostics(&mutation.edited, Some((old, new)));
 
     if !matches!(m, Mode::Preview) && !introduced.is_empty() && !mode.flags.unsafe_mode {
         let mut err = io::stderr().lock();
@@ -696,7 +659,7 @@ fn emit_move_mutation(
 
     // Build the diff: a rename hunk for old→new, plus in-place hunks for the
     // inbound-include files.
-    let db = project.driver.db();
+    let db = project.db();
     let old_src = db
         .file_id(old)
         .and_then(|id| db.source(id))
@@ -706,12 +669,8 @@ fn emit_move_mutation(
     let mut out = io::stdout().lock();
 
     if let Mode::Write = m {
-        // `old`/`new` are project-relative keys (matching how `entry` is
-        // spelled for native discovery), not necessarily cwd-relative fs
-        // paths — resolve both against the project's source root before
-        // touching disk (#1295).
-        let old_fs = resolve_fs_path(entry, old);
-        let new_fs = resolve_fs_path(entry, new);
+        let old_fs = project.fs_path(old);
+        let new_fs = project.fs_path(new);
         if let Some(parent) = new_fs.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
@@ -720,12 +679,14 @@ fn emit_move_mutation(
         // The moved file's new content (outbound INCLUDE rewrites) is in `edited`
         // under `new`; the rename above just relocated the old bytes.
         for (path, src) in &mutation.edited {
-            let fs_path = resolve_fs_path(entry, path);
+            let fs_path = project.fs_path(path);
             std::fs::write(&fs_path, src).map_err(|e| format!("{}: {e}", fs_path.display()))?;
         }
         writeln!(
             out,
-            "moved {old} -> {new} ({} file(s) updated)",
+            "moved {} -> {} ({} file(s) updated)",
+            project.shown(old),
+            project.shown(new),
             mutation.edited.len()
         )
         .map_err(|e| e.to_string())?;
@@ -734,7 +695,13 @@ fn emit_move_mutation(
 
     // Preview / Patch: build the diff (rename hunk + inbound-include hunks).
     let mut diff = String::new();
-    rename_diff(&mut diff, old, new, old_src, new_src);
+    rename_diff(
+        &mut diff,
+        &project.shown(old),
+        &project.shown(new),
+        old_src,
+        new_src,
+    );
     for (path, src) in &mutation.edited {
         if path == new {
             continue;
@@ -743,7 +710,7 @@ fn emit_move_mutation(
             .file_id(path)
             .and_then(|id| db.source(id))
             .unwrap_or_default();
-        file_diff(&mut diff, path, old, src);
+        file_diff(&mut diff, &project.shown(path), old, src);
     }
     match m {
         // A patch is always a raw diff, regardless of `--format`.
@@ -754,7 +721,9 @@ fn emit_move_mutation(
         // Preview honors `--format`, matching `refactor` / `rename`.
         _ => match mode.format {
             Format::Json => {
-                let files: Vec<&String> = mutation.edited.keys().collect();
+                let files: Vec<String> = (mutation.edited.keys())
+                    .map(|path| project.shown(path))
+                    .collect();
                 let v = serde_json::json!({
                     "diff": diff,
                     "files": files,
@@ -775,19 +744,20 @@ fn emit_move_mutation(
 pub(super) fn run_refactor(op: &RefactorOp) -> Result<ExitCode, String> {
     match op {
         RefactorOp::SortKnots { file, mode } => {
-            let project = Project::load(&mode.entry, &mode.lints.resolve())?;
-            let (id, source) = project.file_or_entry(file.as_deref())?;
+            let project = Project::load(&mode.entry, &mode.lints.resolve(), &mode.includes)?;
+            let id = project.file_or_entry(file.as_deref())?;
+            let source = project.source(id);
             let new = sort_knots(project.open_file(id));
             project.emit_single(id, &source, new, mode)
         }
         RefactorOp::SortStitches { knot, mode } => {
-            let project = Project::load(&mode.entry, &mode.lints.resolve())?;
+            let project = Project::load(&mode.entry, &mode.lints.resolve(), &mode.includes)?;
             let (id, source) = project.knot_file(knot)?;
             let new = sort_stitches(project.open_file(id), knot);
             project.emit_single(id, &source, new, mode)
         }
         RefactorOp::Format { target, mode } => {
-            let project = Project::load(&mode.entry, &mode.lints.resolve())?;
+            let project = Project::load(&mode.entry, &mode.lints.resolve(), &mode.includes)?;
             let (knot, stitch) = split_dotted(target);
             let (id, source) = project.knot_file(knot)?;
             let new = format_region(project.open_file(id), knot, stitch);
@@ -798,7 +768,7 @@ pub(super) fn run_refactor(op: &RefactorOp) -> Result<ExitCode, String> {
             direction,
             mode,
         } => {
-            let project = Project::load(&mode.entry, &mode.lints.resolve())?;
+            let project = Project::load(&mode.entry, &mode.lints.resolve(), &mode.includes)?;
             let (id, source) = project.knot_file(knot)?;
             let new = reorder_knot(project.open_file(id), knot, (*direction).into())
                 .map_err(|e| e.to_string())?;
@@ -809,7 +779,7 @@ pub(super) fn run_refactor(op: &RefactorOp) -> Result<ExitCode, String> {
             direction,
             mode,
         } => {
-            let project = Project::load(&mode.entry, &mode.lints.resolve())?;
+            let project = Project::load(&mode.entry, &mode.lints.resolve(), &mode.includes)?;
             let (knot, stitch) = split_dotted(target);
             let stitch = stitch.ok_or("reorder-stitch needs KNOT.STITCH")?;
             let (id, source) = project.knot_file(knot)?;
@@ -818,14 +788,15 @@ pub(super) fn run_refactor(op: &RefactorOp) -> Result<ExitCode, String> {
             project.emit_single(id, &source, new, mode)
         }
         RefactorOp::ReorderKnots { order, file, mode } => {
-            let project = Project::load(&mode.entry, &mode.lints.resolve())?;
-            let (id, source) = project.file_or_entry(file.as_deref())?;
+            let project = Project::load(&mode.entry, &mode.lints.resolve(), &mode.includes)?;
+            let id = project.file_or_entry(file.as_deref())?;
+            let source = project.source(id);
             let names = parse_order(order);
             let new = reorder_knots(project.open_file(id), &names).map_err(|e| e.to_string())?;
             project.emit_single(id, &source, new, mode)
         }
         RefactorOp::ReorderStitches { knot, order, mode } => {
-            let project = Project::load(&mode.entry, &mode.lints.resolve())?;
+            let project = Project::load(&mode.entry, &mode.lints.resolve(), &mode.includes)?;
             let (id, source) = project.knot_file(knot)?;
             let names = parse_order(order);
             let new =
@@ -833,7 +804,7 @@ pub(super) fn run_refactor(op: &RefactorOp) -> Result<ExitCode, String> {
             project.emit_single(id, &source, new, mode)
         }
         RefactorOp::MoveStitch { target, dest, mode } => {
-            let project = Project::load(&mode.entry, &mode.lints.resolve())?;
+            let project = Project::load(&mode.entry, &mode.lints.resolve(), &mode.includes)?;
             let (knot, stitch) = split_dotted(target);
             let stitch = stitch.ok_or("move-stitch needs KNOT.STITCH")?;
             let (id, _) = project.knot_file(knot)?;
@@ -842,7 +813,7 @@ pub(super) fn run_refactor(op: &RefactorOp) -> Result<ExitCode, String> {
             project.emit_move_result(id, result, mode)
         }
         RefactorOp::PromoteStitch { target, mode } => {
-            let project = Project::load(&mode.entry, &mode.lints.resolve())?;
+            let project = Project::load(&mode.entry, &mode.lints.resolve(), &mode.includes)?;
             let (knot, stitch) = split_dotted(target);
             let stitch = stitch.ok_or("promote-stitch needs KNOT.STITCH")?;
             let (id, _) = project.knot_file(knot)?;
@@ -851,7 +822,7 @@ pub(super) fn run_refactor(op: &RefactorOp) -> Result<ExitCode, String> {
             project.emit_move_result(id, result, mode)
         }
         RefactorOp::DemoteKnot { knot, dest, mode } => {
-            let project = Project::load(&mode.entry, &mode.lints.resolve())?;
+            let project = Project::load(&mode.entry, &mode.lints.resolve(), &mode.includes)?;
             let (id, _) = project.knot_file(knot)?;
             let result = demote_knot_to_stitch(project.open_file(id), knot, dest)
                 .map_err(|e| e.to_string())?;
@@ -862,12 +833,10 @@ pub(super) fn run_refactor(op: &RefactorOp) -> Result<ExitCode, String> {
 }
 
 fn run_convert_line(at: &str, target: ConvertTo, mode: &MutOpts) -> Result<ExitCode, String> {
-    let project = Project::load(&mode.entry, &mode.lints.resolve())?;
+    let project = Project::load(&mode.entry, &mode.lints.resolve(), &mode.includes)?;
     let (file, line, col) = parse_at(at)?;
-    let db = project.driver.db();
-    let id = db
-        .file_id(&file)
-        .ok_or_else(|| format!("file not in project: {file}"))?;
+    let db = project.db();
+    let id = project.file(&file)?;
     let source = db.source(id).unwrap_or_default().to_string();
     let offset = LineIndex::new(&source).offset(line.saturating_sub(1), col.saturating_sub(1));
     let edit = convert_element(project.open_file(id), u32::from(offset), target.into())
@@ -878,12 +847,10 @@ fn run_convert_line(at: &str, target: ConvertTo, mode: &MutOpts) -> Result<ExitC
 }
 
 pub(super) fn run_actions(at: &str, opts: &CommonOpts) -> Result<ExitCode, String> {
-    let project = Project::load(&opts.entry, &opts.lints.resolve())?;
+    let project = Project::load(&opts.entry, &opts.lints.resolve(), &opts.includes)?;
     let (file, line, col) = parse_at(at)?;
-    let db = project.driver.db();
-    let id = db
-        .file_id(&file)
-        .ok_or_else(|| format!("file not in project: {file}"))?;
+    let db = project.db();
+    let id = project.file(&file)?;
     let source = db.source(id).unwrap_or_default();
     let offset = LineIndex::new(source).offset(line.saturating_sub(1), col.saturating_sub(1));
     let actions = code_actions(project.open_file(id), u32::from(offset) as usize);
@@ -926,15 +893,13 @@ struct EffectDiffEntry {
 /// entry file, or a git revision of the same project). Drift *visibility*
 /// only — advisory, no policy (spec §10).
 pub(super) fn run_effects_diff(opts: &EffectsDiffOpts) -> Result<ExitCode, String> {
-    let head = Project::load(&opts.entry, &opts.lints.resolve())?;
+    let head = Project::load(&opts.entry, &opts.lints.resolve(), &opts.includes)?;
     let head_rows = head.collect_effect_rows();
 
     let base_rows = match (opts.rev.as_deref(), opts.base.as_deref()) {
-        (Some(rev), None) => {
-            load_git_baseline(&opts.entry, rev, &opts.lints.resolve())?.collect_effect_rows()
-        }
+        (Some(rev), None) => head.at_revision(rev)?.collect_effect_rows(),
         (None, Some(base_entry)) => {
-            Project::load(base_entry, &opts.lints.resolve())?.collect_effect_rows()
+            Project::load(base_entry, &opts.lints.resolve(), &opts.includes)?.collect_effect_rows()
         }
         _ => return Err("provide exactly one of --rev <REV> or --base <FILE>".to_string()),
     };

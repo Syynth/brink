@@ -1,5 +1,7 @@
 //! What the path in an `INCLUDE` means.
 
+use brink_source_tree::Language;
+
 /// Resolve an `INCLUDE` path, which starts at the folder of the story's main
 /// file, whichever file the `INCLUDE` is in (#3837). `ProjectDb::main_path`
 /// gives a file's main file.
@@ -17,6 +19,25 @@ pub fn resolve_include_path(main_file: &str, include_path: &str) -> String {
         None => include_path.to_string(),
     };
     normalize_path(&joined)
+}
+
+/// Whether a program may read the file at `path`, which starts at the project's
+/// folder. Files in that folder always may be. Another story file has to be in
+/// one of the `allowed` folders, whose paths start there too (`../shared`). A
+/// project only asks for another kind of file if its `brink.toml` names it.
+#[must_use]
+pub fn is_allowed_include(path: &str, allowed: &[String]) -> bool {
+    if Language::from_extension(path) != Some(Language::Ink) {
+        return true;
+    }
+    let goes_up = |path: &str| path == ".." || path.starts_with("../");
+    let is_absolute = path.starts_with('/') || path.as_bytes().get(1) == Some(&b':');
+    let is_in = |folder: &String| {
+        let rest = path.strip_prefix(folder.trim_end_matches('/'));
+        let rest = rest.and_then(|rest| rest.strip_prefix('/'));
+        rest.is_some_and(|rest| !goes_up(rest))
+    };
+    (!goes_up(path) && !is_absolute) || allowed.iter().any(is_in)
 }
 
 /// Collapse `.` and `..` segments in a `/`-separated path. A `..` pops the
@@ -73,7 +94,28 @@ pub fn compute_relative_path(from_file: &str, to_file: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{compute_relative_path, resolve_include_path};
+    use super::{compute_relative_path, is_allowed_include, resolve_include_path};
+
+    #[test]
+    fn a_file_outside_the_folder_needs_permission() {
+        let allowed = |path: &str, folders: &[&str]| {
+            let folders: Vec<String> = folders.iter().map(|f| (*f).to_owned()).collect();
+            is_allowed_include(path, &folders)
+        };
+        assert!(allowed("rooms/hall.ink", &[]));
+        assert!(!allowed("../shared/inn.ink", &[]));
+        assert!(!allowed("/etc/inn.ink", &[]));
+        assert!(!allowed("C:/inn.ink", &[]));
+        assert!(allowed("../shared/inn.ink", &["../shared"]));
+        assert!(allowed("../shared/rooms/inn.ink", &["../shared/"]));
+        assert!(!allowed("../shared-too/inn.ink", &["../shared"]));
+        assert!(!allowed("../inn.ink", &["../shared"]));
+        // The folder above, but not the ones above that.
+        assert!(allowed("../shared/inn.ink", &[".."]));
+        assert!(!allowed("../../inn.ink", &[".."]));
+        // `brink.toml` names these.
+        assert!(allowed("../host.json", &[]));
+    }
 
     #[test]
     fn resolve_forward_includes() {
