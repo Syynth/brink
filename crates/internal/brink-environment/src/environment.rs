@@ -3,10 +3,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use brink_source_tree::Language;
-
-use crate::AnalysisOptions;
-use crate::stdlib::stdlib_sources;
+use crate::OptionOverrides;
 
 /// FNV-1a 64-bit — a small, dependency-free, fully deterministic hash. Chosen
 /// over `std`'s `DefaultHasher` (whose output is not guaranteed stable across
@@ -50,8 +47,8 @@ impl std::fmt::Display for ContentHash {
     }
 }
 
-/// The hash of a whole [`Environment`] — over its manifest, entry, resolved
-/// options, and resolved deps. This is the reproducible-build / build-cache
+/// The hash of a whole [`Environment`] — over its manifest, entry, overrides,
+/// and resolved deps. This is the reproducible-build / build-cache
 /// key the "serialize now" ruling exists to enable: two environments with the
 /// same `EnvHash` compile to the same `StoryData`.
 #[derive(
@@ -108,13 +105,16 @@ pub struct ResolvedDep {
 /// The reified, content-addressed compilation input — the determinism
 /// boundary (#1306).
 ///
-/// Everything `brink_compiler::project::compile` needs is frozen here: the source set (as a
-/// path→hash [`manifest`](Self::manifest) plus a hash→text
-/// [`content`](Self::content) store), the designated [`entry`](Self::entry),
-/// the fully [resolved `options`](Self::options), and the reserved
-/// [`resolved_deps`](Self::resolved_deps). Because it is a plain serializable
-/// value, it can be hashed ([`content_hash`](Self::content_hash)), cached on,
-/// diffed, and round-tripped.
+/// A snapshot of a live project, which is made from one with
+/// `LiveProject::environment` and made into one with
+/// `LiveProject::from_environment`. It has the text of every file that the
+/// project uses, `brink.toml` and the files it names included, and what the
+/// program was told by its own flags. Everything else is worked out from those
+/// again, the settings too. Because it is a plain serializable value, it can be
+/// hashed ([`content_hash`](Self::content_hash)), cached on, diffed, and
+/// round-tripped.
+///
+/// The standard library isn't in it: it belongs to the version of brink.
 ///
 /// Consumers read sources **only** through [`source_keys`](Self::source_keys)
 /// and [`source_text`](Self::source_text) — never a public sources field.
@@ -133,40 +133,24 @@ pub struct Environment {
     /// Designated entry key — its top-level content is the start flow
     /// (compilation universe != execution entry, #1296).
     pub entry: String,
-    /// The **resolved** effective policy — the producer already applied
-    /// override precedence (CLI/API > `brink.toml` > default), so `brink_compiler::project::compile`
-    /// does no further resolution.
-    pub options: AnalysisOptions,
+    /// What the program was told by its own flags or options.
+    pub overrides: OptionOverrides,
     /// Reserved (#1093): resolved external module artifacts (libraries).
     /// Empty in v1.
     pub resolved_deps: Vec<ResolvedDep>,
 }
 
 impl Environment {
-    /// The value that compiles `entry` from `sources`, which are texts by
-    /// root-relative key.
-    ///
-    /// A project with a `.brink` file gets the standard library (#2080). An
-    /// `.ink` file can't use anything in it, but its names could still collide
-    /// (#3865). A source of the project at the same key wins.
+    /// The project whose main file is `entry`, with these texts by path.
     #[must_use]
     pub fn new(
         entry: impl Into<String>,
         sources: BTreeMap<String, String>,
-        options: AnalysisOptions,
+        overrides: OptionOverrides,
     ) -> Self {
-        let native = sources
-            .keys()
-            .any(|key| Language::of(key) == Language::Native);
-        let library = stdlib_sources()
-            .iter()
-            .filter(|(key, _)| native && !sources.contains_key(*key))
-            .map(|&(key, text)| (key.to_owned(), text.to_owned()))
-            .collect::<Vec<_>>();
-
         let mut manifest = BTreeMap::new();
         let mut inline = BTreeMap::new();
-        for (key, text) in sources.into_iter().chain(library) {
+        for (key, text) in sources {
             let hash = ContentHash::of(&text);
             inline.insert(hash, text);
             manifest.insert(key, hash);
@@ -175,7 +159,7 @@ impl Environment {
             manifest,
             content: ContentStore::Inline(inline),
             entry: entry.into(),
-            options,
+            overrides,
             resolved_deps: Vec::new(),
         }
     }
@@ -195,7 +179,7 @@ impl Environment {
         self.content.get(hash).map(Cow::Borrowed)
     }
 
-    /// The hash of the whole environment — over manifest + entry + options +
+    /// The hash of the whole environment — over manifest + entry + overrides +
     /// deps. A reproducible-build / cache key (see [`EnvHash`]).
     pub fn content_hash(&self) -> EnvHash {
         let mut buf: Vec<u8> = Vec::new();
@@ -208,9 +192,9 @@ impl Environment {
         buf.extend_from_slice(self.entry.as_bytes());
         buf.push(0xff);
         // serde_json is deterministic for these value shapes (BTreeMap is
-        // sorted; the option/dep structs are field-ordered), so this is a
-        // stable digest of the resolved policy + reserved deps.
-        buf.extend_from_slice(&serde_json::to_vec(&self.options).unwrap_or_default());
+        // sorted; the override/dep structs are field-ordered), so this is a
+        // stable digest of them.
+        buf.extend_from_slice(&serde_json::to_vec(&self.overrides).unwrap_or_default());
         buf.push(0xff);
         buf.extend_from_slice(&serde_json::to_vec(&self.resolved_deps).unwrap_or_default());
         EnvHash(fnv1a_64(&buf))
@@ -226,7 +210,7 @@ mod tests {
             .iter()
             .map(|(key, text)| ((*key).to_owned(), (*text).to_owned()))
             .collect();
-        Environment::new(entry, sources, AnalysisOptions::default())
+        Environment::new(entry, sources, OptionOverrides::default())
     }
 
     #[test]
@@ -254,10 +238,8 @@ mod tests {
         );
 
         let ContentStore::Inline(store) = &env.content;
-        // Two project manifest keys (deduplicated to one stored blob) plus
-        // the mounted stdlib entry (#2080) — three keys, two stored blobs.
-        assert_eq!(env.source_keys().count(), 3);
-        assert_eq!(store.len(), 2);
+        assert_eq!(env.source_keys().count(), 2);
+        assert_eq!(store.len(), 1);
     }
 
     #[test]
@@ -271,16 +253,6 @@ mod tests {
             ],
         );
         let keys: Vec<_> = env.source_keys().collect();
-        // The mounted stdlib key (#2080) sorts between "m.brink" and
-        // "z.brink".
-        assert_eq!(
-            keys,
-            vec![
-                "a.brink",
-                "m.brink",
-                "std/conventions/screenplay.brink",
-                "z.brink"
-            ]
-        );
+        assert_eq!(keys, ["a.brink", "m.brink", "z.brink"]);
     }
 }

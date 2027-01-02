@@ -2149,6 +2149,10 @@ pub enum DiagnosticCode {
     E202,
     /// An `INCLUDE` of a file that includes this one, directly or not.
     E203,
+    /// A `use` of another of the author's files in a `.brink` file that no
+    /// `brink.toml` is above: such a file is a project by itself (ruled
+    /// 2027-01-02).
+    E204,
 }
 
 impl DiagnosticCode {
@@ -2364,6 +2368,7 @@ impl DiagnosticCode {
         Self::E201,
         Self::E202,
         Self::E203,
+        Self::E204,
     ];
 
     /// The stable string representation (e.g., `"E001"`).
@@ -2576,6 +2581,7 @@ impl DiagnosticCode {
             Self::E201 => "E201",
             Self::E202 => "E202",
             Self::E203 => "E203",
+            Self::E204 => "E204",
         }
     }
 
@@ -2919,6 +2925,7 @@ impl DiagnosticCode {
             Self::E201 => "an `.ink` file can't include a `.brink` file",
             Self::E202 => "can't read the file this `INCLUDE` names",
             Self::E203 => "files that include each other",
+            Self::E204 => "a `.brink` file without a `brink.toml` can't use other files",
         }
     }
 
@@ -3344,6 +3351,7 @@ impl DiagnosticCode {
             "E201" => Some(Self::E201),
             "E202" => Some(Self::E202),
             "E203" => Some(Self::E203),
+            "E204" => Some(Self::E204),
             _ => None,
         }
     }

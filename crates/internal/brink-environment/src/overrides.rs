@@ -13,7 +13,7 @@ use crate::AnalysisOptions;
 /// How strict a run is can be said here, and wins over `brink.toml`. What the
 /// story means, `dialect` and `types`, has to match a `brink.toml` that is there
 /// (#1005, revised 2027-01-02).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OptionOverrides {
     /// An explicit dialect (e.g. the CLI `--dialect` flag), if the caller set
     /// one.
@@ -70,7 +70,7 @@ impl OptionOverrides {
 }
 
 /// Where a program takes the host manifest from.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ManifestSource {
     /// The file `brink.toml`'s `[host] manifest` names, read through the
     /// same tree as the sources. Named but unreadable or malformed is an

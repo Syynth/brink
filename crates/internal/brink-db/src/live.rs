@@ -13,31 +13,34 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use brink_environment::{
-    ConfigFile, OptionOverrides, Settings, SettingsError, main_files, resolve_include_path,
-    stdlib_library,
+    ConfigFile, Environment, LintPolicy, OptionOverrides, Settings, SettingsError,
+    effective_severity, main_files, native_module_path, resolve_include_path, stdlib_library,
 };
-use brink_ir::{Diagnostic, DiagnosticCode, FileId};
-use brink_project_config::CONFIG_FILE_NAME;
+use brink_ir::{Diagnostic, DiagnosticCode, FileId, Severity};
+use brink_project_config::{CONFIG_FILE_NAME, ConfigError};
 use brink_source_tree::Language;
 
 use crate::queries::is_source_file;
-use crate::{CompileProduct, ProjectDb};
+use crate::{CompileProduct, FileDiagnostics, ProjectDb, partition_diagnostics};
 
 /// What a program found where a file should be.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Found {
     Text(String),
-    /// There is no such file, or it can't be read.
+    /// There is no such file.
     Missing,
+    /// There is one, but it can't be read, for this reason.
+    Unreadable(String),
     /// It's outside the project's folder, and the author hasn't allowed that.
-    NotAllowed,
+    /// Says how to, in a sentence for the end of the error.
+    NotAllowed(String),
 }
 
 impl Found {
     fn text(&self) -> Option<&str> {
         match self {
             Self::Text(text) => Some(text),
-            Self::Missing | Self::NotAllowed => None,
+            Self::Missing | Self::Unreadable(_) | Self::NotAllowed(_) => None,
         }
     }
 }
@@ -58,6 +61,27 @@ pub enum Change {
     MainFile(Option<String>),
     /// The program's own settings, which go on top of `brink.toml`'s.
     Overrides(OptionOverrides),
+    /// The path of `brink.toml` to show people, which is longer than its name
+    /// when the program knows where the project's folder is.
+    ConfigShownAs(String),
+}
+
+/// Something wrong with a story.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    pub diagnostic: Diagnostic,
+    /// How bad it is with the project's settings.
+    pub severity: Severity,
+}
+
+impl Problem {
+    fn new(diagnostic: Diagnostic, lints: &LintPolicy) -> Option<Self> {
+        let severity = effective_severity(diagnostic.code, lints)?;
+        Some(Self {
+            diagnostic,
+            severity,
+        })
+    }
 }
 
 /// Why there is nothing to compile.
@@ -65,6 +89,8 @@ pub enum Change {
 pub enum Blocked<'a> {
     #[error("the story has no main file")]
     NoMainFile,
+    #[error("{0}")]
+    MainFile(String),
     /// The program hasn't said yet what is in these files.
     #[error("files that haven't been loaded: {}", .0.join(", "))]
     NeedsFiles(Vec<&'a str>),
@@ -154,6 +180,7 @@ impl Document {
 pub struct LiveProject {
     documents: BTreeMap<String, Document>,
     overrides: OptionOverrides,
+    config_shown_as: String,
     /// The main file the program chose, if it did.
     chosen_main: Option<String>,
     settings: Settings,
@@ -190,6 +217,7 @@ impl LiveProject {
         let mut project = Self {
             documents: BTreeMap::new(),
             overrides: OptionOverrides::default(),
+            config_shown_as: CONFIG_FILE_NAME.to_owned(),
             chosen_main: None,
             settings: Settings::default(),
             valid_config: None,
@@ -217,6 +245,10 @@ impl LiveProject {
                 }
                 Change::Overrides(overrides) => {
                     self.overrides = overrides;
+                    stale.settings = true;
+                }
+                Change::ConfigShownAs(path) => {
+                    self.config_shown_as = path;
                     stale.settings = true;
                 }
             }
@@ -290,7 +322,8 @@ impl LiveProject {
             .map(|(path, _)| path.as_str())
     }
 
-    /// The same project without the edits that aren't saved, to export.
+    /// The same project without the edits that aren't saved: to export, or to
+    /// try out a change.
     #[must_use]
     pub fn saved_copy(&self) -> Self {
         let mut copy = Self::new();
@@ -303,8 +336,54 @@ impl LiveProject {
         copy.apply(files.chain([
             Change::MainFile(self.chosen_main.clone()),
             Change::Overrides(self.overrides.clone()),
+            Change::ConfigShownAs(self.config_shown_as.clone()),
         ]));
         copy
+    }
+
+    /// Everything the story is compiled from, as one value. The edits that
+    /// aren't saved are in it.
+    #[must_use]
+    pub fn environment(&self) -> Environment {
+        let members = self.db.file_ids().filter_map(|id| self.db.file_path(id));
+        let members = members.chain(self.referenced_files());
+        let files = members.filter_map(|path| Some((path.to_owned(), self.text(path)?.to_owned())));
+        let main = self.main_file().unwrap_or_default();
+        Environment::new(main, files.collect(), self.overrides.clone())
+    }
+
+    /// The project that an [`Environment`] was made from. A file it doesn't have
+    /// doesn't exist.
+    #[must_use]
+    pub fn from_environment(environment: &Environment) -> Self {
+        let mut project = Self::new();
+        let files = environment.source_keys().filter_map(|path| {
+            Some(Change::OnDisk {
+                path: path.to_owned(),
+                found: Found::Text(environment.source_text(path)?.into_owned()),
+            })
+        });
+        project.apply(files.chain([
+            Change::MainFile(Some(environment.entry.clone()).filter(|main| !main.is_empty())),
+            Change::Overrides(environment.overrides.clone()),
+        ]));
+        project.load(|_| Found::Missing);
+        project
+    }
+
+    /// Answer for the files that the project needs, until it needs no more.
+    pub fn load(&mut self, mut find: impl FnMut(&str) -> Found) {
+        loop {
+            let answer = |path: &str| Change::OnDisk {
+                path: path.to_owned(),
+                found: find(path),
+            };
+            let answers: Vec<Change> = self.needed_files().map(answer).collect();
+            if answers.is_empty() {
+                return;
+            }
+            self.apply(answers);
+        }
     }
 
     // ── Answers ──────────────────────────────────────────────────────
@@ -325,18 +404,54 @@ impl LiveProject {
             .or_else(|| configured().map(normalize))
     }
 
-    /// Everything wrong with a file of the project.
+    /// Everything wrong with a file of the project, without what the author has
+    /// turned off.
     #[must_use]
-    pub fn diagnostics(&self, path: &str) -> Vec<Diagnostic> {
+    pub fn diagnostics(&self, path: &str) -> Vec<Problem> {
         let Some(id) = self.db.file_id(path) else {
             return Vec::new();
         };
         if self.never_had_settings() {
             return Vec::new();
         }
-        let mut diagnostics = self.db.diagnostics(id).unwrap_or_default().to_vec();
-        diagnostics.extend(self.include_errors(id));
-        diagnostics
+        let source = self.db.source(id).unwrap_or_default();
+        let lowering = self.db.file_diagnostics(id).unwrap_or_default();
+        // The file's own come first, and then its share of the project's.
+        let all = self.db.diagnostics(id).unwrap_or_default();
+        let analysis = all.get(lowering.len()..).unwrap_or_default();
+        let suppressions = self.db.suppressions(id);
+        let file = suppressions.map(|suppressions| FileDiagnostics {
+            file: id,
+            source,
+            suppressions,
+            lowering,
+        });
+        let lints = &self.settings.options.lints;
+        let (errors, warnings) =
+            partition_diagnostics(file.as_slice(), analysis, self.all_disabled(), lints);
+        let found = errors.into_iter().chain(warnings);
+        found
+            .chain(self.file_errors(id))
+            .filter_map(|diagnostic| Problem::new(diagnostic, lints))
+            .collect()
+    }
+
+    /// Whether the main file turns off every check of the story.
+    fn all_disabled(&self) -> bool {
+        let main = self.db.entry().and_then(|main| self.db.suppressions(main));
+        main.is_some_and(|suppressions| suppressions.disable_all)
+    }
+
+    /// Everything wrong with every file of the project, in the order of their
+    /// paths.
+    #[must_use]
+    pub fn all_diagnostics(&self) -> Vec<Problem> {
+        let files = self
+            .db
+            .file_ids()
+            .filter(|id| !self.db.is_library_file(*id));
+        let paths = files.filter_map(|id| self.db.file_path(id));
+        paths.flat_map(|path| self.diagnostics(path)).collect()
     }
 
     /// Compile the story, with the edits that aren't saved.
@@ -348,9 +463,13 @@ impl LiveProject {
         if !needed.is_empty() {
             return Err(Blocked::NeedsFiles(needed));
         }
-        let mut product = self.db.story_data().ok_or(Blocked::NoMainFile)?.clone();
+        let main = self.main_file().ok_or(Blocked::NoMainFile)?;
+        let Some(product) = self.db.story_data() else {
+            return Err(Blocked::MainFile(self.why_not(&main)));
+        };
+        let mut product = product.clone();
         for id in self.db.compilation_closure() {
-            product.errors.extend(self.include_errors(id));
+            product.errors.extend(self.file_errors(id));
         }
         if !product.errors.is_empty() {
             product.story = None;
@@ -362,6 +481,54 @@ impl LiveProject {
     #[must_use]
     pub fn db(&self) -> &ProjectDb {
         &self.db
+    }
+
+    /// Why there is no text at a path.
+    fn why_not(&self, path: &str) -> String {
+        let document = self.documents.get(path);
+        match document.and_then(|document| document.saved.as_ref()) {
+            Some(Found::Unreadable(reason)) => format!("can't read `{path}`: {reason}"),
+            Some(Found::NotAllowed(how_to)) => {
+                format!("`{path}` is outside the project's folder. {how_to}")
+            }
+            Some(Found::Missing | Found::Text(_)) | None => format!("there is no file `{path}`"),
+        }
+    }
+
+    /// What is wrong with a file because of the other files it names.
+    fn file_errors(&self, id: FileId) -> Vec<Diagnostic> {
+        let mut errors = self.include_errors(id);
+        errors.extend(self.use_errors(id));
+        errors
+    }
+
+    /// The `use`s in a `.brink` file that is a project by itself.
+    fn use_errors(&self, id: FileId) -> Vec<Diagnostic> {
+        let is_native = |path: &str| Language::of(path) == Language::Native;
+        if self.settings.config.is_some()
+            || self.db.is_library_file(id)
+            || !self.db.file_path(id).is_some_and(is_native)
+        {
+            return Vec::new();
+        }
+        let own = self.db.file_path(id).map(native_module_path);
+        let imports = self.db.hir(id).map_or(&[][..], |hir| &hir.imports);
+        let others = imports.iter().filter(|import| {
+            import.module.split("::").next() == Some("story")
+                && Some(&import.module) != own.as_ref()
+        });
+        let code = DiagnosticCode::E204;
+        others
+            .map(|import| Diagnostic {
+                file: id,
+                range: import.module_range,
+                message: format!(
+                    "{}. Create one in the folder where the project starts; it can be empty",
+                    code.title()
+                ),
+                code,
+            })
+            .collect()
     }
 
     /// The `INCLUDE`s in a file that can't work because of the file they name.
@@ -388,13 +555,16 @@ impl LiveProject {
                 Some(Found::Missing) => {
                     let reason = self
                         .moved_include_hint(path, &target, written)
-                        .unwrap_or_else(|| format!("there is no file `{target}`"));
+                        .unwrap_or_else(|| self.why_not(&target));
                     (DiagnosticCode::E202, reason)
                 }
-                Some(Found::NotAllowed) => (
-                    DiagnosticCode::E202,
-                    format!("`{target}` is outside the project's folder"),
-                ),
+                Some(Found::NotAllowed(_) | Found::Unreadable(_)) => {
+                    (DiagnosticCode::E202, self.why_not(&target))
+                }
+                _ if !can_be_included(&target) => {
+                    let reason = "outside the project's folder, only `.ink` files can be included";
+                    (DiagnosticCode::E202, reason.to_owned())
+                }
                 _ if self.includes_itself(id, &target) => (
                     DiagnosticCode::E203,
                     format!("`{target}` includes this file"),
@@ -423,6 +593,31 @@ impl LiveProject {
         Some(format!(
             "paths start at the folder of `{main}`, so write `INCLUDE {path}`"
         ))
+    }
+
+    /// The files that [`Self::moved_include_hint`] looks for.
+    fn nearby_files(&self) -> BTreeSet<String> {
+        let mut nearby = BTreeSet::new();
+        for id in self.db.file_ids() {
+            let (Some(hir), Some(path)) = (self.db.hir(id), self.db.file_path(id)) else {
+                continue;
+            };
+            for site in hir
+                .includes
+                .iter()
+                .filter(|site| !site.file_path.is_empty())
+            {
+                let target = self.db.resolve_include(id, &site.file_path);
+                let saved = target
+                    .and_then(|target| self.documents.get(&target))
+                    .and_then(|document| document.saved.as_ref());
+                if saved == Some(&Found::Missing) {
+                    nearby.insert(resolve_include_path(path, &site.file_path));
+                }
+            }
+        }
+        nearby.retain(|path| !is_outside(path));
+        nearby
     }
 
     fn includes_itself(&self, id: FileId, target: &str) -> bool {
@@ -462,8 +657,17 @@ impl LiveProject {
     }
 
     fn settle_settings(&mut self) {
-        let text = self.text(CONFIG_FILE_NAME).map(str::to_owned);
+        let config = self.documents.get(CONFIG_FILE_NAME);
+        let text = config.and_then(Document::text).map(str::to_owned);
         let mut settings = self.read_settings(text.as_deref());
+        if text.is_none()
+            && let Some(Found::Unreadable(reason)) = config.and_then(|config| config.saved.as_ref())
+        {
+            settings.error = Some(SettingsError::Config(Box::new(ConfigError::Io {
+                path: self.config_shown_as.clone().into(),
+                source: std::io::Error::other(reason.clone()),
+            })));
+        }
         if matches!(settings.error, Some(SettingsError::Config(_))) {
             if self.valid_config.is_some() {
                 let error = settings.error.take();
@@ -486,15 +690,20 @@ impl LiveProject {
     fn read_settings(&self, config: Option<&str>) -> Settings {
         let file = config.map(|text| ConfigFile {
             key: CONFIG_FILE_NAME,
-            shown: CONFIG_FILE_NAME,
+            shown: &self.config_shown_as,
             text,
         });
         Settings::resolve(file, &self.overrides, &|path| {
             let document = self.documents.get(&normalize(path));
-            match document.and_then(Document::text) {
-                Some(text) => Ok(text.to_owned()),
-                None => Err("there is no such file".to_owned()),
+            if let Some(text) = document.and_then(Document::text) {
+                return Ok(text.to_owned());
             }
+            Err(
+                match document.and_then(|document| document.saved.as_ref()) {
+                    Some(Found::Unreadable(reason)) => reason.clone(),
+                    _ => "there is no such file".to_owned(),
+                },
+            )
         })
     }
 
@@ -563,7 +772,7 @@ impl LiveProject {
         for (path, text) in with_text {
             if belongs(&path) {
                 members.insert(path.clone());
-            } else {
+            } else if can_be_included(&path) {
                 others.insert(path.clone());
             }
             if self.db.file_id(&path).is_none() {
@@ -625,8 +834,10 @@ impl LiveProject {
         referenced.extend(self.settings.reads.iter().map(|path| normalize(path)));
         let included = self.db.included_files().keys();
         // `E201` has the `INCLUDE`s of a `.brink` file.
-        let included = included.filter(|path| Language::of(path) == Language::Ink);
+        let included =
+            included.filter(|path| Language::of(path) != Language::Native && can_be_included(path));
         referenced.extend(included.cloned());
+        referenced.extend(self.nearby_files());
 
         self.documents.retain(|path, document| {
             let in_folder = !is_outside(path) && document.saved_text().is_some();
@@ -641,6 +852,12 @@ impl LiveProject {
 
 fn normalize(path: &str) -> String {
     resolve_include_path(CONFIG_FILE_NAME, path)
+}
+
+/// Whether an `INCLUDE` may name a path at all. Outside the project's folder
+/// only story files can be read, whatever else `brink.toml` names there.
+fn can_be_included(path: &str) -> bool {
+    !is_outside(path) || Language::from_extension(path) == Some(Language::Ink)
 }
 
 /// Whether a path leads out of the project's folder.

@@ -898,4 +898,11 @@ includes `chapters/two.ink` with `INCLUDE chapters/two.ink`.",
         "An `INCLUDE` is replaced by the other file's contents. If that file includes this
 one again, there is no end to it. Each `INCLUDE` in the circle gets this error.",
     ),
+    (
+        DiagnosticCode::E204,
+        "Where a project starts decides what its modules are called, and a `brink.toml` is
+what says so. A `.brink` file with no `brink.toml` in its folder, or in a folder above
+it, is a project by itself. It can use the standard library (`std`), but not your
+other files.",
+    ),
 ];
