@@ -145,7 +145,7 @@ fn write_em<W: Write>(em: &Em, w: &mut Writer<W>) -> Result<(), Xliff2Error> {
 
 fn push_opt_attr(elem: &mut BytesStart, name: &str, value: Option<&String>) {
     if let Some(v) = value {
-        elem.push_attribute((name, v.as_str()));
+        super::push_text_attribute(elem, name, v);
     }
 }
 

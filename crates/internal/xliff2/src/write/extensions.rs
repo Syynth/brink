@@ -8,7 +8,7 @@ use crate::model::extensions::{ExtensionElement, ExtensionNode, Extensions};
 pub fn write_ext_attributes(ext: &Extensions, elem: &mut BytesStart) {
     for attr in &ext.attributes {
         let qualified = format!("{}:{}", attr.namespace, attr.local_name);
-        elem.push_attribute((qualified.as_str(), attr.value.as_str()));
+        super::push_text_attribute(elem, &qualified, &attr.value);
     }
 }
 
@@ -46,7 +46,7 @@ pub fn write_ext_element<W: Write>(
 
     let mut elem = BytesStart::new(qualified.clone());
     for (key, value) in &element.attributes {
-        elem.push_attribute((key.as_str(), value.as_str()));
+        super::push_text_attribute(&mut elem, key, value);
     }
 
     if element.children.is_empty() {

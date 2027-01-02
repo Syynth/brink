@@ -606,7 +606,7 @@ fn escaped_characters_in_attributes_are_read() {
 <xliff version="2.0" srcLang="en" xmlns="urn:oasis:names:tc:xliff:document:2.0" xmlns:x="urn:x">
   <file id="f" x:a="a &amp; b">
     <unit id="u" name="&quot;Tom &amp; Jerry&quot; &lt;3&gt; &#xE9;">
-      <segment><source><ph id="1" equiv="&lt;i&gt;"/><x:a b="&amp;amp;"/></source></segment>
+      <segment><source><ph id="1" equiv="&lt;i&gt;"/><x:a b="&amp;amp;"/><mrk id="2" value="a&#10;&#9;b">c</mrk></source></segment>
     </unit>
   </file>
 </xliff>"#;
@@ -616,5 +616,6 @@ fn escaped_characters_in_attributes_are_read() {
     assert_eq!(doc.files[0].extensions.attributes[0].value, "a & b");
     let written = write::to_string(&doc).unwrap();
     assert!(written.contains(r#"<ph id="1" equiv="&lt;i&gt;"/><x:a b="&amp;amp;"/>"#));
+    assert!(written.contains(r#"value="a&#10;&#9;b""#), "{written}");
     assert_eq!(read::read_xliff(&written).unwrap(), doc);
 }

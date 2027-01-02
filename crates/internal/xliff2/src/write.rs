@@ -2,6 +2,7 @@ mod extensions;
 mod inline;
 
 use quick_xml::Writer;
+use quick_xml::events::attributes::Attribute;
 use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
 use std::io::Write;
 
@@ -52,11 +53,21 @@ pub fn to_string(doc: &Document) -> Result<String, Xliff2Error> {
     String::from_utf8(buf).map_err(|e| Xliff2Error::Utf8(e.utf8_error()))
 }
 
+/// Adds an attribute with any text in it. A line break or a tab is read as a
+/// space unless it is written as a character reference.
+fn push_text_attribute(elem: &mut BytesStart, name: &str, value: &str) {
+    let escaped = quick_xml::escape::escape(value)
+        .replace('\n', "&#10;")
+        .replace('\r', "&#13;")
+        .replace('\t', "&#9;");
+    elem.push_attribute(Attribute::from((name.as_bytes(), escaped.as_bytes())));
+}
+
 fn write_file<W: Write>(file: &File, w: &mut Writer<W>) -> Result<(), Xliff2Error> {
     let mut elem = BytesStart::new("file");
     elem.push_attribute(("id", file.id.as_str()));
     if let Some(ref orig) = file.original {
-        elem.push_attribute(("original", orig.as_str()));
+        push_text_attribute(&mut elem, "original", orig);
     }
     extensions::write_ext_attributes(&file.extensions, &mut elem);
     w.write_event(Event::Start(elem))?;
@@ -136,7 +147,7 @@ fn write_group<W: Write>(group: &Group, w: &mut Writer<W>) -> Result<(), Xliff2E
     let mut elem = BytesStart::new("group");
     elem.push_attribute(("id", group.id.as_str()));
     if let Some(ref name) = group.name {
-        elem.push_attribute(("name", name.as_str()));
+        push_text_attribute(&mut elem, "name", name);
     }
     extensions::write_ext_attributes(&group.extensions, &mut elem);
     w.write_event(Event::Start(elem))?;
@@ -159,7 +170,7 @@ fn write_unit<W: Write>(unit: &Unit, w: &mut Writer<W>) -> Result<(), Xliff2Erro
     let mut elem = BytesStart::new("unit");
     elem.push_attribute(("id", unit.id.as_str()));
     if let Some(ref name) = unit.name {
-        elem.push_attribute(("name", name.as_str()));
+        push_text_attribute(&mut elem, "name", name);
     }
     if let Some(translate) = unit.translate {
         elem.push_attribute(("translate", if translate { "yes" } else { "no" }));
