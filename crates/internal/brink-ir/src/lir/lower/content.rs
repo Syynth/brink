@@ -152,7 +152,6 @@ fn lower_inline_sequence(seq: &hir::Sequence, ctx: &mut LowerCtx<'_>) -> lir::Co
     // sequence can come here more than once. It's one container: a real copy
     // has an id of its own.
     if let Some(id) = seq.container_id
-        && seq.counter_id.is_none()
         && ctx.ids.is_bodied_emitted(id)
     {
         return lir::ContentPart::EnterSequence(id);
@@ -176,8 +175,9 @@ fn lower_inline_sequence(seq: &hir::Sequence, ctx: &mut LowerCtx<'_>) -> lir::Co
     // the one under the stamped id — this wrapper, unless the sequence is
     // a lift clone counting on its original. Recording bodied emissions
     // lets the variant path skip its stub for an id a wrapper already
-    // owns (`try_lower_variant_line`).
-    if seq.container_id.is_some() && seq.counter_id.is_none() {
+    // owns (`try_lower_variant_line`). A clone's own id is recorded too: its
+    // line can have variants as well (#3995).
+    if seq.container_id.is_some() {
         ctx.ids.mark_bodied_emitted(wrapper_id);
     }
 

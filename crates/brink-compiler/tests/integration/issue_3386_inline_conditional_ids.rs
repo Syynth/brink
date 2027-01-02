@@ -59,3 +59,72 @@ fn three_inline_conditionals_inside_a_choice_in_a_gather() {
     let src = "-> a\n=== a ===\n+ [x]\n    body\n-\n* [a]\n    {false:p}{true:q|r}{true:s}\n    -> END\n+ -> END\n";
     assert_eq!(play(src, &[0, 0]), vec!["body", "qs"]);
 }
+
+/// Play a story, always picking the first choice, and return the text and tags
+/// of every line and choice.
+fn play_with_tags(source: &str) -> Vec<(String, String)> {
+    let output = brink_compiler::compile("story.ink", |_| Ok(source.to_owned()));
+    assert!(
+        output.is_ok(),
+        "compile failed: {:?}\n{source}",
+        output.as_ref().err()
+    );
+    let output = output.expect("just asserted above");
+    let (program, line_tables) = brink_runtime::link(&output.data).expect("link");
+    let mut story = Story::<DotNetRng>::new(Arc::new(program), line_tables);
+    let mut seen = Vec::new();
+    for _ in 0..200 {
+        match story.continue_single().expect("runtime") {
+            Step::Line(l) => seen.push((l.text.trim().to_owned(), l.tags.join(", "))),
+            Step::Choices(choices) => {
+                for c in &choices {
+                    seen.push((format!("* {}", c.text), c.tags.join(", ")));
+                }
+                story.choose(0).expect("choose");
+            }
+            Step::Done | Step::End | Step::Suspended => return seen,
+        }
+    }
+    panic!("story did not reach a terminal step in 200 steps");
+}
+
+/// Issue #3995: each line is copied for its condition, and each copy has a
+/// variant per branch of `{b|c}`. All variants of a copy share its tag (or
+/// string), so the alternative in there is one container. It counts visits
+/// together with the other copies. The expected output is ink's.
+#[test]
+fn an_alternative_in_the_tag_of_a_copied_line_compiles_and_counts() {
+    let src = "\
+VAR n = 0
+VAR odd = false
+-> round
+== round
+~ n = n + 1
+~ odd = not odd
+{odd:a} {b|c} d # {e|f|g}
+{odd:a|z} {&b|c} d # mood {!e|f} # {odd:x {&p|q}}
+{odd:a} {b|c} d {\"say {e|f|g}\"}
+{n < 4: -> round}
+* go {odd:a} {b|c} d # {e|f}
+- -> END
+";
+    let expected = [
+        ("a b d", "e"),
+        ("a b d", "mood e, x p"),
+        ("a b d say e", ""),
+        ("c d", "f"),
+        ("z c d", "mood f"),
+        ("c d say f", ""),
+        ("a c d", "g"),
+        ("a b d", "mood, x q"),
+        ("a c d say g", ""),
+        ("c d", "g"),
+        ("z c d", "mood"),
+        ("c d say g", ""),
+        ("* go  b d", "e"),
+        ("go c d", "f"),
+    ];
+    let seen = play_with_tags(src);
+    let seen: Vec<_> = seen.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    assert_eq!(seen, expected);
+}
