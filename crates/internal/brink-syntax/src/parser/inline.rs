@@ -9,7 +9,7 @@ use crate::SyntaxKind::{
     TEXT, THREAD, TILDE, TUNNEL_ONWARDS, WHITESPACE,
 };
 
-use super::Parser;
+use super::{BraceScan, Parser};
 
 /// Parse inline logic: `{ inner_logic }`.
 ///
@@ -21,7 +21,7 @@ use super::Parser;
 pub(crate) fn inline_logic(p: &mut Parser<'_, '_>) {
     p.skip_ws(); // flush trivia to the parent before starting the node
     p.start_node(INLINE_LOGIC);
-    let delimiter = p.brace_scan();
+    let mut scan = p.brace_scan();
     p.bump(); // L_BRACE
 
     if p.at_depth_limit() {
@@ -51,14 +51,12 @@ pub(crate) fn inline_logic(p: &mut Parser<'_, '_>) {
     }
 
     p.depth += 1;
-    let delimiter = if delimiter == EOF && p.relex_as_sequence() {
-        PIPE
-    } else {
-        delimiter
-    };
+    if scan.delimiter == EOF && p.relex_as_sequence() {
+        scan.delimiter = PIPE;
+    }
     p.skip_ws();
 
-    inner_logic(p, delimiter);
+    inner_logic(p, scan);
 
     p.skip_ws();
     if p.current() == R_BRACE {
@@ -112,8 +110,7 @@ pub(crate) fn multiline_block(p: &mut Parser<'_, '_>) {
 
 /// 5-way dispatch for inner logic inside `{...}`.
 ///
-/// `delimiter` is [`Parser::brace_scan`] at the opening `{`: whether `PIPE` or
-/// `COLON` appears first at depth-0 inside this brace pair.
+/// `scan` is [`Parser::brace_scan`] at the opening `{`.
 ///
 /// ```text
 /// inner_logic = {
@@ -124,7 +121,7 @@ pub(crate) fn multiline_block(p: &mut Parser<'_, '_>) {
 ///   | inner_expression
 /// }
 /// ```
-fn inner_logic(p: &mut Parser<'_, '_>, delimiter: SyntaxKind) {
+fn inner_logic(p: &mut Parser<'_, '_>, scan: BraceScan) {
     // 1. sequence_with_annotation: starts with annotation symbol or keyword
     if at_sequence_annotation(p) {
         sequence_with_annotation(p);
@@ -139,10 +136,10 @@ fn inner_logic(p: &mut Parser<'_, '_>, delimiter: SyntaxKind) {
 
     // `{He said: no|yes}`: what's before the `:` isn't a condition, so it's
     // text and the `|` separates branches.
-    let is_sequence = delimiter == PIPE
-        || (delimiter == COLON
+    let is_sequence = scan.delimiter == PIPE
+        || (scan.delimiter == COLON
             && p.current() != COLON
-            && pipe_ahead(p)
+            && scan.has_pipe
             && !super::expression::expression_then_colon(p));
     if is_sequence {
         // Implicit sequence: {branch|branch|...}
@@ -174,22 +171,6 @@ fn inner_logic(p: &mut Parser<'_, '_>, delimiter: SyntaxKind) {
         p.start_node_at(checkpoint, INNER_EXPRESSION);
         p.finish_node();
     }
-}
-
-/// Whether this `{…}` has a `|` of its own, on this line.
-fn pipe_ahead(p: &Parser<'_, '_>) -> bool {
-    let mut depth = 0u32;
-    for i in 0.. {
-        match p.nth(i) {
-            PIPE if depth == 0 => return true,
-            EOF | NEWLINE => return false,
-            L_BRACE => depth += 1,
-            R_BRACE if depth == 0 => return false,
-            R_BRACE => depth -= 1,
-            _ => {}
-        }
-    }
-    false
 }
 
 /// Parse the body after `expr :` in a conditional.
