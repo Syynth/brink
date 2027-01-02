@@ -32,7 +32,12 @@ impl OutputBuffer {
     /// (`completion.rs`). [`Self::has_completed_line_scan`] is the batch
     /// definition it is held equal to.
     pub(crate) fn has_completed_line(&self) -> bool {
-        !self.has_checkpoint() && self.completion.is_completed()
+        !self.has_checkpoint()
+            && self.completion.is_completed()
+            && self.held_from.is_none_or(|from| {
+                let before = self.transcript.get(self.cursor..from);
+                before.is_some_and(|parts| parts.contains(&OutputPart::Newline))
+            })
     }
 
     /// The batch definition of [`Self::has_completed_line`]: a glue-marking
@@ -181,6 +186,12 @@ impl OutputBuffer {
             }
 
             let split_at = candidate_newline?;
+            if self
+                .held_from
+                .is_some_and(|from| self.cursor + split_at >= from)
+            {
+                return None;
+            }
 
             // Resolve the slice through the newline (inclusive). No drain.
             // Seeded with `pending_element` (issue #2108) — the element-
@@ -349,6 +360,7 @@ impl OutputBuffer {
             !self.has_checkpoint(),
             "flush_lines() called with active checkpoints"
         );
+        self.held_from = None;
         let unread = &self.transcript[self.cursor..];
         let remove = &mut self.line_scan;
         remove.clear();
