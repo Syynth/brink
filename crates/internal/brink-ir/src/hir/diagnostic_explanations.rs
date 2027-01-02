@@ -117,6 +117,20 @@ attach to resolved definitions, never names" ruling (`docs/decision-log.md`,
 2026-07-12). This page documents the rule as it now actually behaves."#,
     ),
     (
+        DiagnosticCode::E037,
+        "This line isn't valid `.ink` or `.brink`. The message says what the parser
+looked for and couldn't find.
+
+A `{`, `(` or `[` that is never closed is reported where it starts, because
+there are many places where the closing one could go. To keep the rest of the
+file usable meanwhile, brink picks a place for it:
+
+- **In `.ink`**, the next knot or stitch ends every block above it. So a
+  line in a block can't start with `==` or `= name`.
+- **In `.brink`**, the indentation decides: a declaration that is indented no
+  further than the line with the open `{` comes after it.",
+    ),
+    (
         DiagnosticCode::E060,
         r"A diagnostic normally tells you about something you wrote. This one does not: a late compiler stage met something an earlier stage is supposed to rule out, and stopped instead of producing a broken story. Two stages report it.
 

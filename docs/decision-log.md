@@ -6793,3 +6793,11 @@
 - **SCOPE:** minor/local
 - **WHAT:** In `.ink`, the `}` of a `{…}` over several lines is level with the line that has the `{`. The branches (`- …`) are too if something follows the `{`, as in `{x:` or `{stopping:`, and one level deeper if the `{` stands alone. What belongs to a branch is one level deeper than the branch. Blocks that start on the line of a choice, a gather or other text follow the same rule. On a line that starts with a `-`, the branches are also one level deeper.
 - **WHY:** The `}` used to be as deep as the last branch's text, and a block in a choice's text got no indentation at all. Ink's own manual writes `{x:` and a lone `{` like this, and so do most of the ink stories from GitHub in `tests/`. Level with the `-` of their line, the branches would look like more gathers or branches of the outer block. None of those stories write it that way.
+
+## The next knot or declaration ends what was left open above it (#3942)
+- **WHEN:** 2027-01-02
+- **PROJECT:** brink
+- **SYSTEM:** brink-syntax, brink-syntax-native
+- **SCOPE:** moderate
+- **WHAT:** In `.ink`, the header of a knot or stitch at the start of a line ends every `{…}`, string and bracket that is still open. A missing `}` is always an error, at the `{`. In `.brink`, a file that has a closing `}`, `)`, `]` or `>` missing is parsed a second time by its indentation: a declaration that is indented no further than an item comes after that item, and a `}` level with a declaration closes that declaration. A file without such an error reads the same however it is indented.
+- **WHY:** While someone types `{x:`, every knot below it was gone from the outline, from completion and for the other files. ink refuses a header in a block, so no story depends on reading it as text. In `.brink` a flow can have flows in it, so a declaration alone doesn't say what it closes. Going by the indentation in every file was rejected, because `.brink` doesn't give it a meaning.
