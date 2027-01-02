@@ -1,5 +1,78 @@
 # @brink-lang/web
 
+## 0.18.1
+
+### Patch Changes
+
+- bd0d8fa: In `.brink`, `{if met: }` alone on its line shows a blank line, as `{met: }`
+  does in ink. It showed nothing. `{if met:}` without the space still does.
+- a1f1d5a: `Top {"q {x:-> k} r"} z` prints `Top q` before it goes to `k`, as in ink. `Top`
+  was lost. A line with a divert in a string like this is now several entries for
+  translators, not one.
+- bae53b9: A `&`, a quote or a `<` in an attribute of an XLIFF file is read correctly. A
+  line with `brink:audio="tom &amp; jerry.ogg"` got the sound file
+  `tom &amp; jerry.ogg`, and each `regenerateXliff` escaped such a value once
+  more.
+- ca4a936: Four differences from ink in `.ink` files are gone:
+
+  - `- == foo` and `- = bar` start a knot or a stitch. They used to be printed as
+    text. At the start of a branch in a `{…}` block they are an error.
+  - `= 3` is text. It used to be an error about a stitch without a name. A line
+    with only `=` is still that error.
+  - `-` and `+` right before a `=` work like any other at the start of a line:
+    `-== foo` starts a knot, and `+= foo` is a choice with the text `= foo`.
+  - A line has no tag for a `#` with nothing after it, as in `T #`, or `T # {x}`
+    with an empty `x`. A choice still has an empty one. This holds for `.brink`
+    as well.
+
+  `brink fmt` leaves `- == foo` on its line.
+
+- 44b0bbb: A printed string that starts or ends with a line break now breaks the line, as
+  in ink. `{s} c` gives two lines when `s` ends with one, where it was a single
+  line with the break in it, and glue after `{s}` removes the break. Inside a tag
+  the break at the end stays.
+
+  A line that printed only `""` is a blank line, also when it has a function call
+  and a condition in it, like `{f()}{no:a}`.
+
+- 9ddcb05: A line that a translation tool split into several segments, one for each
+  sentence, is translated as a whole. `compileLocale` used only the first segment
+  and lost the rest of the line, and `regenerateXliff` did the same.
+- ed4eb93: More of what ink refuses is an error in brink too:
+
+  - Two knots, stitches or labels with the same name (E022). It was a warning
+    together with an internal compiler error.
+  - Two `VAR`s, `CONST`s, `LIST`s, `STRUCT`s, `EXTERNAL`s or list items with the
+    same name (E023, E026), in `.ink` and `.brink`. It was a warning. `[lints]` in
+    `brink.toml` can turn it back into one. Two `CONST`s with the same value are
+    fine now, as in ink.
+  - In `.ink`, one name for two kinds of things, such as a `VAR` and a knot, or a
+    parameter and a `VAR` (E206). `[lints]` can turn this off. It is only checked
+    with `dialect = "strict-ink"`, which is the default.
+  - Text after the name of a knot or stitch on the same line, as in
+    `== foo # tag`. It used to be played.
+
+  Two stories in one folder can use the same names. The second one got warnings
+  before.
+
+- a54523a: `EditorSession.setFileUnavailable(path, howToAllow)` says why there is no text for a
+  file that an `INCLUDE` names, for the error about it. A file from outside the project's
+  folder is read-only: it can't be edited, and a rename, a move or "fix all" never
+  changes it.
+- 2eb19f8: Spaces work as in ink, in `.ink` and `.brink`:
+
+  - A choice and a string keep the spaces on both sides of a `{…}` that prints
+    nothing. With an empty `x`, `* Hi {x} b` shows `Hi  b`, and `"a {x} b"` is
+    equal to `"a  b"`. They had one space there before, so a comparison could go
+    the other way than in ink.
+  - A printed line has one space where a value has several. `{t}` prints `a b`
+    for `"a  b"`. The value itself keeps them.
+
+- 3c9bbf9: `compileLocale` and `regenerateXliff` warn in the console about each tag in a
+  translated line that brink doesn't know and leaves out, such as `<x:nbsp/>` or
+  a placeholder that a translation tool added. They used to leave it out without
+  a word.
+
 ## 0.18.0
 
 ### Minor Changes

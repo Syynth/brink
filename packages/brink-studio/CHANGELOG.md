@@ -1,5 +1,37 @@
 # @brink-lang/studio
 
+## 0.18.1
+
+### Patch Changes
+
+- 8c425e8: The Compiled Output view has its colours back. Its highlighter crashed, because
+  two versions of `@lezer/common` were bundled.
+- f4733a0: The demo story of the playground works with the new check for names that are
+  used for two kinds of things. Its knot `armory` is now `collapsed_armory`,
+  because a list item has that name.
+- edf5d8a: `StudioApi.getConflictedFiles()` lists the files with unsaved edits that also
+  changed on disk. `file.saveAll` takes `{ leaveConflicts: true }`, which leaves
+  those files alone, for a save that the author didn't ask for: the desktop app's
+  autosave used to replace the version on disk before anybody had seen it.
+
+  `compile.run` takes in what was just typed, so `getDirtyFiles()` is right about
+  the text that was compiled.
+
+- a54523a: Files that a story includes from outside its folder are listed in their own part of the
+  file list, and are read-only. The story is compiled again when a file changes outside
+  the editor.
+- Updated dependencies [bd0d8fa]
+- Updated dependencies [a1f1d5a]
+- Updated dependencies [bae53b9]
+- Updated dependencies [ca4a936]
+- Updated dependencies [44b0bbb]
+- Updated dependencies [9ddcb05]
+- Updated dependencies [ed4eb93]
+- Updated dependencies [a54523a]
+- Updated dependencies [2eb19f8]
+- Updated dependencies [3c9bbf9]
+  - @brink-lang/web@0.18.1
+
 ## 0.18.0
 
 ### Minor Changes
