@@ -332,6 +332,9 @@ fn classify_node(
                     } else {
                         mark_logic_block_span(&child, line_starts, lines);
                     }
+                } else if spans_lines(&child) {
+                    // A block in a string: `render()` writes one line here.
+                    mark_verbatim_span(&child, line_starts, lines);
                 } else if line_idx < lines.len() {
                     lines[line_idx].kind = LineKind::Logic;
                     // Single-line `~ expr` form (issue #858): carry the
@@ -418,6 +421,12 @@ fn classify_node(
     }
 }
 
+/// The last line that has any of `range` in it. A node can end with its line
+/// break, and then its end is already on the next line, which isn't its own.
+fn last_line(range: rowan::TextRange, line_starts: &[usize]) -> usize {
+    line_for_offset(line_starts, usize::from(range.end()).saturating_sub(1))
+}
+
 /// Mark every physical line spanned by `node` (a T1b `~ { … }` multi-line
 /// block's `LOGIC_LINE`) as belonging to a single reindented unit: the first
 /// line becomes [`LineKind::LogicBlock`] carrying `node` itself (so `render()`
@@ -428,7 +437,7 @@ fn classify_node(
 fn mark_logic_block_span(node: &SyntaxNode, line_starts: &[usize], lines: &mut [ClassifiedLine]) {
     let range = node.text_range();
     let start_line = line_for_offset(line_starts, range.start().into());
-    let end_line = line_for_offset(line_starts, range.end().into());
+    let end_line = last_line(range, line_starts);
     if start_line >= lines.len() {
         return;
     }
@@ -471,7 +480,7 @@ fn subtree_has_parse_error(range: rowan::TextRange, errors: &[ParseError]) -> bo
 fn mark_verbatim_span(node: &SyntaxNode, line_starts: &[usize], lines: &mut [ClassifiedLine]) {
     let range = node.text_range();
     let start_line = line_for_offset(line_starts, range.start().into());
-    let end_line = line_for_offset(line_starts, range.end().into());
+    let end_line = last_line(range, line_starts);
     if start_line >= lines.len() {
         return;
     }
@@ -498,7 +507,7 @@ fn mark_verbatim_span(node: &SyntaxNode, line_starts: &[usize], lines: &mut [Cla
 fn mark_struct_decl_span(node: &SyntaxNode, line_starts: &[usize], lines: &mut [ClassifiedLine]) {
     let range = node.text_range();
     let start_line = line_for_offset(line_starts, range.start().into());
-    let end_line = line_for_offset(line_starts, range.end().into());
+    let end_line = last_line(range, line_starts);
     if start_line >= lines.len() {
         return;
     }
