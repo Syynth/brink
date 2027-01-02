@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.19](https://github.com/Syynth/brink/compare/brink-analyzer-v0.0.18...brink-analyzer-v0.0.19) - 2027-01-02
+
+### Fixed
+
+- *(brink-analyzer)* one name for two kinds of things is an error in .ink that [lints] can turn off ([#3983](https://github.com/Syynth/brink/pull/3983))
+- *(brink-analyzer)* two variables, constants, lists or list items with the same name are an error that [lints] can turn off ([#3983](https://github.com/Syynth/brink/pull/3983))
+- *(brink-analyzer)* two knots, stitches or labels with the same name are an error, and stories don't share names ([#3983](https://github.com/Syynth/brink/pull/3983))
+
+### Other
+
+- Delete the analysis of a part of a project
+- cover names of two kinds in plain ink, and check its docs example
+- Merge pull request #3973 from Syynth/claude/dazzling-bell-u8ycny
+
 ## [0.0.18](https://github.com/Syynth/brink/compare/brink-analyzer-v0.0.17...brink-analyzer-v0.0.18) - 2027-01-02
 
 ### Added

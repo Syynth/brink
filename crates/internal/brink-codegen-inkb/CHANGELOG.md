@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.19](https://github.com/Syynth/brink/compare/brink-codegen-inkb-v0.0.18...brink-codegen-inkb-v0.0.19) - 2027-01-02
+
+### Fixed
+
+- *(brink-runtime)* choices and strings keep their spaces, and a printed line joins them (#3985, #3769)
+
 ## [0.0.18](https://github.com/Syynth/brink/compare/brink-codegen-inkb-v0.0.17...brink-codegen-inkb-v0.0.18) - 2027-01-02
 
 ### Added

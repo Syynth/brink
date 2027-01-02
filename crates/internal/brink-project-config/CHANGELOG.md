@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.19](https://github.com/Syynth/brink/compare/brink-project-config-v0.0.18...brink-project-config-v0.0.19) - 2027-01-02
+
+### Fixed
+
+- *(brink-analyzer)* two knots, stitches or labels with the same name are an error, and stories don't share names ([#3983](https://github.com/Syynth/brink/pull/3983))
+
+### Other
+
+- Delete the analysis of a part of a project
+
 ## [0.0.18](https://github.com/Syynth/brink/compare/brink-project-config-v0.0.17...brink-project-config-v0.0.18) - 2027-01-02
 
 ### Added

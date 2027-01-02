@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.19](https://github.com/Syynth/brink/compare/brink-cli-v0.0.18...brink-cli-v0.0.19) - 2027-01-02
+
+### Fixed
+
+- *(intl)* name the tags that are left out of a translation (#2943, #2944, #2945)
+- *(brink-analyzer)* two knots, stitches or labels with the same name are an error, and stories don't share names ([#3983](https://github.com/Syynth/brink/pull/3983))
+
+### Other
+
+- Compile stories one way, in the library and the tests too
+
 ## [0.0.18](https://github.com/Syynth/brink/compare/brink-cli-v0.0.17...brink-cli-v0.0.18) - 2027-01-02
 
 ### Added

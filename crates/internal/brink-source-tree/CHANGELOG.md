@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.19](https://github.com/Syynth/brink/compare/brink-source-tree-v0.0.18...brink-source-tree-v0.0.19) - 2027-01-02
+
+### Other
+
+- Delete the analysis of a part of a project
+- the rules for outside folders and read-only files are shared
+
 ## [0.0.18](https://github.com/Syynth/brink/compare/brink-source-tree-v0.0.17...brink-source-tree-v0.0.18) - 2027-01-02
 
 ### Other
