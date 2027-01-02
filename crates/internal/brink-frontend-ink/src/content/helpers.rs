@@ -197,10 +197,10 @@ fn lower_content_elements(
 /// `GLUE_NODE`, and content lowering only ever looked at node children — so
 /// nothing downstream saw it. ink keeps exactly one space there: its runtime
 /// collapses the run and trims it at end of output. `ContentPart::Spring` is
-/// that conditional space (`OutputBuffer` emits it once, never doubled,
-/// never trailing), the same marker `choice::replace_trailing_ws_with_spring`
-/// mints for a choice's start text — and not a `Text(" ")`, which would leak
-/// whitespace-only text into line recognition and the line tables.
+/// that space (a printed line never shows it doubled or at its end), the same
+/// marker `choice::replace_trailing_ws_with_spring` mints for a choice's start
+/// text — and not a `Text(" ")`, which would leak whitespace-only text into
+/// line recognition and the line tables.
 ///
 /// An escaped character needs it as well: `a \# <>` then `b` is `a # b`
 /// (#3835). After TEXT the space is already in the text, and after another

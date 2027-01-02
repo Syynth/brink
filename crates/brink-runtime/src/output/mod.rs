@@ -69,7 +69,7 @@ pub enum OutputPart {
     /// Deferred value — stringified at read time.
     ValueRef(Value),
     Newline,
-    /// Word break — renders as a single space between content parts.
+    /// A space of the text. Two in a row show as one in a printed line.
     Spring,
     Glue,
     /// Marks the start of a captured region (string eval, tag, or function call).
@@ -255,27 +255,27 @@ fn resolve_part_into(
     }
 }
 
-/// Collapse whitespace where a freshly appended segment `out[start..]`
-/// meets the text before it: when both sides carry whitespace at the join,
-/// the segment's leading run goes. Returns whether the segment holds any
-/// non-whitespace — the "this part produced visible content" signal both
-/// line walkers use to clear `after_glue`.
-///
-/// Equivalent to the former `s.trim_start()`-then-`push_str` on an owned
-/// per-part `String`, without the per-part allocation.
-fn collapse_join(out: &mut String, start: usize) -> bool {
-    let segment = &out[start..];
-    if segment.is_empty() {
-        return false;
+/// Make each run of spaces and tabs in `text[start..]` one space, together with
+/// one right before it. As in ink, only a printed line or tag gets this. A
+/// string or a choice keeps its spaces (#3985).
+fn join_spaces(text: &mut String, start: usize) {
+    let is_space = |c: char| matches!(c, ' ' | '\t');
+    let mut after_space = text[..start].ends_with(is_space);
+    let first = text[start..].find(|c| {
+        let changes = is_space(c) && after_space || c == '\t';
+        after_space = is_space(c);
+        changes
+    });
+    // Most text has nothing to join, and isn't copied.
+    let Some(first) = first else { return };
+    let rest = text.split_off(start + first);
+    for c in rest.chars() {
+        if !is_space(c) {
+            text.push(c);
+        } else if !text.ends_with(' ') {
+            text.push(' ');
+        }
     }
-    let non_blank = !brink_format::is_blank(segment);
-    // Not at a line break: a string keeps the spaces around it.
-    let space = [' ', '\t'];
-    if segment.starts_with(space) && out[..start].ends_with(space) {
-        let lead = segment.len() - segment.trim_start_matches(space).len();
-        out.replace_range(start..start + lead, "");
-    }
-    non_blank
 }
 
 /// Resolve a `LineRef` to its text content.
@@ -336,17 +336,7 @@ fn resolve_line_ref_into(
             out.push_str(s);
         }
         (LineContent::Template(parts), None) => {
-            let base = Some(out.len());
-            resolve_line_parts_into(
-                out,
-                base,
-                parts,
-                program,
-                line_tables,
-                slots,
-                resolver,
-                fragments,
-            );
+            resolve_line_parts_into(out, parts, program, line_tables, slots, resolver, fragments);
         }
         (LineContent::Template(parts), Some(piece)) => {
             let mut in_piece = Vec::new();
@@ -358,12 +348,8 @@ fn resolve_line_ref_into(
                 &mut Vec::new(),
                 &mut in_piece,
             );
-            // Only the first piece begins the line, so only it loses the
-            // space at its start.
-            let base = (piece == 0).then_some(out.len());
             resolve_line_parts_into(
                 out,
-                base,
                 in_piece,
                 program,
                 line_tables,
@@ -417,20 +403,10 @@ fn collect_piece<'a>(
 /// replacement of it: §4.4 explicitly wants "structural parts over
 /// byte-range offsets" once that surface lands.
 ///
-/// Whitespace at part joins collapses exactly as it did when every part
-/// was its own `String`: an empty part is skipped, and a part starting
-/// with a space loses its leading whitespace when the template's text so
-/// far is empty or already ends in a space. "The template's text so far"
-/// is `out[base..start]` — the text this call appended, not whatever the
-/// caller had in `out` before it — so a nested span behaves like the fresh
-/// `String` it used to be. `base` is `None` for text that continues a line.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the resolver context plus the text so far"
-)]
+/// The spaces around an empty slot all stay. [`join_spaces`] takes care of
+/// them if the text is printed.
 fn resolve_line_parts_into<'a>(
     out: &mut String,
-    base: Option<usize>,
     parts: impl IntoIterator<Item = &'a LinePart>,
     program: &Program,
     line_tables: &[Vec<LineEntry>],
@@ -439,7 +415,6 @@ fn resolve_line_parts_into<'a>(
     fragments: &Fragments,
 ) {
     for part in parts {
-        let start = out.len();
         match part {
             LinePart::Literal(s) => out.push_str(s),
             LinePart::Slot(n) => match slots.get(*n as usize) {
@@ -464,7 +439,6 @@ fn resolve_line_parts_into<'a>(
             LinePart::Span { children, .. } => {
                 resolve_line_parts_into(
                     out,
-                    Some(start),
                     children,
                     program,
                     line_tables,
@@ -473,20 +447,6 @@ fn resolve_line_parts_into<'a>(
                     fragments,
                 );
             }
-        }
-        // Skip empty fragments (null/empty slots) and collapse
-        // whitespace at join points when empty slots produce
-        // adjacent spaces or leading whitespace.
-        if out.len() == start {
-            continue;
-        }
-        let result_empty_or_space = base == Some(start) || out[..start].ends_with(' ');
-        if result_empty_or_space && out[start..].starts_with(' ') {
-            let lead = out[start..].len()
-                - out[start..]
-                    .trim_start_matches(brink_format::is_spacing)
-                    .len();
-            out.replace_range(start..start + lead, "");
         }
     }
 }
@@ -1028,11 +988,10 @@ impl OutputBuffer {
         self.push_part(OutputPart::Glue);
     }
 
-    /// Push a word break. Deduplicated: no consecutive Springs.
+    /// Push a space. A printed line shows two in a row as one, and a string or
+    /// a choice keeps both.
     pub fn push_spring(&mut self) {
-        if !matches!(self.target_ref().last(), Some(OutputPart::Spring)) {
-            self.push_part(OutputPart::Spring);
-        }
+        self.push_part(OutputPart::Spring);
     }
 
     /// Push a deferred line reference. Resolved at read time.
@@ -1474,16 +1433,11 @@ fn resolve_parts(
                 captures.add(part, fragments);
                 let start = out.len();
                 resolve_part_into(part, &mut out, program, line_tables, resolver, fragments);
-                // Collapse adjacent whitespace at part boundaries.
-                if collapse_join(&mut out, start) {
+                if !brink_format::is_blank(&out[start..]) {
                     after_glue = false;
                 }
             }
-            OutputPart::Spring => {
-                if !out.is_empty() && !out.ends_with(' ') {
-                    out.push(' ');
-                }
-            }
+            OutputPart::Spring => out.push(' '),
             OutputPart::Newline => {
                 if !after_glue {
                     // The spaces on both sides of it stay: ink takes those
@@ -1805,12 +1759,17 @@ pub(crate) fn resolve_first_line_annotated(
 /// common line.
 fn tidy_line(s: &mut String) {
     trim_in_place_matches(s, brink_format::is_spacing);
-    tidy_tag(s);
+    trim_each_line(s);
 }
 
-/// Take the spaces off both ends of each line of a tag. Its line breaks stay,
-/// also those at its ends, as in ink.
+/// Make the runs of spaces in a tag one space, and take them off both ends of
+/// each of its lines. Its line breaks stay, also those at its ends, as in ink.
 pub(crate) fn tidy_tag(s: &mut String) {
+    join_spaces(s, 0);
+    trim_each_line(s);
+}
+
+fn trim_each_line(s: &mut String) {
     if s.contains('\n') {
         *s = s
             .split('\n')
@@ -1942,8 +1901,8 @@ fn drive_lines(
                     resolver,
                     fragments,
                 );
-                // Collapse adjacent whitespace at part boundaries.
-                if collapse_join(&mut current_text, start) {
+                join_spaces(&mut current_text, start);
+                if !brink_format::is_blank(&current_text[start..]) {
                     after_glue = false;
                 }
             }
@@ -2660,7 +2619,15 @@ mod tests {
 
     /// Build a minimal `Program` with one container (`scope_table_idx` = 0)
     /// and a line table with a single template entry, then resolve it.
+    /// The text of a printed line.
     fn resolve_template(parts: Vec<LinePart>, slots: &[Value]) -> String {
+        let mut line = resolve_kept(parts, slots);
+        join_spaces(&mut line, 0);
+        line
+    }
+
+    /// The same text in a string or a choice.
+    fn resolve_kept(parts: Vec<LinePart>, slots: &[Value]) -> String {
         use crate::program::LinkedContainer;
         use brink_format::{CountingFlags, DefinitionId, DefinitionTag, LineEntry, LineFlags};
         use std::collections::HashMap;
@@ -2720,6 +2687,43 @@ mod tests {
             None,
             &Fragments::default(),
         )
+    }
+
+    /// Issue #3985: only a printed line has one space there.
+    #[test]
+    fn a_string_keeps_the_spaces_around_an_empty_slot() {
+        let parts = || {
+            vec![
+                LinePart::Literal(" a ".into()),
+                LinePart::Slot(0),
+                LinePart::Literal(" b".into()),
+            ]
+        };
+        assert_eq!(resolve_kept(parts(), &[Value::Null]), " a  b");
+        assert_eq!(resolve_template(parts(), &[Value::Null]), " a b");
+    }
+
+    #[test]
+    fn join_spaces_makes_each_run_one_space() {
+        for (before, added, joined) in [
+            ("", "a b", "a b"),
+            ("", "a  b \t c", "a b c"),
+            ("", "a\tb", "a b"),
+            ("a ", "  b", "a b"),
+            ("a ", " ", "a "),
+            ("a  b ", " c", "a  b c"),
+            ("a", "  \n  b", "a \n b"),
+            // Only a space and a tab are spacing.
+            (
+                "",
+                "a\u{a0}\u{a0}b\u{3000}\u{3000}",
+                "a\u{a0}\u{a0}b\u{3000}\u{3000}",
+            ),
+        ] {
+            let mut text = format!("{before}{added}");
+            join_spaces(&mut text, before.len());
+            assert_eq!(text, joined, "{before:?} {added:?}");
+        }
     }
 
     #[test]
@@ -2887,7 +2891,9 @@ mod tests {
         buf.push_text("before ");
         buf.push_value_ref(Value::none(), None);
         buf.push_text(" after");
-        assert_eq!(buf.flush(), "before after");
+        let lines = buf.flush_lines(&test_dummy_program(), &[], None);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].0, "before after");
     }
 
     /// Traceability rider (§1.6b): the append-only transcript is never

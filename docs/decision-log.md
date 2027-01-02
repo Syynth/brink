@@ -6865,6 +6865,16 @@
 - **E206 only checks `dialect = "strict-ink"`.** Other `.ink` files aren't meant for ink's compiler, and eight of this repo's own stories name a parameter like a `VAR`.
 - **Stricter than ink on purpose:** a label directly in knot `a` can't have the name of a stitch of `a`, because both would be `a.b`, which a saved game uses to find its place. A `VAR` and a `CONST` can't share a name, where ink drops the `VAR` without a message.
 
+## Spaces are joined when a line is printed (#3985, #3769)
+- **WHEN:** 2027-01-02
+- **PROJECT:** brink
+- **SYSTEM:** brink-runtime (`output/`), brink-codegen-inkb
+- **SCOPE:** moderate
+- **WHAT:** A printed line and a tag show a run of spaces and tabs as one space, also one that is inside a value. RULED by the maintainer (#3769), for `.ink` and `.brink`. Nothing before that joins spaces: a string and a choice's text keep all of them, also the two around a `{…}` that prints nothing.
+- **WHY:** ink does it this way (`CleanOutputWhitespace`). brink joined spaces wherever two pieces of text met, so `"a {x} b"` with an empty `x` was equal to `"a b"`, and a story could take another path than in ink. Several spaces in a value were printed.
+- **Cost:** text that a game lines up with several spaces loses them in a printed line.
+- **Text written in a line still gets one space when it's compiled**, so that the entries for translators don't change. That leaves two differences from ink, both only inside a choice or a string: the spaces around an empty `{…}` in what a called function prints, and two spaces right before a `[` or at the start of a branch, which count as one.
+
 ## There is one way to compile a story, and a check keeps it that way
 - **WHEN:** 2027-01-02
 - **PROJECT:** brink

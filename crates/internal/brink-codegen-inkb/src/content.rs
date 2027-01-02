@@ -39,15 +39,6 @@ impl ContainerEmitter<'_> {
                     slot_info,
                     source_location.clone(),
                 );
-                // The runtime drops a template's own leading space, which is
-                // right at the start of a line and wrong after other text.
-                // A spring is that space, and only shows in the second case.
-                if matches!(
-                    template_parts.first(),
-                    Some(brink_format::LinePart::Literal(s)) if s.starts_with(brink_format::is_spacing)
-                ) {
-                    self.emit(Opcode::Spring);
-                }
                 #[expect(clippy::cast_possible_truncation)]
                 self.emit_line_op(idx, slot_exprs.len() as u8, source_location.as_ref());
             }
@@ -192,23 +183,17 @@ impl ContainerEmitter<'_> {
         for part in parts {
             match part {
                 lir::ContentPart::Text(s) => {
-                    // Strip boundary whitespace, emit Springs for word breaks.
-                    let has_leading_ws = s.starts_with(brink_format::is_spacing);
-                    let has_trailing_ws = s.ends_with(brink_format::is_spacing);
+                    // The spaces at its ends are springs, so that they aren't
+                    // part of the entry for translators.
                     let trimmed = s.trim_matches(brink_format::is_spacing);
-
-                    if has_leading_ws {
-                        self.emit(Opcode::Spring);
-                    }
+                    let start = s.trim_start_matches(brink_format::is_spacing);
+                    let before = s.len() - start.len();
+                    self.emit_spaces(before);
                     if !trimmed.is_empty() {
                         let idx = self.add_line(trimmed, source_location.cloned());
                         self.emit_line_op(idx, 0, source_location);
+                        self.emit_spaces(start.len() - trimmed.len());
                     }
-                    if has_trailing_ws && !trimmed.is_empty() {
-                        self.emit(Opcode::Spring);
-                    }
-                    // If the string was entirely whitespace (trimmed is empty),
-                    // the leading Spring covers it — no trailing Spring needed.
                 }
                 lir::ContentPart::Glue => {
                     self.emit(Opcode::Glue);
@@ -230,6 +215,18 @@ impl ContainerEmitter<'_> {
                     self.emit(Opcode::EnterContainer(*id));
                 }
             }
+        }
+    }
+
+    /// Emit `count` spaces of text. In a printed line, one does the same.
+    fn emit_spaces(&mut self, count: usize) {
+        let count = if self.keep_spaces {
+            count
+        } else {
+            count.min(1)
+        };
+        for _ in 0..count {
+            self.emit(Opcode::Spring);
         }
     }
 

@@ -1181,10 +1181,8 @@ mod tests {
         // adjacent `Text` parts at every splice seam (prefix/branch/suffix)
         // so the recognizer sees one flat `Text` part and can match `Plain`.
         // Before that fix, "It's " + "" + " fine" stayed three separate
-        // parts (never recognized, always `EmitContent`); at runtime the
-        // unrecognized path's `Spring` opcodes collapsed the same double
-        // whitespace anyway, so this also matches actual rendered output,
-        // not just the new intermediate shape.
+        // parts (never recognized, always `EmitContent`). A printed line
+        // shows two spaces as one anyway, so this also matches the output.
         let Stmt::Content(c1) = &seq.branches[1].body.stmts[0] else {
             panic!("expected Content in empty branch");
         };
