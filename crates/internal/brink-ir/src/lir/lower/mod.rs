@@ -10,6 +10,7 @@ pub mod recognize;
 mod stmts;
 mod structs;
 mod temps;
+mod walk;
 
 use brink_format::CountingFlags;
 use rowan::TextRange;
