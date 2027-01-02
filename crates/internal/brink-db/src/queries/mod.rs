@@ -137,14 +137,14 @@ pub(crate) use segments::{
 
 pub use analysis::ResolvedProject;
 pub(crate) use analysis::{
-    MemberSet, analysis_diagnostics_query, analysis_query, await_purity_diagnostics_query,
+    analysis_diagnostics_query, analysis_query, await_purity_diagnostics_query,
     call_site_diagnostics_query, call_site_metas_query, coalesce_types_query,
     comparator_contract_diagnostics_query, contributor_diagnostics_query,
     conventions_confinement_diagnostics_query, conventions_projection_query, diagnostics_query,
     effects_assertion_diagnostics_query, external_claim_handlers_query, external_meta_query,
     has_errors_in_closure_query, has_errors_query, import_closure_query, inline_docs_query,
-    names_query, per_file_diagnostics_query, resolutions_index_query, subset_analysis_query,
-    ufcs_resolution_query, value_meta_query, whole_project_diagnostics_query,
+    names_query, per_file_diagnostics_query, resolutions_index_query, ufcs_resolution_query,
+    value_meta_query, whole_project_diagnostics_query,
 };
 
 // ─── Database ────────────────────────────────────────────────────────
@@ -177,9 +177,6 @@ impl Default for BrinkDatabase {
                 .ingredient::<SourceFile>()
                 .ingredient::<ProjectInput>()
                 .ingredient::<DefKey<'_>>()
-                // Option A total (2026-08-24): the member-set key for
-                // per-root subset analysis (`subset_analysis_query`).
-                .ingredient::<MemberSet<'_>>()
                 // Per-knot lowering (#3084): the segment tracked structs
                 // plus the segmentation query minting them.
                 .ingredient::<FileSegment<'_>>()
@@ -279,10 +276,6 @@ impl Default for BrinkDatabase {
                 .ingredient::<analysis_diagnostics_query>()
                 .ingredient::<names_query>()
                 .ingredient::<analysis_query>()
-                // Option A total (2026-08-24): per-root subset analysis —
-                // the retired `analyze_with_modules` composition relocated
-                // into a member-set-keyed query (brink-lsp's road).
-                .ingredient::<subset_analysis_query>()
                 .ingredient::<diagnostics_query>()
                 // FG-4a (issue #791): the `has_errors` boolean projection
                 // (PR #753's seam finding #3) and the LIR-lowering split it
@@ -437,11 +430,9 @@ pub(crate) struct ProjectInput {
     /// all, which is correct and rare (session setup / dialect toggle).
     #[returns(ref)]
     pub dialect: Option<brink_ir::DialogueDialect>,
-    /// The directory native `.brink` keys are root-relative *to*, for a
-    /// consumer that registers files under some other prefix (issue #1572:
-    /// the LSP keys by absolute OS path). `None` — every compile path, where
-    /// `discover_native` already keys root-relative — means "the keys are
-    /// already root-relative", and is byte-identical to the pre-#1572 world.
+    /// The folder that the paths of `.brink` files start at, if they are complete
+    /// paths, as in the language server (issue #1572). `None` means that paths
+    /// start at the project's folder already.
     /// Only [`brink_environment::root_relative_key`] reads it, for native module
     /// identity ([`module_map_query`]'s native branch).
     #[returns(ref)]
@@ -450,14 +441,7 @@ pub(crate) struct ProjectInput {
     /// [`hir::root_content_scope_path`](brink_ir::hir::root_content_scope_path)'s
     /// qualifier (issue #1696) — ink's sibling of `native_root` above, reusing
     /// the same [`brink_environment::root_relative_key`] mechanism #1572 built.
-    /// Unlike native, ink's CLI discovery has no `RealFs`-scoped tree to key
-    /// root-relative "for free": `brink-driver`'s `discover` BFS registers
-    /// files under whatever spelling the caller passed `prepare_driver`
-    /// (`brink-compiler/src/driver.rs`), so `main.ink`, `./main.ink`, and an
-    /// absolute spelling of the same file used to mint different anonymous
-    /// root-content `DefinitionId`s for byte-identical source. `None` (no
-    /// caller has registered a root) is byte-identical to the pre-#1696
-    /// world — `root_relative_key` returns every path unchanged.
+    /// `None` leaves every path as it is.
     #[returns(ref)]
     pub ink_root: Option<String>,
     /// The `.brink` files that a story with a `.brink` main file doesn't have in
@@ -1038,8 +1022,8 @@ pub(crate) fn module_map_query(
     // file authored no `@[was]`.
     // The key handed to `native_module_path` is the file's path made
     // root-relative to the project's registered `native_root` (issue #1572) —
-    // a no-op for every compile path (`discover_native` already keys
-    // root-relative, so `native_root` is `None`), and the normalization that
+    // a no-op for a compile (whose paths start at the project's folder
+    // already, so `native_root` is `None`), and the normalization that
     // makes a long-lived editor session's absolute-path keys mint the *same*
     // module identity a real compile of the same tree does.
     let native_root = project.native_root(db).as_deref();
@@ -2900,8 +2884,7 @@ fn assemble(
     let files = project.files(db);
     let resolved = resolutions_index_query(db, project);
 
-    // LIR inputs in compile (paste-before) order, mirroring
-    // `Driver::lir_inputs`. The order comes from [`compilation_closure_files`]:
+    // LIR inputs in compile (paste-before) order. The order comes from [`compilation_closure_files`]:
     // for an ink project this is `entry`'s transitive `INCLUDE` closure
     // (issue #815); for a native project it is every discovered `.brink`
     // module (issue #1296 — native files have no `INCLUDE` edges, so the whole
@@ -3081,10 +3064,7 @@ pub(crate) fn lir_query(db: &dyn salsa::Database, project: ProjectInput) -> LirP
 /// file, a second unrelated story) happens to have an error. That error
 /// still surfaces through `diagnostics_query`/`db.diagnostics(file)`
 /// (unchanged, whole-project) — this only narrows the *build gate*, not
-/// what's diagnosed. For the CLI driver (`brink-compiler`), whose db is
-/// already built from `brink-driver::discover(entry)` — entry plus its
-/// transitive `INCLUDE`s only — `project.files(db)` and the closure coincide,
-/// so this is behaviorally identical to the old whole-project gate there.
+/// what's diagnosed.
 ///
 /// `errors`/`warnings` are computed the same closure-filtered way
 /// [`has_errors_in_closure_query`] computes its verdict, so a file outside
@@ -3405,10 +3385,9 @@ static NO_SUPPRESSIONS: Suppressions = Suppressions {
 /// Collect all diagnostics (lowering + analysis), apply suppressions, and
 /// partition into `(errors, warnings)`.
 ///
-/// This is the single implementation behind both `brink-driver`'s
-/// `collect_diagnostics` and the [`lir_query`] gate — extracted so the query
-/// path and the legacy driver path cannot drift. `files` must be ordered by
-/// [`FileId`] (both callers iterate the sorted file set).
+/// This is the single implementation behind every build gate, `files` must be
+/// ordered by
+/// [`FileId`].
 ///
 /// `disable_all`: whether the entry file carries `brink-disable-all`
 /// (compiler mode skips analysis diagnostics entirely); pass `false` for LSP

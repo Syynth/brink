@@ -21,8 +21,8 @@ fn strict_opts() -> AnalysisOptions {
 /// The production diagnostics seam (`db.diagnostics(file)`, backed by
 /// `diagnostics_query` -> `analysis_query` -> `finish_analysis`) surfaces
 /// TM-3's Unknown-escape error for an unannotated, unused param under
-/// strict — the exact path CLI's `compile_path_with_options` and the LSP's
-/// `Driver::diagnostics` both read.
+/// strict — the exact path CLI's `compile_path_with_options` and the language
+/// server both read.
 #[test]
 fn strict_unknown_escape_reaches_production_diagnostics() {
     let mut db = ProjectDb::new();

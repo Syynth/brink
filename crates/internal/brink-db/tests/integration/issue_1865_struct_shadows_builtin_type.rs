@@ -2,7 +2,7 @@
 //! reserved builtin leaf (`content`) or NS-A8 tower kind (`vec3`) must raise
 //! `E188` through the production `db.diagnostics(file)` seam — the same
 //! seam `brink-compiler`'s `compile_path`/`compile_with_options` and the
-//! LSP's `Driver::diagnostics` both read.
+//! language server both read.
 //!
 //! The fix lives entirely inside `brink_analyzer::annotations::
 //! check_reserved_type_names`, called from `per_file_diagnostics` — the one

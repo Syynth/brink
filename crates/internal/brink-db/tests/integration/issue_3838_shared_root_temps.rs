@@ -43,16 +43,6 @@ fn a_root_temp_is_visible_in_the_files_of_its_story() {
     assert_eq!(errors(&db), ["other.ink:1 E025"], "no entry file");
     db.set_entry("main.ink");
     assert_eq!(errors(&db), ["other.ink:1 E025"], "main.ink is the entry");
-
-    let main = db.file_id("main.ink").expect("known file");
-    let one = db.file_id("one.ink").expect("known file");
-    let two = db.file_id("two.ink").expect("known file");
-    let analysis = db.analysis_for_members(&[main, one, two]);
-    assert!(
-        analysis.diagnostics.is_empty(),
-        "{:?}",
-        analysis.diagnostics
-    );
 }
 
 /// `other.ink` includes the file too, but it isn't in the story.

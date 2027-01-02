@@ -30,9 +30,8 @@
 //!
 //! `issue_1844_conventions_module_fence.rs`'s
 //! `only_the_non_configured_file_is_flagged_among_siblings` is the same
-//! scenario shape with no `native_root` (i.e. `discover_native`'s CLI-shaped
-//! already-root-relative keys) — this file is its LSP-shaped, `native_root`
-//! + nested-cwd counterpart, on both analysis roads.
+//! scenario with paths that start at the project's folder. This file is its
+//! counterpart for complete paths and another current folder.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -163,35 +162,6 @@ fn conventions_confinement_survives_a_relative_pointer_with_native_root_and_a_ne
     let db = lsp_shaped_db(&native_root);
     let diags = db.analysis().diagnostics.clone();
     assert_confinement_e169(&diags);
-
-    let _ = std::fs::remove_dir_all(&native_root);
-}
-
-/// The member-set road, which `brink-lsp` uses, gives the same answer as the
-/// whole project. It used to resolve the pointer with its own copy of the path
-/// code, which got an absolute pointer wrong.
-#[test]
-fn the_member_set_road_resolves_the_pointer_the_same_way() {
-    let _cwd_guard = cwd_lock();
-    let original_cwd = std::env::current_dir().expect("process must have a cwd");
-    let _restore = RestoreCwd(original_cwd);
-
-    let native_root = unique_temp_dir("member-set-road");
-    let nested_cwd = native_root.join("scenes");
-    std::fs::create_dir_all(&nested_cwd).expect("create the nested LSP-launch-cwd dir");
-    std::env::set_current_dir(&nested_cwd).expect("chdir into the nested LSP-launch cwd");
-
-    let absolute = native_root.join("conventions.brink");
-    for pointer in ["conventions.brink", &absolute.to_string_lossy()] {
-        let mut db = lsp_shaped_db(&native_root);
-        db.set_analysis_options(AnalysisOptions {
-            conventions: Some(pointer.to_owned()),
-            ..AnalysisOptions::default()
-        });
-        let members: Vec<_> = db.file_ids().collect();
-        assert_confinement_e169(&db.analysis().diagnostics);
-        assert_confinement_e169(&db.analysis_for_members(&members).diagnostics);
-    }
 
     let _ = std::fs::remove_dir_all(&native_root);
 }

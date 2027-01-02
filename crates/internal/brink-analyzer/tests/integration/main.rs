@@ -5,7 +5,6 @@
 //! binary per crate". A file here that this list does not declare never
 //! compiles; `scripts/check-integration-tests.mjs` fails on one.
 
-mod assemble_analyzer_tables;
 mod coalesce_types;
 mod issue_1876_native_fn_value_typing;
 mod issue_2083_call_site_local_shadows_global;

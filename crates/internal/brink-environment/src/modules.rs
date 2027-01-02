@@ -57,11 +57,9 @@ pub fn file_stem(path: &str) -> &str {
 ///
 /// [`native_module_path`] is contractually a function of a *root-relative*
 /// key, and so is [`hir::root_content_scope_path`](brink_ir::hir::root_content_scope_path).
-/// Native discovery (`brink_driver::discover_native`) already registers files
-/// under exactly such keys, so `native_root` is `None` there and `path` is
-/// returned untouched; ink's CLI discovery has no such `RealFs`-scoped tree,
-/// so `ink_root` is registered explicitly by `prepare_driver` instead. A
-/// long-lived editor session is the other case both roots serve: the LSP
+/// A compile names files from the project's folder already, so it has no root
+/// and `path` is returned untouched. A
+/// long-lived editor session is the case both roots serve: the LSP
 /// keys `ProjectDb` by **absolute OS path** (it must — every path it holds
 /// round-trips through a `file://` URI), so without the strip below every
 /// identity it minted embedded the machine's directory layout
@@ -78,26 +76,16 @@ pub fn file_stem(path: &str) -> &str {
 /// resolve `..` components on POSIX — its own doc says so — only `.`
 /// components normalize away), before the strip. A bare `Path::
 /// strip_prefix` without this is unsound whenever `root` and `path` are
-/// spelled with different qualifiers for the same file — e.g. `root` came
-/// back absolute from `native_source_root`'s #1413 retry (a `brink.toml`
-/// found only by walking up from an *absolutized* entry dir, because the
-/// entry was relatively spelled and its cwd-relative walk alone came up
-/// empty) while `path` is still `entry`'s raw relative spelling
-/// (`prepare_driver` registers the ink entry key verbatim): `main.ink`,
-/// `./main.ink`, and an absolute spelling of the same file would then strip
-/// to three *different* keys (`main.ink`, `./main.ink`, and the
-/// root-relative form) instead of agreeing — reopening the exact
-/// CLI-vs-`brink-lsp` divergence #1696 exists to close (review finding on
+/// spelled with different qualifiers for the same file: `main.ink`,
+/// `./main.ink`, and an absolute spelling of the same file would strip to three
+/// *different* keys under an absolute `root` (review finding on
 /// #1706). Absolutizing both sides first means every spelling resolves to
 /// the same real path before the strip ever runs.
 ///
 /// The cwd-relative resolution of a relative `path` is LOAD-BEARING for
 /// registered file keys and must not be "fixed" to resolve against `root`
-/// instead (issue #2320's first attempt did exactly that, and it broke
-/// `crates/brink-compiler/tests/issue_1504_root_content_identity.rs`'s
-/// `root_content_ids_are_stable_when_brink_toml_lives_above_the_entry_dir`):
-/// the ink CLI registers the entry key in its cwd-relative spelling — a bare
-/// `main.ink` compiled from `cwd = root/sub` names `root/sub/main.ink`, so
+/// instead (issue #2320's first attempt did exactly that): a
+/// bare `main.ink` in `cwd = root/sub` names `root/sub/main.ink`, so
 /// its root-relative key is `sub/main.ink`, which only cwd-relative
 /// absolutization produces. A `[project] conventions` pointer has the
 /// opposite contract — relative means root-relative by definition — which is
@@ -130,10 +118,9 @@ pub fn root_relative_key<'a>(root: Option<&str>, path: &'a str) -> Cow<'a, str> 
 /// [`root_relative_key`] because the two inputs carry opposite contracts
 /// for a relative spelling:
 ///
-/// - A **registered file key** is spelled relative to the *process cwd*
-///   (the ink CLI registers the entry verbatim — `prepare_driver` — so a
-///   bare `main.ink` compiled from `cwd = root/sub` means
-///   `root/sub/main.ink`). [`root_relative_key`] therefore cwd-absolutizes
+/// - A **registered file key** is spelled relative to the *process cwd*, so a
+///   bare `main.ink` in `cwd = root/sub` means
+///   `root/sub/main.ink`. [`root_relative_key`] therefore cwd-absolutizes
 ///   before stripping, and must keep doing so (see its doc's
 ///   "LOAD-BEARING" paragraph).
 /// - A **`conventions` pointer** is written in `brink.toml` — the file
@@ -354,9 +341,8 @@ mod tests {
 
     use std::sync::{Mutex, MutexGuard, OnceLock};
 
-    /// Serializes the cwd-sensitive tests in this module (mirroring
-    /// `issue_1504_root_content_identity.rs`'s `cwd_lock`): `std::env::
-    /// set_current_dir` is process-global, and while `cargo nextest` (the
+    /// Serializes the cwd-sensitive tests in this module:
+    /// `std::env::set_current_dir` is process-global, and while `cargo nextest` (the
     /// gate's runner) executes each test in its own process, a plain
     /// threaded `cargo test` does not — so the one test here that `chdir`s
     /// (`conventions_pointer_key_ignores_the_process_cwd`) and every test
@@ -471,8 +457,7 @@ mod tests {
         );
     }
 
-    /// Issue #1572: with no declared root — every compile path, where
-    /// `discover_native` already keys root-relative — the key is the path,
+    /// Issue #1572: with no declared root, as in a compile, the key is the path,
     /// untouched.
     #[test]
     fn root_relative_key_is_identity_without_a_root() {
@@ -489,7 +474,7 @@ mod tests {
     }
 
     /// Issue #1572: an absolute-keyed consumer (the LSP) that declares its
-    /// tree root gets exactly the key `discover_native` would have produced —
+    /// tree root gets exactly the key a compile would have —
     /// so `native_module_path` mints compile-identical module identity.
     #[test]
     fn root_relative_key_strips_a_declared_root() {
@@ -513,10 +498,7 @@ mod tests {
         );
     }
 
-    /// Review finding on #1706: `native_source_root`'s #1413 absolutized
-    /// retry can hand back an ABSOLUTE root for an entry that was itself
-    /// registered under a relative spelling (`prepare_driver` registers the
-    /// ink entry key verbatim, never resolved against `root`). A bare
+    /// Review finding on #1706: a bare
     /// `Path::strip_prefix` without absolutizing both sides first cannot
     /// match an absolute root against a relative path even when they name
     /// the same real file, so `main.ink` and `./main.ink` used to strip to
@@ -524,10 +506,7 @@ mod tests {
     /// Uses the real process cwd as `root` — no filesystem access, no
     /// `chdir`, no file needs to exist — precisely because
     /// [`std::path::absolute`] resolves a relative `path` against cwd
-    /// lexically; the full `native_source_root`-driven, real-`brink.toml`
-    /// version of this same scenario lives at
-    /// `crates/brink-compiler/tests/issue_1504_root_content_identity.rs`'s
-    /// `root_content_ids_are_stable_when_brink_toml_lives_above_the_entry_dir`.
+    /// lexically.
     #[test]
     fn root_relative_key_absolutizes_a_relative_path_against_an_absolute_root() {
         let _cwd_guard = cwd_lock();

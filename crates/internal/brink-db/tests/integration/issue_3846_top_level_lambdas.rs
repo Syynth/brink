@@ -31,9 +31,8 @@ fn source(parameter: &str) -> String {
     )
 }
 
-/// The Problems panel, the whole project and the language server's part of a
-/// project each ask in their own way.
-fn mistakes(db: &ProjectDb, file: FileId) -> [usize; 3] {
+/// A file and the whole project are asked for in their own ways.
+fn mistakes(db: &ProjectDb, file: FileId) -> [usize; 2] {
     let count = |diagnostics: &[brink_ir::Diagnostic]| {
         let mistakes = diagnostics
             .iter()
@@ -43,20 +42,19 @@ fn mistakes(db: &ProjectDb, file: FileId) -> [usize; 3] {
     [
         count(db.diagnostics(file).unwrap()),
         count(&db.analysis().diagnostics),
-        count(&db.analysis_for_members(&[file]).diagnostics),
     ]
 }
 
 #[test]
 fn a_mistake_comes_and_goes_with_the_function_that_the_lambda_calls() {
     let (mut db, file) = project(&source("int"));
-    assert_eq!(mistakes(&db, file), [0, 0, 0]);
+    assert_eq!(mistakes(&db, file), [0, 0]);
 
     db.update_file("main.brink", source("string"));
-    assert_eq!(mistakes(&db, file), [1, 1, 1]);
+    assert_eq!(mistakes(&db, file), [1, 1]);
 
     db.update_file("main.brink", source("int"));
-    assert_eq!(mistakes(&db, file), [0, 0, 0]);
+    assert_eq!(mistakes(&db, file), [0, 0]);
 }
 
 #[test]

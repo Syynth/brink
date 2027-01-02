@@ -47,8 +47,8 @@ fn cell(codes: &[&str], out: &mut String) {
     write!(out, " {cell} |").expect("writing to a string");
 }
 
-/// The codes a project reports under each setting. Whole-project analysis, the
-/// per-file road and the member-set road have to agree on them.
+/// The codes a project reports under each setting. Whole-project analysis and the
+/// per-file road have to agree on them.
 fn row(files: &[(&str, &str)]) -> String {
     let mut out = String::new();
     for (dialect, types) in SETTINGS {
@@ -69,10 +69,8 @@ fn row(files: &[(&str, &str)]) -> String {
             ids.iter()
                 .flat_map(|&id| db.diagnostics(id).expect("the file is tracked")),
         );
-        let members = codes(&db.analysis_for_members(&ids).diagnostics);
         let setting = format!("dialect = {dialect:?}, types = {types:?}, files = {files:?}");
         assert_eq!(whole, per_file, "per-file road: {setting}");
-        assert_eq!(whole, members, "member-set road: {setting}");
 
         cell(&whole, &mut out);
     }

@@ -150,89 +150,15 @@ impl IncludeGraph {
         self.reverse.get(&file).map_or(&[], Vec::as_slice)
     }
 
-    /// Detect cycles in the include graph. Returns the first cycle found
-    /// as an ordered path of file IDs (the last includes the first).
-    pub fn find_cycle(&self) -> Option<Vec<FileId>> {
-        let mut visited = BTreeSet::new();
-        let mut on_stack = BTreeSet::new();
-
-        // `forward` is a `HashMap`, so its key order is nondeterministic
-        // across processes — the DFS start node picks which cycle (if the
-        // graph has more than one) and which rotation of it comes back
-        // first, and that path is rendered straight into
-        // `DiscoverError::CircularInclude`'s user-facing message (issue
-        // #801). Sort the start candidates so the result is stable.
-        let mut starts: Vec<FileId> = self.forward.keys().copied().collect();
-        starts.sort_by_key(|id| id.0);
-
-        for start in starts {
-            if visited.contains(&start) {
-                continue;
-            }
-            // DFS with explicit stack: (node, iter_index)
-            let mut stack: Vec<(FileId, usize)> = vec![(start, 0)];
-            let mut path: Vec<FileId> = vec![start];
-            on_stack.insert(start);
-
-            while let Some((node, idx)) = stack.last_mut() {
-                let children = self.includes(*node);
-                if *idx < children.len() {
-                    let child = children[*idx];
-                    *idx += 1;
-                    if on_stack.contains(&child) {
-                        // Found a cycle — extract from child back to child
-                        let cycle_start = path.iter().position(|&f| f == child);
-                        if let Some(pos) = cycle_start {
-                            let mut cycle: Vec<_> = path[pos..].to_vec();
-                            cycle.push(child);
-                            return Some(cycle);
-                        }
-                    } else if !visited.contains(&child) {
-                        on_stack.insert(child);
-                        path.push(child);
-                        stack.push((child, 0));
-                    }
-                } else {
-                    let finished = *node;
-                    on_stack.remove(&finished);
-                    visited.insert(finished);
-                    path.pop();
-                    stack.pop();
-                }
-            }
-        }
-        None
-    }
-
     /// Return file IDs reachable from `entry` in topological order (included
     /// files before the files that include them).
     ///
     /// Uses a post-order DFS: children (includes) are visited before their
     /// parent, giving the correct "paste-before" order for ink `INCLUDE`.
     ///
-    /// Only `entry` and files it transitively `INCLUDE`s are returned. Prior
-    /// to issue #815 this method also appended every other live file the DFS
-    /// didn't reach, as a "shouldn't happen in practice, but be safe"
-    /// fallback. In a one-shot compile (CLI, oracle corpus) that fallback was
-    /// always a no-op — `brink-driver`'s `discover` only ever loads `entry`
-    /// plus its transitive `INCLUDE`s into the database, so every loaded
-    /// file was already reachable. But `ProjectDb` is also the long-lived
-    /// model behind the LSP/studio, where files are added independently of
-    /// any single entry point (open editor tabs, a whole directory scan) and
-    /// unrelated or not-yet-`INCLUDE`d files routinely coexist with `entry`
-    /// in the same database. There the fallback fed every one of those
-    /// files' HIR into `lir_lowering_query`'s inputs: any edit anywhere in
-    /// the project re-executed whole-project LIR lowering regardless of
-    /// `entry`'s actual `INCLUDE` tree, and — because `lower_to_program`
-    /// lowers every file it's handed into the program (globals, lists,
-    /// externals, containers) — unrelated files' declarations were spliced
-    /// into `entry`'s compiled `StoryData`.
-    ///
-    /// Diagnostics for files `entry` doesn't reach are unaffected by this
-    /// narrowing: they're computed independently, per file, over the
-    /// project's full file set (`brink-db`'s `analysis_diagnostics_query` /
-    /// `diagnostics_query`, both of which iterate `project.files(db)`
-    /// directly), not through this method.
+    /// Only `entry` and what it includes, however deep. A `ProjectDb` can also
+    /// hold files that aren't in the story, and their code must not get into it
+    /// (#815).
     pub fn topological_order(&self, entry: FileId) -> Vec<FileId> {
         fn dfs(
             node: FileId,
@@ -255,103 +181,5 @@ impl IncludeGraph {
         dfs(entry, self, &mut visited, &mut order);
 
         order
-    }
-
-    /// Discover independent projects from include relationships.
-    ///
-    /// A "project" is a root `.ink` file plus everything it transitively INCLUDEs.
-    /// Roots are files in `all_ids` that are not included by any other file.
-    /// Returns `(root, members)` pairs sorted by root `FileId`.
-    pub fn compute_projects(&self, all_ids: &[FileId]) -> Vec<(FileId, Vec<FileId>)> {
-        let all_set: BTreeSet<FileId> = all_ids.iter().copied().collect();
-
-        // Roots: files not included by any other file in the set
-        let mut roots: Vec<FileId> = all_ids
-            .iter()
-            .copied()
-            .filter(|&id| {
-                self.included_by(id)
-                    .iter()
-                    .all(|parent| !all_set.contains(parent))
-            })
-            .collect();
-        roots.sort_by_key(|id| id.0);
-
-        // For each root, DFS forward to collect members
-        let mut claimed: BTreeSet<FileId> = BTreeSet::new();
-        let mut projects: Vec<(FileId, Vec<FileId>)> = Vec::new();
-
-        for &root in &roots {
-            let mut members = Vec::new();
-            let mut stack = vec![root];
-            let mut visited = BTreeSet::new();
-
-            while let Some(node) = stack.pop() {
-                if !visited.insert(node) || !all_set.contains(&node) {
-                    continue;
-                }
-                members.push(node);
-                claimed.insert(node);
-                for &child in self.includes(node) {
-                    stack.push(child);
-                }
-            }
-            members.sort_by_key(|id| id.0);
-            projects.push((root, members));
-        }
-
-        // Any files not claimed by a root become single-file projects
-        let mut orphans: Vec<FileId> = all_ids
-            .iter()
-            .copied()
-            .filter(|id| !claimed.contains(id))
-            .collect();
-        orphans.sort_by_key(|id| id.0);
-        for orphan in orphans {
-            projects.push((orphan, vec![orphan]));
-        }
-
-        projects.sort_by_key(|(root, _)| root.0);
-        projects
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Issue #801: `find_cycle`'s DFS start node used to come straight from
-    /// `self.forward.keys()` — a `HashMap` — so which rotation of a cycle it
-    /// returned depended on that map's per-instance `RandomState` seed.
-    /// Fresh-instance repetition (the #795 regression test's shape,
-    /// generalized): build a fresh `IncludeGraph` with a 3-file cycle
-    /// (`a -> b -> c -> a`) on every iteration — a fresh `HashMap` picks a
-    /// fresh seed each time — and assert the reported cycle never varies.
-    #[test]
-    fn find_cycle_start_node_is_stable_across_fresh_graphs() {
-        let a = FileId(0);
-        let b = FileId(1);
-        let c = FileId(2);
-
-        let mut first: Option<Vec<FileId>> = None;
-        for _ in 0..64 {
-            let mut graph = IncludeGraph::new();
-            graph.update(a, vec![b]);
-            graph.update(b, vec![c]);
-            graph.update(c, vec![a]);
-
-            let cycle = graph.find_cycle();
-            match &first {
-                None => first = Some(cycle.clone().expect("a -> b -> c -> a is a cycle")),
-                Some(expected) => {
-                    assert_eq!(
-                        cycle.as_ref(),
-                        Some(expected),
-                        "find_cycle's reported rotation diverged across fresh IncludeGraph \
-                         instances — a HashMap iteration order is leaking into the result"
-                    );
-                }
-            }
-        }
     }
 }

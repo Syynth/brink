@@ -361,15 +361,10 @@ pub type UfcsTable = SideTable<UfcsVerdict>;
 /// Translate a [`UfcsTable`] into `brink-ir`'s own lowering-facing mirror
 /// (`brink_ir::lir::UfcsLookup`/`UfcsVerdict`) — issue #1506's one
 /// conversion point, so the `UfcsVerdict` → `brink_ir::lir::UfcsVerdict`
-/// mapping lives in exactly one place rather than once per caller.
+/// mapping lives in exactly one place.
 /// `brink-ir` sits below this crate in the crate graph (this crate depends
 /// on `brink-ir`, never the reverse), so it cannot provide this itself —
-/// see `brink_ir::lir::UfcsVerdict`'s own doc. Every LIR-lowering caller
-/// shares this: `brink-db`'s `ufcs_resolution_query` (the production path)
-/// and [`assemble_analyzer_tables`](crate::assemble_analyzer_tables) — the
-/// salsa-free path used by `brink-test-harness`
-/// (`corpus::compile_and_explore_from_brink_native`) and any other caller
-/// with no salsa layer of its own to memoize the table in.
+/// see `brink_ir::lir::UfcsVerdict`'s own doc.
 #[must_use]
 pub fn to_lir_lookup(table: &UfcsTable) -> brink_ir::lir::UfcsLookup {
     let entries = table

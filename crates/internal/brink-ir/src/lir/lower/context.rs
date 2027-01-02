@@ -47,10 +47,8 @@ impl ResolutionLookup {
 /// cannot name the analyzer's own `UfcsVerdict` directly.
 /// `brink_analyzer::ufcs_lir_lookup` is the one translation point (it can
 /// see both crates, since `brink-analyzer` already depends on `brink-ir`):
-/// `brink-db`'s `ufcs_resolution_query` (the production path) and
-/// `brink_analyzer::assemble_analyzer_tables` (the salsa-free path used by
-/// `brink-test-harness` and any other caller with no salsa layer of its own)
-/// both call it to build a [`UfcsLookup`] from `brink_analyzer::UfcsTable`.
+/// `brink-db`'s `ufcs_resolution_query` calls it to build a [`UfcsLookup`] from
+/// `brink_analyzer::UfcsTable`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UfcsVerdict {
     /// The call's final path segment names a function-typed field on the
@@ -179,11 +177,8 @@ impl UfcsLookup {
 /// [`UfcsVerdict`]'s doc for the established precedent), so it cannot name
 /// the analyzer's own `CoalesceShape` directly.
 /// `brink_analyzer::coalesce_lir_lookup` is the one translation point:
-/// `brink-db`'s `coalesce_types_query` (the production path) and
-/// `brink_analyzer::assemble_analyzer_tables` (the salsa-free path used by
-/// `brink-test-harness` and any other caller with no salsa layer of its own)
-/// both call it to build a [`CoalesceLookup`] from
-/// `brink_analyzer::CoalesceTable`.
+/// `brink-db`'s `coalesce_types_query` calls it to build a [`CoalesceLookup`]
+/// from `brink_analyzer::CoalesceTable`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CoalesceShape {
     /// `Option[T] or Option[U]` — optionality survives the step, so codegen
@@ -281,14 +276,6 @@ impl CoalesceLookup {
 /// to avoid mid-PR churn — this bundle is that fix. A future table (the
 /// v6/Step work) now means adding one field here, not touching every
 /// signature between the entry points and `LowerCtx` again.
-///
-/// A future table also means adding one field to
-/// `brink_analyzer::AnalyzerTablesOwned` and wiring it into
-/// `brink_analyzer::assemble_analyzer_tables` (issue #1528) — the one place
-/// a caller with no salsa layer of its own (`brink-test-harness`'s
-/// `corpus.rs`) assembles the owned tables this struct then borrows from;
-/// forgetting that step is what let the harness silently lower with an
-/// empty table for a table the production `brink-db` path already had.
 ///
 /// `Copy` — it's two references, cheap to pass by value everywhere instead
 /// of threading yet another `&`.
