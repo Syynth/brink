@@ -53,3 +53,25 @@ fn text_with_interpolation_recognized_as_template() {
         "content with non-whitespace text + interpolation should be Template",
     );
 }
+
+/// Only a divert in the string splits the line (#3958). Any other line stays
+/// one entry for translators.
+#[test]
+fn a_string_with_a_divert_in_it_keeps_a_line_from_being_a_template() {
+    for (string, is_template) in [
+        ("q {n: a|b}", true),
+        ("q {a|b}", true),
+        ("q {n:-> k}", false),
+        ("q {n:-> k ->}", false),
+        ("q {n:<- k}", false),
+        ("q {n:->->}", false),
+        ("q {\"in {n:-> k}\"}", false),
+    ] {
+        let source = format!("VAR n = 1\nTop {{\"{string}\"}} z\n-> END\n== k\nk\n-> END\n");
+        let p = lower_ink(&source);
+        let has_template = root(&p).body.iter().any(|s| {
+            matches!(&s.kind, lir::StmtKind::EmitLine(e) if matches!(&e.line, lir::RecognizedLine::Template { .. }))
+        });
+        assert_eq!(has_template, is_template, "{string}");
+    }
+}
