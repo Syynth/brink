@@ -563,6 +563,32 @@ pub(crate) struct OutputMark {
     pub(crate) fragment_depth: usize,
 }
 
+/// The call that opened a piece of unfinished text: how many threads there
+/// were, and how deep the last one's call stack was. A later call compares
+/// greater.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct TextOwner {
+    pub(crate) threads: usize,
+    pub(crate) frames: usize,
+}
+
+impl TextOwner {
+    /// The engine, or a host calling a function. No divert leaves its text.
+    const HOST: Self = Self {
+        threads: 0,
+        frames: 0,
+    };
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OpenText {
+    /// A string, or a function's output for the host.
+    String,
+    Tag,
+    /// A choice's text, or another fragment.
+    Fragment,
+}
+
 /// `OutputBuffer` reaches Bevy as part of `bevy-brink`'s `BrinkFlow`
 /// component, and Bevy requires components to be `Send + Sync`. Nothing in
 /// this module names that requirement, and violating it fails nowhere near
@@ -625,6 +651,12 @@ pub(crate) struct OutputBuffer {
     fragment_depth: usize,
     /// Tags accumulated during each nested fragment capture level.
     fragment_pending_tags: Vec<Vec<String>>,
+    /// Every capture and fragment that is open, outermost first.
+    open: Vec<(OpenText, TextOwner)>,
+    /// Where in the transcript the text starts that a divert left unfinished
+    /// in this turn. ink gives everything from there to the end of the turn
+    /// as one piece of text (#3954).
+    held_from: Option<usize>,
     /// Element-attachment state (issue #2108) carried forward across
     /// separate [`Self::take_first_line`] calls — the streaming, one-line-
     /// at-a-time API resolves only the slice through each line's own
@@ -653,6 +685,8 @@ impl OutputBuffer {
             fragment_capture: Vec::new(),
             fragment_depth: 0,
             fragment_pending_tags: Vec::new(),
+            open: Vec::new(),
+            held_from: None,
             pending_element: BTreeMap::new(),
         }
     }
@@ -1129,8 +1163,63 @@ impl OutputBuffer {
     /// Begin a capture. Pushes a checkpoint to the capture scratch space.
     /// While a capture is active, all pushes route to the capture vec.
     pub fn begin_capture(&mut self) {
+        self.begin_capture_in(OpenText::String, TextOwner::HOST);
+    }
+
+    /// [`Self::begin_capture`] for a string or a tag in the story.
+    pub(crate) fn begin_capture_in(&mut self, kind: OpenText, owner: TextOwner) {
         self.capture_depth += 1;
         self.capture.push(OutputPart::Checkpoint);
+        self.open.push((kind, owner));
+    }
+
+    /// Whether any string, tag or fragment is unfinished.
+    pub(crate) fn has_open_text(&self) -> bool {
+        !self.open.is_empty()
+    }
+
+    /// The innermost unfinished text, if `owner` or a later call opened it.
+    pub(crate) fn open_text_of(&self, owner: TextOwner) -> Option<OpenText> {
+        let &(kind, opened_by) = self.open.last()?;
+        (opened_by >= owner).then_some(kind)
+    }
+
+    /// A divert left the innermost string or fragment: what it holds so far
+    /// is ordinary output after all (#3954).
+    pub(crate) fn release_open_text(&mut self) {
+        let Some((kind, _)) = self.open.pop() else {
+            return;
+        };
+        let (from, depth) = if kind == OpenText::Fragment {
+            self.fragment_pending_tags.pop();
+            (&mut self.fragment_capture, &mut self.fragment_depth)
+        } else {
+            (&mut self.capture, &mut self.capture_depth)
+        };
+        let start = from
+            .iter()
+            .rposition(|p| matches!(p, OutputPart::Checkpoint))
+            .unwrap_or(from.len());
+        let parts = from.split_off(start);
+        *depth = depth.saturating_sub(1);
+        if self.capture_depth == 0 && self.fragment_depth == 0 {
+            self.held_from.get_or_insert(self.transcript.len());
+        }
+        for part in parts {
+            match part {
+                OutputPart::Checkpoint => {}
+                OutputPart::Newline => self.push_newline(),
+                part => self.push_part(part),
+            }
+        }
+    }
+
+    /// Take the innermost capture or fragment off the list of open ones.
+    fn close_open_text(&mut self, fragment: bool) {
+        let is_it = |(kind, _): &(OpenText, TextOwner)| (*kind == OpenText::Fragment) == fragment;
+        if let Some(i) = self.open.iter().rposition(is_it) {
+            self.open.remove(i);
+        }
     }
 
     /// End the most recent capture: drain from the last checkpoint in the
@@ -1153,6 +1242,7 @@ impl OutputBuffer {
         let captured = &captured[1..];
 
         self.capture_depth = self.capture_depth.saturating_sub(1);
+        self.close_open_text(false);
 
         Some(resolve_parts(
             captured,
