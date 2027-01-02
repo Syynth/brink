@@ -11,7 +11,7 @@ use crate::compile::{CompileResult, DiagnosticJs};
 mod acceptance_gate;
 mod code_actions;
 mod completion;
-mod doc_handles;
+pub(crate) mod doc_handles;
 mod explain_match;
 mod fix_batch;
 mod folding;
@@ -27,7 +27,7 @@ mod perf_coverage;
 mod perf_probe;
 mod prose;
 mod refactor;
-mod spans;
+pub(crate) mod spans;
 mod story_graph;
 mod transform;
 pub(crate) mod utf16_index;
@@ -57,6 +57,22 @@ struct ProjectFile<'a> {
     /// `None` for a file that isn't part of a story, such as `brink.toml`.
     id: Option<brink_ir::FileId>,
     is_library: bool,
+}
+
+pub(crate) fn parse_dialogue_dialect(json: &str) -> Result<brink_ir::DialogueDialect, JsError> {
+    let invalid = |why: &dyn std::fmt::Display| JsError::new(&format!("invalid dialect: {why}"));
+    let dialect: brink_ir::DialogueDialect =
+        serde_json::from_str(json).map_err(|error| invalid(&error))?;
+    brink_ir::dialect::validate(&dialect).map_err(|errors| invalid(&format_args!("{errors:?}")))?;
+    brink_ir::ResolvedDialect::compile(&dialect).map_err(|error| invalid(&error))?;
+    Ok(dialect)
+}
+
+pub(crate) fn parse_language_dialect(value: &str) -> brink_db::Dialect {
+    match value {
+        "brink" => brink_db::Dialect::Brink,
+        _ => brink_db::Dialect::StrictInk,
+    }
 }
 
 /// The folder a file is in.
@@ -236,12 +252,7 @@ impl EditorSession {
     /// affects the runtime or analysis; consumed at query time by
     /// `line_contexts`/`line_contexts_doc`. Mirrors `set_host_manifest`.
     pub fn set_dialect(&mut self, json: &str) -> Result<(), JsError> {
-        let dialect: brink_ir::DialogueDialect = serde_json::from_str(json)
-            .map_err(|e| JsError::new(&format!("invalid dialect: {e}")))?;
-        brink_ir::dialect::validate(&dialect)
-            .map_err(|errs| JsError::new(&format!("invalid dialect: {errs:?}")))?;
-        brink_ir::ResolvedDialect::compile(&dialect)
-            .map_err(|e| JsError::new(&format!("invalid dialect: {e}")))?;
+        let dialect = parse_dialogue_dialect(json)?;
         self.apply([Change::Dialogue(Some(dialect))]);
         Ok(())
     }
@@ -314,10 +325,7 @@ impl EditorSession {
     /// the same: otherwise it is used, the difference is among
     /// [`Self::configured_warnings`], and nothing compiles (revised 2027-01-02).
     pub fn set_language_dialect(&mut self, value: &str) {
-        let dialect = match value {
-            "brink" => brink_db::Dialect::Brink,
-            _ => brink_db::Dialect::StrictInk,
-        };
+        let dialect = parse_language_dialect(value);
         self.change_overrides(|overrides| overrides.dialect = Some(dialect));
     }
 
@@ -950,17 +958,6 @@ impl EditorSession {
             }
         };
         problems.iter().map(to_js).collect()
-    }
-
-    /// Plain input write with NO eager analysis pull — the classifier
-    /// substrate's write path (`docs/editor-worker-spec.md` §4, W3): a
-    /// `ClassifierSession` must never pay (or warm) project analysis, so
-    /// its full-push fallback routes here instead of `update_file`, which
-    /// eagerly pulls the analysis bundle.
-    /// The per-segment classifier queries pull lex/parse/lower on read,
-    /// memoized — never the analysis composition.
-    pub(crate) fn write_source_no_analysis(&mut self, path: &str, source: &str) {
-        self.write(path, source.to_owned());
     }
 
     /// Filter a freshly computed `brink.toml`-driven warning set down to
@@ -3566,7 +3563,7 @@ mod tests {
         //
         // Note on this assertion's scope: the `LineElement`/nature
         // classification that decides machinery-vs-narrative comes from
-        // `IdeSession::projection`, which is already dialect-correct
+        // `ProjectDb::projection`, which is already dialect-correct
         // regardless of which CST `line_contexts` reads for its trivia
         // (block-comment) facet — `session.hir()`/`session.projection()`
         // dispatch on `is_native` independently (`lowered_query`). So this
@@ -3657,7 +3654,7 @@ mod tests {
         // ink arm it then had and rerunning both tests produced
         // byte-identical JSON output, then restored. That's expected, not a
         // gap this test can close: structural/machinery/narrative
-        // classification here is driven by `IdeSession::projection` (already
+        // classification here is driven by `ProjectDb::projection` (already
         // `is_native`-dispatched independently via `lowered_query`), and
         // `BLOCK_COMMENT` token ranges are lexer-level facts identical under
         // either grammar (`crate::trivia::mark_block_comment`'s doc — "no
@@ -4558,7 +4555,7 @@ mod tests {
     fn set_language_dialect_brink_suppresses_e051_in_background_analysis() {
         // #611: before this fix, `set_language_dialect` only updated the
         // bridge's local `dialect` field (consumed by completions/signature
-        // help) — the `IdeSession`'s background analysis pass never saw it,
+        // help) — the background analysis pass never saw it,
         // so a brink-dialect project kept showing spurious `E051`.
         let mut s = EditorSession::new();
         s.update_file("main.ink", BRINK_EXT_SRC);
@@ -4652,7 +4649,7 @@ mod tests {
     /// #660 counterpart: `types = strict` + `dialect = brink` turns on the
     /// Unknown-escape check (`E065`) — proving `set_type_policy` reaches the
     /// real strict-mode checks, not just the config-error path, and that
-    /// `compile_project` (which reads `IdeSession::analysis_options`) would
+    /// `compile_project` would
     /// see the same policy.
     #[test]
     fn set_type_policy_strict_with_brink_dialect_flags_e065() {
@@ -5208,7 +5205,7 @@ mod tests {
 
     /// A pattern-claiming handler declared inside the project's own
     /// correctly-configured conventions module must NOT be flagged `E169`.
-    /// Before issue #1880's fix, `IdeSession::analysis_options()` hardcoded
+    /// Before issue #1880's fix, the editor session's options hardcoded
     /// `conventions: None` regardless of what `apply_project_config` above
     /// resolved, and `conventions_confinement_diagnostics_query` (#2289)
     /// reads `None` as "no module configured at all" — a misconfiguration —
@@ -5302,7 +5299,7 @@ mod tests {
     /// The zero-handler sibling of the test above, called out explicitly by
     /// the #1880 review: `conventions_unconfigured_diagnostics` maps over
     /// `hir.claim_handlers`, so an empty set must still yield nothing now
-    /// that `IdeSession` actually carries whatever `[project] conventions`
+    /// that the session actually carries whatever `[project] conventions`
     /// says (or doesn't) — verified here rather than assumed, for the
     /// overwhelmingly common case of a project with no `@[convention]`
     /// handlers at all and no `conventions` key configured.
@@ -6678,12 +6675,11 @@ mod tests {
     // the checks on the COMPILE road ───────────────────────────────────
     //
     // `crates/internal/brink-ide/tests/integration/issue_2318_std_collision_survives_config_document.rs`
-    // already pins this fix on the ANALYSIS road (`IdeSession::snapshot` ->
-    // `analyze_with_modules`). But the issue's own reported diagnostics came
+    // pins this for the analysis. But the issue's own reported diagnostics came
     // from a different road: `packages/ink-editor/src/diagnostics.ts`'s
     // debounced-compile lint -> `document-sessions.ts:828` ->
     // `project-session.ts:218`'s `session.compileProject(entry)` ->
-    // `EditorSession::compile_project` -> `IdeSession::compile` ->
+    // `EditorSession::compile_project` -> `LiveProject::compile` ->
     // `brink-db`'s `symbol_index_query`. Both roads now ask `brink-db`'s
     // `file_checks`, so this pins the road that
     // otherwise has zero coverage — the exact fixture from

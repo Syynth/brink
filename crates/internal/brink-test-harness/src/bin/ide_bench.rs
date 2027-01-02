@@ -112,12 +112,12 @@ fn bench_init_curve(project: &BTreeMap<String, String>) {
 
         row(
             &format!("ide_init.analyze_each.files_{n:02}"),
-            "update_and_analyze per file (initialize() shape)",
+            "analysis after each file (initialize() shape)",
             &[each],
         );
         row(
             &format!("ide_init.analyze_once.files_{n:02}"),
-            "update_source per file + one analysis (counterfactual)",
+            "every file + one analysis (counterfactual)",
             &[once],
         );
     }
@@ -416,6 +416,7 @@ fn write(project: &mut LiveProject, path: &str, text: String) {
         path: path.to_owned(),
         found: Found::Text(text),
     }]);
+    project.load(|_| Found::Missing);
 }
 
 fn pull_analysis(project: &LiveProject) {

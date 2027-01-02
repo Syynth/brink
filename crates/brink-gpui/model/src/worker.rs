@@ -2659,9 +2659,10 @@ mod tests {
         assert_eq!(opened.entry.as_deref(), Some("game/start.ink"));
         assert_eq!(opened.config.expect("a config").path, "game/brink.toml");
         assert_eq!(analyze(&project, 1).diagnostics, BTreeMap::new());
+        // An included file comes before the one that includes it.
         assert_eq!(
             story_files(&project),
-            ["game/start.ink", "game/act/one.ink"]
+            ["game/act/one.ink", "game/start.ink"]
         );
     }
 

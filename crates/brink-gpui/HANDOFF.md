@@ -63,7 +63,7 @@ The three tiers of spec §2 all exist. 23 tests, all green.
 
 | crate | what it holds |
 |---|---|
-| `model/` | `worker.rs` (the `IdeSession` on its own thread), `tokens.rs` (per-segment paint cache), `query.rs` (hover/completions/symbols/inlays) |
+| `model/` | `worker.rs` (the `LiveProject` on its own thread), `tokens.rs` (per-segment paint cache), `query.rs` (hover/completions/symbols/inlays) |
 | `shell/` | `region.rs` (the ruled rail→dock mapping), `rail.rs`, `workspace.rs`, `tool_window.rs`, `editor_view.rs` (the two modes' root), `skin.rs` |
 | `app/` | `project.rs` (the mirror entity), `document.rs` (editor + highlighter + providers), `code_view.rs` (documents, tabs, the active file), `continuous.rs`, `binder.rs`, `problems.rs` (the studio's Problems view, ported — see its module doc for what is and is not), `main.rs` |
 
@@ -455,7 +455,7 @@ rendered, silently.
   panicked the analysis thread). `seed_edit` in `document.rs` pushes the
   editor's text ahead of every query; `query::clamp_offset` is the guard
   behind it. Keep both if you add a provider.
-- **Nothing in `app/` may touch an `IdeSession`.** The session is on the
+- **Nothing in `app/` may touch a `LiveProject`.** It is on the
   worker thread. Paint comes from `TokenCache`; everything else is a query.
 - **The shell must not depend on the feature crate.** That one-way edge is
   the reason the three-crate split exists.
@@ -469,7 +469,7 @@ rendered, silently.
 
 Useful work that needs none of gpui, in rough priority order:
 
-- Move the editor acceptance gate down onto `IdeSession` (the layering
+- Move the editor acceptance gate down onto `LiveProject` (the layering
   ruling's outstanding half).
 - Promote the scale/paint/incr benches into `brink-test-harness` so the
   spec's numbers are reproducible in CI rather than from a scratch directory.

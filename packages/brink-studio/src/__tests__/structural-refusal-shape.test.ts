@@ -792,8 +792,8 @@ const autoImportRefusals: Array<{ site: string; error: string; call: () => strin
  *  ships). Its shape was generated into the fixture by #2577 with no mock
  *  call site to check it against; `compile_project` (#2589) is that
  *  counterpart — the studio's real channel is `EditorSession::compile_project`
- *  (`crates/brink-web/src/editor/mod.rs`) -> `IdeSession::compile` ->
- *  `CompileEntryError::EntryNotFound`, and the mock's only reproducible
+ *  (`crates/brink-web/src/editor/mod.rs`) -> `LiveProject::compile` ->
+ *  `Blocked`, and the mock's only reproducible
  *  failure mode mirrors that: `entry` not resolving to a loaded file. */
 const compileRefusals: Array<{ site: string; error: string; call: () => string }> = [
   {

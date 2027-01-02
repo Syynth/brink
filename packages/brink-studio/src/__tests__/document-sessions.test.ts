@@ -916,7 +916,7 @@ describe("DocumentSessions", () => {
         h.documents.triggerCompile();
         await new Promise((r) => setTimeout(r, 0));
         expect(results).toEqual([
-          { ok: false, warnings: [], error: "entry file not found in session: ghost.ink" },
+          { ok: false, warnings: [], error: "there is no file `ghost.ink`" },
         ]);
       } finally {
         h.cleanup();

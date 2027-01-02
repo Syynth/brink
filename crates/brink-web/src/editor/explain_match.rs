@@ -266,19 +266,8 @@ fn line_containing(source: &str, offset: u32) -> (u32, &str) {
 mod tests {
     use super::EditorSession;
 
-    /// Fixture for the conventions-reaches-the-editor tests below. Until
-    /// issue #1880 landed, `brink_ide::session::IdeSession::analysis_options`
-    /// hardcoded `conventions: None` on every call, so
-    /// `self.project.db().conventions_projection()` — what
-    /// `explain_match_impl` reads — was **always empty** for every project
-    /// configured the only way an embedder can: `apply_project_config`/
-    /// `discover_project_config`. That blocked the *editor* path for
-    /// anything built on `ConventionsProjection` (the `E169` diagnostic
-    /// included) even though the query itself was already proven correct
-    /// against real project data at the `brink-db`/`brink-ir` layer
-    /// (`crates/internal/brink-db/tests/integration/issue_2111_conventions_projection.rs`,
-    /// `brink-source-info`'s own `explain` unit tests) — #1880 is what threads
-    /// the pointer the rest of the way through `IdeSession`.
+    /// Fixture for the tests that a project's `conventions` reach the editor
+    /// through `apply_project_config`/`discover_project_config` (#1880).
     const CONVENTIONS: &str = "\
 struct Cue {
   speaker: string,
@@ -658,7 +647,7 @@ flow main() {
     }
 
     /// Issue #2352's own reachability proof, through the real
-    /// `EditorSession` → `IdeSession` → `ProjectDb` road (not a hand-built
+    /// `EditorSession` → `LiveProject` → `ProjectDb` road (not a hand-built
     /// `ConventionsProjection::from_decls` unit test — those live in
     /// `brink-ir`, see `hir::types::conventions_projection_tests` and
     /// `brink-db`'s `issue_2111_conventions_projection.rs`). Before this

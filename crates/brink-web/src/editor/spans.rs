@@ -1,3 +1,4 @@
+use brink_db::ProjectDb;
 use wasm_bindgen::prelude::*;
 
 use super::{EditorSession, ViewContext};
@@ -59,54 +60,17 @@ impl EditorSession {
     /// across shift edits, changed exactly when a segment's content
     /// changes, ABA-safe.
     pub fn segment_manifest_doc(&self, doc: u32) -> String {
-        #[derive(serde::Serialize)]
-        struct EntryJs<'a> {
-            key: &'a str,
-            #[serde(rename = "ownedFrom")]
-            owned_from: u32,
+        match self.docs.get(&doc) {
+            Some(state) if state.view.is_none() => segment_manifest(self.project.db(), &state.path),
+            _ => "null".to_owned(),
         }
-        #[derive(serde::Serialize)]
-        struct ManifestJs<'a> {
-            #[serde(rename = "totalLines")]
-            total_lines: u32,
-            segments: Vec<EntryJs<'a>>,
-        }
-        let Some(state) = self.docs.get(&doc) else {
-            return "null".to_owned();
-        };
-        if state.view.is_some() {
-            return "null".to_owned();
-        }
-        let Some(file_id) = self.project.db().file_id(&state.path) else {
-            return "null".to_owned();
-        };
-        let Some((entries, total_lines)) = self.project.db().segment_manifest(file_id) else {
-            return "null".to_owned();
-        };
-        serde_json::to_string(&ManifestJs {
-            total_lines,
-            segments: entries
-                .iter()
-                .map(|(key, owned_from)| EntryJs {
-                    key,
-                    owned_from: *owned_from,
-                })
-                .collect(),
-        })
-        .unwrap_or_else(|_| "null".to_owned())
     }
 
     /// One manifest segment's owned line-context slice (#3064 option A);
     /// `"null"` for a stale key — re-fetch the manifest.
     pub fn segment_line_contexts_doc(&self, doc: u32, key: &str) -> String {
-        let Some(state) = self.docs.get(&doc) else {
-            return "null".to_owned();
-        };
-        let Some(file_id) = self.project.db().file_id(&state.path) else {
-            return "null".to_owned();
-        };
-        match self.project.db().segment_line_contexts_slice(file_id, key) {
-            Some(slice) => serde_json::to_string(&slice).unwrap_or_else(|_| "null".to_owned()),
+        match self.docs.get(&doc) {
+            Some(state) => segment_line_contexts(self.project.db(), &state.path, key),
             None => "null".to_owned(),
         }
     }
@@ -117,30 +81,10 @@ impl EditorSession {
     /// keystroke path's source while the deferred refresh fetches the
     /// refined slice.
     pub fn segment_semantic_tokens_fast_doc(&self, doc: u32, key: &str) -> String {
-        let Some(state) = self.docs.get(&doc) else {
-            return "null".to_owned();
-        };
-        let Some(file_id) = self.project.db().file_id(&state.path) else {
-            return "null".to_owned();
-        };
-        let Some(slice) = self
-            .project
-            .db()
-            .segment_semantic_tokens_slice_fast(file_id, key)
-        else {
-            return "null".to_owned();
-        };
-        let tokens: Vec<TokenJs> = slice
-            .iter()
-            .map(|t| TokenJs {
-                line: t.line,
-                start_char: t.start_char,
-                length: t.length,
-                token_type: t.token_type,
-                modifiers: t.modifiers,
-            })
-            .collect();
-        serde_json::to_string(&tokens).unwrap_or_else(|_| "null".to_owned())
+        match self.docs.get(&doc) {
+            Some(state) => segment_semantic_tokens_fast(self.project.db(), &state.path, key),
+            None => "null".to_owned(),
+        }
     }
 
     /// One manifest segment's owned semantic-token slice, token lines
@@ -160,17 +104,7 @@ impl EditorSession {
         else {
             return "null".to_owned();
         };
-        let tokens: Vec<TokenJs> = slice
-            .iter()
-            .map(|t| TokenJs {
-                line: t.line,
-                start_char: t.start_char,
-                length: t.length,
-                token_type: t.token_type,
-                modifiers: t.modifiers,
-            })
-            .collect();
-        serde_json::to_string(&tokens).unwrap_or_else(|_| "null".to_owned())
+        tokens_to_json(&slice)
     }
 }
 
@@ -333,6 +267,62 @@ impl EditorSession {
         serde_json::to_string(&HirProjectionJs { spans, lines })
             .unwrap_or_else(|_| EMPTY.to_owned())
     }
+}
+
+// What the classifier (`crate::classifier`) needs too. It has the text of one file
+// and no project.
+
+pub(crate) fn segment_manifest(db: &ProjectDb, path: &str) -> String {
+    #[derive(serde::Serialize)]
+    struct EntryJs<'a> {
+        key: &'a str,
+        #[serde(rename = "ownedFrom")]
+        owned_from: u32,
+    }
+    #[derive(serde::Serialize)]
+    struct ManifestJs<'a> {
+        #[serde(rename = "totalLines")]
+        total_lines: u32,
+        segments: Vec<EntryJs<'a>>,
+    }
+    let manifest = db.file_id(path).and_then(|id| db.segment_manifest(id));
+    let Some((entries, total_lines)) = manifest else {
+        return "null".to_owned();
+    };
+    let segments = entries.iter().map(|(key, owned_from)| EntryJs {
+        key,
+        owned_from: *owned_from,
+    });
+    serde_json::to_string(&ManifestJs {
+        total_lines,
+        segments: segments.collect(),
+    })
+    .unwrap_or_else(|_| "null".to_owned())
+}
+
+pub(crate) fn segment_line_contexts(db: &ProjectDb, path: &str, key: &str) -> String {
+    let id = db.file_id(path);
+    let slice = id.and_then(|id| db.segment_line_contexts_slice(id, key));
+    serde_json::to_string(&slice).unwrap_or_else(|_| "null".to_owned())
+}
+
+pub(crate) fn segment_semantic_tokens_fast(db: &ProjectDb, path: &str, key: &str) -> String {
+    let id = db.file_id(path);
+    match id.and_then(|id| db.segment_semantic_tokens_slice_fast(id, key)) {
+        Some(tokens) => tokens_to_json(&tokens),
+        None => "null".to_owned(),
+    }
+}
+
+fn tokens_to_json(tokens: &[brink_source_info::semantic_tokens::RawToken]) -> String {
+    let tokens = tokens.iter().map(|t| TokenJs {
+        line: t.line,
+        start_char: t.start_char,
+        length: t.length,
+        token_type: t.token_type,
+        modifiers: t.modifiers,
+    });
+    serde_json::to_string(&tokens.collect::<Vec<_>>()).unwrap_or_else(|_| "null".to_owned())
 }
 
 #[cfg(test)]

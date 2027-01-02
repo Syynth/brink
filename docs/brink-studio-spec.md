@@ -213,8 +213,8 @@ is hand-copied from the other:
   had no refusal path at all — until #2589 gave it one: `entry` not
   resolving to a loaded file, the one failure mode the mock (no compiler) can
   reproduce, mirroring the real `EditorSession::compile_project`
-  (`crates/brink-web/src/editor/mod.rs`) -> `IdeSession::compile` ->
-  `CompileEntryError::EntryNotFound` path. Regenerate with:
+  (`crates/brink-web/src/editor/mod.rs`) -> `LiveProject::compile` ->
+  `Blocked` path. Regenerate with:
 
   ```sh
   BRINK_BLESS_REFUSAL_SHAPES=1 cargo test -p brink-web --lib refusal_shape
@@ -340,8 +340,8 @@ was the fourth instance of the class (after #2583's invented serde message,
     nobody drives stays unpinned.
   - The literal scan only sees strings that exist **in this crate**. Many
     refusals — `stitch '...' not found in knot`, `source knot not found`,
-    `entry file not found in session:` — are `Some(e.to_string())` over
-    `brink-ide` error types, so there is no literal for the scan to find.
+    `there is no file` — are `Some(e.to_string())` over the error types of other
+    crates, so there is no literal for the scan to find.
     #2620 drove those instead, which is why they are pinned despite being
     invisible to the scan; but driving them is a per-site job with matching
     setup, not a scan, so the two mechanisms cover different sets and

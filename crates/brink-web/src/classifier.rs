@@ -8,29 +8,28 @@
 //! project-independent by construction) plus the config surface that
 //! affects classification (dialect, language dialect). Nothing else.
 //!
-//! **The exported surface IS the capability boundary** (spec §4.2):
-//! internally this wraps the full [`EditorSession`] (one engine, one set
-//! of query roads — slice/assembly parity with the project session comes
-//! by construction, pinned by the tests below), but no project method —
-//! analysis, diagnostics, compile, refactors, symbol queries — is
-//! exported, and the write paths deliberately never trigger an analysis
-//! pull (`write_source_no_analysis`; the delta ingress is update-only by
-//! design, #3100). If a keystroke-path consumer ever needs more than
-//! this surface, that is a design smell to surface, not a method to add
-//! here.
+//! **The exported surface IS the capability boundary** (spec §4.2): this
+//! holds the text of one file and no project, so it can't check, compile or
+//! look up a name. It answers from the same queries as [`EditorSession`]
+//! (pinned by the tests below), and never pulls an analysis (#3100). If a
+//! keystroke-path consumer ever needs more than this surface, that is a design
+//! smell to surface, not a method to add here.
+//!
+//! [`EditorSession`]: crate::EditorSession
 //!
 //! One classifier serves ONE document (`open` replaces it): the TS side
 //! creates one per mounted view slot, mirroring that view's edits.
 
+use brink_db::ProjectDb;
+use brink_environment::AnalysisOptions;
 use wasm_bindgen::prelude::*;
 
-use crate::editor::EditorSession;
+use crate::editor::{doc_handles, parse_dialogue_dialect, parse_language_dialect, spans};
 
 #[wasm_bindgen]
 pub struct ClassifierSession {
-    inner: EditorSession,
-    /// The one open document's handle id — `0` until `open` succeeds.
-    doc: u32,
+    db: ProjectDb,
+    /// The one open document. Empty until `open`.
     path: String,
 }
 
@@ -45,8 +44,7 @@ impl ClassifierSession {
     #[wasm_bindgen(constructor)]
     pub fn new() -> ClassifierSession {
         ClassifierSession {
-            inner: EditorSession::new(),
-            doc: 0,
+            db: ProjectDb::new(),
             path: String::new(),
         }
     }
@@ -55,74 +53,79 @@ impl ClassifierSession {
     /// extension picks the surface (`.ink` vs `.brink`), same as the full
     /// session. Returns false if the document could not be opened.
     pub fn open(&mut self, path: &str, source: &str) -> bool {
-        self.inner.write_source_no_analysis(path, source);
-        let doc = self.inner.open_document(path);
-        if doc == 0 {
+        if path.is_empty() {
             return false;
         }
-        if self.doc != 0 {
-            self.inner.close_document(self.doc);
+        if self.path != path {
+            self.db.remove_file(&self.path);
         }
-        self.doc = doc;
         path.clone_into(&mut self.path);
-        true
+        self.update_source(source)
     }
 
     /// Full-text push (the delta path's fallback). Never analyzes.
     pub fn update_source(&mut self, source: &str) -> bool {
-        if self.doc == 0 {
+        if self.path.is_empty() {
             return false;
         }
-        let path = self.path.clone();
-        self.inner.write_source_no_analysis(&path, source);
+        self.db.set_file(&self.path, source.to_owned());
         true
     }
 
     /// Bounded edit list (same wire shape as `apply_edits_document`,
     /// #3064 C1) against the open document. Never analyzes.
     pub fn apply_edits(&mut self, edits_json: &str) -> bool {
-        if self.doc == 0 {
-            return false;
+        let text = self
+            .db
+            .file_id(&self.path)
+            .and_then(|id| self.db.source(id));
+        match text.and_then(|text| doc_handles::apply_edits(text, edits_json)) {
+            Some(text) => self.update_source(&text),
+            None => false,
         }
-        self.inner.apply_edits_document(self.doc, edits_json)
     }
 
     /// The segment manifest for the open document — same wire shape as
     /// `segment_manifest_doc`, so the TS slice cache is shared code.
     pub fn segment_manifest(&self) -> String {
-        self.inner.segment_manifest_doc(self.doc)
+        spans::segment_manifest(&self.db, &self.path)
     }
 
     /// One segment's owned line contexts (segment-relative lines).
     pub fn segment_line_contexts(&self, key: &str) -> String {
-        self.inner.segment_line_contexts_doc(self.doc, key)
+        spans::segment_line_contexts(&self.db, &self.path, key)
     }
 
     /// One segment's classifier tokens (project-independent; lines
     /// relative to the segment's owned range).
     pub fn segment_semantic_tokens_fast(&self, key: &str) -> String {
-        self.inner.segment_semantic_tokens_fast_doc(self.doc, key)
+        spans::segment_semantic_tokens_fast(&self.db, &self.path, key)
     }
 
     /// The dialogue dialect (at-cue presets change line classes) — pushed
     /// by the same TS code path that pushes it to the project session.
     pub fn set_dialect(&mut self, json: &str) -> Result<(), JsError> {
-        self.inner.set_dialect(json)
+        self.db.set_dialect(Some(parse_dialogue_dialect(json)?));
+        Ok(())
     }
 
     pub fn clear_dialect(&mut self) {
-        self.inner.clear_dialect();
+        self.db.set_dialect(None);
     }
 
     /// The compiler surface dialect (`"brink"` | `"strict-ink"`).
     pub fn set_language_dialect(&mut self, value: &str) {
-        self.inner.set_language_dialect(value);
+        self.db.set_analysis_options(AnalysisOptions {
+            dialect: parse_language_dialect(value),
+            ..AnalysisOptions::default()
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor::EditorSession;
 
     const INK_SOURCE: &str =
         "=== start ===\nHello there.\n* [A choice] -> DONE\n=== second ===\nMore text.\n-> DONE\n";

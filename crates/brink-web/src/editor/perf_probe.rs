@@ -192,10 +192,8 @@ fn measure(label: &str, rel: &str) {
     );
 
     // #2885: does salsa memoization survive between two compiles with no
-    // edit in between? `IdeSession::compile` writes `set_analysis_options`
-    // unconditionally; if that write is what dirties the db, the second
-    // compile costs the same as the first and every editor compile is
-    // cold-priced.
+    // edit in between? If not, the second compile costs the same as the first
+    // and every editor compile is cold-priced.
     let probe = session.perf_compile_probe("story.ink");
     println!("  back-to-back compile, no edit between [first_ms, second_ms]: {probe}");
 

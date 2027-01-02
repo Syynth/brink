@@ -1801,7 +1801,7 @@ mod tests {
         write(
             &mut d.project,
             "main.ink",
-            &"-> top\n=== top ===\nOne.\n* [A]\n  Aa.\n  -> END\n",
+            "-> top\n=== top ===\nOne.\n* [A]\n  Aa.\n  -> END\n",
         );
         let reloaded = d.go(PlayCommand::Reload);
         let replay = reloaded.reloaded.clone().expect("replayed");
@@ -1823,7 +1823,7 @@ mod tests {
         write(
             &mut d.project,
             "main.ink",
-            &"-> nowhere\n=== top ===\nOne.\n",
+            "-> nowhere\n=== top ===\nOne.\n",
         );
         let reloaded = d.go(PlayCommand::Reload);
         assert!(reloaded.reloaded.is_none(), "{reloaded:?}");

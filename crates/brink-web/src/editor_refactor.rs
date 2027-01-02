@@ -2128,7 +2128,7 @@ Mirrored by packages/brink-studio/src/__tests__/structural-refusal-shape.test.ts
     /// `error_json("…")` / `dir_error_json("…")` call, and the literal in an
     /// `error: Some("…".to_owned())` struct field. Deliberately literal-only —
     /// a message built from a lower-layer error (`Some(e.to_string())`, e.g.
-    /// `brink-ide`'s `entry file not found in session: {0}`) has no string in
+    /// `brink-db`'s `there is no file`) has no string in
     /// this crate to find, and pretending otherwise is how a scan starts
     /// looking more complete than it is.
     fn refusal_message_literals_in(text: &str) -> Vec<String> {

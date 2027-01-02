@@ -5,8 +5,8 @@
 //! cell has no way to tell anyone it changed. Panels observe this instead
 //! and re-render themselves.
 //!
-//! Nothing here holds an `IdeSession`, a `ProjectDb`, or anything borrowing
-//! either: the session lives on the worker thread, and what arrives is plain
+//! Nothing here holds a `LiveProject`, a `ProjectDb`, or anything borrowing
+//! either: the project lives on the worker thread, and what arrives is plain
 //! data (`docs/gpui-studio-spec.md` §3.3).
 
 use std::collections::{BTreeMap, BTreeSet};

@@ -9,9 +9,8 @@ layer over existing functions.
 ## Conventions (apply to every command)
 
 ### Workspace
-Most operations need the whole project, not one file. Every command builds an
-`IdeSession` from an **entry `.ink`** and resolves `INCLUDE`s, exactly like
-`brink compile`:
+Most operations need the whole project, not one file. Every command opens one
+from an **entry file**, exactly like `brink compile`:
 
 ```
 brink ide <cmd> [--entry main.ink] [--file extra.ink ...] ...

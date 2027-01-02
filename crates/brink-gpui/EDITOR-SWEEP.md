@@ -123,7 +123,7 @@ The 42% marked plumbing is not work to redo — much of it is work that
 - `worker/` (4 modules), `deferred-refresh.ts`, `idle-schedule.ts`,
   `perf/wasm-proxy.ts` — the async session facade, the worker transport, and
   the scheduling that exists because analysis must not block the main
-  thread across a wasm boundary. Natively, `IdeSession` is a direct call at
+  thread across a wasm boundary. Natively, the project is a direct call at
   **1.14 ms p50** (round 1). Most of this machinery has no reason to exist.
 - `document-sessions.ts` (1,893) + `document-handle.ts` (646) — per-view
   wasm document handles and their lifecycle. Native code holds a `FileId`.

@@ -7,7 +7,7 @@
 //! against *itself*, so a second tab is a second entity and nothing has to
 //! agree about which file is current.
 //!
-//! Nothing in this file touches an `IdeSession`. Paint comes from the
+//! Nothing in this file touches a `LiveProject`. Paint comes from the
 //! per-segment [`TokenCache`]; everything else is a worker query.
 
 use std::ops::Range;

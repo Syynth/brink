@@ -1951,7 +1951,7 @@ mod tests {
         write(
             &mut project,
             "main.ink",
-            &"EXTERNAL tint(c)\n=== start ===\n~ tint(\"#ff0000\")\n-> DONE\n",
+            "EXTERNAL tint(c)\n=== start ===\n~ tint(\"#ff0000\")\n-> DONE\n",
         );
         // With no manifest, nothing says `c` is a colour — so there is no
         // swatch to draw, however the literal is written.
@@ -2000,7 +2000,7 @@ mod tests {
         write(
             &mut project,
             "code.brink",
-            &"extern tint(c)\nfn go() {\n  tint(\"#00ff00\");\n}\n",
+            "extern tint(c)\nfn go() {\n  tint(\"#00ff00\");\n}\n",
         );
         let colours = document_colors(&project, "code.brink");
         assert_eq!(colours.len(), 1, "{colours:?}");
@@ -2214,14 +2214,14 @@ mod tests {
         write(
             &mut project,
             "story.ink",
-            &"INCLUDE acts/one.ink\nINCLUDE acts/two.ink\n-> one\n",
+            "INCLUDE acts/one.ink\nINCLUDE acts/two.ink\n-> one\n",
         );
         write(
             &mut project,
             "acts/one.ink",
-            &"INCLUDE acts/two.ink\n=== one ===\nOne.\n-> two\n",
+            "INCLUDE acts/two.ink\n=== one ===\nOne.\n-> two\n",
         );
-        write(&mut project, "acts/two.ink", &"=== two ===\nTwo.\n-> END\n");
+        write(&mut project, "acts/two.ink", "=== two ===\nTwo.\n-> END\n");
 
         let MoveOutcome::Plan(plan) = move_file(&project, "acts/two.ink", "acts/2.ink") else {
             panic!("the file move refused");
@@ -2275,7 +2275,7 @@ mod tests {
         write(
             &mut project,
             "main.ink",
-            &"-> harbour\n=== harbour ===\nThe boats.\n- (dock) The pier.\n= night_watch\n* (oath) [Promise] Kept.\n-> END\n=== function twice(x) ===\n~ return x * 2\n",
+            "-> harbour\n=== harbour ===\nThe boats.\n- (dock) The pier.\n= night_watch\n* (oath) [Promise] Kept.\n-> END\n=== function twice(x) ===\n~ return x * 2\n",
         );
         let mut found: Vec<(GoToKind, String, u32)> = go_to_index(&project)
             .into_iter()

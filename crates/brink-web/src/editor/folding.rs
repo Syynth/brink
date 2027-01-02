@@ -63,7 +63,7 @@ impl EditorSession {
         // registered dialect's declared `nature` (#368) flows into the fold
         // computation exactly as it flows into `line_contexts`. Gated (#479):
         // only hosts that opt in via `set_fold_runs_enabled` pay for it.
-        // `IdeSession::line_contexts` reads the file with its own language's
+        // `ProjectDb::line_contexts` reads the file with its own language's
         // parser (#2291).
         if self.fold_runs_enabled {
             // #3064 B5: the per-line classification comes from the

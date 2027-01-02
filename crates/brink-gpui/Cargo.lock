@@ -773,19 +773,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "brink-driver"
-version = "0.0.18"
-dependencies = [
- "brink-analyzer",
- "brink-db",
- "brink-ir",
- "brink-project-config",
- "brink-source-tree",
- "thiserror 2.0.20",
- "tracing",
-]
-
-[[package]]
 name = "brink-environment"
 version = "0.0.18"
 dependencies = [
@@ -838,7 +825,6 @@ dependencies = [
  "async-channel",
  "brink-analyzer",
  "brink-db",
- "brink-driver",
  "brink-gpui-model",
  "brink-gpui-shell",
  "brink-ide",
