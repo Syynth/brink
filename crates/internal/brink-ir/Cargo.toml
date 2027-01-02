@@ -23,8 +23,9 @@ thiserror.workspace = true
 regex.workspace = true
 
 [dev-dependencies]
-brink-syntax = { workspace = true }
-brink-syntax-native = { workspace = true }
+# No version, or a release stops here: scripts/check-release-order.mjs.
+brink-syntax = { path = "../brink-syntax" }
+brink-syntax-native = { path = "../brink-syntax-native" }
 brink-frontend-ink = { path = "../brink-frontend-ink" }
 brink-frontend-native = { path = "../brink-frontend-native" }
 brink-analyzer = { path = "../brink-analyzer" }

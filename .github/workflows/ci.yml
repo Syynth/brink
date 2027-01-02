@@ -513,6 +513,11 @@ jobs:
             exit 1
           fi
 
+      - name: Crates can be published one after the other
+        id: release_order
+        if: '!cancelled()'
+        run: node scripts/check-release-order.mjs
+
       # #2080 review finding: `brink-environment` embeds
       # `std/conventions/screenplay.brink` via `include_str!(concat!(
       # env!("CARGO_MANIFEST_DIR"), ...))`. `include_str!` cannot reach
