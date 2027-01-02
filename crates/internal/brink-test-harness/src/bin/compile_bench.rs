@@ -9,39 +9,13 @@
 //! 2. **Studio-scale synthetic project, cold** — a deterministically generated
 //!    50-file × 20-knot project compiled from memory via
 //!    `brink_compiler::compile`.
-//! 3. **Warm recompile after a one-line edit** — a persistent `ProjectDb`
-//!    (the same db `brink-lsp` and `brink-ide` keep alive across edits) driven
-//!    through the exact stage sequence of `brink-compiler`'s driver, with
-//!    `update_file` (per-knot HIR cache) replacing discovery. This is the
-//!    incremental layer that exists *today*; phase 0 replaces it.
-//! 4. **Per-stage breakdown** for the synthetic project, cold and warm:
-//!    parse+HIR / analyze / diagnostics / LIR / codegen, timed at the same
-//!    seams the production driver already has.
-//! 5. **Warm recompile under `types = strict`** (issue #632 / FG-3): the
-//!    same one-line-edit warm loop as (3), but with `dialect = brink` +
-//!    `types = strict` set on the persistent db before the edit loop —
-//!    TM-3 (#619, PR #656) wired `finish_analysis` to run `strict::check` +
-//!    `annotations::mismatches` through the memoized `type_inference_query`
-//!    under this policy, so this is FG-3's first slice with a *measurable*
-//!    warm-path consumer: `analysis_query`'s decomposition (per-file
-//!    `validate`/`dialect_gate`/annotation-content contributors, split off from the
-//!    whole-project passes) should keep this row from scaling with project
-//!    size the way the pre-FG-3 bundled `analysis_query` did. Reported
-//!    alongside (3)'s gradual-mode numbers as the before/after comparison
-//!    the issue asks for — same project shape, same edit, only the
-//!    `AnalysisOptions` differ.
-//! 6. **`ProjectDb`-driven incremental recompile** (issue #838, FG-4
-//!    follow-up): (3)/(5) drive `brink_driver::Driver`, which calls
-//!    `brink_ir::lir::lower_to_program` directly — the legacy one-shot path
-//!    that bypasses the salsa `ProjectDb` per-knot chunk memos FG-4d (#837)
-//!    added. This row drives `brink_db::ProjectDb` directly instead (open
-//!    project → pull `story_data()` → single-knot body edit → re-pull),
-//!    exercising `story_data_query` → `lir_lowering_query`'s per-knot
-//!    `lir_knot_chunk_query` memos for real. Fixed at
-//!    [`PROJECTDB_WARM_RUNS`] runs regardless of `--runs` — the "10-run
-//!    protocol" #672 lane E calls for so this row is conclusive on its own.
-//! 7. **Diagnostic-heavy synthetic project** (issue #663, Wave-22
-//!    reconciliation follow-up to FG-3 / PR #661): (2)-(6)'s project has no
+//! 3. **Warm recompile after a one-line edit** — an open `LiveProject`, as
+//!    every program keeps one, gets a one-line edit and is asked for its
+//!    problems and then for the compiled story.
+//! 4. **The same under `types = strict`**, which adds type inference.
+//!
+//! 5. **Diagnostic-heavy synthetic project** (issue #663, Wave-22
+//!    reconciliation follow-up to FG-3 / PR #661): (2)-(4)'s project has no
 //!    brink-extension syntax, no annotation content, and almost no
 //!    diagnostics, so `validate`/`dialect_gate`/`annotations::check`'s
 //!    per-file contributor split (FG-3) is only proven by pointer-identity
@@ -59,18 +33,18 @@
 //!    walk. E033/E034 are warnings (never block compilation); the
 //!    extension constructs and annotations are only `E051` errors under
 //!    `StrictInk` — so this project compiles clean under `Dialect::Brink`
-//!    (rows 7a/7b/7c below) and is reused, unmodified, as the "both
-//!    dialects" comparison under `Dialect::StrictInk` (row 7d) — that leg
-//!    is necessarily analyze-only (no LIR/codegen): a strict-ink project
+//!    (the `diag_cold` and `diag_warm` rows) and is reused, unmodified, as the "both
+//!    dialects" comparison under `Dialect::StrictInk` (`diag_strict_ink`) — that leg
+//!    only lists the problems: a strict-ink project
 //!    with brink-extension content is *supposed* to fail compilation there,
-//!    which is exactly the point (real `E051`s, not zero). Row 7e is a
+//!    which is exactly the point (real `E051`s, not zero). `diag_unknown_annotations` is a
 //!    small dedicated fixture with deliberately unrecognized annotation
-//!    names, kept separate from 7a-7d's project because it must produce
+//!    names, kept separate from that project because it must produce
 //!    real `E061`s (an error), which would otherwise break that project's
 //!    "compiles clean" invariant.
 //!
-//! 8. **`ProjectDb` stage profile** (issue #460): (6) reports the warm
-//!    `story_data()` re-pull as one opaque number, so it cannot say *where*
+//! 6. **`ProjectDb` stage profile** (issue #460): (3) reports the warm
+//!    compile as one number, so it cannot say *where*
 //!    a recompile's time goes. [`bench_projectdb_stage_profile`] splits both
 //!    the cold and the warm pull along the query graph's own layer
 //!    boundaries — resolutions / prelude / per-knot chunks / diagnostics /
@@ -97,10 +71,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use brink_db::ProjectDb;
-use brink_db::{AnalysisOptions, Dialect, TypePolicy};
-use brink_driver::Driver;
+use brink_compiler::{DiagnosticCode, Dialect, OptionOverrides, TypePolicy};
+use brink_db::{Change, LiveProject, ProjectDb};
 use brink_ir::FileId;
+use brink_source_tree::InMemory;
 
 const DEFAULT_RUNS: usize = 5;
 
@@ -111,9 +85,7 @@ const SYN_KNOTS: usize = 20;
 const EDIT_FILE: usize = 25;
 const EDIT_KNOT: usize = 10;
 
-/// Run count for [`bench_synthetic_warm_projectdb`] (#838), fixed
-/// independent of `--runs` — the "10-run protocol" #672 lane E calls for
-/// ("... so rows ... get conclusive answers") applied to this new row.
+/// Run count for [`bench_projectdb_stage_profile`], whatever `--runs` says.
 const PROJECTDB_WARM_RUNS: usize = 10;
 
 /// Every `DIAG_FN_STRIDE`th file in [`generate_diag_project`] gets one extra
@@ -140,19 +112,49 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     verify_synthetic_compiles(&project)?;
 
     bench_synthetic_cold(&project, &stats, runs)?;
-    bench_synthetic_stages_cold(&project, runs);
-    bench_synthetic_warm(&project, runs)?;
-    bench_synthetic_warm_strict(&project, runs)?;
-    bench_synthetic_warm_projectdb(&project)?;
+    let synthetic = |name, options, first_edit| WarmEdits {
+        name,
+        main: "main.ink",
+        options,
+        edited_file: format!("file_{EDIT_FILE:02}.ink"),
+        edit: generate_file,
+        first_edit,
+    };
+    synthetic("synthetic_warm", OptionOverrides::default(), 1).run(&project, runs)?;
+    let strict = brink_options(Some(TypePolicy::Strict));
+    synthetic("synthetic_warm_strict", strict.clone(), 1000).run(&project, runs)?;
     bench_projectdb_stage_profile(&project)?;
 
     let diag_project = generate_diag_project();
     verify_diag_compiles(&diag_project)?;
     bench_diag_cold(&diag_project, runs)?;
-    bench_diag_warm(&diag_project, runs)?;
-    bench_diag_warm_strict(&diag_project, runs)?;
-    bench_diag_dialect_gate_strict(&diag_project, runs)?;
-    bench_diag_unknown_annotations(runs)?;
+    let diag = |name, options, first_edit| WarmEdits {
+        name,
+        main: "diag_main.ink",
+        options,
+        edited_file: format!("diag_file_{EDIT_FILE:02}.ink"),
+        edit: generate_diag_file,
+        first_edit,
+    };
+    let brink = brink_options(None);
+    diag("diag_warm", brink.clone(), 3000).run(&diag_project, runs)?;
+    diag("diag_warm_strict", strict, 4000).run(&diag_project, runs)?;
+    bench_problems_cold(
+        "diag_strict_ink",
+        &diag_project,
+        "diag_main.ink",
+        &OptionOverrides::default(),
+        DiagnosticCode::E051,
+        runs,
+    )?;
+    bench_problems_cold(
+        "diag_unknown_annotations",
+        &generate_unknown_annotation_project(),
+        "unknown_annotations.ink",
+        &brink,
+        DiagnosticCode::E061,
+        runs,
+    )?;
 
     Ok(())
 }
@@ -520,433 +522,85 @@ fn bench_synthetic_cold(
     Ok(())
 }
 
-// ── Stage timings via the production driver's own seams ──────────────
+// ── 3 and 4. Warm recompile after a one-line edit ─────────────────────
 
-struct StageMs {
-    parse_hir: f64,
-    analyze: f64,
-    diagnostics: f64,
-    lir_lower: f64,
-    codegen: f64,
-}
-
-impl StageMs {
-    fn total(&self) -> f64 {
-        self.parse_hir + self.analyze + self.diagnostics + self.lir_lower + self.codegen
+/// Settings with the brink dialect, and `types` if given.
+fn brink_options(types: Option<TypePolicy>) -> OptionOverrides {
+    OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        types,
+        ..OptionOverrides::default()
     }
 }
 
-/// Run analysis → diagnostics → LIR → codegen on an already-populated driver,
-/// timing each stage. This is exactly the sequence of
-/// `brink-compiler/src/driver.rs::compile_lir` after discovery (including the
-/// `AnalysisResult` clone the production path performs).
-fn staged_back_half(driver: &mut Driver, entry: FileId) -> Result<StageMs, String> {
-    let start = Instant::now();
-    let analysis = driver.analyze().clone();
-    let analyze = ms(start);
-
-    let start = Instant::now();
-    let report = driver.collect_diagnostics(&analysis, Some(entry));
-    let diagnostics = ms(start);
-    if !report.errors.is_empty() {
-        return Err(format!(
-            "unexpected compile errors during staged run: {} error(s)",
-            report.errors.len()
-        ));
-    }
-
-    let start = Instant::now();
-    let (files, file_paths) = driver.lir_inputs(entry);
-    let (program, _lir_warnings) = brink_ir::lir::lower_to_program(
-        &files,
-        &analysis.index,
-        &analysis.resolutions,
-        &file_paths,
-    );
-    let Some(program) = program else {
-        return Err(
-            "unexpected LIR lowering failure during staged run: residual-extension backstop \
-             fired (E053) — a T1b brink-extension HIR node reached LIR lowering"
-                .to_string(),
-        );
-    };
-    let lir_lower = ms(start);
-
-    let start = Instant::now();
-    let data = brink_codegen_inkb::emit(&program)
-        .map_err(|e| format!("unexpected codegen failure during staged run: {e}"))?;
-    let codegen = ms(start);
-    // Keep the output alive to here so codegen cannot be optimized out.
-    std::hint::black_box(&data);
-
-    Ok(StageMs {
-        parse_hir: 0.0,
-        analyze,
-        diagnostics,
-        lir_lower,
-        codegen,
-    })
-}
-
-fn bench_synthetic_stages_cold(project: &BTreeMap<String, String>, runs: usize) {
-    let mut parse_hir = Vec::with_capacity(runs);
-    let mut analyze = Vec::with_capacity(runs);
-    let mut diagnostics = Vec::with_capacity(runs);
-    let mut lir_lower = Vec::with_capacity(runs);
-    let mut codegen = Vec::with_capacity(runs);
-    let mut totals = Vec::with_capacity(runs);
-
-    for _ in 0..runs {
-        let mut driver = Driver::new();
-
-        let start = Instant::now();
-        if driver.discover("main.ink", read_from(project)).is_err() {
-            // verify_synthetic_compiles already proved this compiles.
-            return;
-        }
-        let discover_ms = ms(start);
-
-        let Some(entry) = driver.db().file_id("main.ink") else {
-            return;
-        };
-        let Ok(mut stages) = staged_back_half(&mut driver, entry) else {
-            return;
-        };
-        stages.parse_hir = discover_ms;
-
-        parse_hir.push(stages.parse_hir);
-        analyze.push(stages.analyze);
-        diagnostics.push(stages.diagnostics);
-        lir_lower.push(stages.lir_lower);
-        codegen.push(stages.codegen);
-        totals.push(stages.total());
-    }
-
-    row(
-        "synthetic_cold.stage.parse_hir",
-        "discover: read+parse+lower HIR",
-        &parse_hir,
-    );
-    row(
-        "synthetic_cold.stage.analyze",
-        "cross-file analysis (+result clone)",
-        &analyze,
-    );
-    row(
-        "synthetic_cold.stage.diagnostics",
-        "collect+partition diagnostics",
-        &diagnostics,
-    );
-    row(
-        "synthetic_cold.stage.lir_lower",
-        "HIR normalize + LIR lowering",
-        &lir_lower,
-    );
-    row(
-        "synthetic_cold.stage.codegen",
-        "LIR -> StoryData emit",
-        &codegen,
-    );
-    row("synthetic_cold.stage.total", "sum of stages", &totals);
-}
-
-// ── 3. Warm recompile after a one-line edit ──────────────────────────
-
-/// Warm path: one persistent `ProjectDb`, as a `LiveProject` keeps alive across
-/// edits, re-driven through the production compile stages after `update_file` applies a one-line edit.
-///
-/// `update_file` is today's entire incremental layer: it re-parses the edited
-/// file and re-lowers only its changed knots (green-node identity diff).
-/// Everything downstream — analysis, LIR, codegen — recomputes from scratch;
-/// see `docs/compile-time-profile-findings.md` for what that costs and why
-/// the per-container/symbolic-ref split (slice C / #460) stays deferred.
-///
-/// Reported rows:
-/// - `update_file` — the per-knot-cached re-parse/re-lower of one file
-/// - `reanalyze_ide` — `update_file` + analyze: what
-///   an editor does per edit
-/// - `full_recompile` — all stages through codegen: a warm "rebuild
-///   `StoryData`" as a studio play-after-edit would do
-fn bench_synthetic_warm(project: &BTreeMap<String, String>, runs: usize) -> Result<(), String> {
-    // Populate the persistent db once (untimed) via real discovery.
-    let mut driver = Driver::new();
-    driver
-        .discover("main.ink", read_from(project))
-        .map_err(|e| format!("warm setup discovery failed: {e}"))?;
-    let entry = driver
-        .db()
-        .file_id("main.ink")
-        .ok_or_else(|| "warm setup: main.ink missing after discovery".to_string())?;
-    let mut db = driver.into_db();
-
-    let edit_path = format!("file_{EDIT_FILE:02}.ink");
-    let mut update = Vec::with_capacity(runs);
-    let mut reanalyze = Vec::with_capacity(runs);
-    let mut analyze = Vec::with_capacity(runs);
-    let mut diagnostics = Vec::with_capacity(runs);
-    let mut lir_lower = Vec::with_capacity(runs);
-    let mut codegen = Vec::with_capacity(runs);
-    let mut full = Vec::with_capacity(runs);
-
-    let mut revision: u64 = 0;
-    for _ in 0..runs {
-        // Each iteration applies a *different* one-line edit so the timed
-        // update always sees changed content.
-        revision += 1;
-        let edited = generate_file(EDIT_FILE, revision);
-        let mut d = Driver::from_db(db);
-
-        let start = Instant::now();
-        d.db_mut().update_file(&edit_path, edited);
-        let update_ms = ms(start);
-
-        let stages = staged_back_half(&mut d, entry)?;
-
-        update.push(update_ms);
-        analyze.push(stages.analyze);
-        diagnostics.push(stages.diagnostics);
-        lir_lower.push(stages.lir_lower);
-        codegen.push(stages.codegen);
-        reanalyze.push(update_ms + stages.analyze);
-        full.push(update_ms + stages.total());
-
-        db = d.into_db();
-    }
-
-    row(
-        "synthetic_warm.update_file",
-        "1-line edit, per-knot HIR cache",
-        &update,
-    );
-    row(
-        "synthetic_warm.reanalyze_ide",
-        "update_file + analyze (an edit in an editor)",
-        &reanalyze,
-    );
-    row(
-        "synthetic_warm.stage.analyze",
-        "cross-file analysis (+result clone)",
-        &analyze,
-    );
-    row(
-        "synthetic_warm.stage.diagnostics",
-        "collect+partition diagnostics",
-        &diagnostics,
-    );
-    row(
-        "synthetic_warm.stage.lir_lower",
-        "HIR normalize + LIR lowering",
-        &lir_lower,
-    );
-    row(
-        "synthetic_warm.stage.codegen",
-        "LIR -> StoryData emit",
-        &codegen,
-    );
-    row(
-        "synthetic_warm.full_recompile",
-        "update_file .. codegen (StoryData)",
-        &full,
-    );
-    Ok(())
-}
-
-// ── 5. Warm recompile under types = strict (issue #632 / FG-3) ────────
-
-/// Same warm one-line-edit loop as [`bench_synthetic_warm`], but with
-/// `dialect = brink` + `types = strict` set on the persistent db before the
-/// edit loop starts — the before/after comparison the issue requires,
-/// isolating the `AnalysisOptions` policy as the only variable (same
-/// synthetic project, same edit, same stage seams). The generated project
-/// has no knot params/temps/function-return annotations, so strict mode's
-/// escape checks (`E065`/`E066`) find nothing to flag and the project still
-/// compiles clean — this measures the *cost* of running the strict path,
-/// not a diagnostics-heavy detour.
-///
-/// TM-3 (#619, PR #656) is the "real consumer" this issue names: under
-/// `types = strict`, `finish_analysis` runs `strict::check` +
-/// `annotations::mismatches` via the memoized `type_inference_query`, so
-/// `reanalyze_ide_strict` is the row that shows whether the FG-3
-/// decomposition (per-file `validate`/`dialect_gate`/annotation-content
-/// contributors, split off from the whole-project passes `analysis_query`
-/// used to bundle them with) keeps a one-file edit's cost from scaling with
-/// the other `SYN_FILES - 1` untouched files.
-fn bench_synthetic_warm_strict(
+/// Open a project held in memory.
+fn open(
     project: &BTreeMap<String, String>,
-    runs: usize,
-) -> Result<(), String> {
-    let mut driver = Driver::new();
-    driver
-        .discover("main.ink", read_from(project))
-        .map_err(|e| format!("warm setup discovery failed: {e}"))?;
-    let entry = driver
-        .db()
-        .file_id("main.ink")
-        .ok_or_else(|| "warm setup: main.ink missing after discovery".to_string())?;
-    driver.set_analysis_options(AnalysisOptions {
-        dialect: Dialect::Brink,
-        types: Some(TypePolicy::Strict),
-        ..AnalysisOptions::default()
-    });
-    let mut db = driver.into_db();
-
-    let edit_path = format!("file_{EDIT_FILE:02}.ink");
-    let mut update = Vec::with_capacity(runs);
-    let mut reanalyze = Vec::with_capacity(runs);
-    let mut analyze = Vec::with_capacity(runs);
-    let mut diagnostics = Vec::with_capacity(runs);
-    let mut full = Vec::with_capacity(runs);
-
-    // Offset the revision counter from `bench_synthetic_warm`'s so both
-    // benches never happen to compare identical edit content.
-    let mut revision: u64 = 1000;
-    for _ in 0..runs {
-        revision += 1;
-        let edited = generate_file(EDIT_FILE, revision);
-        let mut d = Driver::from_db(db);
-
-        let start = Instant::now();
-        d.db_mut().update_file(&edit_path, edited);
-        let update_ms = ms(start);
-
-        let stages = staged_back_half(&mut d, entry)?;
-
-        update.push(update_ms);
-        analyze.push(stages.analyze);
-        diagnostics.push(stages.diagnostics);
-        reanalyze.push(update_ms + stages.analyze);
-        full.push(update_ms + stages.total());
-
-        db = d.into_db();
-    }
-
-    row(
-        "synthetic_warm_strict.update_file",
-        "1-line edit, per-knot HIR cache",
-        &update,
-    );
-    row(
-        "synthetic_warm_strict.reanalyze_ide",
-        "update_file + analyze, types=strict",
-        &reanalyze,
-    );
-    row(
-        "synthetic_warm_strict.stage.analyze",
-        "cross-file analysis incl. strict::check",
-        &analyze,
-    );
-    row(
-        "synthetic_warm_strict.stage.diagnostics",
-        "collect+partition diagnostics",
-        &diagnostics,
-    );
-    row(
-        "synthetic_warm_strict.full_recompile",
-        "update_file .. codegen (StoryData)",
-        &full,
-    );
-    Ok(())
+    main: &str,
+    options: &OptionOverrides,
+) -> Result<LiveProject, String> {
+    let files = InMemory::new(project.clone());
+    brink_compiler::project::open(&files, main, options).map_err(|e| format!("open {main}: {e}"))
 }
 
-// ── 6. ProjectDb-driven incremental recompile (issue #838) ────────────
+/// A one-line edit to an open project, again and again.
+struct WarmEdits<'a> {
+    /// The start of the rows' names.
+    name: &'a str,
+    main: &'a str,
+    options: OptionOverrides,
+    edited_file: String,
+    /// The file's text after the edit with this number.
+    edit: fn(usize, u64) -> String,
+    /// The number of the first edit, so that no two benchmarks compile the same
+    /// text.
+    first_edit: u64,
+}
 
-/// Drives `brink_db::ProjectDb` directly — no `brink_driver::Driver` in the
-/// loop — so the warm re-pull actually exercises the salsa incremental
-/// layer FG-4d (#837) added: `story_data()` → `story_data_query` →
-/// `lir_lowering_query`'s per-`DefinitionId` chunk memos
-/// (`lir_knot_chunk_query`) + link, instead of (3)/(5)'s
-/// `brink_ir::lir::lower_to_program` one-shot call.
-///
-/// Protocol: open the project (`set_file` every source, `set_entry`), pull
-/// `story_data()` once untimed (the "open project" cold compile — not part
-/// of the reported numbers), then loop [`PROJECTDB_WARM_RUNS`] times over
-/// {single-knot body edit via `update_file`, re-pull via `story_data()`}.
-/// Each edit changes only [`EDIT_KNOT`] of [`EDIT_FILE`], same shape as (3)'s
-/// one-line edit, so this is a direct comparison point for the phase-0
-/// (#498) `synthetic_warm.full_recompile` baseline and (3)'s
-/// `synthetic_warm.full_recompile` row above — same project, same edit,
-/// only the entry point (`ProjectDb::story_data()` vs `Driver` +
-/// `lower_to_program`) differs.
-///
-/// Reported rows:
-/// - `update_file` — the per-knot-cached re-parse/re-lower of one file
-///   (same cost (3) already pays; reported again here so this bench is
-///   self-contained and doesn't require cross-referencing (3)'s row)
-/// - `story_data_repull` — the number issue #838 exists to produce: a warm
-///   `story_data()` pull after the edit, running through the per-knot chunk
-///   memos. This is the FG-4d win (or its absence) made visible.
-/// - `full` — `update_file` + `story_data_repull`, the apples-to-apples
-///   comparison against #498's and (3)'s `full_recompile` rows.
-fn bench_synthetic_warm_projectdb(project: &BTreeMap<String, String>) -> Result<(), String> {
-    let mut db = ProjectDb::new();
-    for (path, source) in project {
-        db.set_file(path, source.clone());
-    }
-    db.set_entry("main.ink")
-        .ok_or_else(|| "warm(projectdb) setup: set_entry(main.ink) failed".to_string())?;
+impl WarmEdits<'_> {
+    /// Reported rows:
+    /// - `edit` — telling the project about the edit
+    /// - `problems` — every problem after it, as an editor shows them
+    /// - `compile` — the story after that
+    /// - `total`
+    fn run(&self, project: &BTreeMap<String, String>, runs: usize) -> Result<(), String> {
+        let mut live = open(project, self.main, &self.options)?;
+        // Not measured: the first time works out everything.
+        std::hint::black_box(live.all_diagnostics());
+        brink_compiler::project::compile(&live).map_err(|e| format!("{}: {e}", self.name))?;
 
-    // Untimed "open project" pull: gets the db past its first (cold) compile
-    // so the loop below measures re-pulls, not the initial one.
-    let opened = db.story_data().ok_or_else(|| {
-        "warm(projectdb) setup: story_data unavailable after set_entry".to_string()
-    })?;
-    if !opened.errors.is_empty() {
-        return Err(format!(
-            "warm(projectdb) setup: synthetic project failed to compile: {} error(s)",
-            opened.errors.len()
-        ));
-    }
+        let (mut edits, mut problems) = (Vec::new(), Vec::new());
+        let (mut compiles, mut totals) = (Vec::new(), Vec::new());
+        for number in (self.first_edit..).take(runs) {
+            let change = Change::Edited {
+                path: self.edited_file.clone(),
+                text: (self.edit)(EDIT_FILE, number),
+            };
+            let start = Instant::now();
+            live.apply([change]);
+            edits.push(ms(start));
 
-    let edit_path = format!("file_{EDIT_FILE:02}.ink");
-    let mut update = Vec::with_capacity(PROJECTDB_WARM_RUNS);
-    let mut repull = Vec::with_capacity(PROJECTDB_WARM_RUNS);
-    let mut full = Vec::with_capacity(PROJECTDB_WARM_RUNS);
+            let asked = Instant::now();
+            std::hint::black_box(live.all_diagnostics());
+            problems.push(ms(asked));
 
-    // Offset from bench_synthetic_warm's/bench_synthetic_warm_strict's
-    // revision counters so no two benches ever compare identical edit
-    // content.
-    let mut revision: u64 = 2000;
-    for _ in 0..PROJECTDB_WARM_RUNS {
-        revision += 1;
-        let edited = generate_file(EDIT_FILE, revision);
-
-        let start = Instant::now();
-        db.update_file(&edit_path, edited);
-        let update_ms = ms(start);
-
-        let start = Instant::now();
-        let product = db.story_data().ok_or_else(|| {
-            "warm(projectdb): story_data unavailable after update_file".to_string()
-        })?;
-        let repull_ms = ms(start);
-        if !product.errors.is_empty() {
-            return Err(format!(
-                "warm(projectdb): edit produced {} unexpected compile error(s)",
-                product.errors.len()
-            ));
+            let asked = Instant::now();
+            let output = brink_compiler::project::compile(&live)
+                .map_err(|e| format!("{} after an edit: {e}", self.name))?;
+            compiles.push(ms(asked));
+            totals.push(ms(start));
+            std::hint::black_box(&output.data);
         }
-
-        update.push(update_ms);
-        repull.push(repull_ms);
-        full.push(update_ms + repull_ms);
+        for (stage, detail, samples) in [
+            ("edit", "a one-line edit to an open project", &edits),
+            ("problems", "every problem after it", &problems),
+            ("compile", "the story after that", &compiles),
+            ("total", "from the edit to the story", &totals),
+        ] {
+            row(&format!("{}.{stage}", self.name), detail, samples);
+        }
+        Ok(())
     }
-
-    row(
-        "synthetic_warm_projectdb.update_file",
-        "1-line edit, single knot body (#838)",
-        &update,
-    );
-    row(
-        "synthetic_warm_projectdb.story_data_repull",
-        "story_data() re-pull: FG-4d per-knot chunk memos + link",
-        &repull,
-    );
-    row(
-        "synthetic_warm_projectdb.full",
-        "update_file + story_data() re-pull (vs #498 full_recompile)",
-        &full,
-    );
-    Ok(())
 }
 
 // ── 8. ProjectDb stage profile (issue #460) ──────────────────────────
@@ -1403,9 +1057,9 @@ fn push_diag_annotated_function(s: &mut String, f: usize) {
 /// path, not the compile path, same rationale as
 /// [`verify_synthetic_compiles`].
 fn verify_diag_compiles(project: &BTreeMap<String, String>) -> Result<(), String> {
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     };
     match brink_compiler::compile_with_options("diag_main.ink", read_from(project), options) {
         Ok(output) => {
@@ -1438,9 +1092,9 @@ fn verify_diag_compiles(project: &BTreeMap<String, String>) -> Result<(), String
 }
 
 fn bench_diag_cold(project: &BTreeMap<String, String>, runs: usize) -> Result<(), String> {
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     };
     let mut samples = Vec::with_capacity(runs);
     for _ in 0..runs {
@@ -1457,228 +1111,31 @@ fn bench_diag_cold(project: &BTreeMap<String, String>, runs: usize) -> Result<()
     Ok(())
 }
 
-/// Warm one-line-edit loop under `Dialect::Brink`, same shape as
-/// [`bench_synthetic_warm`] — the real per-file `validate`/`dialect_gate`/
-/// `annotations::check` load this project variant exists to produce, under
-/// the dialect the project actually compiles clean with.
-fn bench_diag_warm(project: &BTreeMap<String, String>, runs: usize) -> Result<(), String> {
-    let mut driver = Driver::new();
-    driver
-        .discover("diag_main.ink", read_from(project))
-        .map_err(|e| format!("diag warm setup discovery failed: {e}"))?;
-    let entry = driver
-        .db()
-        .file_id("diag_main.ink")
-        .ok_or_else(|| "diag warm setup: diag_main.ink missing after discovery".to_string())?;
-    driver.set_analysis_options(AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
-    });
-    let mut db = driver.into_db();
-
-    let edit_path = format!("diag_file_{EDIT_FILE:02}.ink");
-    let mut update = Vec::with_capacity(runs);
-    let mut reanalyze = Vec::with_capacity(runs);
-    let mut analyze = Vec::with_capacity(runs);
-    let mut diagnostics = Vec::with_capacity(runs);
-    let mut lir_lower = Vec::with_capacity(runs);
-    let mut codegen = Vec::with_capacity(runs);
-    let mut full = Vec::with_capacity(runs);
-
-    // Offset from every other bench's revision counter so no two benches
-    // ever compare identical edit content.
-    let mut revision: u64 = 3000;
-    for _ in 0..runs {
-        revision += 1;
-        let edited = generate_diag_file(EDIT_FILE, revision);
-        let mut d = Driver::from_db(db);
-
-        let start = Instant::now();
-        d.db_mut().update_file(&edit_path, edited);
-        let update_ms = ms(start);
-
-        let stages = staged_back_half(&mut d, entry)?;
-
-        update.push(update_ms);
-        analyze.push(stages.analyze);
-        diagnostics.push(stages.diagnostics);
-        lir_lower.push(stages.lir_lower);
-        codegen.push(stages.codegen);
-        reanalyze.push(update_ms + stages.analyze);
-        full.push(update_ms + stages.total());
-
-        db = d.into_db();
-    }
-
-    row(
-        "diag_warm.update_file",
-        "1-line edit, per-knot HIR cache",
-        &update,
-    );
-    row(
-        "diag_warm.reanalyze_ide",
-        "update_file + analyze, brink dialect",
-        &reanalyze,
-    );
-    row(
-        "diag_warm.stage.analyze",
-        "validate + dialect_gate + annotations::check",
-        &analyze,
-    );
-    row(
-        "diag_warm.stage.diagnostics",
-        "collect+partition (E033/E034 warnings present)",
-        &diagnostics,
-    );
-    row(
-        "diag_warm.stage.lir_lower",
-        "HIR normalize + LIR lowering",
-        &lir_lower,
-    );
-    row("diag_warm.stage.codegen", "LIR -> StoryData emit", &codegen);
-    row(
-        "diag_warm.full_recompile",
-        "update_file .. codegen (StoryData)",
-        &full,
-    );
-    Ok(())
-}
-
-/// Same warm loop as [`bench_diag_warm`], but with `types = strict` —
-/// "plus a strict-mode variant with annotation density" (issue #663): unlike
-/// [`bench_synthetic_warm_strict`]'s annotation-free project, this project's
-/// `DIAG_FN_STRIDE`-spaced annotated function knots give `strict::check` /
-/// `annotations::mismatches` real per-file annotation content to consume
-/// through the memoized `type_inference_query`, not zero-annotation
-/// boilerplate.
-fn bench_diag_warm_strict(project: &BTreeMap<String, String>, runs: usize) -> Result<(), String> {
-    let mut driver = Driver::new();
-    driver
-        .discover("diag_main.ink", read_from(project))
-        .map_err(|e| format!("diag strict warm setup discovery failed: {e}"))?;
-    let entry = driver.db().file_id("diag_main.ink").ok_or_else(|| {
-        "diag strict warm setup: diag_main.ink missing after discovery".to_string()
-    })?;
-    driver.set_analysis_options(AnalysisOptions {
-        dialect: Dialect::Brink,
-        types: Some(TypePolicy::Strict),
-        ..AnalysisOptions::default()
-    });
-    let mut db = driver.into_db();
-
-    let edit_path = format!("diag_file_{EDIT_FILE:02}.ink");
-    let mut update = Vec::with_capacity(runs);
-    let mut reanalyze = Vec::with_capacity(runs);
-    let mut analyze = Vec::with_capacity(runs);
-    let mut diagnostics = Vec::with_capacity(runs);
-    let mut full = Vec::with_capacity(runs);
-
-    let mut revision: u64 = 4000;
-    for _ in 0..runs {
-        revision += 1;
-        let edited = generate_diag_file(EDIT_FILE, revision);
-        let mut d = Driver::from_db(db);
-
-        let start = Instant::now();
-        d.db_mut().update_file(&edit_path, edited);
-        let update_ms = ms(start);
-
-        let stages = staged_back_half(&mut d, entry)?;
-
-        update.push(update_ms);
-        analyze.push(stages.analyze);
-        diagnostics.push(stages.diagnostics);
-        reanalyze.push(update_ms + stages.analyze);
-        full.push(update_ms + stages.total());
-
-        db = d.into_db();
-    }
-
-    row(
-        "diag_warm_strict.update_file",
-        "1-line edit, per-knot HIR cache",
-        &update,
-    );
-    row(
-        "diag_warm_strict.reanalyze_ide",
-        "update_file + analyze, types=strict, annotation-dense",
-        &reanalyze,
-    );
-    row(
-        "diag_warm_strict.stage.analyze",
-        "cross-file analysis incl. strict::check + annotations::mismatches",
-        &analyze,
-    );
-    row(
-        "diag_warm_strict.stage.diagnostics",
-        "collect+partition diagnostics",
-        &diagnostics,
-    );
-    row(
-        "diag_warm_strict.full_recompile",
-        "update_file .. codegen (StoryData)",
-        &full,
-    );
-    Ok(())
-}
-
-/// The "both dialects" half of the `dialect_gate` comparison: the *same*
-/// diag project, unmodified, compiled under the default `Dialect::StrictInk`
-/// instead of `Dialect::Brink`. Every brink-extension construct and every
-/// annotation this project contains is now a real `E051` — analyze-only (no
-/// LIR/codegen: a strict-ink project with brink-extension content is
-/// *supposed* to fail compilation here, which is exactly what's measured).
-fn bench_diag_dialect_gate_strict(
+/// The time to open a project and list every problem in it, when it has errors
+/// of one kind on purpose.
+fn bench_problems_cold(
+    name: &str,
     project: &BTreeMap<String, String>,
+    main: &str,
+    options: &OptionOverrides,
+    code: DiagnosticCode,
     runs: usize,
 ) -> Result<(), String> {
-    let mut analyze_ms = Vec::with_capacity(runs);
-    let mut diagnostics_ms = Vec::with_capacity(runs);
-    let mut error_count = 0usize;
-
-    for run in 0..runs {
-        // Independent cold Driver per run (default AnalysisOptions =
-        // StrictInk dialect, gradual types) — no persistent-db warm reuse
-        // here, this leg only needs to show the gate firing for real.
-        let mut driver = Driver::new();
-        driver
-            .discover("diag_main.ink", read_from(project))
-            .map_err(|e| format!("diag strict-gate discovery failed: {e}"))?;
-        let entry = driver
-            .db()
-            .file_id("diag_main.ink")
-            .ok_or_else(|| "diag strict-gate: diag_main.ink missing after discovery".to_string())?;
-
+    let mut samples = Vec::with_capacity(runs);
+    let mut errors = 0usize;
+    for _ in 0..runs {
         let start = Instant::now();
-        let analysis = driver.analyze().clone();
-        analyze_ms.push(ms(start));
-
-        let start = Instant::now();
-        let report = driver.collect_diagnostics(&analysis, Some(entry));
-        diagnostics_ms.push(ms(start));
-
-        if run == 0 {
-            error_count = report.errors.len();
-        }
+        let problems = open(project, main, options)?.all_diagnostics();
+        samples.push(ms(start));
+        errors = problems
+            .iter()
+            .filter(|problem| problem.diagnostic.code == code)
+            .count();
     }
-
-    row(
-        "diag_dialect_gate_strict.analyze_cold",
-        &format!("strict-ink dialect, E051 errors={error_count}"),
-        &analyze_ms,
-    );
-    row(
-        "diag_dialect_gate_strict.diagnostics_cold",
-        "collect+partition (all E051-class)",
-        &diagnostics_ms,
-    );
-
-    if error_count == 0 {
-        return Err(
-            "diag strict-gate: expected E051 diagnostics from brink-extension content under \
-             strict-ink, found none — dialect_gate isn't being exercised"
-                .to_string(),
-        );
+    let detail = format!("open and list every problem, {} x {errors}", code.as_str());
+    row(name, &detail, &samples);
+    if errors == 0 {
+        return Err(format!("{name}: there should be {} errors", code.as_str()));
     }
     Ok(())
 }
@@ -1714,51 +1171,4 @@ Root text, never reached by anything below. # generated
     .to_string();
     files.insert("unknown_annotations.ink".to_string(), body);
     files
-}
-
-fn bench_diag_unknown_annotations(runs: usize) -> Result<(), String> {
-    let project = generate_unknown_annotation_project();
-    let mut analyze_ms = Vec::with_capacity(runs);
-    let mut error_count = 0usize;
-
-    for run in 0..runs {
-        let mut driver = Driver::new();
-        driver.set_analysis_options(AnalysisOptions {
-            dialect: Dialect::Brink,
-            ..AnalysisOptions::default()
-        });
-        driver
-            .discover("unknown_annotations.ink", read_from(&project))
-            .map_err(|e| format!("unknown-annotation fixture discovery failed: {e}"))?;
-        let entry = driver
-            .db()
-            .file_id("unknown_annotations.ink")
-            .ok_or_else(|| {
-                "unknown-annotation fixture: entry file missing after discovery".to_string()
-            })?;
-
-        let start = Instant::now();
-        let analysis = driver.analyze().clone();
-        analyze_ms.push(ms(start));
-
-        let report = driver.collect_diagnostics(&analysis, Some(entry));
-        if run == 0 {
-            error_count = report.errors.len();
-        }
-    }
-
-    row(
-        "diag_unknown_annotations.analyze",
-        &format!("brink dialect, E061 errors={error_count}"),
-        &analyze_ms,
-    );
-
-    if error_count == 0 {
-        return Err(
-            "expected E061 diagnostics from unknown annotation names, found none — \
-             annotations::check isn't being exercised"
-                .to_string(),
-        );
-    }
-    Ok(())
 }

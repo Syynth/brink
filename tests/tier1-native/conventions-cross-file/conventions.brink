@@ -11,11 +11,8 @@
 // (`manifest::effective_visibility`), and this fixture's whole reason for
 // existing is proving that the injected call reaches `cue` WITHOUT
 // requiring `pub` + a per-file `use` in every claiming file — the exact
-// file-local opt-in the 2026-08-05 ruling rejects (this fixture is driven
-// through `brink_test_harness::corpus::run_native_transcript_via_environment`,
-// the real multi-file `Project::load` road, not the single-file
-// `compile_path` every OTHER tier1-native case uses — see this directory's
-// own registration in `tier1_native.rs` for why).
+// file-local opt-in the 2026-08-05 ruling rejects (the
+// `brink.toml` here is what makes both files one project).
 @[convention(claims = "^(?<name>[A-Z][A-Z '-]*)$", order = 10)]
 fn cue(name: string) {
   return "-- " + name + " enters --";

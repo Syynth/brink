@@ -10,7 +10,6 @@
 // covered by clippy.toml's test carve-out.
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use brink_compiler::Severity;
@@ -35,14 +34,6 @@ fn config() -> ProptestConfig {
         max_shrink_time: 60_000,
         ..ProptestConfig::default()
     }
-}
-
-/// A private temp directory per test process so the two-roads check can hand
-/// the Environment road a real path (it discovers a source root from it).
-fn scratch_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("brink-gen-smoke-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("scratch dir");
-    dir
 }
 
 /// Compile one in-memory story, rendering the diagnostics themselves on
@@ -89,27 +80,6 @@ proptest! {
             loud.is_empty(),
             "generated story compiled with warnings: {loud:?}\n--- source ---\n{src}"
         );
-    }
-
-    #[test]
-    fn both_roads_agree(story in arb_story()) {
-        let src = print_ink(&story);
-        let path = scratch_dir().join("gen.ink");
-        std::fs::write(&path, &src).expect("write scratch story");
-        // The two roads embed different file-path strings (absolute vs
-        // root-relative), so bytes legitimately differ; what must agree is
-        // behavior — the same explored episodes — exactly as the corpus's
-        // `environment_parallel_gate` compares them.
-        let config = ExploreConfig { max_depth: 64, max_episodes: 512 };
-        let (_, via_path) = brink_test_harness::corpus::compile_and_explore_from_ink(&path, &config)
-            .map_err(|e| TestCaseError::fail(format!("compile_path road: {e}\n{src}")))?;
-        let (_, via_env) = brink_test_harness::corpus::compile_and_explore_via_environment(&path, &config)
-            .map_err(|e| TestCaseError::fail(format!("environment road: {e}\n{src}")))?;
-        prop_assert_eq!(via_path.len(), via_env.len(), "episode counts differ on:\n{}", src);
-        for (a, b) in via_path.iter().zip(&via_env) {
-            let d = brink_test_harness::diff(a, b);
-            prop_assert!(d.matches, "compile roads disagree on:\n{}\n{:?}", src, d);
-        }
     }
 
     /// `Profile::EXHAUSTIBLE`, not the default: the default bounds a

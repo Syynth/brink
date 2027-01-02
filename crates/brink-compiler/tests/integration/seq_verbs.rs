@@ -33,7 +33,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use brink_compiler::{AnalysisOptions, Dialect, TypePolicy};
+use brink_compiler::{Dialect, OptionOverrides, TypePolicy};
 use brink_ir::DiagnosticCode;
 use brink_runtime::{DotNetRng, Step, Story};
 
@@ -50,10 +50,10 @@ fn compile_in(
     types: Option<TypePolicy>,
 ) -> Result<brink_compiler::CompileOutput, brink_compiler::CompileError> {
     let files: HashMap<&str, &str> = HashMap::from([("main.ink", source)]);
-    let options = AnalysisOptions {
-        dialect,
+    let options = OptionOverrides {
+        dialect: Some(dialect),
         types,
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     brink_compiler::compile_with_options(
         "main.ink",

@@ -40,7 +40,7 @@
 //! why a hand-curated golden corpus is the right tool when there is no
 //! oracle to diff against). Every case is a straight-line, choice-free
 //! program — `compile_path` auto-detects the `.brink` extension and
-//! routes through the native pipeline with default `AnalysisOptions`.
+//! routes through the native pipeline with default `OptionOverrides`.
 //!
 //! A `.brink` file is always strictly typed, so a case here must also be
 //! clean under the strict checks: any error fails its compile.
@@ -239,9 +239,7 @@ fn annotations_element() {
 #[test]
 fn annotations_element_reaches_story_data() {
     let path = corpus_dir().join("annotations-element").join("story.brink");
-    let options = brink_test_harness::corpus::native_analysis_options(&path)
-        .unwrap_or_else(|e| panic!("load brink.toml for annotations-element: {e}"));
-    let output = brink_compiler::compile_path_with_options(&path, options)
+    let output = brink_compiler::compile_path(&path)
         .unwrap_or_else(|e| panic!("compile annotations-element: {e:?}"));
     let (_program, line_tables) =
         brink_runtime::link(&output.data).expect("link annotations-element");
@@ -353,20 +351,8 @@ fn conventions_attach_schema() {
 /// not file-local, on a real end-to-end compile+run, not just the HIR
 /// assertions `issue_2289_cross_file_claiming.rs` already covers.
 ///
-/// Deliberately **not** routed through this file's own [`assert_case`]:
-/// that helper drives every other case through
-/// [`brink_test_harness::corpus::run_native_transcript`], which compiles
-/// through `brink_compiler::compile_path` — a **single-file** entry point
-/// that bypasses `Environment`/project discovery entirely (that function's
-/// own doc says so). A single-file compile of `story.brink` alone would
-/// never even see `conventions.brink` or this directory's `brink.toml`, so
-/// `assert_case` here would silently prove nothing about cross-file reach.
-/// [`brink_test_harness::corpus::run_native_transcript_via_environment`] is
-/// the one road that performs the real "every `.brink` file under the
-/// project root joins the project" discovery
-/// (`brink_compiler::project::open`, the same production path
-/// `brink compile`/`brink play` use) — the only way this fixture's second
-/// file is ever compiled at all.
+/// `brink.toml` is what makes every `.brink` file in the folder part of the
+/// project.
 ///
 /// Also the regression guard for the #2297 review finding this fixture was
 /// added to close: before that finding's fix, the injected call into
@@ -381,9 +367,8 @@ fn conventions_cross_file_claiming() {
         "conventions-cross-file",
     )
     .expect("golden transcript must be present and non-vacuous");
-    let actual =
-        brink_test_harness::corpus::run_native_transcript_via_environment(&dir.join("story.brink"))
-            .unwrap_or_else(|e| panic!("case conventions-cross-file: {e}"));
+    let actual = brink_test_harness::corpus::run_native_transcript(&dir.join("story.brink"))
+        .unwrap_or_else(|e| panic!("case conventions-cross-file: {e}"));
     assert_eq!(
         actual, expected,
         "case conventions-cross-file: output mismatch\n--- expected ---\n{expected}\n--- actual ---\n{actual}"
@@ -403,14 +388,6 @@ fn conventions_cross_file_claiming() {
 /// codegen guard the moment the project's whole container tree was
 /// walked — see this directory's `story.brink`/`other.brink` doc
 /// comments for the exact shape.
-///
-/// Routed through [`brink_test_harness::corpus::run_native_transcript_via_environment`],
-/// not this file's own [`assert_case`], for the same reason
-/// `conventions_cross_file_claiming` above is: `assert_case` compiles
-/// through `compile_path`, a single-file entry point that never sees
-/// `other.brink` at all (`project::open`'s own doc: only a `.brink`
-/// entry's real multi-file discovery enumerates the whole native source
-/// tree) — the only road this fixture's second file is ever compiled on.
 ///
 /// The fixture pins three shapes of the collision class in one compile
 /// (see the two `.brink` files' doc comments):
@@ -439,9 +416,8 @@ fn m2d_knot_interior_file_qualifier() {
         "m2d-knot-interior-file-qualifier",
     )
     .expect("golden transcript must be present and non-vacuous");
-    let actual =
-        brink_test_harness::corpus::run_native_transcript_via_environment(&dir.join("story.brink"))
-            .unwrap_or_else(|e| panic!("case m2d-knot-interior-file-qualifier: {e}"));
+    let actual = brink_test_harness::corpus::run_native_transcript(&dir.join("story.brink"))
+        .unwrap_or_else(|e| panic!("case m2d-knot-interior-file-qualifier: {e}"));
     assert_eq!(
         actual, expected,
         "case m2d-knot-interior-file-qualifier: output mismatch\n--- expected ---\n{expected}\n--- actual ---\n{actual}"
@@ -475,9 +451,7 @@ fn annotations_element_block_reaches_story_data() {
     let path = corpus_dir()
         .join("annotations-element-block")
         .join("story.brink");
-    let options = brink_test_harness::corpus::native_analysis_options(&path)
-        .unwrap_or_else(|e| panic!("load brink.toml for annotations-element-block: {e}"));
-    let output = brink_compiler::compile_path_with_options(&path, options)
+    let output = brink_compiler::compile_path(&path)
         .unwrap_or_else(|e| panic!("compile annotations-element-block: {e:?}"));
     let (_program, line_tables) =
         brink_runtime::link(&output.data).expect("link annotations-element-block");
@@ -759,13 +733,6 @@ fn directive_like_tag_warns_e172() {
 /// `CompileOutput::warnings`.
 #[test]
 fn directive_like_tag_allow_e172_suppresses_the_warning() {
-    // Native `.brink` discovery reads straight off disk
-    // (`brink_driver::Driver::discover_native` → `RealFs`), bypassing any
-    // in-memory `read_file` callback entirely (see
-    // `crates/brink-compiler/tests/integration/e0xx_diagnostics.rs`'s `compile_native`
-    // doc comment for the same constraint) — so this needs a real scratch
-    // file on disk rather than `brink_compiler::compile`'s virtual-source
-    // entry point.
     let src = "\
 @[allow(E172)]
 flow main() {

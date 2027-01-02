@@ -35,7 +35,7 @@ on:
   #
   # `crates/internal/**` (not just `crates/internal/brink-format/**`) is
   # required: both crates' Cargo.lock pins the full transitive closure
-  # (brink-analyzer, brink-db, brink-driver, brink-ir, brink-syntax, ... —
+  # (brink-analyzer, brink-db, brink-ir, brink-syntax, ... —
   # not only brink-format), so any of those going stale is the same
   # #1402-shaped gap gen-input/brink-loop were already exposed to via
   # brink-runtime/brink-compiler. Root `Cargo.toml` is included because it

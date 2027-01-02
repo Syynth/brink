@@ -4,10 +4,10 @@
 
 #![allow(clippy::unwrap_used)]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use brink_compiler::{AnalysisOptions, CompileError, CompileOutput, DiagnosticCode, LintLevel};
+use brink_compiler::{CompileError, CompileOutput, DiagnosticCode, LintLevel, OptionOverrides};
 use brink_runtime::{DotNetRng, Step, Story};
 
 use DiagnosticCode::{E023, E026, E206};
@@ -17,12 +17,13 @@ const OFF: [DiagnosticCode; 3] = [E023, E026, E206];
 /// Compiles the first file, with these codes as warnings.
 fn compile(files: &[(&str, &str)], warn: &[DiagnosticCode]) -> Result<CompileOutput, CompileError> {
     let sources: HashMap<&str, &str> = files.iter().copied().collect();
-    let warn = warn
-        .iter()
-        .map(|c| (c.as_str().to_owned(), LintLevel::Warn));
-    let warn: BTreeMap<String, LintLevel> = warn.collect();
-    let mut options = AnalysisOptions::default();
-    assert_eq!(options.apply_lint_overrides(&warn, None), []);
+    let options = OptionOverrides {
+        lints: warn
+            .iter()
+            .map(|code| (code.as_str().to_owned(), LintLevel::Warn))
+            .collect(),
+        ..OptionOverrides::default()
+    };
     let read = |path: &str| {
         let source = sources.get(path).map(|s| (*s).to_owned());
         source.ok_or_else(|| std::io::ErrorKind::NotFound.into())
@@ -275,9 +276,9 @@ fn names_that_can_be_the_same() {
 #[test]
 fn only_plain_ink_is_checked() {
     let source = "VAR x = 1\n-> k(2)\n== k(x: int)\n{x}\n-> END\n";
-    let options = AnalysisOptions {
-        dialect: brink_compiler::Dialect::Brink,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(brink_compiler::Dialect::Brink),
+        ..OptionOverrides::default()
     };
     let output =
         brink_compiler::compile_with_options("main.ink", |_| Ok(source.to_owned()), options);

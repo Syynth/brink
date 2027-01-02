@@ -23,8 +23,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_compiler::{AnalysisOptions, Dialect};
-use brink_db::ProjectDb;
+use brink_compiler::OptionOverrides;
+use brink_db::{AnalysisOptions, Dialect, ProjectDb};
 use brink_format::DefinitionId;
 use brink_ir::SymbolKind;
 use brink_runtime::{DotNetRng, Step, Story};
@@ -33,6 +33,13 @@ fn brink_opts() -> AnalysisOptions {
     AnalysisOptions {
         dialect: Dialect::Brink,
         ..AnalysisOptions::default()
+    }
+}
+
+fn overrides() -> OptionOverrides {
+    OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     }
 }
 
@@ -93,7 +100,7 @@ const STEP_LIMIT: usize = 10_000;
 /// `STEP_LIMIT` lines.
 fn run_brink(source: &str) -> String {
     let output =
-        brink_compiler::compile_with_options("main.ink", |_| Ok(source.to_owned()), brink_opts())
+        brink_compiler::compile_with_options("main.ink", |_| Ok(source.to_owned()), overrides())
             .unwrap_or_else(|e| panic!("compile: {e:?}\n--- source ---\n{source}"));
     let (program, line_tables) = brink_runtime::link(&output.data).expect("link");
     let mut story = Story::<DotNetRng>::new(std::sync::Arc::new(program), line_tables);
@@ -118,8 +125,7 @@ fn run_brink(source: &str) -> String {
 /// Compile `source` and return the error diagnostic codes (empty if it
 /// compiled clean).
 fn error_codes(source: &str) -> Vec<brink_compiler::DiagnosticCode> {
-    match brink_compiler::compile_with_options("main.ink", |_| Ok(source.to_owned()), brink_opts())
-    {
+    match brink_compiler::compile_with_options("main.ink", |_| Ok(source.to_owned()), overrides()) {
         Ok(_) => Vec::new(),
         Err(brink_compiler::CompileError::Diagnostics(diags)) => {
             diags.iter().map(|d| d.code).collect()

@@ -13,7 +13,7 @@
 
 use std::sync::Arc;
 
-use brink_compiler::{AnalysisOptions, Dialect, TypePolicy};
+use brink_compiler::{Dialect, OptionOverrides, TypePolicy};
 use brink_runtime::{DotNetRng, RuntimeError, Step, Story};
 
 /// Compile `source` under the brink dialect with the given type policy and
@@ -22,10 +22,10 @@ use brink_runtime::{DotNetRng, RuntimeError, Step, Story};
 /// — value-model-spec's typed-mode companion, `docs/typed-mode-spec.md` §1
 /// — want the `Result`, not a panic).
 pub fn try_compile(source: &str, types: TypePolicy) -> Result<Story<DotNetRng>, String> {
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
         types: Some(types),
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     let output =
         brink_compiler::compile_with_options("main.ink", |_| Ok(source.to_string()), options)

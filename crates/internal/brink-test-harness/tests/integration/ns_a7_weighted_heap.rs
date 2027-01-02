@@ -26,14 +26,14 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use brink_compiler::{AnalysisOptions, Dialect, TypePolicy};
+use brink_compiler::{Dialect, OptionOverrides, TypePolicy};
 use brink_runtime::{DotNetRng, ExecMode, RuntimeError, Step, Story};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 fn compile_opts(
     source: &str,
-    options: AnalysisOptions,
+    options: OptionOverrides,
 ) -> Result<brink_compiler::CompileOutput, brink_compiler::CompileError> {
     let files: HashMap<&str, &str> = HashMap::from([("main.ink", source)]);
     brink_compiler::compile_with_options(
@@ -53,10 +53,10 @@ fn compile_opts(
 fn compile_brink(source: &str) -> brink_compiler::CompileOutput {
     compile_opts(
         source,
-        AnalysisOptions {
-            dialect: Dialect::Brink,
+        OptionOverrides {
+            dialect: Some(Dialect::Brink),
             types: Some(TypePolicy::Gradual),
-            ..AnalysisOptions::default()
+            ..OptionOverrides::default()
         },
     )
     .expect("gradual brink compile must succeed")
@@ -66,10 +66,10 @@ fn compile_brink(source: &str) -> brink_compiler::CompileOutput {
 fn diag_codes(source: &str, policy: TypePolicy) -> Vec<String> {
     match compile_opts(
         source,
-        AnalysisOptions {
-            dialect: Dialect::Brink,
+        OptionOverrides {
+            dialect: Some(Dialect::Brink),
             types: Some(policy),
-            ..AnalysisOptions::default()
+            ..OptionOverrides::default()
         },
     ) {
         Ok(_) => Vec::new(),

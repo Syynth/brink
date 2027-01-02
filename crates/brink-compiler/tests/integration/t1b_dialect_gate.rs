@@ -3,15 +3,15 @@
 //! Exercises the full pipeline the way a real caller would: parse → HIR
 //! lower → analyze → (never reaches) LIR lower → codegen, through the public
 //! `brink_compiler::compile_with_options` entry point. Proves the concrete
-//! consumer path: `AnalysisOptions::dialect` flows from the CLI/library
-//! caller through `brink-driver` → `brink-db`'s `lir_query` diagnostic gate
+//! consumer path: `OptionOverrides::dialect` flows from the CLI/library
+//! caller through `brink-db`'s `lir_query` diagnostic gate
 //! → `CompileError::Diagnostics`.
 
 #![allow(clippy::panic)]
 
 use std::collections::HashMap;
 
-use brink_compiler::{AnalysisOptions, Dialect};
+use brink_compiler::{Dialect, OptionOverrides};
 use brink_ir::DiagnosticCode;
 
 fn compile_mem_with_dialect(
@@ -19,9 +19,9 @@ fn compile_mem_with_dialect(
     dialect: Dialect,
 ) -> Result<brink_compiler::CompileOutput, brink_compiler::CompileError> {
     let files: HashMap<&str, &str> = HashMap::from([("main.ink", source)]);
-    let options = AnalysisOptions {
-        dialect,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(dialect),
+        ..OptionOverrides::default()
     };
     brink_compiler::compile_with_options(
         "main.ink",
@@ -48,7 +48,10 @@ fn diagnostics_of(err: brink_compiler::CompileError) -> Vec<brink_compiler::Reso
 
 #[test]
 fn default_options_dialect_is_strict_ink() {
-    assert_eq!(AnalysisOptions::default().dialect, Dialect::StrictInk);
+    assert_eq!(
+        brink_compiler::AnalysisOptions::default().dialect,
+        Dialect::StrictInk
+    );
 }
 
 // ── strict-ink rejects every extension construct ─────────────────────

@@ -3,15 +3,15 @@
 
 use std::collections::HashMap;
 
-use brink_compiler::{AnalysisOptions, CompileError, DiagnosticCode, Dialect, Severity};
+use brink_compiler::{CompileError, DiagnosticCode, Dialect, OptionOverrides, Severity};
 
 /// The errors `source` gets under strict typing.
 fn errors(source: &str) -> Vec<(DiagnosticCode, String)> {
     let source = format!("{source}=== foo ===\nFoo.\n-> END\n");
     let files: HashMap<&str, &str> = HashMap::from([("main.ink", source.as_str())]);
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     };
     let result = brink_compiler::compile_with_options(
         "main.ink",

@@ -40,7 +40,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use brink_compiler::{AnalysisOptions, Severity};
+use brink_compiler::{OptionOverrides, Severity};
 use brink_runtime::{DotNetRng, Step, Story};
 
 fn compile_ink(
@@ -49,7 +49,7 @@ fn compile_ink(
     let files: HashMap<&str, &str> = HashMap::from([("main.ink", source)]);
     // Default dialect is `StrictInk` (ink-compat surface) — exactly the
     // surface this bug (`crates/internal/brink-syntax`) lives on.
-    let options = AnalysisOptions::default();
+    let options = OptionOverrides::default();
     brink_compiler::compile_with_options(
         "main.ink",
         |path| {

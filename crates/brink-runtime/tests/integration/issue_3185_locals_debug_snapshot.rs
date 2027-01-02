@@ -38,7 +38,7 @@
 
 use std::sync::Arc;
 
-use brink_compiler::AnalysisOptions;
+use brink_compiler::OptionOverrides;
 use brink_runtime::{DebugValue, DotNetRng, Story, link};
 
 // ─── `.ink` fixture: parameter + one of each named value kind ──────────────
@@ -66,16 +66,16 @@ Done.\n\
 ";
 
 fn compiled_ink(src: &str) -> brink_format::StoryData {
-    let options = AnalysisOptions {
-        emit_debug_info: true,
+    let options = OptionOverrides {
+        debug_info: true,
         // The fixture's `STRUCT`/`#{...}` construction literal is a brink
         // extension (`E051` under the `StrictInk` default) — this flag
         // gates *syntax*, not the ink-vs-native frontend (that's the
         // `.ink`/`.brink` file extension, driven below by
         // `compile_with_options`'s own dispatch), so the fixture stays
         // parsed by `brink-syntax` (the `.ink`-compat frontend) throughout.
-        dialect: brink_compiler::Dialect::Brink,
-        ..AnalysisOptions::default()
+        dialect: Some(brink_compiler::Dialect::Brink),
+        ..OptionOverrides::default()
     };
     brink_compiler::compile_with_options("story.ink", |_p| Ok(src.to_owned()), options)
         .unwrap_or_else(|e| panic!("fixture must compile cleanly: {e:?}"))
@@ -193,9 +193,9 @@ fn ink_tunnel_reports_named_locals_of_every_value_kind() {
 /// distinguishable from "this frame genuinely has zero locals".
 #[test]
 fn no_debug_info_reports_locals_none_not_empty() {
-    let options = AnalysisOptions {
-        dialect: brink_compiler::Dialect::Brink, // fixture needs STRUCT syntax; emit_debug_info stays false
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(brink_compiler::Dialect::Brink), // fixture needs STRUCT syntax; emit_debug_info stays false
+        ..OptionOverrides::default()
     };
     let data =
         brink_compiler::compile_with_options("story.ink", |_p| Ok(INK_SRC.to_owned()), options)
@@ -252,14 +252,7 @@ flow inner(n: int) {\n\
 }\n\
 ";
 
-/// `brink_compiler::compile*` (the `read_file`-callback entry points) only
-/// drive the `.ink`-surface frontend (`brink-syntax`); the `.brink` native
-/// surface dispatches on the entry path's own extension
-/// (`brink_source_tree::Language`) and discovers via `RealFs` off real disk —
-/// `read_file` is unused for a native entry (`driver.rs`'s own doc) — so,
-/// like `crates/brink-cli/tests/integration/debug_info_flag_cli.rs`'s
-/// `project_dir`/`fs::write` pattern, the fixture is written to a real temp
-/// file and compiled through `compile_path_with_options`.
+/// Compile a `.brink` story from a file on disk.
 fn compiled_native(src: &str) -> brink_format::StoryData {
     let dir = std::env::temp_dir().join(format!("brink-issue-3185-locals-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -267,10 +260,10 @@ fn compiled_native(src: &str) -> brink_format::StoryData {
     let entry = dir.join("story.brink");
     std::fs::write(&entry, src).unwrap_or_else(|e| panic!("write fixture: {e}"));
 
-    let options = AnalysisOptions {
-        emit_debug_info: true,
-        dialect: brink_compiler::Dialect::Brink,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        debug_info: true,
+        dialect: Some(brink_compiler::Dialect::Brink),
+        ..OptionOverrides::default()
     };
     let data = brink_compiler::compile_path_with_options(&entry, options)
         .unwrap_or_else(|e| panic!("native fixture must compile cleanly: {e:?}"))

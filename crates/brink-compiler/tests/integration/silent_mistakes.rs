@@ -5,13 +5,13 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use brink_compiler::{AnalysisOptions, CompileError, CompileOutput, Dialect, TypePolicy};
+use brink_compiler::{CompileError, CompileOutput, Dialect, OptionOverrides, TypePolicy};
 
 fn ink(source: &str, types: TypePolicy) -> Result<CompileOutput, CompileError> {
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
         types: Some(types),
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     brink_compiler::compile_with_options("main.ink", |_| Ok(source.to_owned()), options)
 }
@@ -19,9 +19,9 @@ fn ink(source: &str, types: TypePolicy) -> Result<CompileOutput, CompileError> {
 fn brink(source: &str) -> Result<CompileOutput, CompileError> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
 
-    let options = AnalysisOptions {
+    let options = OptionOverrides {
         types: Some(TypePolicy::Strict),
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("brink-silent-{}-{n}", std::process::id()));

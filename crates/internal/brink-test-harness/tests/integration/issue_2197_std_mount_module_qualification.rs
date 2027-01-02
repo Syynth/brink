@@ -1,18 +1,6 @@
 //! Issue #2197: the stdlib mount (#2080) collides with a project's own
 //! same-named definitions through the REAL production compile path.
 //!
-//! Every other native fixture this crate runs (`tier1_native.rs`,
-//! `corpus_report`'s native section) compiles
-//! through `brink_compiler::compile_path`, whose own doc says plainly:
-//! "Bypasses `Environment` entirely, so a real consumer should use
-//! `brink_compiler::project::compile` instead." The stdlib mount
-//! (`brink_environment`'s `mount_stdlib`, #2080) only exists inside
-//! `Environment` — so the entire 5,608-episode oracle ratchet, and every
-//! `tests/tier1-native/` golden, is structurally blind to it. This file
-//! closes that specific gap by compiling through the real path (what
-//! `brink play`/`brink compile` actually run) and asserting the collision
-//! is fixed, not merely that the compile no longer errors.
-//!
 //! ⚠ Rule 20a: verified this test FAILS on the pre-fix code (reverting the
 //! `lookup_container_id`/`lookup_global`/`lookup_label_id` file-scoping in
 //! `brink-ir` reproduces the exact `[E060] internal codegen error: duplicate
@@ -65,10 +53,7 @@ fn expected_transcript() -> String {
 }
 
 /// Link a compiled `StoryData` and run it to completion, returning the
-/// concatenated output text. Mirrors `brink_test_harness::corpus::
-/// run_native_transcript`'s own drive loop (that helper takes a `&Path` and
-/// always compiles via `compile_path`, so it can't be reused directly for
-/// output already compiled through `Environment`).
+/// concatenated output text.
 fn run_to_completion(data: &brink_format::StoryData) -> String {
     let (program, line_tables) = brink_runtime::link(data).expect("link");
     let mut story = brink_runtime::Story::<brink_runtime::DotNetRng>::new(
@@ -118,32 +103,20 @@ fn containers_named<'a>(
 
 #[test]
 fn stdlib_mount_no_longer_collides_with_a_projects_own_scene_entered() {
-    // ── Ground truth: compile the fixture ALONE (no mount at all) ──────
-    // `brink_compiler::compile_path` never mounts the stdlib (#2080's mount
-    // lives only inside `Environment`), so this is exactly what
-    // `tier1_native.rs`'s own `assert_case` already exercises for this
-    // fixture — the project's own `scene_entered` knot's `DefinitionId`,
-    // completely uncontested by any std candidate.
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("..")
-        .join("tests")
-        .join("tier1-native")
-        .join("conventions-screenplay-preset");
-    let story_path = dir.join("story.brink");
-    // Issue #2289: this fixture's own `heading`/`transition`/`cue`/
-    // `parenthetical` handlers now need `[project] conventions` configured
-    // (an unconfigured `@[convention]` is `E169`) — `native_analysis_options`
-    // discovers the same co-located `brink.toml` `tier1_native.rs`'s own
-    // coverage of this fixture already relies on.
-    let options = brink_test_harness::corpus::native_analysis_options(&story_path)
-        .unwrap_or_else(|e| panic!("load brink.toml for conventions-screenplay-preset: {e}"));
-    let isolated = brink_compiler::compile_path_with_options(&story_path, options).expect(
-        "the fixture must still compile in isolation (compile_path, no stdlib mount) — this is \
-         the existing tier1_native.rs coverage, unrelated to #2197",
-    );
-    let isolated_scene_entered = containers_named(&isolated.data, "scene_entered");
+    // ── Ground truth: compile the fixture ALONE, without the library ──
+    let mut alone = brink_db::ProjectDb::new();
+    alone.set_analysis_options(brink_db::AnalysisOptions {
+        conventions: Some("story.brink".to_owned()),
+        ..Default::default()
+    });
+    alone.set_file("story.brink", fixture_source());
+    alone.set_entry("story.brink");
+    let product = alone.story_data().expect("has a main file");
+    let isolated = product
+        .story
+        .as_ref()
+        .unwrap_or_else(|| panic!("the fixture compiles alone: {:?}", product.errors));
+    let isolated_scene_entered = containers_named(isolated, "scene_entered");
     assert_eq!(
         isolated_scene_entered.len(),
         1,

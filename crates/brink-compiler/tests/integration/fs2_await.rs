@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 
-use brink_compiler::{AnalysisOptions, Dialect};
+use brink_compiler::{Dialect, OptionOverrides};
 use brink_ir::DiagnosticCode;
 
 fn compile_mem_with_dialect(
@@ -23,9 +23,9 @@ fn compile_mem_with_dialect(
     dialect: Dialect,
 ) -> Result<brink_compiler::CompileOutput, brink_compiler::CompileError> {
     let files: HashMap<&str, &str> = HashMap::from([("main.ink", source)]);
-    let options = AnalysisOptions {
-        dialect,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(dialect),
+        ..OptionOverrides::default()
     };
     brink_compiler::compile_with_options(
         "main.ink",

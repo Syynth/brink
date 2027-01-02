@@ -1,14 +1,9 @@
 //! Regression test for issue #1356: an ink `INCLUDE` that escapes the
 //! resolved project root must still compile.
 //!
-//! Before the #1306 `Environment` producer, the CLI read includes through a
-//! direct-filesystem closure, so `INCLUDE ../shared.ink` resolved fine. The
-//! producer mount originally drained the project root into an in-memory
-//! tree, which by construction cannot contain a file *above* that root — so
-//! the same story regressed to a compile failure. As of #1357,
-//! `brink_driver::RealFs::read` resolves every key as `self.root.join(key)`,
-//! so a `../shared.ink`-shaped key reads through to disk on its normal
-//! path — no drain, no key-miss fallback.
+//! A compile once copied the project's folder into memory first. That copy can't
+//! hold a file above the folder, so such a story no longer compiled. Each file
+//! is now read from disk when the story asks for it (#1357).
 
 use std::fs;
 use std::path::PathBuf;

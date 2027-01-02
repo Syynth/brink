@@ -15,7 +15,7 @@
 
 use std::path::{Path, PathBuf};
 
-use brink_compiler::{AnalysisOptions, Dialect, TypePolicy};
+use brink_compiler::{Dialect, OptionOverrides, TypePolicy};
 use brink_runtime::{DotNetRng, Step, Story};
 
 fn corpus_dir() -> PathBuf {
@@ -27,18 +27,14 @@ fn corpus_dir() -> PathBuf {
         .join("tier1-brink")
 }
 
-/// Run `story.ink` (brink dialect) to completion and return the concatenated
+/// Run `story.ink` to completion and return the concatenated
 /// output text. Panics (via `expect`/`unwrap` — test code, exempt per
 /// `clippy.toml`) on any compile/runtime error, since every case here is
 /// expected to succeed cleanly.
 fn run_case(dir: &Path) -> String {
     let ink_path = dir.join("story.ink");
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
-    };
     let compile_msg = format!("compile {}", ink_path.display());
-    let output = brink_compiler::compile_path_with_options(&ink_path, options).expect(&compile_msg);
+    let output = brink_compiler::compile_path(&ink_path).expect(&compile_msg);
     let link_msg = format!("link {}", ink_path.display());
     let (program, line_tables) = brink_runtime::link(&output.data).expect(&link_msg);
     let mut story = Story::<DotNetRng>::new(std::sync::Arc::new(program), line_tables);
@@ -851,9 +847,9 @@ fn every_case_directory_has_a_test() {
 #[test]
 fn block_scoped_temp_shadowing_an_outer_temp_warns() {
     let source = "~ {\n    temp x = 1\n    if true {\n        temp x = 2\n        x = x + 1\n    }\n}\nDone.\n-> END\n";
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     };
     let files: std::collections::HashMap<&str, &str> =
         std::collections::HashMap::from([("main.ink", source)]);
@@ -882,9 +878,9 @@ fn block_scoped_temp_shadowing_an_outer_temp_warns() {
 fn compile_brink(
     source: &str,
 ) -> Result<brink_compiler::CompileOutput, brink_compiler::CompileError> {
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     };
     let files: std::collections::HashMap<&str, &str> =
         std::collections::HashMap::from([("main.ink", source)]);
@@ -914,11 +910,11 @@ fn errors_of(err: &brink_compiler::CompileError) -> &[brink_compiler::ResolvedDi
 /// gradual explicitly through these variants. Everything else was made
 /// strict-clean with annotations instead (the per-fixture triage lives in
 /// the NS-A9 PR table).
-fn gradual_opts() -> AnalysisOptions {
-    AnalysisOptions {
-        dialect: Dialect::Brink,
+fn gradual_opts() -> OptionOverrides {
+    OptionOverrides {
+        dialect: Some(Dialect::Brink),
         types: Some(brink_compiler::TypePolicy::Gradual),
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     }
 }
 
@@ -1359,7 +1355,7 @@ fn strict_ink_rejects_an_unresolved_stdlib_call() {
                 .map(|s| (*s).to_string())
                 .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, path))
         },
-        AnalysisOptions::default(),
+        OptionOverrides::default(),
     )
     .expect_err("strict-ink must reject an unresolved stdlib call");
     let diags = errors_of(&err);
@@ -1378,10 +1374,10 @@ fn run_to_error(source: &str) -> brink_runtime::RuntimeError {
 }
 
 fn run_to_error_with(source: &str, types: Option<TypePolicy>) -> brink_runtime::RuntimeError {
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
         types,
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     let output =
         brink_compiler::compile_with_options("main.ink", |_| Ok(source.to_string()), options)
@@ -1491,9 +1487,9 @@ fn keys_on_an_array_is_identity_pass_through_not_a_fault() {
     // unchanged" — the single-opcode `for x in iterable` unification (§2/§5)
     // depends on this being total for arrays, not a fault.
     let source = "VAR arr: Array<int> = #[]\nVAR out = \"\"\n~ {\n    arr = #[7, 8, 9]\n    for x in keys(arr) {\n        out = out + \" \" + x\n    }\n}\n{out}\n-> END\n";
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     };
     let output =
         brink_compiler::compile_with_options("main.ink", |_| Ok(source.to_string()), options)
@@ -1656,7 +1652,7 @@ fn every_conversion_name_is_rejected_under_strict_ink_and_compiles_under_brink()
                     .map(|s| (*s).to_string())
                     .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, path))
             },
-            AnalysisOptions::default(),
+            OptionOverrides::default(),
         )
         .expect_err(&format!(
             "strict-ink must reject an unresolved `{name}` call"
@@ -1712,9 +1708,9 @@ fn int_of_negative_float_truncates_toward_zero_not_floor() {
     // Ruling 3's pinned case: int(-2.9) == -2 (truncate), not -3 (floor) —
     // matches vanilla ink's INT() exactly.
     let source = "{int(-2.9)}\n-> END\n";
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     };
     let output =
         brink_compiler::compile_with_options("main.ink", |_| Ok(source.to_string()), options)
@@ -1783,9 +1779,9 @@ fn string_of_a_divert_target_never_faults() {
     // content is the entry point; `target` is declared only so `-> target`
     // resolves, never actually reached.
     let source = "VAR s = \"\"\n~ {\n    s = string(-> target)\n}\n{s}\n-> END\n=== target ===\nHi.\n-> DONE\n";
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     };
     let output =
         brink_compiler::compile_with_options("main.ink", |_| Ok(source.to_string()), options)
@@ -1813,10 +1809,10 @@ fn string_of_a_divert_target_never_faults() {
 #[test]
 fn strict_mode_rejects_int_of_a_divert_target_literal_with_e078() {
     let source = "=== knot ===\nHello.\n-> DONE\n=== main ===\n~ x = int(-> knot)\n-> DONE\n";
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
         types: Some(brink_compiler::TypePolicy::Strict),
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     let files: std::collections::HashMap<&str, &str> =
         std::collections::HashMap::from([("main.ink", source)]);
@@ -1870,7 +1866,7 @@ fn every_stdlib_name_is_rejected_under_strict_ink_and_compiles_under_brink() {
                     .map(|s| (*s).to_string())
                     .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, path))
             },
-            AnalysisOptions::default(),
+            OptionOverrides::default(),
         )
         .expect_err(&format!(
             "strict-ink must reject an unresolved `{name}` call"
@@ -2350,9 +2346,9 @@ fn compile_and_link(
                 .map(|s| (*s).to_string())
                 .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, path))
         },
-        AnalysisOptions {
-            dialect: Dialect::Brink,
-            ..AnalysisOptions::default()
+        OptionOverrides {
+            dialect: Some(Dialect::Brink),
+            ..OptionOverrides::default()
         },
     )
     .expect("compile");
@@ -2879,7 +2875,7 @@ fn compile_strict_ink(
                 .map(|s| (*s).to_string())
                 .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, path))
         },
-        AnalysisOptions::default(), // dialect defaults to StrictInk
+        OptionOverrides::default(), // dialect defaults to StrictInk
     )
 }
 

@@ -17,7 +17,7 @@
 //! invisible in the first and wrong in the second.
 #![expect(clippy::expect_used, reason = "test harness")]
 
-use brink_compiler::{AnalysisOptions, Dialect};
+use brink_compiler::{Dialect, OptionOverrides};
 use brink_format::StoryData;
 use brink_format::Value;
 use brink_runtime::{DotNetRng, FallbackHandler, FlowInstance, FunctionEval, link};
@@ -33,9 +33,9 @@ const SRC: &str = "-> END\n\
                    ~ return a + b\n";
 
 fn compiled() -> StoryData {
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     };
     let out = brink_compiler::compile_with_options("story.ink", |_p| Ok(SRC.to_owned()), options);
     assert!(out.is_ok(), "compile failed: {out:?}");

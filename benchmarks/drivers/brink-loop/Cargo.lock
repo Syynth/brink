@@ -74,7 +74,6 @@ dependencies = [
  "brink-codegen-inkb",
  "brink-codegen-json",
  "brink-db",
- "brink-driver",
  "brink-environment",
  "brink-format",
  "brink-ir",
@@ -106,19 +105,6 @@ dependencies = [
  "rowan",
  "salsa",
  "serde",
- "thiserror",
- "tracing",
-]
-
-[[package]]
-name = "brink-driver"
-version = "0.0.18"
-dependencies = [
- "brink-analyzer",
- "brink-db",
- "brink-ir",
- "brink-project-config",
- "brink-source-tree",
  "thiserror",
  "tracing",
 ]

@@ -91,16 +91,16 @@ fn literal_pool_roundtrip_with_collections() {
 /// dedicated `Dialect::Brink` compile is needed to actually exercise it.
 #[test]
 fn char_at_opcode_roundtrips_through_inkt() {
-    use brink_compiler::{AnalysisOptions, Dialect};
+    use brink_compiler::{Dialect, OptionOverrides};
     use brink_format::Opcode;
 
     let src = "~ temp c = char_at(\"hello\", 1)\n{c}\n-> END\n";
     let data = brink_compiler::compile_with_options(
         "main.ink",
         |_p| Ok(src.to_owned()),
-        AnalysisOptions {
-            dialect: Dialect::Brink,
-            ..AnalysisOptions::default()
+        OptionOverrides {
+            dialect: Some(Dialect::Brink),
+            ..OptionOverrides::default()
         },
     )
     .unwrap()
@@ -240,9 +240,9 @@ fn global_with_projection_default_roundtrips() {
 #[test]
 fn collection_literal_declaration_default_compiles_to_a_real_value_not_null() {
     let src = "VAR arr = #[1, 2, 3]\nVAR m = #{\"a\": 1}\nHello.\n-> END\n";
-    let options = brink_compiler::AnalysisOptions {
-        dialect: brink_compiler::Dialect::Brink,
-        ..brink_compiler::AnalysisOptions::default()
+    let options = brink_compiler::OptionOverrides {
+        dialect: Some(brink_compiler::Dialect::Brink),
+        ..brink_compiler::OptionOverrides::default()
     };
     let output = brink_compiler::compile_with_options("main.ink", |_p| Ok(src.to_owned()), options)
         .expect("brink-dialect collection literal defaults must compile cleanly");

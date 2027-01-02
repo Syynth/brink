@@ -5,7 +5,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use brink_compiler::{AnalysisOptions, Dialect};
+use brink_compiler::{Dialect, OptionOverrides};
 use brink_runtime::{DotNetRng, Step, Story};
 
 /// Compile `source` and play it to the end. Lines are joined with `|`.
@@ -19,9 +19,9 @@ fn play(entry: &str, source: &str) -> String {
     std::fs::create_dir_all(&dir).expect("create the fixture directory");
     let path = dir.join(entry);
     std::fs::write(&path, source).expect("write the fixture");
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     };
     let result = brink_compiler::compile_path_with_options(&path, options);
     std::fs::remove_dir_all(&dir).expect("remove the fixture directory");

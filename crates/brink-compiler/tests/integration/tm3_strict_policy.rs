@@ -2,7 +2,7 @@
 //! §1/§9-step-3). Mirrors `t1b_dialect_gate.rs`'s shape: exercises the full
 //! pipeline through the public `brink_compiler::compile_with_options` entry
 //! point — the concrete consumer path a CLI/library caller uses — proving
-//! `AnalysisOptions::types` flows from the caller through `brink-driver` →
+//! `OptionOverrides::types` flows from the caller through
 //! `brink-db`'s `lir_query` diagnostic gate → `CompileError::Diagnostics`,
 //! and that a compile error under strict actually blocks `StoryData`
 //! emission (not merely a reported warning).
@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use brink_compiler::{AnalysisOptions, Dialect, TypePolicy};
+use brink_compiler::{Dialect, ManifestSource, OptionOverrides, TypePolicy};
 use brink_ir::DiagnosticCode;
 
 fn compile_mem(
@@ -20,10 +20,10 @@ fn compile_mem(
     types: TypePolicy,
 ) -> Result<brink_compiler::CompileOutput, brink_compiler::CompileError> {
     let files: HashMap<&str, &str> = HashMap::from([("main.ink", source)]);
-    let options = AnalysisOptions {
-        dialect,
+    let options = OptionOverrides {
+        dialect: Some(dialect),
         types: Some(types),
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     brink_compiler::compile_with_options(
         "main.ink",
@@ -51,11 +51,11 @@ fn compile_mem_manifest(
     manifest: Option<brink_ir::HostManifest>,
 ) -> Result<brink_compiler::CompileOutput, brink_compiler::CompileError> {
     let files: HashMap<&str, &str> = HashMap::from([("main.ink", source)]);
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
         types: Some(TypePolicy::Strict),
-        host_manifest: manifest,
-        ..AnalysisOptions::default()
+        host_manifest: manifest.map_or(ManifestSource::NotLoaded, ManifestSource::Registered),
+        ..OptionOverrides::default()
     };
     brink_compiler::compile_with_options(
         "main.ink",
@@ -159,7 +159,7 @@ fn strict_unregistered_external_stays_unchecked() {
 
 #[test]
 fn default_types_is_gradual() {
-    // No `types` set — `AnalysisOptions::default()` — under `dialect =
+    // No `types` set — `OptionOverrides::default()` — under `dialect =
     // brink`, an unannotated, never-narrowed param compiles clean (gradual
     // is the byte-identical-forever floor).
     let result = compile_mem(

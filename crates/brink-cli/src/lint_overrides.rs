@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use brink_driver::LintLevel;
+use brink_db::LintLevel;
 
 /// Resolve repeatable `--deny`/`--warn`/`--allow <CODE>` flags into the
 /// per-code override map [`brink_environment::OptionOverrides::lints`] (or,

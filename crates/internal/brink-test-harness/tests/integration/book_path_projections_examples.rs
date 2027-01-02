@@ -15,7 +15,7 @@
 
 use std::path::PathBuf;
 
-use brink_compiler::{AnalysisOptions, Dialect};
+use brink_compiler::{Dialect, OptionOverrides};
 use brink_runtime::{DotNetRng, Step, Story};
 
 fn chapter_path() -> PathBuf {
@@ -70,9 +70,9 @@ fn extract_fences(markdown: &str) -> Vec<Fence> {
 /// hitting a choice — every example in this chapter is a choice-free
 /// straight-line program (tier1-brink corpus convention).
 fn run_ink(ink_src: &str) -> String {
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     };
     let files: std::collections::HashMap<&str, &str> =
         std::collections::HashMap::from([("main.ink", ink_src)]);

@@ -1125,9 +1125,9 @@ Welcome to the hub.
 
 /// `#@was` is a brink-dialect extension (`E051` under strict ink).
 fn compile_brink(src: &str) -> brink_format::StoryData {
-    let options = brink_compiler::AnalysisOptions {
-        dialect: brink_compiler::Dialect::Brink,
-        ..brink_compiler::AnalysisOptions::default()
+    let options = brink_compiler::OptionOverrides {
+        dialect: Some(brink_compiler::Dialect::Brink),
+        ..brink_compiler::OptionOverrides::default()
     };
     brink_compiler::compile_with_options("story.ink", |_p| Ok(src.to_owned()), options)
         .unwrap()

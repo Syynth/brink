@@ -49,10 +49,7 @@ pub fn collect_oracle_cases(root: &Path) -> Vec<PathBuf> {
 
 /// True for a case whose fixture is *deliberately* a compile-error probe
 /// (`metadata.toml` sets `mode = "compile_error"`). Such a case is expected
-/// to disagree with "success", not with a golden or with another compile
-/// road's diagnostics — `oracle_snapshots.rs` and the #2223 parallel gate
-/// (`environment_parallel_gate.rs`) both skip it before comparing, via this
-/// one definition, so the skip rule cannot drift between the two.
+/// to disagree with "success", not with a golden.
 pub fn is_compile_error_case(case_dir: &Path) -> bool {
     let meta_path = case_dir.join("metadata.toml");
     std::fs::read_to_string(meta_path).is_ok_and(|s| {
@@ -290,19 +287,6 @@ pub fn load_golden_transcript(path: &Path, case_label: &str) -> Result<String, S
 /// is a fixture-authoring bug, so this surfaces it as an `Err` rather than
 /// guessing which choice to take.
 ///
-/// Discovers and applies a co-located `brink.toml` (issue #2289), the same
-/// way [`compile_via_environment`] already does via `project::open` —
-/// without this, a fixture that needs `[project] conventions` configured
-/// (e.g. a conventions module claiming its own file's prose, now that an
-/// unconfigured `@[convention]` is `E169`) would diverge between this
-/// `compile_path`-based road and the `Environment`-based one
-/// `environment_parallel_gate.rs` compares it against: `compile_path`
-/// itself bypasses `Environment`/config entirely (its own doc says so),
-/// so without this discovery step here, only the `Environment` road would
-/// ever see the file. `None`/no config found is byte-identical to the
-/// pre-#2289 behavior (`AnalysisOptions::default()`) — every existing
-/// fixture with no `brink.toml` is unaffected.
-///
 /// Returns `Err` on any compile error, link error, or runtime fault, if
 /// the program ever reaches [`brink_runtime::Step::Choices`], or if it
 /// produces more than [`brink_runtime::FlowInstance::LINE_LIMIT`] lines
@@ -316,41 +300,30 @@ pub fn load_golden_transcript(path: &Path, case_label: &str) -> Result<String, S
 /// `LINE_LIMIT` cap; `continue_single` alone only enforces the per-line
 /// step limit, not a cap on the number of lines produced.
 pub fn run_native_transcript(brink_path: &Path) -> Result<String, String> {
-    let options = native_analysis_options(brink_path)?;
-    let output = brink_compiler::compile_path_with_options(brink_path, options)
-        .map_err(|e| format!("compile {}: {e}", brink_path.display()))?;
-    drive_native_transcript(&output.data, &brink_path.display().to_string())
+    let data = compile_story(brink_path)?;
+    drive_native_transcript(&data, &brink_path.display().to_string())
 }
 
-/// The settings the `brink.toml` that governs `entry` gives, or the defaults
-/// when there is none.
-///
-/// `pub`: also used directly by `tier1_native.rs`'s compile-level sibling
-/// tests, which link a fixture themselves (via `brink_compiler::
-/// compile_path_with_options` + `brink_runtime::link`) rather than driving
-/// it to a transcript through this module's own [`drive_native_transcript`].
-pub fn native_analysis_options(entry: &Path) -> Result<brink_db::AnalysisOptions, String> {
-    let (loaded, _discovery_warnings) = brink_project_config::load_from_entry(entry)
-        .map_err(|e| format!("load brink.toml governing {}: {e}", entry.display()))?;
-    Ok(
-        loaded.map_or_else(brink_db::AnalysisOptions::default, |loaded| {
-            brink_db::AnalysisOptions::from_config(&loaded.config).0
-        }),
-    )
+/// Compile the story whose main file is at `main`, as `brink compile` does.
+pub fn compile_story(main: &Path) -> Result<brink_format::StoryData, String> {
+    let output = brink_compiler::compile_path(main)
+        .map_err(|e| format!("compile {}: {}", main.display(), why(&e)))?;
+    Ok(output.data)
+}
+
+/// Why a story didn't compile, with every error.
+fn why(error: &brink_compiler::CompileError) -> String {
+    match error {
+        brink_compiler::CompileError::Diagnostics(diagnostics) => format!("{diagnostics:?}"),
+        error => error.to_string(),
+    }
 }
 
 /// Compile a `.ink` file with the brink compiler, link, and explore.
 ///
 /// Returns `Err` if compilation or linking fails.
 pub fn explore_from_ink(ink_path: &Path, config: &ExploreConfig) -> Result<Vec<Episode>, String> {
-    let output = brink_compiler::compile_path(ink_path).map_err(|e| format!("compile: {e}"))?;
-    let (program, line_tables) =
-        brink_runtime::link(&output.data).map_err(|e| format!("link: {e}"))?;
-    Ok(crate::explore(
-        std::sync::Arc::new(program),
-        line_tables,
-        config,
-    ))
+    compile_and_explore_from_ink(ink_path, config).map(|(_, episodes)| episodes)
 }
 
 /// Compile a `.ink` file, link, explore, and also return the [`StoryData`].
@@ -360,38 +333,21 @@ pub fn compile_and_explore_from_ink(
     ink_path: &Path,
     config: &ExploreConfig,
 ) -> Result<(brink_format::StoryData, Vec<Episode>), String> {
-    let output = brink_compiler::compile_path(ink_path).map_err(|e| format!("compile: {e}"))?;
-    let (program, line_tables) =
-        brink_runtime::link(&output.data).map_err(|e| format!("link: {e}"))?;
-    let episodes = crate::explore(std::sync::Arc::new(program), line_tables, config);
-    Ok((output.data, episodes))
+    let data = compile_story(ink_path)?;
+    let episodes = link_and_explore(&data, config)?;
+    Ok((data, episodes))
 }
 
-/// Compile an entry (`.ink` or `.brink`) through the **real production
-/// path** (issue #2223) — `brink_compiler::project::open` +
-/// `brink_compiler::project::compile`, as `brink compile`
-/// does. Every other
-/// helper in this module compiles through `brink_compiler::compile_path`,
-/// which its own doc says plainly bypasses `Environment` entirely — so
-/// nothing here has ever exercised the stdlib mount (#2080) or
-/// `Environment`'s manifest keying. This is the parallel gate's sole entry
-/// point: it lets a corpus sweep run the *same* fixture through the real
-/// path alongside the existing `compile_path`-based one, to catch
-/// divergence between the two roads (`docs/decision-log.md`, #2223).
-///
-/// Discovery warnings (e.g. a pruned directory containing `.brink`
-/// sources) are discarded here — this is a correctness probe over corpus
-/// fixtures with no config quirks to report, not a CLI invocation.
-pub fn compile_via_environment(entry_path: &Path) -> Result<brink_format::StoryData, String> {
-    use brink_compiler::project::{self, ProjectFolder};
-
-    let (folder, _warnings) = ProjectFolder::of(entry_path);
-    let overrides = brink_environment::OptionOverrides::default();
-    let project = project::open(&folder, &folder.key(entry_path), &overrides)
-        .map_err(|e| format!("open {}: {e}", entry_path.display()))?;
-    let output =
-        project::compile(&project).map_err(|e| format!("compile {}: {e}", entry_path.display()))?;
-    Ok(output.data)
+fn link_and_explore(
+    data: &brink_format::StoryData,
+    config: &ExploreConfig,
+) -> Result<Vec<Episode>, String> {
+    let (program, line_tables) = brink_runtime::link(data).map_err(|e| format!("link: {e}"))?;
+    Ok(crate::explore(
+        std::sync::Arc::new(program),
+        line_tables,
+        config,
+    ))
 }
 
 /// Compile an entry from disk (`.ink` or `.brink`) and return both the
@@ -399,25 +355,14 @@ pub fn compile_via_environment(entry_path: &Path) -> Result<brink_format::StoryD
 /// (`crate::trace`) takes: bytes for [`crate::trace::trace_diff`], the
 /// [`brink_format::StoryData`] for
 /// [`crate::trace::line_identity_diff`].
-///
-/// Goes through [`native_analysis_options`] exactly like
-/// [`run_native_transcript`], so a fixture with a co-located `brink.toml`
-/// compiles the same way here as everywhere else in this module.
 pub fn compile_entry_to_inkb(entry: &Path) -> Result<(brink_format::StoryData, Vec<u8>), String> {
-    let options = native_analysis_options(entry)?;
-    let output = brink_compiler::compile_path_with_options(entry, options)
-        .map_err(|e| format!("compile {}: {e}", entry.display()))?;
-    let bytes = crate::trace::to_inkb(&output.data);
-    Ok((output.data, bytes))
+    let data = compile_story(entry)?;
+    let bytes = crate::trace::to_inkb(&data);
+    Ok((data, bytes))
 }
 
 /// Write `source` to a scratch file named `file_name` and compile it with
 /// [`compile_entry_to_inkb`].
-///
-/// A real file on disk, not an in-memory `read_file` callback: native
-/// (`.brink`) discovery reads through `RealFs` and bypasses any virtual
-/// source entry point (see `tier1_native.rs`'s own scratch-file note), so
-/// one helper that works for both surfaces has to go through disk.
 ///
 /// The scratch directory is unique per process and per call, and is removed
 /// before returning whether or not the compile succeeded.
@@ -443,24 +388,9 @@ pub fn compile_source_to_inkb(
     result
 }
 
-/// The [`compile_via_environment`] analogue of [`compile_and_explore_from_ink`]
-/// — compiles through the real production path, links, and explores.
-pub fn compile_and_explore_via_environment(
-    ink_path: &Path,
-    config: &ExploreConfig,
-) -> Result<(brink_format::StoryData, Vec<Episode>), String> {
-    let data = compile_via_environment(ink_path)?;
-    let (program, line_tables) = brink_runtime::link(&data).map_err(|e| format!("link: {e}"))?;
-    let episodes = crate::explore(std::sync::Arc::new(program), line_tables, config);
-    Ok((data, episodes))
-}
-
 /// Drive a compiled [`brink_format::StoryData`] to completion, returning the
-/// concatenated output text — the shared drive loop behind
-/// [`run_native_transcript`] and its [`compile_via_environment`] analogue,
-/// [`run_native_transcript_via_environment`]. Enforces the same choice-free
-/// and [`brink_runtime::FlowInstance::LINE_LIMIT`] contracts
-/// [`run_native_transcript`]'s own doc comment describes.
+/// concatenated output text, with the limits that [`run_native_transcript`]
+/// describes.
 fn drive_native_transcript(
     data: &brink_format::StoryData,
     case_label: &str,
@@ -504,189 +434,24 @@ fn drive_native_transcript(
     Ok(out)
 }
 
-/// The [`compile_via_environment`] analogue of [`run_native_transcript`] —
-/// compiles a native `.brink` entry through the real production path
-/// (`project::open` + `brink_compiler::project::compile`, so the stdlib mount
-/// (#2080) is present exactly as it is for `brink compile`/`brink play`),
-/// links, and runs it to completion. Used by the #2223 parallel gate to
-/// compare against [`run_native_transcript`]'s `compile_path`-based
-/// transcript for the same fixture.
-pub fn run_native_transcript_via_environment(brink_path: &Path) -> Result<String, String> {
-    let data = compile_via_environment(brink_path)?;
-    drive_native_transcript(&data, &brink_path.display().to_string())
-}
-
 /// Compile a `.brink` native source string, link, explore, and also return
 /// the [`brink_format::StoryData`] — the native analogue of
 /// [`compile_and_explore_from_ink`].
 ///
-/// **The honest minimal path** (first light, `docs/b0-sequencing.md`
-/// §B0.10, issue #1106): a single self-contained composition of
-/// `brink_syntax_native::parse` → `brink_frontend_native::lower` →
-/// `brink_analyzer` (the real native analyzer configuration, issue #1472 —
-/// see below) → `brink_ir::lir::lower_to_program` → `brink_codegen_inkb::emit`
-/// → `brink_runtime::link` + explore. Deliberately bypasses `brink-db`/salsa
-/// (no incremental caching — every call re-runs the whole pipeline) and the
-/// INCLUDE-closure machinery (native has none; `.brink` file-extension
-/// registration and multi-file project discovery are B0.10's later
-/// project-layer wiring, out of scope here). This proves HIR→episode for
-/// one file, not the full `brink compile scene.brink` CLI path.
-///
-/// **Analyzer configuration (issue #1472):** the checks a `.brink` file gets
-/// in a real compile, from `brink_db::checks_for` with
-/// `RuleSet::Native`.
-///
-/// The module-blind `ModuleMap::new()` it passes is right for this harness
-/// specifically: it compiles one in-memory source string that has no path,
-/// so there is no path-derived `story::…` identity to qualify by (unlike a
-/// `ProjectDb`-backed compile, which must pass `db.module_map()`).
-///
-/// Returns `Err` naming the exact stage (parse/lowering/analysis/LIR/
-/// codegen/link) on the first diagnostic or error encountered — a fixture
-/// with real diagnostics at any stage is not silently treated as
-/// "compiles to nothing".
-///
+/// The source is a project by itself, without a `brink.toml`. A `Warning` is an
+/// `Err` too: a fixture that has one isn't the program its author meant.
 pub fn compile_and_explore_from_brink_native(
     src: &str,
     config: &ExploreConfig,
 ) -> Result<(brink_format::StoryData, Vec<Episode>), String> {
-    compile_and_explore_from_brink_native_at(src, &std::collections::HashMap::new(), config)
-}
-
-/// [`compile_and_explore_from_brink_native`], but qualifying the single
-/// in-memory file's anonymous-container scope path with the caller-supplied
-/// `file_paths` (a real `#file:{path}`-style qualifier via
-/// [`hir::stamp_container_ids`](brink_ir::hir::stamp_container_ids)) instead
-/// of the pathless-harness empty qualifier the plain function above always
-/// used before this split existed.
-///
-/// **Why this exists (issue #2229 harness fix):** `ink_corpus_convert.rs`'s
-/// `assert_episode_identical` compares two compiles of "the same story" —
-/// `explore_from_ink` (a real, path-registered `compile_path` call) against
-/// this module's own `explore_from_brink_native` (an in-memory string with
-/// no path at all). Before #2229's per-knot qualifier, that asymmetry was
-/// invisible: an unqualified scope path and a qualified-but-uncollided one
-/// still hashed to the pre-existing single-file addresses, since qualifying
-/// by a real, non-colliding path never changed which container won an
-/// otherwise-empty scope. #2229's fix makes every knot-interior anonymous
-/// container's address depend on the qualifier, so the two legs' identical
-/// story now mints two *different* addresses for the exact same fallback
-/// choice — not a story-behavior regression, a pre-existing test-harness
-/// asymmetry #2229 was the first change to expose (confirmed by reverting/
-/// reapplying #2229's stamp.rs diff against this same fixture: passes
-/// unpatched, fails patched, entirely within this harness's own two
-/// compile legs). The fix is to give both legs the *same* qualifier, not to
-/// remove the qualifier from either — see
-/// [`crate::corpus::explore_from_ink`]'s own `compile_path`, which always
-/// registers a real path and always did.
-#[expect(
-    clippy::implicit_hasher,
-    reason = "internal test-harness API, no need to generalize"
-)]
-pub fn compile_and_explore_from_brink_native_at(
-    src: &str,
-    file_paths: &std::collections::HashMap<brink_ir::FileId, String>,
-    config: &ExploreConfig,
-) -> Result<(brink_format::StoryData, Vec<Episode>), String> {
-    let file_id = brink_ir::FileId(0);
-
-    let parsed = brink_syntax_native::parse(src);
-    if !parsed.errors().is_empty() {
-        return Err(format!("native parse errors: {:?}", parsed.errors()));
+    let output = brink_compiler::compile("story.brink", |_| Ok(src.to_owned()))
+        .map_err(|e| format!("compile: {}", why(&e)))?;
+    let mut warnings = output.warnings.iter();
+    if let Some(warning) = warnings.find(|w| w.severity == brink_ir::Severity::Warning) {
+        return Err(format!("warning: {warning:?}"));
     }
-    let tree = parsed.tree();
-
-    let (hir, manifest, lower_diags) = brink_frontend_native::lower(file_id, &tree);
-    if !lower_diags.is_empty() {
-        return Err(format!("native HIR lowering diagnostics: {lower_diags:?}"));
-    }
-
-    // `AnalysisOptions::default()`: `dialect` stays `StrictInk`, `types`
-    // stays unset — a native project's real defaults (see the doc comment
-    // above).
-    let analysis_opts = brink_db::AnalysisOptions::default();
-
-    // The rules real `.brink` compiles get. An empty `ModuleMap` keeps identity
-    // module-blind, matching this single-file, path-less harness.
-    //
-    // Composed from the analyzer's piece functions (option A total,
-    // 2026-08-24 — the `analyze_with_modules` monolith is deleted): this
-    // harness is the documented deliberately-hand-composed, no-salsa
-    // first-light path (#1106), so spelling the index → resolve → finish
-    // composition out here IS its design, not a workaround.
-    let checks = brink_db::checks_for(brink_db::RuleSet::Native, &analysis_opts);
-    let empty_map = brink_analyzer::ModuleMap::new();
-    let (index, mut diagnostics) = brink_analyzer::symbol_index_with_modules(
-        &[(file_id, &manifest, checks)],
-        &empty_map,
-        &brink_analyzer::Stories::default(),
-    );
-    let scope =
-        brink_analyzer::ImportScope::new(hir.module.as_ref().map(|m| m.name.clone()), &hir.imports);
-    let (file_map, file_diags) = brink_analyzer::resolve(file_id, &manifest, &index, &scope);
-    diagnostics.extend(file_diags);
-    let mut scopes = std::collections::BTreeMap::new();
-    scopes.insert(file_id, scope);
-    let brink_analyzer::AnalysisResult {
-        index,
-        resolutions,
-        diagnostics,
-        ..
-    } = brink_analyzer::finish_analysis(
-        &[(file_id, &hir, &manifest, checks)],
-        index,
-        std::sync::Arc::unwrap_or_clone(file_map),
-        diagnostics,
-        analysis_opts.host_checks(),
-        None,
-        &scopes,
-    );
-
-    if !diagnostics.is_empty() {
-        return Err(format!("analysis diagnostics: {diagnostics:?}"));
-    }
-
-    let files_for_lir: Vec<(brink_ir::FileId, &brink_ir::HirFile)> = vec![(file_id, &hir)];
-
-    // Every analyzer side-table LIR lowering needs (B3a UFCS, issue #1506;
-    // B1 `or`-coalescing, issue #1471/#1492; and whatever future table
-    // joins them), assembled through the one path a caller with no salsa
-    // layer of its own must use — `brink_analyzer::assemble_analyzer_tables`
-    // (issue #1528). Before this call, this pipeline hand-rolled the same
-    // gate-then-translate pattern per table, independently re-running
-    // `infer_project` for each one; a future table added to the analyzer
-    // side but not remembered here would have silently lowered with an
-    // empty table, passing tests with the wrong coverage. See that
-    // function's own doc for the full rationale — extending it, not this
-    // call site, is where a future table belongs.
-    let inline_docs = brink_analyzer::project_inline_docs(&[(file_id, &manifest)]);
-    let analyzer_tables = brink_analyzer::assemble_analyzer_tables(
-        &files_for_lir,
-        &index,
-        &resolutions,
-        analysis_opts.host_manifest.as_ref(),
-        &inline_docs,
-    );
-
-    let (program, lir_diags) = brink_ir::lir::lower_to_program_with_type_mode(
-        &files_for_lir,
-        &index,
-        &resolutions,
-        file_paths,
-        brink_ir::lir::TypeMode::Gradual,
-        analyzer_tables.as_tables(),
-    );
-    if !lir_diags.is_empty() {
-        return Err(format!("LIR lowering diagnostics: {lir_diags:?}"));
-    }
-    let program =
-        program.ok_or_else(|| "LIR lowering produced no program (see diagnostics)".to_string())?;
-
-    let data = brink_codegen_inkb::emit(&program).map_err(|e| format!("codegen: {e}"))?;
-
-    let (linked, line_tables) = brink_runtime::link(&data).map_err(|e| format!("link: {e}"))?;
-    let episodes = crate::explore(std::sync::Arc::new(linked), line_tables, config);
-    Ok((data, episodes))
+    let episodes = link_and_explore(&output.data, config)?;
+    Ok((output.data, episodes))
 }
 
 /// [`compile_and_explore_from_brink_native`], discarding the compiled
@@ -697,49 +462,6 @@ pub fn explore_from_brink_native(
     config: &ExploreConfig,
 ) -> Result<Vec<Episode>, String> {
     compile_and_explore_from_brink_native(src, config).map(|(_, episodes)| episodes)
-}
-
-/// [`explore_from_brink_native`], threading a real `file_paths` qualifier —
-/// see [`compile_and_explore_from_brink_native_at`]'s doc for why a caller
-/// comparing this leg against a real, path-registered compile (like
-/// [`explore_from_ink`]) needs this instead of the pathless default.
-#[expect(
-    clippy::implicit_hasher,
-    reason = "internal test-harness API, no need to generalize"
-)]
-pub fn explore_from_brink_native_at(
-    src: &str,
-    file_paths: &std::collections::HashMap<brink_ir::FileId, String>,
-    config: &ExploreConfig,
-) -> Result<Vec<Episode>, String> {
-    compile_and_explore_from_brink_native_at(src, file_paths, config).map(|(_, episodes)| episodes)
-}
-
-#[cfg(test)]
-mod native_analyzer_arm_tests {
-    use super::compile_and_explore_from_brink_native;
-    use crate::explorer::ExploreConfig;
-
-    /// Issue #1472: the harness must run the checks a `.brink` file gets in a
-    /// real compile. One example of a check that every setting used to be able
-    /// to turn off: strict types (`E065`), effects (`E103`) and reserved names
-    /// (`E113`).
-    #[test]
-    fn the_harness_runs_the_native_checks() {
-        for (source, code) in [
-            ("fn f(x) {\n  return x;\n}\n", "E065"),
-            (
-                "var gold = 0\n@[effects(pure)]\nfn f() {\n  return gold;\n}\n",
-                "E103",
-            ),
-            ("fn next() {\n  return 1;\n}\n", "E113"),
-        ] {
-            let source = format!("{source}\nflow main() {{\n  Hi.\n}}\n");
-            let err = compile_and_explore_from_brink_native(&source, &ExploreConfig::default())
-                .expect_err("the fixture breaks a rule");
-            assert!(err.contains(code), "expected {code}, got: {err}");
-        }
-    }
 }
 
 #[cfg(test)]

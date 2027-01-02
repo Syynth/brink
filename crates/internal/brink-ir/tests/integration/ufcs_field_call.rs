@@ -80,9 +80,7 @@ fn main() {
 
     // An honest minimal native pipeline, hand-assembled here because this
     // test seeds `whole_project_diagnostics` with the same `InferenceResult`
-    // it goes on to hand `ufcs_resolution`, instead of the composition that
-    // `brink-test-harness::corpus::compile_and_explore_from_brink_native`
-    // makes, which computes its own. `brink_analyzer::analyze` uses the
+    // it goes on to hand `ufcs_resolution`. `brink_analyzer::analyze` uses the
     // rules for `.ink`, which would reject this fixture's `struct` (E051).
     let checks = brink_analyzer::test_support::NATIVE;
     let (index, mut diagnostics) = brink_analyzer::symbol_index(&[(file_id, &manifest)]);

@@ -31,11 +31,13 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use brink_format::DefinitionId;
 use brink_respell::respell_ink_source;
-use brink_test_harness::ExploreConfig;
-use brink_test_harness::corpus::{explore_from_brink_native_at, explore_from_ink};
+use brink_test_harness::corpus::{explore_from_brink_native, explore_from_ink};
+use brink_test_harness::{Episode, ExploreConfig, StateWrite};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -51,24 +53,26 @@ fn explore_config() -> ExploreConfig {
     }
 }
 
+/// The id of a choice or a gather is made from its file's name, among other
+/// things, and the two stories can't have the same one. So give each id the
+/// number of its first use.
+fn number_ids(episodes: &mut [Episode]) {
+    let mut numbers = BTreeMap::new();
+    let writes = episodes
+        .iter_mut()
+        .flat_map(|episode| &mut episode.steps)
+        .flat_map(|step| &mut step.writes);
+    for write in writes {
+        if let StateWrite::IncrementVisit { id, .. } | StateWrite::SetTurnCount { id, .. } = write {
+            let next = numbers.len() as u64;
+            let number = *numbers.entry(*id).or_insert(next);
+            *id = DefinitionId::new(id.tag(), number);
+        }
+    }
+}
+
 /// Respell `ink_rel` (repo-root-relative) into `.brink`, then assert it
 /// plays episode-identical to running the ink original directly.
-///
-/// **Issue #2229 harness fix:** both compare legs must register the *same*
-/// file-path qualifier for `hir::stamp_container_ids`'s per-file scoping
-/// (#1504, extended to knot interiors by #2229), or the exact same story
-/// mints two different `DefinitionId`s for its own anonymous containers —
-/// a harness asymmetry, not a story-behavior difference. `explore_from_ink`
-/// (below) always compiles through `compile_path`, which registers a real,
-/// root-relative key (`brink_driver::relative_key` against the
-/// single-file-project root `native_source_root_with_warnings` resolves to
-/// — here, `ink_path`'s own directory, since none of this corpus's fixture
-/// directories declare a `brink.toml`). The mechanically-respelled `.brink`
-/// text has no file of its own to derive that key from — it is compiled
-/// in-memory — so it must be handed the *identical* key explicitly via
-/// [`explore_from_brink_native_at`] rather than the pathless-default
-/// [`brink_test_harness::corpus::explore_from_brink_native`], which the ink
-/// leg's real compile never uses.
 fn assert_episode_identical(case: &str, ink_rel: &str) {
     assert_episode_identical_after(case, ink_rel, |emitted| emitted);
 }
@@ -86,23 +90,16 @@ fn assert_episode_identical_after(case: &str, ink_rel: &str, edit: fn(String) ->
     let emitted = edit(emitted);
 
     let config = explore_config();
-    let ink_episodes = explore_from_ink(&ink_path, &config)
+    let mut ink_episodes = explore_from_ink(&ink_path, &config)
         .unwrap_or_else(|e| panic!("{case}: exploring the ink original failed: {e}"));
 
-    // Mirror `prepare_driver`'s own root-resolution + relative-key steps
-    // (`crates/brink-compiler/src/driver.rs`) so the in-memory `.brink`
-    // compile is qualified by the exact same key the real `compile_path`
-    // call above registered for `ink_path`.
-    let (root, _warnings) = brink_driver::native_source_root_with_warnings(&ink_path);
-    let relative_key = brink_driver::relative_key(&root, &ink_path);
-    let file_paths: std::collections::HashMap<brink_ir::FileId, String> =
-        std::iter::once((brink_ir::FileId(0), relative_key)).collect();
-
-    let brink_episodes = explore_from_brink_native_at(&emitted, &file_paths, &config)
+    let mut brink_episodes = explore_from_brink_native(&emitted, &config)
         .unwrap_or_else(|e| {
             panic!("{case}: exploring the mechanically-respelled .brink failed: {e}\n--- emitted ---\n{emitted}")
         });
 
+    number_ids(&mut ink_episodes);
+    number_ids(&mut brink_episodes);
     assert_eq!(
         ink_episodes, brink_episodes,
         "{case}: episode mismatch (ink original vs. mechanically-respelled .brink)\n--- emitted ---\n{emitted}"

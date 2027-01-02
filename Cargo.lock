@@ -2312,7 +2312,6 @@ dependencies = [
  "brink-analyzer",
  "brink-compiler",
  "brink-db",
- "brink-driver",
  "brink-environment",
  "brink-format",
  "brink-ide",
@@ -2357,9 +2356,7 @@ dependencies = [
  "brink-analyzer",
  "brink-codegen-inkb",
  "brink-codegen-json",
- "brink-compiler",
  "brink-db",
- "brink-driver",
  "brink-environment",
  "brink-format",
  "brink-frontend-ink",
@@ -2397,20 +2394,6 @@ dependencies = [
  "salsa",
  "serde",
  "serde_json",
- "thiserror 2.0.18",
- "tracing",
-]
-
-[[package]]
-name = "brink-driver"
-version = "0.0.18"
-dependencies = [
- "brink-analyzer",
- "brink-db",
- "brink-format",
- "brink-ir",
- "brink-project-config",
- "brink-source-tree",
  "thiserror 2.0.18",
  "tracing",
 ]
@@ -2610,7 +2593,7 @@ dependencies = [
 name = "brink-respell"
 version = "0.0.18"
 dependencies = [
- "brink-driver",
+ "brink-format",
  "brink-frontend-ink",
  "brink-frontend-native",
  "brink-ir",
@@ -2679,7 +2662,6 @@ dependencies = [
  "brink-codegen-json",
  "brink-compiler",
  "brink-db",
- "brink-driver",
  "brink-environment",
  "brink-format",
  "brink-frontend-ink",
@@ -2689,7 +2671,6 @@ dependencies = [
  "brink-ir",
  "brink-json",
  "brink-opt",
- "brink-project-config",
  "brink-runtime",
  "brink-source-tree",
  "brink-syntax",

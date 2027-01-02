@@ -1,7 +1,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use brink_compiler::{AnalysisOptions, Dialect, TypePolicy};
+use brink_compiler::{Dialect, OptionOverrides, TypePolicy};
 use brink_format::StoryData;
 use brink_runtime::{DotNetRng, Program, Stats, Step, Story};
 
@@ -164,10 +164,10 @@ fn compile_story_brink(ink_rel: &str) -> StoryData {
     // collection-reassign placeholder idiom the strict default rejects (same
     // shape as the t1e corpus); the bench measures runtime throughput, not
     // typing regime.
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
         types: Some(brink_compiler::TypePolicy::Gradual),
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     brink_compiler::compile_path_with_options(&path, options)
         .unwrap()
@@ -182,10 +182,10 @@ fn compile_story_brink(ink_rel: &str) -> StoryData {
 #[expect(clippy::unwrap_used)]
 fn compile_story_brink_typed(ink_rel: &str, types: TypePolicy) -> StoryData {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(ink_rel);
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
         types: Some(types),
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     brink_compiler::compile_path_with_options(&path, options)
         .unwrap()

@@ -861,26 +861,19 @@ fn move_file_json_preview_has_the_mutation_shape() {
     fs::remove_dir_all(&dir).ok();
 }
 
-// ── native (`.brink`) discovery via `discover_native` (issue #1295) ─────
+// ── a `.brink` project in a folder that isn't the current one (#1295) ───
 
-/// Create a *nested* native project: a `brink.toml` lives inside `story/`
-/// (not at `dir`, the process cwd used below), so
-/// `native_source_root("story/main.brink")` resolves to `dir/story` — a
-/// root that is *not* the cwd. `discover_native` keys every file
-/// root-relative to that root (e.g. `"main.brink"`, `"other.brink"`), so an
-/// fs-write site that writes a key literally (instead of resolving it back
-/// against the root) lands on a phantom `dir/main.brink` instead of the
-/// real `dir/story/main.brink` — the #1295 regression this module's tests
-/// guard against.
+/// A project in `story/`, for a command that runs in the folder above. The
+/// project names its files from `story/` (`main.brink`), so a command that
+/// writes a name as it stands makes a stray `dir/main.brink` (#1295).
 fn nested_native_project(tag: &str, files: &[(&str, &str)]) -> PathBuf {
     let mut all = vec![("story/brink.toml", "[project]\n")];
     all.extend(files.iter().copied());
     project(tag, &all)
 }
 
-/// Regression: `rename --write` on a nested native entry (`native_source_root
-/// != cwd`) must write the real file under the source root, not a
-/// cwd-relative phantom of the same bare key.
+/// `rename --write` has to write the real file, not one of the same name in the
+/// current folder.
 #[test]
 fn rename_write_on_nested_native_entry_writes_the_real_file() {
     let dir = nested_native_project(
@@ -920,9 +913,8 @@ fn rename_write_on_nested_native_entry_writes_the_real_file() {
     fs::remove_dir_all(&dir).ok();
 }
 
-/// Regression: `move-file --write` on a nested native project (`
-/// native_source_root != cwd`) must relocate the real file under the source
-/// root, not a cwd-relative phantom of the bare `old`/`new` keys.
+/// `move-file --write` has to move the real file, not one of the same name in
+/// the current folder.
 #[test]
 fn move_file_write_on_nested_native_entry_relocates_the_real_file() {
     let dir = nested_native_project(
@@ -980,8 +972,7 @@ fn move_file_write_on_nested_native_entry_relocates_the_real_file() {
 
 /// Regression: every `brink ide` subcommand (not just `effects-diff --rev`,
 /// #1224's fix) must discover a multi-file native project's *whole* file
-/// set via `discover_native`, not just the entry — `symbols --search`
-/// searches `project.analysis`, which only spans what got discovered.
+/// set, not just the entry — `symbols --search` searches the whole project.
 #[test]
 fn ide_subcommand_on_two_file_native_project_sees_both_files_symbols() {
     let dir = project(
@@ -1177,10 +1168,8 @@ fn main() {
 
     let call_byte = SRC.find("greet(3)").expect("call site");
     let (line, col) = line_col(SRC, call_byte);
-    // Native discovery keys files root-relative to `native_source_root`
-    // (here, `dir/story`), not by absolute filesystem path — `--at`'s FILE
-    // component must match that key (`"main.brink"`), same as
-    // `db.file_id` expects (issue #1295's root-relative convention).
+    // A project names its files from its own folder (here, `dir/story`), and
+    // `--at` has to use that name (issue #1295).
     let at = format!("main.brink:{line}:{col}");
 
     let out = brink()
@@ -1535,9 +1524,8 @@ fn rename_introduced_diagnostics_respects_lints_hint_level() {
 // The five tests above prove the override tier reaches `ide check`, which
 // reads `Project::load`'s baseline `AnalysisOptions` directly. `rename`/
 // `move-file`/`refactor *` instead gate on `Project::introduced_diagnostics`
-// — a *separate* re-analysis driver (`project.rs`'s own `Driver::new()` +
-// `resolve_settings`) that #1417 wired to the same
-// `self.lint_overrides`, but nothing proved that wiring end to end: a `check`
+// — a *separate* analysis, which #1417 gave the same overrides, but nothing
+// proved that end to end: a `check`
 // pass tells us nothing about whether the safety-gate re-analysis honors the
 // override. Renaming `FIXTURE`'s knot `intro` to `len` collides with the
 // built-in function, introducing `E035`, `Warning` by default — so the

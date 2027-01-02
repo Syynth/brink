@@ -4,10 +4,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use brink_compiler::project::{ProjectFiles, ProjectFolder, found, path_from};
+use brink_compiler::project::{ProjectFiles, ProjectFolder, found, own_native_files, path_from};
 use brink_db::Found;
-use brink_driver::GitRev;
-use brink_source_tree::{Language, SourceTree as _};
+use brink_source_tree::Language;
 
 /// The files of a project in a git revision, except `brink.toml` and what it
 /// names, which are the current ones: both sides of a comparison have the same
@@ -22,21 +21,11 @@ pub(super) struct AtRevision<'a> {
 impl<'a> AtRevision<'a> {
     pub(super) fn of(folder: &'a ProjectFolder, rev: &'a str) -> Result<Self, String> {
         let root = canonical(folder.root());
-        let output = Command::new("git")
-            .current_dir(&root)
-            .args(["rev-parse", "--show-toplevel"])
-            .output()
-            .map_err(|error| format!("git: {error}"))?;
-        if !output.status.success() {
-            let reason = String::from_utf8_lossy(&output.stderr);
-            return Err(format!("{}: {}", root.display(), reason.trim()));
-        }
-        let top = String::from_utf8_lossy(&output.stdout)
-            .trim_end()
-            .to_owned();
+        let top = git(&root, &["rev-parse", "--show-toplevel"])
+            .map_err(|error| format!("{}: {error}", root.display()))?;
         Ok(Self {
             folder,
-            repository: canonical(Path::new(&top)),
+            repository: canonical(Path::new(top.trim_end())),
             rev,
         })
     }
@@ -45,10 +34,20 @@ impl<'a> AtRevision<'a> {
     fn in_repository(&self, path: &str) -> String {
         path_from(&self.repository, &canonical(self.folder.root()).join(path))
     }
+}
 
-    fn git(&self, folder: &str) -> GitRev {
-        GitRev::new(&self.repository, self.rev, folder)
+/// What a `git` command prints, run in `folder`. When it fails, what it was
+/// asked for isn't there.
+fn git(folder: &Path, arguments: &[&str]) -> io::Result<String> {
+    let output = Command::new("git")
+        .current_dir(folder)
+        .args(arguments)
+        .output()?;
+    if !output.status.success() {
+        let reason = String::from_utf8_lossy(&output.stderr);
+        return Err(io::Error::new(io::ErrorKind::NotFound, reason.trim()));
     }
+    String::from_utf8(output.stdout).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
 /// `git` answers with a path that has no links in it.
@@ -58,7 +57,23 @@ fn canonical(path: &Path) -> PathBuf {
 
 impl ProjectFiles for AtRevision<'_> {
     fn native_files(&self) -> io::Result<Vec<String>> {
-        self.git(&self.in_repository("")).list()
+        let folder = self.in_repository("");
+        let list = [
+            "ls-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            self.rev,
+            "--",
+            &folder,
+        ];
+        let paths = git(&self.repository, &list)?;
+        let own = |path: &str| match folder.as_str() {
+            "." => Some(path.to_owned()),
+            folder => Some(path.strip_prefix(folder)?.strip_prefix('/')?.to_owned()),
+        };
+        let paths = paths.split_terminator('\0').filter_map(own);
+        Ok(own_native_files(paths.collect()))
     }
 
     fn find(&self, path: &str) -> Found {
@@ -68,7 +83,8 @@ impl ProjectFiles for AtRevision<'_> {
         if let Some(refusal) = self.folder.refuse(path) {
             return refusal;
         }
-        found(self.git(".").read(&self.in_repository(path)))
+        let object = format!("{}:{}", self.rev, self.in_repository(path));
+        found(git(&self.repository, &["cat-file", "blob", &object]))
     }
 
     fn shown(&self, path: &str) -> String {

@@ -57,11 +57,6 @@ fn play_in(mut db: ProjectDb, sources: &[(&str, &str)]) -> Played {
         .collect();
     let panel = errors(&panel);
     assert_eq!(panel, errors(&db.analysis().diagnostics), "{main}");
-    assert_eq!(
-        panel,
-        errors(&db.analysis_for_members(&files).diagnostics),
-        "{main}"
-    );
     let product = db.story_data();
     let compiled = product.map_or_default(|p| errors(&p.errors));
     assert_eq!(panel, compiled, "{main}");

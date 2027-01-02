@@ -101,11 +101,15 @@ fn compile_circular_includes_detected() {
         ("b.ink", "INCLUDE a.ink\nContent B.\n"),
     ]);
 
-    let err = compile_mem("a.ink", &files).unwrap_err();
-    assert!(
-        matches!(err, brink_compiler::CompileError::CircularInclude(_)),
-        "expected CircularInclude variant, got: {err}"
-    );
+    // An error on each `INCLUDE` of the circle, in the order the files are
+    // compiled in.
+    let found = compile_mem("a.ink", &files).unwrap_err();
+    let brink_compiler::CompileError::Diagnostics(found) = found else {
+        panic!("{found}");
+    };
+    let found: Vec<_> = found.iter().map(|d| (d.path.as_str(), d.code)).collect();
+    let circular = brink_compiler::DiagnosticCode::E203;
+    assert_eq!(found, [("b.ink", circular), ("a.ink", circular)]);
 }
 
 // ── Relative path resolution ────────────────────────────────────────
@@ -132,20 +136,22 @@ fn compile_missing_entry_file() {
 
     let err = compile_mem("nonexistent.ink", &files).unwrap_err();
     assert!(
-        matches!(err, brink_compiler::CompileError::Io(_)),
-        "expected I/O error for missing entry file, got: {err}"
+        matches!(err, brink_compiler::CompileError::Blocked(_)),
+        "{err}"
     );
+    assert!(err.to_string().contains("nonexistent.ink"), "{err}");
 }
 
 #[test]
 fn compile_missing_included_file() {
     let files: HashMap<&str, &str> = HashMap::from([("main.ink", "INCLUDE missing.ink\nHello!\n")]);
 
-    let err = compile_mem("main.ink", &files).unwrap_err();
-    assert!(
-        matches!(err, brink_compiler::CompileError::Io(_)),
-        "expected I/O error for missing included file, got: {err}"
-    );
+    let found = compile_mem("main.ink", &files).unwrap_err();
+    let brink_compiler::CompileError::Diagnostics(found) = found else {
+        panic!("{found}");
+    };
+    let found: Vec<_> = found.iter().map(|d| (d.path.as_str(), d.code)).collect();
+    assert_eq!(found, [("main.ink", brink_compiler::DiagnosticCode::E202)]);
 }
 
 /// A bare `INCLUDE` with no path lowers to an empty `FILE_PATH` node and the
@@ -172,9 +178,7 @@ fn compile_bare_include_reports_e037_not_io_error() {
 
 /// A `.brink` entry with no `brink.toml` anywhere above it (the
 /// single-file-project ruling: root = the entry's own directory) compiles
-/// via `compile_path`, proving `prepare_driver`'s native branch dispatches
-/// and its entry-key resolution (`native_source_root` + `relative_key`)
-/// lines up with the key `discover_native` registered the entry under.
+/// via `compile_path`.
 #[test]
 fn compile_path_native_single_file_no_brink_toml() {
     let dir = std::env::temp_dir().join(format!(
@@ -200,9 +204,8 @@ fn compile_path_native_single_file_no_brink_toml() {
 }
 
 /// A `.brink` entry nested under a subdirectory, still with no `brink.toml`,
-/// so the root is the entry's *own* directory (not an ancestor) — exercises
-/// `native_source_root`'s fallback with a non-trivial (non-".") entry path,
-/// and a sibling file in the same directory that discovery must find
+/// so the root is the entry's *own* directory (not an ancestor) — with a
+/// non-trivial (non-".") entry path, and a sibling file in the same directory
 /// without breaking the entry's own compile.
 #[test]
 fn compile_path_native_multi_file_no_brink_toml() {
@@ -954,9 +957,9 @@ fn compile_ink_brink_range_refinement_direct_var_initializer_is_e117() {
     // initializer hand-recursion loops deleted, proving nothing about them.
     let files: std::collections::HashMap<&str, &str> =
         std::collections::HashMap::from([("main.ink", "VAR bad = int(0..0)\n-> END\n")]);
-    let options = brink_compiler::AnalysisOptions {
-        dialect: brink_compiler::Dialect::Brink,
-        ..brink_compiler::AnalysisOptions::default()
+    let options = brink_compiler::OptionOverrides {
+        dialect: Some(brink_compiler::Dialect::Brink),
+        ..brink_compiler::OptionOverrides::default()
     };
     let result = brink_compiler::compile_with_options(
         "main.ink",
@@ -1055,7 +1058,7 @@ fn a_native_compile_ignores_the_types_setting() {
         Some(brink_compiler::TypePolicy::Gradual),
         Some(brink_compiler::TypePolicy::Strict),
     ] {
-        let options = brink_compiler::AnalysisOptions {
+        let options = brink_compiler::OptionOverrides {
             types,
             ..Default::default()
         };
@@ -1084,7 +1087,7 @@ fn a_native_compile_ignores_the_types_setting() {
 /// `struct` keyword lowers to the same `HirFile::structs` the gate walks —
 /// `docs/t1b-surface-spec.md` §1 flags a `STRUCT` decl as brink-extension
 /// syntax under ink's `StrictInk` default), so a native file declaring one
-/// must compile cleanly under fully-default `AnalysisOptions` — no `dialect`,
+/// must compile cleanly under fully-default `OptionOverrides` — no `dialect`,
 /// no `types` — exactly the posture a bare `.brink` compile with no
 /// `brink.toml` has today.
 #[test]
@@ -1103,7 +1106,7 @@ fn compile_path_native_struct_decl_under_default_options_has_no_dialect_gate_e05
 
     let result = brink_compiler::compile_path_with_options(
         &dir.join("main.brink"),
-        brink_compiler::AnalysisOptions::default(),
+        brink_compiler::OptionOverrides::default(),
     );
     std::fs::remove_dir_all(&dir).ok();
 
@@ -2195,8 +2198,7 @@ fn native_bare_name_shadowed_by_a_same_named_list_item_is_not_typed_as_a_fn_valu
 /// (not `compile_and_run`'s bare `compile_mem`, which never turns strict
 /// typing on and so could never observe a false `E063` here — house rule
 /// 20a). `native` gates on which frontend parsed the file
-/// (`crate::driver::prepare_driver` dispatches on the entry's `.brink`
-/// extension), not on the `dialect` policy, so a *typed* function knot
+/// (the file's extension decides), not on the `dialect` policy, so a *typed* function knot
 /// under the T1b brink-extension syntax (`=== function f(x: int): int
 /// ===`) is still parsed by the ink frontend here (`main.ink`) and stays
 /// `native == false`. `g` must therefore stay `Ty::Unknown` and
@@ -2226,10 +2228,10 @@ fn ink_var_initialized_to_a_function_name_is_not_typed_as_a_fn_value() {
     .unwrap();
     let result = brink_compiler::compile_path_with_options(
         &path,
-        brink_compiler::AnalysisOptions {
-            dialect: brink_compiler::Dialect::Brink,
+        brink_compiler::OptionOverrides {
+            dialect: Some(brink_compiler::Dialect::Brink),
             types: Some(brink_compiler::TypePolicy::Strict),
-            ..brink_compiler::AnalysisOptions::default()
+            ..brink_compiler::OptionOverrides::default()
         },
     );
     std::fs::remove_dir_all(&dir).ok();
@@ -4201,10 +4203,10 @@ fn a_private_global_of_another_file_does_not_shadow_a_function_value() {
     .unwrap();
     let result = brink_compiler::compile_path_with_options(
         &dir.join("main.brink"),
-        brink_compiler::AnalysisOptions {
-            dialect: brink_compiler::Dialect::Brink,
+        brink_compiler::OptionOverrides {
+            dialect: Some(brink_compiler::Dialect::Brink),
             types: Some(brink_compiler::TypePolicy::Strict),
-            ..brink_compiler::AnalysisOptions::default()
+            ..brink_compiler::OptionOverrides::default()
         },
     );
     std::fs::remove_dir_all(&dir).ok();

@@ -5,10 +5,10 @@
 
 use std::collections::BTreeMap;
 
-use brink_compiler::project::{compile, open};
+use brink_compiler::project::{ProjectFolder, compile, open};
 use brink_compiler::{AnalysisOptions, CompileError, CompileOutput, DiagnosticCode, Severity};
 use brink_db::{Change, Found, LiveProject};
-use brink_driver::{Dialect, LintLevel};
+use brink_db::{Dialect, LintLevel};
 use brink_environment::{ManifestSource, OptionOverrides};
 use brink_source_tree::InMemory;
 
@@ -120,7 +120,7 @@ fn an_unreadable_brink_toml_stops_the_compile_and_is_named() {
     // Not UTF-8.
     std::fs::write(dir.join("brink.toml"), [0x80_u8, 0x81, 0x82]).unwrap();
     std::fs::write(dir.join("main.brink"), "flow main() {}").unwrap();
-    let tree = brink_driver::RealFs::new(&dir);
+    let (tree, _) = ProjectFolder::of(&dir.join("main.brink"));
     let project = open(&tree, "main.brink", &OptionOverrides::default()).expect("opens");
     assert!(blocked(&project).contains("brink.toml"));
     std::fs::remove_dir_all(&dir).unwrap();

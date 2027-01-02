@@ -26,9 +26,9 @@ brink-syntax = { workspace = true }
 thiserror.workspace = true
 
 [dev-dependencies]
+brink-format = { workspace = true }
 brink-test-harness = { workspace = true }
 brink-syntax-native = { workspace = true }
-brink-driver = { workspace = true }
 
 [lints]
 workspace = true

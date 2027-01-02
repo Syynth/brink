@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use brink_compiler::{AnalysisOptions, Dialect};
+use brink_compiler::{Dialect, OptionOverrides};
 use brink_runtime::{DotNetRng, Step, Story};
 
 /// Compile brink-dialect source (`#@module`/`#@was` and T1c `#fn`/type
@@ -13,9 +13,9 @@ use brink_runtime::{DotNetRng, Step, Story};
 /// and `docs/modules-spec.md` §3).
 #[expect(clippy::unwrap_used)]
 fn compile(src: &str) -> brink_format::StoryData {
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     };
     brink_compiler::compile_with_options("main.ink", |_p| Ok(src.to_owned()), options)
         .unwrap()
@@ -539,11 +539,9 @@ fn compile_native(files: &[(&str, &str)]) -> brink_format::StoryData {
         std::fs::create_dir_all(path.parent().expect("a file in a folder")).expect("a folder");
         std::fs::write(path, source).expect("a source file");
     }
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
-    };
-    let result = brink_compiler::compile_path_with_options(&dir.join(files[0].0), options);
+    // A `.brink` story needs one to have more than one file.
+    std::fs::write(dir.join("brink.toml"), "").expect("write brink.toml");
+    let result = brink_compiler::compile_path(&dir.join(files[0].0));
     std::fs::remove_dir_all(&dir).expect("remove the files");
     result.expect("the story compiles").data
 }

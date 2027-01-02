@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use brink_compiler::{AnalysisOptions, CompileError, CompileOutput, Dialect};
+use brink_compiler::{CompileError, CompileOutput, Dialect, OptionOverrides};
 
 const SETUP: &str = "~ temp v2 = vec2(1.0, 2.0)
 ~ temp v3 = vec3(1.0, 2.0, 3.0)
@@ -17,9 +17,9 @@ const SETUP: &str = "~ temp v2 = vec2(1.0, 2.0)
 
 fn compile(body: &str) -> Result<CompileOutput, CompileError> {
     let source = format!("-> k\n=== k ===\n{SETUP}{body}\n-> END\n");
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     };
     brink_compiler::compile_with_options("main.ink", |_| Ok(source.clone()), options)
 }

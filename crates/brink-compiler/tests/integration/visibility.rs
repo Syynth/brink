@@ -3,12 +3,12 @@
 //! host semantic access. See `docs/modules-spec.md` §4.
 #![allow(clippy::unwrap_used)]
 
-use brink_compiler::{AnalysisOptions, Dialect, compile_with_options};
+use brink_compiler::{Dialect, OptionOverrides, compile_with_options};
 
-fn brink_options() -> AnalysisOptions {
-    AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+fn brink_options() -> OptionOverrides {
+    OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     }
 }
 

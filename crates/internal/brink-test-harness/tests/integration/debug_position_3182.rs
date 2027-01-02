@@ -38,13 +38,8 @@ fn compile_ink(src: &str) -> (Program, LineTables) {
 
 /// Compile an inline `.brink` (native) source and link it.
 ///
-/// Native discovery always walks a real filesystem
-/// (`brink_driver::Driver::discover_native`'s `RealFs`, per
-/// `brink-compiler/src/driver.rs`'s `prepare_driver` doc — a `.brink` entry
-/// ignores any `read_file` closure entirely), so unlike `compile_ink` this
-/// writes to a scratch directory rather than compiling from a string
-/// directly. Each call gets its own directory (an atomic counter plus the
-/// process id) so parallel test threads never collide.
+/// Each call gets its own directory (an atomic counter plus the process id) so
+/// parallel test threads never collide.
 fn compile_native(src: &str) -> (Program, LineTables) {
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);

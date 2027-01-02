@@ -161,9 +161,9 @@ fn run_for_loop(collection_literal: &str) -> Vec<String> {
     );
     let files: std::collections::HashMap<&str, String> =
         std::collections::HashMap::from([("main.ink", source)]);
-    let options = brink_compiler::AnalysisOptions {
-        dialect: brink_compiler::Dialect::Brink,
-        ..brink_compiler::AnalysisOptions::default()
+    let options = brink_compiler::OptionOverrides {
+        dialect: Some(brink_compiler::Dialect::Brink),
+        ..brink_compiler::OptionOverrides::default()
     };
     let output = brink_compiler::compile_with_options(
         "main.ink",

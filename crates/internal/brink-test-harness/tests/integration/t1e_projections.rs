@@ -33,7 +33,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use brink_compiler::{AnalysisOptions, Dialect};
+use brink_compiler::{Dialect, OptionOverrides};
 use brink_format::LineEntry;
 use brink_runtime::{DotNetRng, RuntimeError, Step, Story};
 use proptest::prelude::*;
@@ -60,10 +60,10 @@ fn compile_and_link(source: &str) -> (Arc<brink_runtime::Program>, Vec<Vec<LineE
                 .map(|s| (*s).to_string())
                 .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, path))
         },
-        AnalysisOptions {
-            dialect: Dialect::Brink,
+        OptionOverrides {
+            dialect: Some(Dialect::Brink),
             types: Some(brink_compiler::TypePolicy::Gradual),
-            ..AnalysisOptions::default()
+            ..OptionOverrides::default()
         },
     )
     .expect("compile");

@@ -112,7 +112,7 @@ module on the main thread.
   and 1.98.1 (`cannot find macro vec`); the spike's lockfile pins 1.11.0,
   the version the root workspace already resolves to.
 - The spike links `brink-ide`, `brink-db`, `brink-ir`, `brink-analyzer`,
-  `brink-driver`, `brink-project-config` as **path dependencies from a
+  `brink-project-config` and one since-removed crate as **path dependencies from a
   separate workspace** — exactly the arrangement `src-tauri` already uses,
   and it worked with no changes to those crates.
 

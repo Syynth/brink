@@ -3,17 +3,17 @@
 
 #![allow(clippy::expect_used)]
 
-use brink_compiler::{AnalysisOptions, CompileError, CompileOutput, Dialect, TypePolicy};
+use brink_compiler::{CompileError, CompileOutput, Dialect, OptionOverrides, TypePolicy};
 use brink_format::Value;
 
 fn compile(body: &str, types: TypePolicy) -> Result<CompileOutput, CompileError> {
     let source = format!(
         "LIST L = a, (b), c\nVAR x = 0\n-> k\n=== k ===\n~ temp i = 3\n~ temp f = 2.5\n{body}\n-> END\n"
     );
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
         types: Some(types),
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     brink_compiler::compile_with_options("main.ink", |_| Ok(source.clone()), options)
 }

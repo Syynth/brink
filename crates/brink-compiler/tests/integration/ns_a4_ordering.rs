@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 
-use brink_compiler::{AnalysisOptions, Dialect, TypePolicy};
+use brink_compiler::{Dialect, OptionOverrides, TypePolicy};
 use brink_ir::DiagnosticCode;
 
 fn compile_brink(
@@ -23,10 +23,10 @@ fn compile_brink(
     types: Option<TypePolicy>,
 ) -> Result<brink_compiler::CompileOutput, brink_compiler::CompileError> {
     let files: HashMap<&str, &str> = HashMap::from([("main.ink", source)]);
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
         types,
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     brink_compiler::compile_with_options(
         "main.ink",
@@ -142,9 +142,9 @@ fn compile_brink_strict_ink(
     source: &str,
 ) -> Result<brink_compiler::CompileOutput, brink_compiler::CompileError> {
     let files: HashMap<&str, &str> = HashMap::from([("main.ink", source)]);
-    let options = AnalysisOptions {
-        dialect: Dialect::StrictInk,
-        ..AnalysisOptions::default()
+    let options = OptionOverrides {
+        dialect: Some(Dialect::StrictInk),
+        ..OptionOverrides::default()
     };
     brink_compiler::compile_with_options(
         "main.ink",

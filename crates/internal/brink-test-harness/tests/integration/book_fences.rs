@@ -67,7 +67,7 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use brink_compiler::{AnalysisOptions, Dialect};
+use brink_compiler::{Dialect, OptionOverrides};
 use brink_runtime::{DotNetRng, Step, Story};
 use brink_test_harness::fence::{Markers, collect_markdown, extract_fences};
 
@@ -81,10 +81,10 @@ fn book_src_dir() -> PathBuf {
         .join("src")
 }
 
-fn brink_opts() -> AnalysisOptions {
-    AnalysisOptions {
-        dialect: Dialect::Brink,
-        ..AnalysisOptions::default()
+fn brink_opts() -> OptionOverrides {
+    OptionOverrides {
+        dialect: Some(Dialect::Brink),
+        ..OptionOverrides::default()
     }
 }
 

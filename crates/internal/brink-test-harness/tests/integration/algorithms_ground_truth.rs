@@ -77,7 +77,7 @@
 
 use std::path::{Path, PathBuf};
 
-use brink_compiler::{AnalysisOptions, Dialect, TypePolicy};
+use brink_compiler::{Dialect, OptionOverrides, TypePolicy};
 use brink_runtime::{DotNetRng, Step, Story};
 use brink_test_harness::ground_truth::{dp, graph, ink_literal, pcg, sort};
 use regex::Regex;
@@ -92,20 +92,15 @@ fn corpus_dir() -> PathBuf {
         .join("algorithms")
 }
 
-/// Run `story.ink` (brink dialect) to completion and return the
-/// concatenated output text — mirrors `algorithms_corpus.rs::run_case_
-/// with_types` exactly (this file is its own self-contained test binary
+/// Run `story.ink` to completion and return the
+/// concatenated output text — mirrors `algorithms_corpus.rs::run_case`
+/// exactly (this file is its own self-contained test binary
 /// per this corpus's established scope-discipline convention; see that
 /// file's own header for why the helper isn't shared).
-fn run_case_with_types(dir: &Path, types: TypePolicy) -> String {
+fn run_case(dir: &Path) -> String {
     let ink_path = dir.join("story.ink");
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
-        types: Some(types),
-        ..AnalysisOptions::default()
-    };
     let compile_msg = format!("compile {}", ink_path.display());
-    let output = brink_compiler::compile_path_with_options(&ink_path, options).expect(&compile_msg);
+    let output = brink_compiler::compile_path(&ink_path).expect(&compile_msg);
     let link_msg = format!("link {}", ink_path.display());
     let (program, line_tables) = brink_runtime::link(&output.data).expect(&link_msg);
     let mut story = Story::<DotNetRng>::new(std::sync::Arc::new(program), line_tables);
@@ -133,12 +128,12 @@ fn run_case_with_types(dir: &Path, types: TypePolicy) -> String {
 /// lane's property-mode test) under gradual types — explicitly since
 /// NS-A9 (the Brink dialect's unset-`types` default is now strict; the
 /// generated source shares the gradual-idiom corpus stories the sibling
-/// tests run with `TypePolicy::Gradual`).
+/// tests run).
 fn run_source(label: &str, source: &str) -> String {
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
         types: Some(TypePolicy::Gradual),
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     let output = brink_compiler::compile_with_options(label, |_| Ok(source.to_owned()), options)
         .unwrap_or_else(|e| panic!("compile {label}: {e}"));
@@ -278,7 +273,7 @@ fn assert_sorted_matches_rust_sort(name: &str, input: &[i64], actual_sorted: &[i
 
 #[test]
 fn quicksort_matches_rust_slice_sort_on_the_fixed_corpus_input() {
-    let output = run_case_with_types(&corpus_dir().join("quicksort"), TypePolicy::Gradual);
+    let output = run_case(&corpus_dir().join("quicksort"));
     let input = extract_bracketed_ints(&output, "Original untouched: ");
     let actual = extract_bracketed_ints(&output, "Sorted: ");
     assert_sorted_matches_rust_sort("quicksort", &input, &actual);
@@ -286,7 +281,7 @@ fn quicksort_matches_rust_slice_sort_on_the_fixed_corpus_input() {
 
 #[test]
 fn mergesort_matches_rust_slice_sort_on_the_fixed_corpus_input() {
-    let output = run_case_with_types(&corpus_dir().join("mergesort"), TypePolicy::Gradual);
+    let output = run_case(&corpus_dir().join("mergesort"));
     let input = extract_bracketed_ints(&output, "Original untouched: ");
     let actual = extract_bracketed_ints(&output, "Sorted: ");
     assert_sorted_matches_rust_sort("mergesort", &input, &actual);
@@ -297,7 +292,7 @@ fn insertion_sort_matches_rust_slice_sort_on_the_fixed_corpus_input() {
     let dir = corpus_dir().join("insertion-sort");
     let source = std::fs::read_to_string(dir.join("story.ink")).expect("read story.ink");
     let input = extract_var_int_array(&source, "arr");
-    let output = run_case_with_types(&dir, TypePolicy::Gradual);
+    let output = run_case(&dir);
     let actual = extract_bracketed_ints(&output, "Sorted: ");
     assert_sorted_matches_rust_sort("insertion-sort", &input, &actual);
 }
@@ -398,7 +393,7 @@ fn sorting_matches_rust_sort_property_mode_over_pcg_seeded_random_arrays() {
 
 #[test]
 fn edit_distance_matches_a_direct_levenshtein_recurrence() {
-    let output = run_case_with_types(&corpus_dir().join("edit-distance"), TypePolicy::Gradual);
+    let output = run_case(&corpus_dir().join("edit-distance"));
     // The output line itself carries both inputs and the result:
     // `Edit distance from "kitten" to "sitting": 3.`
     let re =
@@ -425,7 +420,7 @@ fn knapsack_01_matches_a_direct_bottom_up_table() {
     let values = extract_var_int_array(&source, "values");
     let capacity = extract_var_int_scalar(&source, "capacity");
 
-    let output = run_case_with_types(&dir, TypePolicy::Gradual);
+    let output = run_case(&dir);
     let actual = extract_labeled_int(&output, "Best value for capacity 5:");
     let expected = dp::knapsack_01(&weights, &values, capacity);
     assert_eq!(
@@ -444,7 +439,7 @@ fn longest_common_subsequence_matches_a_direct_bottom_up_table() {
     let a: Vec<&str> = seq_a.iter().map(String::as_str).collect();
     let b: Vec<&str> = seq_b.iter().map(String::as_str).collect();
 
-    let output = run_case_with_types(&dir, TypePolicy::Gradual);
+    let output = run_case(&dir);
     let actual_len = extract_labeled_int(&output, "LCS length:");
 
     // Only `length` is checked — the recovered TEXT is not a unique ground
@@ -464,10 +459,7 @@ fn longest_common_subsequence_matches_a_direct_bottom_up_table() {
 
 #[test]
 fn memoized_fibonacci_matches_a_direct_iterative_recurrence() {
-    let output = run_case_with_types(
-        &corpus_dir().join("memoized-fibonacci"),
-        TypePolicy::Gradual,
-    );
+    let output = run_case(&corpus_dir().join("memoized-fibonacci"));
     let re = Regex::new(r"fib\((\d+)\) = (-?\d+)").expect("valid regex");
     let mut checked = 0;
     for caps in re.captures_iter(&output) {
@@ -526,7 +518,7 @@ fn assert_grid_cost_matches_dijkstra(name: &str, source: &str, output: &str) {
 fn dijkstra_grid_cost_matches_a_reference_dijkstra() {
     let dir = corpus_dir().join("dijkstra-grid");
     let source = std::fs::read_to_string(dir.join("story.ink")).expect("read story.ink");
-    let output = run_case_with_types(&dir, TypePolicy::Strict);
+    let output = run_case(&dir);
     assert_grid_cost_matches_dijkstra("dijkstra-grid", &source, &output);
 }
 
@@ -534,6 +526,6 @@ fn dijkstra_grid_cost_matches_a_reference_dijkstra() {
 fn astar_grid_cost_matches_a_reference_dijkstra() {
     let dir = corpus_dir().join("astar-grid");
     let source = std::fs::read_to_string(dir.join("story.ink")).expect("read story.ink");
-    let output = run_case_with_types(&dir, TypePolicy::Gradual);
+    let output = run_case(&dir);
     assert_grid_cost_matches_dijkstra("astar-grid", &source, &output);
 }

@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use brink_compiler::AnalysisOptions;
+use brink_compiler::OptionOverrides;
 use brink_format::Value;
 use brink_runtime::{DebugValue, DotNetRng, Step, Story, link};
 
@@ -21,9 +21,11 @@ fn story(files: &[(&str, &str)]) -> Story<DotNetRng> {
     for (name, text) in files {
         std::fs::write(dir.join(name), text).expect("write a fixture file");
     }
-    let options = AnalysisOptions {
-        emit_debug_info: true,
-        ..AnalysisOptions::default()
+    // A `.brink` story needs one to have more than one file.
+    std::fs::write(dir.join("brink.toml"), "").expect("write brink.toml");
+    let options = OptionOverrides {
+        debug_info: true,
+        ..OptionOverrides::default()
     };
     let compiled = brink_compiler::compile_path_with_options(&dir.join(files[0].0), options);
     std::fs::remove_dir_all(&dir).expect("remove the fixture directory");

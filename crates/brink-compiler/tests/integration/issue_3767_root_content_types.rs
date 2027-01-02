@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use brink_compiler::{AnalysisOptions, CompileError, CompileOutput, Dialect, Severity, TypePolicy};
+use brink_compiler::{CompileError, CompileOutput, Dialect, OptionOverrides, Severity, TypePolicy};
 use brink_runtime::{DotNetRng, Step, Story};
 
 const DECLS: &str = "\
@@ -33,10 +33,10 @@ const KNOTS: &str = "\
 ";
 
 fn compile(source: &str, types: TypePolicy) -> Result<CompileOutput, CompileError> {
-    let options = AnalysisOptions {
-        dialect: Dialect::Brink,
+    let options = OptionOverrides {
+        dialect: Some(Dialect::Brink),
         types: Some(types),
-        ..AnalysisOptions::default()
+        ..OptionOverrides::default()
     };
     brink_compiler::compile_with_options("main.ink", |_| Ok(source.to_owned()), options)
 }

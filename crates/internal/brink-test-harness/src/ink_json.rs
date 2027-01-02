@@ -6,7 +6,9 @@
 
 use std::path::Path;
 
-use brink_driver::{Driver, RealFs};
+use brink_compiler::project::{self, ProjectFolder};
+use brink_db::{LirProduct, ProjectDb};
+use brink_environment::OptionOverrides;
 use brink_ir::lir;
 use brink_json::InkJson;
 use brink_source_tree::Language;
@@ -14,9 +16,7 @@ use brink_source_tree::Language;
 /// Why a story has no ink JSON.
 #[derive(Debug, thiserror::Error)]
 pub enum InkJsonError {
-    #[error("{0}")]
-    Load(#[from] brink_driver::DiscoverError),
-    /// The messages of its errors, one per line.
+    /// It isn't ready to compile, or the messages of its errors, one per line.
     #[error("{0}")]
     Compile(String),
     #[error("{0}")]
@@ -34,29 +34,36 @@ pub fn compile_to_ink_json(entry: &Path) -> Result<InkJson, InkJsonError> {
 }
 
 fn lower(entry: &Path) -> Result<std::sync::Arc<lir::Program>, InkJsonError> {
-    let mut driver = Driver::new();
-    let (root, _) = brink_driver::native_source_root_with_warnings(entry);
-    let key = if Language::of(entry) == Language::Native {
-        driver.discover_native(&RealFs::new(&root))?;
-        brink_driver::relative_key(&root, entry)
-    } else {
-        let key = entry.to_string_lossy().into_owned();
-        driver.discover(&key, |path| std::fs::read_to_string(path))?;
-        driver
-            .db_mut()
-            .set_ink_root(Some(root.to_string_lossy().into_owned()));
-        key
-    };
-    driver.db_mut().set_entry(&key);
-    let product = driver.db().ink_layout().cloned().unwrap_or_default();
-    match product.program {
-        Some(program) if product.errors.is_empty() => Ok(program),
-        _ => {
-            let errors = product.errors.iter();
-            let lines: Vec<String> = errors
-                .map(|e| format!("{:?} {:?}: {}", e.code, e.range, e.message))
-                .collect();
-            Err(InkJsonError::Compile(lines.join("\n")))
-        }
+    let product = match Language::of(entry) {
+        Language::Ink => ink_layout(entry),
+        Language::Native => native_layout(entry),
     }
+    .map_err(InkJsonError::Compile)?;
+    product.program.ok_or_else(|| {
+        let errors = product.errors.iter();
+        let lines: Vec<String> = errors
+            .map(|e| format!("{:?} {:?}: {}", e.code, e.range, e.message))
+            .collect();
+        InkJsonError::Compile(lines.join("\n"))
+    })
+}
+
+fn ink_layout(entry: &Path) -> Result<LirProduct, String> {
+    let (folder, _) = ProjectFolder::of(entry);
+    let project = project::open(&folder, &folder.key(entry), &OptionOverrides::default())
+        .map_err(|error| error.to_string())?;
+    project.ink_layout().map_err(|error| error.to_string())
+}
+
+/// The layout of one file, without the library that a `.brink` project has. The
+/// library uses things that ink lacks, so with it no story could be written as
+/// ink JSON.
+fn native_layout(entry: &Path) -> Result<LirProduct, String> {
+    let text = std::fs::read_to_string(entry).map_err(|error| error.to_string())?;
+    let mut db = ProjectDb::new();
+    db.set_file("story.brink", text);
+    db.set_entry("story.brink");
+    db.ink_layout()
+        .cloned()
+        .ok_or_else(|| "no main file".to_owned())
 }

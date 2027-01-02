@@ -99,19 +99,10 @@ fn compile_walks_up_from_entry_to_find_brink_toml() {
     fs::remove_dir_all(&dir).ok();
 }
 
-/// Regression for issue #1413: `native_source_root`'s walk-up is purely
-/// *lexical* (`Path::parent`) — for a relative `entry_dir` that bottoms out
-/// at the process's cwd (`""`), with no way to synthesize a `".."` to keep
-/// climbing, unlike an absolute `entry_dir`, whose `Path::parent` chain
-/// walks all the way to the filesystem root for free. So `brink compile
-/// story.ink`, run from a cwd one directory *below* the true project root
-/// (`brink.toml` lives in cwd's *parent*, not in cwd itself), used to miss
-/// the config and mis-root at cwd — the entry failed to compile (two bogus
-/// E051 dialect errors) even though the identical absolute-path entry (or a
-/// bare entry with an extra path component reaching the same directory)
-/// resolved correctly. `.current_dir(&sub)` + a bare relative entry
-/// reproduces that exact scenario end-to-end, mirroring the `brink ide`
-/// regression test #1403/PR #1412 added for the sibling bug.
+/// Issue #1413: `brink compile story.ink` has to find a `brink.toml` in the
+/// folder above the current one. The search once went up the path as it was
+/// typed, and `story.ink` has nothing above it, so the project seemed to have no
+/// settings and its extensions were errors. An absolute path always worked.
 #[test]
 fn compile_finds_brink_toml_above_a_bare_relative_entrys_cwd() {
     let dir = project_dir("compile-config-above-cwd");
@@ -139,11 +130,8 @@ fn compile_finds_brink_toml_above_a_bare_relative_entrys_cwd() {
 /// Companion for the case issue #1413 names literally: `brink.toml` sitting
 /// *beside* a bare, single-component relative entry, directly in the
 /// process's cwd (not above it). This shape already resolved correctly
-/// before the #1413 fix (the fast relative-walk path finds it on its first
-/// probe), but had no CLI-level `.current_dir()` coverage — every existing
-/// `compile_*` test above passes an absolute entry path, which sidesteps
-/// `native_source_root`'s cwd-relative walk entirely. Pins it explicitly so
-/// a future regression here is caught the same way #1413 itself was.
+/// before the #1413 fix, but nothing tested it: every `compile_*` test above
+/// passes an absolute path.
 #[test]
 fn compile_finds_brink_toml_beside_a_bare_relative_entry_in_cwd() {
     let dir = project_dir("compile-config-beside-bare-entry");
@@ -601,11 +589,7 @@ You have {gold} gold.
 ";
 
 /// The `compile_walks_up_from_entry_to_find_brink_toml` companion for
-/// `brink ide` (issue #1403): `resolve_settings` now discovers over
-/// the `SourceTree` seam (`brink_project_config::discover_from_entry_in_tree`)
-/// rather than the path-based `load_from_entry` — this proves the walk-up
-/// behavior survived the swap end-to-end, not just in the unit-level
-/// `resolve_settings_source_tree_seam_tests`.
+/// `brink ide` (issue #1403).
 #[test]
 fn ide_check_walks_up_from_entry_to_find_brink_toml() {
     let dir = project_dir("ide-config-nested");
@@ -633,12 +617,7 @@ fn ide_check_walks_up_from_entry_to_find_brink_toml() {
 /// covering `brink ide check` instead of `brink compile` (issue #1425 named
 /// this specific gap: every existing `ide_check_*` test above either has no
 /// config at all or one sitting beside/at cwd — none with `brink.toml`
-/// *above* cwd and a bare relative entry). `brink ide check` discovers its
-/// config over `resolve_settings`'s `SourceTree` seam
-/// (`brink_project_config::discover_from_entry_in_tree`,
-/// `find_config_in_tree`), a different discovery path than `brink compile`'s
-/// path-based `native_source_root`/`find_config` — so this is not redundant
-/// with the `compile` case even though the fixture shape matches it exactly.
+/// *above* cwd and a bare relative entry).
 #[test]
 fn ide_check_finds_brink_toml_above_a_bare_relative_entrys_cwd() {
     let dir = project_dir("ide-config-above-cwd");
@@ -665,8 +644,8 @@ fn ide_check_finds_brink_toml_above_a_bare_relative_entrys_cwd() {
 
 /// Regression for a review finding on #1403/PR #1412:
 /// `ide_check_walks_up_from_entry_to_find_brink_toml` above always passes an
-/// *absolute* entry path, which sidesteps `native_source_root`'s walk-up
-/// entirely and left it structurally blind to a real regression — with
+/// *absolute* entry path, which left it structurally blind to a real
+/// regression — with
 /// `brink.toml` sitting in the process's cwd and a bare cwd-relative
 /// multi-component entry (`chapters/story.ink`, no `./` prefix), discovery
 /// silently missed the config and mis-rooted at `chapters` instead of `dir`,
@@ -767,16 +746,8 @@ fn ide_rename_write_stamps_was_under_brink_dialect() {
 
 // ── discovery warnings reach the actual consumer (issue #1610) ────────
 
-/// Review finding on #1712: the six `native_source_root_with_warnings` call
-/// sites (and `brink-compiler`'s library-side `prepare_driver`) had no test
-/// covering the thing an author actually sees — every call site could be
-/// reverted to the plain, warning-discarding `native_source_root` with the
-/// whole suite still green, because the only test that existed asserted a
-/// `Vec<ConfigWarning>` at the `brink-driver` boundary, not author-visible
-/// stderr output (rules 11/20a/20e). This drives the real `brink` binary
-/// (`brink compile`, `brink-cli/src/main.rs::compile_source`) over a fixture
-/// with a `brink.toml` sitting above a `.git` boundary, and asserts the
-/// warning text lands on stderr.
+/// The warning about a `brink.toml` that is passed over, because it is above the
+/// `.git` of the story's folder, has to reach the author (review of #1712).
 #[test]
 fn compile_warns_on_stderr_about_a_brink_toml_above_the_git_boundary() {
     let dir = project_dir("compile-warn-above-git-boundary");

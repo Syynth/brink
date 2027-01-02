@@ -10,9 +10,5 @@ publish = false
 
 [dependencies]
 brink-runtime = { path = "../../../crates/brink-runtime" }
-# `test-util` (issue #2168): this tool compiles a fixture story straight off
-# disk via the legacy `compile_path` entry point, bypassing
-# `brink_compiler::project::compile` (#1306, the production road)
-# on purpose — it's a benchmark-input generator, not a production consumer.
-brink-compiler = { path = "../../../crates/brink-compiler", features = ["test-util"] }
+brink-compiler = { path = "../../../crates/brink-compiler" }
 rand = "0.9"
