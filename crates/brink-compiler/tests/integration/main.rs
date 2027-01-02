@@ -83,3 +83,4 @@ mod tm4c_structs_codegen;
 mod top_level_lambdas;
 mod unknown_parts;
 mod visibility;
+mod visit_counts;

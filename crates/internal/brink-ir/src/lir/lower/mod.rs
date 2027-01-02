@@ -2336,41 +2336,78 @@ fn lookup_container_id(
 
 // ─── Counting flags ─────────────────────────────────────────────────
 
-fn apply_counting_flags(root: &mut lir::Container, globals: &[lir::GlobalDef]) {
-    let mut visit_ids = Vec::new();
-    let mut turns_ids = Vec::new();
-
-    // Collect phase: walk entire tree for explicit visit/turn refs
-    collect_counting_refs_tree(root, &mut visit_ids, &mut turns_ids);
-
-    // Also scan global variable defaults for DivertTarget values
-    // (e.g. `VAR x = -> knot` — the target could be reached via variable divert)
-    for g in globals {
-        if let lir::ConstValue::DivertTarget(id) = &g.default {
-            visit_ids.push(*id);
-            turns_ids.push(*id);
-        }
-    }
-
-    // Apply phase: walk entire tree
-    apply_counting_flags_tree(root, &visit_ids, &turns_ids, false);
+/// The knots, stitches and labels whose visits or turns the story may ask for.
+#[derive(Default)]
+struct Counted {
+    visits: LookupSet<brink_format::DefinitionId>,
+    turns: LookupSet<brink_format::DefinitionId>,
 }
 
-fn collect_counting_refs_tree(
-    container: &lir::Container,
-    visit_ids: &mut Vec<brink_format::DefinitionId>,
-    turns_ids: &mut Vec<brink_format::DefinitionId>,
-) {
-    collect_counting_refs(&container.body, visit_ids, turns_ids);
-    for child in &container.children {
-        collect_counting_refs_tree(child, visit_ids, turns_ids);
+impl Counted {
+    /// Anything whose address is taken can be reached or asked about through
+    /// a variable, so it counts both.
+    fn add_target(&mut self, id: brink_format::DefinitionId) {
+        self.visits.insert(id);
+        self.turns.insert(id);
     }
+
+    fn add_const(&mut self, value: &lir::ConstValue) {
+        use lir::ConstValue;
+        match value {
+            ConstValue::DivertTarget(id) => self.add_target(*id),
+            ConstValue::Array(values) | ConstValue::Record { fields: values, .. } => {
+                for value in values {
+                    self.add_const(value);
+                }
+            }
+            ConstValue::Map(entries) => {
+                for (_, value) in entries {
+                    self.add_const(value);
+                }
+            }
+            ConstValue::Closure { env, .. } => {
+                for entry in env {
+                    if let lir::ConstClosureEntry::Val { value, .. } = entry {
+                        self.add_const(value);
+                    }
+                }
+            }
+            ConstValue::Int(_)
+            | ConstValue::Float(_)
+            | ConstValue::Bool(_)
+            | ConstValue::String(_)
+            | ConstValue::List { .. }
+            | ConstValue::Null
+            | ConstValue::FnRef(_) => {}
+        }
+    }
+}
+
+impl walk::Visitor for Counted {
+    fn expr(&mut self, expr: &lir::Expr) {
+        match &expr.kind {
+            lir::ExprKind::VisitCount(id) => {
+                self.visits.insert(*id);
+            }
+            lir::ExprKind::DivertTarget(id) => self.add_target(*id),
+            lir::ExprKind::ConstLiteral(value) => self.add_const(value),
+            _ => {}
+        }
+    }
+}
+
+fn apply_counting_flags(root: &mut lir::Container, globals: &[lir::GlobalDef]) {
+    let mut counted = Counted::default();
+    walk::walk_container(root, &mut counted);
+    for global in globals {
+        counted.add_const(&global.default);
+    }
+    apply_counting_flags_tree(root, &counted, false);
 }
 
 fn apply_counting_flags_tree(
     container: &mut lir::Container,
-    visit_ids: &[brink_format::DefinitionId],
-    turns_ids: &[brink_format::DefinitionId],
+    counted: &Counted,
     in_local_scope: bool,
 ) {
     // `#@local` on a knot/stitch declares that its counts are per-flow
@@ -2391,7 +2428,7 @@ fn apply_counting_flags_tree(
         container.counting_flags |= CountingFlags::VISITS;
     }
 
-    if visit_ids.contains(&container.id) {
+    if counted.visits.contains(&container.id) {
         container.counting_flags |= CountingFlags::VISITS;
         // Labeled containers (gathers with labels like `- (loop)`) need
         // COUNT_START_ONLY so that self-goto loops correctly increment
@@ -2400,218 +2437,11 @@ fn apply_counting_flags_tree(
             container.counting_flags |= CountingFlags::COUNT_START_ONLY;
         }
     }
-    if turns_ids.contains(&container.id) {
+    if counted.turns.contains(&container.id) {
         container.counting_flags |= CountingFlags::TURNS;
     }
     for child in &mut container.children {
-        apply_counting_flags_tree(child, visit_ids, turns_ids, in_local_scope);
-    }
-}
-
-fn collect_counting_refs(
-    stmts: &[lir::Stmt],
-    visit_ids: &mut Vec<brink_format::DefinitionId>,
-    turns_ids: &mut Vec<brink_format::DefinitionId>,
-) {
-    for stmt in stmts {
-        match &stmt.kind {
-            lir::StmtKind::EmitContent(content) | lir::StmtKind::ChoiceOutput { content, .. } => {
-                collect_counting_refs_content(content, visit_ids, turns_ids);
-            }
-            lir::StmtKind::EmitLine(emission) | lir::StmtKind::EvalLine(emission) => {
-                // Template slot expressions may contain counting refs.
-                if let lir::RecognizedLine::Template { slot_exprs, .. } = &emission.line {
-                    for e in slot_exprs {
-                        collect_counting_refs_expr(e, visit_ids, turns_ids);
-                    }
-                }
-                // Tags may contain dynamic expressions — traverse them.
-                for tag in &emission.tags {
-                    for part in tag {
-                        if let lir::ContentPart::Interpolation(e) = part {
-                            collect_counting_refs_expr(e, visit_ids, turns_ids);
-                        }
-                    }
-                }
-            }
-            lir::StmtKind::Assign { value: e, .. }
-            | lir::StmtKind::DeclareTemp { value: Some(e), .. }
-            | lir::StmtKind::Return { value: Some(e), .. }
-            | lir::StmtKind::ExprStmt(e) => {
-                collect_counting_refs_expr(e, visit_ids, turns_ids);
-            }
-            lir::StmtKind::ChoiceSet(cs) => {
-                for choice in &cs.choices {
-                    if let Some(ref cond) = choice.condition {
-                        collect_counting_refs_expr(cond, visit_ids, turns_ids);
-                    }
-                    if let Some(ref c) = choice.start_content {
-                        collect_counting_refs_content(c, visit_ids, turns_ids);
-                    }
-                    if let Some(ref c) = choice.choice_only_content {
-                        collect_counting_refs_content(c, visit_ids, turns_ids);
-                    }
-                    if let Some(ref c) = choice.inner_content {
-                        collect_counting_refs_content(c, visit_ids, turns_ids);
-                    }
-                    // Traverse recognized emissions for counting refs in slot exprs.
-                    for emission in choice
-                        .display_emission
-                        .iter()
-                        .chain(choice.output_emission.iter())
-                    {
-                        if let lir::RecognizedLine::Template { slot_exprs, .. } = &emission.line {
-                            for e in slot_exprs {
-                                collect_counting_refs_expr(e, visit_ids, turns_ids);
-                            }
-                        }
-                    }
-                }
-            }
-            lir::StmtKind::Conditional(cond) => {
-                collect_counting_refs_conditional(cond, visit_ids, turns_ids);
-            }
-            lir::StmtKind::Sequence(seq) => {
-                for branch in &seq.branches {
-                    collect_counting_refs(branch, visit_ids, turns_ids);
-                }
-            }
-            lir::StmtKind::Divert(d) => {
-                for arg in &d.args {
-                    collect_counting_refs_call_arg(arg, visit_ids, turns_ids);
-                }
-            }
-            lir::StmtKind::TunnelCall(tc) => {
-                for t in &tc.targets {
-                    for arg in &t.args {
-                        collect_counting_refs_call_arg(arg, visit_ids, turns_ids);
-                    }
-                }
-            }
-            lir::StmtKind::ThreadStart(ts) => {
-                for arg in &ts.args {
-                    collect_counting_refs_call_arg(arg, visit_ids, turns_ids);
-                }
-            }
-            // EnterContainer, DeclareTemp(None), Return(None), etc.
-            _ => {}
-        }
-    }
-}
-
-fn collect_counting_refs_conditional(
-    cond: &lir::Conditional,
-    visit_ids: &mut Vec<brink_format::DefinitionId>,
-    turns_ids: &mut Vec<brink_format::DefinitionId>,
-) {
-    if let lir::CondKind::Switch(e) = &cond.kind {
-        collect_counting_refs_expr(e, visit_ids, turns_ids);
-    }
-    for branch in &cond.branches {
-        if let Some(ref e) = branch.condition {
-            collect_counting_refs_expr(e, visit_ids, turns_ids);
-        }
-        collect_counting_refs(&branch.body, visit_ids, turns_ids);
-    }
-}
-
-fn collect_counting_refs_content(
-    content: &lir::Content,
-    visit_ids: &mut Vec<brink_format::DefinitionId>,
-    turns_ids: &mut Vec<brink_format::DefinitionId>,
-) {
-    for part in &content.parts {
-        match part {
-            lir::ContentPart::Interpolation(e) => {
-                collect_counting_refs_expr(e, visit_ids, turns_ids);
-            }
-            lir::ContentPart::InlineConditional(cond) => {
-                collect_counting_refs_conditional(cond, visit_ids, turns_ids);
-            }
-            lir::ContentPart::InlineSequence(seq) => {
-                for branch in &seq.branches {
-                    collect_counting_refs(branch, visit_ids, turns_ids);
-                }
-            }
-            // Text, Glue, EnterSequence
-            _ => {}
-        }
-    }
-}
-
-/// A `TURNS_SINCE`/`READ_COUNT` reference inside a call argument — a plain
-/// `Value` arg's expression, or (T1e) a `RefProjection`'s segment
-/// expressions (`ref arr[READ_COUNT(-> x)]` is a legal, if unusual, snapshot
-/// segment). `RefGlobal`/`RefTemp` carry no expression to scan.
-fn collect_counting_refs_call_arg(
-    arg: &lir::CallArg,
-    visit_ids: &mut Vec<brink_format::DefinitionId>,
-    turns_ids: &mut Vec<brink_format::DefinitionId>,
-) {
-    match arg {
-        lir::CallArg::Value(e) => collect_counting_refs_expr(e, visit_ids, turns_ids),
-        lir::CallArg::RefProjection { segments, .. } => {
-            for seg in segments {
-                collect_counting_refs_expr(seg, visit_ids, turns_ids);
-            }
-        }
-        lir::CallArg::RefGlobal(_) | lir::CallArg::RefTemp(_, _) => {}
-    }
-}
-
-fn collect_counting_refs_expr(
-    expr: &lir::Expr,
-    visit_ids: &mut Vec<brink_format::DefinitionId>,
-    turns_ids: &mut Vec<brink_format::DefinitionId>,
-) {
-    match &expr.kind {
-        lir::ExprKind::VisitCount(id) => visit_ids.push(*id),
-        lir::ExprKind::DivertTarget(id) => {
-            // Any container whose address is taken could be reached via
-            // variable divert/tunnel — conservatively mark for visit tracking.
-            visit_ids.push(*id);
-            turns_ids.push(*id);
-        }
-        lir::ExprKind::CallBuiltin {
-            builtin: lir::BuiltinFn::TurnsSince,
-            args,
-        } => {
-            for a in args {
-                if let lir::ExprKind::DivertTarget(id) = &a.kind {
-                    turns_ids.push(*id);
-                }
-                collect_counting_refs_expr(a, visit_ids, turns_ids);
-            }
-        }
-        lir::ExprKind::Prefix(_, inner) | lir::ExprKind::Postfix(inner, _) => {
-            collect_counting_refs_expr(inner, visit_ids, turns_ids);
-        }
-        // B1 `or`-coalescing (#1471) is a dedicated variant, not generic
-        // `Infix` — but the walk is identical (both operands, `shape`
-        // carries no reference), so it rides the same arm rather than a
-        // duplicate one, matching `chunk::remap_expr`'s precedent.
-        lir::ExprKind::Infix(lhs, _, rhs) | lir::ExprKind::Coalesce { lhs, rhs, shape: _ } => {
-            collect_counting_refs_expr(lhs, visit_ids, turns_ids);
-            collect_counting_refs_expr(rhs, visit_ids, turns_ids);
-        }
-        lir::ExprKind::Call { args, .. } | lir::ExprKind::CallExternal { args, .. } => {
-            for arg in args {
-                collect_counting_refs_call_arg(arg, visit_ids, turns_ids);
-            }
-        }
-        lir::ExprKind::CallBuiltin { args, .. } => {
-            for a in args {
-                collect_counting_refs_expr(a, visit_ids, turns_ids);
-            }
-        }
-        lir::ExprKind::String(s) => {
-            for p in &s.parts {
-                if let lir::StringPart::Interpolation(e) = p {
-                    collect_counting_refs_expr(e, visit_ids, turns_ids);
-                }
-            }
-        }
-        _ => {}
+        apply_counting_flags_tree(child, counted, in_local_scope);
     }
 }
 
