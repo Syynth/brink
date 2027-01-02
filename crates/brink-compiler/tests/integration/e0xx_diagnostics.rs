@@ -542,7 +542,7 @@ fn e037_syntax_error() {
         "{ unclosed\nHi\n",
         default_options(),
         DiagnosticCode::E037,
-        "unclosed",
+        "{",
     );
 }
 

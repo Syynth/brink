@@ -16,34 +16,37 @@ const TOWN_BRINK: &str = "var x = true\n\npub flow shop() {\n  A shop.\n  @\n  -
 /// `town` with `typed` where it has an `@`, in a project with `home`.
 struct Town {
     session: EditorSession,
-    home: &'static str,
-    town: &'static str,
+    home_path: &'static str,
+    path: &'static str,
 }
 
 impl Town {
     fn new(extension: &str) -> Self {
-        let (home, town) = if extension == "ink" {
+        let (home_path, path) = if extension == "ink" {
             ("home.ink", "town.ink")
         } else {
             ("home.brink", "town.brink")
         };
         let mut session = EditorSession::new();
-        session.update_file("brink.toml", &format!("[project]\nentry = \"{home}\"\n"));
-        let (home_source, _) = sources(home, "");
-        session.update_file(home, home_source);
+        session.update_file(
+            "brink.toml",
+            &format!("[project]\nentry = \"{home_path}\"\n"),
+        );
+        let (home_source, _) = sources(home_path, "");
+        session.update_file(home_path, home_source);
         session
-            .discover_project_config(home)
+            .discover_project_config(home_path)
             .expect("has a project file");
         Self {
             session,
-            home,
-            town,
+            home_path,
+            path,
         }
     }
 
     fn type_in(&mut self, typed: &str) {
-        let (_, source) = sources(self.home, typed);
-        self.session.update_file(self.town, &source);
+        let (_, source) = sources(self.home_path, typed);
+        self.session.update_file(self.path, &source);
     }
 
     /// The names in the outline of `town`, with those of the flows in them.
@@ -56,7 +59,7 @@ impl Town {
             }
         }
         let mut names = Vec::new();
-        add(&json(&self.session.file_symbols(self.town)), "", &mut names);
+        add(&json(&self.session.file_symbols(self.path)), "", &mut names);
         names
     }
 
@@ -75,8 +78,8 @@ impl Town {
     }
 }
 
-fn sources(home: &str, typed: &str) -> (&'static str, String) {
-    if home == "home.ink" {
+fn sources(home_path: &str, typed: &str) -> (&'static str, String) {
+    if home_path == "home.ink" {
         (HOME_INK, TOWN_INK.replace('@', typed))
     } else {
         (HOME_BRINK, TOWN_BRINK.replace('@', typed))
@@ -107,13 +110,13 @@ fn type_block(extension: &str, block: &str) {
             );
         }
 
-        let (home_source, _) = sources(town.home, typed);
-        assert_eq!(town.errors(town.home, home_source), [], "{typed:?}");
+        let (home_source, _) = sources(town.home_path, typed);
+        assert_eq!(town.errors(town.home_path, home_source), [], "{typed:?}");
 
-        assert!(town.session.set_active_file(town.home));
+        assert!(town.session.set_active_file(town.home_path));
         let offset = end_of(home_source, "pier") - 1;
         let target = json(&town.session.goto_definition(offset));
-        assert_eq!(target["file"], town.town, "{typed:?}: {target}");
+        assert_eq!(target["file"], town.path, "{typed:?}: {target}");
 
         let completions = json(&town.session.completions(end_of(home_source, "-> ")));
         let names = completions.as_array().into_iter().flatten();
@@ -153,8 +156,8 @@ fn the_error_is_at_the_open_block() {
     for (extension, typed) in [("ink", "{x:\nyes"), ("brink", "{if x:\n  yes")] {
         let mut town = Town::new(extension);
         town.type_in(typed);
-        let (_, source) = sources(town.home, typed);
-        let errors = town.errors(town.town, &source);
+        let (_, source) = sources(town.home_path, typed);
+        let errors = town.errors(town.path, &source);
         assert_eq!(errors, [("this `{` is never closed".into(), "{".into())]);
     }
 }
