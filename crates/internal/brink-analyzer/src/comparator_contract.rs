@@ -438,6 +438,13 @@ fn collect_stmt(stmt: &Stmt, ctx: &CollectCtx<'_>, out: &mut Vec<ComparatorSite>
                 if let Some(cond) = &choice.condition {
                     collect_expr(cond, ctx, out);
                 }
+                let text = [&choice.start_content, &choice.bracket_content];
+                for content in text.into_iter().chain([&choice.inner_content]).flatten() {
+                    collect_content(content, ctx, out);
+                }
+                for part in choice.tags.iter().flat_map(|tag| &tag.parts) {
+                    collect_content_part(part, ctx, out);
+                }
                 collect_block(&choice.body, ctx, out);
             }
             collect_block(&cs.continuation, ctx, out);
@@ -473,7 +480,11 @@ fn collect_conditional(
 }
 
 fn collect_content(content: &Content, ctx: &CollectCtx<'_>, out: &mut Vec<ComparatorSite>) {
-    for part in &content.parts {
+    for part in content
+        .parts
+        .iter()
+        .chain(content.tags.iter().flat_map(|tag| &tag.parts))
+    {
         collect_content_part(part, ctx, out);
     }
 }

@@ -385,7 +385,11 @@ impl Analyzer {
     }
 
     fn walk_content(&mut self, content: &Content, pos: usize) {
-        for part in &content.parts {
+        for part in content
+            .parts
+            .iter()
+            .chain(content.tags.iter().flat_map(|tag| &tag.parts))
+        {
             self.walk_content_part(part, pos);
         }
     }
@@ -428,6 +432,9 @@ impl Analyzer {
             .flatten()
             {
                 self.walk_content(c, pos);
+            }
+            for part in choice.tags.iter().flat_map(|tag| &tag.parts) {
+                self.walk_content_part(part, pos);
             }
             self.walk_block(&choice.body);
         }

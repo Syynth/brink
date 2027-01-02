@@ -36,13 +36,7 @@
 //!   second, parallel walk of the same shape it would otherwise have to
 //!   remember to keep in sync forever);
 //! - knot / stitch names and params beyond exposing the `Knot` / `Stitch` node
-//!   to the hooks;
-//! - **tag contents** — neither `Content.tags` nor `Choice.tags` are descended,
-//!   so inline expressions/conditionals inside a tag (`# {score(x)}`) are not
-//!   visited. `enter_content` exposes a `Content` node's own `tags` for a
-//!   visitor to inspect, but choice tags are reachable only via `enter_choice`.
-//!   This mirrors every pre-existing HIR walk (all skipped tags); it is a known
-//!   coverage gap, not a behavior change.
+//!   to the hooks.
 //!
 //! Expression descent is opt-in ([`HirVisitor::visit_exprs`]): structural
 //! walkers that never look at expressions pay nothing for the expression tree.
@@ -52,7 +46,7 @@ use crate::Provenance;
 use super::types::{
     Assignment, Block, BlockStmt, Choice, ChoiceSet, CondKind, Conditional, ConstDecl, Content,
     ContentPart, DivertTarget, ElseBranch, Expr, ForStmt, HirFile, IfStmt, Knot, LambdaBody,
-    LambdaExpr, LogicBlock, Return, Sequence, Stitch, Stmt, StringPart, TempDecl, VarDecl,
+    LambdaExpr, LogicBlock, Return, Sequence, Stitch, Stmt, StringPart, Tag, TempDecl, VarDecl,
     WhileStmt,
 };
 
@@ -74,6 +68,8 @@ pub enum ContentContext {
     ChoiceBracket,
     /// A choice's text after `]` (appears only after selection).
     ChoiceInner,
+    /// Inside a tag.
+    Tag,
 }
 
 /// Read-only visitor over the HIR block tree.
@@ -125,8 +121,8 @@ pub trait HirVisitor {
     fn visit_loop_exit(&mut self, _ptr: Provenance) {}
 
     /// A content line is about to be walked. `ctx` gives its immediate position
-    /// (body vs a choice's inline slots). The full [`Content`] (including its
-    /// `tags`) is exposed; the walker does not descend into tags itself.
+    /// (body vs a choice's inline slots). The full [`Content`] is exposed, with
+    /// its `tags`, whose own parts are walked after the line's.
     fn enter_content(&mut self, _content: &Content, _ctx: ContentContext) {}
 
     /// A [`Sequence`] node is about to be walked (its branch bodies follow).
@@ -408,6 +404,13 @@ fn walk_content(content: &Content, ctx: ContentContext, v: &mut impl HirVisitor)
     for part in &content.parts {
         walk_content_part(part, ctx, v);
     }
+    walk_tags(&content.tags, v);
+}
+
+fn walk_tags(tags: &[Tag], v: &mut impl HirVisitor) {
+    for part in tags.iter().flat_map(|tag| &tag.parts) {
+        walk_content_part(part, ContentContext::Tag, v);
+    }
 }
 
 /// One [`ContentPart`], dispatched the same way regardless of whether it
@@ -416,7 +419,7 @@ fn walk_content(content: &Content, ctx: ContentContext, v: &mut impl HirVisitor)
 /// it must never become a blind spot for reference-tracking visitors
 /// (rename, unused-variable, the symbol index) just because a word inside
 /// it happens to be bolded.
-pub(crate) fn walk_content_part(part: &ContentPart, ctx: ContentContext, v: &mut impl HirVisitor) {
+fn walk_content_part(part: &ContentPart, ctx: ContentContext, v: &mut impl HirVisitor) {
     match part {
         ContentPart::Interpolation(e) => walk_expr(e, v),
         // Content nested inside an inline conditional/sequence keeps the
@@ -447,6 +450,7 @@ fn walk_choice_set(cs: &ChoiceSet, v: &mut impl HirVisitor) {
         if let Some(c) = &choice.inner_content {
             walk_content(c, ContentContext::ChoiceInner, v);
         }
+        walk_tags(&choice.tags, v);
         // A choice's body is the selected content — not inline choice text —
         // so it (and its continuation below) resets to Body.
         walk_block_ctx(&choice.body, ContentContext::Body, v);

@@ -371,6 +371,9 @@ fn walk_stmts(stmts: &[Stmt], push: &mut impl FnMut(&Name, &str)) {
                     {
                         walk_content(c, push);
                     }
+                    for part in choice.tags.iter().flat_map(|tag| &tag.parts) {
+                        walk_content_part(part, push);
+                    }
                     walk_stmts(&choice.body.stmts, push);
                 }
                 walk_stmts(&cs.continuation.stmts, push);
@@ -434,7 +437,11 @@ fn walk_stmts(stmts: &[Stmt], push: &mut impl FnMut(&Name, &str)) {
 }
 
 fn walk_content(content: &Content, push: &mut impl FnMut(&Name, &str)) {
-    for part in &content.parts {
+    for part in content
+        .parts
+        .iter()
+        .chain(content.tags.iter().flat_map(|tag| &tag.parts))
+    {
         walk_content_part(part, push);
     }
 }
