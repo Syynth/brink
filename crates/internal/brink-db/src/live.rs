@@ -1,0 +1,650 @@
+//! A project that is open (`docs/live-project-plan.md`).
+//!
+//! A program tells a [`LiveProject`] what changed and then asks it for errors,
+//! names or the compiled story. What it holds is the text of the files, saved
+//! and unsaved, and the program's own settings. The rest is worked out from
+//! those after every batch of changes, so a project that has been edited all day
+//! gives the same answers as one that was just opened. The exceptions are the
+//! last good versions, which exist to remember.
+//!
+//! Files have `/`-separated paths that start at the project's folder: the one
+//! `brink.toml` is in or, without one, the main file's.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use brink_environment::{
+    ConfigFile, OptionOverrides, Settings, SettingsError, main_files, resolve_include_path,
+    stdlib_library,
+};
+use brink_ir::{Diagnostic, DiagnosticCode, FileId};
+use brink_project_config::CONFIG_FILE_NAME;
+use brink_source_tree::Language;
+
+use crate::queries::is_source_file;
+use crate::{CompileProduct, ProjectDb};
+
+/// What a program found where a file should be.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Found {
+    Text(String),
+    /// There is no such file, or it can't be read.
+    Missing,
+    /// It's outside the project's folder, and the author hasn't allowed that.
+    NotAllowed,
+}
+
+impl Found {
+    fn text(&self) -> Option<&str> {
+        match self {
+            Self::Text(text) => Some(text),
+            Self::Missing | Self::NotAllowed => None,
+        }
+    }
+}
+
+/// Something that happened to a project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    /// What is on disk now. Also the answer for one of the
+    /// [needed files](LiveProject::needed_files).
+    OnDisk { path: String, found: Found },
+    /// The author typed: the whole new text of the file.
+    Edited { path: String, text: String },
+    /// The program wrote this text to disk because the author saved.
+    Saved { path: String, text: String },
+    /// The author closed the file, and doesn't want what isn't saved.
+    Closed { path: String },
+    /// The story's main file, or `None` for the one `brink.toml` names.
+    MainFile(Option<String>),
+    /// The program's own settings, which go on top of `brink.toml`'s.
+    Overrides(OptionOverrides),
+}
+
+/// Why there is nothing to compile.
+#[derive(Debug, thiserror::Error)]
+pub enum Blocked<'a> {
+    #[error("the story has no main file")]
+    NoMainFile,
+    /// The program hasn't said yet what is in these files.
+    #[error("files that haven't been loaded: {}", .0.join(", "))]
+    NeedsFiles(Vec<&'a str>),
+    #[error(transparent)]
+    Settings(&'a SettingsError),
+}
+
+/// One file. Either of its texts may be there without the other: a new file
+/// hasn't been saved, and most files have no unsaved edits.
+#[derive(Debug, Default)]
+struct Document {
+    saved: Option<Found>,
+    unsaved: Option<Unsaved>,
+    /// The last text without syntax errors, if the current one has some.
+    last_good: Option<String>,
+}
+
+#[derive(Debug)]
+struct Unsaved {
+    text: String,
+    /// What was on disk when the author started on this text.
+    started_from: Option<Found>,
+}
+
+impl Document {
+    fn saved_text(&self) -> Option<&str> {
+        self.saved.as_ref().and_then(Found::text)
+    }
+
+    fn text(&self) -> Option<&str> {
+        match &self.unsaved {
+            Some(unsaved) => Some(&unsaved.text),
+            None => self.saved_text(),
+        }
+    }
+
+    /// What is on disk changed.
+    fn on_disk(&mut self, found: Found) {
+        if let Some(unsaved) = &mut self.unsaved
+            && unsaved.started_from.is_none()
+        {
+            unsaved.started_from = Some(found.clone());
+        }
+        self.saved = Some(found);
+        self.drop_edits_that_are_saved();
+    }
+
+    fn edit(&mut self, text: String) {
+        match &mut self.unsaved {
+            Some(unsaved) => unsaved.text = text,
+            None => {
+                self.unsaved = Some(Unsaved {
+                    text,
+                    started_from: self.saved.clone(),
+                });
+            }
+        }
+        self.drop_edits_that_are_saved();
+    }
+
+    /// The author saved `text`. They may have typed more since.
+    fn save(&mut self, text: String) {
+        let found = Found::Text(text);
+        if let Some(unsaved) = &mut self.unsaved {
+            unsaved.started_from = Some(found.clone());
+        }
+        self.saved = Some(found);
+        self.drop_edits_that_are_saved();
+    }
+
+    fn drop_edits_that_are_saved(&mut self) {
+        if let Some(unsaved) = &self.unsaved
+            && self.saved_text() == Some(unsaved.text.as_str())
+        {
+            self.unsaved = None;
+        }
+    }
+
+    fn has_conflict(&self) -> bool {
+        self.unsaved
+            .as_ref()
+            .is_some_and(|unsaved| unsaved.started_from != self.saved)
+    }
+}
+
+/// A project that is open. See the [module's documentation](self).
+pub struct LiveProject {
+    documents: BTreeMap<String, Document>,
+    overrides: OptionOverrides,
+    /// The main file the program chose, if it did.
+    chosen_main: Option<String>,
+    settings: Settings,
+    /// The last text of `brink.toml` that could be read as one.
+    valid_config: Option<String>,
+    /// Every file the project has a use for, in it or not.
+    referenced: BTreeSet<String>,
+    db: ProjectDb,
+}
+
+impl Default for LiveProject {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// What has to be worked out again after some changes.
+#[derive(Default)]
+struct Stale {
+    /// The files whose text may be different.
+    texts: BTreeSet<String>,
+    settings: bool,
+    /// Which files are in the project.
+    members: bool,
+}
+
+impl LiveProject {
+    /// A project without files. It needs a `brink.toml` first: answer with
+    /// [`Found::Missing`] if there isn't one.
+    #[must_use]
+    pub fn new() -> Self {
+        let mut db = ProjectDb::new();
+        db.set_library(stdlib_library(None));
+        let mut project = Self {
+            documents: BTreeMap::new(),
+            overrides: OptionOverrides::default(),
+            chosen_main: None,
+            settings: Settings::default(),
+            valid_config: None,
+            referenced: BTreeSet::new(),
+            db,
+        };
+        project.apply([]);
+        project
+    }
+
+    /// Take in what happened, all at once: nothing is checked in between.
+    pub fn apply(&mut self, changes: impl IntoIterator<Item = Change>) {
+        let mut stale = Stale::default();
+        for change in changes {
+            match change {
+                Change::OnDisk { path, found } => {
+                    self.document(&path, &mut stale).on_disk(found);
+                }
+                Change::Edited { path, text } => self.document(&path, &mut stale).edit(text),
+                Change::Saved { path, text } => self.document(&path, &mut stale).save(text),
+                Change::Closed { path } => self.document(&path, &mut stale).unsaved = None,
+                Change::MainFile(main) => {
+                    self.chosen_main = main.map(|path| normalize(&path));
+                    stale.members = true;
+                }
+                Change::Overrides(overrides) => {
+                    self.overrides = overrides;
+                    stale.settings = true;
+                }
+            }
+        }
+        self.settle(stale);
+    }
+
+    fn document(&mut self, path: &str, stale: &mut Stale) -> &mut Document {
+        let path = normalize(path);
+        stale.texts.insert(path.clone());
+        self.documents.entry(path).or_default()
+    }
+
+    // ── Files ────────────────────────────────────────────────────────
+
+    /// The files that the project has a use for, and that the program hasn't said
+    /// what is on disk for. Loading a project is answering with
+    /// [`Change::OnDisk`] until there are none.
+    pub fn needed_files(&self) -> impl Iterator<Item = &str> {
+        let is_known = |path: &String| {
+            let document = self.documents.get(path);
+            document.is_some_and(|document| document.saved.is_some())
+        };
+        (self.referenced.iter())
+            .filter(move |path| !is_known(path))
+            .map(String::as_str)
+    }
+
+    /// Every file that the project has a use for, whether it exists or not.
+    /// Apart from the project's folder, these are the ones to watch.
+    pub fn referenced_files(&self) -> impl Iterator<Item = &str> {
+        self.referenced.iter().map(String::as_str)
+    }
+
+    /// The current text of a file: the unsaved one if there is one.
+    #[must_use]
+    pub fn text(&self, path: &str) -> Option<&str> {
+        self.documents.get(path)?.text()
+    }
+
+    /// The text of a file as it was before it got syntax errors, or as it is if
+    /// it has none. For completion and the like, never for errors or compiling.
+    #[must_use]
+    pub fn last_good_text(&self, path: &str) -> Option<&str> {
+        let document = self.documents.get(path)?;
+        let broken = self
+            .db
+            .file_id(path)
+            .is_some_and(|id| self.db.has_syntax_errors(id));
+        if broken {
+            document.last_good.as_deref()
+        } else {
+            document.text()
+        }
+    }
+
+    /// The files with edits that aren't saved.
+    pub fn unsaved_files(&self) -> impl Iterator<Item = &str> {
+        self.documents
+            .iter()
+            .filter(|(_, document)| document.unsaved.is_some())
+            .map(|(path, _)| path.as_str())
+    }
+
+    /// The files that have unsaved edits and were also changed or deleted on
+    /// disk. Saving or closing one settles it.
+    pub fn conflicts(&self) -> impl Iterator<Item = &str> {
+        self.documents
+            .iter()
+            .filter(|(_, document)| document.has_conflict())
+            .map(|(path, _)| path.as_str())
+    }
+
+    /// The same project without the edits that aren't saved, to export.
+    #[must_use]
+    pub fn saved_copy(&self) -> Self {
+        let mut copy = Self::new();
+        let files = self.documents.iter().filter_map(|(path, document)| {
+            Some(Change::OnDisk {
+                path: path.clone(),
+                found: document.saved.clone()?,
+            })
+        });
+        copy.apply(files.chain([
+            Change::MainFile(self.chosen_main.clone()),
+            Change::Overrides(self.overrides.clone()),
+        ]));
+        copy
+    }
+
+    // ── Answers ──────────────────────────────────────────────────────
+
+    /// The settings in use. While `brink.toml` can't be read, they are the last
+    /// ones that could, and [`Settings::error`] says what is wrong with it.
+    #[must_use]
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// The path of the story's main file.
+    #[must_use]
+    pub fn main_file(&self) -> Option<String> {
+        let configured = || self.settings.config.as_ref()?.entry.as_deref();
+        self.chosen_main
+            .clone()
+            .or_else(|| configured().map(normalize))
+    }
+
+    /// Everything wrong with a file of the project.
+    #[must_use]
+    pub fn diagnostics(&self, path: &str) -> Vec<Diagnostic> {
+        let Some(id) = self.db.file_id(path) else {
+            return Vec::new();
+        };
+        if self.never_had_settings() {
+            return Vec::new();
+        }
+        let mut diagnostics = self.db.diagnostics(id).unwrap_or_default().to_vec();
+        diagnostics.extend(self.include_errors(id));
+        diagnostics
+    }
+
+    /// Compile the story, with the edits that aren't saved.
+    pub fn compile(&self) -> Result<CompileProduct, Blocked<'_>> {
+        if let Some(error) = &self.settings.error {
+            return Err(Blocked::Settings(error));
+        }
+        let needed: Vec<&str> = self.needed_files().collect();
+        if !needed.is_empty() {
+            return Err(Blocked::NeedsFiles(needed));
+        }
+        let mut product = self.db.story_data().ok_or(Blocked::NoMainFile)?.clone();
+        for id in self.db.compilation_closure() {
+            product.errors.extend(self.include_errors(id));
+        }
+        if !product.errors.is_empty() {
+            product.story = None;
+        }
+        Ok(product)
+    }
+
+    /// The project's files and everything worked out from them.
+    #[must_use]
+    pub fn db(&self) -> &ProjectDb {
+        &self.db
+    }
+
+    /// The `INCLUDE`s in a file that can't work because of the file they name.
+    fn include_errors(&self, id: FileId) -> Vec<Diagnostic> {
+        let (Some(hir), Some(path)) = (self.db.hir(id), self.db.file_path(id)) else {
+            return Vec::new();
+        };
+        let mut errors = Vec::new();
+        for site in &hir.includes {
+            if site.file_path.is_empty() {
+                continue;
+            }
+            let Some(target) = self.db.resolve_include(id, &site.file_path) else {
+                continue;
+            };
+            let found = self.documents.get(&target).and_then(|document| {
+                if document.unsaved.is_some() {
+                    return None;
+                }
+                document.saved.as_ref()
+            });
+            let written = &site.file_path;
+            let (code, reason) = match found {
+                Some(Found::Missing) => {
+                    let reason = self
+                        .moved_include_hint(path, &target, written)
+                        .unwrap_or_else(|| format!("there is no file `{target}`"));
+                    (DiagnosticCode::E202, reason)
+                }
+                Some(Found::NotAllowed) => (
+                    DiagnosticCode::E202,
+                    format!("`{target}` is outside the project's folder"),
+                ),
+                _ if self.includes_itself(id, &target) => (
+                    DiagnosticCode::E203,
+                    format!("`{target}` includes this file"),
+                ),
+                _ => continue,
+            };
+            errors.push(Diagnostic {
+                file: id,
+                range: site.path_range,
+                message: format!("{}: {reason}", code.title()),
+                code,
+            });
+        }
+        errors
+    }
+
+    /// For an `INCLUDE` path that starts at the folder of the file it's in, as
+    /// it did in brink once, what to write instead.
+    fn moved_include_hint(&self, from: &str, target: &str, written: &str) -> Option<String> {
+        let nearby = resolve_include_path(from, written);
+        if nearby == target || self.text(&nearby).is_none() {
+            return None;
+        }
+        let main = self.db.main_path(self.db.file_id(from)?)?;
+        let path = crate::compute_relative_path(main, &nearby);
+        Some(format!(
+            "paths start at the folder of `{main}`, so write `INCLUDE {path}`"
+        ))
+    }
+
+    fn includes_itself(&self, id: FileId, target: &str) -> bool {
+        let target = self.db.file_id(target);
+        target.is_some_and(|target| self.db.reachable_from(target).contains(&id))
+    }
+
+    /// Whether `brink.toml` has been broken ever since the project was opened.
+    /// What the files should mean isn't known, so neither is what's wrong.
+    fn never_had_settings(&self) -> bool {
+        self.settings.config.is_none() && self.settings.error.is_some()
+    }
+
+    // ── Working out the rest ─────────────────────────────────────────
+
+    fn settle(&mut self, mut stale: Stale) {
+        let reads_changed = (self.settings.reads.iter().map(String::as_str))
+            .chain([CONFIG_FILE_NAME])
+            .any(|path| stale.texts.contains(path));
+        if stale.settings || reads_changed {
+            self.settle_settings();
+            // It says which file is the main one, and whether `.brink` files
+            // belong together.
+            stale.members = true;
+        }
+        for path in &stale.texts {
+            stale.members |= self.settle_text(path);
+        }
+        if stale.members {
+            self.settle_members();
+        }
+        match self.main_file() {
+            Some(main) if self.db.set_entry(&main).is_some() => {}
+            _ => self.db.clear_entry(),
+        }
+        self.settle_references();
+    }
+
+    fn settle_settings(&mut self) {
+        let text = self.text(CONFIG_FILE_NAME).map(str::to_owned);
+        let mut settings = self.read_settings(text.as_deref());
+        if matches!(settings.error, Some(SettingsError::Config(_))) {
+            if self.valid_config.is_some() {
+                let error = settings.error.take();
+                settings = self.read_settings(self.valid_config.as_deref());
+                settings.error = error;
+            }
+        } else {
+            self.valid_config = text;
+        }
+
+        if *self.db.analysis_options() != settings.options {
+            self.db.set_analysis_options(settings.options.clone());
+        }
+        if self.db.dialect_config() != settings.dialogue.as_ref() {
+            self.db.set_dialect(settings.dialogue.clone());
+        }
+        self.settings = settings;
+    }
+
+    fn read_settings(&self, config: Option<&str>) -> Settings {
+        let file = config.map(|text| ConfigFile {
+            key: CONFIG_FILE_NAME,
+            shown: CONFIG_FILE_NAME,
+            text,
+        });
+        Settings::resolve(file, &self.overrides, &|path| {
+            let document = self.documents.get(&normalize(path));
+            match document.and_then(Document::text) {
+                Some(text) => Ok(text.to_owned()),
+                None => Err("there is no such file".to_owned()),
+            }
+        })
+    }
+
+    /// Take in the new text of a file that stays in the project. Returns whether
+    /// a different set of files could be in the project now.
+    fn settle_text(&mut self, path: &str) -> bool {
+        let id = self.db.file_id(path);
+        let id = id.filter(|id| !self.db.is_library_file(*id));
+        let text = self.documents.get(path).and_then(Document::text);
+        let (Some(id), Some(text)) = (id, text) else {
+            return true;
+        };
+        let old = self.db.source(id).unwrap_or_default();
+        if old == text {
+            return false;
+        }
+        let was_good = !self.db.has_syntax_errors(id);
+        let (old, text) = (was_good.then(|| old.to_owned()), text.to_owned());
+        let included = self.db.include_paths(path).to_vec();
+        self.db.set_file(path, text);
+        if old.is_some()
+            && let Some(document) = self.documents.get_mut(path)
+        {
+            document.last_good = old;
+        }
+        *self.db.include_paths(path) != *included
+    }
+
+    /// Put the right files in the project.
+    fn settle_members(&mut self) {
+        let members = self.members();
+        let old: Vec<String> = (self.db.file_ids())
+            .filter(|id| !self.db.is_library_file(*id))
+            .filter_map(|id| self.db.file_path(id).map(str::to_owned))
+            .filter(|path| !members.contains(path))
+            .collect();
+        for path in old {
+            self.db.remove_file(&path);
+        }
+        for path in members {
+            let id = self.db.file_id(&path);
+            let is_in = id.is_some_and(|id| !self.db.is_library_file(id));
+            if !is_in && let Some(text) = self.text(&path).map(str::to_owned) {
+                self.db.set_file(&path, text);
+            }
+        }
+    }
+
+    /// The files in the project: the story files in its folder, and whatever
+    /// else they include.
+    fn members(&mut self) -> BTreeSet<String> {
+        let main = self.main_file();
+        let has_config = self.settings.config.is_some();
+        let belongs = |path: &str| {
+            if main.as_deref() == Some(path) {
+                return true;
+            }
+            // Without a `brink.toml`, a `.brink` file is a project by itself.
+            is_source_file(path)
+                && !is_outside(path)
+                && (has_config || Language::of(path) == Language::Ink)
+        };
+        let with_text = (self.documents.iter())
+            .filter_map(|(path, document)| Some((path.clone(), document.text()?)));
+        let (mut members, mut others) = (BTreeSet::new(), BTreeSet::new());
+        for (path, text) in with_text {
+            if belongs(&path) {
+                members.insert(path.clone());
+            } else {
+                others.insert(path.clone());
+            }
+            if self.db.file_id(&path).is_none() {
+                self.db.park_file(&path, text.to_owned());
+            }
+        }
+        while !others.is_empty() {
+            let included = self.included_by(&members, main.as_deref());
+            let found: Vec<String> = others.intersection(&included).cloned().collect();
+            if found.is_empty() {
+                break;
+            }
+            for path in found {
+                others.remove(&path);
+                members.insert(path);
+            }
+        }
+        members
+    }
+
+    /// The path of every file that `files` would include if they were the
+    /// project.
+    fn included_by(&self, files: &BTreeSet<String>, main: Option<&str>) -> BTreeSet<String> {
+        let paths: Vec<&String> = files.iter().collect();
+        let ids: BTreeMap<&str, FileId> = (paths.iter().zip(0..))
+            .map(|(path, id)| (path.as_str(), FileId(id)))
+            .collect();
+        let path_of = |id: FileId| paths[id.0 as usize];
+        let entry = main.and_then(|main| ids.get(main).copied());
+        let all: Vec<FileId> = ids.values().copied().collect();
+        let mains = main_files(&all, entry, |main| {
+            let mut included = BTreeSet::new();
+            let mut next = vec![main];
+            while let Some(id) = next.pop() {
+                for path in self.db.include_paths(path_of(id)) {
+                    let target = resolve_include_path(path_of(main), path);
+                    if let Some(&target) = ids.get(target.as_str())
+                        && included.insert(target)
+                    {
+                        next.push(target);
+                    }
+                }
+            }
+            included
+        });
+        let mut included = BTreeSet::new();
+        for (file, main) in mains {
+            let paths = self.db.include_paths(path_of(file)).iter();
+            included.extend(paths.map(|path| resolve_include_path(path_of(main), path)));
+        }
+        included
+    }
+
+    /// Work out which files the project has a use for, and forget the answers
+    /// about others: nobody reports it when those change.
+    fn settle_references(&mut self) {
+        let mut referenced: BTreeSet<String> = [CONFIG_FILE_NAME.to_owned()].into();
+        referenced.extend(self.main_file());
+        referenced.extend(self.settings.reads.iter().map(|path| normalize(path)));
+        let included = self.db.included_files().keys();
+        // `E201` has the `INCLUDE`s of a `.brink` file.
+        let included = included.filter(|path| Language::of(path) == Language::Ink);
+        referenced.extend(included.cloned());
+
+        self.documents.retain(|path, document| {
+            let in_folder = !is_outside(path) && document.saved_text().is_some();
+            in_folder
+                || document.unsaved.is_some()
+                || referenced.contains(path)
+                || self.db.file_id(path).is_some()
+        });
+        self.referenced = referenced;
+    }
+}
+
+fn normalize(path: &str) -> String {
+    resolve_include_path(CONFIG_FILE_NAME, path)
+}
+
+/// Whether a path leads out of the project's folder.
+fn is_outside(path: &str) -> bool {
+    let has_drive = path.as_bytes().get(1) == Some(&b':');
+    path == ".." || path.starts_with("../") || path.starts_with('/') || has_drive
+}

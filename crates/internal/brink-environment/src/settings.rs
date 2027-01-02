@@ -327,7 +327,7 @@ mod tests {
         let text = "[dialogue]\npreset = \"at-cue\"\n";
         let settings = resolve(text, &OptionOverrides::default());
         assert_eq!(settings.dialogue.expect("resolves").name, "at-cue");
-        assert!(settings.reads.is_empty());
+        assert_eq!(settings.reads, [""; 0]);
 
         let text = "dialogue = \"lines.json\"\n\n[host]\nmanifest = \"host.json\"\n";
         let settings = resolve(text, &OptionOverrides::default());

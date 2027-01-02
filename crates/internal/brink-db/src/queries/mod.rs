@@ -209,6 +209,7 @@ impl Default for BrinkDatabase {
                 .ingredient::<lowered_query>()
                 .ingredient::<suppressions_query>()
                 .ingredient::<include_graph_query>()
+                .ingredient::<included_files_query>()
                 // Layer 2.
                 .ingredient::<include_paths_query>()
                 .ingredient::<main_files_query>()
@@ -415,8 +416,9 @@ pub(crate) struct SourceFile {
 }
 
 /// The project-level input: the file set (sorted by path, so that the order in
-/// which files were added makes no difference), the compile entry point, the analysis options (host manifest + external-check
-/// severity), and the native source root.
+/// which files were added makes no difference), the compile entry point, the
+/// analysis options (host manifest + external-check severity), and the native
+/// source root.
 #[salsa::input]
 pub(crate) struct ProjectInput {
     #[returns(ref)]
@@ -707,7 +709,7 @@ pub(crate) fn suppressions_query(db: &dyn salsa::Database, file: SourceFile) -> 
 ///
 /// Reads [`raw_lowered_query`] for the reason [`include_graph_query`] does.
 #[salsa::tracked(returns(ref), lru = 4096)]
-fn include_paths_query(db: &dyn salsa::Database, file: SourceFile) -> Vec<String> {
+pub(crate) fn include_paths_query(db: &dyn salsa::Database, file: SourceFile) -> Vec<String> {
     // Issue #2329: a non-source document (`brink.toml`, `.md`, `.json`,
     // `.ink.json`) never lowers through the ink frontend here. It can still be
     // the target of an `INCLUDE`.
@@ -766,6 +768,28 @@ pub(crate) fn main_path(db: &dyn salsa::Database, project: ProjectInput, file: S
         files.find(|other| other.file_id(db) == *main)
     });
     main.unwrap_or(&file).path(db)
+}
+
+/// The path of every file that an `INCLUDE` in the project names, in the project
+/// or not, with the files that name it.
+#[salsa::tracked(returns(ref))]
+pub(crate) fn included_files_query(
+    db: &dyn salsa::Database,
+    project: ProjectInput,
+) -> BTreeMap<String, BTreeSet<FileId>> {
+    let mut included: BTreeMap<String, BTreeSet<FileId>> = BTreeMap::new();
+    for file in project.files(db) {
+        let paths = include_paths_query(db, *file);
+        if paths.is_empty() {
+            continue;
+        }
+        let main = main_path(db, project, *file);
+        for path in paths {
+            let target = resolve_include_path(main, path);
+            included.entry(target).or_default().insert(file.file_id(db));
+        }
+    }
+    included
 }
 
 /// The file each `INCLUDE` in `including` names, resolved as

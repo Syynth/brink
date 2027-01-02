@@ -116,7 +116,7 @@ new crates, and `brink-driver` is gone at the end.
 
 **2. Build the live project in `brink-db`.** Saved and unsaved text, changes in
 batches, `brink.toml` as an ordinary file, the list of needed files, and last good
-versions.
+versions. *(Done: `brink_db::LiveProject`. No program uses it yet.)*
 
 **3. Move the command line over.** `brink compile`, `brink ide`, `brink fix` and
 `bevy-brink`.
