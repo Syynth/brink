@@ -589,3 +589,50 @@ fn inline_before_divert() {
         }),
     );
 }
+
+/// The `|` after a block over several lines still belongs to the `{` before
+/// it (#3933).
+#[test]
+fn a_first_branch_can_hold_a_block() {
+    for first in [
+        "a {stopping:\n- y\n}",
+        "{stopping:\n- y\n}",
+        "a {true:\n- y\n}",
+        "a {\n- x: y\n} b",
+        "a {true:\ny\n- else: z\n}{b|c}",
+        "He said: {stopping:\n- y\n}",
+        "\"a {stopping:\n- y\n}\"",
+    ] {
+        for source in [
+            format!("Hi {{{first}|c}} d\n"),
+            format!("* Hi {{{first}|c}} d\n"),
+        ] {
+            let parse = parse(&source);
+            assert!(parse.errors().is_empty(), "{source}: {:?}", parse.errors());
+            let outer = parse
+                .syntax()
+                .descendants()
+                .find(|node| node.kind() == SyntaxKind::INLINE_LOGIC)
+                .and_then(|logic| logic.first_child());
+            assert!(outer.is_some(), "{source}");
+            let outer = outer.expect("just asserted above");
+            assert_eq!(outer.kind(), SyntaxKind::IMPLICIT_SEQUENCE, "{source}");
+            assert_eq!(outer.children().count(), 2, "{source}");
+        }
+    }
+}
+
+/// A `|` on a later line of a block isn't the block's own, and a `{` that
+/// nothing closes says nothing about the lines after it.
+#[test]
+fn a_bar_on_a_later_line_separates_nothing() {
+    for source in ["{x:\none | two\n}\n", "{a\n|b}\n", "Hi {x\none | two}\n"] {
+        let parse = parse(source);
+        let sequences = parse
+            .syntax()
+            .descendants()
+            .filter(|node| node.kind() == SyntaxKind::IMPLICIT_SEQUENCE)
+            .count();
+        assert_eq!(sequences, 0, "{source}");
+    }
+}
