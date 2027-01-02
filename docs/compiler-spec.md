@@ -372,7 +372,7 @@ Key semantics from the reference C# ink implementation relevant to compilation:
 
 ## Diagnostic Codes
 
-Every diagnostic the compiler can emit has a stable code (`E001`–`E204`, with
+Every diagnostic the compiler can emit has a stable code (`E001`–`E205`, with
 `E177` reserved and unused) and a
 per-code reference file under [`docs/diagnostics/`](diagnostics/) with a summary,
 explanation, minimal repro, and fix guidance. `DiagnosticCode::as_str` /
@@ -608,7 +608,8 @@ through the real native driver.
 | [`E201`](diagnostics/E201.md) | An `INCLUDE` of a `.brink` file in an `.ink` file |
 | [`E202`](diagnostics/E202.md) | An `INCLUDE` of a file that isn't there, or that is outside the project's folder and not allowed. Raised by the live project (`brink_db::LiveProject`), which knows what the program found |
 | [`E203`](diagnostics/E203.md) | `INCLUDE`s that go around in a circle. Raised on each one, by the live project |
-| [`E204`](diagnostics/E204.md) | A `{…}` over several lines inside an ink tag. ink ends the tag inside the block, and brink after it (#3952). Warning, `[lints]`-overridable. |
+| [`E204`](diagnostics/E204.md) | A `use` of another of the author's files in a `.brink` file with no `brink.toml` above it, which is a project by itself. Raised by the live project |
+| [`E205`](diagnostics/E205.md) | A `{…}` over several lines inside an ink tag. ink ends the tag inside the block, and brink after it (#3952). Warning, `[lints]`-overridable. |
 
 ## Compat-deny diagnostics
 

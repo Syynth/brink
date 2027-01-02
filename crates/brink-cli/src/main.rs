@@ -3,14 +3,20 @@ mod debug;
 mod fix;
 mod ide;
 mod lint_overrides;
+mod open;
 mod tui;
 
 use std::io::{BufRead, IsTerminal, Write as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use brink_compiler::project::ProjectFiles as _;
+use brink_db::LiveProject;
+use brink_environment::OptionOverrides;
 use brink_source_tree::Language;
 use clap::{Parser, Subcommand};
+
+use open::{IncludeArgs, open_project};
 
 /// brink — an Ink compiler and runtime
 #[derive(Parser)]
@@ -87,17 +93,15 @@ enum Commands {
         /// diagnostic; `brink` accepts and compiles the syntax (T1b-2 and
         /// T1b-3 are live). Mount-time only:
         /// never embedded in `.inkb`, never delivered to the runtime.
-        /// Overrides `[project] dialect` in a discovered `brink.toml`
-        /// (#1005) — omit this flag to use the file's value, if any.
+        /// Has to match the project's `brink.toml`, if there is one.
         #[arg(long, value_enum)]
         dialect: Option<DialectArg>,
         /// Typed-mode policy (docs/typed-mode-spec.md §1, TM-3). `gradual`
         /// (default) is today's behavior, byte-identical forever. `strict`
         /// makes `Unknown`/`Conflicted`-escaping inference a compile error
         /// and requires `--dialect brink` (a config error otherwise).
-        /// Mount-time only: never embedded in `.inkb`. Overrides
-        /// `[project] types` in a discovered `brink.toml` (#1005) — omit
-        /// this flag to use the file's value, if any.
+        /// Mount-time only: never embedded in `.inkb`. Has to match the
+        /// project's `brink.toml`, if there is one.
         #[arg(long, value_enum)]
         types: Option<TypesArg>,
         /// Deny a diagnostic code, promoting it to a hard compile error
@@ -140,6 +144,8 @@ enum Commands {
         /// (`docs/debugger-spec.md` §1.2).
         #[arg(long = "debug-info")]
         debug_info: bool,
+        #[command(flatten)]
+        includes: IncludeArgs,
     },
     /// Convert between ink formats (.inkb, .inkt)
     Convert {
@@ -148,6 +154,8 @@ enum Commands {
         /// Output file (format inferred from extension, defaults to stdout as .inkt)
         #[arg(short, long)]
         output: Option<PathBuf>,
+        #[command(flatten)]
+        includes: IncludeArgs,
     },
     /// Export line tables from a compiled story as XLIFF 2.0
     ExportXliff {
@@ -162,6 +170,8 @@ enum Commands {
         /// Output .xlf file (defaults to stdout)
         #[arg(short, long)]
         output: Option<PathBuf>,
+        #[command(flatten)]
+        includes: IncludeArgs,
     },
     /// Compile a translated XLIFF file into a .inkl locale overlay
     CompileLocale {
@@ -233,6 +243,8 @@ enum Commands {
         /// Save the execution transcript to a .brkt file after playing
         #[arg(long)]
         save_transcript: Option<PathBuf>,
+        #[command(flatten)]
+        includes: IncludeArgs,
     },
     /// Step through a story in a debugger (breakpoints, stepping, locals)
     #[command(long_about = "\
@@ -258,6 +270,8 @@ between the two without translation.")]
         /// Run a .dbg script instead of starting a REPL
         #[arg(long)]
         script: Option<PathBuf>,
+        #[command(flatten)]
+        includes: IncludeArgs,
     },
     /// Re-render a saved transcript against a story (optionally with a locale)
     Replay {
@@ -269,6 +283,8 @@ between the two without translation.")]
         /// Locale overlay file (.inkl) to apply before rendering
         #[arg(long)]
         locale: Option<PathBuf>,
+        #[command(flatten)]
+        includes: IncludeArgs,
     },
     /// Scriptable IDE queries (definitions, references, …) over an ink project
     #[command(long_about = "\
@@ -332,6 +348,8 @@ discharge its own diagnostic, 2 usage/IO error.")]
         /// Round cap for the fixpoint loop (docs/autofix-spec.md §5).
         #[arg(long, default_value_t = brink_ide::fix::DEFAULT_MAX_ROUNDS)]
         max_rounds: u8,
+        #[command(flatten)]
+        includes: IncludeArgs,
     },
 }
 
@@ -362,6 +380,10 @@ fn report_result(result: Result<(), Box<dyn std::error::Error>>) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per command, which only passes its arguments on"
+)]
 fn run_command(command: Commands) -> ExitCode {
     match command {
         Commands::Compile {
@@ -373,27 +395,42 @@ fn run_command(command: Commands) -> ExitCode {
             warn,
             allow,
             debug_info,
-        } => run_compile_command(
-            &input,
-            output.as_deref(),
-            dialect.map(Into::into),
-            types.map(Into::into),
-            &deny,
-            &warn,
-            &allow,
-            debug_info,
-        ),
-        Commands::Convert { input, output } => run_convert_command(&input, output.as_deref()),
+            includes,
+        } => {
+            let (lints, deny_warnings) =
+                lint_overrides::resolve_lint_overrides(&deny, &warn, &allow);
+            let overrides = OptionOverrides {
+                dialect: dialect.map(Into::into),
+                types: types.map(Into::into),
+                lints,
+                deny_warnings,
+                debug_info,
+                ..OptionOverrides::default()
+            };
+            report_result(run_compile(
+                &input,
+                output.as_deref(),
+                &overrides,
+                &includes,
+            ))
+        }
+        Commands::Convert {
+            input,
+            output,
+            includes,
+        } => run_convert_command(&input, output.as_deref(), &includes),
         Commands::ExportXliff {
             input,
             src_lang,
             trg_lang,
             output,
+            includes,
         } => report_result(run_export_xliff(
             &input,
             &src_lang,
             trg_lang.as_deref(),
             output.as_deref(),
+            &includes,
         )),
         Commands::CompileLocale {
             base,
@@ -426,6 +463,7 @@ fn run_command(command: Commands) -> ExitCode {
             speed,
             locale,
             save_transcript,
+            includes,
         } => {
             let locale_refs: Vec<&std::path::Path> = locale.iter().map(PathBuf::as_path).collect();
             report_result(run_play(
@@ -434,16 +472,25 @@ fn run_command(command: Commands) -> ExitCode {
                 speed,
                 &locale_refs,
                 save_transcript.as_deref(),
+                &includes,
             ))
         }
         Commands::Replay {
             transcript,
             story,
             locale,
-        } => report_result(run_replay(&transcript, &story, locale.as_deref())),
-        Commands::Debug { file, script } => {
-            report_result(debug::run_debug(&file, script.as_deref()))
-        }
+            includes,
+        } => report_result(run_replay(
+            &transcript,
+            &story,
+            locale.as_deref(),
+            &includes,
+        )),
+        Commands::Debug {
+            file,
+            script,
+            includes,
+        } => report_result(debug::run_debug(&file, script.as_deref(), &includes)),
         Commands::Ide { command } => ide::run(&command),
         Commands::Fix {
             path,
@@ -453,6 +500,7 @@ fn run_command(command: Commands) -> ExitCode {
             placeholder,
             code,
             max_rounds,
+            includes,
         } => fix::run(&fix::FixOpts {
             path,
             dry_run,
@@ -461,6 +509,7 @@ fn run_command(command: Commands) -> ExitCode {
             placeholder,
             code,
             max_rounds,
+            includes,
         }),
     }
 }
@@ -471,7 +520,7 @@ fn run_command(command: Commands) -> ExitCode {
 /// tier here rather than every `CompileOutput::warnings` entry printing as
 /// `warn!` regardless of what it actually resolved to. Used for both the
 /// non-fatal `CompileOutput::warnings` set and — since #1957 — the fatal
-/// `CompileError::Diagnostics` payload (see [`render_fatal_compile_error`]),
+/// `CompileError::Diagnostics` payload,
 /// so `Severity::Error` is a real, common case here now, not the dead arm
 /// the match used to carry defensively.
 ///
@@ -481,175 +530,62 @@ fn run_command(command: Commands) -> ExitCode {
 /// offsets (see its doc comment) because column units are consumer-specific
 /// and the consumer already holds the source text to resolve them in the
 /// unit it needs. A terminal-friendly line:column + source-quoting
-/// presentation is possible (the CLI does still hold the source text at the
-/// `compile_entry` call site) but is a follow-up, not this fix — this is the
+/// presentation is possible (the CLI does still hold the source text) but is a follow-up, not this fix — this is the
 /// "at least tell me the code, message, and where" bar, not a rustc-style
 /// renderer.
-fn log_diagnostic(d: &brink_compiler::ResolvedDiagnostic) {
+fn log_diagnostic(path: &str, d: &brink_compiler::ResolvedDiagnostic) {
     let start = u32::from(d.range.start());
     let end = u32::from(d.range.end());
     match d.severity {
         brink_ir::Severity::Error => {
-            tracing::error!(
-                "{}:{start}..{end} [{}] {}",
-                d.path,
-                d.code.as_str(),
-                d.message
-            );
+            tracing::error!("{path}:{start}..{end} [{}] {}", d.code.as_str(), d.message);
         }
         brink_ir::Severity::Warning => {
-            tracing::warn!(
-                "{}:{start}..{end} [{}] {}",
-                d.path,
-                d.code.as_str(),
-                d.message
-            );
+            tracing::warn!("{path}:{start}..{end} [{}] {}", d.code.as_str(), d.message);
         }
         brink_ir::Severity::Info => {
-            tracing::info!(
-                "{}:{start}..{end} [{}] {}",
-                d.path,
-                d.code.as_str(),
-                d.message
-            );
+            tracing::info!("{path}:{start}..{end} [{}] {}", d.code.as_str(), d.message);
         }
         brink_ir::Severity::Hint => {
-            tracing::debug!(
-                "{}:{start}..{end} [{}] {}",
-                d.path,
-                d.code.as_str(),
-                d.message
-            );
+            tracing::debug!("{path}:{start}..{end} [{}] {}", d.code.as_str(), d.message);
         }
     }
 }
 
-/// Render a fatal [`brink_compiler::CompileError::Diagnostics`] payload
-/// through [`log_diagnostic`] before it is boxed and bubbles up through
-/// [`compile_entry`] to `report_result`/`run_compile_command`'s generic
-/// `tracing::error!("{e}")` (issue #1957).
-///
-/// Without this, every caller only ever sees `CompileError`'s `Display` —
-/// `"N diagnostic(s) prevented compilation"`, the count and nothing else —
-/// even though the fully-resolved diagnostic set (code, message, severity,
-/// path, byte range) already exists on the error value. `compile_entry` is
-/// the one seam every `brink compile`/`convert`/`play`/`replay`/
-/// `export-xliff` invocation flows through (see its own doc comment), so
-/// wiring the render in here — rather than in each subcommand — covers all
-/// of them at once. The count line still prints afterward, now as a
-/// trailing summary under the individual `[CODE] message` lines instead of
-/// the only thing printed.
-fn render_fatal_compile_error(err: brink_compiler::CompileError) -> Box<dyn std::error::Error> {
-    if let brink_compiler::CompileError::Diagnostics(diags) = &err {
-        for d in diags {
-            log_diagnostic(d);
+/// Compile the project that `main` belongs to, and print what is wrong with it.
+/// Every command that takes a story's source goes through here.
+fn compile_source(
+    main: &std::path::Path,
+    overrides: &OptionOverrides,
+    includes: &IncludeArgs,
+) -> Result<(LiveProject, brink_format::StoryData), Box<dyn std::error::Error>> {
+    let (folder, project) = open_project(main, overrides, includes)?;
+    let print = |diagnostics: &[brink_compiler::ResolvedDiagnostic]| {
+        for d in diagnostics {
+            log_diagnostic(&folder.shown(&d.path), d);
         }
-    }
-    Box::new(err)
-}
-
-/// Build the #1306 [`Environment`](brink_environment::Environment) for `entry`
-/// and run the pure compile over it — `Project::load` → `compile(&env)`, the
-/// one path every `brink compile`/`convert`/`play`/`replay`/`export-xliff`
-/// invocation flows through now. A fatal `CompileError::Diagnostics` is
-/// routed through [`render_fatal_compile_error`] here — the shared seam —
-/// so every one of those subcommands renders the resolved diagnostic set
-/// instead of only the bare count (issue #1957).
-///
-/// The CLI mounts a [`RealFs::new`](brink_driver::RealFs::new) tree
-/// rooted at [`native_source_root`] — a lazy real-filesystem `SourceTree`, not
-/// a whole-tree eager drain (issue #1357): `list` enumerates `.brink`
-/// keys by stat alone (never descending into `target/`, `.git/`, or
-/// `node_modules/` — issue #1381), and `read` serves any one of them off
-/// disk only when `Project::load` actually needs it (an ink entry's
-/// `INCLUDE`-reachable set, a native entry's whole `.brink` universe, and
-/// whichever single `brink.toml` config discovery resolves). An unrelated
-/// malformed/non-UTF8 file elsewhere under the root is therefore never read
-/// and can no longer fail an otherwise-valid compile — config discovery and
-/// source enumeration both still run over the one seam inside the producer
-/// (rather than the CLI resolving `AnalysisOptions` itself). Policy layers, in
-/// increasing priority:
-/// 1. `AnalysisOptions::default()` (`strict-ink`; `types` dialect-keyed per
-///    #1127);
-/// 2. a discovered `brink.toml`'s `[project] dialect`/`types`/`[lints]`
-///    (#1005), walked up from `entry`; a missing file changes nothing;
-/// 3. `--dialect`/`--types`/`--deny`/`--warn`/`--allow`/`-D warnings`, as
-///    [`OptionOverrides`](brink_environment::OptionOverrides) that always
-///    win over the file (#1373).
-///
-/// Unknown keys in the file — and unrecognized or non-overridable
-/// `--deny`/`--warn`/`--allow` codes — are logged as warnings by the
-/// producer, never treated as errors (forward compat / #1160).
-///
-/// [`native_source_root`]: brink_driver::native_source_root
-fn compile_entry(
-    entry: &std::path::Path,
-    dialect: Option<brink_compiler::Dialect>,
-    types: Option<brink_compiler::TypePolicy>,
-    lints: std::collections::BTreeMap<String, brink_driver::LintLevel>,
-    deny_warnings: Option<bool>,
-    debug_info: bool,
-) -> Result<brink_compiler::CompileOutput, Box<dyn std::error::Error>> {
-    let (root, warnings) = brink_driver::native_source_root_with_warnings(entry);
-    for warning in &warnings {
-        let _ = writeln!(std::io::stderr(), "warning: {warning}");
-    }
-    let tree = brink_driver::RealFs::new(&root);
-    let entry_key = brink_driver::relative_key(&root, entry);
-    let overrides = brink_environment::OptionOverrides {
-        dialect,
-        types,
-        lints,
-        deny_warnings,
-        debug_info,
-        // The file `[host] manifest` names (#1784): a build is a tooling
-        // mount, and one whose manifest cannot be loaded fails here rather
-        // than quietly stop enforcing what it gates.
-        host_manifest: brink_environment::ManifestSource::FromConfig,
     };
-    let env = brink_compiler::project::Project::load(&tree, &entry_key, &overrides)?;
-    brink_compiler::project::compile(&env).map_err(render_fatal_compile_error)
-}
-
-/// `Commands::Compile`'s dispatch, factored out of [`run_command`] (matching
-/// the `Commands::Ide => return ide::run(&command)` shape already used
-/// there) — [`run_command`]'s `match` arms stay one-liners, keeping the
-/// function within `clippy::too_many_lines`.
-#[expect(clippy::too_many_arguments, reason = "one param per CLI flag")]
-fn run_compile_command(
-    input: &std::path::Path,
-    output: Option<&std::path::Path>,
-    dialect: Option<brink_compiler::Dialect>,
-    types: Option<brink_compiler::TypePolicy>,
-    deny: &[String],
-    warn: &[String],
-    allow: &[String],
-    debug_info: bool,
-) -> ExitCode {
-    if let Err(e) = run_compile(input, output, dialect, types, deny, warn, allow, debug_info) {
-        tracing::error!("{e}");
-        return ExitCode::FAILURE;
+    match brink_compiler::project::compile(&project) {
+        Ok(output) => {
+            print(&output.warnings);
+            Ok((project, output.data))
+        }
+        Err(error) => {
+            if let brink_compiler::CompileError::Diagnostics(diagnostics) = &error {
+                print(diagnostics);
+            }
+            Err(error.into())
+        }
     }
-    ExitCode::SUCCESS
 }
 
-#[expect(clippy::too_many_arguments, reason = "one param per CLI flag")]
 fn run_compile(
     input: &std::path::Path,
     output: Option<&std::path::Path>,
-    dialect: Option<brink_compiler::Dialect>,
-    types: Option<brink_compiler::TypePolicy>,
-    deny: &[String],
-    warn: &[String],
-    allow: &[String],
-    debug_info: bool,
+    overrides: &OptionOverrides,
+    includes: &IncludeArgs,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (lints, deny_warnings) = lint_overrides::resolve_lint_overrides(deny, warn, allow);
-    let output_result = compile_entry(input, dialect, types, lints, deny_warnings, debug_info)?;
-    for w in &output_result.warnings {
-        log_diagnostic(w);
-    }
-    let data = output_result.data;
+    let (project, data) = compile_source(input, overrides, includes)?;
 
     let out_ext = output
         .and_then(|p| p.extension())
@@ -665,7 +601,7 @@ fn run_compile(
             // 2026-08-30): a derived product like the `.inkb` — never the
             // `brink.toml` source declaration — that an engine reads with
             // `@brink-lang/dialect`. Only when the project declares one.
-            if let Some(json) = resolved_dialect_json(input)? {
+            if let Some(json) = resolved_dialect_json(&project)? {
                 let sidecar = path.with_extension("dialect.json");
                 std::fs::write(&sidecar, json)?;
                 tracing::info!("wrote {}", sidecar.display());
@@ -689,57 +625,18 @@ fn run_compile(
     Ok(())
 }
 
-/// The project's resolved dialogue dialect as JSON (#3393): discover the
-/// entry's `brink.toml` through the same source-tree road `compile_entry`
-/// uses, resolve `[dialogue]` (preset merged, affix sugar expanded, the
-/// file form read relative to the config), and serialize. `None` when no
-/// `brink.toml` is found or it declares no `[dialogue]`.
-///
-/// # Errors
-/// A `brink.toml` that parses but whose `[dialogue]` cannot resolve — the
-/// resolver's own readable message, so a broken declaration fails the
-/// compile loudly rather than shipping a story without its conventions.
+/// The project's resolved dialogue dialect as JSON (#3393), if its `brink.toml`
+/// has a `[dialogue]`. One that can't be resolved fails the compile, rather
+/// than shipping a story without its conventions.
 fn resolved_dialect_json(
-    entry: &std::path::Path,
+    project: &LiveProject,
 ) -> Result<Option<String>, Box<dyn std::error::Error>> {
-    let (root, _warnings) = brink_driver::native_source_root_with_warnings(entry);
-    let tree = brink_driver::RealFs::new(&root);
-    let entry_key = brink_driver::relative_key(&root, entry);
-    resolved_dialect_json_in_tree(&tree, &entry_key)
-}
-
-/// [`resolved_dialect_json`] over any source tree — the testable half.
-fn resolved_dialect_json_in_tree(
-    tree: &impl brink_source_tree::SourceTree,
-    entry_key: &str,
-) -> Result<Option<String>, Box<dyn std::error::Error>> {
-    let Some(config_key) = brink_project_config::discover_from_entry_in_tree(tree, entry_key)?
-    else {
-        return Ok(None);
-    };
-    let text = brink_source_tree::SourceTree::read(tree, &config_key)?;
-    let file = brink_environment::ConfigFile {
-        key: &config_key,
-        shown: &config_key,
-        text: &text,
-    };
-    let overrides = brink_environment::OptionOverrides {
-        host_manifest: brink_environment::ManifestSource::NotLoaded,
-        ..Default::default()
-    };
-    let settings = brink_environment::Settings::resolve(Some(file), &overrides, &|key| {
-        brink_source_tree::SourceTree::read(tree, key).map_err(|e| e.to_string())
-    });
-    if let Some(error) = settings.error {
-        return Err(error.into());
-    }
-    if let Some(message) = settings.dialogue_error {
+    let settings = project.settings();
+    if let Some(message) = &settings.dialogue_error {
         return Err(format!("brink.toml [dialogue]: {message}").into());
     }
-    let Some(dialect) = settings.dialogue else {
-        return Ok(None);
-    };
-    Ok(Some(serde_json::to_string_pretty(&dialect)?))
+    let json = settings.dialogue.as_ref().map(serde_json::to_string_pretty);
+    Ok(json.transpose()?)
 }
 
 /// A linked program plus the per-file line tables `link` returns beside it
@@ -757,22 +654,16 @@ type DebuggableProgram = (brink_runtime::Program, Vec<Vec<brink_format::LineEntr
 /// stopped.
 fn load_program_with_debug_info(
     input: &std::path::Path,
+    includes: &IncludeArgs,
 ) -> Result<DebuggableProgram, Box<dyn std::error::Error>> {
     let data = if Language::from_extension(input).is_some() {
-        let out = compile_entry(
-            input,
-            None,
-            None,
-            std::collections::BTreeMap::new(),
-            None,
-            true,
-        )?;
-        for w in &out.warnings {
-            log_diagnostic(w);
-        }
-        out.data
+        let overrides = OptionOverrides {
+            debug_info: true,
+            ..OptionOverrides::default()
+        };
+        compile_source(input, &overrides, includes)?.1
     } else {
-        load_story_data(input)?
+        load_story_data(input, includes)?
     };
     let linked = brink_runtime::link(&data)?;
     Ok(linked)
@@ -780,45 +671,13 @@ fn load_program_with_debug_info(
 
 fn load_story_data(
     input: &std::path::Path,
+    includes: &IncludeArgs,
 ) -> Result<brink_format::StoryData, Box<dyn std::error::Error>> {
     let ext = input.extension().and_then(|e| e.to_str()).unwrap_or("");
     if Language::from_extension(input).is_some() {
-        // Raw .ink or .brink source — compile in-memory via the native
-        // pipeline (no temp artifact written to disk; the `StoryData` goes
-        // straight from `compile_entry` to the runtime, exactly like `brink
-        // compile -o -` piped into `brink play` would, minus the round
-        // trip), discovering + applying a `brink.toml` (#1005) just like
-        // `brink compile` does. Every mount that compiles from source
-        // (`brink convert`, `brink play`, `brink replay`, `brink
-        // export-xliff`) reads the same file `brink compile` does, rather
-        // than silently falling back to `AnalysisOptions::default()` and
-        // rejecting extension syntax on a `dialect = "brink"` project.
-        //
-        // A `.brink` entry is routed through the exact same `compile_entry`
-        // call as `.ink` (issue #1949) — `compile_entry` is already
-        // extension-agnostic: `native_source_root_with_warnings` discovers
-        // the project root + `brink.toml` from `entry`'s directory
-        // regardless of `entry`'s own extension, and
-        // `brink_compiler::project::Project::load` dispatches on `entry`'s
-        // extension internally (`collect_sources`) to compile the *whole*
-        // native source tree under that root as one project (tree-is-
-        // universe, unlike `.ink`'s `INCLUDE`-reachable set) — the same
-        // discovery `brink compile scene.brink` already performs and that
-        // the respell fixtures oracle-verify. `play`/`replay`/`convert`/
-        // `export-xliff` on a `.brink` entry therefore get identical
-        // project discovery to `compile`, not a standalone-file compile.
-        let output_result = compile_entry(
-            input,
-            None,
-            None,
-            std::collections::BTreeMap::new(),
-            None,
-            false,
-        )?;
-        for w in &output_result.warnings {
-            log_diagnostic(w);
-        }
-        Ok(output_result.data)
+        // Source is compiled exactly as `brink compile` does it, with the
+        // settings of its project, and nothing is written to disk.
+        Ok(compile_source(input, &OptionOverrides::default(), includes)?.1)
     } else if ext == "inkb" {
         let bytes = std::fs::read(input)?;
         Ok(brink_format::read_inkb(&bytes)?)
@@ -837,8 +696,12 @@ fn load_story_data(
 
 /// `Commands::Convert`'s dispatch — same one-line-arm rationale as
 /// [`run_compile_command`].
-fn run_convert_command(input: &std::path::Path, output: Option<&std::path::Path>) -> ExitCode {
-    if let Err(e) = run_convert(input, output) {
+fn run_convert_command(
+    input: &std::path::Path,
+    output: Option<&std::path::Path>,
+    includes: &IncludeArgs,
+) -> ExitCode {
+    if let Err(e) = run_convert(input, output, includes) {
         tracing::error!("{e}");
         return ExitCode::FAILURE;
     }
@@ -848,8 +711,9 @@ fn run_convert_command(input: &std::path::Path, output: Option<&std::path::Path>
 fn run_convert(
     input: &std::path::Path,
     output: Option<&std::path::Path>,
+    includes: &IncludeArgs,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let data = load_story_data(input)?;
+    let data = load_story_data(input, includes)?;
 
     let out_ext = output
         .and_then(|p| p.extension())
@@ -885,6 +749,7 @@ fn run_export_xliff(
     src_lang: &str,
     trg_lang: Option<&str>,
     output: Option<&std::path::Path>,
+    includes: &IncludeArgs,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // For .inkb files, extract the checksum from the header.
     let (data, checksum) = if input.extension().and_then(|e| e.to_str()) == Some("inkb") {
@@ -893,7 +758,7 @@ fn run_export_xliff(
         let story = brink_format::read_inkb(&bytes)?;
         (story, index.checksum)
     } else {
-        (load_story_data(input)?, 0)
+        (load_story_data(input, includes)?, 0)
     };
 
     let doc = brink_intl::generate_locale(&data, checksum, src_lang, trg_lang);
@@ -1066,8 +931,9 @@ fn run_play(
     speed: u64,
     locale_paths: &[&std::path::Path],
     save_transcript: Option<&std::path::Path>,
+    includes: &IncludeArgs,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let data = load_story_data(file)?;
+    let data = load_story_data(file, includes)?;
     let (program, line_tables) = brink_runtime::link(&data)?;
     let program = std::sync::Arc::new(program);
 
@@ -1132,8 +998,9 @@ fn run_replay(
     transcript_path: &std::path::Path,
     story_path: &std::path::Path,
     locale_path: Option<&std::path::Path>,
+    includes: &IncludeArgs,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let data = load_story_data(story_path)?;
+    let data = load_story_data(story_path, includes)?;
     let (program, base_tables) = brink_runtime::link(&data)?;
 
     // Load and validate transcript
@@ -1205,49 +1072,29 @@ fn discover_inkl_files(story_path: &std::path::Path) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod dialect_output_tests {
-    use super::resolved_dialect_json_in_tree;
-    use std::collections::BTreeMap;
+    use super::{OptionOverrides, resolved_dialect_json};
 
-    fn tree(files: &[(&str, &str)]) -> brink_source_tree::InMemory {
-        brink_source_tree::InMemory::new(
-            files
-                .iter()
-                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-                .collect::<BTreeMap<_, _>>(),
-        )
+    /// What a project with this `brink.toml` writes beside its story.
+    fn sidecar(config: Option<&str>) -> Result<Option<String>, String> {
+        let files = [("main.ink", Some("Hello.\n")), ("brink.toml", config)];
+        let files = files.into_iter();
+        let files = files.filter_map(|(path, text)| Some((path.to_owned(), text?.to_owned())));
+        let tree = brink_source_tree::InMemory::new(files.collect());
+        let overrides = OptionOverrides::default();
+        let project = brink_compiler::project::open(&tree, "main.ink", &overrides).expect("opens");
+        resolved_dialect_json(&project).map_err(|error| error.to_string())
     }
 
     #[test]
     fn no_config_or_no_dialogue_means_no_sidecar() {
-        let t = tree(&[("main.ink", "Hello.\n")]);
-        assert!(
-            resolved_dialect_json_in_tree(&t, "main.ink")
-                .expect("ok")
-                .is_none()
-        );
-        let t = tree(&[
-            ("main.ink", "Hello.\n"),
-            ("brink.toml", "[project]\nentry = \"main.ink\"\n"),
-        ]);
-        assert!(
-            resolved_dialect_json_in_tree(&t, "main.ink")
-                .expect("ok")
-                .is_none()
-        );
+        assert_eq!(sidecar(None), Ok(None));
+        assert_eq!(sidecar(Some("[project]\nentry = \"main.ink\"\n")), Ok(None));
     }
 
     #[test]
     fn a_declared_dialogue_resolves_to_the_merged_artifact() {
-        let t = tree(&[
-            ("game/main.ink", "Hello.\n"),
-            (
-                "game/brink.toml",
-                "[dialogue]\npreset = \"at-cue\"\n\n[[dialogue.elements]]\nkind = \"action\"\nprefix = \">\"\n",
-            ),
-        ]);
-        let json = resolved_dialect_json_in_tree(&t, "game/main.ink")
-            .expect("ok")
-            .expect("declared");
+        let config = "[dialogue]\npreset = \"at-cue\"\n\n[[dialogue.elements]]\nkind = \"action\"\nprefix = \">\"\n";
+        let json = sidecar(Some(config)).expect("ok").expect("declared");
         let v: serde_json::Value = serde_json::from_str(&json).expect("json");
         let kinds: Vec<&str> = v["elements"]
             .as_array()
@@ -1262,11 +1109,7 @@ mod dialect_output_tests {
 
     #[test]
     fn a_broken_declaration_fails_the_compile_loudly() {
-        let t = tree(&[
-            ("main.ink", "Hello.\n"),
-            ("brink.toml", "[dialogue]\npreset = \"fountain\"\n"),
-        ]);
-        let err = resolved_dialect_json_in_tree(&t, "main.ink").expect_err("refused");
-        assert!(err.to_string().contains("unknown dialogue preset"), "{err}");
+        let err = sidecar(Some("[dialogue]\npreset = \"fountain\"\n")).expect_err("refused");
+        assert!(err.contains("unknown dialogue preset"), "{err}");
     }
 }

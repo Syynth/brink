@@ -6799,5 +6799,5 @@
 - **PROJECT:** brink
 - **SYSTEM:** brink-frontend-ink (`content/helpers.rs`)
 - **SCOPE:** minor/local
-- **WHAT:** brink still ends a tag after a `{…}` over several lines, and now warns about one (`E204`). It doesn't copy ink, which ends the tag at the first line of text inside the block. The maintainer's call.
+- **WHAT:** brink still ends a tag after a `{…}` over several lines, and now warns about one (`E205`). It doesn't copy ink, which ends the tag at the first line of text inside the block. The maintainer's call.
 - **WHY:** When another branch runs, ink's tag never ends and takes in the rest of the story, so copying ink would lose text. No story in `tests/` had such a block.

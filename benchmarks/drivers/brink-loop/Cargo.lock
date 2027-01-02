@@ -72,6 +72,7 @@ name = "brink-compiler"
 version = "0.0.17"
 dependencies = [
  "brink-codegen-inkb",
+ "brink-db",
  "brink-driver",
  "brink-environment",
  "brink-format",

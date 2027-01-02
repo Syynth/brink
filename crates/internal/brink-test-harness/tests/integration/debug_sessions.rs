@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use brink_compiler::project::Project;
+use brink_compiler::project;
 use brink_environment::OptionOverrides;
 use brink_runtime::debug_session::{Session, parse_script, run_script};
 use brink_source_tree::InMemory;
@@ -46,8 +46,8 @@ fn session_for(dir: &std::path::Path) -> Session {
         debug_info: true,
         ..Default::default()
     };
-    let env = Project::load(&tree, &name, &overrides).expect("Project::load");
-    let out = brink_compiler::project::compile(&env).expect("fixture compiles");
+    let project = project::open(&tree, &name, &overrides).expect("opens");
+    let out = brink_compiler::project::compile(&project).expect("fixture compiles");
     let (program, line_tables) = brink_runtime::link(&out.data).expect("link");
     Session::new(Arc::new(program), line_tables)
 }

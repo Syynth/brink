@@ -1,6 +1,6 @@
 # Plan: one live project
 
-**Status: approved on 2027-01-02.** It follows
+**Status: approved on 2027-01-02, steps 1 to 3 done.** It follows
 [`frontend-split-plan.md`](frontend-split-plan.md) and
 [`editor-tools-plan.md`](editor-tools-plan.md).
 
@@ -116,10 +116,11 @@ new crates, and `brink-driver` is gone at the end.
 
 **2. Build the live project in `brink-db`.** Saved and unsaved text, changes in
 batches, `brink.toml` as an ordinary file, the list of needed files, and last good
-versions. *(Done: `brink_db::LiveProject`. No program uses it yet.)*
+versions. *(Done: `brink_db::LiveProject`.)*
 
 **3. Move the command line over.** `brink compile`, `brink ide`, `brink fix` and
-`bevy-brink`.
+`bevy-brink`. *(Done: they open a project with `brink_compiler::project::open`, or in
+`bevy-brink` with the same questions and answers over Bevy's assets.)*
 
 *Behaviour:* three things that used to work become errors, and each says what to do:
 

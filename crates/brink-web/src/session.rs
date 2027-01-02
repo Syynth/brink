@@ -1493,7 +1493,7 @@ mod resolve_debug_position_tests {
     fn debug_bytes(src: &str) -> Vec<u8> {
         use std::collections::BTreeMap;
 
-        use brink_compiler::project::Project;
+        use brink_compiler::project;
         use brink_environment::OptionOverrides;
         use brink_source_tree::InMemory;
 
@@ -1504,8 +1504,8 @@ mod resolve_debug_position_tests {
             debug_info: true,
             ..Default::default()
         };
-        let env = Project::load(&tree, "main.ink", &overrides).expect("Project::load");
-        let out = brink_compiler::project::compile(&env).expect("compile");
+        let project = project::open(&tree, "main.ink", &overrides).expect("opens");
+        let out = brink_compiler::project::compile(&project).expect("compile");
         let mut bytes = Vec::new();
         brink_format::write_inkb(&out.data, &mut bytes);
         bytes
@@ -1564,7 +1564,7 @@ mod debug_control_tests {
     fn debug_bytes(src: &str) -> Vec<u8> {
         use std::collections::BTreeMap;
 
-        use brink_compiler::project::Project;
+        use brink_compiler::project;
         use brink_environment::OptionOverrides;
         use brink_source_tree::InMemory;
 
@@ -1575,8 +1575,8 @@ mod debug_control_tests {
             debug_info: true,
             ..Default::default()
         };
-        let env = Project::load(&tree, "main.ink", &overrides).expect("Project::load");
-        let out = brink_compiler::project::compile(&env).expect("compile");
+        let project = project::open(&tree, "main.ink", &overrides).expect("opens");
+        let out = brink_compiler::project::compile(&project).expect("compile");
         let mut bytes = Vec::new();
         brink_format::write_inkb(&out.data, &mut bytes);
         bytes
@@ -1906,7 +1906,7 @@ mod debug_control_tests {
     fn debug_bytes_two_files(main: &str, other: &str) -> Vec<u8> {
         use std::collections::BTreeMap;
 
-        use brink_compiler::project::Project;
+        use brink_compiler::project;
         use brink_environment::OptionOverrides;
         use brink_source_tree::InMemory;
 
@@ -1918,8 +1918,8 @@ mod debug_control_tests {
             debug_info: true,
             ..Default::default()
         };
-        let env = Project::load(&tree, "main.ink", &overrides).expect("Project::load");
-        let out = brink_compiler::project::compile(&env).expect("compile");
+        let project = project::open(&tree, "main.ink", &overrides).expect("opens");
+        let out = brink_compiler::project::compile(&project).expect("compile");
         let mut bytes = Vec::new();
         brink_format::write_inkb(&out.data, &mut bytes);
         bytes

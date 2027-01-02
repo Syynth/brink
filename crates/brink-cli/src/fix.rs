@@ -28,7 +28,8 @@ use brink_ir::suppressions::apply_suppressions;
 use brink_ir::{DiagnosticCode, FileId};
 use rowan::TextSize;
 
-use crate::ide::project::{Project, resolve_fs_path};
+use crate::ide::project::Project;
+use crate::open::IncludeArgs;
 
 /// `brink fix`'s resolved CLI arguments (see `Commands::Fix` in `main.rs` for
 /// the `clap` surface each field comes from).
@@ -69,6 +70,8 @@ pub struct FixOpts {
     pub code: Vec<String>,
     /// The §5 round cap.
     pub max_rounds: u8,
+    /// The folders outside the project that the story may include from.
+    pub includes: IncludeArgs,
 }
 
 /// Run `brink fix`. Returns the process exit code: `0` when `fix_all` reached
@@ -86,8 +89,8 @@ pub fn run(opts: &FixOpts) -> ExitCode {
 }
 
 fn run_inner(opts: &FixOpts) -> Result<ExitCode, String> {
-    let project = Project::load(&opts.path, &OptionOverrides::default())?;
-    let policy = build_policy(project.config(), opts.suggested.as_deref())?;
+    let project = Project::load(&opts.path, &OptionOverrides::default(), &opts.includes)?;
+    let policy = build_policy(&project.config(), opts.suggested.as_deref())?;
     let mut session = project.ide_session();
     let hidden = hidden_codes(session.lint_policy());
     let select = build_select(&opts.code)?.excluding_codes(hidden);
@@ -136,17 +139,17 @@ fn run_inner(opts: &FixOpts) -> Result<ExitCode, String> {
         // means the `1` exit code needs an explanation.
         if opts.dry_run || report.cap_hit {
             let mut err = io::stderr().lock();
-            print_report(&mut err, &session, &report)?;
+            print_report(&mut err, &project, &session, &report)?;
         }
     } else if opts.dry_run {
-        print_report(&mut out, &session, &report)?;
+        print_report(&mut out, &project, &session, &report)?;
     } else {
         for (path, src) in &edited {
-            let fs_path = resolve_fs_path(&opts.path, path);
+            let fs_path = project.fs_path(path);
             std::fs::write(&fs_path, src).map_err(|e| format!("{}: {e}", fs_path.display()))?;
         }
         writeln!(out, "wrote {} file(s)", edited.len()).map_err(|e| e.to_string())?;
-        print_report(&mut out, &session, &report)?;
+        print_report(&mut out, &project, &session, &report)?;
     }
 
     if opts.placeholder {
@@ -158,7 +161,7 @@ fn run_inner(opts: &FixOpts) -> Result<ExitCode, String> {
         // doc comment for why this listing has no positive-path CLI test
         // today.
         let mut err = io::stderr().lock();
-        print_placeholders(&mut err, &session, &select)?;
+        print_placeholders(&mut err, &project, &session, &select)?;
     }
 
     Ok(if report.cap_hit {
@@ -239,6 +242,7 @@ fn build_select(code: &[String]) -> Result<Select, String> {
 /// offsets are safe to resolve to a line:col.
 fn print_report(
     out: &mut impl Write,
+    project: &Project,
     session: &brink_ide::session::IdeSession,
     report: &brink_ide::fix::Report,
 ) -> Result<(), String> {
@@ -250,7 +254,7 @@ fn print_report(
     )
     .map_err(|e| e.to_string())?;
     for site in &report.applied {
-        let path = session.file_path(site.file).unwrap_or("?");
+        let path = project.shown(session.file_path(site.file).unwrap_or("?"));
         writeln!(out, "  [{}] {path}", site.code.as_str()).map_err(|e| e.to_string())?;
     }
     if report.skipped_overlap > 0 {
@@ -274,7 +278,7 @@ fn print_report(
                 out,
                 "  [{}] {}",
                 site.code.as_str(),
-                loc_str(session, site.file, site.range.start())
+                loc_str(project, session, site.file, site.range.start())
             )
             .map_err(|e| e.to_string())?;
         }
@@ -283,8 +287,13 @@ fn print_report(
 }
 
 /// `path:line:col`, 1-based, against `session`'s *current* source for `file`.
-fn loc_str(session: &brink_ide::session::IdeSession, file: FileId, offset: TextSize) -> String {
-    let path = session.file_path(file).unwrap_or("?");
+fn loc_str(
+    project: &Project,
+    session: &brink_ide::session::IdeSession,
+    file: FileId,
+    offset: TextSize,
+) -> String {
+    let path = project.shown(session.file_path(file).unwrap_or("?"));
     let src = session.source(file).unwrap_or_default();
     let (line, col) = LineIndex::new(src).line_col(offset);
     format!("{path}:{}:{}", line + 1, col + 1)
@@ -309,11 +318,12 @@ fn loc_str(session: &brink_ide::session::IdeSession, file: FileId, offset: TextS
 /// drive it.
 fn print_placeholders(
     out: &mut impl Write,
+    project: &Project,
     session: &brink_ide::session::IdeSession,
     select: &Select,
 ) -> Result<(), String> {
     let found = collect_placeholders(session, select);
-    render_placeholders(out, session, &found)
+    render_placeholders(out, project, session, &found)
 }
 
 /// Collect every `Applicability::Placeholder` fix in `select`'s diagnostics,
@@ -356,6 +366,7 @@ fn collect_placeholders(
 /// [`print_placeholders`]'s doc comment).
 fn render_placeholders(
     out: &mut impl Write,
+    project: &Project,
     session: &brink_ide::session::IdeSession,
     found: &[(DiagnosticCode, FileId, TextSize, String)],
 ) -> Result<(), String> {
@@ -373,7 +384,7 @@ fn render_placeholders(
             out,
             "  [{}] {} — {title}",
             code.as_str(),
-            loc_str(session, *file, *offset)
+            loc_str(project, session, *file, *offset)
         )
         .map_err(|e| e.to_string())?;
     }
@@ -389,13 +400,19 @@ mod tests {
     /// just so [`render_placeholders`]'s `loc_str` calls (which need a real
     /// `FileId`/session pair) have something to resolve against — the
     /// content is irrelevant, this never runs a real fix.
-    fn loaded_session(tag: &str) -> brink_ide::session::IdeSession {
+    fn loaded_session(tag: &str) -> (Project, brink_ide::session::IdeSession) {
         let dir = std::env::temp_dir().join(format!("brink-fix-unit-{}-{tag}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("story.ink"), "Hello.\n-> END\n").unwrap();
-        let project = Project::load(&dir.join("story.ink"), &OptionOverrides::default()).unwrap();
-        project.ide_session()
+        let project = Project::load(
+            &dir.join("story.ink"),
+            &OptionOverrides::default(),
+            &IncludeArgs::default(),
+        )
+        .unwrap();
+        let session = project.ide_session();
+        (project, session)
     }
 
     // ── render_placeholders: pure formatting, no live Placeholder fixer
@@ -404,7 +421,7 @@ mod tests {
 
     #[test]
     fn render_placeholders_lists_every_entry_with_its_location_and_title() {
-        let session = loaded_session("render-nonempty");
+        let (project, session) = loaded_session("render-nonempty");
         let file = session.db().file_ids().next().expect("at least one file");
         let code = DiagnosticCode::from_str_code("E025").unwrap();
         let found = vec![(
@@ -415,7 +432,7 @@ mod tests {
         )];
 
         let mut buf: Vec<u8> = Vec::new();
-        render_placeholders(&mut buf, &session, &found).unwrap();
+        render_placeholders(&mut buf, &project, &session, &found).unwrap();
         let text = String::from_utf8(buf).unwrap();
 
         assert!(
@@ -428,9 +445,9 @@ mod tests {
 
     #[test]
     fn render_placeholders_prints_nothing_for_an_empty_list() {
-        let session = loaded_session("render-empty");
+        let (project, session) = loaded_session("render-empty");
         let mut buf: Vec<u8> = Vec::new();
-        render_placeholders(&mut buf, &session, &[]).unwrap();
+        render_placeholders(&mut buf, &project, &session, &[]).unwrap();
         assert!(buf.is_empty(), "an empty list must print nothing at all");
     }
 

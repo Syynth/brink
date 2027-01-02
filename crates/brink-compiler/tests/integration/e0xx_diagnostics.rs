@@ -2919,10 +2919,10 @@ fn ufcs_result_ty_is_not_derived_for_a_wrong_arity_desugar() {
     );
 }
 
-// ─── A block inside a tag (E204, #3952) ──────────────────────────────
+// ─── A block inside a tag (E205, #3952) ──────────────────────────────
 
 #[test]
-fn e204_block_over_several_lines_inside_a_tag() {
+fn e205_block_over_several_lines_inside_a_tag() {
     let block = "{true:\n  q\n  }";
     for story in [
         format!("Hi #t {block} b\n-> END\n"),
@@ -2933,19 +2933,19 @@ fn e204_block_over_several_lines_inside_a_tag() {
         format!("{{&a #t {block}|c}}\n-> END\n"),
         format!("-> k\n== k\n# t {block}\nHi\n-> END\n"),
     ] {
-        assert_warning_at(&story, default_options(), DiagnosticCode::E204, block);
+        assert_warning_at(&story, default_options(), DiagnosticCode::E205, block);
         let out = compile(&story, default_options()).expect("compiled above");
         let count = out
             .warnings
             .iter()
-            .filter(|d| d.code == DiagnosticCode::E204)
+            .filter(|d| d.code == DiagnosticCode::E205)
             .count();
         assert_eq!(count, 1, "{story}");
     }
 }
 
 #[test]
-fn a_tag_without_such_a_block_is_not_e204() {
+fn a_tag_without_such_a_block_is_not_e205() {
     for story in [
         "Hi #t {true:q} b\n-> END\n",
         "Hi #t {&q|r} b\n-> END\n",
@@ -2954,7 +2954,7 @@ fn a_tag_without_such_a_block_is_not_e204() {
     ] {
         let out = compile(story, default_options()).expect("compiles");
         assert!(
-            out.warnings.iter().all(|d| d.code != DiagnosticCode::E204),
+            out.warnings.iter().all(|d| d.code != DiagnosticCode::E205),
             "{story}"
         );
     }

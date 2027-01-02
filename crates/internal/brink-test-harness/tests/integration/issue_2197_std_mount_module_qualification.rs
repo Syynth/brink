@@ -5,7 +5,7 @@
 //! `corpus_report`'s native section) compiles
 //! through `brink_compiler::compile_path`, whose own doc says plainly:
 //! "Bypasses `Environment` entirely, so a real consumer should use
-//! `brink_compiler::project::compile(&Environment)` instead." The stdlib mount
+//! `brink_compiler::project::compile` instead." The stdlib mount
 //! (`brink_environment`'s `mount_stdlib`, #2080) only exists inside
 //! `Environment` — so the entire 5,608-episode oracle ratchet, and every
 //! `tests/tier1-native/` golden, is structurally blind to it. This file
@@ -26,7 +26,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use brink_compiler::project::Project;
+use brink_compiler::project;
 use brink_environment::OptionOverrides;
 use brink_source_tree::InMemory;
 
@@ -173,9 +173,9 @@ fn stdlib_mount_no_longer_collides_with_a_projects_own_scene_entered() {
             "[project]\nconventions = \"story.brink\"\n".to_string(),
         ),
     ]));
-    let env = Project::load(&tree, "story.brink", &OptionOverrides::default())
-        .expect("Environment::load must succeed for a plain native project");
-    let mounted = brink_compiler::project::compile(&env).unwrap_or_else(|e| {
+    let project = project::open(&tree, "story.brink", &OptionOverrides::default())
+        .expect("opening must succeed for a plain native project");
+    let mounted = brink_compiler::project::compile(&project).unwrap_or_else(|e| {
         panic!(
             "compiling through the real production path (brink_compiler::project::compile) must \
              succeed — the stdlib mount must not collide with the project's own \
@@ -265,9 +265,9 @@ fn construction_literal_naming_a_std_only_struct_with_no_project_homonym_is_unre
          END\n}\n"
             .to_string(),
     )]));
-    let env = Project::load(&tree, "story.brink", &OptionOverrides::default())
-        .expect("Environment::load must succeed for a plain native project");
-    let err = brink_compiler::project::compile(&env).expect_err(
+    let project = project::open(&tree, "story.brink", &OptionOverrides::default())
+        .expect("opening must succeed for a plain native project");
+    let err = brink_compiler::project::compile(&project).expect_err(
         "a construction literal naming a struct only the mounted std module declares, with no \
          project-side `Cue` declaration or import anywhere, must fail to compile even with \
          `E068` suppressed — succeeding means the literal silently reached into std's shape id \

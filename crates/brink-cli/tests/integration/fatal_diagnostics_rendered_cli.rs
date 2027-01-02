@@ -8,9 +8,9 @@
 //! `CompileError::Diagnostics`, the fatal payload, so a failing compile's
 //! `tracing::error!("{e}")` only ever printed `CompileError`'s `Display`:
 //! the count and nothing else. These tests exercise both halves of the
-//! shared `compile_entry` seam (`main.rs`'s own doc comment: every `brink
+//! shared `compile_source` seam (`main.rs`'s own doc comment: every `brink
 //! compile`/`convert`/`play`/`replay`/`export-xliff` invocation flows
-//! through it) — the native (`.brink`) path via `compile_entry` directly,
+//! through it) — the native (`.brink`) path via `compile_source` directly,
 //! and the ink (`.ink`) path via `load_story_data` — and assert the
 //! resolved diagnostic code and message both appear in the process's
 //! `tracing`-rendered log output, and read `output.stdout` —
@@ -48,8 +48,8 @@ fn project_dir(tag: &str) -> PathBuf {
 
 /// `brink compile` on a native (`.brink`) entry with an unresolved divert
 /// target must print the resolved `[E024]` code and message, not only the
-/// bare count — exercises `compile_entry`'s own error path directly
-/// (`Commands::Compile` -> `run_compile` -> `compile_entry`). Deliberately
+/// bare count — exercises `compile_source`'s own error path directly
+/// (`Commands::Compile` -> `run_compile` -> `compile_source`). Deliberately
 /// runs with **no `RUST_LOG` override**: `tracing_subscriber`'s
 /// `EnvFilter::from_default_env()` defaults to `LevelFilter::ERROR` with
 /// nothing set, so this proves the default invocation path — the one

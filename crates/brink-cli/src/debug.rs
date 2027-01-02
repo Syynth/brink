@@ -34,8 +34,9 @@ const LIST_CONTEXT: u32 = 3;
 pub fn run_debug(
     file: &std::path::Path,
     script: Option<&std::path::Path>,
+    includes: &crate::open::IncludeArgs,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (program, line_tables) = crate::load_program_with_debug_info(file)?;
+    let (program, line_tables) = crate::load_program_with_debug_info(file, includes)?;
     let mut session = Session::new(std::sync::Arc::new(program), line_tables);
 
     match script {

@@ -81,7 +81,7 @@ pub struct LoadedHostManifest {
 }
 
 /// Load the host manifest `config` names — **the** loader: the CLI's build
-/// (`Project::load`), its `ide` commands, the language server and the
+/// (`project::open`), its `ide` commands, the language server and the
 /// studios all read through this one function, each with its own `read`
 /// (a source tree, the disk, an editor's unsaved buffers), so a manifest
 /// means the same thing to every one of them (decision log 2026-10-09).

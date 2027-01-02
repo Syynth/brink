@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use brink_db::{Change, Dialect, Found, LiveProject, TypePolicy};
+use brink_db::{Change, Dialect, Found, LiveProject, Problem, TypePolicy};
 use brink_environment::{ManifestSource, OptionOverrides, SettingsError};
 use brink_ir::{Diagnostic, FileId};
 use brink_source_tree::Language;
@@ -364,7 +364,9 @@ impl World {
         let found = match self.disk.get(path) {
             Some(text) => Found::Text(text.clone()),
             // The author has allowed `../shared` and nothing else.
-            None if path.starts_with("../") && !path.starts_with("../shared/") => Found::NotAllowed,
+            None if path.starts_with("../") && !path.starts_with("../shared/") => {
+                Found::NotAllowed("Not allowed.".to_owned())
+            }
             None => Found::Missing,
         };
         Change::OnDisk {
@@ -436,6 +438,14 @@ fn answers(project: &LiveProject) -> BTreeMap<String, String> {
         lines.sort();
         lines.join("\n")
     };
+    let problems = |found: &[Problem]| {
+        let one = |problem: &Problem| {
+            let what = diagnostics(std::slice::from_ref(&problem.diagnostic));
+            format!("{:?} {what}", problem.severity)
+        };
+        let lines: Vec<String> = found.iter().map(one).collect();
+        lines.join("\n")
+    };
 
     let mut said = BTreeMap::new();
     let mut say = |what: String, answer: String| {
@@ -458,7 +468,7 @@ fn answers(project: &LiveProject) -> BTreeMap<String, String> {
         );
         say(
             format!("{path}: errors"),
-            diagnostics(&project.diagnostics(path)),
+            problems(&project.diagnostics(path)),
         );
         say(
             format!("{path}: colours"),

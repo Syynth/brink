@@ -1,5 +1,5 @@
 //! Issue #2223: a parallel gate that runs the corpus through
-//! `brink_compiler::project::compile(&Environment)` — the real production
+//! `brink_compiler::project::compile` — the real production
 //! road — **alongside** the existing `compile_path`-based sweeps
 //! (`oracle_snapshots.rs`, `tier1_native.rs`), rather than migrating them.
 //!
@@ -37,9 +37,8 @@
 //! - **Wall-clock**: both tests below together ran in 5.5s on a warm build
 //!   (`cargo test -p brink-test-harness --test integration environment_parallel_gate::`,
 //!   398 + 26 cases, each compiled+explored/run through *both* roads).
-//!   `compile(&Environment)`'s non-incrementality is a per-call cost of the
-//!   same order `compile_path` already pays per case — building an
-//!   `Environment` per case does **not** make the suite unacceptably slow.
+//!   Opening a project per case costs about what `compile_path` already
+//!   pays per case, so it does **not** make the suite unacceptably slow.
 //! - **No case in either corpus depends on the bypass**: every case that
 //!   compiles via `compile_path` also compiles via `Environment` (and vice
 //!   versa) in this measurement — no INCLUDE topology here exists on one

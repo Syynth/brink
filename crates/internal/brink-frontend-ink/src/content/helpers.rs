@@ -270,7 +270,7 @@ pub(super) fn lower_tag(tag: &ast::Tag, scope: &LowerScope, sink: &mut impl Lowe
                         parts.push(ContentPart::Text(std::mem::take(&mut text_buf)));
                     }
                     if node.text().contains_char('\n') {
-                        sink.diagnose(node.text_range(), DiagnosticCode::E204);
+                        sink.diagnose(node.text_range(), DiagnosticCode::E205);
                     }
                     if let Some(inline) = ast::InlineLogic::cast(node) {
                         lower_inline_logic_into_parts(&inline, &mut parts, scope, sink);

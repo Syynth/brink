@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 
 use brink_format::{LineEntry, PluralResolver};
 
-use super::{OutputBuffer, OutputPart, resolve_parts};
+use super::{OpenText, OutputBuffer, OutputPart, TextOwner, resolve_parts};
 use crate::program::Program;
 
 /// A finalized fragment — structural output parts plus any associated tags.
@@ -162,7 +162,14 @@ impl OutputBuffer {
     // ── Fragment capture ───────────────────────────────────────────────
 
     /// Begin capturing output into a new fragment.
+    #[cfg(test)]
     pub fn begin_fragment(&mut self) {
+        self.begin_fragment_in(TextOwner::HOST);
+    }
+
+    /// Begin a fragment that `owner` opens.
+    pub(crate) fn begin_fragment_in(&mut self, owner: TextOwner) {
+        self.open.push((OpenText::Fragment, owner));
         self.fragment_depth += 1;
         self.fragment_capture.push(OutputPart::Checkpoint);
         self.fragment_pending_tags.push(Vec::new());
@@ -186,6 +193,7 @@ impl OutputBuffer {
         self.fragment_capture.pop();
 
         self.fragment_depth = self.fragment_depth.saturating_sub(1);
+        self.close_open_text(true);
 
         Some(idx)
     }

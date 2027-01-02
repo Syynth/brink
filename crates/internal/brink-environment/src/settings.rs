@@ -8,7 +8,7 @@
 use std::fmt;
 
 use brink_ir::DialogueDialect;
-use brink_project_config::{ConfigError, DialogueConfig, ProjectConfig};
+use brink_project_config::{ConfigError, Dialect, DialogueConfig, ProjectConfig, TypePolicy};
 
 use crate::{
     AnalysisOptions, HostManifestError, ManifestSource, OptionOverrides, load_host_manifest,
@@ -78,11 +78,111 @@ pub enum SettingsError {
     Config(Box<ConfigError>),
     #[error(transparent)]
     HostManifest(#[from] HostManifestError),
+    #[error(transparent)]
+    Mismatch(#[from] SettingMismatch),
+}
+
+/// The program was told one thing about what the story means, and `brink.toml`
+/// says another. `brink.toml` is used, because two programs that read a project
+/// as two languages can't agree on its errors.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingMismatch {
+    /// The path of `brink.toml`, to show people.
+    pub file: String,
+    /// The setting's name, which is the same in `brink.toml` and as a flag.
+    pub setting: &'static str,
+    /// What the program was told.
+    pub told: &'static str,
+    /// What `brink.toml` comes down to.
+    pub configured: &'static str,
+    /// Whether `brink.toml` says so itself, or leaves the setting out.
+    pub is_written: bool,
+}
+
+impl std::error::Error for SettingMismatch {}
+
+impl fmt::Display for SettingMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            file,
+            setting,
+            told,
+            configured,
+            is_written,
+        } = self;
+        write!(f, "`{setting}` can't be set to `{told}` here, because ")?;
+        if *is_written {
+            write!(f, "{file} says `{setting} = \"{configured}\"`")?;
+        } else {
+            write!(
+                f,
+                "{file} doesn't set it, which means `{setting} = \"{configured}\"`"
+            )?;
+        }
+        write!(f, ". Set `{setting}` in brink.toml instead")
+    }
+}
+
+impl SettingMismatch {
+    /// The first setting in `overrides` that `config` disagrees with. `options`
+    /// has what `config` comes down to.
+    fn find(
+        overrides: &OptionOverrides,
+        config: &ProjectConfig,
+        options: &AnalysisOptions,
+        file: &str,
+    ) -> Option<Self> {
+        let mismatch = |setting, told, configured, is_written| {
+            (told != configured).then(|| Self {
+                file: file.to_owned(),
+                setting,
+                told,
+                configured,
+                is_written,
+            })
+        };
+        let dialect = overrides.dialect.and_then(|told| {
+            let is_written = config.dialect.is_some();
+            mismatch(
+                "dialect",
+                dialect_name(told),
+                dialect_name(options.dialect),
+                is_written,
+            )
+        });
+        dialect.or_else(|| {
+            let (told, configured) = (overrides.types?, options.type_policy());
+            let is_written = config.types.is_some();
+            mismatch(
+                "types",
+                types_name(told),
+                types_name(configured),
+                is_written,
+            )
+        })
+    }
+}
+
+fn dialect_name(dialect: Dialect) -> &'static str {
+    match dialect {
+        Dialect::Brink => "brink",
+        Dialect::StrictInk => "strict-ink",
+    }
+}
+
+fn types_name(types: TypePolicy) -> &'static str {
+    match types {
+        TypePolicy::Gradual => "gradual",
+        TypePolicy::Strict => "strict",
+    }
 }
 
 impl Settings {
     /// Work out the settings from the `brink.toml` the program found, if any,
     /// with `overrides` on top. `read` reads the files `brink.toml` names.
+    ///
+    /// Without a `brink.toml`, `overrides` can choose the dialect and the type
+    /// policy. With one they have to match it ([`SettingMismatch`]).
     #[must_use]
     pub fn resolve(
         file: Option<ConfigFile<'_>>,
@@ -96,19 +196,14 @@ impl Settings {
         };
         match brink_project_config::parse_str_at(file.shown, file.text) {
             Ok((config, unknown_keys)) => {
-                let mut settings = Self::from_config(config, file.key, overrides, read);
+                let mut settings = Self::from_parsed(config, file.key, file.shown, overrides, read);
                 settings.warnings.splice(
                     0..0,
                     unknown_keys.into_iter().map(|warning| SettingsWarning {
-                        file: Some(file.key.to_owned()),
+                        file: Some(file.shown.to_owned()),
                         message: warning.0,
                     }),
                 );
-                for warning in &mut settings.warnings {
-                    if let Some(shown) = &mut warning.file {
-                        file.shown.clone_into(shown);
-                    }
-                }
                 settings
             }
             Err(error) => {
@@ -131,6 +226,16 @@ impl Settings {
         overrides: &OptionOverrides,
         read: &dyn Fn(&str) -> Result<String, String>,
     ) -> Self {
+        Self::from_parsed(config, key, key, overrides, read)
+    }
+
+    fn from_parsed(
+        config: ProjectConfig,
+        key: &str,
+        shown: &str,
+        overrides: &OptionOverrides,
+        read: &dyn Fn(&str) -> Result<String, String>,
+    ) -> Self {
         let (options, warnings) = AnalysisOptions::from_config(&config);
         let mut settings = Self {
             options,
@@ -141,7 +246,7 @@ impl Settings {
             warnings: warnings
                 .into_iter()
                 .map(|warning| SettingsWarning {
-                    file: Some(key.to_owned()),
+                    file: Some(shown.to_owned()),
                     message: warning.0,
                 })
                 .collect(),
@@ -166,8 +271,16 @@ impl Settings {
                 Err(error) => settings.error = Some(error.into()),
             }
         }
+        let mismatch = SettingMismatch::find(overrides, &config, &settings.options, shown);
+        if let Some(mismatch) = mismatch {
+            settings.error = Some(mismatch.into());
+        }
         settings.config = Some(config);
-        settings.apply(overrides);
+        settings.apply(&OptionOverrides {
+            dialect: None,
+            types: None,
+            ..overrides.clone()
+        });
         settings
     }
 
@@ -246,22 +359,61 @@ mod tests {
     }
 
     #[test]
-    fn flags_win_over_the_file() {
+    fn lint_flags_win_over_the_file() {
         let overrides = OptionOverrides {
-            dialect: Some(Dialect::StrictInk),
-            types: Some(TypePolicy::Strict),
             lints: [("E014".to_owned(), LintLevel::Allow)].into(),
             deny_warnings: Some(true),
             debug_info: true,
             host_manifest: ManifestSource::NotLoaded,
+            ..OptionOverrides::default()
         };
         let options = resolve(FILE, &overrides).options;
-        assert_eq!(options.dialect, Dialect::StrictInk);
-        assert_eq!(options.types, Some(TypePolicy::Strict));
         assert_eq!(options.lints.overrides.get("E014"), Some(&LintLevel::Allow));
         assert!(options.lints.deny_warnings);
         assert!(options.emit_debug_info);
         assert!(options.host_manifest.is_none());
+    }
+
+    fn told(dialect: Option<Dialect>, types: Option<TypePolicy>) -> OptionOverrides {
+        OptionOverrides {
+            dialect,
+            types,
+            ..OptionOverrides::default()
+        }
+    }
+
+    #[test]
+    fn a_flag_that_says_what_the_file_says_is_fine() {
+        let flags = told(Some(Dialect::Brink), Some(TypePolicy::Gradual));
+        assert!(resolve(FILE, &flags).error.is_none());
+
+        // Leaving a setting out means the default, which depends on the dialect.
+        let flags = told(Some(Dialect::StrictInk), Some(TypePolicy::Gradual));
+        assert!(resolve("", &flags).error.is_none());
+        let flags = told(None, Some(TypePolicy::Strict));
+        let settings = resolve("[project]\ndialect = \"brink\"\n", &flags);
+        assert!(settings.error.is_none());
+    }
+
+    #[test]
+    fn a_flag_that_contradicts_the_file_is_an_error_and_the_file_is_used() {
+        let settings = resolve(FILE, &told(Some(Dialect::StrictInk), None));
+        assert_eq!(settings.options.dialect, Dialect::Brink);
+        assert!(settings.config.is_some());
+        assert_eq!(
+            settings.error.expect("they differ").to_string(),
+            "`dialect` can't be set to `strict-ink` here, because /home/game/brink.toml \
+             says `dialect = \"brink\"`. Set `dialect` in brink.toml instead"
+        );
+
+        let settings = resolve("", &told(None, Some(TypePolicy::Strict)));
+        assert_eq!(settings.options.type_policy(), TypePolicy::Gradual);
+        assert_eq!(
+            settings.error.expect("they differ").to_string(),
+            "`types` can't be set to `strict` here, because /home/game/brink.toml \
+             doesn't set it, which means `types = \"gradual\"`. Set `types` in brink.toml \
+             instead"
+        );
     }
 
     #[test]

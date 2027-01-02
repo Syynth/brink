@@ -900,6 +900,13 @@ one again, there is no end to it. Each `INCLUDE` in the circle gets this error."
     ),
     (
         DiagnosticCode::E204,
+        "Where a project starts decides what its modules are called, and a `brink.toml` is
+what says so. A `.brink` file with no `brink.toml` in its folder, or in a folder above
+it, is a project by itself. It can use the standard library (`std`), but not your
+other files.",
+    ),
+    (
+        DiagnosticCode::E205,
         "A tag can hold a `{…}`, but ink and brink disagree about one that goes over
 several lines.
 
