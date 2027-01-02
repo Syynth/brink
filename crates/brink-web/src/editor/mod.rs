@@ -843,19 +843,6 @@ impl EditorSession {
     }
 }
 
-/// Whether the author can't change a file here: one of the standard library, or
-/// one outside the project's folder, which another project could be using too.
-pub(crate) fn is_read_only(project: &LiveProject, path: &str) -> bool {
-    let db = project.db();
-    if db.file_id(path).is_some_and(|id| db.is_library_file(id)) {
-        return true;
-    }
-    // A host can also give every file of its project an absolute path.
-    let is_absolute = is_outside_folder(path) && !path.starts_with("../");
-    is_outside_folder(path)
-        && (!is_absolute || project.texts().any(|(own, _)| !is_outside_folder(own)))
-}
-
 impl EditorSession {
     /// Take in what happened. The host is the one that reads files, so a file the
     /// project has a use for and that isn't here doesn't exist, unless the host
@@ -951,7 +938,7 @@ impl EditorSession {
         let own = own.map(|path| ProjectFile {
             path,
             id: db.file_id(path),
-            is_read_only: is_read_only(&self.project, path),
+            is_read_only: self.project.is_read_only(path),
         });
         let library = db.library_file_ids().filter_map(|id| {
             Some(ProjectFile {

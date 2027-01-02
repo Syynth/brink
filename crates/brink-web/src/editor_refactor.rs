@@ -101,7 +101,7 @@ fn read_only_refusal<'a>(
     project: &LiveProject,
     mut changed: impl Iterator<Item = &'a str>,
 ) -> Option<String> {
-    let path = changed.find(|path| crate::editor::is_read_only(project, path))?;
+    let path = changed.find(|path| project.is_read_only(path))?;
     Some(format!(
         "this would also change `{path}`, which is read-only"
     ))

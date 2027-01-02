@@ -14,6 +14,8 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use brink_source_tree::{OutsideAnswers, OutsideFile};
+
 use tauri_plugin_dialog::DialogExt;
 
 /// The OTA web-bundle store (`docs/desktop-ota-spec.md` Stage 2) — where an
@@ -24,7 +26,6 @@ mod bundles;
 /// Fetching and verifying an OTA web bundle — the `minShellVersion` gate,
 /// the hash and signature checks, and the archive-entry rules.
 mod bundle_update;
-mod outside;
 mod spellcheck;
 
 /// Shell I/O errors. Serialized as their display string across the IPC
@@ -496,7 +497,7 @@ async fn stop_watch(state: tauri::State<'_, WatchState>) -> Result<(), ShellErro
     Ok(())
 }
 
-// ── Included files outside the project's folder (`outside.rs`) ──
+// ── Included files outside the project's folder (`brink_source_tree::OutsideAnswers`) ──
 
 /// Held while the author's answers are changed.
 struct OutsideAnswersLock(std::sync::Mutex<()>);
@@ -516,6 +517,13 @@ fn outside_answers_path(app: &tauri::AppHandle) -> Result<PathBuf, ShellError> {
     Ok(folder.join("outside-folders.json"))
 }
 
+/// The answers in a file. There are none in one that can't be read, so the
+/// author is asked again.
+fn load_outside_answers(file: &Path) -> OutsideAnswers {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    OutsideAnswers(serde_json::from_str(&text).unwrap_or_default())
+}
+
 /// The text of a file outside the project's folder that its story includes, if
 /// the author allowed it. From then on, changes to it are reported.
 #[tauri::command]
@@ -524,13 +532,20 @@ async fn read_outside_file(
     state: tauri::State<'_, WatchState>,
     root: String,
     path: String,
-) -> Result<outside::OutsideFile, ShellError> {
+) -> Result<serde_json::Value, ShellError> {
     use notify::Watcher;
 
-    let answers = outside::Answers::load(&outside_answers_path(&app)?);
-    let found = answers.find(&root, &path);
+    let answers = load_outside_answers(&outside_answers_path(&app)?);
+    let found = match answers.find(&root, &path) {
+        OutsideFile::Text(text) => serde_json::json!({ "kind": "text", "text": text }),
+        OutsideFile::Missing => serde_json::json!({ "kind": "missing" }),
+        OutsideFile::Ask { folder } => serde_json::json!({ "kind": "ask", "folder": folder }),
+        OutsideFile::Refused { folder } => {
+            serde_json::json!({ "kind": "refused", "folder": folder })
+        }
+    };
     if Path::new(&path).extension().is_some_and(|e| e == "ink") && answers.allow(&root, &path) {
-        let file = outside::full_path(&root, &path);
+        let file = brink_source_tree::full_path(&root, &path);
         let folder = file.parent().map(Path::to_path_buf);
         let is_new = {
             let mut outside = lock(&state.outside);
@@ -555,8 +570,12 @@ async fn read_outside_file(
 async fn outside_folders(
     app: tauri::AppHandle,
     root: String,
-) -> Result<Vec<outside::OutsideFolder>, ShellError> {
-    Ok(outside::Answers::load(&outside_answers_path(&app)?).of(&root))
+) -> Result<Vec<serde_json::Value>, ShellError> {
+    let answers = load_outside_answers(&outside_answers_path(&app)?);
+    let folders = answers.of(&root);
+    let folders = folders
+        .map(|(folder, allowed)| serde_json::json!({ "folder": folder, "allowed": allowed }));
+    Ok(folders.collect())
 }
 
 /// Remember whether a project may include the `.ink` files in a folder.
@@ -571,12 +590,12 @@ async fn answer_outside_folder(
 ) -> Result<(), ShellError> {
     let path = outside_answers_path(&app)?;
     let _held = lock(&answers_lock.0);
-    let mut answers = outside::Answers::load(&path);
+    let mut answers = load_outside_answers(&path);
     answers.set(&root, &folder, allowed);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| io_err(parent, e))?;
     }
-    let json = serde_json::to_string_pretty(&answers).map_err(|e| ShellError::Io {
+    let json = serde_json::to_string_pretty(&answers.0).map_err(|e| ShellError::Io {
         path: path.display().to_string(),
         source: std::io::Error::other(e),
     })?;
@@ -2883,6 +2902,18 @@ pub fn run() -> tauri::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn answers_about_folders_survive_a_restart_but_not_a_broken_file() {
+        let file = std::env::temp_dir().join(format!("brink-answers-{}", std::process::id()));
+        let mut answers = OutsideAnswers::default();
+        answers.set("/p", "/shared", true);
+        let json = serde_json::to_string(&answers.0).expect("can be written");
+        std::fs::write(&file, json).expect("can write");
+        assert_eq!(load_outside_answers(&file), answers);
+        std::fs::write(&file, "{").expect("can write");
+        assert_eq!(load_outside_answers(&file), OutsideAnswers::default());
+    }
 
     /// The repo root, three levels up from `src-tauri`
     /// (`packages/brink-desktop/src-tauri`).

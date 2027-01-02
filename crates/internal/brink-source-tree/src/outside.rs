@@ -1,5 +1,6 @@
 //! Story files outside the project's folder, which a story can only include if
-//! the author allows it (`docs/live-project-plan.md`).
+//! the author allows it (`docs/live-project-plan.md`). This is how the studios
+//! that run on the author's computer decide it.
 //!
 //! The answers are kept on this computer, by project. Nothing in a project can
 //! allow itself to read a folder, and one that the author allowed for a project
@@ -9,18 +10,15 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 /// The author's answers, by the folder of the project and then by the folder
-/// that was asked about. An answer is about the folders inside it too.
-#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct Answers(BTreeMap<String, BTreeMap<String, bool>>);
+/// that was asked about. An answer is about the folders inside it too. Where
+/// they are kept is up to the studio.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OutsideAnswers(pub BTreeMap<String, BTreeMap<String, bool>>);
 
 /// What there is for an `INCLUDE` of a file outside the project's folder.
-#[derive(Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase", tag = "kind")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OutsideFile {
-    Text {
-        text: String,
-    },
+    Text(String),
     /// There is no such file, or it isn't a story file.
     Missing,
     /// The author hasn't said yet whether this folder may be read.
@@ -33,33 +31,16 @@ pub enum OutsideFile {
     },
 }
 
-/// A folder that the author was asked about.
-#[derive(Debug, PartialEq, Eq, serde::Serialize)]
-pub struct OutsideFolder {
-    pub folder: String,
-    pub allowed: bool,
-}
-
-impl Answers {
-    /// The answers in a file. There are none in one that can't be read, so the
-    /// author is asked again.
-    pub fn load(file: &Path) -> Self {
-        let text = std::fs::read_to_string(file).unwrap_or_default();
-        serde_json::from_str(&text).unwrap_or_default()
-    }
-
+impl OutsideAnswers {
     pub fn set(&mut self, root: &str, folder: &str, allowed: bool) {
         let project = self.0.entry(root.to_owned()).or_default();
         project.insert(folder.to_owned(), allowed);
     }
 
-    pub fn of(&self, root: &str) -> Vec<OutsideFolder> {
+    /// The folders that the author answered about for a project.
+    pub fn of(&self, root: &str) -> impl Iterator<Item = (&str, bool)> {
         let folders = self.0.get(root).into_iter().flatten();
-        let folders = folders.map(|(folder, allowed)| OutsideFolder {
-            folder: folder.clone(),
-            allowed: *allowed,
-        });
-        folders.collect()
+        folders.map(|(folder, allowed)| (folder.as_str(), *allowed))
     }
 
     /// The answer for a file: the one about the nearest folder that it's in.
@@ -70,6 +51,7 @@ impl Answers {
     }
 
     /// Look up what `path` leads to, which starts at the project's folder.
+    #[must_use]
     pub fn find(&self, root: &str, path: &str) -> OutsideFile {
         let file = full_path(root, path);
         let Some(folder) = file.parent().and_then(Path::to_str) else {
@@ -90,6 +72,7 @@ impl Answers {
     }
 
     /// Whether the author allowed the folder of a file, or the one it's in.
+    #[must_use]
     pub fn allow(&self, root: &str, path: &str) -> bool {
         self.about(root, &full_path(root, path)) == Some(true)
     }
@@ -97,12 +80,13 @@ impl Answers {
 
 fn read(file: &Path) -> OutsideFile {
     match std::fs::read_to_string(file) {
-        Ok(text) => OutsideFile::Text { text },
+        Ok(text) => OutsideFile::Text(text),
         Err(_) => OutsideFile::Missing,
     }
 }
 
 /// Where a path of the project leads, without `.` and `..`.
+#[must_use]
 pub fn full_path(root: &str, path: &str) -> PathBuf {
     let mut clean = PathBuf::new();
     for part in Path::new(root).join(path).components() {
@@ -144,8 +128,7 @@ mod tests {
     }
 
     fn text(text: &str) -> OutsideFile {
-        let text = text.to_owned();
-        OutsideFile::Text { text }
+        OutsideFile::Text(text.to_owned())
     }
 
     #[test]
@@ -153,7 +136,7 @@ mod tests {
         let base = folders("ask");
         let (root, shared) = (shown(&base.join("story")), shown(&base.join("shared")));
         let folder = || shared.clone();
-        let mut answers = Answers::default();
+        let mut answers = OutsideAnswers::default();
         let asks = OutsideFile::Ask { folder: folder() };
         assert_eq!(answers.find(&root, "../shared/inn.ink"), asks);
 
@@ -184,7 +167,7 @@ mod tests {
     fn only_story_files_that_exist_are_asked_about() {
         let base = folders("missing");
         let root = shown(&base.join("story"));
-        let mut answers = Answers::default();
+        let mut answers = OutsideAnswers::default();
         for path in [
             "../shared/in",
             "../shared/inn.in",
@@ -202,24 +185,7 @@ mod tests {
     fn a_path_back_into_the_project_needs_no_answer() {
         let base = folders("back");
         let root = shown(&base.join("story"));
-        let answers = Answers::default();
+        let answers = OutsideAnswers::default();
         assert_eq!(answers.find(&root, "../story/main.ink"), text("main"));
-    }
-
-    #[test]
-    fn answers_survive_a_restart_but_not_a_broken_file() {
-        let base = folders("file");
-        let file = base.join("answers.json");
-        let mut answers = Answers::default();
-        answers.set("/p", "/shared", true);
-        let json = serde_json::to_string(&answers).expect("can be written");
-        std::fs::write(&file, json).expect("can write");
-        let shared = OutsideFolder {
-            folder: "/shared".to_owned(),
-            allowed: true,
-        };
-        assert_eq!(Answers::load(&file).of("/p"), [shared]);
-        std::fs::write(&file, "{").expect("can write");
-        assert_eq!(Answers::load(&file).of("/p"), []);
     }
 }

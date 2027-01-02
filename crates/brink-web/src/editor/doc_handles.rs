@@ -193,7 +193,7 @@ impl EditorSession {
     /// refuse a bulk write (search/replace, results-buffer edits, binder
     /// undo) before it ever reaches `update_file`.
     pub fn is_read_only(&self, path: &str) -> bool {
-        super::is_read_only(&self.project, path)
+        self.project.is_read_only(path)
     }
 }
 

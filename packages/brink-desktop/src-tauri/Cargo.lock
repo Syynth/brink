@@ -301,6 +301,7 @@ version = "0.8.1"
 dependencies = [
  "base64 0.22.1",
  "brink-project-config",
+ "brink-source-tree",
  "flate2",
  "fontdb",
  "minisign-verify",

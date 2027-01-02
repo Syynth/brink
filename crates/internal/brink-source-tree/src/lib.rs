@@ -84,9 +84,11 @@
 //! "root is constructor-held" the only contract there is to honor.
 
 mod language;
+mod outside;
 pub mod walk;
 
 pub use language::Language;
+pub use outside::{OutsideAnswers, OutsideFile, full_path};
 pub use walk::{Walk, WalkEntry};
 
 use std::collections::BTreeMap;
