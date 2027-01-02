@@ -231,7 +231,8 @@ export function classifyLine(text: string): LineInfo {
     return { type: ElementType.KnotHeader, depth: 0, sticky: false, standalone: false };
   }
 
-  if (/^=\s+\w/.test(trimmed) || (trimmed.startsWith("=") && !trimmed.startsWith("==") && /^=\s*\w/.test(trimmed))) {
+  // `= 3` is text. A name can start with a digit, as in `= 3rd`.
+  if (/^=\s*\d*[^\W\d]/.test(trimmed)) {
     return { type: ElementType.StitchHeader, depth: 0, sticky: false, standalone: false };
   }
 

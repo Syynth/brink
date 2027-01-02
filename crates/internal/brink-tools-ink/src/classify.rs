@@ -272,8 +272,8 @@ fn classify_node(
             continue;
         }
 
-        // A line belongs to what starts it: `- ~ x = 1` and `- * a` are the
-        // gather's, and `- else: * b` is the branch's.
+        // A line belongs to what starts it: `- ~ x = 1`, `- * a` and `- == k`
+        // are the gather's, and `- else: * b` is the branch's.
         if is_line_statement(child.kind()) && !starts_line(&child) {
             if child.kind() == SyntaxKind::CHOICE {
                 classify_node(&child, line_starts, errors, lines);
@@ -563,6 +563,8 @@ fn is_line_statement(kind: SyntaxKind) -> bool {
     matches!(
         kind,
         SyntaxKind::CHOICE
+            | SyntaxKind::KNOT_HEADER
+            | SyntaxKind::STITCH_HEADER
             | SyntaxKind::LOGIC_LINE
             | SyntaxKind::VAR_DECL
             | SyntaxKind::CONST_DECL

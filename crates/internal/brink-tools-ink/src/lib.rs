@@ -211,6 +211,8 @@ mod tests {
             ("-   VAR x = 5\n", "- VAR x = 5\n"),
             ("-   TODO: later\n", "- TODO: later\n"),
             ("-   * a\n", "- * a\n"),
+            ("-   == k\n", "- == k\n"),
+            ("- (l)  = s(x) ==\n", "- (l)  = s(x) ==\n"),
             ("-->k\n", "- ->k\n"),
             ("--->k\n", "-- ->k\n"),
         ] {
