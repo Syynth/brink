@@ -19,7 +19,8 @@ rowan.workspace = true
 serde = { workspace = true }
 
 [dev-dependencies]
-brink-frontend-ink = { workspace = true }
+# No version, or a release stops here: scripts/check-release-order.mjs.
+brink-frontend-ink = { path = "../brink-frontend-ink" }
 
 [lints]
 workspace = true
