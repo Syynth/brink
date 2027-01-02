@@ -7,6 +7,128 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.18](https://github.com/Syynth/brink/compare/brink-ir-v0.0.17...brink-ir-v0.0.18) - 2027-01-02
+
+### Added
+
+- error codes for an INCLUDE that can't work
+- *(format)* a knot lists the names of its temps, .inkb v12 ([#3905](https://github.com/Syynth/brink/pull/3905))
+- *(analyzer)* a lambda's parameters take their types from its variable
+- *(syntax-native)* a flags item can have a value
+- *(native)* put a space between text and a divert, as ink does
+- *(native)* show the space at a branch's start, as ink does
+- *(native)* `\->` is an arrow in text
+- *(analyzer)* reading a field a struct does not declare is E185
+
+### Fixed
+
+- the order of adding files to a project doesn't change the result
+- *(compiler)* a switch in text picks the branch that matches
+- only a space or a tab is spacing in a story's text
+- *(ink)* an INCLUDE of a .brink file is an error, E201 ([#3864](https://github.com/Syynth/brink/pull/3864))
+- *(compiler)* a list value in the compiled story is from the right flags ([#3915](https://github.com/Syynth/brink/pull/3915))
+- *(analyzer)* tell flags with the same name apart ([#3915](https://github.com/Syynth/brink/pull/3915))
+- *(analyzer)* the items of public flags can be used in other files ([#3917](https://github.com/Syynth/brink/pull/3917))
+- *(analyzer)* tell structs with the same name apart ([#3914](https://github.com/Syynth/brink/pull/3914))
+- *(syntax)* a `TODO` with nothing after it is story text, as in ink ([#3911](https://github.com/Syynth/brink/pull/3911))
+- *(ir)* labels inside choices and conditions count as labels ([#3902](https://github.com/Syynth/brink/pull/3902))
+- *(analyzer)* the strict checks know the types of calls and operators
+- *(ir)* divert to the last target of `-> a -> b` ([#3889](https://github.com/Syynth/brink/pull/3889))
+- *(analyzer)* a field of a value that isn't a struct is E185
+- *(analyzer)* name the mistake when a local is used where it isn't visible
+- *(analyzer)* report unknown type names wherever a type is written
+- *(ir)* refuse a lambda's changes to a captured variable
+- *(ir)* refuse a whole number that doesn't fit in 32 bits
+- *(analyzer)* a story's files share the temps outside its knots
+- *(ir)* a line's text doesn't end in spaces
+- *(ir)* included files play where their INCLUDE stands
+- *(ir)* the story goes past deeper choices right under a gather
+- *(syntax)* an INCLUDE can stand in a knot or a block
+- *(syntax)* declarations inside blocks, and EXTERNAL inside a knot
+- *(ir)* give alternatives in choice text ids of their own
+- *(ir)* go on after choices under a labelled gather
+- *(ir)* a gather after a labelled gather keeps the label
+- *(ir)* keep the choices in a block without branches
+- *(ir)* lower every divert at the end of a line
+- *(syntax)* a LIST can go on over several lines
+- *(ir)* keep the space between an escape and glue
+- *(ir)* keep the space between glue and a tag
+- *(respell)* write the tags of choices, and the braces of an empty else
+- *(ink)* keep tags on choices without text, and match ink on empty ones
+- *(runtime)* give tags before a stop a step of their own
+- *(ir)* keep a branch's leading space out of its line's entry
+- *(syntax)* take any escaped character in an ink string as it is
+- *(ir)* put ink's space between text and a divert
+- *(ir)* make a space alone a spring, not a line
+- *(respell)* escape a `}` in text converted from ink
+- *(native)* end a tag at a divert
+- *(native)* keep the tags of a choice line
+- *(native)* a one-line `{…}` is part of its line, at its start too
+- *(hir)* don't print the rest of a line its branch has left
+- *(hir)* print the rest of a line after the tunnel its branch calls
+- *(hir)* end a line after the tunnel or thread it calls
+- *(ink)* read a tag after text in a multi-line block as a tag
+- *(ink)* end a tag where ink does, and follow a divert after it
+- *(ink)* drop the # from a tag that follows a value
+- *(syntax)* let a backslash escape a character in a tag
+- *(hir)* keep the text on the line of a multi-line block
+- keep the space next to a value in ink text
+- *(hir)* keep a conditional or sequence inside an ink string
+- a VAR or CONST value the compiler can't work out is an error
+- `->-> t(y)` passes y by reference when t asks for it
+- divert to a target held in a variable
+- *(ir)* shift positions inside struct and map literals
+- *(ir)* refuse a local that has no slot instead of emitting a broken read
+- *(ir)* give an early field access on a classic temp its real slot
+
+### Other
+
+- Merge remote-tracking branch 'origin/main' into claude/dazzling-bell-u8ycny
+- Merge remote-tracking branch 'origin/main' into claude/dazzling-bell-u8ycny
+- what ends a block that is never closed
+- Merge remote-tracking branch 'origin/main' into claude/dazzling-bell-u8ycny
+- Merge pull request #3948 from Syynth/claude/quirky-albattani-d53an4
+- gather the project's rules into brink-environment
+- Merge branch 'claude/ink-layout' into claude/ink-shuffle-seeds
+- Merge remote-tracking branch 'origin/main' into claude/ink-layout
+- Merge remote-tracking branch 'origin/main' into claude/dazzling-bell-u8ycny
+- which names a file can see, and what a list type is (#3917, #1967, #3915)
+- words as names, and leftovers on a `~` line ([#3911](https://github.com/Syynth/brink/pull/3911))
+- update what the new visit rule and format version change ([#3900](https://github.com/Syynth/brink/pull/3900))
+- Merge pull request #3892 from Syynth/claude/ink-operators-and-tunnel-diverts
+- *(analyzer)* the caller passes in the words for messages
+- *(ir)* the frontend says what a bare function name means
+- Merge branch 'main' into claude/quirky-albattani-d53an4
+- Merge branch 'main' into claude/dazzling-bell-u8ycny
+- Merge pull request #3862 from Syynth/claude/quirky-albattani-d53an4
+- decide which checks a file gets in one place
+- keep the functions this batch touched within the length limit
+- plain string literals for the E024 and E030 explanations
+- strict typing covers content before a file's first knot
+- repeat the DefaultHasher ban in every crate-local clippy.toml ([#3740](https://github.com/Syynth/brink/pull/3740))
+- mint every DefinitionId through IdHasher ([#3740](https://github.com/Syynth/brink/pull/3740))
+- semantic tokens: an INCLUDE path is one string ([#3732](https://github.com/Syynth/brink/pull/3732))
+- Replace names lifted from a private project in fixtures and docs with invented ones
+- compile each crate's integration tests as one binary
+- bump the pinned toolchain to Rust 1.100.0
+- Merge remote-tracking branch 'origin/main' into bronch/gpui-argument-values
+- register struct references nested in generic and fn types ([#2992](https://github.com/Syynth/brink/pull/2992))
+- E074's postfix refusal points at `+= 1` ([#2905](https://github.com/Syynth/brink/pull/2905))
+- E159 for `@[element(claims = …)]` points at `@[convention]` ([#2181](https://github.com/Syynth/brink/pull/2181))
+- a declined attach claim reports only its decline ([#2399](https://github.com/Syynth/brink/pull/2399))
+- check host-manifest regex constraints ([#3683](https://github.com/Syynth/brink/pull/3683))
+- spell the option type `Option<T>` ([#2813](https://github.com/Syynth/brink/pull/2813))
+- await liveness sees a choice's `as` binding ([#2120](https://github.com/Syynth/brink/pull/2120))
+- E197, inklecate's "Blank choice" warning ([#3480](https://github.com/Syynth/brink/pull/3480))
+- a choice line's divert runs before its newline in every form ([#3698](https://github.com/Syynth/brink/pull/3698))
+- keep the parentheses precedence needs, spell not as ! (#3518, #3516, #3515)
+- text split only by an elided comment stays one part ([#2975](https://github.com/Syynth/brink/pull/2975))
+- E196 refuses built-in calls inklecate refuses (#3363, #3364)
+- a shuffle once keeps its surrounding text after exhaustion ([#3413](https://github.com/Syynth/brink/pull/3413))
+- keep a mid-line glue that can reach the line before ([#3695](https://github.com/Syynth/brink/pull/3695))
+- an empty then-branch with a lone - else: is an if, not a switch ([#3510](https://github.com/Syynth/brink/pull/3510))
+- bump the pinned toolchain to Rust 1.99.0 ([#3620](https://github.com/Syynth/brink/pull/3620))
+
 ## [0.0.17](https://github.com/Syynth/brink/compare/brink-ir-v0.0.16...brink-ir-v0.0.17) - 2026-09-12
 
 ### Added

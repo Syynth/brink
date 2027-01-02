@@ -7,6 +7,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.18](https://github.com/Syynth/brink/compare/brink-ide-v0.0.17...brink-ide-v0.0.18) - 2027-01-02
+
+### Added
+
+- warn about a multi-line block inside an ink tag (E204)
+- *(native)* always check .brink files strictly
+- *(syntax-native)* a flags item can have a value
+
+### Fixed
+
+- a setting removed from brink.toml stops applying
+- *(analyzer)* tell structs with the same name apart ([#3914](https://github.com/Syynth/brink/pull/3914))
+- *(codegen)* `<- x` starts a thread when `x` is a variable ([#3901](https://github.com/Syynth/brink/pull/3901))
+- *(analyzer)* a global that starts with a name has that value's type
+- keep the .brink library out of ink-only projects
+- *(ide)* hover and type hints know variables outside every knot
+- *(ide)* hover and type hints in a lambda show its own variables
+- *(ide)* make fix-all follow the project's lints, fix table and roots
+- *(db)* start INCLUDE paths at the main file's folder
+- *(analyzer)* a story's files share the temps outside its knots
+- *(ir)* included files play where their INCLUDE stands
+- *(ir)* keep the choices in a block without branches
+- *(syntax)* a LIST can go on over several lines
+- *(ink)* end a tag where ink does, and follow a divert after it
+- *(manifest)* warn about unknown keys in a host manifest
+- a VAR or CONST value the compiler can't work out is an error
+
+### Other
+
+- Merge remote-tracking branch 'origin/main' into claude/warn-block-inside-a-tag-17988622229317
+- Merge remote-tracking branch 'origin/main' into claude/dazzling-bell-u8ycny
+- work out the [dialogue] settings in brink-environment
+- gather the project's rules into brink-environment
+- Merge remote-tracking branch 'origin/main' into claude/dazzling-bell-u8ycny
+- Merge main and the crate split into the editor tools
+- Merge main into the crate split
+- *(ir)* files no longer say which language they came from
+- *(db)* the project's settings live in brink-db
+- Merge branch 'main' into claude/quirky-albattani-d53an4
+- Merge branch 'main' into claude/quirky-albattani-d53an4
+- make E063 an error instead of asking the typing policy
+- Merge pull request #3862 from Syynth/claude/quirky-albattani-d53an4
+- decide which checks a file gets in one place
+- completions are narrowed to what was typed and ranked
+- INCLUDE completes the file to include ([#3731](https://github.com/Syynth/brink/pull/3731))
+- semantic tokens: an INCLUDE path is one string ([#3732](https://github.com/Syynth/brink/pull/3732))
+- Replace names lifted from a private project in fixtures and docs with invented ones
+- compile each crate's integration tests as one binary
+- bump the pinned toolchain to Rust 1.100.0
+- Merge remote-tracking branch 'origin/main' into bronch/gpui-argument-values
+- register struct references nested in generic and fn types ([#2992](https://github.com/Syynth/brink/pull/2992))
+- workspace symbols come back in source order ([#2208](https://github.com/Syynth/brink/pull/2208))
+- a `#@module` header no longer hides the INCLUDE block ([#3465](https://github.com/Syynth/brink/pull/3465))
+- E197, inklecate's "Blank choice" warning ([#3480](https://github.com/Syynth/brink/pull/3480))
+- web/desktop Player: draw a [cast] speaker in the cast colour
+- host manifest in the studio session: a config slot beside the registered one
+- bump the pinned toolchain to Rust 1.99.0 ([#3620](https://github.com/Syynth/brink/pull/3620))
+
 ## [0.0.17](https://github.com/Syynth/brink/compare/brink-ide-v0.0.16...brink-ide-v0.0.17) - 2026-09-12
 
 ### Added
