@@ -230,13 +230,18 @@ fn native_module_path_in(roots: &[&str], relative_path: &str) -> String {
 ///
 /// Returns the [`ModuleMap`] consumed by
 /// [`brink_analyzer::symbol_index_with_modules`] and any collision
-/// diagnostics. Deterministic: inputs are processed in `FileId` order and
-/// INCLUDE inheritance propagates first-declared-parent-wins along a
-/// bounded fixpoint (at most one pass per file).
+/// diagnostics. Where several files could decide something, the first of `inputs`
+/// does: a caller that passes them by path gets the same answer whichever order
+/// they were opened in. INCLUDE inheritance propagates first-declared-parent-wins
+/// along a bounded fixpoint (at most one pass per file).
 pub fn resolve_modules(
     inputs: &[FileModuleInput],
     graph: &IncludeGraph,
 ) -> (ModuleMap, Vec<Diagnostic>) {
+    let position: BTreeMap<FileId, usize> = (inputs.iter().enumerate())
+        .map(|(at, input)| (input.file, at))
+        .collect();
+
     // Seed: a declared file is fixed; an undeclared file starts as its
     // stem-module (subject to INCLUDE inheritance below).
     let mut resolved: BTreeMap<FileId, ResolvedModule> = BTreeMap::new();
@@ -256,8 +261,8 @@ pub fn resolve_modules(
         resolved.insert(input.file, module);
     }
 
-    // INCLUDE inheritance: an undeclared file inherits the first (in
-    // `FileId` order) of its includers whose resolved module is declared.
+    // INCLUDE inheritance: an undeclared file inherits the first (in the
+    // order of `inputs`) of its includers whose resolved module is declared.
     // Bounded by the file count — a declared module propagates at most one
     // hop per pass down an include chain, so `inputs.len()` passes suffice
     // and the loop can never run unbounded (guard-against-growth rule).
@@ -271,7 +276,7 @@ pub fn resolve_modules(
                 continue; // already inherited a declared module.
             }
             let mut parents: Vec<FileId> = graph.included_by(input.file).to_vec();
-            parents.sort_unstable();
+            parents.sort_unstable_by_key(|parent| position.get(parent));
             for parent in parents {
                 if let Some(parent_module) = resolved.get(&parent)
                     && parent_module.declared
@@ -293,13 +298,13 @@ pub fn resolve_modules(
     // `#@module(name)` — the merge case, not INCLUDE, which already
     // propagates the whole `ResolvedModule` including `was` above) applies
     // to the whole module. Aggregate by name so every file sees it
-    // regardless of which file declared the directive. Deterministic:
-    // `resolved` is a `BTreeMap<FileId, _>`, so `.values()` iterates in
-    // `FileId` order — the first file (in that order) with a `was` for a
-    // given module name wins if more than one disagrees (undiagnosed edge
-    // case, same "first wins" discipline INCLUDE inheritance already uses).
+    // regardless of which file declared the directive. The first file (in the
+    // order of `inputs`) with a `was` for a given module name wins if more
+    // than one disagrees (undiagnosed edge case, same "first wins" discipline
+    // INCLUDE inheritance already uses).
     let mut was_by_name: BTreeMap<String, String> = BTreeMap::new();
-    for module in resolved.values() {
+    for input in inputs {
+        let module = &resolved[&input.file];
         if module.declared
             && let Some(was) = &module.was
         {

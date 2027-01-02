@@ -198,11 +198,8 @@ impl ProjectDb {
         self.id_to_path.insert(id, path.to_string());
         self.files.insert(id, file);
 
-        // A reinstated `FileId` can be smaller than later-minted ids, so a
-        // plain push would break the list's `FileId` ordering — insert at
-        // the sorted position instead.
         let mut list = self.project.files(&self.salsa).clone();
-        let pos = list.partition_point(|f| f.file_id(&self.salsa).0 < id.0);
+        let pos = list.partition_point(|f| f.path(&self.salsa).as_str() < path);
         list.insert(pos, file);
         self.project.set_files(&mut self.salsa).to(list);
 
@@ -1646,7 +1643,7 @@ mod remove_readd_tests {
         let c = db.set_file("c.ink", "== kc ==\ntext\n".to_owned());
         assert_eq!(c, FileId(2));
 
-        // The project file list stays sorted by FileId even though the
+        // `file_ids` is sorted by FileId even though the
         // reinstated id (0) is smaller than the ids minted after it.
         let ids: Vec<FileId> = db.file_ids().collect();
         assert_eq!(ids, vec![a, b, c]);
@@ -1708,6 +1705,49 @@ mod remove_readd_tests {
             "a removed INCLUDE target must diagnose exactly like a missing one"
         );
         assert_eq!(
+    fn db_with(files: [(&str, &str); 3]) -> ProjectDb {
+        let mut db = ProjectDb::new();
+        for (path, text) in files {
+            db.set_file(path, text.to_owned());
+        }
+        db
+    }
+
+    #[test]
+    fn the_order_of_adding_files_does_not_change_the_story() {
+        let mut files = [
+            ("a.brink", "pub flow a() {\n  A.\n  -> END\n}\n"),
+            ("b.brink", "pub flow b() {\n  B.\n  -> END\n}\n"),
+            ("main.brink", "flow main() {\n  Hi.\n  -> END\n}\n"),
+        ];
+        let story = |files| {
+            let mut db = db_with(files);
+            db.set_entry("main.brink");
+            db.story_data().and_then(|product| product.story.clone())
+        };
+        let expected = story(files);
+        assert!(expected.is_some());
+        files.reverse();
+        assert_eq!(story(files), expected);
+    }
+
+    #[test]
+    fn the_order_of_adding_files_does_not_change_the_module() {
+        let mut files = [
+            ("one.ink", "#@module(one)\nINCLUDE shop.ink\n"),
+            ("two.ink", "#@module(two)\nINCLUDE shop.ink\n"),
+            ("shop.ink", "=== shop ===\nClosed.\n-> END\n"),
+        ];
+        let module = |files| {
+            let db = db_with(files);
+            let shop = db.file_id("shop.ink").expect("just added");
+            db.module_map()[&shop].name.clone()
+        };
+        assert_eq!(module(files), "one");
+        files.reverse();
+        assert_eq!(module(files), "one");
+    }
+
             removed.story_data().map(|p| p.errors.clone()),
             fresh.story_data().map(|p| p.errors.clone()),
         );
