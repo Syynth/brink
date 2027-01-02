@@ -30,21 +30,13 @@
 //! ceiling relationship lives, so this module never re-derives the
 //! intersection itself.
 //!
-//! **`fix_all` is side-effect-free from outside.** Re-analysis is a mutation
-//! (§5, "as built"), so the loop necessarily rewrites the session's own
-//! sources round over round — but the sources are **restored** before this
-//! returns, and the report carries `files` instead: every path whose text
-//! changed, with its full new source. That keeps the wasm API the same shape
-//! as `apply_fix` ("compute the sources to write; the caller applies through
-//! its own seam"), and it is load-bearing rather than cosmetic: the studio's
-//! apply seam snapshots each file for undo *as it writes*, so a session left
-//! holding the fixed text would snapshot the fixed text and make Undo a
-//! no-op.
-
-use std::collections::BTreeMap;
+//! **`fix_all` changes nothing.** The report has the new text of every file that
+//! changes, like `apply_fix`, and the caller applies it. The studio keeps each
+//! file's text for undo *as it writes*, so this session may not have the fixed
+//! text by then.
 
 use brink_ide::fix::{Applicability, FixCx, FixPolicy, Select, collect, fix_all};
-use brink_ir::{DiagnosticCode, FileId, suppressions::apply_suppressions};
+use brink_ir::{DiagnosticCode, suppressions::apply_suppressions};
 use brink_project_config::FixPolicy as ConfigFixPolicy;
 use wasm_bindgen::prelude::*;
 
@@ -229,15 +221,6 @@ impl EditorSession {
         }
         out
     }
-
-    /// Every loaded file's source, as the before-picture `fix_all` is diffed
-    /// against. `BTreeMap` so the resulting write list is deterministic.
-    fn source_snapshot(&self) -> BTreeMap<FileId, String> {
-        let db = self.session.db();
-        db.file_ids()
-            .filter_map(|id| Some((id, db.source(id)?.to_owned())))
-            .collect()
-    }
 }
 
 #[wasm_bindgen]
@@ -277,64 +260,27 @@ impl EditorSession {
     /// Run the batch to a fixpoint (`docs/autofix-spec.md` §5) and return the
     /// `Report` as JSON, plus every file whose text changed.
     ///
-    /// The session is left exactly as it was found — the loop's intermediate
-    /// rewrites are rolled back before this returns. The host owns the write:
-    /// push each `files` entry through its own apply seam, the same way
-    /// [`apply_fix`](Self::apply_fix)'s result is applied. See this module's
-    /// doc for why the rollback is load-bearing.
-    pub fn fix_all(&mut self, select_json: &str) -> String {
+    /// Nothing changes yet. The host owns the write: push each `files` entry
+    /// through its own apply seam, the same way [`apply_fix`](Self::apply_fix)'s
+    /// result is applied.
+    pub fn fix_all(&self, select_json: &str) -> String {
         let (select, policy) = match self.parse_fix_request(select_json) {
             FixRequest::Run(select, policy) => (select, policy),
             FixRequest::NothingAdmitted => return empty_report(None),
             FixRequest::Invalid(why) => return empty_report(Some(why.to_owned())),
         };
-        let before = self.source_snapshot();
-        let report = fix_all(
-            &mut self.session,
-            &select,
-            &policy,
-            brink_ide::fix::DEFAULT_MAX_ROUNDS,
-        );
-
-        // Everything read off the post-loop session happens here, while the
-        // borrow is alive; the rollback below needs `&mut self.session`.
-        let (applied, remaining, files, rollback) = {
-            let db = self.session.db();
-            let site = |s: &brink_ide::fix::FixSite| FixSiteJs {
-                code: s.code.as_str().to_owned(),
-                path: db.file_path(s.file).unwrap_or_default().to_owned(),
-            };
-            let mut files = Vec::new();
-            let mut rollback = Vec::new();
-            for (id, old) in &before {
-                let (Some(now), Some(path)) = (db.source(*id), db.file_path(*id)) else {
-                    continue;
-                };
-                if now != old {
-                    files.push(FixFileJs {
-                        path: path.to_owned(),
-                        new_source: now.to_owned(),
-                    });
-                    rollback.push((path.to_owned(), old.clone()));
-                }
-            }
-            (
-                report.applied.iter().map(site).collect::<Vec<_>>(),
-                report.remaining.iter().map(site).collect::<Vec<_>>(),
-                files,
-                rollback,
-            )
+        let db = self.session.db();
+        let report = fix_all(db, &select, &policy, brink_ide::fix::DEFAULT_MAX_ROUNDS);
+        // The fixed project's files have the same ids as this one's.
+        let site = |s: &brink_ide::fix::FixSite| FixSiteJs {
+            code: s.code.as_str().to_owned(),
+            path: db.file_path(s.file).unwrap_or_default().to_owned(),
         };
-
-        // Roll the session back to what the caller handed us. `before` is a
-        // snapshot of every loaded file, so this covers a file an edit landed
-        // in that the selection never named (§4).
-        if !rollback.is_empty() {
-            for (path, source) in rollback {
-                self.session.update_source(&path, source);
-            }
-            self.session.refresh_analysis();
-        }
+        let applied = report.applied.iter().map(site).collect();
+        let remaining = report.remaining.iter().map(site).collect();
+        let files = (report.files.into_iter())
+            .map(|(path, new_source)| FixFileJs { path, new_source })
+            .collect();
 
         let js = FixReportJs {
             applied,
@@ -575,7 +521,7 @@ flow start() {
     /// no file, so a fix-on-save hook can run unconditionally.
     #[test]
     fn fix_all_with_nothing_admitted_writes_nothing() {
-        let mut session = session();
+        let session = session();
         let report = parse(&session.fix_all("{}"));
         assert_eq!(report["rounds"], 0, "{report:?}");
         assert_eq!(report["files"].as_array().expect("files").len(), 0);
@@ -1094,7 +1040,7 @@ You haggle over the price of a lantern.
     /// of the editor.
     #[test]
     fn fix_all_safe_rewrites_the_three_files_and_leaves_the_rest() {
-        let mut session = fixture(BRINK_TOML);
+        let session = fixture(BRINK_TOML);
         let report: serde_json::Value =
             serde_json::from_str(&session.fix_all(r#"{"tiers":["safe"]}"#)).expect("JSON");
         assert_eq!(report.get("error"), None, "{report:?}");
@@ -1219,7 +1165,7 @@ This line can never be reached.
     /// it was asked for, and applies nothing at "off".
     #[test]
     fn fix_on_save_is_per_file_and_respects_the_ceiling() {
-        let mut session = fixture(BRINK_TOML);
+        let session = fixture(BRINK_TOML);
 
         let off: serde_json::Value =
             serde_json::from_str(&session.fix_all(r#"{"path":"prologue.ink","ceiling":"off"}"#))

@@ -2480,7 +2480,7 @@ mod tests {
             let shown: Vec<_> = rows.into_iter().flatten().map(|d| d.severity).collect();
             assert_eq!(shown, severities, "{level}");
             assert_eq!(crate::fixes::offers(&session).batchable, fixes, "{level}");
-            let report = crate::fixes::fix_all(&mut session, &FixScope::Project);
+            let report = crate::fixes::fix_all(&session, &FixScope::Project);
             assert_eq!(report.map(|r| r.applied), Some(fixes), "{level}");
         }
     }
@@ -2505,8 +2505,8 @@ mod tests {
             report.files,
             vec![("test.ink".to_owned(), FIXED.to_owned())]
         );
-        // Rolled back: the host owns the write, and its undo must not
-        // snapshot the fixed text.
+        // The host owns the write, and its undo must not snapshot the fixed
+        // text.
         let id = session.file_id("test.ink").expect("held");
         assert_eq!(session.source(id), Some(FIXABLE));
         // A file scope naming an unknown file is Unavailable, not a panic.

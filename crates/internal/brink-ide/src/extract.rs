@@ -19,8 +19,7 @@ use brink_ir::source_tools::{Body, CallForm, Cut, Declaration, DeclarationKind, 
 use brink_ir::{Choice, Content, Divert, HirFile, Knot, LambdaExpr, Provenance, Return, Stmt};
 use rowan::{TextRange, TextSize};
 
-use crate::language::source_tools;
-use crate::session::IdeSession;
+use crate::declarations::OpenFile;
 use crate::structural_result::{StructuralResult, gate_with_source};
 
 /// Errors that can occur while computing an extract op.
@@ -53,20 +52,19 @@ pub enum ExtractError {
 /// Extract the selected lines into a new knot or flow, and go to it in their place.
 /// The story comes back, unless the lines end with a divert.
 ///
-/// `path` names the file; `start`/`end` are byte offsets into its source; `name`
+/// `start`/`end` are byte offsets into the source of `file`; `name`
 /// is the new knot's name. Returns the rewritten source plus the breakage the
-/// extraction introduces (per the #316 gate). The session is not mutated.
+/// extraction introduces (per the #316 gate). Nothing is changed yet.
 ///
 /// # Errors
 /// See [`ExtractError`].
 pub fn extract_to_knot(
-    session: &IdeSession,
-    path: &str,
+    file: OpenFile<'_>,
     start: usize,
     end: usize,
     name: &str,
 ) -> Result<StructuralResult, ExtractError> {
-    extract(session, path, (start, end), name, DeclarationKind::Knot)
+    extract(file, (start, end), name, DeclarationKind::Knot)
 }
 
 /// Extract the selected lines into a new function, and call it in their place.
@@ -75,28 +73,25 @@ pub fn extract_to_knot(
 /// # Errors
 /// See [`ExtractError`].
 pub fn extract_to_function(
-    session: &IdeSession,
-    path: &str,
+    file: OpenFile<'_>,
     start: usize,
     end: usize,
     name: &str,
 ) -> Result<StructuralResult, ExtractError> {
-    extract(session, path, (start, end), name, DeclarationKind::Function)
+    extract(file, (start, end), name, DeclarationKind::Function)
 }
 
 fn extract(
-    session: &IdeSession,
-    path: &str,
+    file: OpenFile<'_>,
     (start, end): (usize, usize),
     name: &str,
     kind: DeclarationKind,
 ) -> Result<StructuralResult, ExtractError> {
-    let db = session.db();
-    let file = session.file_id(path).ok_or(ExtractError::FileNotFound)?;
-    let source = session.source(file).ok_or(ExtractError::FileNotFound)?;
-    let tree = db.syntax_tree(file).ok_or(ExtractError::FileNotFound)?;
-    let hir = db.hir(file).ok_or(ExtractError::FileNotFound)?;
-    let tools = source_tools(path);
+    let (db, id) = (file.db, file.file);
+    let source = db.source(id).ok_or(ExtractError::FileNotFound)?;
+    let tree = db.syntax_tree(id).ok_or(ExtractError::FileNotFound)?;
+    let hir = db.hir(id).ok_or(ExtractError::FileNotFound)?;
+    let tools = file.tools();
 
     if !is_valid_name(name) {
         return Err(ExtractError::InvalidName(name.to_owned()));
@@ -163,10 +158,10 @@ fn extract(
         name,
         lines: &moved,
         body,
-        indent: &brink_project_config::indent_unit(session.project_settings().indent),
+        indent: &file.indent_unit(),
     }));
 
-    let introduced = gate_with_source(session, path, &new_source, &[]);
+    let introduced = gate_with_source(db, file.path(), &new_source, &[]);
     Ok(StructuralResult {
         new_source: Some(new_source),
         cross_file_edits: Vec::new(),
@@ -381,7 +376,13 @@ mod tests {
         let s = session(src);
         let start = line_start(src, "Hello there.");
         let end = line_start(src, "-> END");
-        let r = extract_to_knot(&s, "main.ink", start, end, "greeting").expect("extract");
+        let r = extract_to_knot(
+            s.open_file("main.ink").expect("there"),
+            start,
+            end,
+            "greeting",
+        )
+        .expect("extract");
         let out = r.new_source.as_deref().expect("new_source");
 
         // A new top-level knot holds the extracted content.
@@ -418,7 +419,8 @@ mod tests {
         let s = session(src);
         let start = line_start(src, "A\n");
         let end = line_start(src, "-> END");
-        let r = extract_to_knot(&s, "main.ink", start, end, "body").expect("extract");
+        let r = extract_to_knot(s.open_file("main.ink").expect("there"), start, end, "body")
+            .expect("extract");
         let out = r.new_source.as_deref().expect("new_source");
 
         let before = run_story(src);
@@ -436,7 +438,8 @@ mod tests {
         let s = session(src);
         let start = line_start(src, "{2 + 3}");
         let end = line_start(src, "-> END");
-        let r = extract_to_function(&s, "main.ink", start, end, "calc").expect("extract");
+        let r = extract_to_function(s.open_file("main.ink").expect("there"), start, end, "calc")
+            .expect("extract");
         let out = r.new_source.as_deref().expect("new_source");
         assert!(
             out.contains("=== function calc() ==="),
@@ -452,7 +455,13 @@ mod tests {
         let s = session(src);
         let start = line_start(src, "~ x = 1");
         let end = line_start(src, "-> END");
-        let r = extract_to_function(&s, "main.ink", start, end, "mutate").expect("extract");
+        let r = extract_to_function(
+            s.open_file("main.ink").expect("there"),
+            start,
+            end,
+            "mutate",
+        )
+        .expect("extract");
         let out = r.new_source.as_deref().expect("new_source");
         assert!(
             out.contains("=== function mutate() ==="),
@@ -469,7 +478,13 @@ mod tests {
         let s = session(src);
         let start = line_start(src, "{count}");
         let end = line_start(src, "-> END");
-        let r = extract_to_knot(&s, "main.ink", start, end, "shower").expect("extract");
+        let r = extract_to_knot(
+            s.open_file("main.ink").expect("there"),
+            start,
+            end,
+            "shower",
+        )
+        .expect("extract");
         assert!(
             !r.safe,
             "extracting a line that references an enclosing temp is unsafe: {:?}",
@@ -489,7 +504,7 @@ mod tests {
         // Selection spanning from a's content through b's header.
         let start = line_start(src, "Content.");
         let end = line_start(src, "-> END");
-        let r = extract_to_knot(&s, "main.ink", start, end, "x");
+        let r = extract_to_knot(s.open_file("main.ink").expect("there"), start, end, "x");
         assert!(matches!(
             r,
             Err(super::ExtractError::Cut(super::Cut::Header))
@@ -502,7 +517,7 @@ mod tests {
         let s = session(src);
         let start = line_start(src, "Content.");
         let end = line_start(src, "-> END\n=== taken");
-        let r = extract_to_knot(&s, "main.ink", start, end, "taken");
+        let r = extract_to_knot(s.open_file("main.ink").expect("there"), start, end, "taken");
         assert!(matches!(r, Err(super::ExtractError::NameCollision(_))));
     }
 
@@ -515,7 +530,7 @@ mod tests {
         let s = session(src);
         let start = line_start(src, "Content.");
         let end = line_start(src, "-> END");
-        let r = extract_to_knot(&s, "main.ink", start, end, "foo");
+        let r = extract_to_knot(s.open_file("main.ink").expect("there"), start, end, "foo");
         assert!(matches!(r, Err(super::ExtractError::VarCollision(_))));
     }
 
@@ -526,7 +541,7 @@ mod tests {
         let s = session(src);
         let start = line_start(src, "{2 + 3}");
         let end = line_start(src, "-> END");
-        let r = extract_to_function(&s, "main.ink", start, end, "foo");
+        let r = extract_to_function(s.open_file("main.ink").expect("there"), start, end, "foo");
         assert!(matches!(r, Err(super::ExtractError::VarCollision(_))));
     }
 
@@ -536,7 +551,7 @@ mod tests {
         let s = session(src_const);
         let start = line_start(src_const, "{2 + 3}");
         let end = line_start(src_const, "-> END");
-        let r = extract_to_function(&s, "main.ink", start, end, "bar");
+        let r = extract_to_function(s.open_file("main.ink").expect("there"), start, end, "bar");
         assert!(
             matches!(r, Err(super::ExtractError::VarCollision(_))),
             "const collision"
@@ -546,7 +561,7 @@ mod tests {
         let s = session(src_list);
         let start = line_start(src_list, "{2 + 3}");
         let end = line_start(src_list, "-> END");
-        let r = extract_to_function(&s, "main.ink", start, end, "baz");
+        let r = extract_to_function(s.open_file("main.ink").expect("there"), start, end, "baz");
         assert!(
             matches!(r, Err(super::ExtractError::VarCollision(_))),
             "list collision"
@@ -561,14 +576,14 @@ mod tests {
         let s = session(src);
         let start = line_start(src, "Hi.");
         let end = line_start(src, "=== other ===");
-        let r = extract_to_function(&s, "main.ink", start, end, "f");
+        let r = extract_to_function(s.open_file("main.ink").expect("there"), start, end, "f");
         assert!(
             matches!(r, Err(super::ExtractError::IllegalFunctionBody)),
             "divert in function body rejected: {:?}",
             r.as_ref().err()
         );
         // extract_to_knot has no such restriction — the same selection is fine.
-        let k = extract_to_knot(&s, "main.ink", start, end, "f");
+        let k = extract_to_knot(s.open_file("main.ink").expect("there"), start, end, "f");
         assert!(k.is_ok(), "knot extraction allows diverts");
     }
 
@@ -578,7 +593,7 @@ mod tests {
         let s = session(src);
         let start = line_start(src, "* [Go]");
         let end = line_start(src, "-> END");
-        let r = extract_to_function(&s, "main.ink", start, end, "f");
+        let r = extract_to_function(s.open_file("main.ink").expect("there"), start, end, "f");
         assert!(
             matches!(r, Err(super::ExtractError::IllegalFunctionBody)),
             "choice/gather in function body rejected"
@@ -590,7 +605,7 @@ mod tests {
         let src = "=== start ===\nContent.\n-> END\n";
         let s = session(src);
         let at = line_start(src, "Content.");
-        let r = extract_to_knot(&s, "main.ink", at, at, "x");
+        let r = extract_to_knot(s.open_file("main.ink").expect("there"), at, at, "x");
         assert!(matches!(r, Err(super::ExtractError::EmptySelection)));
     }
 
@@ -601,7 +616,8 @@ mod tests {
         let s = session(src);
         let start = line_start(src, "* [Go]");
         let end = line_start(src, "-> END");
-        let r = extract_to_knot(&s, "main.ink", start, end, "menu").expect("extract");
+        let r = extract_to_knot(s.open_file("main.ink").expect("there"), start, end, "menu")
+            .expect("extract");
         let out = r.new_source.as_deref().expect("new_source");
         assert!(out.contains("* [Go] You went."), "choice preserved: {out}");
         assert!(out.contains("- End of options."), "gather preserved: {out}");
@@ -633,7 +649,12 @@ mod tests {
         let end = src.rfind('|').expect("an end") - 1;
         let mut s = IdeSession::new();
         s.update_and_analyze(path, src.replace('|', ""));
-        super::extract(&s, path, (start, end), "lifted", kind)
+        super::extract(
+            s.open_file(path).expect("there"),
+            (start, end),
+            "lifted",
+            kind,
+        )
     }
 
     /// Extract, and check that the story is safe, tells the same and looks right.
@@ -771,7 +792,15 @@ mod tests {
         let mut s = IdeSession::new();
         s.update_and_analyze("story.brink", source);
         let end = end + "|q: int|".len() - 1;
-        assert!(extract_to_function(&s, "story.brink", start, end, "lifted").is_ok());
+        assert!(
+            extract_to_function(
+                s.open_file("story.brink").expect("there"),
+                start,
+                end,
+                "lifted"
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -785,8 +814,13 @@ mod tests {
         let src = "flow main() {\n  One.\n  -> END\n}\n";
         s.update_and_analyze("story.brink", src.to_owned());
         let start = line_start(src, "One.");
-        let result =
-            extract_to_knot(&s, "story.brink", start, start + 4, "while").expect("extracts");
+        let result = extract_to_knot(
+            s.open_file("story.brink").expect("there"),
+            start,
+            start + 4,
+            "while",
+        )
+        .expect("extracts");
         assert!(!result.safe);
     }
 

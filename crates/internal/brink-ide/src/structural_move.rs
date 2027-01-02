@@ -9,7 +9,7 @@ use brink_ir::{FileId, SymbolKind};
 use rowan::{TextRange, TextSize};
 
 use crate::declarations::{Declared, OpenFile, find, knot_at};
-use crate::rename::FileEdit;
+use crate::file_edit::FileEdit;
 use crate::structural_result::StructuralResult;
 
 /// Errors that can occur during structural move operations.
@@ -1295,7 +1295,7 @@ Dest.
         let result = result.unwrap();
         let source = result.new_source.unwrap();
         let introduced = crate::structural_result::gate_with_source(
-            session,
+            session.db(),
             open(session).path(),
             &source,
             &result.cross_file_edits,

@@ -49,24 +49,6 @@ struct CrossFileEditJs {
     new_source: String,
 }
 
-/// Apply non-overlapping byte-range edits to `src`. Edits are applied from the
-/// highest start offset down so earlier offsets stay valid; out-of-bounds or
-/// non-char-boundary edits are skipped (defensive — they should never occur).
-pub(crate) fn apply_edits(src: &str, mut edits: Vec<(usize, usize, String)>) -> String {
-    edits.sort_by_key(|e| std::cmp::Reverse(e.0));
-    let mut out = src.to_owned();
-    for (start, end, text) in edits {
-        if start <= end
-            && end <= out.len()
-            && out.is_char_boundary(start)
-            && out.is_char_boundary(end)
-        {
-            out.replace_range(start..end, &text);
-        }
-    }
-    out
-}
-
 /// One entry in a structural op's breakage report.
 #[derive(Serialize)]
 struct RenameDiagJs {
@@ -99,40 +81,18 @@ fn diag_js(d: &brink_ide::structural_result::IntroducedDiagnostic) -> RenameDiag
     }
 }
 
-/// Resolve a [`StructuralResult`](brink_ide::structural_result::StructuralResult)'s
-/// cross-file `FileEdit`s to full new file sources (applying each file's
-/// byte-range edits against its current source), excluding the primary `path`
-/// (already covered by `new_source`). Deterministic (BTreeMap-grouped).
-fn resolve_cross_file_edits(
+/// The whole new text of every file that `edits` change, except `path`, whose
+/// new text the result has already.
+fn cross_file_edits(
     session: &IdeSession,
-    result: &brink_ide::structural_result::StructuralResult,
-    path: &str,
+    edits: &[brink_ide::file_edit::FileEdit],
+    path: Option<&str>,
 ) -> Vec<CrossFileEditJs> {
-    let mut by_file: std::collections::BTreeMap<u32, Vec<(usize, usize, String)>> =
-        std::collections::BTreeMap::new();
-    for e in &result.cross_file_edits {
-        by_file.entry(e.file.0).or_default().push((
-            usize::from(e.range.start()),
-            usize::from(e.range.end()),
-            e.new_text.clone(),
-        ));
-    }
-
-    let mut edits: Vec<CrossFileEditJs> = Vec::new();
-    for (file_raw, file_edits) in by_file {
-        let file_id = brink_ir::FileId(file_raw);
-        let (Some(src), Some(fpath)) = (session.source(file_id), session.file_path(file_id)) else {
-            continue;
-        };
-        if fpath == path {
-            continue;
-        }
-        edits.push(CrossFileEditJs {
-            path: fpath.to_owned(),
-            new_source: apply_edits(src, file_edits),
-        });
-    }
-    edits
+    brink_ide::file_edit::edited_files(session.db(), edits)
+        .into_iter()
+        .filter(|(edited, _)| Some(edited.as_str()) != path)
+        .map(|(path, new_source)| CrossFileEditJs { path, new_source })
+        .collect()
 }
 
 /// Serialize a fully-formed [`StructuralResult`](brink_ide::structural_result::StructuralResult)
@@ -143,7 +103,7 @@ pub(crate) fn structural_result_json(
     result: &brink_ide::structural_result::StructuralResult,
     path: &str,
 ) -> String {
-    let cross_file_edits = resolve_cross_file_edits(session, result, path);
+    let cross_file_edits = cross_file_edits(session, &result.cross_file_edits, Some(path));
     let introduced_diagnostics: Vec<RenameDiagJs> = result.introduced.iter().map(diag_js).collect();
     let resp = StructuralResultJs {
         ok: true,
@@ -168,7 +128,7 @@ pub(crate) fn gated_move_json(
 ) -> String {
     if let Some(new_source) = result.new_source.as_deref() {
         let introduced = brink_ide::structural_result::gate_with_source(
-            session,
+            session.db(),
             path,
             new_source,
             &result.cross_file_edits,
@@ -228,29 +188,7 @@ pub(crate) fn dir_move_result_json(
         })
         .collect();
 
-    // Inbound edits land in files outside the folder — resolve each to full
-    // source. Group by file id for determinism (BTreeMap), splice from the end.
-    let mut by_file: std::collections::BTreeMap<u32, Vec<(usize, usize, String)>> =
-        std::collections::BTreeMap::new();
-    for e in &result.cross_file_edits {
-        by_file.entry(e.file.0).or_default().push((
-            usize::from(e.range.start()),
-            usize::from(e.range.end()),
-            e.new_text.clone(),
-        ));
-    }
-    let mut cross_file_edits: Vec<CrossFileEditJs> = Vec::new();
-    for (file_raw, file_edits) in by_file {
-        let file_id = brink_ir::FileId(file_raw);
-        let (Some(src), Some(fpath)) = (session.source(file_id), session.file_path(file_id)) else {
-            continue;
-        };
-        cross_file_edits.push(CrossFileEditJs {
-            path: fpath.to_owned(),
-            new_source: apply_edits(src, file_edits),
-        });
-    }
-
+    let cross_file_edits = cross_file_edits(session, &result.cross_file_edits, None);
     let introduced_diagnostics: Vec<RenameDiagJs> = result.introduced.iter().map(diag_js).collect();
     let resp = DirMoveResultJs {
         ok: true,

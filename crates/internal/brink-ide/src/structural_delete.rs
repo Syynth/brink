@@ -7,25 +7,22 @@
 
 use rowan::TextRange;
 
-use crate::declarations::find;
-use crate::session::IdeSession;
+use crate::declarations::{OpenFile, find};
 use crate::structural_move::{MoveError, find_stitch};
 use crate::structural_result::{StructuralResult, gate_with_source};
 
-/// Delete a knot (`stitch` = `None`) or a stitch within a knot. The session isn't
-/// changed.
+/// Delete a knot (`stitch` = `None`) or a stitch within a knot. Nothing is
+/// changed yet.
 ///
 /// # Errors
 /// [`MoveError::SourceNotFound`] if the knot doesn't exist;
 /// [`MoveError::StitchNotFound`] if the named stitch doesn't exist in it;
 /// [`MoveError::Unmovable`] if what it owns isn't clear.
 pub fn delete_symbol(
-    session: &IdeSession,
-    path: &str,
+    file: OpenFile<'_>,
     knot: &str,
     stitch: Option<&str>,
 ) -> Result<StructuralResult, MoveError> {
-    let file = session.open_file(path).ok_or(MoveError::SourceNotFound)?;
     let knots = file.knots();
     let knot = find(&knots, knot).ok_or(MoveError::SourceNotFound)?;
     let item = match stitch {
@@ -41,7 +38,7 @@ pub fn delete_symbol(
     let mut new_source = file.source().to_owned();
     new_source.replace_range(std::ops::Range::<usize>::from(cut), "");
 
-    let introduced = gate_with_source(session, path, &new_source, &[]);
+    let introduced = gate_with_source(file.db, file.path(), &new_source, &[]);
     Ok(StructuralResult {
         new_source: Some(new_source),
         cross_file_edits: Vec::new(),
@@ -66,7 +63,7 @@ mod tests {
     #[test]
     fn delete_unreferenced_knot_is_safe() {
         let s = session(&[("main.ink", "=== a ===\n-> END\n=== b ===\n-> END\n")]);
-        let r = delete_symbol(&s, "main.ink", "b", None).unwrap();
+        let r = delete_symbol(s.open_file("main.ink").expect("there"), "b", None).unwrap();
         let out = r.new_source.as_deref().unwrap();
         assert!(!out.contains("=== b ==="), "b removed: {out}");
         assert!(out.contains("=== a ==="), "a kept: {out}");
@@ -85,7 +82,7 @@ mod tests {
             "main.ink",
             "=== start ===\n-> target\n=== target ===\n-> END\n",
         )]);
-        let r = delete_symbol(&s, "main.ink", "target", None).unwrap();
+        let r = delete_symbol(s.open_file("main.ink").expect("there"), "target", None).unwrap();
         assert!(!r.safe, "deleting a referenced knot is not safe");
         assert!(
             !r.introduced.is_empty(),
@@ -100,7 +97,7 @@ mod tests {
             ("main.ink", "INCLUDE lib.ink\n-> helper\n-> END\n"),
             ("lib.ink", "=== helper ===\n-> END\n"),
         ]);
-        let r = delete_symbol(&s, "lib.ink", "helper", None).unwrap();
+        let r = delete_symbol(s.open_file("lib.ink").expect("there"), "helper", None).unwrap();
         assert!(!r.safe, "a cross-file reference still dangles");
         assert!(
             !r.introduced.is_empty(),
@@ -115,7 +112,7 @@ mod tests {
             "main.ink",
             "=== k ===\n= alpha\nA.\n= beta\nB.\n= gamma\nG.\n",
         )]);
-        let r = delete_symbol(&s, "main.ink", "k", Some("beta")).unwrap();
+        let r = delete_symbol(s.open_file("main.ink").expect("there"), "k", Some("beta")).unwrap();
         let out = r.new_source.as_deref().unwrap();
         assert!(!out.contains("= beta"), "beta removed: {out}");
         assert!(out.contains("= alpha") && out.contains("= gamma"), "{out}");
@@ -127,7 +124,7 @@ mod tests {
             "main.ink",
             "=== outer ===\nIntro.\n= inner\nNested.\n=== other ===\n-> END\n",
         )]);
-        let r = delete_symbol(&s, "main.ink", "outer", None).unwrap();
+        let r = delete_symbol(s.open_file("main.ink").expect("there"), "outer", None).unwrap();
         let out = r.new_source.as_deref().unwrap();
         assert!(!out.contains("=== outer ==="), "knot removed: {out}");
         assert!(!out.contains("= inner"), "nested stitch removed too: {out}");
@@ -137,8 +134,10 @@ mod tests {
     #[test]
     fn delete_unknown_symbol_errors() {
         let s = session(&[("main.ink", "=== a ===\n-> END\n")]);
-        assert!(delete_symbol(&s, "main.ink", "ghost", None).is_err());
-        assert!(delete_symbol(&s, "main.ink", "a", Some("ghost")).is_err());
+        assert!(delete_symbol(s.open_file("main.ink").expect("there"), "ghost", None).is_err());
+        assert!(
+            delete_symbol(s.open_file("main.ink").expect("there"), "a", Some("ghost")).is_err()
+        );
     }
 
     fn introduced(r: &crate::structural_result::StructuralResult) -> Vec<&str> {
@@ -167,14 +166,15 @@ flow old() {
 const GOLD = 3
 ";
         let s = session(&[("main.brink", source)]);
-        let all = delete_symbol(&s, "main.brink", "old", None).unwrap();
+        let all = delete_symbol(s.open_file("main.brink").expect("there"), "old", None).unwrap();
         assert!(all.safe, "{:?}", introduced(&all));
         assert_eq!(
             all.new_source.unwrap(),
             "flow main() {\n  -> DONE\n}\n\nconst GOLD = 3\n"
         );
         for (name, left) in [("inner", "other"), ("other", "inner")] {
-            let one = delete_symbol(&s, "main.brink", "old", Some(name)).unwrap();
+            let one = delete_symbol(s.open_file("main.brink").expect("there"), "old", Some(name))
+                .unwrap();
             assert!(
                 one.new_source.as_deref().unwrap().contains(&format!(
                     "flow old() {{\n  flow {left}() {{\n    Hi.\n  }}\n}}\n"
@@ -187,7 +187,8 @@ const GOLD = 3
             "main.brink",
             "flow main() {\n  -> gone\n}\n\nflow gone() {\n  Hi.\n}\n",
         )]);
-        let gone = delete_symbol(&main, "main.brink", "gone", None).unwrap();
+        let gone =
+            delete_symbol(main.open_file("main.brink").expect("there"), "gone", None).unwrap();
         assert!(!gone.safe);
     }
 }

@@ -14,6 +14,7 @@ pub mod document;
 pub mod drafts;
 pub mod effects;
 pub mod extract;
+pub mod file_edit;
 pub mod file_rename;
 pub mod fix;
 pub mod fn_value_hover;

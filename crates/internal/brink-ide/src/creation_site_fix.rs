@@ -14,8 +14,8 @@ use brink_ir::{
 };
 use rowan::TextRange;
 
+use crate::file_edit::FileEdit;
 use crate::fix::{Applicability, Fix, FixCx, Fixer};
-use crate::rename::FileEdit;
 
 /// Takes out the arguments of a `#fn(…)` that its target has no parameters for.
 pub struct TrimFnLiteralArgsFixer;

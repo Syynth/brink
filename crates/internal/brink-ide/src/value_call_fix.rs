@@ -10,8 +10,8 @@ use brink_db::ProjectDb;
 use brink_ir::{Diagnostic, DiagnosticCode, SymbolKind};
 use rowan::TextRange;
 
+use crate::file_edit::FileEdit;
 use crate::fix::{Applicability, Fix, FixCx, Fixer};
-use crate::rename::FileEdit;
 
 /// Takes out the last arguments of a `call` or `bind`. They were ignored.
 pub struct ValueCallArityFixer;

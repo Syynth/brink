@@ -1889,29 +1889,6 @@ mod tests {
 
     // ── Cross-file structural-move edits (#12) ──────────────────────
 
-    use crate::editor_refactor::apply_edits;
-
-    #[test]
-    fn apply_edits_applies_descending_and_preserves_offsets() {
-        let src = "alpha beta gamma";
-        // Two edits given out of order; both must land correctly.
-        let out = apply_edits(
-            src,
-            vec![
-                (11, 16, "GAMMA".to_owned()), // gamma -> GAMMA
-                (0, 5, "ALPHA".to_owned()),   // alpha -> ALPHA
-            ],
-        );
-        assert_eq!(out, "ALPHA beta GAMMA");
-    }
-
-    #[test]
-    fn apply_edits_skips_out_of_bounds() {
-        let src = "short";
-        let out = apply_edits(src, vec![(0, 999, "x".to_owned())]);
-        assert_eq!(out, "short", "out-of-bounds edit is skipped, not panicking");
-    }
-
     #[test]
     fn cross_file_move_resolves_reference_edit_to_new_source() {
         // `other.ink` diverts into a stitch of `main.ink`; moving that stitch to

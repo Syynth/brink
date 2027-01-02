@@ -15,11 +15,11 @@
 //! with no discovered `brink.toml` is just the same load with an empty
 //! `ProjectConfig`.
 
-use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use brink_db::ProjectDb;
 use brink_environment::OptionOverrides;
 use brink_ide::LineIndex;
 use brink_ide::fix::policy::{FixMode, FixPolicy};
@@ -91,38 +91,19 @@ pub fn run(opts: &FixOpts) -> ExitCode {
 fn run_inner(opts: &FixOpts) -> Result<ExitCode, String> {
     let project = Project::load(&opts.path, &OptionOverrides::default(), &opts.includes)?;
     let policy = build_policy(&project.config(), opts.suggested.as_deref())?;
-    let mut session = project.ide_session();
-    let hidden = hidden_codes(session.lint_policy());
+    let hidden = hidden_codes(&project.db().analysis_options().lints);
     let select = build_select(&opts.code)?.excluding_codes(hidden);
-
-    // Snapshot every file's pre-fix source, so the diff/write path only
-    // touches what `fix_all` actually changed — the same "only the edited
-    // files" contract `Project::unified_diff`'s caller (`ide`'s own
-    // `Mode::Patch`) already keeps.
-    let tracked: Vec<(FileId, String)> = session
-        .db()
-        .file_ids()
-        .filter_map(|id| session.file_path(id).map(|p| (id, p.to_owned())))
-        .collect();
-    let before: BTreeMap<String, String> = tracked
-        .iter()
-        .filter_map(|(id, path)| session.source(*id).map(|s| (path.clone(), s.to_owned())))
-        .collect();
-
-    let report = fix_all(&mut session, &select, &policy, opts.max_rounds);
-
-    let mut edited = BTreeMap::new();
-    for (id, path) in &tracked {
-        if let Some(src) = session.source(*id)
-            && before.get(path).map(String::as_str) != Some(src)
-        {
-            edited.insert(path.clone(), src.to_owned());
-        }
+    let report = fix_all(project.db(), &select, &policy, opts.max_rounds);
+    let edited = &report.files;
+    // The project as it is with the fixes.
+    let mut fixed = project.db().copy();
+    for (path, text) in edited {
+        fixed.set_file(path, text.clone());
     }
 
     let mut out = io::stdout().lock();
     if let Some(dest) = &opts.diff {
-        let diff = project.unified_diff(&edited)?;
+        let diff = project.unified_diff(edited)?;
         if dest == "-" {
             write!(out, "{diff}").map_err(|e| e.to_string())?;
         } else {
@@ -139,17 +120,17 @@ fn run_inner(opts: &FixOpts) -> Result<ExitCode, String> {
         // means the `1` exit code needs an explanation.
         if opts.dry_run || report.cap_hit {
             let mut err = io::stderr().lock();
-            print_report(&mut err, &project, &session, &report)?;
+            print_report(&mut err, &project, &fixed, &report)?;
         }
     } else if opts.dry_run {
-        print_report(&mut out, &project, &session, &report)?;
+        print_report(&mut out, &project, &fixed, &report)?;
     } else {
-        for (path, src) in &edited {
+        for (path, src) in edited {
             let fs_path = project.fs_path(path);
             std::fs::write(&fs_path, src).map_err(|e| format!("{}: {e}", fs_path.display()))?;
         }
         writeln!(out, "wrote {} file(s)", edited.len()).map_err(|e| e.to_string())?;
-        print_report(&mut out, &project, &session, &report)?;
+        print_report(&mut out, &project, &fixed, &report)?;
     }
 
     if opts.placeholder {
@@ -161,7 +142,7 @@ fn run_inner(opts: &FixOpts) -> Result<ExitCode, String> {
         // doc comment for why this listing has no positive-path CLI test
         // today.
         let mut err = io::stderr().lock();
-        print_placeholders(&mut err, &project, &session, &select)?;
+        print_placeholders(&mut err, &project, &fixed, &select)?;
     }
 
     Ok(if report.cap_hit {
@@ -238,12 +219,12 @@ fn build_select(code: &[String]) -> Result<Select, String> {
 /// whichever round's source that was, and a later round's edits can shift
 /// every offset after it, so printing a line:col from a stale round would be
 /// silently wrong. `remaining` is recomputed once, after the loop, against
-/// the session's *current* source (`fix_all`'s own doc comment), so its
+/// the fixed text (`fix_all`'s own doc comment), so its
 /// offsets are safe to resolve to a line:col.
 fn print_report(
     out: &mut impl Write,
     project: &Project,
-    session: &brink_ide::session::IdeSession,
+    db: &ProjectDb,
     report: &brink_ide::fix::Report,
 ) -> Result<(), String> {
     writeln!(
@@ -254,7 +235,7 @@ fn print_report(
     )
     .map_err(|e| e.to_string())?;
     for site in &report.applied {
-        let path = project.shown(session.file_path(site.file).unwrap_or("?"));
+        let path = project.shown(db.file_path(site.file).unwrap_or("?"));
         writeln!(out, "  [{}] {path}", site.code.as_str()).map_err(|e| e.to_string())?;
     }
     if report.skipped_overlap > 0 {
@@ -278,7 +259,7 @@ fn print_report(
                 out,
                 "  [{}] {}",
                 site.code.as_str(),
-                loc_str(project, session, site.file, site.range.start())
+                loc_str(project, db, site.file, site.range.start())
             )
             .map_err(|e| e.to_string())?;
         }
@@ -286,15 +267,10 @@ fn print_report(
     Ok(())
 }
 
-/// `path:line:col`, 1-based, against `session`'s *current* source for `file`.
-fn loc_str(
-    project: &Project,
-    session: &brink_ide::session::IdeSession,
-    file: FileId,
-    offset: TextSize,
-) -> String {
-    let path = project.shown(session.file_path(file).unwrap_or("?"));
-    let src = session.source(file).unwrap_or_default();
+/// `path:line:col`, 1-based, against `db`'s source for `file`.
+fn loc_str(project: &Project, db: &ProjectDb, file: FileId, offset: TextSize) -> String {
+    let path = project.shown(db.file_path(file).unwrap_or("?"));
+    let src = db.source(file).unwrap_or_default();
     let (line, col) = LineIndex::new(src).line_col(offset);
     format!("{path}:{}:{}", line + 1, col + 1)
 }
@@ -319,11 +295,11 @@ fn loc_str(
 fn print_placeholders(
     out: &mut impl Write,
     project: &Project,
-    session: &brink_ide::session::IdeSession,
+    db: &ProjectDb,
     select: &Select,
 ) -> Result<(), String> {
-    let found = collect_placeholders(session, select);
-    render_placeholders(out, project, session, &found)
+    let found = collect_placeholders(db, select);
+    render_placeholders(out, project, db, &found)
 }
 
 /// Collect every `Applicability::Placeholder` fix in `select`'s diagnostics,
@@ -331,10 +307,9 @@ fn print_placeholders(
 /// comment for why this is always empty against the registry as it stands
 /// today.
 fn collect_placeholders(
-    session: &brink_ide::session::IdeSession,
+    db: &ProjectDb,
     select: &Select,
 ) -> Vec<(DiagnosticCode, FileId, TextSize, String)> {
-    let db = session.db();
     let cx = FixCx::new(db);
     let mut found = Vec::new();
     for file in select.files(db) {
@@ -367,7 +342,7 @@ fn collect_placeholders(
 fn render_placeholders(
     out: &mut impl Write,
     project: &Project,
-    session: &brink_ide::session::IdeSession,
+    db: &ProjectDb,
     found: &[(DiagnosticCode, FileId, TextSize, String)],
 ) -> Result<(), String> {
     if found.is_empty() {
@@ -384,7 +359,7 @@ fn render_placeholders(
             out,
             "  [{}] {} — {title}",
             code.as_str(),
-            loc_str(project, session, *file, *offset)
+            loc_str(project, db, *file, *offset)
         )
         .map_err(|e| e.to_string())?;
     }
@@ -396,23 +371,19 @@ mod tests {
     use super::*;
     use std::fs;
 
-    /// A minimal loaded [`Project`] + its [`brink_ide::session::IdeSession`],
-    /// just so [`render_placeholders`]'s `loc_str` calls (which need a real
-    /// `FileId`/session pair) have something to resolve against — the
-    /// content is irrelevant, this never runs a real fix.
-    fn loaded_session(tag: &str) -> (Project, brink_ide::session::IdeSession) {
+    /// A small project on disk, so that [`render_placeholders`] has a file to
+    /// name. Its text doesn't matter: this never runs a real fix.
+    fn loaded_project(tag: &str) -> Project {
         let dir = std::env::temp_dir().join(format!("brink-fix-unit-{}-{tag}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("story.ink"), "Hello.\n-> END\n").unwrap();
-        let project = Project::load(
+        Project::load(
             &dir.join("story.ink"),
             &OptionOverrides::default(),
             &IncludeArgs::default(),
         )
-        .unwrap();
-        let session = project.ide_session();
-        (project, session)
+        .unwrap()
     }
 
     // ── render_placeholders: pure formatting, no live Placeholder fixer
@@ -421,8 +392,8 @@ mod tests {
 
     #[test]
     fn render_placeholders_lists_every_entry_with_its_location_and_title() {
-        let (project, session) = loaded_session("render-nonempty");
-        let file = session.db().file_ids().next().expect("at least one file");
+        let project = loaded_project("render-nonempty");
+        let file = project.db().file_ids().next().expect("at least one file");
         let code = DiagnosticCode::from_str_code("E025").unwrap();
         let found = vec![(
             code,
@@ -432,7 +403,7 @@ mod tests {
         )];
 
         let mut buf: Vec<u8> = Vec::new();
-        render_placeholders(&mut buf, &project, &session, &found).unwrap();
+        render_placeholders(&mut buf, &project, project.db(), &found).unwrap();
         let text = String::from_utf8(buf).unwrap();
 
         assert!(
@@ -445,9 +416,9 @@ mod tests {
 
     #[test]
     fn render_placeholders_prints_nothing_for_an_empty_list() {
-        let (project, session) = loaded_session("render-empty");
+        let project = loaded_project("render-empty");
         let mut buf: Vec<u8> = Vec::new();
-        render_placeholders(&mut buf, &project, &session, &[]).unwrap();
+        render_placeholders(&mut buf, &project, project.db(), &[]).unwrap();
         assert!(buf.is_empty(), "an empty list must print nothing at all");
     }
 

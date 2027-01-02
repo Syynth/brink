@@ -69,10 +69,10 @@ fn offset_of(haystack: &str, needle: &str) -> u32 {
 fn apply(
     files: &[(&'static str, String)],
     session: &IdeSession,
-    edits: &[crate::rename::FileEdit],
+    edits: &[crate::file_edit::FileEdit],
 ) -> Vec<(&'static str, String)> {
     // `FileId` is not `Ord`; group by its raw id so the order is stable.
-    let mut by_file: BTreeMap<u32, Vec<&crate::rename::FileEdit>> = BTreeMap::new();
+    let mut by_file: BTreeMap<u32, Vec<&crate::file_edit::FileEdit>> = BTreeMap::new();
     for e in edits {
         by_file.entry(e.file.0).or_default().push(e);
     }
@@ -164,7 +164,7 @@ pub(crate) fn assert_fix_discharges(fixer: &dyn Fixer, fixture: &FixFixture) {
     );
 
     // No new error (§3). The op-agnostic gate overlays the edits and diffs.
-    let introduced = gate(&session, &fix.edits);
+    let introduced = gate(session.db(), &fix.edits);
     let errors: Vec<&crate::structural_result::IntroducedDiagnostic> = introduced
         .iter()
         .filter(|d| d.severity == Severity::Error)
@@ -359,7 +359,7 @@ pub(crate) fn assert_fixture_matches_fixer(fixer: &dyn Fixer) {
         code.as_str()
     );
 
-    let mut edits: Vec<&crate::rename::FileEdit> = fix.edits.iter().collect();
+    let mut edits: Vec<&crate::file_edit::FileEdit> = fix.edits.iter().collect();
     for edit in &edits {
         assert!(
             edit.file == entry,

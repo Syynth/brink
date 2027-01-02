@@ -9,11 +9,10 @@
 
 use std::collections::BTreeMap;
 
-use brink_analyzer::AnalysisResult;
+use brink_db::ProjectDb;
 use brink_ir::{DiagnosticCode, FileId, Severity};
 
-use crate::rename::FileEdit;
-use crate::session::IdeSession;
+use crate::file_edit::{FileEdit, edited_files};
 use brink_ir::LineIndex;
 
 /// A diagnostic an op *would introduce* — present after the edit but not before.
@@ -74,138 +73,57 @@ impl StructuralResult {
     }
 }
 
-/// The op-agnostic safe-by-default gate (#316): overlay `edits` onto the current
-/// project sources, re-analyze, and return the diagnostics the edit *would*
-/// introduce. Generalizes the rename gate to any structural op — the caller
-/// supplies the full set of computed edits (primary + cross-file) and gets back
-/// the breakage report. The session is not mutated.
+/// The op-agnostic safe-by-default gate (#316): make `edits` to a copy of the
+/// project, and return the diagnostics that it has and the project doesn't. The
+/// caller gives all of the edits, in its primary file and in others.
 #[must_use]
-pub fn gate(session: &IdeSession, edits: &[FileEdit]) -> Vec<IntroducedDiagnostic> {
-    let Some(analysis) = session.analysis() else {
-        return Vec::new();
-    };
-
-    // Build the overlay: apply each file's edits to its current source.
-    // `FileId` isn't `Ord`, so key the group map by its raw id.
-    let mut by_file: BTreeMap<u32, Vec<&FileEdit>> = BTreeMap::new();
-    for e in edits {
-        by_file.entry(e.file.0).or_default().push(e);
-    }
-    let mut overlay: BTreeMap<String, String> = BTreeMap::new();
-    for (raw, mut file_edits) in by_file {
-        let fid = FileId(raw);
-        let (Some(path), Some(src)) = (session.file_path(fid), session.source(fid)) else {
-            continue;
-        };
-        let mut s = src.to_owned();
-        // Splice from the end so earlier offsets stay valid.
-        file_edits.sort_by_key(|e| std::cmp::Reverse(e.range.start()));
-        for e in file_edits {
-            let (start, end) = (usize::from(e.range.start()), usize::from(e.range.end()));
-            if start <= end
-                && end <= s.len()
-                && s.is_char_boundary(start)
-                && s.is_char_boundary(end)
-            {
-                s.replace_range(start..end, &e.new_text);
-            }
-        }
-        overlay.insert(path.to_owned(), s);
-    }
-
-    let (new_analysis, new_db) = session.analyze_overlay(&overlay);
-    let options = session.analysis_options();
-    introduced_diagnostics(
-        (analysis, session.db()),
-        (&new_analysis, &new_db),
-        &options.lints,
-    )
+pub fn gate(db: &ProjectDb, edits: &[FileEdit]) -> Vec<IntroducedDiagnostic> {
+    introduced_by(db, edited_files(db, edits))
 }
 
-/// The overlay-based gate for ops whose primary edit is a whole-file source
-/// replacement (not a set of byte-range [`FileEdit`]s). `primary_path` is
-/// replaced wholesale with `new_source`; `cross_file_edits` overlay onto their
-/// own files. Used by structural moves / delete, which rebuild the primary file
-/// by text splicing and can't express that as a single byte-range edit.
+/// [`gate`] for ops that rewrite their primary file as a whole: `primary_path`
+/// gets `new_source`, and `cross_file_edits` are made in the other files.
 #[must_use]
 pub fn gate_with_source(
-    session: &IdeSession,
+    db: &ProjectDb,
     primary_path: &str,
     new_source: &str,
     cross_file_edits: &[FileEdit],
 ) -> Vec<IntroducedDiagnostic> {
-    let Some(analysis) = session.analysis() else {
-        return Vec::new();
-    };
-
-    let mut by_file: BTreeMap<u32, Vec<&FileEdit>> = BTreeMap::new();
-    for e in cross_file_edits {
-        by_file.entry(e.file.0).or_default().push(e);
-    }
-    let mut overlay: BTreeMap<String, String> = BTreeMap::new();
-    overlay.insert(primary_path.to_owned(), new_source.to_owned());
-    for (raw, mut file_edits) in by_file {
-        let fid = FileId(raw);
-        let (Some(path), Some(src)) = (session.file_path(fid), session.source(fid)) else {
-            continue;
-        };
-        if path == primary_path {
-            // The primary file's full source already overrides any byte edits.
-            continue;
-        }
-        let mut s = src.to_owned();
-        file_edits.sort_by_key(|e| std::cmp::Reverse(e.range.start()));
-        for e in file_edits {
-            let (start, end) = (usize::from(e.range.start()), usize::from(e.range.end()));
-            if start <= end
-                && end <= s.len()
-                && s.is_char_boundary(start)
-                && s.is_char_boundary(end)
-            {
-                s.replace_range(start..end, &e.new_text);
-            }
-        }
-        overlay.insert(path.to_owned(), s);
-    }
-
-    let (new_analysis, new_db) = session.analyze_overlay(&overlay);
-    let options = session.analysis_options();
-    introduced_diagnostics(
-        (analysis, session.db()),
-        (&new_analysis, &new_db),
-        &options.lints,
-    )
+    let mut edited = edited_files(db, cross_file_edits);
+    edited.insert(primary_path.to_owned(), new_source.to_owned());
+    introduced_by(db, edited)
 }
 
-/// Diff a project after an edit against the same project before it, each given as
-/// its analysis and its db, returning the
-/// diagnostics that the edit introduced — present now but not before, matched
-/// as a multiset keyed by `(code, message)` so duplicate messages are counted.
-/// Syntax and lowering errors count too; the db has those, the analysis doesn't.
-/// Locations resolve through `new_db` (the overlay db owns the new `FileId`s).
+/// The diagnostics that the project would have with this text in these files, and
+/// doesn't have now.
+fn introduced_by(db: &ProjectDb, edited: BTreeMap<String, String>) -> Vec<IntroducedDiagnostic> {
+    let mut after = db.copy();
+    for (path, text) in edited {
+        after.set_file(&path, text);
+    }
+    introduced_diagnostics(db, &after)
+}
+
+/// The diagnostics that `after` has and `before` doesn't. They are matched by code
+/// and message, and two of the same count as two. Syntax and lowering errors count
+/// too. Paths and places are those in `after`.
 ///
-/// `lints` is the session's resolved `[lints]` policy (from [`IdeSession::analysis_options`]) — `severity`
-/// renders the [`brink_db::effective_severity`] (issue #1367), not the
-/// raw [`DiagnosticCode::severity`] default. Every caller passes
-/// `IdeSession::analysis_options().lints`.
-/// Taking `lints` as a parameter (rather than manufacturing a fresh
-/// `LintPolicy::default()` in here) is what let that wiring land as a
-/// two-line change at the `IdeSession` seam instead of a change to every
-/// call site here.
+/// Each has the severity that the project's `[lints]` give it (#1367).
 pub(crate) fn introduced_diagnostics(
-    (analysis, db): (&AnalysisResult, &brink_db::ProjectDb),
-    (new_analysis, new_db): (&AnalysisResult, &brink_db::ProjectDb),
-    lints: &brink_db::LintPolicy,
+    before: &ProjectDb,
+    after: &ProjectDb,
 ) -> Vec<IntroducedDiagnostic> {
+    let lints = &after.analysis_options().lints;
     let mut baseline: BTreeMap<(&str, &str), i32> = BTreeMap::new();
-    for d in analysis.diagnostics.iter().chain(per_file(db)) {
+    for d in before.analysis().diagnostics.iter().chain(per_file(before)) {
         *baseline
             .entry((d.code.as_str(), d.message.as_str()))
             .or_default() += 1;
     }
 
     let mut introduced = Vec::new();
-    for d in new_analysis.diagnostics.iter().chain(per_file(new_db)) {
+    for d in after.analysis().diagnostics.iter().chain(per_file(after)) {
         let count = baseline
             .entry((d.code.as_str(), d.message.as_str()))
             .or_default();
@@ -218,8 +136,8 @@ pub(crate) fn introduced_diagnostics(
         let Some(severity) = brink_db::effective_severity(d.code, lints) else {
             continue;
         };
-        let path = new_db.file_path(d.file).unwrap_or_default().to_owned();
-        let src = new_db.source(d.file).unwrap_or_default();
+        let path = after.file_path(d.file).unwrap_or_default().to_owned();
+        let src = after.source(d.file).unwrap_or_default();
         let (line, col) = LineIndex::new(src).line_col(d.range.start());
         introduced.push(IntroducedDiagnostic {
             severity,
@@ -234,7 +152,7 @@ pub(crate) fn introduced_diagnostics(
 }
 
 /// The syntax and lowering diagnostics of every file, in a fixed order.
-fn per_file(db: &brink_db::ProjectDb) -> impl Iterator<Item = &brink_ir::Diagnostic> {
+fn per_file(db: &ProjectDb) -> impl Iterator<Item = &brink_ir::Diagnostic> {
     let mut files: Vec<FileId> = db.file_ids().collect();
     files.sort_by_key(|file| file.0);
     files
@@ -246,50 +164,30 @@ fn per_file(db: &brink_db::ProjectDb) -> impl Iterator<Item = &brink_ir::Diagnos
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brink_ir::{Diagnostic, SymbolIndex};
-    use rowan::{TextRange, TextSize};
-    use std::sync::Arc;
+    use brink_db::{AnalysisOptions, LintPolicy};
 
-    fn empty_analysis() -> AnalysisResult {
-        AnalysisResult {
-            index: Arc::new(SymbolIndex::default()),
-            resolutions: Vec::new(),
-            diagnostics: Vec::new(),
-            symbol_meta: BTreeMap::new(),
-        }
-    }
-
-    fn analysis_with(diagnostics: Vec<Diagnostic>) -> AnalysisResult {
-        AnalysisResult {
-            diagnostics,
-            ..empty_analysis()
-        }
-    }
-
-    /// #1367: `introduced_diagnostics` must render the *effective* severity,
-    /// not the raw `DiagnosticCode::severity()` default.
+    /// #1367: the severity is the one that the project gives the diagnostic.
     #[test]
-    fn reports_effective_severity_not_raw_default() {
-        let baseline = empty_analysis();
-        let new_analysis = analysis_with(vec![Diagnostic {
-            file: FileId(0),
-            range: TextRange::new(TextSize::from(0), TextSize::from(1)),
-            message: "unreachable content".to_owned(),
-            code: DiagnosticCode::E014,
-        }]);
-        let db = brink_db::ProjectDb::new();
+    fn a_new_diagnostic_has_the_projects_severity() {
         let severity = |lints| {
-            let introduced = introduced_diagnostics((&baseline, &db), (&new_analysis, &db), &lints);
-            introduced.first().map(|d| d.severity)
+            let mut db = ProjectDb::new();
+            let text = "VAR gold = 1\n~ gold = 2\n-> END\n";
+            db.set_file("main.ink", text.to_owned());
+            db.set_analysis_options(AnalysisOptions {
+                lints,
+                ..AnalysisOptions::default()
+            });
+            let after = text.replace("gold = 2", "");
+            let introduced = gate_with_source(&db, "main.ink", &after, &[]);
+            let codes: Vec<_> = introduced.iter().map(|d| (d.code, d.severity)).collect();
+            codes
         };
-        assert_eq!(
-            severity(brink_db::LintPolicy::default()),
-            Some(Severity::Warning)
-        );
-        let denied = brink_db::LintPolicy {
+        let warning = (DiagnosticCode::E014, Severity::Warning);
+        assert_eq!(severity(LintPolicy::default()), [warning]);
+        let denied = LintPolicy {
             deny_warnings: true,
-            ..brink_db::LintPolicy::default()
+            ..LintPolicy::default()
         };
-        assert_eq!(severity(denied), Some(Severity::Error));
+        assert_eq!(severity(denied), [(DiagnosticCode::E014, Severity::Error)]);
     }
 }

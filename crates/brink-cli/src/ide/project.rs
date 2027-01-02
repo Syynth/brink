@@ -6,7 +6,7 @@
 //! is what everything inside brink uses. People see and type a path from the
 //! folder they are in, and [`Project::shown`] and [`Project::key`] convert.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -19,9 +19,9 @@ use brink_environment::OptionOverrides;
 use brink_ide::LineIndex;
 use brink_ide::document::DocumentSymbol;
 use brink_ide::effects::EffectRowView;
+use brink_ide::file_edit::FileEdit;
+use brink_ide::file_edit::edited_files;
 use brink_ide::navigation::find_def_at_offset;
-use brink_ide::rename::FileEdit;
-use brink_ide::session::IdeSession;
 use brink_ide::structural_result::StructuralResult;
 use brink_ir::FileId;
 use brink_ir::symbols::{SymbolInfo, SymbolKind};
@@ -87,7 +87,7 @@ impl Project {
         Self::new(self.folder.clone(), live).map_err(|error| format!("{rev}: {error}"))
     }
 
-    pub(super) fn db(&self) -> &ProjectDb {
+    pub(crate) fn db(&self) -> &ProjectDb {
         self.live.db()
     }
 
@@ -359,36 +359,6 @@ impl Project {
 
     // ── Edits ────────────────────────────────────────────────────────
 
-    /// Apply rename edits in-memory, returning the new source per touched file.
-    pub(super) fn apply_edits(
-        &self,
-        edits: &[FileEdit],
-    ) -> Result<BTreeMap<String, String>, String> {
-        let db = self.db();
-        let mut by_file: HashMap<FileId, Vec<&FileEdit>> = HashMap::new();
-        for e in edits {
-            by_file.entry(e.file).or_default().push(e);
-        }
-        let mut out = BTreeMap::new();
-        for (file, mut es) in by_file {
-            let path = db
-                .file_path(file)
-                .ok_or("edit targets an unknown file")?
-                .to_string();
-            let mut src = db.source(file).unwrap_or_default().to_string();
-            // Splice from the end so earlier offsets stay valid.
-            es.sort_by_key(|e| std::cmp::Reverse(e.range.start()));
-            for e in es {
-                src.replace_range(
-                    usize::from(e.range.start())..usize::from(e.range.end()),
-                    &e.new_text,
-                );
-            }
-            out.insert(path, src);
-        }
-        Ok(out)
-    }
-
     /// One preview entry per edit: where, and the old → new text.
     pub(super) fn edit_entries(&self, edits: &[FileEdit]) -> Vec<EditEntry> {
         let db = self.db();
@@ -424,22 +394,6 @@ impl Project {
             file_diff(&mut out, &self.shown(path), old, new_src);
         }
         Ok(out)
-    }
-
-    /// An editor session with this project's files and settings, for the
-    /// operations that take one. The settings go in last, which analyzes the
-    /// files that are there by then.
-    pub(crate) fn ide_session(&self) -> IdeSession {
-        let db = self.db();
-        let mut session = IdeSession::new();
-        for id in db.file_ids().filter(|&id| !db.is_library_file(id)) {
-            if let (Some(path), Some(src)) = (db.file_path(id), db.source(id)) {
-                session.update_source(path, src.to_string());
-            }
-        }
-        session.set_library(brink_environment::stdlib_library(None));
-        session.set_analysis_options(db.analysis_options().clone());
-        session
     }
 
     /// The file `id`, for an editor tool to work on.
@@ -518,7 +472,7 @@ impl Project {
         let new_source = result
             .new_source
             .ok_or("structural move produced no primary source")?;
-        let mut edited = self.apply_edits(&result.cross_file_edits)?;
+        let mut edited = edited_files(self.db(), &result.cross_file_edits);
         edited.insert(primary_path, new_source);
         let mutation = Mutation {
             edited,
@@ -690,11 +644,11 @@ mod tests {
         project.expect("opens")
     }
 
-    /// What `brink.toml` says reaches every command that goes through a session
+    /// What `brink.toml` says reaches every command
     /// (#1393, #2317), and so do settings that `brink.toml` has no key for
     /// (#2757).
     #[test]
-    fn a_session_has_the_settings_of_the_project() {
+    fn a_project_has_its_settings() {
         let config = "[project]\ndialect = \"brink\"\ntypes = \"gradual\"\n\
                       conventions = \"conventions.brink\"\n\n[lints]\nE014 = \"deny\"\n";
         let overrides = OptionOverrides {
@@ -704,22 +658,13 @@ mod tests {
             ..OptionOverrides::default()
         };
         let files = [("story.ink", "Hello.\n-> END\n"), ("brink.toml", config)];
-        let project = open("session-settings", &files, &overrides);
+        let project = open("settings", &files, &overrides);
         let options = project.db().analysis_options();
         assert_eq!(options.dialect, brink_db::Dialect::Brink);
         assert!(options.host_manifest.is_some());
-        assert_eq!(&project.ide_session().analysis_options(), options);
-    }
-
-    /// Without an analysis, every `structural_result::gate*` helper acts as if
-    /// there were nothing to check (#2334).
-    #[test]
-    fn a_session_is_analyzed_without_a_brink_toml_too() {
-        let files = [("story.ink", "Hello.\n-> END\n")];
-        let project = open("session-defaults", &files, &OptionOverrides::default());
-        let session = project.ide_session();
-        assert!(session.analysis().is_some());
-        assert_eq!(session.type_policy(), brink_db::TypePolicy::Gradual);
+        assert_eq!(options.type_policy(), brink_db::TypePolicy::Gradual);
+        assert!(options.conventions.is_some());
+        assert!(!options.lints.overrides.is_empty());
     }
 
     /// Issue #2198: what the library declares can be found by name.

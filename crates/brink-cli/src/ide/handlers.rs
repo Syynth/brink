@@ -13,12 +13,13 @@ use brink_ide::LineIndex;
 use brink_ide::code_actions::{CodeActionKind, code_actions};
 use brink_ide::document::{document_symbols, workspace_symbols};
 use brink_ide::effects::EffectRowView;
+use brink_ide::file_edit::{FileEdit, edited_files};
 use brink_ide::file_rename::rename_file;
 use brink_ide::formatting::format_region;
 use brink_ide::hover::hover;
 use brink_ide::line_convert::convert_element;
 use brink_ide::navigation::find_references;
-use brink_ide::rename::{FileEdit, rename};
+use brink_ide::rename::rename;
 use brink_ide::signature::signature_help_with_builtins;
 use brink_ide::story_graph::{StoryEdgeKind, StoryGraph, StoryNodeKind, story_graph};
 use brink_ide::structural_move::{
@@ -269,7 +270,7 @@ pub(super) fn run_rename(
 
     // Apply the edits in-memory; `emit_mutation` re-analyzes to gate on any new
     // diagnostic. Rename carries its fine-grained edits for a per-edit preview.
-    let edited = project.apply_edits(&result.edits)?;
+    let edited = edited_files(project.db(), &result.edits);
     let mode = match (patch, write) {
         (Some(dest), _) => Mode::Patch(dest),
         (None, true) => Mode::Write,
@@ -609,7 +610,7 @@ pub(super) fn run_move_file(old: &str, new: &str, mode: &MutOpts) -> Result<Exit
     let new_source = result
         .new_source
         .ok_or("file rename produced no primary source")?;
-    let mut edited = project.apply_edits(&result.cross_file_edits)?;
+    let mut edited = edited_files(project.db(), &result.cross_file_edits);
     edited.remove(old);
     edited.insert(new.clone(), new_source);
 
