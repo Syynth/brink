@@ -16,10 +16,17 @@
 // what it needs from a file's text goes through
 // `brink_ir::source_tools::SourceTools`.
 //
-// docs/frontend-split-plan.md and docs/editor-tools-plan.md are how the code got
-// this way.
+// It also keeps one way to open a project and compile it. Every program does that
+// through `LiveProject` (or `brink_compiler`, which uses it), so that a fix counts
+// for all of them. So only `brink-db` may depend on the code generator, and outside
+// the tests nothing else may make a `ProjectDb`. That part is a search of the text:
+// it skips `#[cfg(test)]` modules at the end of a file and files of tests, and it
+// can't see a `ProjectDb` made by a macro or under another name.
+//
+// docs/frontend-split-plan.md, docs/editor-tools-plan.md and
+// docs/live-project-plan.md are how the code got this way.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -70,6 +77,20 @@ export const RULES = [
   },
 ];
 
+/** The crates that may depend on the code generator. */
+export const MAY_GENERATE_CODE = {
+  "crates/internal/brink-db": "compiles the open project",
+  "crates/brink-compiler": "names the generator's error in its own",
+};
+
+/** Where a `ProjectDb` may be made outside the tests. */
+export const MAY_MAKE_A_PROJECT_DB = {
+  "crates/internal/brink-db/": "LiveProject is made of one",
+  "crates/internal/brink-test-harness/": "only for tests and benchmarks",
+  "crates/internal/brink-ide/": "is given one; its tests make them",
+  "crates/brink-web/src/classifier.rs": "colours the text of one file, which needs no project",
+};
+
 /**
  * The names of the crates a manifest depends on outside its tests, looking
  * through `package = "..."` renames.
@@ -114,12 +135,62 @@ export function findLayerViolations(root, rules = RULES) {
   return problems;
 }
 
+const SKIPPED_FOLDERS = new Set(["target", "node_modules", "pkg"]);
+
+/** Every file under `dir` that `wanted` picks, as sorted paths from `root`. */
+function filesUnder(root, dir, wanted) {
+  const entries = readdirSync(join(root, dir), { withFileTypes: true });
+  return entries
+    .sort((a, b) => (a.name < b.name ? -1 : 1))
+    .flatMap((entry) => {
+      const path = dir ? `${dir}/${entry.name}` : entry.name;
+      if (!entry.isDirectory()) return wanted(path) ? [path] : [];
+      const skip = entry.name.startsWith(".") || SKIPPED_FOLDERS.has(entry.name);
+      return skip ? [] : filesUnder(root, path, wanted);
+    });
+}
+
+/** The code of a Rust file without its comments and the tests at its end. */
+export function shippedCode(source) {
+  const [code] = source.split(/^#\[cfg\(test\)\]\n(?:#\[.*\]\n)*(?:pub(?:\(.*\))? )?mod \w+ \{/m);
+  return code.replace(/\/\/.*$/gm, "");
+}
+
+/** One message for each place outside `brink-db` that compiles in its own way. */
+export function findOtherRoutes(root) {
+  const problems = [];
+  const isSource = (path) => /\/src\/.*\.rs$/.test(path) && !/\/tests?(\.rs$|\/)/.test(path);
+  for (const path of filesUnder(root, "", (p) => p.endsWith("/Cargo.toml") || isSource(p))) {
+    const text = readFileSync(join(root, path), "utf8");
+    if (path.endsWith("/Cargo.toml")) {
+      const crate = dirname(path);
+      const generates = dependencyNames(text).includes("brink-codegen-inkb");
+      if (generates && !(crate in MAY_GENERATE_CODE)) {
+        problems.push(
+          `${path} depends on brink-codegen-inkb. ` +
+            "Compile with brink_compiler, so there is one way to do it.",
+        );
+      }
+      continue;
+    }
+    const allowed = Object.keys(MAY_MAKE_A_PROJECT_DB).some((prefix) => path.startsWith(prefix));
+    if (!allowed && /\bProjectDb::(new|default)\b/.test(shippedCode(text))) {
+      problems.push(
+        `${path} makes a ProjectDb. ` +
+          "Open the project with brink_db::LiveProject or brink_compiler::project::open.",
+      );
+    }
+  }
+  return problems;
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const problems = findLayerViolations(REPO_ROOT);
+  const problems = [...findLayerViolations(REPO_ROOT), ...findOtherRoutes(REPO_ROOT)];
   if (problems.length > 0) {
     for (const problem of problems) console.error(`error: ${problem}`);
     process.exit(1);
   }
   const count = RULES.flatMap((rule) => rule.crates).length;
   console.log(`ok - ${count} shared crates don't depend on a language's text`);
+  console.log("ok - there is one way to open a project and compile it");
 }
