@@ -6835,3 +6835,13 @@
 - **SCOPE:** minor/local
 - **WHAT:** The npm release workflow pushes the version PR, its tags and its GitHub releases with a token from the GitHub App that release-plz uses, instead of the default `GITHUB_TOKEN`. npm itself is still reached through trusted publishing.
 - **WHY:** GitHub holds the checks of a PR pushed with `GITHUB_TOKEN` until someone approves them, so every npm release needed a manual step. The cost is that the version PR's checks now run each time `main` changes while it is open.
+
+## Knots after a `-`, `= 3` as text, and empty tags (#3966, #3977)
+- **WHEN:** 2027-01-02
+- **PROJECT:** brink
+- **SYSTEM:** brink-syntax, brink-runtime
+- **SCOPE:** moderate
+- **WHAT:** In `.ink`, a header can follow the dashes and the label of a gather: `- == foo` starts the knot `foo`. At the start of a branch in a `{…}` block, it's an error (E037). A single `=` starts a stitch only if a name follows, so `= 3` is text. In both languages, a line has no tag for a `#` with nothing at all after it, and a choice has an empty one.
+- **WHY:** ink does all of this. brink refused stories that ink accepts, and played one that ink refuses.
+- **Different from ink on purpose:** a line with only `=` is still an error in brink (E002), where ink prints `=`. It's most likely a stitch without a name yet.
+- **How files are split:** a header after a dash doesn't start a segment of its own (`segment_file`), because segments are put back together by the line.
