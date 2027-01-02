@@ -258,13 +258,13 @@ fn atom(p: &mut Parser<'_, '_>) -> bool {
 
 fn paren_expr(p: &mut Parser<'_, '_>) {
     p.start_node(PAREN_EXPR);
-    p.expect(L_PAREN);
+    let open = p.open(L_PAREN);
     // Inside `(…)` the construction-literal restriction lifts: the
     // parenthesis already disambiguates (`if (Point { x: 1 }) == p { … }`).
     let saved = p.set_no_construct_literal(false);
     expression(p);
     p.set_no_construct_literal(saved);
-    p.expect(R_PAREN);
+    p.close(R_PAREN, open);
     p.finish_node();
 }
 
@@ -390,7 +390,7 @@ fn path_or_call(p: &mut Parser<'_, '_>) {
 /// — a nested `Map { "inner": Point { x: 1 } }` is unambiguous — so it is
 /// cleared for the entry list and restored after.
 fn construct_entry_list(p: &mut Parser<'_, '_>) {
-    p.expect(L_BRACE);
+    let open = p.open(L_BRACE);
     let saved = p.set_no_construct_literal(false);
     if p.enter_depth() {
         loop {
@@ -413,7 +413,7 @@ fn construct_entry_list(p: &mut Parser<'_, '_>) {
     }
     p.skip_ws_and_newlines();
     p.set_no_construct_literal(saved);
-    p.expect(R_BRACE);
+    p.close(R_BRACE, open);
 }
 
 /// One `CONSTRUCT_ENTRY`: `expr` (element form) or `expr : expr` (the
@@ -440,7 +440,7 @@ fn construct_entry(p: &mut Parser<'_, '_>) {
 /// since an array element is never a key/value pair.
 fn array_literal(p: &mut Parser<'_, '_>) {
     p.start_node(ARRAY_LITERAL);
-    p.expect(L_BRACKET);
+    let open = p.open(L_BRACKET);
     // The construction-literal restriction lifts inside `[…]`, same
     // reasoning as `paren_expr`/`arg_list`: the brackets already
     // disambiguate, so a construction literal composes freely as an
@@ -469,7 +469,7 @@ fn array_literal(p: &mut Parser<'_, '_>) {
     }
     p.skip_ws_and_newlines();
     p.set_no_construct_literal(saved);
-    p.expect(R_BRACKET);
+    p.close(R_BRACKET, open);
     p.finish_node();
 }
 
@@ -493,7 +493,7 @@ fn path_segment(p: &mut Parser<'_, '_>) {
 /// `(expr, expr, …)`.
 pub(crate) fn arg_list(p: &mut Parser<'_, '_>) {
     p.start_node(ARG_LIST);
-    p.expect(L_PAREN);
+    let open = p.open(L_PAREN);
     // An argument list is delimited, so the construction-literal
     // restriction lifts inside it — same reasoning as `paren_expr`.
     let saved = p.set_no_construct_literal(false);
@@ -513,7 +513,7 @@ pub(crate) fn arg_list(p: &mut Parser<'_, '_>) {
         p.skip_ws_and_newlines();
     }
     p.set_no_construct_literal(saved);
-    p.expect(R_PAREN);
+    p.close(R_PAREN, open);
     p.finish_node();
 }
 

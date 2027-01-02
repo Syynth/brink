@@ -13,6 +13,8 @@ mod doc_handles;
 mod explain_match;
 mod fix_batch;
 mod folding;
+#[cfg(test)]
+mod half_typed;
 mod hints;
 mod hover;
 mod navigation;

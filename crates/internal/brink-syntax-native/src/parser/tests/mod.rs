@@ -9,6 +9,7 @@ mod expression;
 mod markup;
 mod statement;
 mod trivia;
+mod unclosed;
 
 use super::*;
 use crate::SyntaxNode;

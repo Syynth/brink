@@ -172,11 +172,12 @@ Today one whole-file parse feeds every knot; per-segment parsing must
 produce the same subtrees. Two verified lexer facts shape the segmenter:
 multi-line `/* … */` block comments exist, and an unterminated `/*`
 lexes to EOF as one token — so a `=== header ===` inside a comment (or
-string) must not split, and an unterminated construct must swallow the
+string) must not split, and an unterminated one must swallow the
 rest of the file in both worlds. Both hold **by construction** if
 segmentation slices the SAME lexer's token stream (one whole-file lex
 per edit — cheap, inside today's 3.8 ms parse share) at header-token
-boundaries. Rowan recovery differences at segment edges are what the §4
+boundaries. (A `{` that isn't closed swallowed the rest as well. Since
+#3942 the next header ends it, in both worlds.) Rowan recovery differences at segment edges are what the §4
 cold-vs-warm identity gate and the knot-interior fuzz extension exist to
 pin.
 

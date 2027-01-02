@@ -200,7 +200,7 @@ fn line_comment_in_inline_branch_is_unterminated_block_not_fragmentation() {
     assert_eq!(
         messages,
         vec![
-            "expected `}`",
+            "this `{` has no `}` on its line",
             "expected newline at end of content line",
             "unexpected token",
             "expected newline at end of content line",

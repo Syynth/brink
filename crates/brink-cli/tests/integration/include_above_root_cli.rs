@@ -56,7 +56,7 @@ fn compile_resolves_an_include_above_the_project_root() {
         .args(["compile", "main.ink"])
         .output()
         .unwrap();
-    let error = String::from_utf8_lossy(&out.stdout);
+    let error = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{error}");
     assert!(error.contains("--allow-include .."), "{error}");
 

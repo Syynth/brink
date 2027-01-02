@@ -1,5 +1,5 @@
 use crate::SyntaxKind::{
-    COMMA, DIVERT, EQ, EQ_EQ, GT, IDENTIFIER, KNOT_BODY, KNOT_DEF, KNOT_HEADER, KNOT_PARAM_DECL,
+    COMMA, DIVERT, EQ, EQ_EQ, IDENTIFIER, KNOT_BODY, KNOT_DEF, KNOT_HEADER, KNOT_PARAM_DECL,
     KNOT_PARAMS, KW_FUNCTION, KW_REF, L_PAREN, NEWLINE, R_PAREN, STITCH_BODY, STITCH_DEF,
     STITCH_HEADER,
 };
@@ -9,16 +9,15 @@ use super::types::{at_type_annotation, type_annotation};
 
 /// Returns `true` if we're at a knot header (`== ...`).
 pub(crate) fn at_knot(p: &Parser<'_, '_>) -> bool {
-    p.current() == EQ_EQ
+    p.current() == EQ_EQ && p.at_header()
 }
 
 /// Returns `true` if we're at a stitch header (`= ...` but not `==` or `=>`).
 ///
-/// Both lookaheads use `nth` (trivia-skipping) rather than `nth_raw` because
-/// `current()` already skips trivia without advancing `pos` — so `nth_raw(1)`
-/// could see a trivia token rather than the token actually following `=`.
+/// What follows the `=` is looked at in `Parser::find_headers`, which skips
+/// trivia.
 pub(crate) fn at_stitch(p: &Parser<'_, '_>) -> bool {
-    p.current() == EQ && p.nth(1) != EQ && p.nth(1) != GT
+    p.current() == EQ && p.at_header()
 }
 
 /// Parse a knot definition.
@@ -166,9 +165,9 @@ fn knot_body(p: &mut Parser<'_, '_>) {
         if at_stitch(p) {
             stitch_definition(p);
         } else if super::declaration::at_inline_declaration(p) {
-            super::declaration::declaration(p);
+            p.up_to_header(|p| super::declaration::declaration(p, false));
         } else {
-            super::story::line(p);
+            p.up_to_header(super::story::line);
         }
         if p.pos() == before {
             p.error_recover("unexpected token in knot body");
@@ -206,8 +205,8 @@ pub(crate) fn stitch_definition(p: &mut Parser<'_, '_>) {
 /// - Whitespace after `=` is **optional** (`INLINE_WS*`, not `+`): the body
 ///   is `p.bump()` then `p.skip_ws()`, and `skip_ws` consumes zero or more
 ///   trivia tokens. `=c` (no space before the name) parses as a stitch.
-/// - The `!("=" | ">")` lookahead is **trivia-skipping**, via `at_stitch`'s
-///   use of `p.nth(1)` (see its doc comment). So whitespace between `=` and
+/// - The `!("=" | ">")` lookahead is **trivia-skipping**, see
+///   `at_stitch`. So whitespace between `=` and
 ///   the excluded character doesn't rescue it: `= > j` and `= = k` are
 ///   excluded exactly like the tight `=>`/`==` forms are, not just those.
 ///
@@ -271,9 +270,9 @@ fn stitch_body(p: &mut Parser<'_, '_>) {
         }
         let before = p.pos();
         if super::declaration::at_inline_declaration(p) {
-            super::declaration::declaration(p);
+            p.up_to_header(|p| super::declaration::declaration(p, false));
         } else {
-            super::story::line(p);
+            p.up_to_header(super::story::line);
         }
         if p.pos() == before {
             p.error_recover("unexpected token in stitch body");

@@ -219,7 +219,7 @@ fn insta_return_with_expr() {
 
 /// The errors in `src`, which has to keep all of its text in the tree, and
 /// the text that ended up as story text.
-fn errors_and_text(src: &str) -> (Vec<String>, String) {
+pub(super) fn errors_and_text(src: &str) -> (Vec<String>, String) {
     let p = parse(src);
     assert_eq!(src, p.syntax().text().to_string());
     let text = p

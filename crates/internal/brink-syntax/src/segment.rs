@@ -12,20 +12,16 @@
 //! must, because per-segment parse output has to match the corresponding
 //! subtree of the whole-file parse byte-for-byte:
 //!
-//! - A header starts at a **dispatch point**: the file start, or after a
-//!   `NEWLINE` at interpolation-brace depth zero, with trivia
-//!   (whitespace, `//`, `/* … */`) skipped. This is `source_file`'s /
-//!   `knot_body`'s loop shape: a `==` inside a prose line, a string, or a
-//!   `/* … */` block comment (including a multi-line or unterminated one
-//!   — the lexer scans those to `*/` or EOF as one token) never splits.
-//! - Brace depth tracks `{`/`}` tokens (not `\{`, which is text) because a multiline block's inner
-//!   lines are consumed inside one statement — the parser reaches no
-//!   dispatch point there, and its inner loops do not break on knot
-//!   headers, so an unterminated `{` swallowing the rest of the file is
-//!   mirrored here by depth never returning to zero.
-//!   Whether a `"` is text or opens a string can decide whether a `{` or a
-//!   `/*` after it counts, see [`tokens_as_parsed`].
-//! - `EQ_EQ` at a dispatch point opens a knot (`at_knot`); a single `EQ`
+//! - A header starts a **line**: it comes at the file start or after a
+//!   `NEWLINE`, with trivia (whitespace, `//`, `/* … */`) skipped. A `==`
+//!   inside a prose line, a string, or a `/* … */` block comment (including
+//!   a multi-line or unterminated one — the lexer scans those to `*/` or
+//!   EOF as one token) never splits.
+//!   Whether a `"` is text or opens a string can decide whether a `/*`
+//!   after it counts, see [`tokens_as_parsed`].
+//! - That holds in a `{…}` as well: ink has no header there, so its `}` is
+//!   missing, and the header ends it (`Parser::up_to_header`, #3942).
+//! - `EQ_EQ` at the start of a line opens a knot (`at_knot`); a single `EQ`
 //!   whose next non-trivia token is neither `EQ` nor `GT` opens a
 //!   top-level stitch (`at_stitch`) — only until the first knot, after
 //!   which stitch headers are internal to their knot's segment.
@@ -40,7 +36,7 @@
 use rowan::{TextRange, TextSize};
 
 use crate::SyntaxKind;
-use crate::lexer::{is_structure, lex, quotes_affect_structure};
+use crate::lexer::lex;
 
 /// What a [`Segment`] covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -98,21 +94,19 @@ pub fn segment_file(source: &str) -> Vec<Segment> {
 
     // (cut, header_start, kind) per boundary, in source order.
     let mut boundaries: Vec<(TextSize, TextSize, SegmentKind)> = Vec::new();
-    let mut brace_depth: u32 = 0;
-    let mut escaped = false;
-    let mut at_dispatch = true;
+    let mut at_line_start = true;
     let mut seen_knot = false;
 
     let mut i = 0;
     while i < tokens.len() {
         let kind = tokens[i].0;
-        if at_dispatch {
+        if at_line_start {
             match kind {
                 _ if kind.is_trivia() => {
                     i += 1;
                     continue;
                 }
-                // An empty line: consume and stay at the dispatch point.
+                // An empty line: consume it, and the next token starts one.
                 SyntaxKind::NEWLINE => {
                     i += 1;
                     continue;
@@ -124,7 +118,7 @@ pub fn segment_file(source: &str) -> Vec<Segment> {
                         SegmentKind::Knot,
                     ));
                     seen_knot = true;
-                    at_dispatch = false;
+                    at_line_start = false;
                     i += 1;
                     continue;
                 }
@@ -134,22 +128,16 @@ pub fn segment_file(source: &str) -> Vec<Segment> {
                         starts[i],
                         SegmentKind::TopLevelStitch,
                     ));
-                    at_dispatch = false;
+                    at_line_start = false;
                     i += 1;
                     continue;
                 }
-                // Any other token starts an ordinary statement/line —
-                // fall through to the normal (non-dispatch) handling of
-                // this same token.
-                _ => at_dispatch = false,
+                // Any other token starts an ordinary statement/line.
+                _ => at_line_start = false,
             }
         }
-        if is_structure(kind, &mut escaped) {
-            match kind {
-                SyntaxKind::L_BRACE => brace_depth += 1,
-                SyntaxKind::R_BRACE => brace_depth = brace_depth.saturating_sub(1),
-                _ => at_dispatch = brace_depth == 0,
-            }
+        if kind == SyntaxKind::NEWLINE {
+            at_line_start = true;
         }
         i += 1;
     }
@@ -180,12 +168,16 @@ pub fn segment_file(source: &str) -> Vec<Segment> {
 /// The tokens of `source`, as the parser takes them where it matters here.
 ///
 /// The parser decides what each `"` is. That only matters for segments if it
-/// changes a `{`, a `}` or a line end, as in `"a \{ b"` or `"a // }`, which is
-/// rare. Only then is the whole file parsed.
+/// changes the line ends: if a `/*` is in a string, as in `"a /*`. A string
+/// ends with its line, so there has to be a `"` before the `/*`, or the `}` of
+/// a `{…}` in a string. That is rare. Only then is the whole file parsed.
 fn tokens_as_parsed(source: &str) -> Vec<(SyntaxKind, &str)> {
-    let tokens = lex(source);
-    if !quotes_affect_structure(source, &tokens) {
-        return tokens;
+    let maybe_in_string = |line: &str| {
+        line.rfind("/*")
+            .is_some_and(|comment| line[..comment].contains(['"', '}']))
+    };
+    if !source.contains('"') || !source.lines().any(maybe_in_string) {
+        return lex(source);
     }
     crate::parse(source)
         .syntax()

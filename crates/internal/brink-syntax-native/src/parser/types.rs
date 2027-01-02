@@ -164,7 +164,7 @@ fn type_name_or_generic(p: &mut Parser<'_, '_>, reject_trailing_bracket: RejectT
     let generic_closed;
     if p.at(LT) {
         p.start_node_at(checkpoint, TYPE_GENERIC);
-        p.expect(LT);
+        let open = p.open(LT);
         p.skip_ws_and_newlines();
         while p.peek_skip_nl() != GT && !p.at_eof() {
             let before = p.pos();
@@ -179,10 +179,7 @@ fn type_name_or_generic(p: &mut Parser<'_, '_>, reject_trailing_bracket: RejectT
             }
             p.skip_ws_and_newlines();
         }
-        generic_closed = p.eat(GT);
-        if !generic_closed {
-            p.error(format!("expected {:?}, found {:?}", GT, p.current()));
-        }
+        generic_closed = p.close(GT, open);
         p.finish_node();
     } else {
         p.start_node_at(checkpoint, TYPE_NAME);
@@ -264,7 +261,7 @@ fn reject_bracket_after_type_name(p: &mut Parser<'_, '_>) {
 fn type_fn(p: &mut Parser<'_, '_>) {
     p.start_node(TYPE_FN);
     p.expect(KW_FN);
-    p.expect(L_PAREN);
+    let open = p.open(L_PAREN);
     p.skip_ws_and_newlines();
     while p.peek_skip_nl() != R_PAREN && !p.at_eof() {
         let before = p.pos();
@@ -279,7 +276,7 @@ fn type_fn(p: &mut Parser<'_, '_>) {
         }
         p.skip_ws_and_newlines();
     }
-    p.expect(R_PAREN);
+    p.close(R_PAREN, open);
     p.expect(COLON);
     p.skip_ws();
     type_expr(p);
