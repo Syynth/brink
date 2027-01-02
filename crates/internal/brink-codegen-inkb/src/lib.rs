@@ -361,14 +361,14 @@ struct ContainerEmitter<'a> {
     state_name_table: &'a mut Vec<String>,
     state_name_index: &'a mut HashMap<String, NameId>,
     in_conditional_branch: bool,
-    /// Issue #3508: set while a choice's DISPLAY text is being emitted. Line
+    /// Set while a choice's DISPLAY text (#3508) or a string (#3985) is emitted. Line
     /// entries added then keep their whitespace runs verbatim — ink presents
     /// a choice's text as the evaluated string trimmed at the ends only
     /// (`a  0` stays `a  0`), while an output line is collapsed on render
     /// (`CleanOutputWhitespace`). brink collapses at compile time instead
     /// ([`collapse_whitespace`] in [`Self::add_line_with_hash`]), which is
     /// observably the same for output lines and was wrong for choice text.
-    in_choice_display: bool,
+    keep_spaces: bool,
     /// Stack of open T1b `LogicWhile` loops (innermost last) — targets for
     /// `break`/`continue` jump patching. Empty outside any loop.
     loop_stack: Vec<LoopCtx>,
@@ -424,7 +424,7 @@ impl<'a> ContainerEmitter<'a> {
             state_name_table: &mut state.name_table,
             state_name_index: &mut state.name_index,
             in_conditional_branch: false,
-            in_choice_display: false,
+            keep_spaces: false,
             loop_stack: Vec::new(),
             errors: &mut state.errors,
             relocations: Vec::new(),
@@ -507,7 +507,7 @@ impl<'a> ContainerEmitter<'a> {
         slot_info: Vec<brink_format::SlotInfo>,
         source_location: Option<brink_format::SourceLocation>,
     ) -> u16 {
-        let text = if self.in_choice_display {
+        let text = if self.keep_spaces {
             text.to_owned()
         } else {
             collapse_whitespace(text)
@@ -527,7 +527,7 @@ impl<'a> ContainerEmitter<'a> {
         slot_info: Vec<brink_format::SlotInfo>,
         source_location: Option<brink_format::SourceLocation>,
     ) -> u16 {
-        let parts = if self.in_choice_display {
+        let parts = if self.keep_spaces {
             parts
         } else {
             parts.into_iter().map(collapse_whitespace_in_part).collect()

@@ -335,7 +335,14 @@ impl OutputBuffer {
         );
         let unread = &self.transcript[self.cursor..];
         let program = super::test_dummy_program();
-        let result = super::resolve_parts(unread, &program, &[], None, &self.fragments);
+        let result = super::resolve_parts(
+            unread,
+            &program,
+            &[],
+            None,
+            &self.fragments,
+            super::Spaces::Join,
+        );
         self.cursor = self.transcript.len();
         self.rescan_completion();
         result

@@ -177,6 +177,18 @@ impl ContainerEmitter<'_> {
         self.emit_content_parts(&content.parts, content.source_location.as_ref());
     }
 
+    /// Emit the spaces at one end of a text. A choice's text keeps them as
+    /// written, so more than one is a string instead of a word break. That way
+    /// translators still see the text without them.
+    fn emit_edge_spaces(&mut self, spaces: &str) {
+        if self.keep_spaces && spaces != " " {
+            self.emit_push_string(spaces);
+            self.emit(Opcode::EmitValue);
+        } else {
+            self.emit(Opcode::Spring);
+        }
+    }
+
     /// Emit content parts — text, glue, interpolations, inline conditionals/sequences.
     ///
     /// `source_location` covers the whole enclosing `Content` line (issue
@@ -198,14 +210,18 @@ impl ContainerEmitter<'_> {
                     let trimmed = s.trim_matches(brink_format::is_spacing);
 
                     if has_leading_ws {
-                        self.emit(Opcode::Spring);
+                        self.emit_edge_spaces(
+                            &s[..s.len() - s.trim_start_matches(brink_format::is_spacing).len()],
+                        );
                     }
                     if !trimmed.is_empty() {
                         let idx = self.add_line(trimmed, source_location.cloned());
                         self.emit_line_op(idx, 0, source_location);
                     }
                     if has_trailing_ws && !trimmed.is_empty() {
-                        self.emit(Opcode::Spring);
+                        self.emit_edge_spaces(
+                            &s[s.trim_end_matches(brink_format::is_spacing).len()..],
+                        );
                     }
                     // If the string was entirely whitespace (trimmed is empty),
                     // the leading Spring covers it — no trailing Spring needed.

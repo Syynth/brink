@@ -682,7 +682,10 @@ impl ContainerEmitter<'_> {
                     // `Container`/`Stmt` work issue #3183 did), not a
                     // one-line thread-through here. Tracked as follow-up
                     // scope rather than folded into this fix.
+                    // A string keeps the spaces in it, like a choice's text.
+                    let in_line = core::mem::replace(&mut self.keep_spaces, true);
                     let idx = self.add_line(text, None);
+                    self.keep_spaces = in_line;
                     // No location to keep (see above): the line resolves
                     // through the line table, as it always has.
                     self.emit_line_op(idx, 0, None);

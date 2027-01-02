@@ -1,0 +1,68 @@
+{
+  "steps": [
+    {
+      "text": "two\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "a b and x y and q r\n",
+      "tags": [],
+      "outcome": {
+        "Choices": {
+          "presented": [
+            {
+              "text": "<a  b> <x    y> <q  r>",
+              "index": 0,
+              "tags": []
+            },
+            {
+              "text": "Hi    there   you",
+              "index": 1,
+              "tags": [
+                "a tag q r"
+              ]
+            },
+            {
+              "text": "One  x  two   three",
+              "index": 2,
+              "tags": []
+            },
+            {
+              "text": "Say  it  now",
+              "index": 3,
+              "tags": []
+            }
+          ],
+          "selected": 0
+        }
+      },
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "",
+      "tags": [],
+      "outcome": "Ended",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    }
+  ],
+  "outcome": "Ended",
+  "choice_path": [
+    0
+  ],
+  "initial_state": {
+    "variables": {
+      "e": "",
+      "pad": " ",
+      "wide": "q  r"
+    },
+    "turn_index": 0
+  }
+}

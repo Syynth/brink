@@ -188,7 +188,15 @@ fn resolve_part(
     fragments: &Fragments,
 ) -> String {
     let mut out = String::new();
-    resolve_part_into(part, &mut out, program, line_tables, resolver, fragments);
+    resolve_part_into(
+        part,
+        &mut out,
+        program,
+        line_tables,
+        resolver,
+        fragments,
+        Spaces::Join,
+    );
     out
 }
 
@@ -211,6 +219,7 @@ fn resolve_part_into(
     line_tables: &[Vec<LineEntry>],
     resolver: Option<&dyn PluralResolver>,
     fragments: &Fragments,
+    spaces: Spaces,
 ) {
     match part {
         OutputPart::Text(s) => {
@@ -233,11 +242,12 @@ fn resolve_part_into(
             slots,
             resolver,
             fragments,
+            spaces,
         ),
         OutputPart::ValueRef(Value::FragmentRef(idx)) => {
             // Resolve the fragment's parts against current line tables.
             if let Some(parts) = fragments.parts(*idx) {
-                let s = resolve_parts(parts, program, line_tables, resolver, fragments);
+                let s = resolve_parts(parts, program, line_tables, resolver, fragments, spaces);
                 out.push_str(&s);
             }
         }
@@ -253,6 +263,15 @@ fn resolve_part_into(
         | OutputPart::ElementAttach(..)
         | OutputPart::ElementAttachEnd => {}
     }
+}
+
+/// What the text being put together is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Spaces {
+    /// A string or the text of a choice, which keep their spaces as written.
+    Keep,
+    /// A printed line, where words have one space between them.
+    Join,
 }
 
 /// Collapse whitespace where a freshly appended segment `out[start..]`
@@ -300,6 +319,7 @@ fn resolve_line_ref(
         slots,
         resolver,
         fragments,
+        Spaces::Join,
     );
     out
 }
@@ -320,6 +340,7 @@ fn resolve_line_ref_into(
     slots: &[Value],
     resolver: Option<&dyn PluralResolver>,
     fragments: &Fragments,
+    spaces: Spaces,
 ) {
     let scope_idx = program.scope_table_idx(container_idx) as usize;
     let lines = &line_tables[scope_idx];
@@ -346,6 +367,7 @@ fn resolve_line_ref_into(
                 slots,
                 resolver,
                 fragments,
+                spaces,
             );
         }
         (LineContent::Template(parts), Some(piece)) => {
@@ -370,6 +392,7 @@ fn resolve_line_ref_into(
                 slots,
                 resolver,
                 fragments,
+                spaces,
             );
         }
     }
@@ -417,13 +440,13 @@ fn collect_piece<'a>(
 /// replacement of it: §4.4 explicitly wants "structural parts over
 /// byte-range offsets" once that surface lands.
 ///
-/// Whitespace at part joins collapses exactly as it did when every part
-/// was its own `String`: an empty part is skipped, and a part starting
-/// with a space loses its leading whitespace when the template's text so
-/// far is empty or already ends in a space. "The template's text so far"
-/// is `out[base..start]` — the text this call appended, not whatever the
-/// caller had in `out` before it — so a nested span behaves like the fresh
-/// `String` it used to be. `base` is `None` for text that continues a line.
+/// An empty part is skipped. A space that starts the template is left out,
+/// since codegen emits a [`OutputPart::Spring`] for it, which shows when the
+/// template follows other text. `base` is where this call's text starts in
+/// `out`, or `None` for text that continues a line.
+///
+/// In a printed line ([`Spaces::Join`]), a part that follows a space also
+/// loses the spaces it starts with.
 #[expect(
     clippy::too_many_arguments,
     reason = "the resolver context plus the text so far"
@@ -437,15 +460,17 @@ fn resolve_line_parts_into<'a>(
     slots: &[Value],
     resolver: Option<&dyn PluralResolver>,
     fragments: &Fragments,
+    spaces: Spaces,
 ) {
-    for part in parts {
+    for (i, part) in parts.into_iter().enumerate() {
         let start = out.len();
         match part {
             LinePart::Literal(s) => out.push_str(s),
             LinePart::Slot(n) => match slots.get(*n as usize) {
                 Some(Value::FragmentRef(idx)) => {
                     if let Some(parts) = fragments.parts(*idx) {
-                        let s = resolve_parts(parts, program, line_tables, resolver, fragments);
+                        let s =
+                            resolve_parts(parts, program, line_tables, resolver, fragments, spaces);
                         out.push_str(&s);
                     }
                 }
@@ -471,6 +496,7 @@ fn resolve_line_parts_into<'a>(
                     slots,
                     resolver,
                     fragments,
+                    spaces,
                 );
             }
         }
@@ -480,8 +506,9 @@ fn resolve_line_parts_into<'a>(
         if out.len() == start {
             continue;
         }
-        let result_empty_or_space = base == Some(start) || out[..start].ends_with(' ');
-        if result_empty_or_space && out[start..].starts_with(' ') {
+        let starts_template = i == 0 && base == Some(start) && matches!(part, LinePart::Literal(_));
+        let after_space = spaces == Spaces::Join && out[..start].ends_with(' ');
+        if (starts_template || after_space) && out[start..].starts_with(' ') {
             let lead = out[start..].len()
                 - out[start..]
                     .trim_start_matches(brink_format::is_spacing)
@@ -1028,9 +1055,11 @@ impl OutputBuffer {
         self.push_part(OutputPart::Glue);
     }
 
-    /// Push a word break. Deduplicated: no consecutive Springs.
+    /// Push a word break. Two in a row are one, except in a string or the text
+    /// of a choice, where each is a space: `a {x} {y} b` has three.
     pub fn push_spring(&mut self) {
-        if !matches!(self.target_ref().last(), Some(OutputPart::Spring)) {
+        let keeps_spaces = self.capture_depth > 0 || self.fragment_depth > 0;
+        if keeps_spaces || !matches!(self.target_ref().last(), Some(OutputPart::Spring)) {
             self.push_part(OutputPart::Spring);
         }
     }
@@ -1133,6 +1162,7 @@ impl OutputBuffer {
                 slots,
                 resolver,
                 &self.fragments,
+                Spaces::Join,
             );
             let mut flags = brink_format::LineFlags::from_plain(&text);
             if text.is_empty() && self.piece_prints(content, piece, slots) {
@@ -1347,6 +1377,7 @@ impl OutputBuffer {
             line_tables,
             resolver,
             &self.fragments,
+            Spaces::Keep,
         ))
     }
 }
@@ -1426,6 +1457,7 @@ fn resolve_parts(
     line_tables: &[Vec<LineEntry>],
     resolver: Option<&dyn PluralResolver>,
     fragments: &Fragments,
+    spaces: Spaces,
 ) -> String {
     // First pass: mark newlines that should be removed by glue.
     let mut remove = vec![false; parts.len()];
@@ -1473,14 +1505,25 @@ fn resolve_parts(
             OutputPart::Text(_) | OutputPart::LineRef { .. } | OutputPart::ValueRef(_) => {
                 captures.add(part, fragments);
                 let start = out.len();
-                resolve_part_into(part, &mut out, program, line_tables, resolver, fragments);
-                // Collapse adjacent whitespace at part boundaries.
-                if collapse_join(&mut out, start) {
+                resolve_part_into(
+                    part,
+                    &mut out,
+                    program,
+                    line_tables,
+                    resolver,
+                    fragments,
+                    spaces,
+                );
+                let visible = match spaces {
+                    Spaces::Keep => !brink_format::is_blank(&out[start..]),
+                    Spaces::Join => collapse_join(&mut out, start),
+                };
+                if visible {
                     after_glue = false;
                 }
             }
             OutputPart::Spring => {
-                if !out.is_empty() && !out.ends_with(' ') {
+                if spaces == Spaces::Keep || !out.ends_with(' ') {
                     out.push(' ');
                 }
             }
@@ -1798,7 +1841,8 @@ pub(crate) fn resolve_first_line_annotated(
 }
 
 /// Take the spaces off both ends of a printed line, and off each line of a
-/// value that has line breaks in it. The string itself keeps them, as in ink.
+/// value that has line breaks in it, and leave one space between words. The
+/// string itself keeps them, as in ink (`CleanOutputWhitespace`).
 ///
 /// Done in place, so the buffer keeps its capacity. That is what lets
 /// `take_first_line`'s terminating `'\n'` land without a `realloc` on the
@@ -1808,9 +1852,22 @@ fn tidy_line(s: &mut String) {
     tidy_tag(s);
 }
 
-/// Take the spaces off both ends of each line of a tag. Its line breaks stay,
-/// also those at its ends, as in ink.
+/// Take the spaces off both ends of each line of a tag, and leave one space
+/// between words. Its line breaks stay, also those at its ends, as in ink.
 pub(crate) fn tidy_tag(s: &mut String) {
+    let bytes = s.as_bytes();
+    if bytes.contains(&b'\t') || bytes.windows(2).any(|pair| pair == b"  ") {
+        let mut after_space = false;
+        *s = s
+            .chars()
+            .filter_map(|c| {
+                let space = matches!(c, ' ' | '\t');
+                let dropped = space && after_space;
+                after_space = space;
+                (!dropped).then_some(if space { ' ' } else { c })
+            })
+            .collect();
+    }
     if s.contains('\n') {
         *s = s
             .split('\n')
@@ -1941,6 +1998,7 @@ fn drive_lines(
                     line_tables,
                     resolver,
                     fragments,
+                    Spaces::Join,
                 );
                 // Collapse adjacent whitespace at part boundaries.
                 if collapse_join(&mut current_text, start) {
@@ -2761,6 +2819,31 @@ mod tests {
             &[Value::Null, Value::Null],
         );
         assert_eq!(result, "a b");
+    }
+
+    /// A space after an empty slot isn't at the start of the line when the
+    /// template follows other text (#3985). `tidy_line` takes it off when it is.
+    #[test]
+    fn template_keeps_the_space_after_an_empty_first_slot() {
+        let result = resolve_template(
+            vec![LinePart::Slot(0), LinePart::Literal(" in".into())],
+            &[Value::Null],
+        );
+        assert_eq!(result, " in");
+    }
+
+    #[test]
+    fn a_printed_line_has_one_space_between_words() {
+        for (text, printed) in [
+            ("  a  b\t", "a b"),
+            ("a\tb", "a b"),
+            ("a \n\t b  c", "a\nb c"),
+            ("a\u{3000}\u{3000}b", "a\u{3000}\u{3000}b"),
+        ] {
+            let mut line = text.to_string();
+            tidy_line(&mut line);
+            assert_eq!(line, printed);
+        }
     }
 
     #[test]

@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 
 use brink_format::{LineEntry, PluralResolver, Value};
 
-use super::{OpenText, OutputBuffer, OutputPart, TextOwner, resolve_parts};
+use super::{OpenText, OutputBuffer, OutputPart, Spaces, TextOwner, resolve_parts};
 use crate::program::Program;
 
 /// A finalized fragment — structural output parts plus any associated tags.
@@ -328,7 +328,14 @@ impl OutputBuffer {
         resolver: Option<&dyn PluralResolver>,
     ) -> String {
         match self.fragment(idx) {
-            Some(parts) => resolve_parts(parts, program, line_tables, resolver, &self.fragments),
+            Some(parts) => resolve_parts(
+                parts,
+                program,
+                line_tables,
+                resolver,
+                &self.fragments,
+                Spaces::Keep,
+            ),
             None => String::new(),
         }
     }

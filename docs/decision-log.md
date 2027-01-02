@@ -6864,3 +6864,12 @@
 - **Only within one story:** a name is taken if one main file `INCLUDE`s both places, or if both are in `.brink` modules (`Stories`). One folder can hold several stories, and the editor has all of them open at once. An error there for a name from another story would stop a good story from compiling.
 - **E206 only checks `dialect = "strict-ink"`.** Other `.ink` files aren't meant for ink's compiler, and eight of this repo's own stories name a parameter like a `VAR`.
 - **Stricter than ink on purpose:** a label directly in knot `a` can't have the name of a stitch of `a`, because both would be `a.b`, which a saved game uses to find its place. A `VAR` and a `CONST` can't share a name, where ink drops the `VAR` without a message.
+
+## Strings and choice text keep all their spaces (#3985)
+- **WHEN:** 2027-01-02
+- **PROJECT:** brink
+- **SYSTEM:** brink-runtime (`output::Spaces`), brink-codegen-inkb (`keep_spaces`)
+- **SCOPE:** small
+- **WHAT:** The runtime no longer joins spaces while it builds a string or a choice's text. It does so when it prints a line or a tag, including the spaces inside a value, like ink's `CleanOutputWhitespace`. This applies to `.ink` and `.brink`.
+- **WHY:** With an empty `e`, `"a {e} b" == "a  b"` is true in ink and was false in brink, so a story could take another branch.
+- **The compiler still joins spaces in printed text**, as decided for #3508, so translators see the same lines. What is left: two spaces written in a function or in a branch are one when a string or a choice shows that text.
