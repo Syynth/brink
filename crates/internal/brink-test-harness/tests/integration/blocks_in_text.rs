@@ -212,3 +212,22 @@ fn an_empty_branch_of_a_sequence_has_no_line_break() {
         plays(&format!("Hi {line}\n-> END\n"), text, &[]);
     }
 }
+
+/// This was a syntax error (#3933).
+#[test]
+fn the_first_part_of_an_inline_sequence_can_hold_a_block() {
+    for (line, text) in [
+        ("{a {stopping:\n- y\n} b|c} d", "Hi a\ny\nb d\n"),
+        ("{{true:\n- y\n}|c} d", "Hi\ny\nd\n"),
+        ("{He said: {stopping:\n- y\n}|c} d", "Hi He said:\ny\nd\n"),
+        ("{\"x {stopping:\n- y\n}\"|c} d", "Hi \"x\ny\n\" d\n"),
+        ("{{a {stopping:\n- y\n}|b}|c} d", "Hi a\ny\nd\n"),
+    ] {
+        plays(&format!("Hi {line}\n-> END\n"), text, &[]);
+    }
+    plays(
+        "* Hi {a {stopping:\n- y\n}|c} d\n- -> END\n",
+        "Hi c d\n",
+        &["Hi a \ny\n d"],
+    );
+}

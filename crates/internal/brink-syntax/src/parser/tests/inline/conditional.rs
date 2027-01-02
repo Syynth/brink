@@ -84,11 +84,11 @@ fn cond_infix_expr() {
     );
 }
 
-/// `{x: |no}` → empty true branch.
+/// `{x:|no}` → empty true branch.
 #[test]
 fn cond_empty_true_branch() {
     assert_equivalent(
-        parse("{x: |no}\n"),
+        parse("{x:|no}\n"),
         cst!(SOURCE_FILE {
             CONTENT_LINE {
                 MIXED_CONTENT {
@@ -134,11 +134,11 @@ fn cond_empty_false_branch() {
     );
 }
 
-/// `{x: |}` → both branches empty.
+/// `{x:|}` → both branches empty.
 #[test]
 fn cond_empty_both() {
     assert_equivalent(
-        parse("{x: |}\n"),
+        parse("{x:|}\n"),
         cst!(SOURCE_FILE {
             CONTENT_LINE {
                 MIXED_CONTENT {

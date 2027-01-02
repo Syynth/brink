@@ -1584,6 +1584,16 @@ fn main() {
         );
     }
 
+    /// Issue #3477.
+    #[test]
+    fn a_rename_below_the_modules_record_gets_its_own() {
+        let source = "#@module(town)\n#@was(village)\nVAR hp = 7\n{hp}\n-> END\n";
+        assert_eq!(
+            renamed("main.ink", source, "hp", "health"),
+            "#@was(hp)\n".to_owned() + &source.replace("hp", "health")
+        );
+    }
+
     #[test]
     fn renaming_a_knot_under_brink_dialect_stamps_was_directly_after_the_header() {
         let (s, id) = brink_session("=== hello ===\nHi.\n-> END\n");

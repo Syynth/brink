@@ -132,9 +132,26 @@ struct Token<'t> {
     /// What the lexer found, so a keyword is always that here.
     lexed: SyntaxKind,
     text: &'t str,
-    /// For an `L_BRACE`, which delimiter its `{…}` has: `PIPE`, `COLON` or
-    /// `EOF` for neither. See [`build_brace_scan`](Parser::build_brace_scan).
-    brace_scan: SyntaxKind,
+    /// What's in the `{…}` that an `L_BRACE` starts.
+    /// See [`build_brace_scan`](Parser::build_brace_scan).
+    brace_scan: BraceScan,
+}
+
+/// What a `{…}` has of its own, not in another `{…}` inside it, up to the end
+/// of the line it is on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct BraceScan {
+    /// `PIPE`, `COLON`, or `EOF` for neither.
+    delimiter: SyntaxKind,
+    /// Whether it has a `|`, also if `delimiter` is `COLON`.
+    has_pipe: bool,
+}
+
+impl BraceScan {
+    const NOTHING: Self = Self {
+        delimiter: EOF,
+        has_pipe: false,
+    };
 }
 
 /// The keywords that ink only reads as such in one place, and that are names
@@ -232,12 +249,22 @@ impl<'t, 'c> Parser<'t, 'c> {
     ///     since `||` without a conditional colon means two separators.
     ///  4. Neither → bare expression (`EOF`).
     ///
+    /// A line goes on after a block in it that takes several, so the `|` in
+    ///
+    /// ```text
+    /// {a {stopping:
+    ///   - b
+    ///   } | c}
+    /// ```
+    ///
+    /// is on the same line as the first `{` (#3933).
+    ///
     /// Examples:
     ///  - `{a|b:c}` — single `|` → sequence (rule 1)
     ///  - `{x || y: body}` — no single `|`, has COLON → conditional (rule 2)
     ///  - `{a||b}` — `||` only, no COLON → sequence (rule 3)
     ///  - `{x}` — neither → bare expression (rule 4)
-    fn build_brace_scan(tokens: &[(SyntaxKind, &str)]) -> Vec<SyntaxKind> {
+    fn build_brace_scan(tokens: &[(SyntaxKind, &str)]) -> Vec<BraceScan> {
         // Stack entries track what we've seen at depth-0 inside each brace pair.
         // `single_pipe_before_colon` is the key signal: a lone `|` that appears
         // before any `:` means this brace pair is a sequence, not a conditional
@@ -249,8 +276,8 @@ impl<'t, 'c> Parser<'t, 'c> {
             single_pipe_before_colon: bool,
         }
 
-        fn classify(e: &Entry) -> SyntaxKind {
-            if e.single_pipe_before_colon {
+        fn classify(e: &Entry) -> BraceScan {
+            let delimiter = if e.single_pipe_before_colon {
                 PIPE // rule 1: single `|` before `:` → sequence
             } else if e.has_colon {
                 COLON // rule 2: colon (with only `||` or no pipe before it) → conditional
@@ -258,11 +285,15 @@ impl<'t, 'c> Parser<'t, 'c> {
                 PIPE // rule 3: `||` without colon → sequence separators
             } else {
                 EOF // rule 4: bare expression
+            };
+            BraceScan {
+                delimiter,
+                has_pipe: e.has_pipe,
             }
         }
 
         let n = tokens.len();
-        let mut result = vec![EOF; n];
+        let mut result = vec![BraceScan::NOTHING; n];
 
         // Precompute: for each token position, the next non-trivia token index.
         let next_nt = {
@@ -277,7 +308,8 @@ impl<'t, 'c> Parser<'t, 'c> {
             v
         };
 
-        let mut stack: Vec<Entry> = Vec::new();
+        // `None` for a brace pair whose line has ended.
+        let mut stack: Vec<Option<Entry>> = Vec::new();
         let mut prev_nt = EOF;
 
         for (i, &(kind, _)) in tokens.iter().enumerate() {
@@ -286,28 +318,28 @@ impl<'t, 'c> Parser<'t, 'c> {
             }
             match kind {
                 L_BRACE => {
-                    stack.push(Entry {
+                    stack.push(Some(Entry {
                         brace_pos: i,
                         has_colon: false,
                         has_pipe: false,
                         single_pipe_before_colon: false,
-                    });
+                    }));
                     prev_nt = L_BRACE;
                 }
                 R_BRACE => {
-                    if let Some(entry) = stack.pop() {
+                    if let Some(Some(entry)) = stack.pop() {
                         result[entry.brace_pos] = classify(&entry);
                     }
                     prev_nt = R_BRACE;
                 }
                 COLON => {
-                    if let Some(e) = stack.last_mut() {
+                    if let Some(Some(e)) = stack.last_mut() {
                         e.has_colon = true;
                     }
                     prev_nt = COLON;
                 }
                 PIPE => {
-                    if let Some(e) = stack.last_mut() {
+                    if let Some(Some(e)) = stack.last_mut() {
                         e.has_pipe = true;
                         // Determine if this is a single `|` (not part of `||`).
                         let next_is_pipe = next_nt[i] < n && tokens[next_nt[i]].0 == PIPE;
@@ -321,7 +353,9 @@ impl<'t, 'c> Parser<'t, 'c> {
                     prev_nt = PIPE;
                 }
                 NEWLINE => {
-                    while let Some(entry) = stack.pop() {
+                    // Only for the innermost `{`: the line the others are on
+                    // goes on after its `}`.
+                    if let Some(entry) = stack.last_mut().and_then(Option::take) {
                         result[entry.brace_pos] = classify(&entry);
                     }
                     prev_nt = NEWLINE;
@@ -332,7 +366,7 @@ impl<'t, 'c> Parser<'t, 'c> {
             }
         }
 
-        for entry in stack {
+        for entry in stack.into_iter().flatten() {
             result[entry.brace_pos] = classify(&entry);
         }
 
@@ -344,10 +378,11 @@ impl<'t, 'c> Parser<'t, 'c> {
         self.depth >= MAX_DEPTH
     }
 
-    /// Which delimiter the `{…}` that starts at the current raw token has:
-    /// `PIPE`, `COLON`, or `EOF` for neither.
-    fn brace_scan(&self) -> SyntaxKind {
-        self.tokens.last().map_or(EOF, |token| token.brace_scan)
+    /// What's in the `{…}` that starts at the current raw token.
+    fn brace_scan(&self) -> BraceScan {
+        self.tokens
+            .last()
+            .map_or(BraceScan::NOTHING, |token| token.brace_scan)
     }
 
     // ── Lookahead ───────────────────────────────────────────────
@@ -565,7 +600,9 @@ impl<'t, 'c> Parser<'t, 'c> {
             tokens.push(token);
         }
         self.relex_budget = self.relex_budget.saturating_sub(lexer.pos() - self.offset);
-        let is_sequence = Self::build_brace_scan(&tokens).first() == Some(&PIPE);
+        let is_sequence = Self::build_brace_scan(&tokens)
+            .first()
+            .is_some_and(|scan| scan.delimiter == PIPE);
         if is_sequence {
             self.relex_as_text(self.mode.clone());
         }

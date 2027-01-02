@@ -350,7 +350,9 @@ allocated, resolution behavior unchanged.
   *renaming the module* (or a definition).
 - **`#@was(old_name)`** on a module or definition records the
   rename. In `.brink` it is `@[was(old_name)]` above a definition, and
-  `@[was("old::path")]` for the file. The compiler ships an **old→new DefinitionId alias table**
+  `@[was("old::path")]` for the file. In `.ink`, the module's is the one on
+  the line right below `#@module`; any other one above a declaration is the
+  declaration's. The compiler ships an **old→new DefinitionId alias table**
   in `.inkb` (compiled-declarations pattern; its own section,
   section-locally versioned like `EffectRows`). Rehydration consults
   the table **on the miss path only**: saved fn tokens, divert

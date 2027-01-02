@@ -413,9 +413,120 @@ mod tests {
     Text.
     {n:
       Text.
-      }
+    }
     ~ f()
     -> END
+",
+        );
+    }
+
+    /// The `}` is level with the line that has the `{`, and the branches are
+    /// too, unless the `{` stands alone (#3929).
+    #[test]
+    fn braces_over_several_lines_are_level() {
+        assert_formatted(
+            "\
+{x:
+  one
+  ~ f()
+- else:
+  // note
+  two
+}
+{
+  - x:
+    ~ f()
+    one
+    * Go
+      ~ f()
+      Gone.
+  - else: two
+    three
+}
+{ // note
+  - x: one
+}
+{stopping:
+- first
+  more
+- second {y:
+  deep
+} end
+}
+{x:
+- 1: a
+- 2:
+  {y:
+    b
+  }
+}
+Text. {x:
+  one
+}
+{x: a | b}
+",
+        );
+    }
+
+    /// A block that starts on the line of a choice or a gather.
+    #[test]
+    fn braces_in_a_choice_or_gather_are_level_with_it() {
+        assert_formatted(
+            "\
+* Go {x:
+  one
+- else:
+  ~ f()
+  two
+}
+  Gone.
+  ** [On {x:
+    in
+  }] out
+- {x:
+  three
+}
+",
+        );
+    }
+
+    /// Level with the `-` of the line they are in, the branches would look like
+    /// more branches or gathers.
+    #[test]
+    fn branches_are_deeper_than_the_dash_of_their_line() {
+        assert_formatted(
+            "\
+{
+  - x: {stopping:
+    - one
+    - two
+  }
+  - else: {y:
+      three
+    - else:
+      four
+  }
+}
+- {shuffle:
+  - five
+  - six
+}
+Text.
+",
+        );
+    }
+
+    #[test]
+    fn a_call_below_a_stitch_header_is_level_with_its_text() {
+        assert_formatted(
+            "\
+=== shop ===
+  ~ f()
+
+  = back
+    ~ f()
+    // note
+    Text.
 ",
         );
     }

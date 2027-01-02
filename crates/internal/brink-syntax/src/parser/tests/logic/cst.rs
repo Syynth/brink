@@ -686,9 +686,9 @@ fn conditional_true_content_false_empty() {
     );
 }
 
-/// `{x: |no}` — true is empty, false has content.
+/// `{x: |no}` — the space is the true branch's text, as in ink (#3937).
 #[test]
-fn conditional_true_empty_false_content() {
+fn conditional_true_space_false_content() {
     assert_equivalent(
         parse("{x: |no}\n"),
         cst!(SOURCE_FILE {
@@ -698,7 +698,9 @@ fn conditional_true_empty_false_content() {
                         CONDITIONAL_WITH_EXPR {
                             PATH
                             INLINE_BRANCHES_COND {
-                                BRANCH_CONTENT
+                                BRANCH_CONTENT {
+                                    TEXT
+                                }
                                 BRANCH_CONTENT {
                                     TEXT
                                 }

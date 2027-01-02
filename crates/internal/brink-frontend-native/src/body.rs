@@ -1152,7 +1152,7 @@ pub(super) fn push_escape(parts: &mut Vec<ContentPart>, node: &SyntaxNode) {
 /// would fragment one plain line into three parts, defeating
 /// `try_recognize`'s Phase-1 "exactly one `Text` part" `Plain` recognition
 /// for no reason (the line has no actual dynamic content).
-fn push_literal(parts: &mut Vec<ContentPart>, s: &str) {
+pub(super) fn push_literal(parts: &mut Vec<ContentPart>, s: &str) {
     if s.is_empty() {
         return;
     }
