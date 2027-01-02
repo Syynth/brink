@@ -38,6 +38,7 @@ mod live_project;
 mod live_project_edits;
 mod local_signature;
 mod native_project_grouping;
+mod project_copy;
 mod t1d_2b_handle_kind_inference;
 mod t2_1_effect_rows;
 mod t2_2_effects_assertions;

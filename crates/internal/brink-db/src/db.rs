@@ -105,6 +105,46 @@ impl ProjectDb {
         }
     }
 
+    /// A separate project with everything this one has, where files have the same
+    /// ids: to find out what a change would do, without making it. Everything is
+    /// worked out again for it, so it takes as long as opening the project.
+    #[must_use]
+    pub fn copy(&self) -> Self {
+        let salsa = BrinkDatabase::default();
+        let copy_file = |file: &SourceFile| {
+            let (path, text) = (file.path(&self.salsa), file.text(&self.salsa));
+            let id = file.file_id(&self.salsa);
+            SourceFile::new(&salsa, id, path.clone(), text.clone())
+        };
+        let files: Vec<_> = (self.project.files(&self.salsa).iter())
+            .map(copy_file)
+            .collect();
+        let retired = self.retired.iter();
+        let retired = retired.map(|(path, file)| (path.clone(), copy_file(file)));
+        let project = ProjectInput::new(
+            &salsa,
+            files.clone(),
+            self.project.entry(&self.salsa),
+            self.project.analysis_options(&self.salsa).clone(),
+            self.project.dialect(&self.salsa).clone(),
+            self.project.native_root(&self.salsa).clone(),
+            self.project.ink_root(&self.salsa).clone(),
+        );
+        Self {
+            files: (files.iter())
+                .map(|file| (file.file_id(&salsa), *file))
+                .collect(),
+            path_to_id: self.path_to_id.clone(),
+            id_to_path: self.id_to_path.clone(),
+            retired: retired.collect(),
+            next_id: self.next_id,
+            library: Arc::clone(&self.library),
+            library_ids: self.library_ids.clone(),
+            project,
+            salsa,
+        }
+    }
+
     /// Add or replace a file. An existing file's text is overwritten in
     /// place (an input write); derived queries recompute lazily on next read.
     ///
