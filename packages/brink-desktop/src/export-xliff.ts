@@ -26,8 +26,7 @@
  * begin with).
  */
 
-import type { ExportApi } from "./export.js";
-import { compiledStoryBytes } from "./export.js";
+import { savedStoryBytes, type AskToSave, type ExportApi } from "./export.js";
 
 /**
  * The injectable seam.
@@ -42,6 +41,7 @@ export interface ExportXliffApi {
   studio: ExportApi;
   toXliff(storyBytes: Uint8Array, srcLang: string, trgLang?: string): string;
   saveBytes(defaultName: string, bytes: Uint8Array): Promise<string | null>;
+  askToSave: AskToSave;
 }
 
 /** The currently open project, as `exportXliff` needs it: the EFFECTIVE
@@ -77,7 +77,7 @@ export function defaultXliffName(entryFile: string): string {
  * and returns without touching `api` — mirrors the original inline guard in
  * `main.tsx`.
  *
- * A failed compile is already reported by `compiledStoryBytes` under this
+ * A failed compile is already reported by `savedStoryBytes` under this
  * flow's own source tag, so it returns silently here rather than notifying
  * twice.
  */
@@ -90,7 +90,12 @@ export async function exportXliff(
     return;
   }
 
-  const bytes = await compiledStoryBytes(api.studio, "export-xliff", "Export XLIFF");
+  const bytes = await savedStoryBytes(
+    api.studio,
+    "export-xliff",
+    "Export XLIFF",
+    api.askToSave,
+  );
   if (bytes === null) return;
 
   try {

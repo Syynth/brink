@@ -29,6 +29,8 @@ function stubStudio(
     getStoryBytes: () => storyBytes,
     select: (sel) => sel({ diagnostics: current, projectDialect: null } as never),
     notify,
+    getDirtyFiles: () => [],
+    getConflictedFiles: () => [],
   };
   return { studio, notify, dispatch };
 }
@@ -45,6 +47,7 @@ function stubApi(
     studio,
     toXliff: vi.fn(() => XML),
     saveBytes: vi.fn(async () => "/chosen/out.xlf"),
+    askToSave: vi.fn(async () => true),
     notify,
     dispatch,
     ...overrides,

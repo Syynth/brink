@@ -18,14 +18,61 @@
  */
 
 import type { StudioApi } from "@brink-lang/studio";
+import { awaitSaveAllBeforeQuit } from "./quit.js";
 
 /** The `StudioApi` slice the export flow needs — narrowed for testability. */
-export type ExportApi = Pick<StudioApi, "dispatch" | "getStoryBytes" | "select" | "notify">;
+export type ExportApi = Pick<
+  StudioApi,
+  | "dispatch"
+  | "getStoryBytes"
+  | "select"
+  | "notify"
+  | "getDirtyFiles"
+  | "getConflictedFiles"
+>;
+
+/** Ask the author whether these files may be saved, which an export needs. */
+export type AskToSave = (files: string[]) => Promise<boolean>;
 
 /** Default export filename: `<project-folder>.inkb` (per the issue's shape). */
 export function defaultExportName(root: string): string {
   const folderName = root.split("/").at(-1) ?? root;
   return `${folderName}.inkb`;
+}
+
+/**
+ * The compiled story of the files as they are saved, or `null` if there is
+ * none or the author doesn't want to save. What is exported can be made again
+ * from the files on disk that way (`docs/live-project-plan.md`).
+ */
+export async function savedStoryBytes(
+  api: ExportApi,
+  source: string,
+  what: string,
+  askToSave: AskToSave,
+): Promise<Uint8Array | null> {
+  const fail = (why: string): null => {
+    api.notify({ severity: "error", source, message: `${what} failed: ${why}` });
+    return null;
+  };
+  // First, because nobody needs to save for a story that doesn't compile.
+  // It also takes in what was just typed, which `getDirtyFiles` is late with.
+  const bytes = await compiledStoryBytes(api, source, what);
+  if (bytes === null) return null;
+  const unsaved = api.getDirtyFiles();
+  if (unsaved.length === 0) return bytes;
+
+  const inConflict = api.getConflictedFiles();
+  if (inConflict.length > 0) {
+    const files = inConflict.join(", ");
+    return fail(`${files} also changed on disk. Choose which version to keep, then try again.`);
+  }
+  if (!(await askToSave(unsaved))) return null;
+  await awaitSaveAllBeforeQuit(api);
+  const left = api.getDirtyFiles();
+  if (left.length > 0) return fail(`${left.join(", ")} could not be saved.`);
+  // Saving can change a file, by fixing what is wrong in it.
+  return compiledStoryBytes(api, source, what);
 }
 
 /**
@@ -80,7 +127,7 @@ export async function compiledStoryBytes(
 }
 
 /**
- * Compile the open project and hand the resulting bytes to `saveDialog`. A
+ * Compile the saved project and hand the resulting bytes to `saveDialog`. A
  * failed compile surfaces as an error notification through the studio
  * surface (the backup-ring-failure precedent in `main.tsx`) — never a
  * silent no-op — and never reaches the dialog.
@@ -89,8 +136,9 @@ export async function exportStoryToInkb(
   api: ExportApi,
   root: string,
   saveDialog: (defaultName: string, bytes: Uint8Array) => Promise<string | null>,
+  askToSave: AskToSave,
 ): Promise<void> {
-  const bytes = await compiledStoryBytes(api, "export", "Export");
+  const bytes = await savedStoryBytes(api, "export", "Export", askToSave);
   if (bytes === null) return;
 
   try {

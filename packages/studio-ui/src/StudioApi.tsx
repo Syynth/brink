@@ -179,6 +179,11 @@ export interface StudioApi {
    */
   getDirtyFiles(): string[];
   /**
+   * Paths of files with unsaved edits that also changed on disk, sorted. The
+   * edits are kept until the author picks a version, or saves the file.
+   */
+  getConflictedFiles(): string[];
+  /**
    * Paths deleted externally while the studio keeps an editor buffer for
    * them (issue #2371, "External deletion of an open file: keep the view,
    * mark orphaned") — never auto-closed, always dirty, cleared by a save or
@@ -253,6 +258,9 @@ export function createStudioApi({ store, commands, notifications }: StudioApiDep
     },
     getDirtyFiles() {
       return store.getState()._project?.dirtyPaths() ?? [];
+    },
+    getConflictedFiles() {
+      return store.getState()._project?.conflictedPaths() ?? [];
     },
     getOrphanedFiles() {
       return store.getState()._project?.orphanedPaths() ?? [];

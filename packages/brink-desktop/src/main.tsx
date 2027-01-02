@@ -92,6 +92,7 @@ import { clearConflictBanner, renderConflictBanner } from "./conflict-banner.js"
 import { confirmBundleBoot, rollbackMessage } from "./bundle-boot.js";
 import { showNewProjectDialog } from "./new-project-dialog.js";
 import { awaitSaveAllBeforeQuit } from "./quit.js";
+import { askToSave } from "./ask-to-save.js";
 import { exportStoryToInkb } from "./export.js";
 import { exportXliff, type ExportXliffApi } from "./export-xliff.js";
 import { exportXliff as toXliff } from "@brink-lang/web";
@@ -135,7 +136,8 @@ export const AUTOSAVE_MS = 120_000;
  * Arm an autosave ticker for `api`: every `AUTOSAVE_MS`, dispatch
  * `file.saveAll` if (and only if) something is dirty — a clean tick is a
  * no-op inside the command itself (celeris §10.1.1, see `AUTOSAVE_MS`'s
- * doc comment). Shared by `openProject` (arming a fresh ticker for the
+ * doc comment). A file that also changed on disk is left for the author, who
+ * would otherwise lose that version without having seen it. Shared by `openProject` (arming a fresh ticker for the
  * newly mounted project) and `handleQuitRequested`'s `destroy()`-rejection
  * recovery (re-arming the ticker it disarmed before the failed quit
  * attempt) — extracted (2026-08-21 review, PR #2927) so the two copies of
@@ -143,7 +145,10 @@ export const AUTOSAVE_MS = 120_000;
  */
 function armAutosave(api: StudioApi): ReturnType<typeof setInterval> {
   return setInterval(() => {
-    if (api.getDirtyFiles().length > 0) api.dispatch("file.saveAll");
+    const inConflict = new Set(api.getConflictedFiles());
+    if (api.getDirtyFiles().some((path) => !inConflict.has(path))) {
+      api.dispatch("file.saveAll", { leaveConflicts: true });
+    }
   }, AUTOSAVE_MS);
 }
 
@@ -725,6 +730,7 @@ async function handleExportXliff(): Promise<void> {
     studio: api,
     toXliff,
     saveBytes: saveBytesDialog,
+    askToSave,
   };
   await exportXliff({ entryFile: currentEntryFile }, exportApi);
 }
@@ -737,7 +743,7 @@ async function handleExportXliff(): Promise<void> {
  */
 async function handleExportInkb(): Promise<void> {
   if (current === null || currentRoot === null) return;
-  await exportStoryToInkb(current.api, currentRoot, saveBytesDialog);
+  await exportStoryToInkb(current.api, currentRoot, saveBytesDialog, askToSave);
 }
 
 /**

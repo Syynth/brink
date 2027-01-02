@@ -48,7 +48,7 @@ const mountStudio = vi.fn((..._args: unknown[]) => {
   };
   mountedApis.push(api);
   return Promise.resolve({
-    api: { ...api, select: vi.fn(), getStoryBytes: vi.fn(() => null) },
+    api: { ...api, getConflictedFiles: () => [], select: vi.fn(), getStoryBytes: vi.fn(() => null) },
     entryFile: "main.ink",
     unmount: vi.fn(),
   });

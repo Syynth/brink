@@ -10,6 +10,7 @@ function stubApi(
   storyBytes: Uint8Array | null,
   diagnostics = { errors: 0, warnings: 0 },
   projectDialect: unknown = null,
+  files: { unsaved?: string[]; inConflict?: string[]; cannotSave?: boolean } = {},
 ): {
   api: ExportApi;
   notify: ReturnType<typeof vi.fn>;
@@ -17,7 +18,12 @@ function stubApi(
 } {
   const notify = vi.fn();
   let current = { ...diagnostics };
-  const dispatch = vi.fn(() => {
+  let unsaved = files.unsaved ?? [];
+  const dispatch = vi.fn((command: string) => {
+    if (command === "file.saveAll") {
+      if (files.cannotSave !== true) unsaved = [];
+      return true;
+    }
     queueMicrotask(() => {
       current = { ...current };
     });
@@ -28,9 +34,16 @@ function stubApi(
     getStoryBytes: () => storyBytes,
     select: (sel) => sel({ diagnostics: current, projectDialect } as never),
     notify,
+    getDirtyFiles: () => unsaved,
+    getConflictedFiles: () => files.inConflict ?? [],
   };
   return { api, notify, dispatch };
 }
+
+/** For an export that has nothing to save, and so mustn't ask. */
+const nothingToSave = (): Promise<boolean> => {
+  throw new Error("asked to save, with nothing to save");
+};
 
 describe("defaultExportName", () => {
   it("derives <project-folder>.inkb from the root path", () => {
@@ -50,14 +63,14 @@ describe("exportStoryToInkb", () => {
     const saveDialog = vi.fn<(name: string, bytes: Uint8Array) => Promise<string | null>>(
       async () => "/tmp/x",
     );
-    await exportStoryToInkb(api, "/p/my-story", saveDialog);
+    await exportStoryToInkb(api, "/p/my-story", saveDialog, nothingToSave);
     expect(saveDialog).toHaveBeenCalledTimes(2);
     expect(saveDialog.mock.calls[1][0]).toBe("my-story.dialect.json");
     expect(JSON.parse(new TextDecoder().decode(saveDialog.mock.calls[1][1]))).toEqual(dialect);
 
     const none = stubApi(bytes);
     const onlyStory = vi.fn(async () => "/tmp/x");
-    await exportStoryToInkb(none.api, "/p/my-story", onlyStory);
+    await exportStoryToInkb(none.api, "/p/my-story", onlyStory, nothingToSave);
     expect(onlyStory).toHaveBeenCalledTimes(1);
   });
 
@@ -66,7 +79,7 @@ describe("exportStoryToInkb", () => {
     const { api, dispatch, notify } = stubApi(bytes);
     const saveDialog = vi.fn(async () => "/tmp/my-story.inkb");
 
-    await exportStoryToInkb(api, "/projects/my-story", saveDialog);
+    await exportStoryToInkb(api, "/projects/my-story", saveDialog, nothingToSave);
 
     expect(dispatch).toHaveBeenCalledWith("compile.run");
     expect(saveDialog).toHaveBeenCalledWith("my-story.inkb", bytes);
@@ -80,7 +93,7 @@ describe("exportStoryToInkb", () => {
     const { api, notify } = stubApi(null, { errors: 2, warnings: 1 });
     const saveDialog = vi.fn(async () => "/tmp/x.inkb");
 
-    await exportStoryToInkb(api, "/projects/my-story", saveDialog);
+    await exportStoryToInkb(api, "/projects/my-story", saveDialog, nothingToSave);
 
     expect(saveDialog).not.toHaveBeenCalled();
     expect(notify).toHaveBeenCalledWith(
@@ -96,7 +109,7 @@ describe("exportStoryToInkb", () => {
       throw new Error("disk full");
     });
 
-    await exportStoryToInkb(api, "/projects/my-story", saveDialog);
+    await exportStoryToInkb(api, "/projects/my-story", saveDialog, nothingToSave);
 
     expect(notify).toHaveBeenCalledWith(
       expect.objectContaining({ severity: "error", source: "export" }),
@@ -109,7 +122,80 @@ describe("exportStoryToInkb", () => {
     const { api, notify } = stubApi(bytes);
     const saveDialog = vi.fn(async () => null);
 
-    await expect(exportStoryToInkb(api, "/projects/my-story", saveDialog)).resolves.toBeUndefined();
+    await expect(exportStoryToInkb(api, "/projects/my-story", saveDialog, nothingToSave)).resolves.toBeUndefined();
     expect(notify).not.toHaveBeenCalled();
+  });
+
+  describe("with unsaved files", () => {
+    const bytes = new Uint8Array([1]);
+    const save = (): ReturnType<typeof vi.fn<(n: string, b: Uint8Array) => Promise<string>>> =>
+      vi.fn(async () => "/tmp/x.inkb");
+
+    it("saves them if the author agrees, and exports what was saved", async () => {
+      const { api, dispatch, notify } = stubApi(bytes, undefined, null, {
+        unsaved: ["a.ink", "b.ink"],
+      });
+      const ask = vi.fn(async () => true);
+      const dialog = save();
+      await exportStoryToInkb(api, "/p/story", dialog, ask);
+
+      expect(ask).toHaveBeenCalledWith(["a.ink", "b.ink"]);
+      expect(dispatch.mock.calls.map(([command]) => command)).toEqual([
+        "compile.run",
+        "file.saveAll",
+        "compile.run",
+      ]);
+      expect(dialog).toHaveBeenCalledOnce();
+      expect(notify).not.toHaveBeenCalled();
+    });
+
+    it("neither saves nor exports if the author cancels", async () => {
+      const { api, dispatch } = stubApi(bytes, undefined, null, { unsaved: ["a.ink"] });
+      const dialog = save();
+      await exportStoryToInkb(api, "/p/story", dialog, async () => false);
+
+      expect(dispatch).not.toHaveBeenCalledWith("file.saveAll");
+      expect(dialog).not.toHaveBeenCalled();
+    });
+
+    it("doesn't ask when the story doesn't compile", async () => {
+      const { api, notify } = stubApi(null, { errors: 1, warnings: 0 }, null, {
+        unsaved: ["a.ink"],
+      });
+      await exportStoryToInkb(api, "/p/story", save(), nothingToSave);
+      expect(notify.mock.calls[0]?.[0].message).toContain("1 compile error(s)");
+    });
+
+    it("leaves a file that also changed on disk to the author", async () => {
+      const { api, dispatch, notify } = stubApi(bytes, undefined, null, {
+        unsaved: ["a.ink", "b.ink"],
+        inConflict: ["b.ink"],
+      });
+      const dialog = save();
+      await exportStoryToInkb(api, "/p/story", dialog, nothingToSave);
+
+      expect(dispatch).not.toHaveBeenCalledWith("file.saveAll");
+      expect(dialog).not.toHaveBeenCalled();
+      expect(notify.mock.calls[0]?.[0].message).toContain("b.ink also changed on disk");
+    });
+
+    it("exports nothing if a file can't be saved", async () => {
+      vi.useFakeTimers();
+      try {
+        const { api, notify } = stubApi(bytes, undefined, null, {
+          unsaved: ["a.ink"],
+          cannotSave: true,
+        });
+        const dialog = save();
+        const done = exportStoryToInkb(api, "/p/story", dialog, async () => true);
+        await vi.advanceTimersByTimeAsync(10_000);
+        await done;
+
+        expect(dialog).not.toHaveBeenCalled();
+        expect(notify.mock.calls[0]?.[0].message).toContain("a.ink could not be saved");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

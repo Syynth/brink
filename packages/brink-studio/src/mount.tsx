@@ -968,6 +968,8 @@ export async function mountStudio(
     title: "Compile: Run",
     run: () => {
       pendingStart = true;
+      // So that `getDirtyFiles` is about the text that is compiled.
+      documents.flushAll();
       store.getState().compile();
     },
   });
