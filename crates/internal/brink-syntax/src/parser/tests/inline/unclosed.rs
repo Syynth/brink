@@ -61,3 +61,56 @@ fn what_is_no_header_ends_nothing() {
         assert_eq!(names(&source), ["b"], "{source}");
     }
 }
+
+/// The errors of `source`, each with the text it points at.
+fn errors(source: &str) -> Vec<(String, &str, usize)> {
+    parse(source)
+        .errors()
+        .iter()
+        .map(|error| {
+            let range = std::ops::Range::<usize>::from(error.range);
+            let start = range.start;
+            (error.message.clone(), &source[range], start)
+        })
+        .collect()
+}
+
+const NEVER_CLOSED: &str = "this `{` is never closed";
+
+/// Without the error these would play, and ink refuses them.
+#[test]
+fn a_block_left_open_is_an_error_where_it_starts() {
+    for (source, start) in [
+        ("{x:\nyes\n", 0),
+        ("{x: yes", 0),
+        ("Hi {x", 3),
+        ("{\n- x:\nyes\n", 0),
+        ("{stopping:\n- yes\n", 0),
+        ("* a {x: b", 4),
+        ("{x:\nyes\n== a ==\nHi.\n", 0),
+        ("{\n- x:\nyes\n= a\nHi.\n", 0),
+    ] {
+        assert_eq!(
+            errors(source),
+            [(NEVER_CLOSED.into(), "{", start)],
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn a_block_in_a_line_has_to_end_there() {
+    let message = "this `{` has no `}` on its line".to_owned();
+    assert_eq!(errors("Hi {x\nyes\n"), [(message, "{", 3)]);
+}
+
+#[test]
+fn each_open_block_has_its_error() {
+    let source = "{x:\n{\n- y: {z: yes\n";
+    let mut starts: Vec<_> = errors(source)
+        .into_iter()
+        .map(|(_, _, start)| start)
+        .collect();
+    starts.sort_unstable();
+    assert_eq!(starts, [0, 4, 11]);
+}

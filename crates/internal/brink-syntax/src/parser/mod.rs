@@ -877,13 +877,16 @@ impl<'t, 'c> Parser<'t, 'c> {
 
     /// Record a parse error at the current position.
     fn error(&mut self, message: String) {
-        let start = self.offset;
-        let len = self.tokens.last().map_or(0, |token| token.text.len());
-        let start = rowan::TextSize::from(u32::try_from(start).unwrap_or(u32::MAX));
-        let len = rowan::TextSize::from(u32::try_from(len).unwrap_or(u32::MAX));
+        let token = self.tokens.last().map_or("", |token| token.text);
+        self.error_at(self.offset, token, message);
+    }
+
+    /// Record a parse error at `token`, which starts at `offset`.
+    fn error_at(&mut self, offset: usize, token: &str, message: String) {
+        let start = rowan::TextSize::from(u32::try_from(offset).unwrap_or(u32::MAX));
         self.errors.push(ParseError {
             message,
-            range: rowan::TextRange::at(start, len),
+            range: rowan::TextRange::at(start, rowan::TextSize::of(token)),
         });
     }
 
