@@ -548,7 +548,7 @@ A general-purpose Rust XLIFF 2.0 crate (`crates/internal/xliff2/`). Provides:
 - **Data model:** `Document`, `File`, `Unit`, `Segment`, `Source`, `Target`, inline elements (`Ph`, `Pc`, `Sc`, `Ec`, `Mrk`, `Cp`, `Sm`, `Em`)
 - **Write:** serialize data model to XLIFF 2.0 XML
 - **Read:** parse XLIFF 2.0 XML to data model
-- **Round-trip:** preserve unknown extensions and attributes through read/write cycles
+- **Round-trip:** preserve unknown extensions and attributes through read/write cycles. One exception: of an unknown element *around* text in a `<source>` or `<target>`, such as `<x:note>text</x:note>`, only the text is kept. One without text, such as `<x:nbsp/>`, is kept whole, as an `InlineElement::Unknown`.
 
 Built on `quick-xml`. No brink-specific types or logic.
 
@@ -600,7 +600,9 @@ The table above assumes every element in a `<source>`/`<target>` reached `elemen
 The two catch-alls resolved differently, because they face different XML shapes:
 
 - **`Event::Start`** (a name with a body) now recurses into the wrapper with `read_inline_content` itself and splices the resulting children directly into the parent's element list — the same "the wrapper is not brink content, but what it wraps is" reasoning #1821 applied to foreign `<mrk>`, just applied to an element name the reader has never heard of. This handles arbitrary nesting depth, CDATA, and known elements nested inside an unknown wrapper (a `<ph>` inside a memoQ `<mq:comment>` still decodes as `Ph`), because the recursive call still dispatches on every recognized name.
-- **`Event::Empty`** (a self-closing name) stays a no-op — deliberately, not by oversight. An empty element is, by XML's own grammar, incapable of carrying character data, so there is no text this arm could ever discard; it is the direct analog of the foreign `<sc>`/`<ec>`/`<sm>`/`<em>` "ignore" arms above, which rest on the identical premise.
+- **`Event::Empty`** (a self-closing name, or a name with nothing in its body) is kept as an `InlineElement::Unknown` and written again (#2943). It has no text, but its attributes can stand for some, such as `<x:nbsp/>`. `elements_to_parts` still leaves it out, because brink can't know what it means.
+
+What is left out of a translated line is named, so that the translator can check it. `brink_intl::dropped_tags` lists every `Unknown`, every code that a tool added itself (a foreign `<ph>`, `<pc>`, `<sc>` or `<ec>`), content inside an element that should be empty (`<ph>code</ph>`, #2944) and unknown elements next to `<source>` and `<target>`. Annotations (`<mrk>`, `<sm>`, `<em>`) aren't listed. `brink compile-locale` and `brink regenerate-xliff` warn about each, and `compileLocale` and `regenerateXliff` of `@brink-lang/web` do so in the console.
 
 This is a knowing tradeoff, not a free lunch: a nested extension element can carry TMS *metadata* prose rather than translation — a memoQ `<mq:reason>` holding a QA note (`"Bonjour <mq:comment><mq:reason>QA flag text</mq:reason>le monde</mq:comment>"`) is indistinguishable, by name alone, from a nested element that genuinely wraps more translated text, and the reader cannot tell the two apart. #1824 accepts that over-recovery — occasionally splicing in TMS commentary as if it were content — in preference to the alternative, which is unrecoverable silent loss of real translator work whenever the guess goes the other way.
 

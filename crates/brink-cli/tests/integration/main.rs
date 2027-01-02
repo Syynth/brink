@@ -18,4 +18,5 @@ mod ink_json_cli;
 mod native_play_cli;
 mod one_project_cli;
 mod project_config_cli;
+mod translation_cli;
 mod unrelated_malformed_file_cli;

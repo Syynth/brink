@@ -28,6 +28,7 @@ fn minimal_doc() -> Document {
                         lang: None,
                         elements: vec![InlineElement::Text("Bonjour".to_owned())],
                     }),
+                    extensions: Extensions::default(),
                 })],
                 original_data: None,
                 extensions: Extensions::default(),
@@ -98,6 +99,7 @@ fn round_trip_with_inline_codes() {
                         ],
                     },
                     target: None,
+                    extensions: Extensions::default(),
                 })],
                 original_data: Some(OriginalData {
                     entries: vec![DataEntry {
@@ -158,6 +160,7 @@ fn round_trip_with_notes() {
                         lang: Some("de".to_owned()),
                         elements: vec![InlineElement::Text("Hallo".to_owned())],
                     }),
+                    extensions: Extensions::default(),
                 })],
                 original_data: None,
                 extensions: Extensions::default(),
@@ -206,6 +209,7 @@ fn round_trip_with_groups() {
                                 elements: vec![InlineElement::Text("File".to_owned())],
                             },
                             target: None,
+                            extensions: Extensions::default(),
                         })],
                         original_data: None,
                         extensions: Extensions::default(),
@@ -276,6 +280,7 @@ fn round_trip_spanning_codes() {
                         ],
                     },
                     target: None,
+                    extensions: Extensions::default(),
                 })],
                 original_data: None,
                 extensions: Extensions::default(),
@@ -335,10 +340,12 @@ fn round_trip_annotations() {
                             InlineElement::Text("check this".to_owned()),
                             InlineElement::Em(Em {
                                 start_ref: "sm1".to_owned(),
+                                extensions: Extensions::default(),
                             }),
                         ],
                     },
                     target: None,
+                    extensions: Extensions::default(),
                 })],
                 original_data: None,
                 extensions: Extensions::default(),
@@ -380,6 +387,7 @@ fn round_trip_ignorable() {
                             elements: vec![InlineElement::Text("Hello".to_owned())],
                         },
                         target: None,
+                        extensions: Extensions::default(),
                     }),
                     SubUnit::Ignorable(Ignorable {
                         id: Some("i1".to_owned()),
@@ -388,6 +396,7 @@ fn round_trip_ignorable() {
                             elements: vec![InlineElement::Text(" ".to_owned())],
                         },
                         target: None,
+                        extensions: Extensions::default(),
                     }),
                     SubUnit::Segment(Segment {
                         id: None,
@@ -398,6 +407,7 @@ fn round_trip_ignorable() {
                             elements: vec![InlineElement::Text("World".to_owned())],
                         },
                         target: None,
+                        extensions: Extensions::default(),
                     }),
                 ],
                 original_data: None,
@@ -483,6 +493,7 @@ fn validate_ec_without_sc() {
             ],
         },
         target: None,
+        extensions: Extensions::default(),
     })];
     let errors = validate::validate(&doc);
     assert!(
@@ -517,6 +528,7 @@ fn validate_data_ref_missing() {
             })],
         },
         target: None,
+        extensions: Extensions::default(),
     })];
     let errors = validate::validate(&doc);
     assert!(
@@ -581,6 +593,7 @@ fn read_resolves_entities_in_text_and_inline() {
                 elements: vec![InlineElement::Text("a & b <tag> & end".to_owned())],
             },
             target: None,
+            extensions: Extensions::default(),
         })],
     );
 }

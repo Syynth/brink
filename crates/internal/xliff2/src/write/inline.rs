@@ -40,6 +40,7 @@ fn write_inline_element<W: Write>(
         InlineElement::Mrk(mrk) => write_mrk(mrk, w)?,
         InlineElement::Sm(sm) => write_sm(sm, w)?,
         InlineElement::Em(em) => write_em(em, w)?,
+        InlineElement::Unknown(element) => extensions::write_ext_element(element, w)?,
     }
     Ok(())
 }
@@ -52,8 +53,7 @@ fn write_ph<W: Write>(ph: &Ph, w: &mut Writer<W>) -> Result<(), Xliff2Error> {
     push_opt_attr(&mut elem, "disp", ph.disp.as_ref());
     push_opt_attr(&mut elem, "subType", ph.sub_type.as_ref());
     extensions::write_ext_attributes(&ph.extensions, &mut elem);
-    w.write_event(Event::Empty(elem))?;
-    Ok(())
+    extensions::write_empty(elem, &ph.extensions, w)
 }
 
 fn write_pc<W: Write>(pc: &Pc, w: &mut Writer<W>) -> Result<(), Xliff2Error> {
@@ -84,8 +84,7 @@ fn write_sc<W: Write>(sc: &Sc, w: &mut Writer<W>) -> Result<(), Xliff2Error> {
         elem.push_attribute(("canReorder", can_reorder_str(cr)));
     }
     extensions::write_ext_attributes(&sc.extensions, &mut elem);
-    w.write_event(Event::Empty(elem))?;
-    Ok(())
+    extensions::write_empty(elem, &sc.extensions, w)
 }
 
 fn write_ec<W: Write>(ec: &Ec, w: &mut Writer<W>) -> Result<(), Xliff2Error> {
@@ -106,8 +105,7 @@ fn write_ec<W: Write>(ec: &Ec, w: &mut Writer<W>) -> Result<(), Xliff2Error> {
         elem.push_attribute(("canReorder", can_reorder_str(cr)));
     }
     extensions::write_ext_attributes(&ec.extensions, &mut elem);
-    w.write_event(Event::Empty(elem))?;
-    Ok(())
+    extensions::write_empty(elem, &ec.extensions, w)
 }
 
 fn write_mrk<W: Write>(mrk: &Mrk, w: &mut Writer<W>) -> Result<(), Xliff2Error> {
@@ -135,15 +133,14 @@ fn write_sm<W: Write>(sm: &Sm, w: &mut Writer<W>) -> Result<(), Xliff2Error> {
     push_opt_attr(&mut elem, "ref", sm.ref_.as_ref());
     push_opt_attr(&mut elem, "value", sm.value.as_ref());
     extensions::write_ext_attributes(&sm.extensions, &mut elem);
-    w.write_event(Event::Empty(elem))?;
-    Ok(())
+    extensions::write_empty(elem, &sm.extensions, w)
 }
 
 fn write_em<W: Write>(em: &Em, w: &mut Writer<W>) -> Result<(), Xliff2Error> {
     let mut elem = BytesStart::new("em");
     elem.push_attribute(("startRef", em.start_ref.as_str()));
-    w.write_event(Event::Empty(elem))?;
-    Ok(())
+    extensions::write_ext_attributes(&em.extensions, &mut elem);
+    extensions::write_empty(elem, &em.extensions, w)
 }
 
 fn push_opt_attr(elem: &mut BytesStart, name: &str, value: Option<&String>) {

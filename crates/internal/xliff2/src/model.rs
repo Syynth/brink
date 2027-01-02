@@ -67,6 +67,7 @@ pub struct Segment {
     pub sub_state: Option<String>,
     pub source: Content,
     pub target: Option<Content>,
+    pub extensions: Extensions,
 }
 
 /// A `<ignorable>` element — non-translatable content preserved in document order.
@@ -75,6 +76,7 @@ pub struct Ignorable {
     pub id: Option<String>,
     pub source: Content,
     pub target: Option<Content>,
+    pub extensions: Extensions,
 }
 
 /// Translation state of a segment.

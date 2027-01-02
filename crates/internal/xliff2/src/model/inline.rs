@@ -1,4 +1,4 @@
-use super::extensions::Extensions;
+use super::extensions::{ExtensionElement, Extensions};
 
 /// An inline content element within source/target content.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +14,9 @@ pub enum InlineElement {
     Mrk(Mrk),
     Sm(Sm),
     Em(Em),
+    /// An element that isn't part of XLIFF, without any text in it, such as
+    /// `<x:nbsp/>`. Of one with text, the reader keeps what is inside.
+    Unknown(ExtensionElement),
 }
 
 /// Standalone code placeholder (`<ph>`).
@@ -94,6 +97,7 @@ pub struct Sm {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Em {
     pub start_ref: String,
+    pub extensions: Extensions,
 }
 
 /// Values for the `canReorder` attribute on spanning codes.

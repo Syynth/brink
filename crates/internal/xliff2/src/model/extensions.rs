@@ -6,6 +6,9 @@
 pub struct Extensions {
     pub elements: Vec<ExtensionElement>,
     pub attributes: Vec<ExtensionAttribute>,
+    /// What is inside an inline element that XLIFF 2 says is empty, such as
+    /// `<ph id="1">code</ph>`.
+    pub content: Vec<ExtensionNode>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

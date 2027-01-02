@@ -94,6 +94,7 @@ pub fn lines_json_to_xliff(
                         local_name: "scope-id".to_string(),
                         value: scope.id.clone(),
                     }],
+                    content: Vec::new(),
                 },
             }
         })
@@ -123,6 +124,7 @@ pub fn lines_json_to_xliff(
                     value: lines.version.to_string(),
                 },
             ],
+            content: Vec::new(),
         },
     }
 }
@@ -267,6 +269,7 @@ fn line_to_unit(scope_id: &str, scope_name: Option<&str>, line: &LineJson) -> Un
             elements: source_elements,
         },
         target: None,
+        extensions: Extensions::default(),
     };
 
     // `name` carries the legacy readable id verbatim (`{scope_name}:{index}`,
@@ -286,6 +289,7 @@ fn line_to_unit(scope_id: &str, scope_name: Option<&str>, line: &LineJson) -> Un
         extensions: Extensions {
             elements: Vec::new(),
             attributes: ext_attrs,
+            content: Vec::new(),
         },
     }
 }
@@ -567,6 +571,9 @@ fn inline_to_content(
     elements: &[InlineElement],
     data_map: &HashMap<&str, &str>,
 ) -> Result<ContentJson, IntlError> {
+    let without_unknown = without_unknown(elements);
+    let elements = without_unknown.as_deref().unwrap_or(elements);
+
     // Check if this is a simple plain text (single Text or CData element).
     if elements.len() == 1
         && let InlineElement::Text(s) | InlineElement::CData(s) = &elements[0]
@@ -576,6 +583,128 @@ fn inline_to_content(
 
     let parts = elements_to_parts(elements, data_map)?;
     Ok(ContentJson::Template { template: parts })
+}
+
+/// The elements without the [`InlineElement::Unknown`] ones, which say nothing
+/// to brink, and with the texts around those as one text. `None` if there are
+/// no such elements.
+fn without_unknown(elements: &[InlineElement]) -> Option<Vec<InlineElement>> {
+    if !elements
+        .iter()
+        .any(|e| matches!(e, InlineElement::Unknown(_)))
+    {
+        return None;
+    }
+    let mut kept: Vec<InlineElement> = Vec::with_capacity(elements.len());
+    for element in elements {
+        match (kept.last_mut(), element) {
+            (_, InlineElement::Unknown(_)) => {}
+            (Some(InlineElement::Text(before)), InlineElement::Text(text)) => before.push_str(text),
+            _ => kept.push(element.clone()),
+        }
+    }
+    Some(kept)
+}
+
+/// A tag in a translation that brink has no use for and leaves out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DroppedTag {
+    /// The line it is in: the name of its `<unit>`, or else its id.
+    pub line: String,
+    /// The tag as in the file, without the text it is around.
+    pub tag: String,
+}
+
+impl std::fmt::Display for DroppedTag {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { line, tag } = self;
+        write!(
+            f,
+            "line {line}: brink doesn't know {tag} and leaves it out of the translation"
+        )
+    }
+}
+
+/// Every tag in the translated lines that [`xliff_to_lines_json`] leaves out,
+/// because a tool added it and brink can't know what it stands for. What such a
+/// tag is around is kept.
+///
+/// Annotations (`<mrk>`, `<sm>` and `<em>`) say something about the text and
+/// aren't part of it, so they are not in the list.
+pub fn dropped_tags(doc: &Document) -> Result<Vec<DroppedTag>, IntlError> {
+    let mut dropped = Vec::new();
+    for unit in doc.files.iter().flat_map(|file| &file.units) {
+        let mut tags = Vec::new();
+        for sub_unit in &unit.sub_units {
+            let (target, extensions) = match sub_unit {
+                SubUnit::Segment(s) => (&s.target, &s.extensions),
+                SubUnit::Ignorable(i) => (&i.target, &i.extensions),
+            };
+            if let Some(target) = target {
+                dropped_in(&target.elements, &mut tags);
+            }
+            tags.extend(
+                extensions
+                    .elements
+                    .iter()
+                    .cloned()
+                    .map(InlineElement::Unknown),
+            );
+        }
+        for tag in tags {
+            dropped.push(DroppedTag {
+                line: unit.name.as_ref().unwrap_or(&unit.id).clone(),
+                tag: xliff2::write::inline_to_string(&tag)?,
+            });
+        }
+    }
+    Ok(dropped)
+}
+
+fn dropped_in(elements: &[InlineElement], tags: &mut Vec<InlineElement>) {
+    for element in elements {
+        let (foreign, extensions) = match element {
+            InlineElement::Text(_) | InlineElement::CData(_) | InlineElement::Cp(_) => continue,
+            InlineElement::Mrk(mrk) => {
+                dropped_in(&mrk.content, tags);
+                continue;
+            }
+            InlineElement::Pc(pc) => {
+                if !looks_like_span_marker(pc.sub_type.as_deref(), pc.data_ref_start.as_deref()) {
+                    tags.push(InlineElement::Pc(xliff2::Pc {
+                        content: Vec::new(),
+                        ..pc.clone()
+                    }));
+                }
+                dropped_in(&pc.content, tags);
+                continue;
+            }
+            InlineElement::Ph(ph) => (!is_brink_ph(ph), &ph.extensions),
+            InlineElement::Sc(sc) => (true, &sc.extensions),
+            InlineElement::Ec(ec) => (true, &ec.extensions),
+            InlineElement::Sm(sm) => (false, &sm.extensions),
+            InlineElement::Em(em) => (false, &em.extensions),
+            InlineElement::Unknown(_) => {
+                tags.push(element.clone());
+                continue;
+            }
+        };
+        if foreign || !extensions.content.is_empty() {
+            tags.push(element.clone());
+        }
+    }
+}
+
+/// Whether [`elements_to_parts`] makes something of a `<ph>`.
+fn is_brink_ph(ph: &xliff2::model::Ph) -> bool {
+    matches!(
+        ph.sub_type.as_deref(),
+        Some(SPAN_MARKER_SUBTYPE | SLOT_SUBTYPE)
+    ) || ph
+        .data_ref
+        .as_deref()
+        .is_some_and(|r| r.starts_with(SELECT_DATA_REF_PREFIX))
+        || legacy_slot(ph).is_some()
 }
 
 /// True if a `subType` or `dataRef` attribute looks like it originated from
@@ -625,6 +754,7 @@ fn legacy_slot(ph: &xliff2::model::Ph) -> Option<u8> {
 /// | `Pc` *without* a brink marker | **decoded** by splicing its children in place (#1823) | a foreign `<pc>` — same-namespace TMS markup, or a differently-namespaced element (e.g. `mq:pc`) that collides on local name because `xliff2::read::read_inline_content` dispatches on local name only — is not brink content, but unlike `<ph>`/`<sc>`/`<ec>` it has a real content model that can carry translator text. Before #1823 the `Pc` arm was unconditional and called [`decode_span_meta`] on every `<pc>`, so a foreign one without a brink `dataRefStart` hard-failed with [`IntlError::MissingSpanData`] instead of recovering the text it wraps. Splicing mirrors the foreign-`<mrk>` arm below — same taxonomy: a wrapper with a content model recovers its children when it isn't brink's own, the same way #1821 already treats `<mrk>` |
 /// | `Sc`, `Ec`, `Mrk` *with* a brink marker | **explicit [`IntlError::UnsupportedSpanSplit`]** | a brink `<pc>` that a tool re-expressed as a split pair or a wrapping mark: the structure cannot be reconstructed, so failing loudly beats decoding a span that quietly lost its content — the same failure class fixed on export by #1734 |
 /// | `Mrk` *without* a brink marker | **decoded** by splicing its children in place | a TMS `<mrk>` (terminology, comment, QA flag) wraps a *span of translated text*; the annotation's own `id`/`type`/`ref`/`value` are not brink content and are dropped, but the text it marks is translator work and must survive (#1812) |
+/// | `Unknown` | **ignored**, but listed by [`dropped_tags`] | an element of a tool's own, without any text in it (#2943) |
 /// | `Sc`, `Ec` *without* a brink marker, `Sm`, `Em` | **ignored** | these are empty elements carrying attributes only — they never hold character data. The text a foreign `<sc>`/`<ec>` or `<sm>`/`<em>` pair *spans* is not nested inside them; the reader emits it as sibling `Text` elements that the `Text`/`CData` arm already recovers (proved by `foreign_sm_em_spanned_text_survives_export_import_roundtrip`) |
 ///
 /// `<sc>`/`<ec>`/`<mrk>` reconstruction of a brink span remains a known
@@ -773,10 +903,14 @@ fn elements_to_parts(
             // a child of it, so it is already recovered by the
             // `Text`/`CData` arm above — ignoring the markers themselves
             // drops annotation metadata, never translator work.
+            //
+            // An `Unknown` has no text either. `dropped_tags` lists it, and
+            // the foreign codes, for the translator to check (#2943).
             InlineElement::Sc(_)
             | InlineElement::Ec(_)
             | InlineElement::Sm(_)
-            | InlineElement::Em(_) => {}
+            | InlineElement::Em(_)
+            | InlineElement::Unknown(_) => {}
         }
     }
 
@@ -1145,6 +1279,7 @@ mod tests {
                             lang: None,
                             elements: vec![InlineElement::Text("Hola".to_string())],
                         }),
+                        extensions: Extensions::default(),
                     })],
                     original_data: None,
                     extensions: Extensions {
@@ -1154,6 +1289,7 @@ mod tests {
                             local_name: "hash".to_string(),
                             value: "aaa".to_string(),
                         }],
+                        content: Vec::new(),
                     },
                 }],
                 extensions: Extensions {
@@ -1163,6 +1299,7 @@ mod tests {
                         local_name: "scope-id".to_string(),
                         value: "0x0100000000000001".to_string(),
                     }],
+                    content: Vec::new(),
                 },
             }],
             extensions: Extensions::default(),

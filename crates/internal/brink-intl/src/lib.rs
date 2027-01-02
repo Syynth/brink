@@ -35,5 +35,7 @@ pub use json_model::{
 pub use plural::{DefaultPluralResolver, IcuPluralResolver};
 pub use regenerate::regenerate_lines;
 pub use scope_alias::ScopeAliasIndex;
-pub use xliff_convert::{BRINK_NS, lines_json_to_xliff, migrate_unit_ids, xliff_to_lines_json};
+pub use xliff_convert::{
+    BRINK_NS, DroppedTag, dropped_tags, lines_json_to_xliff, migrate_unit_ids, xliff_to_lines_json,
+};
 pub use xliff_ops::{compile_locale_xliff, generate_locale, regenerate_locale};

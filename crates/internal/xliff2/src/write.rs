@@ -8,9 +8,16 @@ use std::io::Write;
 use crate::XLIFF_NS;
 use crate::error::Xliff2Error;
 use crate::model::{
-    AppliesTo, Content, DataEntry, Document, File, Group, Ignorable, Note, OriginalData, Segment,
-    Skeleton, State, SubUnit, Unit,
+    AppliesTo, Content, DataEntry, Document, File, Group, Ignorable, InlineElement, Note,
+    OriginalData, Segment, Skeleton, State, SubUnit, Unit,
 };
+
+/// One inline element as it is written in a document.
+pub fn inline_to_string(element: &InlineElement) -> Result<String, Xliff2Error> {
+    let mut xml = Vec::new();
+    inline::write_inline_elements(std::slice::from_ref(element), &mut Writer::new(&mut xml))?;
+    Ok(String::from_utf8_lossy(&xml).into_owned())
+}
 
 /// Serialize a `Document` to XLIFF 2.0 XML, writing to the given writer.
 pub fn write_xliff<W: Write>(doc: &Document, writer: W) -> Result<(), Xliff2Error> {
@@ -213,12 +220,15 @@ fn write_segment<W: Write>(seg: &Segment, w: &mut Writer<W>) -> Result<(), Xliff
     if let Some(ref sub) = seg.sub_state {
         elem.push_attribute(("subState", sub.as_str()));
     }
+    extensions::write_ext_attributes(&seg.extensions, &mut elem);
     w.write_event(Event::Start(elem))?;
 
     write_content("source", &seg.source, w)?;
     if let Some(ref target) = seg.target {
         write_content("target", target, w)?;
     }
+
+    extensions::write_ext_elements(&seg.extensions, w)?;
 
     w.write_event(Event::End(BytesEnd::new("segment")))?;
     Ok(())
@@ -229,12 +239,15 @@ fn write_ignorable<W: Write>(ign: &Ignorable, w: &mut Writer<W>) -> Result<(), X
     if let Some(ref id) = ign.id {
         elem.push_attribute(("id", id.as_str()));
     }
+    extensions::write_ext_attributes(&ign.extensions, &mut elem);
     w.write_event(Event::Start(elem))?;
 
     write_content("source", &ign.source, w)?;
     if let Some(ref target) = ign.target {
         write_content("target", target, w)?;
     }
+
+    extensions::write_ext_elements(&ign.extensions, w)?;
 
     w.write_event(Event::End(BytesEnd::new("ignorable")))?;
     Ok(())

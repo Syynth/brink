@@ -256,6 +256,9 @@ export function exportXliff(
  * linked against — so ANY byte change to the base invalidates it. Compile
  * the overlay against the exact artifact you will ship.
  *
+ * A tag in a translated line that brink doesn't know is left out, with a
+ * warning in the console.
+ *
  * Throws if the base is not a readable `.inkb`, or the document is not
  * readable XLIFF.
  */
@@ -271,7 +274,8 @@ export function compileLocale(
  * Merge an existing XLIFF document forward onto a newer `.inkb`, returning
  * the regenerated XML — the "the story changed, keep the translations that
  * still apply" operation. Units whose source text still matches carry their
- * targets and states over; everything else is re-emitted for review.
+ * targets and states over; everything else is re-emitted for review. Like
+ * {@link compileLocale}, it warns about tags it leaves out.
  *
  * Throws if the base is not a readable `.inkb`, or the document is not
  * readable XLIFF.
