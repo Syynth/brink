@@ -198,8 +198,31 @@ fn temp_path_for(path: &Path) -> PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-    path.with_file_name(format!(".{file_name}.tmp.{pid}.{nanos}.{counter}"))
+    let suffix = format!(".tmp.{pid}.{nanos}.{counter}");
+    let mut file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    // A file name can have 255 bytes, and a backup's name has the whole path of
+    // its file in it.
+    while file_name.len() + suffix.len() + 1 > 255 {
+        let Some((last, _)) = file_name.char_indices().next_back() else {
+            break;
+        };
+        file_name = &file_name[..last];
+    }
+    path.with_file_name(format!(".{file_name}{suffix}"))
+}
+
+/// When a file was written, if its name is one that [`temp_path_for`] makes.
+/// As nanoseconds since 1970.
+fn temp_file_time(name: &std::ffi::OsStr) -> Option<u128> {
+    let mut parts = name.to_str()?.strip_prefix('.')?.rsplitn(5, '.');
+    let mut number = || {
+        let part = parts.next()?;
+        let digits = !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        digits.then(|| part.parse::<u128>().ok()).flatten()
+    };
+    let (_counter, nanos, _pid) = (number()?, number()?, number()?);
+    let ours = parts.next()? == "tmp" && !parts.next()?.is_empty();
+    ours.then_some(nanos)
 }
 
 /// Write `content` to `path` so an interruption — most concretely, desktop
@@ -260,16 +283,12 @@ fn temp_path_for(path: &Path) -> PathBuf {
 /// fsync would add on top is a different property — durability across an
 /// OS/power-loss crash between the write and the filesystem journal's next
 /// flush — which is not the failure mode #2445 is about (a controlled app
-/// quit, not a power cut). No write in this shell — this one, the plain
-/// `std::fs::write` it replaced, or `append_backups`' own ring writes
-/// (`append_backups`, below) — calls `sync_all`/`sync_data` today, so this
-/// function is exactly as exposed to a power-loss crash as everything
-/// around it always has been; it neither adds that exposure nor closes it.
-/// Hardening power-loss durability is a separate decision from this PR's
-/// #2445 fix, and if taken up it would have to start with the backup ring,
-/// not here. Desktop writes happen on every autosave tick and every
-/// `saveAll`/quit dispatch, so paying an fsync's latency on each one is a
-/// tradeoff to make deliberately, not a byproduct of this fix.
+/// quit, not a power cut). No write in this shell calls
+/// `sync_all`/`sync_data`, `write_backups`' ring writes included, so a power
+/// cut can still lose the last ones. Hardening that is a separate decision,
+/// and would have to start with the backup ring. Desktop writes happen on
+/// every autosave tick and every `saveAll`/quit dispatch, so paying an
+/// fsync's latency on each one is a tradeoff to make deliberately.
 fn atomic_write(path: &Path, content: &[u8]) -> std::io::Result<()> {
     let tmp_path = temp_path_for(path);
     std::fs::write(&tmp_path, content)?;
@@ -660,12 +679,18 @@ async fn append_backups(
         })?
         .join("backups")
         .join(project_ring_key(&root));
-    std::fs::create_dir_all(&base).map_err(|e| io_err(&base, e))?;
+    write_backups(&base, &root, &entries)
+}
+
+/// Put `entries` into the ring at `base`, and delete the oldest files until the
+/// ring is within its bounds.
+fn write_backups(base: &Path, root: &str, entries: &[BackupEntryIn]) -> Result<(), ShellError> {
+    std::fs::create_dir_all(base).map_err(|e| io_err(base, e))?;
 
     for (i, entry) in entries.iter().enumerate() {
         // Guard the rel path exactly like the project commands do; a ring
         // write must never become a path-escape vector either.
-        resolve(&root, &entry.path)?;
+        resolve(root, &entry.path)?;
         let name = format!(
             "{:013}_{:02}_{}.txt",
             entry.at,
@@ -673,13 +698,16 @@ async fn append_backups(
             project_ring_key(&entry.path)
         );
         let file = base.join(name);
-        std::fs::write(&file, &entry.content).map_err(|e| io_err(&file, e))?;
+        // A backup that is cut off in the middle is no use after a crash (#2956).
+        atomic_write(&file, entry.content.as_bytes()).map_err(|e| io_err(&file, e))?;
     }
 
     // Prune: oldest first (lexicographic == chronological by construction).
-    let mut files: Vec<(PathBuf, u64)> = std::fs::read_dir(&base)
-        .map_err(|e| io_err(&base, e))?
+    // A temp file isn't a backup yet: another window may be writing it.
+    let mut files: Vec<(PathBuf, u64)> = std::fs::read_dir(base)
+        .map_err(|e| io_err(base, e))?
         .filter_map(std::result::Result::ok)
+        .filter(|e| temp_file_time(&e.file_name()).is_none())
         .filter_map(|e| {
             let meta = e.metadata().ok()?;
             meta.is_file().then(|| (e.path(), meta.len()))
@@ -5585,6 +5613,66 @@ on:
             .collect();
         names.sort();
         names
+    }
+
+    fn backup(path: &str, content: &str, at: u64) -> BackupEntryIn {
+        BackupEntryIn {
+            path: path.to_owned(),
+            content: content.to_owned(),
+            at,
+        }
+    }
+
+    /// Issue #2956: a backup is swapped in whole, so a crash can't leave half of
+    /// one. A link to the old file shows that: writing into the file itself
+    /// would change what the link has.
+    #[test]
+    fn a_backup_is_written_in_one_piece() {
+        let dir = scratch_atomic_write_dir("ring-atomic");
+        write_backups(&dir, "/p", &[backup("a/story.ink", "old", 7)]).expect("write");
+        let name = "0000000000007_00_a_story.ink.txt";
+        let (file, link) = (dir.join(name), dir.join("link"));
+        std::fs::hard_link(&file, &link).expect("link");
+        write_backups(&dir, "/p", &[backup("a/story.ink", "new", 7)]).expect("write");
+        let read = |path| std::fs::read_to_string(path).expect("read");
+        assert_eq!((read(&file), read(&link)), ("new".into(), "old".into()));
+        assert_eq!(dir_entries(&dir), [name, "link"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A backup's name has the whole path of its file in it, so the name can be
+    /// close to what a file name can have. The temp name has to fit too.
+    #[test]
+    fn a_backup_with_a_long_path_fits() {
+        let dir = scratch_atomic_write_dir("ring-long");
+        let path = format!("{}/story.ink", "chapter/".repeat(27));
+        write_backups(&dir, "/p", &[backup(&path, "text", 7)]).expect("write");
+        let names = dir_entries(&dir);
+        assert_eq!(names.len(), 1);
+        assert!(names[0].len() > 240, "{}", names[0].len());
+
+        for name in ["é".repeat(127), "x".repeat(255), "x.ink".to_owned()] {
+            let temp = temp_path_for(&dir.join(&name));
+            let temp = temp.file_name().expect("name");
+            assert!(temp.len() <= 255, "{}", temp.len());
+            assert!(temp_file_time(temp).is_some());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_ring_drops_its_oldest_backups_but_no_temp_file() {
+        let dir = scratch_atomic_write_dir("ring-prune");
+        let in_use = ".0000000000001_00_a.ink.txt.tmp.4711.1767000000000000000.0";
+        std::fs::write(dir.join(in_use), "").expect("write");
+        for at in 0..30 {
+            write_backups(&dir, "/p", &[backup("a.ink", "text", at)]).expect("write");
+        }
+        let names = dir_entries(&dir);
+        assert_eq!(names.len(), RING_MAX_ENTRIES + 1);
+        assert_eq!(names[0], in_use);
+        assert_eq!(names[1], "0000000000005_00_a.ink.txt");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
