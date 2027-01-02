@@ -58,6 +58,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "brink-codegen-json"
+version = "0.0.17"
+dependencies = [
+ "brink-format",
+ "brink-ir",
+ "brink-json",
+ "thiserror",
+]
+
+[[package]]
 name = "brink-compiler"
 version = "0.0.17"
 dependencies = [
@@ -76,6 +86,7 @@ version = "0.0.17"
 dependencies = [
  "brink-analyzer",
  "brink-codegen-inkb",
+ "brink-codegen-json",
  "brink-format",
  "brink-frontend-ink",
  "brink-frontend-native",
@@ -147,6 +158,16 @@ dependencies = [
  "serde",
  "thiserror",
  "tracing",
+]
+
+[[package]]
+name = "brink-json"
+version = "0.0.17"
+dependencies = [
+ "bitflags",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -310,6 +331,12 @@ checksum = "4b719c59241cfaac1042a6d26787e28ed7ee4a4e21a5a907786f54222d1b0062"
 dependencies = [
  "memoffset",
 ]
+
+[[package]]
+name = "itoa"
+version = "1.0.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "libc"
@@ -546,6 +573,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_json"
+version = "1.0.158"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32677bed4724cf5acfc0a6e253be59bdf934239bd35e0e5f7c67966db69bf39a"
+dependencies = [
+ "itoa",
+ "memchr",
+ "serde",
+ "serde_core",
+ "zmij",
+]
+
+[[package]]
 name = "serde_spanned"
 version = "0.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -758,3 +798,9 @@ checksum = "23b97319f7b8343df12cc98938e5c3eb436064524c8d2b4e30a1d3a36eecdf81"
 dependencies = [
  "memchr",
 ]
+
+[[package]]
+name = "zmij"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"

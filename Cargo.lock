@@ -2342,6 +2342,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "brink-codegen-json"
+version = "0.0.17"
+dependencies = [
+ "brink-format",
+ "brink-ir",
+ "brink-json",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "brink-compiler"
 version = "0.0.17"
 dependencies = [
@@ -2367,6 +2377,7 @@ version = "0.0.17"
 dependencies = [
  "brink-analyzer",
  "brink-codegen-inkb",
+ "brink-codegen-json",
  "brink-format",
  "brink-frontend-ink",
  "brink-frontend-native",
@@ -2531,6 +2542,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "brink-json"
+version = "0.0.17"
+dependencies = [
+ "bitflags 2.13.0",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "brink-lsp"
 version = "0.0.17"
 dependencies = [
@@ -2651,6 +2672,7 @@ version = "0.0.17"
 dependencies = [
  "brink-analyzer",
  "brink-codegen-inkb",
+ "brink-codegen-json",
  "brink-compiler",
  "brink-db",
  "brink-driver",
@@ -2661,6 +2683,7 @@ dependencies = [
  "brink-ide",
  "brink-intl",
  "brink-ir",
+ "brink-json",
  "brink-opt",
  "brink-project-config",
  "brink-runtime",

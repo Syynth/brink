@@ -131,7 +131,7 @@ impl OutputPart {
     /// Returns true if this part represents non-whitespace text content.
     fn is_content(&self) -> bool {
         match self {
-            Self::Text(s) => !s.trim().is_empty(),
+            Self::Text(s) => !brink_format::is_blank(s),
             Self::LineRef { flags, .. } => {
                 !flags.contains(brink_format::LineFlags::ALL_WS)
                     && !flags.contains(brink_format::LineFlags::EMPTY)
@@ -160,7 +160,7 @@ impl OutputPart {
     /// before it, only visible text does.
     fn is_visible(&self) -> bool {
         match self {
-            Self::ValueRef(Value::String(s)) => !s.trim().is_empty(),
+            Self::ValueRef(Value::String(s)) => !brink_format::is_blank(s),
             Self::ValueRef(Value::List(lv)) => !lv.items.is_empty(),
             _ => self.is_content(),
         }
@@ -260,9 +260,11 @@ fn collapse_join(out: &mut String, start: usize) -> bool {
     if segment.is_empty() {
         return false;
     }
-    let non_blank = !segment.trim().is_empty();
-    if segment.starts_with(char::is_whitespace) && out[..start].ends_with(char::is_whitespace) {
-        let lead = segment.len() - segment.trim_start().len();
+    let non_blank = !brink_format::is_blank(segment);
+    // Not at a line break: a string keeps the spaces around it.
+    let space = [' ', '\t'];
+    if segment.starts_with(space) && out[..start].ends_with(space) {
+        let lead = segment.len() - segment.trim_start_matches(space).len();
         out.replace_range(start..start + lead, "");
     }
     non_blank
@@ -472,7 +474,10 @@ fn resolve_line_parts_into<'a>(
         }
         let result_empty_or_space = base == Some(start) || out[..start].ends_with(' ');
         if result_empty_or_space && out[start..].starts_with(' ') {
-            let lead = out[start..].len() - out[start..].trim_start().len();
+            let lead = out[start..].len()
+                - out[start..]
+                    .trim_start_matches(brink_format::is_spacing)
+                    .len();
             out.replace_range(start..start + lead, "");
         }
     }
@@ -786,7 +791,7 @@ impl OutputBuffer {
                 // removed nor a stopping point.
                 OutputPart::Glue => continue,
                 OutputPart::Newline | OutputPart::Spring => true,
-                OutputPart::Text(s) => s.trim().is_empty(),
+                OutputPart::Text(s) => brink_format::is_blank(s),
                 OutputPart::LineRef { flags, .. } => {
                     flags.contains(brink_format::LineFlags::ALL_WS)
                 }
@@ -823,14 +828,14 @@ impl OutputBuffer {
         // Suppress whitespace-only text when there's no content yet,
         // matching the C# ink runtime's output stream filtering.
         // This handles leading spaces after choice selection (`"^ "`).
-        if !self.has_content() && text.trim().is_empty() {
+        if !self.has_content() && brink_format::is_blank(text) {
             return;
         }
         // Collapse adjacent whitespace at text boundaries: if the
         // previous text part ends with whitespace and this text starts
         // with whitespace, trim the leading whitespace from this text.
-        let text = if text.starts_with(char::is_whitespace) && self.ends_in_whitespace() {
-            text.trim_start()
+        let text = if text.starts_with(brink_format::is_spacing) && self.ends_in_whitespace() {
+            text.trim_start_matches(brink_format::is_spacing)
         } else {
             text
         };
@@ -947,7 +952,7 @@ impl OutputBuffer {
         } else {
             &self.transcript
         };
-        matches!(target.last(), Some(OutputPart::Text(s)) if s.ends_with(char::is_whitespace))
+        matches!(target.last(), Some(OutputPart::Text(s)) if s.ends_with(brink_format::is_spacing))
     }
 
     pub fn push_glue(&mut self) {
@@ -1262,7 +1267,7 @@ fn resolve_parts(
             match part {
                 OutputPart::Glue => {
                     after_glue = true;
-                    if out[since_newline..].trim().is_empty() {
+                    if brink_format::is_blank(&out[since_newline..]) {
                         out.truncate(since_newline);
                     }
                 }
@@ -1270,7 +1275,7 @@ fn resolve_parts(
                 // removes the whitespace between them too: the line begins
                 // at the first newline of the run, so a later one in the
                 // same whitespace-only stretch does not move it.
-                OutputPart::Newline if !out[since_newline..].trim().is_empty() => {
+                OutputPart::Newline if !brink_format::is_blank(&out[since_newline..]) => {
                     since_newline = out.len();
                 }
                 _ => {}
@@ -1290,16 +1295,16 @@ fn resolve_parts(
                 }
             }
             OutputPart::Spring => {
-                // Emit " " unless output is empty, ends in space, or ends in newline.
-                if !out.is_empty() && !out.ends_with(' ') && !out.ends_with('\n') {
+                if !out.is_empty() && !out.ends_with(' ') {
                     out.push(' ');
                 }
             }
             OutputPart::Newline => {
                 if !after_glue {
-                    let trimmed_len = out.trim_end_matches([' ', '\t']).len();
-                    out.truncate(trimmed_len);
-                    if saw_fragment_ref && out[line_start..].trim().is_empty() {
+                    // The spaces on both sides of it stay: ink takes those
+                    // off a line it prints, not out of a string or a
+                    // choice's text.
+                    if saw_fragment_ref && brink_format::is_blank(&out[line_start..]) {
                         // Suppress: drop the whole (whitespace-only) line
                         // and its trailing newline, not just its text.
                         out.truncate(line_start);
@@ -1330,7 +1335,7 @@ fn resolve_parts(
     // `[Text("a"), Newline, ValueRef(FragmentRef(<empty>))]` resolved to
     // `"a\n"` here while `resolve_lines` (joining its per-line `Vec`, which
     // dropped the suppressed trailing entry) produced just `"a"`.
-    if saw_fragment_ref && line_start > 0 && out[line_start..].trim().is_empty() {
+    if saw_fragment_ref && line_start > 0 && brink_format::is_blank(&out[line_start..]) {
         out.truncate(line_start - 1);
     }
 
@@ -1595,16 +1600,24 @@ pub(crate) fn resolve_first_line_annotated(
     }
 }
 
-/// Trim leading and trailing whitespace without reallocating: the tail is
-/// truncated and the head shifted down in place. The buffer keeps its
-/// capacity, which is what lets `take_first_line`'s terminating `'\n'`
-/// land without a `realloc` on the common line.
-fn trim_in_place(s: &mut String) {
-    trim_in_place_matches(s, char::is_whitespace);
+/// Take the spaces off both ends of a printed line, and off each line of a
+/// value that has line breaks in it. The string itself keeps them, as in ink.
+///
+/// Done in place, so the buffer keeps its capacity. That is what lets
+/// `take_first_line`'s terminating `'\n'` land without a `realloc` on the
+/// common line.
+fn tidy_line(s: &mut String) {
+    trim_in_place_matches(s, brink_format::is_spacing);
+    if s.contains('\n') {
+        *s = s
+            .split('\n')
+            .map(|line| line.trim_matches(brink_format::is_spacing))
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
 }
 
-/// [`trim_in_place`] for an arbitrary character predicate — the in-place
-/// form of `s.trim_matches(pred).to_string()`.
+/// `s.trim_matches(pred).to_string()`, in place.
 pub(crate) fn trim_in_place_matches(s: &mut String, pred: impl Fn(char) -> bool + Copy) {
     let end = s.trim_end_matches(pred).len();
     s.truncate(end);
@@ -1698,13 +1711,13 @@ fn drive_lines(
             match part {
                 OutputPart::Glue => {
                     after_glue = true;
-                    if current_text[since_newline..].trim().is_empty() {
+                    if brink_format::is_blank(&current_text[since_newline..]) {
                         current_text.truncate(since_newline);
                     }
                 }
                 // See `resolve_parts`: the first newline of a removed
                 // run begins the line (issue #3535).
-                OutputPart::Newline if !current_text[since_newline..].trim().is_empty() => {
+                OutputPart::Newline if !brink_format::is_blank(&current_text[since_newline..]) => {
                     since_newline = current_text.len();
                 }
                 _ => {}
@@ -1741,7 +1754,7 @@ fn drive_lines(
             }
             OutputPart::Newline => {
                 if !after_glue {
-                    trim_in_place(&mut current_text);
+                    tidy_line(&mut current_text);
                     let suppressed =
                         current_text.is_empty() && current_tags.is_empty() && saw_fragment_ref;
                     emit((
@@ -1788,7 +1801,7 @@ fn drive_lines(
     // arises when the story's last visible output is itself an empty
     // `content`/Fragment interpolation, which is precisely the case this
     // issue suppresses.
-    trim_in_place(&mut current_text);
+    tidy_line(&mut current_text);
     let suppressed = current_text.is_empty() && current_tags.is_empty() && saw_fragment_ref;
     (
         current_text,
@@ -2140,7 +2153,8 @@ mod tests {
         assert_eq!(buf.flush(), "fifty-eight");
     }
 
-    /// Trailing whitespace before a newline should be trimmed.
+    /// Trailing whitespace before a newline is trimmed when the line is
+    /// printed, and stays in a captured string.
     /// Pattern: `A {f():B}⏎X` where `f()` returns false — the space after
     /// "A" becomes trailing whitespace when the inline expression produces
     /// no output.
@@ -2150,7 +2164,11 @@ mod tests {
         buf.push_text("A ");
         buf.push_newline();
         buf.push_text("X");
-        assert_eq!(buf.flush(), "A\nX");
+        let program = test_dummy_program();
+        let printed = resolve_lines(&buf.transcript, &program, &[], None, &buf.fragments);
+        let printed: Vec<_> = printed.iter().map(|line| line.0.as_str()).collect();
+        assert_eq!(printed, ["A", "X"]);
+        assert_eq!(buf.flush(), "A \nX");
     }
 
     /// Glue should NOT trim leading whitespace from text content.

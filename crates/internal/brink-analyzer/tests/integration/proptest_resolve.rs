@@ -313,7 +313,7 @@ fn empty_hir() -> HirFile {
 /// apart).
 ///
 /// Checked against every declared-symbol table `arb_manifest` populates:
-/// knots, variables, externals, structs, and list names compare directly;
+/// knots, variables, externals, and list names compare directly;
 /// list *items* compare by their bare, unqualified name, because
 /// `manifest.list_items` stores the dot-qualified `list.item` spelling
 /// (`arb_manifest`'s own doc, "each unresolved ref gets a unique offset") but
@@ -321,11 +321,14 @@ fn empty_hir() -> HirFile {
 /// `all_names` — the ref-target pool a generated ref's `path` is drawn from —
 /// includes both the qualified list name and the bare item name for every
 /// list).
+///
+/// Structs are left out on purpose. Only a `RefKind::Struct` or
+/// `RefKind::Type` ref can mean one, so with a struct named `max`, `max(1, 2)`
+/// still calls the built-in function.
 fn manifest_declares_name(manifest: &SymbolManifest, path: &str) -> bool {
     manifest.knots.iter().any(|s| s.name == path)
         || manifest.variables.iter().any(|s| s.name == path)
         || manifest.externals.iter().any(|s| s.name == path)
-        || manifest.structs.iter().any(|s| s.name == path)
         || manifest.lists.iter().any(|s| s.name == path)
         || manifest
             .list_items
@@ -387,12 +390,17 @@ fn manifest_declares_name(manifest: &SymbolManifest, path: &str) -> bool {
 /// a matching symbol, THIS predicate is what keeps `completeness` correctly
 /// excluding just that case, rather than reopening a #2830-shaped
 /// intermittent flake on an unrelated PR.
-fn is_generator_unreachable_reserved_name(manifest: &SymbolManifest, path: &str) -> bool {
+///
+/// A `RefKind::Struct` ref is never excluded: no struct is built in, so one
+/// that isn't declared is always diagnosed.
+fn is_generator_unreachable_reserved_name(manifest: &SymbolManifest, uref: &UnresolvedRef) -> bool {
+    let path = uref.path.as_str();
     // NS-A1 (`docs/stdlib-spec.md` §1.4): the bare `none` Option-absence
     // literal gets the identical silent-skip treatment in `resolve_variable`
     // (see that function's own doc) but lives outside `is_t1b_stdlib_name`
     // — it is a value-position literal, not a call name.
-    (path == "none" || is_builtin_function(path) || is_t1b_stdlib_name(path))
+    uref.kind != RefKind::Struct
+        && (path == "none" || is_builtin_function(path) || is_t1b_stdlib_name(path))
         && !manifest_declares_name(manifest, path)
 }
 
@@ -436,7 +444,7 @@ fn is_generator_unreachable_reserved_name_respects_declared_list_item() {
          under its bare item name"
     );
     assert!(
-        !is_generator_unreachable_reserved_name(&manifest, "pop"),
+        !is_generator_unreachable_reserved_name(&manifest, &manifest.unresolved[0]),
         "a `pop` ref backed by a declared `colors.pop` list item must not be \
          excluded from `completeness`'s count, even though `pop` is also a \
          reserved T1b stdlib name"
@@ -447,7 +455,7 @@ fn is_generator_unreachable_reserved_name_respects_declared_list_item() {
         .unresolved
         .iter()
         .filter(|r| {
-            r.kind != RefKind::Type && !is_generator_unreachable_reserved_name(&manifest, &r.path)
+            r.kind != RefKind::Type && !is_generator_unreachable_reserved_name(&manifest, r)
         })
         .collect();
     assert_eq!(
@@ -456,6 +464,44 @@ fn is_generator_unreachable_reserved_name_respects_declared_list_item() {
         "the declared-symbol-backed `pop` ref must survive completeness's \
          filter (was previously dropped: 1 ref -> 0 refs)"
     );
+}
+
+/// A struct doesn't stop its name from meaning a built-in function in a call.
+/// `completeness` used to count the call as a reference to the struct, and
+/// failed whenever it made up a struct with such a name and called it.
+#[test]
+fn a_struct_named_like_a_builtin_does_not_claim_a_call() {
+    let reference = |kind, offset| UnresolvedRef {
+        path: "max".to_string(),
+        range: range(offset, 3),
+        kind,
+        scope: Scope::default(),
+        arg_count: None,
+        module_qualified: false,
+        block_binding: None,
+    };
+    let manifest = SymbolManifest {
+        structs: vec![decl_sym("max".to_string(), range(0, 3))],
+        unresolved: vec![
+            reference(RefKind::Function, 100),
+            reference(RefKind::Struct, 200),
+        ],
+        ..SymbolManifest::default()
+    };
+
+    let hir = empty_hir();
+    let result = analyze(&[(FileId(0), &hir, &manifest)]);
+    let resolved: Vec<_> = result.resolutions.iter().map(|r| r.range).collect();
+    assert_eq!(resolved, [range(200, 3)], "only the struct literal");
+    assert!(
+        !result.diagnostics.iter().any(|d| d.range == range(100, 3)),
+        "the call is to the built-in `max`: {:?}",
+        result.diagnostics
+    );
+
+    let excluded = |r| is_generator_unreachable_reserved_name(&manifest, r);
+    assert!(excluded(&manifest.unresolved[0]));
+    assert!(!excluded(&manifest.unresolved[1]));
 }
 
 // ─── Property tests ─────────────────────────────────────────────────
@@ -505,7 +551,7 @@ proptest! {
             .unresolved
             .iter()
             .filter(|r| {
-                r.kind != RefKind::Type && !is_generator_unreachable_reserved_name(&manifest, &r.path)
+                r.kind != RefKind::Type && !is_generator_unreachable_reserved_name(&manifest, r)
             })
             .cloned()
             .collect();

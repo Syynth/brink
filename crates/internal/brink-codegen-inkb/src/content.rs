@@ -44,7 +44,7 @@ impl ContainerEmitter<'_> {
                 // A spring is that space, and only shows in the second case.
                 if matches!(
                     template_parts.first(),
-                    Some(brink_format::LinePart::Literal(s)) if s.starts_with(char::is_whitespace)
+                    Some(brink_format::LinePart::Literal(s)) if s.starts_with(brink_format::is_spacing)
                 ) {
                     self.emit(Opcode::Spring);
                 }
@@ -193,9 +193,9 @@ impl ContainerEmitter<'_> {
             match part {
                 lir::ContentPart::Text(s) => {
                     // Strip boundary whitespace, emit Springs for word breaks.
-                    let has_leading_ws = s.starts_with(char::is_whitespace);
-                    let has_trailing_ws = s.ends_with(char::is_whitespace);
-                    let trimmed = s.trim();
+                    let has_leading_ws = s.starts_with(brink_format::is_spacing);
+                    let has_trailing_ws = s.ends_with(brink_format::is_spacing);
+                    let trimmed = s.trim_matches(brink_format::is_spacing);
 
                     if has_leading_ws {
                         self.emit(Opcode::Spring);

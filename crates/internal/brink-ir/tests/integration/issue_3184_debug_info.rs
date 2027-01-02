@@ -132,6 +132,7 @@ fn emit_with_debug_info(program: &lir::Program, surface: FileSurface) -> StoryDa
         program,
         EmitOptions {
             debug_files: Some(&BTreeMap::from([(FileId(0), file)])),
+            ..EmitOptions::default()
         },
     )
     .expect("emit succeeds")
@@ -175,9 +176,8 @@ fn byte_identical_when_debug_info_off_ink() {
     let via_default_options =
         brink_codegen_inkb::emit_with_options(&program, EmitOptions::default())
             .expect("emit_with_options(default) succeeds");
-    let via_explicit_off =
-        brink_codegen_inkb::emit_with_options(&program, EmitOptions { debug_files: None })
-            .expect("emit_with_options(off) succeeds");
+    let via_explicit_off = brink_codegen_inkb::emit_with_options(&program, EmitOptions::default())
+        .expect("emit_with_options(off) succeeds");
 
     assert!(via_emit.debug_info.is_none());
     assert!(via_default_options.debug_info.is_none());

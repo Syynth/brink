@@ -32,6 +32,20 @@ impl LowerConditional for ast::ConditionalWithExpr {
     }
 }
 
+/// Whether there is nothing between the `|` before `branch` and what follows
+/// it, not even a space.
+fn is_empty(branch: &brink_syntax::SyntaxNode) -> bool {
+    let after = branch
+        .ancestors()
+        .last()
+        .and_then(|root| {
+            root.token_at_offset(branch.text_range().end())
+                .right_biased()
+        })
+        .map(|token| token.kind());
+    branch.text().is_empty() && after != Some(SyntaxKind::WHITESPACE)
+}
+
 /// Unified handler for all `ConditionalWithExpr` shapes: branchless body,
 /// inline branches, multiline branches, or bare condition.
 fn lower_conditional_with_expr(
@@ -52,6 +66,10 @@ fn lower_conditional_with_expr(
     if let Some(inline_branches) = cond.inline_branches() {
         let mut first = true;
         for b in inline_branches.branches() {
+            // ink has no branch for the empty half of `{x:a|}`.
+            if scope.layout.is_ink() && !first && is_empty(b.syntax()) {
+                continue;
+            }
             let cond_expr = if first {
                 first = false;
                 Some(condition.clone())

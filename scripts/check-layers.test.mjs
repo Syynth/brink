@@ -58,12 +58,13 @@ test("a parser is reported as a dependency but not as a dev-dependency", () => {
     "crates/internal/brink-ir/Cargo.toml depends on brink-syntax",
     "crates/internal/brink-analyzer/Cargo.toml depends on brink-syntax",
     "crates/internal/brink-codegen-inkb/Cargo.toml depends on brink-syntax",
+    "crates/internal/brink-codegen-json/Cargo.toml depends on brink-syntax",
     "crates/internal/brink-ide/Cargo.toml depends on brink-syntax",
   ]);
 });
 
 test("the editor tools can pick a language", () => {
   const problems = violationsWith("[dependencies]\nbrink-db = { workspace = true }\n");
-  assert.equal(problems.length, 3);
+  assert.equal(problems.length, 4);
   assert.ok(!problems.some((problem) => problem.includes("brink-ide")));
 });

@@ -739,6 +739,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "brink-codegen-json"
+version = "0.0.17"
+dependencies = [
+ "brink-format",
+ "brink-ir",
+ "brink-json",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "brink-compiler"
 version = "0.0.17"
 dependencies = [
@@ -757,6 +767,7 @@ version = "0.0.17"
 dependencies = [
  "brink-analyzer",
  "brink-codegen-inkb",
+ "brink-codegen-json",
  "brink-format",
  "brink-frontend-ink",
  "brink-frontend-native",
@@ -953,6 +964,16 @@ dependencies = [
  "serde",
  "thiserror 2.0.20",
  "tracing",
+]
+
+[[package]]
+name = "brink-json"
+version = "0.0.17"
+dependencies = [
+ "bitflags 2.13.1",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
 ]
 
 [[package]]

@@ -396,7 +396,7 @@ impl OutputBuffer {
         line_delivered_this_turn: bool,
     ) -> Vec<ResolvedLine> {
         let mut lines = self.flush_lines(program, line_tables, resolver);
-        let blank = |line: &ResolvedLine| line.0.trim().is_empty() && line.1.is_empty();
+        let blank = |line: &ResolvedLine| brink_format::is_blank(&line.0) && line.1.is_empty();
         if lines.last().is_some_and(blank) {
             while lines.len() >= 2
                 && blank(&lines[lines.len() - 2])

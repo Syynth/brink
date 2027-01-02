@@ -4,6 +4,7 @@
 //! consumes the [`crate::classify::ClassifiedLine`] stream produced by
 //! [`crate::classify`] and the caller's indent.
 
+use brink_ir::hir::spacing::{is_blank, is_spacing};
 use brink_syntax::SyntaxElement;
 use brink_syntax::SyntaxNode;
 use brink_syntax::syntax_kind::SyntaxKind;
@@ -11,7 +12,6 @@ use rowan::{NodeOrToken, TextSize};
 
 use crate::classify::ClassifiedLine;
 use crate::classify::LineKind;
-use crate::classify::is_space;
 
 #[expect(clippy::too_many_lines)]
 pub(crate) fn render(source: &str, lines: &[ClassifiedLine], indent: &str) -> String {
@@ -99,7 +99,7 @@ pub(crate) fn render(source: &str, lines: &[ClassifiedLine], indent: &str) -> St
             LineKind::Content | LineKind::Tag | LineKind::Comment | LineKind::Other => {
                 let indent = indent.repeat(line.depth as usize);
                 out.push_str(&indent);
-                out.push_str(raw.trim_start_matches(is_space));
+                out.push_str(raw.trim_start_matches(is_spacing));
                 out.push('\n');
             }
             LineKind::Declaration => {
@@ -107,11 +107,11 @@ pub(crate) fn render(source: &str, lines: &[ClassifiedLine], indent: &str) -> St
                 // canonical inner spacing; VAR/CONST/LIST declarations (#642)
                 // canonicalize type annotation colons; other declarations are
                 // passed through with only trailing whitespace trimmed.
-                if raw.trim_start().starts_with("IMPORT") {
+                if raw.trim_start_matches(is_spacing).starts_with("IMPORT") {
                     out.push_str(&format_import(raw));
-                } else if raw.trim_start().starts_with("VAR")
-                    || raw.trim_start().starts_with("CONST")
-                    || raw.trim_start().starts_with("LIST")
+                } else if raw.trim_start_matches(is_spacing).starts_with("VAR")
+                    || raw.trim_start_matches(is_spacing).starts_with("CONST")
+                    || raw.trim_start_matches(is_spacing).starts_with("LIST")
                 {
                     // Retokenize through the CST via `join_token_text` (#642
                     // fix) so string-literal initializers (`VAR msg = "time
@@ -143,7 +143,7 @@ pub(crate) fn render(source: &str, lines: &[ClassifiedLine], indent: &str) -> St
                     };
                     out.push_str(&format_declaration_from_cst(node));
                 } else {
-                    out.push_str(raw.trim_end());
+                    out.push_str(raw.trim_end_matches(is_spacing));
                 }
                 out.push('\n');
             }
@@ -183,7 +183,7 @@ pub(crate) fn render(source: &str, lines: &[ClassifiedLine], indent: &str) -> St
     while out.ends_with("\n\n") {
         out.pop();
     }
-    if out.chars().all(|c| c == '\n') && source.trim().is_empty() {
+    if out.chars().all(|c| c == '\n') && is_blank(source) {
         return String::new();
     }
     if !out.ends_with('\n') && !out.is_empty() {
@@ -208,7 +208,7 @@ pub(crate) fn render(source: &str, lines: &[ClassifiedLine], indent: &str) -> St
 /// `LineKind::Declaration` upstream, so it never reaches here — such lines are
 /// passed through untouched.)
 fn format_import(raw: &str) -> String {
-    let trimmed = raw.trim();
+    let trimmed = raw.trim_matches(is_spacing);
     normalize_import_code(trimmed).unwrap_or_else(|| trimmed.to_owned())
 }
 
@@ -216,7 +216,7 @@ fn format_import(raw: &str) -> String {
 /// statement to its canonical spelling, or `None` when it does not match a
 /// well-formed shape (leave it verbatim rather than risk corrupting it).
 fn normalize_import_code(code: &str) -> Option<String> {
-    let rest = code.strip_prefix("IMPORT")?.trim();
+    let rest = code.strip_prefix("IMPORT")?.trim_matches(is_spacing);
 
     if let Some(open) = rest.find('{') {
         // Bare form: `IMPORT { a, b AS c } FROM mod`.
@@ -225,15 +225,15 @@ fn normalize_import_code(code: &str) -> Option<String> {
             return None;
         }
         let items_str = &rest[open + 1..close];
-        let after = rest[close + 1..].trim();
-        let module = after.strip_prefix("FROM")?.trim();
-        if module.is_empty() || module.contains(char::is_whitespace) {
+        let after = rest[close + 1..].trim_matches(is_spacing);
+        let module = after.strip_prefix("FROM")?.trim_matches(is_spacing);
+        if module.is_empty() || module.contains(is_spacing) {
             return None;
         }
 
         let items: Vec<String> = items_str
             .split(',')
-            .map(|item| collapse_whitespace(item.trim()))
+            .map(|item| collapse_whitespace(item.trim_matches(is_spacing)))
             .filter(|item| !item.is_empty())
             .collect();
         if items.is_empty() {
@@ -242,7 +242,7 @@ fn normalize_import_code(code: &str) -> Option<String> {
         Some(format!("IMPORT {{ {} }} FROM {module}", items.join(", ")))
     } else {
         // Qualified form: `IMPORT mod` (a single bare module name).
-        if rest.is_empty() || rest.contains(char::is_whitespace) {
+        if rest.is_empty() || rest.contains(is_spacing) {
             return None;
         }
         Some(format!("IMPORT {rest}"))
@@ -263,8 +263,11 @@ fn push_header(raw: &str, format: fn(&str) -> String, out: &mut String) {
 
 /// Format a knot header: `=== name ===` or `=== function name(params) ===`
 fn format_knot_header(raw: &str) -> String {
-    let trimmed = raw.trim();
-    let inner = trimmed.trim_start_matches('=').trim_end_matches('=').trim();
+    let trimmed = raw.trim_matches(is_spacing);
+    let inner = trimmed
+        .trim_start_matches('=')
+        .trim_end_matches('=')
+        .trim_matches(is_spacing);
 
     if inner.is_empty() {
         return "===".to_owned();
@@ -291,7 +294,7 @@ fn collapse_whitespace(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut prev_ws = false;
     for c in s.chars() {
-        if c.is_whitespace() {
+        if is_spacing(c) {
             if !prev_ws {
                 out.push(' ');
             }
@@ -315,8 +318,11 @@ fn collapse_whitespace(s: &str) -> String {
 
 /// Format a stitch header: `= name`
 fn format_stitch_header(raw: &str) -> String {
-    let trimmed = raw.trim();
-    let inner = trimmed.trim_start_matches('=').trim_end_matches('=').trim();
+    let trimmed = raw.trim_matches(is_spacing);
+    let inner = trimmed
+        .trim_start_matches('=')
+        .trim_end_matches('=')
+        .trim_matches(is_spacing);
 
     if inner.is_empty() {
         return "=".to_owned();
@@ -328,7 +334,7 @@ fn format_stitch_header(raw: &str) -> String {
 
 /// Format a choice line: `{bullets} {rest}`
 fn format_choice(raw: &str, depth: u32) -> String {
-    let trimmed = raw.trim_start_matches(is_space);
+    let trimmed = raw.trim_start_matches(is_spacing);
 
     let mut chars = trimmed.chars().peekable();
     let mut bullet_count = 0u32;
@@ -338,10 +344,10 @@ fn format_choice(raw: &str, depth: u32) -> String {
             bullet_char = c;
             bullet_count += 1;
             chars.next();
-        } else if is_space(c) && bullet_count > 0 {
+        } else if is_spacing(c) && bullet_count > 0 {
             // Peek ahead: if the next non-whitespace is another bullet, skip.
             let rest: String = chars.clone().collect();
-            let next_non_ws = rest.trim_start_matches(is_space).chars().next();
+            let next_non_ws = rest.trim_start_matches(is_spacing).chars().next();
             if next_non_ws == Some('*') || next_non_ws == Some('+') {
                 chars.next();
             } else {
@@ -357,7 +363,7 @@ fn format_choice(raw: &str, depth: u32) -> String {
     }
 
     let rest: String = chars.collect();
-    let rest = rest.trim_start_matches(is_space);
+    let rest = rest.trim_start_matches(is_spacing);
 
     let bullets: String = std::iter::repeat_n(bullet_char, bullet_count as usize).collect();
 
@@ -370,7 +376,7 @@ fn format_choice(raw: &str, depth: u32) -> String {
 
 /// Format a gather line: `{dashes} {rest}`
 fn format_gather(raw: &str) -> String {
-    let trimmed = raw.trim_start_matches(is_space);
+    let trimmed = raw.trim_start_matches(is_spacing);
 
     // The last dash of `-->k` belongs to the divert.
     let run = trimmed.len() - trimmed.trim_start_matches('-').len();
@@ -379,7 +385,7 @@ fn format_gather(raw: &str) -> String {
     } else {
         run
     };
-    let rest = trimmed[dash_count..].trim_start_matches(is_space);
+    let rest = trimmed[dash_count..].trim_start_matches(is_spacing);
     let dashes = "-".repeat(dash_count.max(1));
 
     if rest.is_empty() {
@@ -394,8 +400,11 @@ fn format_gather(raw: &str) -> String {
 /// retokenizes through the CST instead of passing the source text through
 /// unchanged.
 fn format_logic(raw: &str) -> String {
-    let trimmed = raw.trim_start();
-    let rest = trimmed.strip_prefix('~').unwrap_or(trimmed).trim();
+    let trimmed = raw.trim_start_matches(is_spacing);
+    let rest = trimmed
+        .strip_prefix('~')
+        .unwrap_or(trimmed)
+        .trim_matches(is_spacing);
 
     if rest.is_empty() {
         "~".to_owned()
@@ -613,9 +622,9 @@ fn render_logic_block(node: &SyntaxNode, base_indent: &str) -> String {
         // A comment before the `STMT_BLOCK` is leading; anything else
         // (including the no-block degenerate case) is trailing.
         if block_start.is_some_and(|start| tok.text_range().start() < start) {
-            leading.push(tok.text().trim().to_owned());
+            leading.push(tok.text().trim_matches(is_spacing).to_owned());
         } else {
-            trailing.push(tok.text().trim().to_owned());
+            trailing.push(tok.text().trim_matches(is_spacing).to_owned());
         }
     }
 
@@ -655,7 +664,7 @@ fn render_stmt_block(block: &SyntaxNode, base_indent: &str, level: u32, out: &mu
             NodeOrToken::Token(tok) => match tok.kind() {
                 SyntaxKind::NEWLINE => newline_run += 1,
                 SyntaxKind::LINE_COMMENT | SyntaxKind::BLOCK_COMMENT => {
-                    let text = tok.text().trim_end();
+                    let text = tok.text().trim_end_matches(is_spacing);
                     if has_emitted && newline_run == 0 {
                         // Trailing comment on the same physical line as the
                         // previous statement/comment — stays attached to it.
@@ -798,9 +807,9 @@ pub(crate) fn render_struct_decl(node: &SyntaxNode, base_indent: &str, indent: &
             )
         });
     for comment in comments {
-        out.truncate(out.trim_end().len());
+        out.truncate(out.trim_end_matches(is_spacing).len());
         out.push(' ');
-        out.push_str(comment.to_string().trim_end());
+        out.push_str(comment.to_string().trim_end_matches(is_spacing));
         out.push('\n');
     }
     out
@@ -921,7 +930,7 @@ fn render_struct_body_multiline(
             NodeOrToken::Token(tok) => match tok.kind() {
                 SyntaxKind::NEWLINE => newline_run += 1,
                 SyntaxKind::LINE_COMMENT | SyntaxKind::BLOCK_COMMENT => {
-                    let text = tok.text().trim_end();
+                    let text = tok.text().trim_end_matches(is_spacing);
                     if has_emitted && newline_run == 0 {
                         // Trailing comment on the same physical line as the
                         // previous field/comment — stays attached to it.
@@ -1015,7 +1024,7 @@ fn format_struct_decl_single_line(node: &SyntaxNode, base_indent: &str) -> Strin
                     if has_content {
                         out.push(' ');
                     }
-                    out.push_str(tok.text().trim());
+                    out.push_str(tok.text().trim_matches(is_spacing));
                     has_content = true;
                 }
                 _ => {}
@@ -1034,8 +1043,8 @@ fn format_struct_field_for_single_line(field: &SyntaxNode, out: &mut String) {
     // canonical spacing: `name: type` with single space after colon.
     let field_text = join_token_text(field.descendants_with_tokens());
     if let Some(colon_pos) = field_text.find(':') {
-        let name = field_text[..colon_pos].trim();
-        let type_str = field_text[colon_pos + 1..].trim();
+        let name = field_text[..colon_pos].trim_matches(is_spacing);
+        let type_str = field_text[colon_pos + 1..].trim_matches(is_spacing);
         out.push_str(name);
         out.push_str(": ");
         out.push_str(type_str);

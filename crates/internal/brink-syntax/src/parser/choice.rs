@@ -84,7 +84,9 @@ pub(crate) fn choice(p: &mut Parser<'_, '_>) {
 
     // choice_inner_content: content elements after ]
     // Also check raw token — inklecate preserves whitespace between ] and ->
-    // as inner content text, but current() skips it as trivia.
+    // as inner content text, but current() skips it as trivia. A comment is
+    // not there for ink, so a space after one counts too (#3923).
+    p.skip_comments_before_space();
     if at_choice_content(p) || p.nth_raw(0) == WHITESPACE {
         choice_inner_content(p);
     }
@@ -194,7 +196,12 @@ fn choice_inner_content(p: &mut Parser<'_, '_>) {
 
 /// Parse choice content elements until a stop character.
 fn choice_content_elements(p: &mut Parser<'_, '_>) {
-    while (at_choice_content(p) || p.nth_raw(0) == WHITESPACE) && p.nth_raw(0) != L_BRACKET {
+    loop {
+        p.skip_comments_before_space();
+        let space = p.nth_raw(0) == WHITESPACE;
+        if p.nth_raw(0) == L_BRACKET || !(space || at_choice_content(p)) {
+            break;
+        }
         let before = p.pos();
         choice_content_element(p);
         // Zero progress has two possible causes here (mirrors

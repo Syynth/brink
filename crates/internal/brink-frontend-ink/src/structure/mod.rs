@@ -13,7 +13,9 @@ use brink_syntax::ast::{self, AstNode};
 use brink_syntax::{SyntaxKind, SyntaxNode};
 
 use brink_ir::symbols::project_manifest;
-use brink_ir::{Block, DiagnosticCode, FileId, HirFile, Import, IncludeSite, Knot, SymbolManifest};
+use brink_ir::{
+    Block, DiagnosticCode, FileId, HirFile, Import, IncludeSite, Knot, Layout, SymbolManifest,
+};
 
 use super::block::lower_weave_body;
 use super::context::{EffectSink, LowerScope, LowerSink};
@@ -55,8 +57,9 @@ pub fn lower(
 pub fn lower_single_knot(
     file_id: FileId,
     knot: &ast::KnotDef,
+    layout: Layout,
 ) -> (Option<Knot>, Vec<brink_ir::Diagnostic>) {
-    let mut scope = LowerScope::new(file_id);
+    let mut scope = LowerScope::new(file_id).with_layout(layout);
     let mut sink = EffectSink::new(file_id);
 
     let result = lower_knot(&mut scope, &mut sink, knot).ok();
@@ -103,8 +106,9 @@ pub fn lower_declarations(
 pub fn lower_top_level(
     file_id: FileId,
     file: &ast::SourceFile,
+    layout: Layout,
 ) -> (Block, Vec<Knot>, Vec<brink_ir::Diagnostic>) {
-    let mut scope = LowerScope::new(file_id);
+    let mut scope = LowerScope::new(file_id).with_layout(layout);
     let mut sink = EffectSink::new(file_id);
 
     // Top-level stitches (no parent knot) — promoted to knots.

@@ -40,8 +40,8 @@ use brink_ir::hir::spacing::{content_ends_with_glue, keep_space_before_tags, tri
 use brink_ir::provenance::NodeClass;
 use brink_ir::{
     Assignment, Block, BlockStmt, Content, ContentPart, Diagnostic, DiagnosticCode, Divert,
-    DivertPath, DivertTarget, ElseBranch, Expr, IfStmt, LogicBlock, LogicBlockScope, Name, Return,
-    ReturnKind, SpanAttr, SpanPart, Stmt, StringPart, Tag, TempDecl, TunnelCall,
+    DivertPath, DivertTarget, ElseBranch, Expr, IfStmt, Layout, LogicBlock, LogicBlockScope, Name,
+    Return, ReturnKind, SpanAttr, SpanPart, Stmt, StringPart, Tag, TempDecl, TunnelCall,
 };
 
 use super::choice::lower_choice_point;
@@ -1015,7 +1015,7 @@ pub(super) fn lower_content_run(
                 i += 1;
             }
             N::TAG => {
-                keep_space_before_tags(&mut parts, Some(node));
+                keep_space_before_tags(&mut parts, Some(node), Layout::Brink);
                 tags.extend(ast::Tag::cast(node.clone()).map(|t| lower_tag(file_id, &t, diags)));
                 i += 1;
             }

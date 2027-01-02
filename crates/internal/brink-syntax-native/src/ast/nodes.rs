@@ -1482,7 +1482,7 @@ impl Tag {
             }
             raw.push_str(tok.text());
         }
-        strip_escapes(raw.trim(), true)
+        strip_escapes(raw.trim_matches([' ', '\t']), true)
     }
 }
 

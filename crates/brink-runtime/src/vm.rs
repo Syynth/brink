@@ -1175,7 +1175,7 @@ fn step_impl<R: crate::rng::StoryRng>(
             // to close the *previous* branch's tag, but on a fresh visit
             // there's nothing to close. Silently skip in that case.
             if let Some(tag_text) = flow.output.end_capture(program, line_tables, resolver) {
-                let tag = tag_text.trim().to_string();
+                let tag = tag_text.trim_matches(brink_format::is_spacing).to_string();
                 flow.in_tag = false;
                 note_effect_tag(flow, program);
                 if flow.output.has_checkpoint() {

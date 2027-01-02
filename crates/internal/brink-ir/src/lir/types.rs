@@ -642,6 +642,20 @@ pub struct CondBranch {
     pub body: Vec<Stmt>,
 }
 
+/// Whether any of these, or anything under them, is a shuffle.
+#[must_use]
+pub fn has_shuffle(body: &[Stmt], children: &[Container]) -> bool {
+    let shuffles = |kind: SequenceType| kind.contains(SequenceType::SHUFFLE);
+    body.iter().any(|stmt| match &stmt.kind {
+        StmtKind::Sequence(seq) => {
+            shuffles(seq.kind) || seq.branches.iter().any(|b| has_shuffle(b, &[]))
+        }
+        StmtKind::Conditional(c) => c.branches.iter().any(|b| has_shuffle(&b.body, &[])),
+        StmtKind::EmitLineVariants(line) => line.alts.iter().any(|alt| shuffles(alt.kind)),
+        _ => false,
+    }) || children.iter().any(|c| has_shuffle(&c.body, &c.children))
+}
+
 /// A block-level sequence (stopping, cycle, once, shuffle).
 #[derive(Clone)]
 pub struct Sequence {

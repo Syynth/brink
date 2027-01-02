@@ -275,12 +275,8 @@ fn keep_leading_space(stmts: &mut Vec<Stmt>, first: Option<&SyntaxNode>) {
 
 /// `{~ …}` shuffle / `{& …}` cycle / `{! …}` once / `{| …}` stopping.
 /// `is_block_level`: whether this alternation occupies its own line (a
-/// direct block/arm/choice-body item) — mirrors old ink's
-/// `lower_block_sequence`'s leading-`EndOfLine`-per-branch convention,
-/// which applies only to the block-promoted case, never the inline one
-/// (`lower/conditional/sequence.rs`: `LowerSequence for
-/// ast::SequenceWithAnnotation` inserts none; only the dedicated
-/// `lower_block_sequence` does).
+/// direct block/arm/choice-body item). Only then does each branch start with
+/// an `EndOfLine`, as the branches of a multi-line sequence do in ink.
 pub(super) fn lower_alternation(
     file_id: FileId,
     ab: &ast::AlternationBlock,

@@ -3,7 +3,10 @@
 
 use brink_syntax::ast::{self, AstNode};
 
-use brink_ir::{Block, Choice, ChoiceSet, ChoiceSetContext, IncludeMark, Name, OpenChoices, Stmt};
+use brink_ir::layout::NESTED_WEAVE;
+use brink_ir::{
+    Block, Choice, ChoiceSet, ChoiceSetContext, IncludeMark, Layout, Name, OpenChoices, Stmt,
+};
 
 use super::super::backbone::{BodyChild, classify_body_child};
 use super::super::choice::{LowerChoice, lower_gather_to_block};
@@ -20,23 +23,26 @@ pub(super) struct WeaveBackend {
     /// The depth the weave starts at. In a `{…}` block (`None`), that of its
     /// first choice or gather.
     base_depth: Option<usize>,
+    layout: Layout,
 }
 
 impl WeaveBackend {
     /// For a `{…}` block.
-    pub(super) fn new() -> Self {
+    pub(super) fn new(layout: Layout) -> Self {
         Self {
             items: Vec::new(),
             base_depth: None,
+            layout,
         }
     }
 
     /// For the content of a file, knot or stitch, which starts at depth 1
     /// even when a deeper choice comes first.
-    fn for_flow() -> Self {
+    fn for_flow(layout: Layout) -> Self {
         Self {
             items: Vec::new(),
             base_depth: Some(1),
+            layout,
         }
     }
 
@@ -68,8 +74,8 @@ impl BodyBackend for WeaveBackend {
         let mut items = self.items;
         mark_includes_under_choices(&mut items);
         match self.base_depth {
-            Some(depth) => fold_weave_at_depth(items, depth, Before::Text),
-            None => fold_weave(items),
+            Some(depth) => fold_weave_at_depth(items, depth, Before::Text, self.layout),
+            None => fold_weave(items, self.layout),
         }
     }
 }
@@ -100,7 +106,7 @@ pub fn lower_weave_body(
     scope: &LowerScope,
     sink: &mut impl LowerSink,
 ) -> Block {
-    let mut acc = ContentAccumulator::new(WeaveBackend::for_flow(), scope.file_id);
+    let mut acc = ContentAccumulator::new(WeaveBackend::for_flow(scope.layout), scope);
 
     for child in parent.children() {
         match classify_body_child(&child) {
@@ -198,9 +204,9 @@ fn mark_includes_under_choices(items: &mut [WeaveItem]) {
 /// Matches the reference ink compiler's `ConstructWeaveHierarchyFromIndentation`:
 /// items at deeper depths are recursively folded and inserted into the preceding
 /// weave point's body. The base depth is that of the first weave point.
-pub fn fold_weave(items: Vec<WeaveItem>) -> Block {
+pub fn fold_weave(items: Vec<WeaveItem>, layout: Layout) -> Block {
     let base_depth = determine_base_depth(&items);
-    fold_weave_at_depth(items, base_depth, Before::Text)
+    fold_weave_at_depth(items, base_depth, Before::Text, layout)
 }
 
 /// Determine the base depth from the first choice or gather in the list.
@@ -226,9 +232,14 @@ fn determine_base_depth(items: &[WeaveItem]) -> usize {
               (docs/block-effect-model.md §10 row j); the control flow itself \
               is unchanged from before that slice"
 )]
-fn fold_weave_at_depth(items: Vec<WeaveItem>, base_depth: usize, before: Before) -> Block {
+fn fold_weave_at_depth(
+    items: Vec<WeaveItem>,
+    base_depth: usize,
+    before: Before,
+    layout: Layout,
+) -> Block {
     // Phase 1: Group nested items into sub-weaves (matching ConstructWeaveHierarchyFromIndentation)
-    let items = nest_deeper_items(items, base_depth);
+    let items = nest_deeper_items(items, base_depth, layout);
 
     // Phase 2: Build choice sets from the now-single-depth stream.
     //
@@ -279,6 +290,7 @@ fn fold_weave_at_depth(items: Vec<WeaveItem>, base_depth: usize, before: Before)
                             remaining,
                             base_depth,
                             Before::stmts(&gather_stmts),
+                            layout,
                         );
                         gather_stmts.extend(nested.stmts);
 
@@ -298,11 +310,13 @@ fn fold_weave_at_depth(items: Vec<WeaveItem>, base_depth: usize, before: Before)
                         };
                     }
                     if block.label.is_none()
-                        && (before == Before::NestedWeave
+                        && (layout.is_ink()
+                            || before == Before::NestedWeave
                             || Before::stmts(&stmts) == Before::NestedWeave)
                     {
                         let mut gather = block;
-                        let nested = fold_weave_at_depth(iter.collect(), base_depth, Before::Text);
+                        let nested =
+                            fold_weave_at_depth(iter.collect(), base_depth, Before::Text, layout);
                         gather.stmts.extend(nested.stmts);
                         gather.recompute_tail();
                         stmts.push(Stmt::LabeledBlock(Box::new(gather)));
@@ -325,7 +339,8 @@ fn fold_weave_at_depth(items: Vec<WeaveItem>, base_depth: usize, before: Before)
                     let mut continuation = block;
                     let remaining: Vec<WeaveItem> = iter.collect();
                     if !remaining.is_empty() {
-                        let nested = fold_weave_at_depth(remaining, base_depth, Before::Text);
+                        let nested =
+                            fold_weave_at_depth(remaining, base_depth, Before::Text, layout);
                         continuation.stmts.extend(nested.stmts);
                     }
                     flush_choices(
@@ -412,7 +427,7 @@ impl Before {
 
 /// Extract runs of deeper-depth items and recursively fold them into nested blocks,
 /// inserting the result into the preceding weave point's body.
-fn nest_deeper_items(items: Vec<WeaveItem>, base_depth: usize) -> Vec<WeaveItem> {
+fn nest_deeper_items(items: Vec<WeaveItem>, base_depth: usize, layout: Layout) -> Vec<WeaveItem> {
     let mut result = Vec::new();
     let mut iter = items.into_iter().peekable();
 
@@ -435,7 +450,12 @@ fn nest_deeper_items(items: Vec<WeaveItem>, base_depth: usize) -> Vec<WeaveItem>
                     nested_items.push(next);
                 }
             }
-            let mut nested_block = fold_weave_at_depth(nested_items, inner_depth, Before::Text);
+            let start = nested_items.iter().find_map(|item| match item {
+                WeaveItem::Choice { choice, .. } => Some(choice.ptr.text_range()),
+                _ => None,
+            });
+            let mut nested_block =
+                fold_weave_at_depth(nested_items, inner_depth, Before::Text, layout);
 
             // Attach the nested block to the previous weave point's body
             if let Some(WeaveItem::Choice { choice, .. }) = result.last_mut() {
@@ -453,8 +473,21 @@ fn nest_deeper_items(items: Vec<WeaveItem>, base_depth: usize) -> Vec<WeaveItem>
                     } else {
                         Before::Text
                     };
-                    let rest = fold_weave_at_depth(iter.by_ref().collect(), base_depth, before);
+                    let rest =
+                        fold_weave_at_depth(iter.by_ref().collect(), base_depth, before, layout);
                     nested_block.continue_with(rest.stmts, |_| OpenChoices::NESTED);
+                }
+                // ink gives the nested weave a container.
+                else if layout.is_ink()
+                    && let Some(range) = start
+                {
+                    nested_block.label = Some(Name {
+                        text: format!("{NESTED_WEAVE}{:?}", range.start()),
+                        range,
+                    });
+                    nested_block.recompute_tail();
+                    result.push(WeaveItem::Stmt(Stmt::LabeledBlock(Box::new(nested_block))));
+                    continue;
                 }
                 for stmt in nested_block.stmts {
                     result.push(WeaveItem::Stmt(stmt));

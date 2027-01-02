@@ -1,6 +1,8 @@
 use rowan::TextRange;
 
-use brink_ir::{Block, Content, ContentPart, FileId, KindToken, NodeClass, Provenance, Stmt, Tag};
+use brink_ir::{
+    Block, Content, ContentPart, FileId, KindToken, Layout, NodeClass, Provenance, Stmt, Tag,
+};
 
 use super::super::context::{LowerScope, LowerSink};
 use super::content_line::ContentLineOutput;
@@ -17,6 +19,7 @@ use brink_ir::hir::spacing::content_ends_with_glue;
 pub struct ContentAccumulator<B: BodyBackend> {
     backend: B,
     file_id: FileId,
+    layout: Layout,
     parts: Vec<ContentPart>,
     /// Source range covering every part pushed since the last flush,
     /// tracked only by callers that buffer raw tokens (branch bodies — see
@@ -30,10 +33,11 @@ pub struct ContentAccumulator<B: BodyBackend> {
 }
 
 impl<B: BodyBackend> ContentAccumulator<B> {
-    pub fn new(backend: B, file_id: FileId) -> Self {
+    pub fn new(backend: B, scope: &LowerScope) -> Self {
         Self {
             backend,
-            file_id,
+            file_id: scope.file_id,
+            layout: scope.layout,
             parts: Vec::new(),
             pending_range: None,
             last_pushed_was_content: false,
@@ -90,7 +94,7 @@ impl<B: BodyBackend> ContentAccumulator<B> {
 
     /// See [`brink_ir::hir::spacing::keep_space_before_tags`].
     pub fn keep_space_before_tags(&mut self, tags: &brink_syntax::SyntaxNode) {
-        brink_ir::hir::spacing::keep_space_before_tags(&mut self.parts, Some(tags));
+        brink_ir::hir::spacing::keep_space_before_tags(&mut self.parts, Some(tags), self.layout);
     }
 
     pub fn has_buffered_parts(&self) -> bool {
@@ -237,7 +241,7 @@ impl<B: BodyBackend> Integrate<ContentLineOutput> for ContentAccumulator<B> {
 impl<B: BodyBackend> Integrate<LogicLineOutput> for ContentAccumulator<B> {
     fn integrate(&mut self, output: LogicLineOutput) -> HandleResult {
         self.flush();
-        let needs_eol = output.has_call();
+        let needs_eol = output.has_call(self.layout);
         self.backend.push_stmt(output.into_stmt());
         self.last_pushed_was_content = false;
         if needs_eol {

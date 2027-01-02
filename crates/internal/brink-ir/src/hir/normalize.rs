@@ -129,7 +129,9 @@ fn normalize_block(block: &mut Block, hoister: &mut Hoister) {
     let mut iter = old_stmts.into_iter().peekable();
     while let Some(stmt) = iter.next() {
         match stmt {
-            Stmt::Content(content) => {
+            Stmt::Content(mut content) => {
+                let space = super::spacing::take_space_before_tags(&mut content);
+
                 // #3274 (stage-2 flip): a line the variant model claims —
                 // all inline alternatives textual and plain-kinded, every
                 // enumerated variant recognizable — is NOT lifted. It
@@ -141,11 +143,12 @@ fn normalize_block(block: &mut Block, hoister: &mut Hoister) {
                 // clone giving each spliced copy its own visit count.
                 if crate::lir::lower::recognize::claims_variant_line(&content) {
                     new_stmts.push(Stmt::Content(content));
+                    new_stmts.extend(space);
                     continue;
                 }
 
                 // Check if the next stmt is EndOfLine — we absorb it into branches.
-                let trailing_eol = matches!(iter.peek(), Some(Stmt::EndOfLine));
+                let trailing_eol = space.is_none() && matches!(iter.peek(), Some(Stmt::EndOfLine));
 
                 match try_lift_inline(content, trailing_eol, hoister) {
                     Ok(lifted_stmts) => {
@@ -160,6 +163,7 @@ fn normalize_block(block: &mut Block, hoister: &mut Hoister) {
                         new_stmts.push(Stmt::Content(content));
                     }
                 }
+                new_stmts.extend(space);
             }
             // Recurse into contained blocks for all structural statements.
             Stmt::ChoiceSet(mut cs) => {
@@ -580,8 +584,10 @@ pub(crate) fn extend_with_branch(parts: &mut Vec<ContentPart>, branch: &[Content
 fn extend_merging_text(parts: &mut Vec<ContentPart>, extra: &[ContentPart]) {
     for part in extra {
         if let (Some(ContentPart::Text(last)), ContentPart::Text(next)) = (parts.last_mut(), part) {
-            if last.ends_with(char::is_whitespace) && next.starts_with(char::is_whitespace) {
-                last.push_str(next.trim_start());
+            if last.ends_with(brink_format::is_spacing)
+                && next.starts_with(brink_format::is_spacing)
+            {
+                last.push_str(next.trim_start_matches(brink_format::is_spacing));
             } else {
                 last.push_str(next);
             }

@@ -1,7 +1,7 @@
 use brink_syntax::ast::{self, AstNode};
 
 use brink_ir::provenance::NodeClass;
-use brink_ir::{Content, ContentPart, DiagnosticCode, KindToken, Provenance, Stmt, Tag};
+use brink_ir::{Content, ContentPart, DiagnosticCode, KindToken, Layout, Provenance, Stmt, Tag};
 
 use super::super::conditional::{lower_inline_logic_into_parts, lower_multiline_block_from_inline};
 use super::super::context::{LowerScope, LowerSink};
@@ -54,7 +54,7 @@ pub fn lower_line_content(
             if let Some(Stmt::Content(content)) = &mut before
                 && let [.., ContentPart::Glue, last @ ContentPart::Text(_)] =
                     content.parts.as_mut_slice()
-                && matches!(last, ContentPart::Text(t) if t.trim().is_empty())
+                && matches!(last, ContentPart::Text(t) if brink_ir::hir::spacing::is_blank(t))
             {
                 *last = ContentPart::Spring;
             }
@@ -107,10 +107,15 @@ fn lower_run(
 /// text (#3534, #3794). The break is never reached after `-> k`. A tunnel call
 /// or a thread comes back to it (#3800), and ink leaves it out only when the
 /// line has nothing before the call.
-pub fn line_needs_eol(content: &[Stmt], diverts: &[Stmt]) -> bool {
+///
+/// In ink's own layout, the break stays even where nothing reaches it.
+pub fn line_needs_eol(content: &[Stmt], diverts: &[Stmt], layout: Layout) -> bool {
     let only_tags = matches!(content, [Stmt::Content(c)] if c.parts.is_empty());
     if only_tags {
         return false;
+    }
+    if layout.is_ink() {
+        return !content.is_empty();
     }
     match diverts.last() {
         None => match content.last() {
@@ -203,7 +208,7 @@ fn lower_content_elements(
 pub(super) fn push_glue(parts: &mut Vec<ContentPart>, ws_before_glue: bool) {
     let ends_in_word = matches!(
         parts.last(),
-        Some(ContentPart::Text(text)) if !text.ends_with(char::is_whitespace)
+        Some(ContentPart::Text(text)) if !text.ends_with(brink_ir::hir::spacing::is_spacing)
     );
     if ws_before_glue && (ends_in_word || is_inline_construct(parts.last())) {
         parts.push(ContentPart::Spring);
@@ -271,12 +276,26 @@ pub(super) fn lower_tag(tag: &ast::Tag, scope: &LowerScope, sink: &mut impl Lowe
             }
         }
     }
-    let remaining = text_buf.trim_end().to_string();
+    // ink takes the space off a tag only at the end of the line.
+    let mid_line = scope.layout.is_ink()
+        && std::iter::successors(tag.syntax().last_token(), rowan::SyntaxToken::next_token)
+            .skip(1)
+            .find(|t| !brink_ir::hir::spacing::is_blank(t.text()))
+            .is_some_and(|t| !t.text().starts_with(['\n', '\r']));
+    let remaining = if mid_line {
+        text_buf
+    } else {
+        text_buf
+            .trim_end_matches(brink_ir::hir::spacing::is_spacing)
+            .to_string()
+    };
     if !remaining.is_empty() {
         parts.push(ContentPart::Text(remaining));
     }
     if let Some(ContentPart::Text(t)) = parts.first_mut() {
-        *t = t.trim_start().to_string();
+        *t = t
+            .trim_start_matches(brink_ir::hir::spacing::is_spacing)
+            .to_string();
         if t.is_empty() {
             parts.remove(0);
         }

@@ -27,6 +27,10 @@ brink-compiler = { workspace = true, features = ["test-util"] }
 brink-driver = { workspace = true }
 brink-ir = { workspace = true }
 brink-codegen-inkb = { workspace = true }
+# For `ink_json`: ink JSON output, to check ink's container layout against
+# ink's own compiler.
+brink-codegen-json = { workspace = true }
+brink-json = { workspace = true }
 # For `corpus::explore_from_brink_native` (first-light, #1106): the native
 # `.brink` frontend, composed by hand (no `brink-db`/salsa, no INCLUDE
 # graph) — see that function's doc for why this is the honest minimal path.

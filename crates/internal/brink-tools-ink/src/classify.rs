@@ -6,6 +6,7 @@
 //! the depth map built by [`crate::depth`] and produces the [`ClassifiedLine`]
 //! stream that rendering consumes.
 
+use brink_ir::hir::spacing::{is_blank, is_spacing};
 use brink_syntax::ParseError;
 use brink_syntax::syntax_kind::SyntaxKind;
 use brink_syntax::{SyntaxNode, SyntaxToken};
@@ -79,11 +80,6 @@ pub(crate) struct ClassifiedLine {
     pub(crate) cst_node: Option<SyntaxNode>,
 }
 
-/// What ink skips around a line. Other Unicode spaces are text.
-pub(crate) fn is_space(c: char) -> bool {
-    matches!(c, ' ' | '\t')
-}
-
 /// Classify every line in the source by walking the CST, using HIR depth map.
 pub(crate) fn classify_lines(
     source: &str,
@@ -134,7 +130,7 @@ pub(crate) fn classify_lines(
     for line in &mut lines {
         if line.kind == LineKind::Blank {
             let text = &source[line.start..line.end];
-            if !text.trim_matches(is_space).is_empty() {
+            if !is_blank(text) {
                 line.kind = LineKind::Other;
             }
         }
@@ -147,7 +143,7 @@ pub(crate) fn classify_lines(
 /// Two kinds of those are printed and have to stay (#3908): the ones after a
 /// choice's text or its `]`, and an escaped one (`\\ `).
 fn text_end(source: &str, root: &SyntaxNode, start: usize, end: usize) -> usize {
-    let trimmed = start + source[start..end].trim_end_matches(is_space).len();
+    let trimmed = start + source[start..end].trim_end_matches(is_spacing).len();
     let printed = || {
         let last = root
             .token_at_offset(TextSize::try_from(end).ok()?)
@@ -336,6 +332,9 @@ fn classify_node(
                     } else {
                         mark_logic_block_span(&child, line_starts, lines);
                     }
+                } else if spans_lines(&child) {
+                    // A block in a string: `render()` writes one line here.
+                    mark_verbatim_span(&child, line_starts, lines);
                 } else if line_idx < lines.len() {
                     lines[line_idx].kind = LineKind::Logic;
                     // Single-line `~ expr` form (issue #858): carry the
@@ -422,6 +421,12 @@ fn classify_node(
     }
 }
 
+/// The last line that has any of `range` in it. A node can end with its line
+/// break, and then its end is already on the next line, which isn't its own.
+fn last_line(range: rowan::TextRange, line_starts: &[usize]) -> usize {
+    line_for_offset(line_starts, usize::from(range.end()).saturating_sub(1))
+}
+
 /// Mark every physical line spanned by `node` (a T1b `~ { … }` multi-line
 /// block's `LOGIC_LINE`) as belonging to a single reindented unit: the first
 /// line becomes [`LineKind::LogicBlock`] carrying `node` itself (so `render()`
@@ -432,7 +437,7 @@ fn classify_node(
 fn mark_logic_block_span(node: &SyntaxNode, line_starts: &[usize], lines: &mut [ClassifiedLine]) {
     let range = node.text_range();
     let start_line = line_for_offset(line_starts, range.start().into());
-    let end_line = line_for_offset(line_starts, range.end().into());
+    let end_line = last_line(range, line_starts);
     if start_line >= lines.len() {
         return;
     }
@@ -475,7 +480,7 @@ fn subtree_has_parse_error(range: rowan::TextRange, errors: &[ParseError]) -> bo
 fn mark_verbatim_span(node: &SyntaxNode, line_starts: &[usize], lines: &mut [ClassifiedLine]) {
     let range = node.text_range();
     let start_line = line_for_offset(line_starts, range.start().into());
-    let end_line = line_for_offset(line_starts, range.end().into());
+    let end_line = last_line(range, line_starts);
     if start_line >= lines.len() {
         return;
     }
@@ -502,7 +507,7 @@ fn mark_verbatim_span(node: &SyntaxNode, line_starts: &[usize], lines: &mut [Cla
 fn mark_struct_decl_span(node: &SyntaxNode, line_starts: &[usize], lines: &mut [ClassifiedLine]) {
     let range = node.text_range();
     let start_line = line_for_offset(line_starts, range.start().into());
-    let end_line = line_for_offset(line_starts, range.end().into());
+    let end_line = last_line(range, line_starts);
     if start_line >= lines.len() {
         return;
     }
@@ -531,7 +536,7 @@ fn is_comment_only(node: &SyntaxNode) -> bool {
 }
 
 /// Count the number of bullet tokens (`*` or `+`) in a CHOICE node.
-fn choice_depth(node: &SyntaxNode) -> u32 {
+pub(crate) fn choice_depth(node: &SyntaxNode) -> u32 {
     for child in node.children() {
         if child.kind() == SyntaxKind::CHOICE_BULLETS {
             let n = child
@@ -547,7 +552,10 @@ fn choice_depth(node: &SyntaxNode) -> u32 {
 
 /// Does `node` go on past the line it starts on?
 fn spans_lines(node: &SyntaxNode) -> bool {
-    node.text().to_string().trim_end().contains('\n')
+    node.text()
+        .to_string()
+        .trim_end_matches(is_spacing)
+        .contains('\n')
 }
 
 /// Can a statement of this `kind` follow something else on its line?
@@ -566,7 +574,7 @@ fn is_line_statement(kind: SyntaxKind) -> bool {
 }
 
 /// Is there nothing but space before `node` on its line?
-fn starts_line(node: &SyntaxNode) -> bool {
+pub(crate) fn starts_line(node: &SyntaxNode) -> bool {
     let before = node.first_token().and_then(|t| t.prev_token());
     std::iter::successors(before, SyntaxToken::prev_token)
         .find(|t| t.kind() != SyntaxKind::WHITESPACE)
@@ -574,7 +582,7 @@ fn starts_line(node: &SyntaxNode) -> bool {
 }
 
 /// Count the number of dash tokens in a GATHER node.
-fn gather_depth(node: &SyntaxNode) -> u32 {
+pub(crate) fn gather_depth(node: &SyntaxNode) -> u32 {
     for child in node.children() {
         if child.kind() == SyntaxKind::GATHER_DASHES {
             let n = child

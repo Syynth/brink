@@ -772,9 +772,17 @@ fn lower_path(path: &hir::Path, ctx: &mut LowerCtx<'_>) -> lir::Expr {
                 // A bare list item reference (e.g. `drown`) produces a list
                 // value containing just that item, not the raw item value.
                 let origin = ctx.index.list_of(info).map(|list| list.id);
+                // ink writes the name; `origins` says if the list was named.
+                let origins = if !ctx.structs.layout.is_ink() {
+                    origin.into_iter().collect()
+                } else if path.segments.len() > 1 {
+                    vec![info.id]
+                } else {
+                    Vec::new()
+                };
                 lir::ExprKind::ListLiteral {
                     items: vec![info.id],
-                    origins: origin.into_iter().collect(),
+                    origins,
                 }
                 .at(ctx.current_stmt_provenance)
             }

@@ -53,6 +53,7 @@ export const RULES = [
       "crates/internal/brink-ir",
       "crates/internal/brink-analyzer",
       "crates/internal/brink-codegen-inkb",
+      "crates/internal/brink-codegen-json",
     ],
     forbidden: LANGUAGE_CRATES,
     instead:

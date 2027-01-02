@@ -73,3 +73,16 @@ fn a_space_beside_glue_is_kept() {
     }
     assert_eq!(play(&brink)[0].0, "1 a bc\n", "{brink}");
 }
+
+/// The space between a value and a tag shows before glue, so it can't come or
+/// go on the way to `.brink`.
+#[test]
+fn the_space_before_a_tag_is_kept() {
+    let ink = "VAR n = 1\n{n} # t\n<>a\n{n}# t\n<>b\nx <> # t\nc\n-> END\n";
+    let brink = respell_ink_source(ink).expect("respells");
+    for line in ["{n} #t\n", "{n}#t\n"] {
+        assert!(brink.contains(line), "no `{line}` in:\n{brink}");
+    }
+    let lines: Vec<_> = play(&brink).into_iter().map(|(text, ..)| text).collect();
+    assert_eq!(lines, ["1 a\n", "1b\n", "x c\n"], "{brink}");
+}

@@ -1,7 +1,9 @@
 //! Spaces and line breaks at the edges of a line: rules that hold for a line's
 //! HIR however it was written, so both frontends use them.
 
-use crate::{Content, ContentPart, Stmt, Tag};
+pub use brink_format::{is_blank, is_spacing};
+
+use crate::{Content, ContentPart, Layout, Stmt, Tag};
 
 /// Whether nothing after these parts starts on a new line.
 #[must_use]
@@ -37,25 +39,34 @@ pub fn trim_line_end(last: &mut Stmt) {
 pub fn spring_before_divert(parts: &[ContentPart], tags: &[Tag]) -> Option<Stmt> {
     let ends_in_text = matches!(
         parts.last(),
-        Some(ContentPart::Text(text)) if !text.ends_with(char::is_whitespace)
+        Some(ContentPart::Text(text)) if !text.ends_with(is_spacing)
     );
     (ends_in_text && tags.is_empty()).then(spring)
 }
 
 /// ink counts a space between `<>` and a tag: `x<> # t` and then `a` show
-/// `x a` (#3793).
+/// `x a` (#3793). The same goes for a value, as in `{v} # t` and then `<>a`.
+/// A space after text is in the text.
 ///
 /// `tags` is the node of the tag or tags after `parts`, in either language.
 /// The space can be inside it or in front of it, so this looks back from the
-/// `#`.
+/// `#`. Where the text has a space already, only ink's layout has another.
 pub fn keep_space_before_tags<L: rowan::Language>(
     parts: &mut Vec<ContentPart>,
     tags: Option<&rowan::SyntaxNode<L>>,
+    layout: Layout,
 ) {
     let has_space = match parts.as_slice() {
-        [.., ContentPart::Text(text), ContentPart::Glue] => text.ends_with(char::is_whitespace),
+        [.., ContentPart::Text(text), ContentPart::Glue] => text.ends_with(is_spacing),
         [.., ContentPart::Spring, ContentPart::Glue] => true,
-        [.., ContentPart::Glue] => false,
+        [
+            ..,
+            ContentPart::Glue
+            | ContentPart::Interpolation(_)
+            | ContentPart::InlineConditional(_)
+            | ContentPart::InlineSequence(_)
+            | ContentPart::Span(_),
+        ] => false,
         _ => return,
     };
     let hash = tags
@@ -63,13 +74,31 @@ pub fn keep_space_before_tags<L: rowan::Language>(
         .flat_map(rowan::SyntaxNode::descendants_with_tokens)
         .filter_map(rowan::NodeOrToken::into_token)
         .find(|token| token.text() == "#");
-    let is_space = |token: &rowan::SyntaxToken<L>| token.text().trim().is_empty();
+    let is_space = |token: &rowan::SyntaxToken<L>| is_blank(token.text());
     let written = std::iter::successors(hash, rowan::SyntaxToken::prev_token)
         .skip(1)
         .take_while(|token| is_space(token) || token.text().starts_with("/*"))
         .any(|token| is_space(&token));
-    if written && !has_space {
+    if written && (!has_space || layout.is_ink()) {
         parts.push(ContentPart::Spring);
+    }
+}
+
+/// Take the space that [`keep_space_before_tags`] put at the end of a line, and
+/// the tags with it. That keeps the space out of the line's entry for
+/// translators. Glue stays next to its space.
+#[must_use]
+pub fn take_space_before_tags(line: &mut Content) -> Option<Stmt> {
+    match line.parts.as_slice() {
+        [.., before, ContentPart::Spring] if !matches!(before, ContentPart::Glue) => {
+            line.parts.pop();
+            Some(Stmt::Content(Content {
+                ptr: None,
+                parts: vec![ContentPart::Spring],
+                tags: std::mem::take(&mut line.tags),
+            }))
+        }
+        _ => None,
     }
 }
 

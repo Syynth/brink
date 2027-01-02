@@ -170,6 +170,7 @@ use regex_syntax::hir::Hir;
 use rowan::{TextRange, TextSize};
 
 use brink_ir::hir::FileId;
+use brink_ir::hir::spacing::is_spacing;
 use brink_ir::{
     Content, ContentPart, Diagnostic, DiagnosticCode, ElementCapture, ElementDisposition,
     ElementKind, ElementMatch, Expr, Name, Path, Stmt, StringExpr, StringPart, Tag,
@@ -891,13 +892,13 @@ pub(super) fn try_claim(
     }
     let (kind, text_node) = candidate(node)?;
     let text = text_node.text().to_string();
-    let trimmed = text.trim();
+    let trimmed = text.trim_matches(is_spacing);
     if trimmed.is_empty() {
         return None;
     }
     // Where `trimmed` starts inside `text_node`, so capture offsets land on
     // real source bytes rather than on the untrimmed run's start.
-    let lead = u32::try_from(text.len() - text.trim_start().len()).unwrap_or(0);
+    let lead = u32::try_from(text.len() - text.trim_start_matches(is_spacing).len()).unwrap_or(0);
     let base = text_node.text_range().start() + TextSize::from(lead);
 
     let claimed = node.text_range();
@@ -1567,13 +1568,13 @@ pub(super) fn try_dispatch(
     // content-line-shaped remainder underneath it.
     let (_, text_node) = candidate(&remainder)?;
     let text = text_node.text().to_string();
-    let trimmed = text.trim();
+    let trimmed = text.trim_matches(is_spacing);
     if trimmed.is_empty() {
         return None;
     }
     // Where `trimmed` starts inside `text_node`, so capture offsets land on
     // real source bytes rather than on the untrimmed run's start.
-    let lead = u32::try_from(text.len() - text.trim_start().len()).unwrap_or(0);
+    let lead = u32::try_from(text.len() - text.trim_start_matches(is_spacing).len()).unwrap_or(0);
     let base = text_node.text_range().start() + TextSize::from(lead);
 
     if !handler.pattern.is_match(trimmed) {

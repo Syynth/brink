@@ -107,8 +107,8 @@ use brink_format::{
 use brink_ir::suppressions::{Suppressions, apply_suppressions, parse_suppressions};
 use brink_ir::symbols::project_manifest;
 use brink_ir::{
-    Diagnostic, DiagnosticCode, FileId, HirFile, ResolutionMap, Severity, SymbolIndex, SymbolKind,
-    SymbolManifest,
+    Diagnostic, DiagnosticCode, FileId, HirFile, Layout, ResolutionMap, Severity, SymbolIndex,
+    SymbolKind, SymbolManifest,
 };
 use brink_source_tree::Language;
 use brink_syntax::Parse;
@@ -120,6 +120,7 @@ use crate::include_graph::{IncludeGraph, main_files};
 
 mod analysis;
 mod heap_size;
+mod ink_layout;
 pub(crate) mod segments;
 
 /// Whether the file rides the ink segment road (#3064 option A) — the
@@ -129,6 +130,7 @@ pub(crate) fn is_ink_file(db: &BrinkDatabase, file: SourceFile) -> bool {
     Language::of(file.path(db)) == Language::Ink
 }
 
+pub(crate) use ink_layout::{ink_layout_query, shuffle_paths};
 pub(crate) use segments::{
     FileSegment, file_segments_query, line_contexts_query, projection_query, semantic_tokens_query,
 };
@@ -164,6 +166,7 @@ pub(crate) struct BrinkDatabase {
 impl salsa::Database for BrinkDatabase {}
 
 impl Default for BrinkDatabase {
+    #[expect(clippy::too_many_lines, reason = "one line per ingredient")]
     fn default() -> Self {
         let storage = salsa::Storage::builder();
         #[cfg(test)]
@@ -384,6 +387,12 @@ impl Default for BrinkDatabase {
                 // Layer 3.
                 .ingredient::<lir_query>()
                 .ingredient::<lir_in_closure_query>()
+                .ingredient::<ink_layout::ink_segment_query>()
+                .ingredient::<ink_layout::ink_root_query>()
+                .ingredient::<ink_layout::ink_knot_chunk_query>()
+                .ingredient::<ink_layout_query>()
+                .ingredient::<ink_layout::knot_shuffle_paths_query>()
+                .ingredient::<ink_layout::root_shuffle_paths_query>()
                 .ingredient::<story_data_query>()
                 .build(),
         }
@@ -2363,8 +2372,20 @@ pub(crate) fn normalized_stamped_query(
     project: ProjectInput,
     file: SourceFile,
 ) -> Arc<HirFile> {
-    let resolved = resolutions_index_query(db, project);
     let hir = lowered_query(db, project, file).hir.clone();
+    let mut stamped = stamp(db, project, file, hir);
+    brink_ir::normalize_file(&mut stamped);
+    Arc::new(stamped)
+}
+
+/// Give `hir`'s containers their ids.
+fn stamp(
+    db: &dyn salsa::Database,
+    project: ProjectInput,
+    file: SourceFile,
+    hir: HirFile,
+) -> HirFile {
+    let resolved = resolutions_index_query(db, project);
     let mut slice = [(file.file_id(db), hir)];
     // #1504: the file's own path qualifies its root-content scope path, so
     // two files' root weaves no longer mint the same anonymous ids. Reading
@@ -2391,9 +2412,8 @@ pub(crate) fn normalized_stamped_query(
     // ruled ink semantics) — post-normalize stamping could only ever see
     // the clones as distinct nodes.
     brink_ir::stamp_container_ids(&mut slice, &resolved.index, &file_paths);
-    brink_ir::normalize_file(&mut slice[0].1);
     let [(_, stamped)] = slice;
-    Arc::new(stamped)
+    stamped
 }
 
 /// [`brink_ir::lir::PreludeDecls`] wrapped so [`lir_prelude_decls_query`]
@@ -2627,24 +2647,38 @@ pub(crate) fn lir_knot_chunk_query(
         return LoweredChunk::default();
     };
 
-    let resolved = resolutions_index_query(db, project);
-    // The knot-invariant half of the lowering environment (resolution
-    // lookup, struct-shape tables, file paths, type mode), built once per
-    // project revision rather than once per knot — issue #460.
-    let ctx = &chunk_lowering_ctx_query(db, project).ctx;
-
     // The file's normalized+stamped HIR, shared across all its knots'
     // memos (so a K-knot file normalizes once, not K times).
     let hir_file = normalized_stamped_query(db, project, source);
     let Some(knot) = hir_file.knots.get(knot_index) else {
         return LoweredChunk::default();
     };
+    lower_knot(db, project, file_id, knot, Layout::Brink)
+}
 
+fn lower_knot(
+    db: &dyn salsa::Database,
+    project: ProjectInput,
+    file_id: FileId,
+    knot: &brink_ir::Knot,
+    layout: Layout,
+) -> LoweredChunk {
+    let resolved = resolutions_index_query(db, project);
+    // The knot-invariant half of the lowering environment (resolution
+    // lookup, struct-shape tables, file paths, type mode), built once per
+    // project revision rather than once per knot — issue #460.
+    let ctx = &chunk_lowering_ctx_query(db, project).ctx;
     let ufcs = &ufcs_resolution_query(db, project).table;
     let coalesce = coalesce_types_query(db, project);
     let tables = brink_ir::lir::AnalyzerTables { ufcs, coalesce };
-    let (chunk, diagnostics) =
-        brink_ir::lir::lower_knot_chunk_incremental(knot, &resolved.index, ctx, file_id, tables);
+    let (chunk, diagnostics) = brink_ir::lir::lower_knot_chunk_incremental(
+        knot,
+        &resolved.index,
+        ctx,
+        file_id,
+        tables,
+        layout,
+    );
     LoweredChunk {
         chunk: Arc::new(chunk),
         diagnostics,
@@ -2729,113 +2763,53 @@ pub(crate) fn debug_info_policy_query(db: &dyn salsa::Database, project: Project
 /// (issue #815) regardless of which gate is used here.
 #[salsa::tracked(returns(clone), no_eq)]
 pub(crate) fn lir_lowering_query(db: &dyn salsa::Database, project: ProjectInput) -> LirLowering {
+    link(db, project, Layout::Brink)
+}
+
+/// How many knots a file has, in either layout.
+fn knot_count(db: &dyn salsa::Database, project: ProjectInput, file: SourceFile) -> usize {
+    lowered_query(db, project, file).hir.knots.len()
+}
+
+/// One file's HIR, ready for lowering its root content in `layout`.
+fn stamped(
+    db: &dyn salsa::Database,
+    project: ProjectInput,
+    file: SourceFile,
+    layout: Layout,
+) -> &Arc<HirFile> {
+    match layout {
+        Layout::Brink => normalized_stamped_query(db, project, file),
+        Layout::Ink => ink_layout::ink_root_query(db, project, file),
+    }
+}
+
+/// One knot, lowered in `layout`.
+fn knot_chunk(
+    db: &dyn salsa::Database,
+    project: ProjectInput,
+    key: KnotChunkKey<'_>,
+    layout: Layout,
+) -> LoweredChunk {
+    match layout {
+        Layout::Brink => lir_knot_chunk_query(db, project, key),
+        Layout::Ink => ink_layout::ink_knot_chunk_query(db, project, key),
+    }
+}
+
+/// [`lir_lowering_query`]'s work, for either layout.
+fn link(db: &dyn salsa::Database, project: ProjectInput, layout: Layout) -> LirLowering {
     if project.entry(db).is_none() {
         return LirLowering::default();
     }
     if has_errors_in_closure_query(db, project) {
         return LirLowering::default();
     }
-
-    let files = project.files(db);
-    let resolved = resolutions_index_query(db, project);
-
-    // LIR inputs in compile (paste-before) order, mirroring
-    // `Driver::lir_inputs`. The order comes from [`compilation_closure_files`]:
-    // for an ink project this is `entry`'s transitive `INCLUDE` closure
-    // (issue #815); for a native project it is every discovered `.brink`
-    // module (issue #1296 — native files have no `INCLUDE` edges, so the whole
-    // discovered tree is the compilation unit). Files outside it never lower
-    // here; their diagnostics still run independently via
-    // `analysis_diagnostics_query`/`diagnostics_query` below and in
-    // `super::diagnostics_query`, which iterate `project.files(db)`
-    // directly rather than through this order.
-    let by_id: LookupMap<FileId, SourceFile> = files.iter().map(|f| (f.file_id(db), *f)).collect();
-    let topo = compilation_closure_files(db, project);
-    // #1696: root-relative, not raw — see `normalized_stamped_query`'s doc.
-    // Feeds `lower_root_content_for_prelude`'s `IdAllocator::set_path_prefix`
-    // call below, which must agree with `normalized_stamped_query`'s
-    // pre-stamped HIR ids byte-for-byte, so both use the same normalization.
-    let ink_root = project.ink_root(db).as_deref();
-    let paths: LookupMap<FileId, String> = topo
-        .iter()
-        .filter_map(|id| {
-            by_id.get(id).map(|f| {
-                (
-                    *id,
-                    crate::modules::root_relative_key(ink_root, f.path(db)).into_owned(),
-                )
-            })
-        })
-        .collect();
+    let (program, lir_diagnostics) = assemble(db, project, layout, true);
 
     // Partitions the lowering diagnostics below. A narrow projection (issue
     // #1160), never the raw `AnalysisOptions` input field.
     let lints = lint_policy_query(db, project);
-
-    // Whole-project prelude (issue #839 / FG-4e): declarations + struct
-    // shapes + the seeded name table come from [`lir_prelude_decls_query`]
-    // (its own memo, cutoff-friendly across body-only edits — see its doc),
-    // and the normalized+stamped HIR reuses the already-memoized per-file
-    // [`normalized_stamped_query`] instead of `build_prelude`'s inline
-    // normalize+stamp recompute. `assemble_prelude` is pure composition —
-    // byte-identical to the monolithic `build_prelude` by construction (see
-    // `PreludeDecls`'s doc in `brink-ir`).
-    let prelude_decls = lir_prelude_decls_query(db, project);
-    let normalized: Vec<(FileId, HirFile)> = topo
-        .iter()
-        .filter_map(|id| {
-            by_id
-                .get(id)
-                .map(|f| (*id, (**normalized_stamped_query(db, project, *f)).clone()))
-        })
-        .collect();
-    let prelude = brink_ir::lir::assemble_prelude((*prelude_decls.decls).clone(), normalized);
-    let ufcs = &ufcs_resolution_query(db, project).table;
-    let coalesce = coalesce_types_query(db, project);
-    let tables = brink_ir::lir::AnalyzerTables { ufcs, coalesce };
-    let include_targets = include_targets(db, project, topo.iter().filter_map(|id| by_id.get(id)));
-    let (root_chunks, root_temps) = brink_ir::lir::lower_root_content_for_prelude(
-        &prelude,
-        &resolved.index,
-        &resolved.resolutions,
-        &paths,
-        tables,
-        &include_targets,
-    );
-
-    // Interleave in walk order (per file: root content, then that file's
-    // knots) — the order the assembler dedups names against. Knot chunks come
-    // from the per-knot memos; declaration diagnostics lead, matching the
-    // monolithic diagnostic order exactly.
-    let mut lir_diagnostics = prelude.decl_diagnostics.clone();
-    let mut ordered_chunks: Vec<brink_ir::lir::ScopeChunk> = Vec::new();
-    let prelude_files = prelude.files();
-    let mut root_iter = root_chunks.into_iter();
-    for (file_id, hir_file) in &prelude_files {
-        if let Some((chunk, diags)) = root_iter.next() {
-            ordered_chunks.push(chunk);
-            lir_diagnostics.extend(diags);
-        }
-        for knot_index in 0..hir_file.knots.len() {
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "a file won't declare anywhere near u32::MAX knots"
-            )]
-            let key = KnotChunkKey::new(db, *file_id, knot_index as u32);
-            let lowered = lir_knot_chunk_query(db, project, key);
-            ordered_chunks.push((*lowered.chunk).clone());
-            lir_diagnostics.extend(lowered.diagnostics.clone());
-        }
-    }
-
-    let program = brink_ir::lir::assemble_program(
-        &prelude,
-        ordered_chunks,
-        &root_temps,
-        &resolved.index,
-        &paths,
-    );
-
     // LIR lowering itself is total (T1b-2: every construct lowers to a
     // program regardless of dialect). Error-severity lowering diagnostics
     // (T1b-3's E055/E056) still gate `program: None` exactly like an
@@ -2870,6 +2844,115 @@ pub(crate) fn lir_lowering_query(db: &dyn salsa::Database, project: ProjectInput
             warnings: lir_warnings,
         }
     }
+}
+
+/// Put the root content together in `layout`, `with_knots` or without.
+fn assemble(
+    db: &dyn salsa::Database,
+    project: ProjectInput,
+    layout: Layout,
+    with_knots: bool,
+) -> (brink_ir::lir::Program, Vec<Diagnostic>) {
+    let files = project.files(db);
+    let resolved = resolutions_index_query(db, project);
+
+    // LIR inputs in compile (paste-before) order, mirroring
+    // `Driver::lir_inputs`. The order comes from [`compilation_closure_files`]:
+    // for an ink project this is `entry`'s transitive `INCLUDE` closure
+    // (issue #815); for a native project it is every discovered `.brink`
+    // module (issue #1296 — native files have no `INCLUDE` edges, so the whole
+    // discovered tree is the compilation unit). Files outside it never lower
+    // here; their diagnostics still run independently via
+    // `analysis_diagnostics_query`/`diagnostics_query` below and in
+    // `super::diagnostics_query`, which iterate `project.files(db)`
+    // directly rather than through this order.
+    let by_id: LookupMap<FileId, SourceFile> = files.iter().map(|f| (f.file_id(db), *f)).collect();
+    let topo = compilation_closure_files(db, project);
+    // #1696: root-relative, not raw — see `normalized_stamped_query`'s doc.
+    // Feeds `lower_root_content_for_prelude`'s `IdAllocator::set_path_prefix`
+    // call below, which must agree with `normalized_stamped_query`'s
+    // pre-stamped HIR ids byte-for-byte, so both use the same normalization.
+    let ink_root = project.ink_root(db).as_deref();
+    let paths: LookupMap<FileId, String> = topo
+        .iter()
+        .filter_map(|id| {
+            by_id.get(id).map(|f| {
+                (
+                    *id,
+                    crate::modules::root_relative_key(ink_root, f.path(db)).into_owned(),
+                )
+            })
+        })
+        .collect();
+
+    // Whole-project prelude (issue #839 / FG-4e): declarations + struct
+    // shapes + the seeded name table come from [`lir_prelude_decls_query`]
+    // (its own memo, cutoff-friendly across body-only edits — see its doc),
+    // and the normalized+stamped HIR reuses the already-memoized per-file
+    // [`normalized_stamped_query`] instead of `build_prelude`'s inline
+    // normalize+stamp recompute. `assemble_prelude` is pure composition —
+    // byte-identical to the monolithic `build_prelude` by construction (see
+    // `PreludeDecls`'s doc in `brink-ir`).
+    let prelude_decls = lir_prelude_decls_query(db, project);
+    let normalized: Vec<(FileId, HirFile)> = topo
+        .iter()
+        .filter_map(|id| {
+            let hir = stamped(db, project, *by_id.get(id)?, layout);
+            Some((*id, (**hir).clone()))
+        })
+        .collect();
+    let prelude = brink_ir::lir::assemble_prelude((*prelude_decls.decls).clone(), normalized);
+    let ufcs = &ufcs_resolution_query(db, project).table;
+    let coalesce = coalesce_types_query(db, project);
+    let tables = brink_ir::lir::AnalyzerTables { ufcs, coalesce };
+    let include_targets = include_targets(db, project, topo.iter().filter_map(|id| by_id.get(id)));
+    let (root_chunks, root_temps) = brink_ir::lir::lower_root_content_for_prelude(
+        &prelude,
+        &resolved.index,
+        &resolved.resolutions,
+        &paths,
+        tables,
+        &include_targets,
+        layout,
+    );
+
+    // Interleave in walk order (per file: root content, then that file's
+    // knots) — the order the assembler dedups names against. Knot chunks come
+    // from the per-knot memos; declaration diagnostics lead, matching the
+    // monolithic diagnostic order exactly.
+    let mut lir_diagnostics = prelude.decl_diagnostics.clone();
+    let mut ordered_chunks: Vec<brink_ir::lir::ScopeChunk> = Vec::new();
+    let prelude_files = prelude.files();
+    let mut root_iter = root_chunks.into_iter();
+    for (file_id, _) in &prelude_files {
+        if let Some((chunk, diags)) = root_iter.next() {
+            ordered_chunks.push(chunk);
+            lir_diagnostics.extend(diags);
+        }
+        let knots = by_id.get(file_id).filter(|_| with_knots);
+        for knot_index in 0..knots.map_or(0, |f| knot_count(db, project, *f)) {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "a file won't declare anywhere near u32::MAX knots"
+            )]
+            let key = KnotChunkKey::new(db, *file_id, knot_index as u32);
+            let lowered = knot_chunk(db, project, key, layout);
+            ordered_chunks.push((*lowered.chunk).clone());
+            lir_diagnostics.extend(lowered.diagnostics.clone());
+        }
+    }
+
+    let mut program = brink_ir::lir::assemble_program(
+        &prelude,
+        ordered_chunks,
+        &root_temps,
+        &resolved.index,
+        &paths,
+    );
+    if layout.is_ink() {
+        brink_ir::lir::order_globals_as_written(&mut program, &prelude_files);
+    }
+    (program, lir_diagnostics)
 }
 
 /// Whole-project LIR lowering (slice B: one project query; slice C splits it
@@ -2965,6 +3048,16 @@ pub(crate) fn lir_query(db: &dyn salsa::Database, project: ProjectInput) -> LirP
 /// warning list either.
 #[salsa::tracked(returns(ref), no_eq)]
 pub(crate) fn lir_in_closure_query(db: &dyn salsa::Database, project: ProjectInput) -> LirProduct {
+    product_in_closure(db, project, lir_lowering_query)
+}
+
+/// [`lir_in_closure_query`]'s work. `lower` runs only if nothing in the
+/// closure has an error.
+fn product_in_closure<'db>(
+    db: &'db dyn salsa::Database,
+    project: ProjectInput,
+    lower: impl FnOnce(&'db dyn salsa::Database, ProjectInput) -> LirLowering,
+) -> LirProduct {
     let files = project.files(db);
     let Some(entry) = project.entry(db) else {
         return LirProduct::default();
@@ -3004,7 +3097,7 @@ pub(crate) fn lir_in_closure_query(db: &dyn salsa::Database, project: ProjectInp
         };
     }
 
-    let lowering = lir_lowering_query(db, project);
+    let lowering = lower(db, project);
     errors.extend(lowering.errors);
     warnings.extend(lowering.warnings);
 
@@ -3205,6 +3298,7 @@ pub(crate) fn story_data_query(db: &dyn salsa::Database, project: ProjectInput) 
         });
     let debug_options = brink_codegen_inkb::EmitOptions {
         debug_files: debug_files.as_ref(),
+        shuffle_paths: Some(&shuffle_paths(db, project, program)),
     };
     match brink_codegen_inkb::emit_with_options(program, debug_options) {
         Ok(mut story) => {
@@ -3365,12 +3459,12 @@ fn lower_file(file_id: FileId, parse: &Parse) -> LoweredFile {
     // Per-knot lowering (document order).
     let knot_entries: Vec<_> = tree
         .knots()
-        .map(|knot_ast| brink_frontend_ink::lower_single_knot(file_id, &knot_ast))
+        .map(|knot_ast| brink_frontend_ink::lower_single_knot(file_id, &knot_ast, Layout::Brink))
         .collect();
 
     // Top-level content lowering (stitches, root weave, top-level notes).
     let (root_content, top_level_knots, top_diagnostics) =
-        brink_frontend_ink::lower_top_level(file_id, &tree);
+        brink_frontend_ink::lower_top_level(file_id, &tree, Layout::Brink);
 
     // Declaration surface: values + diagnostics from one walk, plus module
     // identity, imports, and directive collections. Knots and root content

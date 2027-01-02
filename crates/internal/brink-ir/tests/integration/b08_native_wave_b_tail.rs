@@ -90,7 +90,8 @@ fn ink_block_stmts(src: &str) -> Vec<BlockStmt> {
         .children()
         .find_map(brink_syntax::ast::KnotDef::cast)
         .expect("ink fixture must contain one knot");
-    let (knot, diags) = brink_frontend_ink::lower_single_knot(FileId(0), &knot_ast);
+    let (knot, diags) =
+        brink_frontend_ink::lower_single_knot(FileId(0), &knot_ast, brink_ir::Layout::Brink);
     assert!(
         diags.is_empty(),
         "unexpected ink lowering diagnostics: {diags:?}"
