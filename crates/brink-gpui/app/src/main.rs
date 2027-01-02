@@ -13,6 +13,7 @@ mod compiled_output;
 mod continuous;
 mod document;
 mod editor_menu;
+mod export;
 mod file_menu;
 mod files;
 mod fixes;
@@ -66,6 +67,7 @@ mod write_view;
 use std::ops::Range;
 use std::path::PathBuf;
 
+use brink_gpui_model::export::ExportKind;
 use brink_gpui_model::play::PlayCommand;
 use brink_gpui_model::query::{ConvertTarget, QueryKind, QueryResult};
 use brink_gpui_shell::editor_view::EditorView;
@@ -110,6 +112,10 @@ actions!(
     brink,
     [
         Save,
+        /// Write the compiled story to a file, for an engine.
+        ExportStory,
+        /// Write the story's text to a file, for a translator.
+        ExportXliff,
         /// `search.focus`: show the Search window and put the caret in it.
         SearchFocus,
         /// Jump to the declaration of the symbol under the caret.
@@ -772,6 +778,8 @@ impl Studio {
                 Some(brink_gpui_shell::tool_window::TOOL_WINDOW_CONTEXT),
                 cx,
             );
+            workspace.register_command("File", "Export Story\u{2026}", ExportStory, None, cx);
+            workspace.register_command("File", "Export XLIFF\u{2026}", ExportXliff, None, cx);
             workspace.register_command("File", "Undo File Operation", UndoFileOp, None, cx);
             workspace.register_command(
                 "File",
@@ -2872,6 +2880,12 @@ impl Render for Studio {
             .size_full()
             .relative()
             .on_action(cx.listener(Self::save))
+            .on_action(cx.listener(|this, _: &ExportStory, window, cx| {
+                this.export(ExportKind::Story, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ExportXliff, window, cx| {
+                this.export(ExportKind::Xliff, window, cx);
+            }))
             .on_action(cx.listener(Self::search_focus))
             .on_action(cx.listener(Self::go_to_definition))
             .on_action(cx.listener(Self::find_references))

@@ -825,6 +825,7 @@ dependencies = [
  "async-channel",
  "brink-analyzer",
  "brink-db",
+ "brink-format",
  "brink-gpui-model",
  "brink-gpui-shell",
  "brink-ide",
@@ -876,6 +877,7 @@ dependencies = [
  "rowan",
  "serde",
  "serde_json",
+ "xliff2",
 ]
 
 [[package]]

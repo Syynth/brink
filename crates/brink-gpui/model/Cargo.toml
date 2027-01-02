@@ -31,6 +31,7 @@ brink-source-tree.workspace = true
 brink-runtime = { workspace = true, features = ["debug-hooks"] }
 brink-format.workspace = true
 brink-intl.workspace = true
+xliff2.workspace = true
 brink-prose.workspace = true
 
 # Spelling comes from the OS on macOS (`src/prose/macos.rs`).

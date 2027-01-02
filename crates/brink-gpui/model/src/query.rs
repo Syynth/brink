@@ -213,6 +213,9 @@ pub enum QueryKind {
     /// [`crate::compiled`]. Answered by the worker loop for the same
     /// reason as [`Self::Program`], and off the same memoized compile.
     CompiledOutput,
+    /// The story as a file to give to others, [`crate::export`]. Also off the
+    /// memoized compile.
+    Export(crate::export::ExportKind),
 }
 
 /// The answer. `Unavailable` is the honest result for a path the session
@@ -262,6 +265,7 @@ pub enum QueryResult {
     /// is).
     LineEdit(Option<LineEdit>),
     CompiledOutput(Box<crate::compiled::CompiledOutput>),
+    Export(Box<Result<crate::export::Exported, String>>),
     Unavailable,
 }
 
@@ -704,6 +708,9 @@ pub(crate) fn answer(project: &mut LiveProject, kind: &QueryKind) -> QueryResult
         QueryKind::Program => QueryResult::Program(Box::new(crate::program::report(project))),
         QueryKind::CompiledOutput => {
             QueryResult::CompiledOutput(Box::new(crate::compiled::output(project)))
+        }
+        QueryKind::Export(kind) => {
+            QueryResult::Export(Box::new(crate::export::export(project, *kind)))
         }
         QueryKind::StoryGraph => QueryResult::StoryGraph(Box::new(crate::graph::report(project))),
         // The worker sends these to the prose thread. What comes here is for a

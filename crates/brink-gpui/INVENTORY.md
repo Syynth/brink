@@ -76,8 +76,8 @@ work prompt, macOS spelling and toggle comment.
 
 | # | Gap | Kind | Source | Issue |
 |---|---|---|---|---|
-| 1 | **Resolving an external-edit conflict.** A disk change under a dirty buffer is detected and reported, but there is no Keep mine / Use disk / merge surface. | parity gap | both | no issue |
-| 2 | **Export Story (`.inkb`) and Export XLIFF.** Shipping or translating a story needs the CLI. | parity gap | Tauri | no issue |
+| 1 | **Comparing both versions in an external-edit conflict.** The author can keep either side (`questions.rs`), but not see them side by side or merge them. | parity gap | both | no issue |
+| 2 | ~~Export Story and Export XLIFF.~~ **Built** (`export.rs`). | — | Tauri | — |
 | 3 | **Crash protection for unsaved work.** Tauri autosaves every 2 min and keeps a backup ring; the native app has neither, only the close/quit prompt. Ruled 2026-12-01: autosave on by default, ring plus a restore UI, prompt only with autosave off. | parity gap | Tauri | no issue |
 | 4 | **Out-of-closure files.** No "not in the story" banner with *Add INCLUDE*, and completions do not offer out-of-scope symbols with an auto-`INCLUDE`. This is the most `.ink`-shaped gap here. | parity gap + engine gap | web | no issue (#3242 is the web banner's `.brink` wording) |
 | 5 | **The debug keys on macOS.** F5/F10/F11 (and shift-F12) were reported not to fire. Tried 2026-12-02: all work but F11, which macOS takes for Show Desktop; Step Instruction moves to F7 on macOS. | done | — | #3594 |
@@ -176,7 +176,7 @@ smart Home; paste re-indent; text zoom (⌘= ⌘- ⌘0).
 | Inline element picker (⌥↩, `editor.insertElement`) | parity gap | web | no issue | The conversion itself is built (`QueryKind::ConvertLine`); the picker is not. |
 | Screenplay depth widgets; hanging indent past a sigil | engine gap (kit) | web | no issue | The web uses replace/widget decorations; the kit's wrap indent is whitespace-only. Sigil *hiding* is a ruled drop (§4). |
 | Inline rename and inline new-name input | parity gap (shape) | web | no issue | Native uses a dialog. Behaviour is the same; the shape differs. |
-| Conflict merge surface (Keep mine / Use disk, side by side) | parity gap | both | no issue | `ink-editor/src/conflict-view.ts`, `studio-ui/src/ConflictMergeView.tsx`, Tauri's `conflict-banner.ts`. The precondition is built (`app/src/watch.rs` adopts a clean buffer and reports a dirty one). There is no merge widget in the kit. |
+| Conflict merge surface (side by side) | parity gap | both | no issue | `ink-editor/src/conflict-view.ts`, `studio-ui/src/ConflictMergeView.tsx`. Keep Mine / Use Disk is **built** (`app/src/questions.rs`). There is no merge widget in the kit. |
 | Structural moves on the `cmd-.` menu | engine gap | web | no issue | Rechecked 2026-11-28: `brink_ide::code_actions` matches `MoveStitch`/`PromoteStitch`/`DemoteKnot` and never constructs one. The moves are in the symbol menu. |
 | `.brink` incremental paint | open ruling | — | #3562 | **`.brink` only.** The segmentation boundary is a language ruling. |
 
@@ -325,7 +325,7 @@ per file; dirty tracking and save; watching the disk (clean buffers adopt
 a change, dirty ones keep the buffer and report it); the host manifest
 followed on disk, inside or outside the root (#3687).
 
-Gaps: only the conflict merge surface (see the editor table).
+Gaps: only the side-by-side conflict merge surface (see the editor table).
 
 ### Landing, windows, lifecycle (`app/src/landing.rs`, `closing.rs`, `shell/src/settings.rs`, `crash_log.rs`)
 
@@ -345,8 +345,8 @@ Everything `packages/brink-desktop/` adds around the studio frontend.
 
 | Tauri has | Native | Kind | Issue | Note |
 |---|---|---|---|---|
-| **Export Story (`.inkb`)…** (D3, #2391): compile, then a save dialog | missing | parity gap | no issue | `src/export.ts`. The worker's memoized compile already produces the bytes. |
-| **Export XLIFF…** (D3, #2392): the compiled artifact through `exportXliff`, then a save dialog | missing | parity gap | no issue | `src/export-xliff.ts`. `brink_intl` is already linked (the Program Explorer's Lines view). Locale compile and regenerate are future work in Tauri too. Never from `.ink.json` (house rule). |
+| **Export Story (`.inkb`)…** (D3, #2391): compile, then a save dialog | **built** | — | — | `app/src/export.rs`, `model/src/export.rs`. Made from the saved files, and asks to save first. |
+| **Export XLIFF…** (D3, #2392): the compiled artifact, then a save dialog | **built** | — | — | The same files. Locale compile and regenerate are future work in Tauri too. Never from `.ink.json` (house rule). |
 | **File associations** `.ink`/`.brink` (`bundle.fileAssociations`, D3, #2393), plus the OS open-file event: focus the file in place when it is inside the open project, else open its project | missing | distribution | no issue | Needs a bundle (§3) and gpui's open-URLs hook. `main.rs` reads only `argv[1]`. |
 | **Autosave**: a 2-minute ticker saves all dirty files (#2403) | missing | parity gap | no issue | Ruled 2026-12-01: a real save every 2 minutes, on by default, behind a setting. With autosave on, close and quit save silently; the 2026-10-03 prompt appears only with it off. |
 | **Backup ring**: crash-protection snapshots of dirty buffers every ~500 ms into app data (#154, `append_backups`) | missing | parity gap | no issue | Write-only in Tauri too: nothing restores from it in the UI. Ruled 2026-12-01: the native app builds the restore UI. |
@@ -465,7 +465,7 @@ closed 2026-12-03; #3665 and #3689 close with their last rulings (rewind
 across an edit, and case 5), built 2026-12-03.
 
 **Gaps with no issue**: every "no issue" row above. The largest are the
-conflict merge surface, export (`.inkb`/XLIFF), crash protection, the
+conflict merge surface, crash protection, the
 out-of-closure banner and completions, the debugger depth items,
 breakpoint persistence, Fold All, the Story Graph overlay and clusters,
 the element-type status cell and picker, and the whole of §3.

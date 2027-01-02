@@ -25,6 +25,7 @@ brink-gpui-model.workspace = true
 brink-gpui-shell.workspace = true
 
 brink-ide.workspace = true
+brink-format.workspace = true
 brink-intl.workspace = true
 brink-db.workspace = true
 brink-ir.workspace = true
