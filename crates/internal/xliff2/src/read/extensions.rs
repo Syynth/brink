@@ -146,7 +146,7 @@ fn read_ext_attrs(attrs: &Attributes) -> Result<Vec<(String, String)>, Xliff2Err
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?.to_owned();
-        let val = std::str::from_utf8(&attr.value)?.to_owned();
+        let val = super::attr_value(&attr)?.into_owned();
         // Preserve xmlns declarations for round-trip fidelity
         result.push((key, val));
     }

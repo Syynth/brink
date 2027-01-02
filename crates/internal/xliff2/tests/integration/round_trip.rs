@@ -597,3 +597,24 @@ fn read_resolves_entities_in_text_and_inline() {
         })],
     );
 }
+
+/// Issue #3999: an attribute's value is the text it stands for. Each read and
+/// write used to escape it once more.
+#[test]
+fn escaped_characters_in_attributes_are_read() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<xliff version="2.0" srcLang="en" xmlns="urn:oasis:names:tc:xliff:document:2.0" xmlns:x="urn:x">
+  <file id="f" x:a="a &amp; b">
+    <unit id="u" name="&quot;Tom &amp; Jerry&quot; &lt;3&gt; &#xE9;">
+      <segment><source><ph id="1" equiv="&lt;i&gt;"/><x:a b="&amp;amp;"/></source></segment>
+    </unit>
+  </file>
+</xliff>"#;
+    let doc = read::read_xliff(xml).unwrap();
+    let unit = &doc.files[0].units[0];
+    assert_eq!(unit.name.as_deref(), Some("\"Tom & Jerry\" <3> é"));
+    assert_eq!(doc.files[0].extensions.attributes[0].value, "a & b");
+    let written = write::to_string(&doc).unwrap();
+    assert!(written.contains(r#"<ph id="1" equiv="&lt;i&gt;"/><x:a b="&amp;amp;"/>"#));
+    assert_eq!(read::read_xliff(&written).unwrap(), doc);
+}

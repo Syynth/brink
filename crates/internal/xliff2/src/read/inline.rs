@@ -172,7 +172,8 @@ fn read_ph_attrs(attrs: &Attributes) -> Result<Ph, Xliff2Error> {
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = super::attr_value(&attr)?;
+        let val = val.as_ref();
         match key {
             "id" => id = Some(val.to_owned()),
             "dataRef" => data_ref = Some(val.to_owned()),
@@ -218,7 +219,8 @@ fn read_pc(attrs: &Attributes, reader: &mut Reader<&[u8]>) -> Result<Pc, Xliff2E
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = super::attr_value(&attr)?;
+        let val = val.as_ref();
         match key {
             "id" => id = Some(val.to_owned()),
             "dataRefStart" => data_ref_start = Some(val.to_owned()),
@@ -258,7 +260,8 @@ fn read_sc_attrs(attrs: &Attributes) -> Result<Sc, Xliff2Error> {
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = super::attr_value(&attr)?;
+        let val = val.as_ref();
         match key {
             "id" => id = Some(val.to_owned()),
             "dataRef" => data_ref = Some(val.to_owned()),
@@ -313,7 +316,8 @@ fn read_ec_attrs(attrs: &Attributes) -> Result<Ec, Xliff2Error> {
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = super::attr_value(&attr)?;
+        let val = val.as_ref();
         match key {
             "startRef" => start_ref = Some(val.to_owned()),
             "id" => id = Some(val.to_owned()),
@@ -363,7 +367,8 @@ fn read_mrk(attrs: &Attributes, reader: &mut Reader<&[u8]>) -> Result<Mrk, Xliff
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = super::attr_value(&attr)?;
+        let val = val.as_ref();
         match key {
             "id" => id = Some(val.to_owned()),
             "translate" => translate = Some(parse_yes_no(val)?),
@@ -403,7 +408,8 @@ fn read_sm_attrs(attrs: &Attributes) -> Result<Sm, Xliff2Error> {
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = super::attr_value(&attr)?;
+        let val = val.as_ref();
         match key {
             "id" => id = Some(val.to_owned()),
             "translate" => translate = Some(parse_yes_no(val)?),
@@ -446,7 +452,8 @@ fn read_em_attrs(attrs: &Attributes) -> Result<Em, Xliff2Error> {
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = super::attr_value(&attr)?;
+        let val = val.as_ref();
         match key {
             "startRef" => start_ref = Some(val.to_owned()),
             _ => extensions::collect_ext_attribute(key, val, &mut ext),
@@ -491,7 +498,8 @@ fn read_cp_empty(attrs: &Attributes) -> Result<InlineElement, Xliff2Error> {
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = super::attr_value(&attr)?;
+        let val = val.as_ref();
         if key == "hex" {
             hex = Some(val.to_owned());
         }

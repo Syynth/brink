@@ -49,7 +49,8 @@ fn read_xliff_element(
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = attr_value(&attr)?;
+        let val = val.as_ref();
         match key {
             "version" => version = Some(val.to_owned()),
             "srcLang" => src_lang = Some(val.to_owned()),
@@ -108,7 +109,8 @@ fn read_file(attrs: &Attributes, reader: &mut Reader<&[u8]>) -> Result<File, Xli
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = attr_value(&attr)?;
+        let val = val.as_ref();
         match key {
             "id" => id = Some(val.to_owned()),
             "original" => original = Some(val.to_owned()),
@@ -172,7 +174,8 @@ fn read_skeleton(attrs: &Attributes, reader: &mut Reader<&[u8]>) -> Result<Skele
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = attr_value(&attr)?;
+        let val = val.as_ref();
         if key == "href" {
             href = Some(val.to_owned());
         }
@@ -206,7 +209,8 @@ fn read_skeleton_empty(attrs: &Attributes) -> Result<Skeleton, Xliff2Error> {
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = attr_value(&attr)?;
+        let val = val.as_ref();
         if key == "href" {
             href = Some(val.to_owned());
         }
@@ -241,7 +245,8 @@ fn read_note(attrs: &Attributes, reader: &mut Reader<&[u8]>) -> Result<Note, Xli
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = attr_value(&attr)?;
+        let val = val.as_ref();
         match key {
             "id" => id = Some(val.to_owned()),
             "category" => category = Some(val.to_owned()),
@@ -301,7 +306,8 @@ fn read_group(attrs: &Attributes, reader: &mut Reader<&[u8]>) -> Result<Group, X
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = attr_value(&attr)?;
+        let val = val.as_ref();
         match key {
             "id" => id = Some(val.to_owned()),
             "name" => name = Some(val.to_owned()),
@@ -361,7 +367,8 @@ fn read_unit(attrs: &Attributes, reader: &mut Reader<&[u8]>) -> Result<Unit, Xli
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = attr_value(&attr)?;
+        let val = val.as_ref();
         match key {
             "id" => id = Some(val.to_owned()),
             "name" => name = Some(val.to_owned()),
@@ -443,7 +450,8 @@ fn read_data_entry(
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = attr_value(&attr)?;
+        let val = val.as_ref();
         if key == "id" {
             id = Some(val.to_owned());
         }
@@ -477,7 +485,8 @@ fn read_segment(attrs: &Attributes, reader: &mut Reader<&[u8]>) -> Result<Segmen
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = attr_value(&attr)?;
+        let val = val.as_ref();
         match key {
             "id" => id = Some(val.to_owned()),
             "state" => {
@@ -540,7 +549,8 @@ fn read_ignorable(
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = attr_value(&attr)?;
+        let val = val.as_ref();
         match key {
             "id" => id = Some(val.to_owned()),
             _ => extensions::collect_ext_attribute(key, val, &mut ext),
@@ -597,7 +607,8 @@ fn read_content(
     for attr in attrs.clone() {
         let attr = attr?;
         let key = std::str::from_utf8(attr.key.as_ref())?;
-        let val = std::str::from_utf8(&attr.value)?;
+        let val = attr_value(&attr)?;
+        let val = val.as_ref();
         if key == "xml:lang" {
             lang = Some(val.to_owned());
         }
@@ -632,6 +643,14 @@ fn parse_yes_no(val: &str, element: &str, attribute: &str) -> Result<bool, Xliff
             value: val.to_owned(),
         }),
     }
+}
+
+/// The text that an attribute's value stands for, so `&amp;` is `&`. Writing
+/// the value escapes it again.
+fn attr_value<'a>(
+    attr: &quick_xml::events::attributes::Attribute<'a>,
+) -> Result<std::borrow::Cow<'a, str>, Xliff2Error> {
+    Ok(attr.normalized_value(quick_xml::XmlVersion::Explicit1_0)?)
 }
 
 /// Extract local name from a start event, stripping any namespace prefix.

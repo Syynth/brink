@@ -100,7 +100,7 @@ fn full_roundtrip_through_xml() {
                             },
                         ],
                     }),
-                    Some("audio/count.wav"),
+                    Some("audio/one &amp; \"two\" & three.wav"),
                 ),
             ],
         ),
@@ -150,7 +150,7 @@ fn full_roundtrip_through_xml() {
     // Audio preserved
     assert_eq!(
         recovered.scopes[0].lines[1].audio,
-        Some("audio/count.wav".to_string()),
+        Some("audio/one &amp; \"two\" & three.wav".to_string()),
     );
 
     // Second scope
