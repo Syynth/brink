@@ -561,7 +561,8 @@ fn starts_with_declaration(text: &str) -> bool {
 /// The depth of each of the `lines` of a section whose text is at `depth`.
 ///
 /// A line that the HIR says nothing about, such as a comment or `~ f()`, gets
-/// the depth of the line before it, or the one that is `below` that line. If there is none, or a declaration is in
+/// the depth of the line before it, or the one that is `below` that line. If
+/// there is none, or a declaration is in
 /// between, it gets the depth of the line after it.
 fn fill_depths(
     lines: &[Option<u32>],

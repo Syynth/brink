@@ -743,8 +743,8 @@ fn branch_content(p: &mut Parser<'_, '_>) {
         match at {
             // Whitespace after the branch's last construct, before its
             // `|` or `}` (#2982): text too (`{ {a} | c}.` prints `A .` in
-            // ink), also when it is all there is in the branch. After plain text there is none left over: `branch_text`
-            // already took it.
+            // ink), also when it is all there is in the branch. After plain
+            // text there is none left over: `branch_text` already took it.
             PIPE | R_BRACE if p.nth_raw(0) == WHITESPACE => {
                 branch_text(p);
                 break;

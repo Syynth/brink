@@ -199,9 +199,9 @@ pub fn try_recognize_variant(
 ///
 /// Returns `(has_leading_glue, stripped_content, has_trailing_glue)`.
 /// An interior glue is inert only when visible literal text comes before
-/// it in the interior, and something other than a last space after it: the runtime's glue walks back over whitespace and
-/// blank values to the previous line's newline (#3535), and visible text
-/// stops it. Any other interior glue is kept (issue #3695: `{e}<> b`, with
+/// it in the interior, and something other than a last space after it: the
+/// runtime's glue walks back over whitespace and blank values to the previous
+/// line's newline (#3535), and visible text stops it. Any other interior glue is kept (issue #3695: `{e}<> b`, with
 /// `e` empty, joins the line before), which blocks recognition, so the
 /// line's parts and the glue are emitted as ops.
 pub fn strip_boundary_glue(content: &hir::Content) -> (bool, hir::Content, bool) {
