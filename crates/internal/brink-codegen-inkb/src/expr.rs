@@ -663,6 +663,7 @@ impl ContainerEmitter<'_> {
 
         // Mixed parts → BeginStringEval + parts + EndStringEval
         self.emit(Opcode::BeginStringEval);
+        let outer = std::mem::replace(&mut self.keep_spaces, true);
         for part in &s.parts {
             match part {
                 lir::StringPart::Literal(text) => {
@@ -699,6 +700,7 @@ impl ContainerEmitter<'_> {
                 }
             }
         }
+        self.keep_spaces = outer;
         self.emit(Opcode::EndStringEval);
     }
 

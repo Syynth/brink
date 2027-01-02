@@ -1,0 +1,97 @@
+{
+  "steps": [
+    {
+      "text": "",
+      "tags": [],
+      "outcome": {
+        "Choices": {
+          "presented": [
+            {
+              "text": "Hi  b",
+              "index": 0,
+              "tags": []
+            },
+            {
+              "text": "Hi  b",
+              "index": 1,
+              "tags": []
+            },
+            {
+              "text": "Hi   b",
+              "index": 2,
+              "tags": []
+            },
+            {
+              "text": "Hi    b",
+              "index": 3,
+              "tags": []
+            },
+            {
+              "text": "Hi  a  b  b",
+              "index": 4,
+              "tags": []
+            },
+            {
+              "text": "Hi  x  b",
+              "index": 5,
+              "tags": []
+            },
+            {
+              "text": "Hi  b",
+              "index": 6,
+              "tags": []
+            },
+            {
+              "text": "Hi    b",
+              "index": 7,
+              "tags": []
+            },
+            {
+              "text": "Hi a  b c",
+              "index": 8,
+              "tags": []
+            },
+            {
+              "text": "One  2",
+              "index": 9,
+              "tags": [
+                "tag b"
+              ]
+            }
+          ],
+          "selected": 4
+        }
+      },
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 0
+    },
+    {
+      "text": "Hi a b b\n",
+      "tags": [],
+      "outcome": "Continue",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    },
+    {
+      "text": "Done.\n",
+      "tags": [],
+      "outcome": "Ended",
+      "variable_changes": {},
+      "visit_changes": {},
+      "turn_index": 1
+    }
+  ],
+  "outcome": "Ended",
+  "choice_path": [
+    4
+  ],
+  "initial_state": {
+    "variables": {
+      "none": "",
+      "spaced": " a  b "
+    },
+    "turn_index": 0
+  }
+}

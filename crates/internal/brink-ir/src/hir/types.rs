@@ -1995,7 +1995,8 @@ pub enum ContentPart {
     Text(String),
     /// `<>` — glue (suppresses line break).
     Glue,
-    /// Word-break spring — conditional space resolved by the runtime.
+    /// A space that isn't part of the text for translators. In a printed line,
+    /// it only shows between two pieces of text.
     Spring,
     /// `{expr}` — expression interpolation.
     Interpolation(Expr),
