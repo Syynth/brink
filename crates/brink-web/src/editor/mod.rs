@@ -443,7 +443,7 @@ impl EditorSession {
 
     /// Discover and apply this session's `brink.toml`, if one exists among
     /// the currently loaded documents (issue #1414) — the web-mount
-    /// counterpart of `brink compile`/`brink_compiler::project::Project::load`'s
+    /// counterpart of `brink compile`/`brink_compiler::project::open`'s
     /// producer discovery and `brink ide`'s #1403 fix: both resolve
     /// `brink.toml` by walking a [`brink_source_tree::SourceTree`] via
     /// [`brink_project_config::discover_from_entry_in_tree`], never a
@@ -808,15 +808,9 @@ impl EditorSession {
     /// syncing its options input are salsa input writes; they do not touch the
     /// editor's cached diagnostic state (see `IdeSession::compile`).
     ///
-    /// Unlike [`crate::compile::compile`]/[`crate::compile::compile_fragment`]
-    /// (migrated onto the #1306 `Project::load` → `compile(&env)` producer by
-    /// #1361), this method is **deliberately not migrated** — see the ruling
-    /// and its reasoning on `IdeSession::compile`'s doc comment (issue #1385).
-    /// In short: `compile(&Environment)` reseeds a fresh, throwaway `ProjectDb`
-    /// on every call, which is correct for a stateless one-shot compile but
-    /// would defeat the incremental, live-editing `ProjectDb` this session
-    /// exists to keep warm, and would reopen the #1004 two-driver divergence
-    /// #1032 closed by unifying compile and analysis onto one db.
+    /// [`crate::compile::compile`] and [`crate::compile::compile_fragment`] are
+    /// given a whole project on every call and open it afresh. This compiles the
+    /// one that is open (#1385).
     pub fn compile_project(&mut self, entry: &str) -> String {
         let options = self.session.analysis_options();
         // `ide.compile` vs the JS-side `wasm.compileProject` boundary span:

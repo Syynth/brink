@@ -72,6 +72,7 @@ mod issue_3853_global_beside_block_local;
 mod lambda_locals;
 mod ns_a4_ordering;
 mod operator_types;
+mod project;
 mod same_name_types;
 mod seq_verbs;
 mod silent_mistakes;

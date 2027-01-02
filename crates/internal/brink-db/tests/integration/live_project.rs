@@ -1,11 +1,11 @@
 //! What a `LiveProject` does, one thing at a time. That edits and a fresh start
 //! agree is `live_project_edits`'s subject.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use brink_db::{Blocked, Change, Dialect, Found, LiveProject};
-use brink_environment::OptionOverrides;
-use brink_ir::DiagnosticCode;
+use brink_environment::{Environment, OptionOverrides};
+use brink_ir::{DiagnosticCode, Severity};
 
 fn write(path: &str, text: &str) -> Change {
     Change::OnDisk {
@@ -45,23 +45,13 @@ fn close(path: &str) -> Change {
 /// allowed.
 fn load(project: &mut LiveProject, files: &[(&str, &str)]) {
     let files: BTreeMap<&str, &str> = files.iter().copied().collect();
-    loop {
-        let answers: Vec<Change> = project
-            .needed_files()
-            .map(|path| match files.get(path) {
-                Some(text) => write(path, text),
-                None if path.starts_with("..") => Change::OnDisk {
-                    path: path.to_owned(),
-                    found: Found::NotAllowed,
-                },
-                None => delete(path),
-            })
-            .collect();
-        if answers.is_empty() {
-            return;
+    project.load(|path| match files.get(path) {
+        Some(text) => Found::Text((*text).to_owned()),
+        None if path.starts_with("..") => {
+            Found::NotAllowed("Add `--allow-include ../shared`".to_owned())
         }
-        project.apply(answers);
-    }
+        None => Found::Missing,
+    });
 }
 
 fn open(files: &[(&str, &str)]) -> LiveProject {
@@ -87,7 +77,10 @@ fn errors(project: &LiveProject, path: &str) -> Vec<(DiagnosticCode, String, Str
     let text = project.text(path).unwrap_or_default();
     let found = project.diagnostics(path).into_iter();
     found
-        .map(|d| (d.code, text[d.range].to_owned(), d.message))
+        .map(|problem| {
+            let d = problem.diagnostic;
+            (d.code, text[d.range].to_owned(), d.message)
+        })
         .collect()
 }
 
@@ -283,6 +276,52 @@ fn a_file_opened_with_unsaved_text_still_needs_the_saved_one() {
     assert!(plays(&project.saved_copy()));
 }
 
+// ── The story as one value ───────────────────────────────────────────
+
+#[test]
+fn an_environment_compiles_to_the_same_story() {
+    let config = "[project]\nentry = \"main.ink\"\n\n[host]\nmanifest = \"host.json\"\n";
+    let mut project = open(&[
+        ("brink.toml", config),
+        ("host.json", "{}"),
+        ("main.ink", "INCLUDE hall.ink\n-> hall\n"),
+        ("hall.ink", "=== hall ===\nDust.\n-> END\n"),
+    ]);
+    project.apply([edit("hall.ink", "=== hall ===\nNo dust.\n-> END\n")]);
+    let environment = project.environment();
+    let keys: Vec<&str> = environment.source_keys().collect();
+    assert_eq!(keys, ["brink.toml", "hall.ink", "host.json", "main.ink"]);
+
+    let stored = serde_json::to_string(&environment).unwrap();
+    let environment: Environment = serde_json::from_str(&stored).unwrap();
+    let again = LiveProject::from_environment(&environment);
+    assert_eq!(again.compile().unwrap(), project.compile().unwrap());
+    assert_eq!(again.environment(), environment);
+}
+
+#[test]
+fn anything_a_story_is_compiled_from_changes_its_environment() {
+    let mut project = open(&[("brink.toml", CONFIG), ("main.ink", MAIN)]);
+    let mut hashes = vec![project.environment().content_hash()];
+    let strict = OptionOverrides {
+        deny_warnings: Some(true),
+        ..OptionOverrides::default()
+    };
+    for change in [
+        edit("main.ink", "Bye.\n-> END\n"),
+        edit(
+            "brink.toml",
+            &format!("{CONFIG}\n[lints]\nE014 = \"deny\"\n"),
+        ),
+        Change::Overrides(strict),
+    ] {
+        project.apply([change]);
+        hashes.push(project.environment().content_hash());
+    }
+    let different: BTreeSet<_> = hashes.iter().collect();
+    assert_eq!(different.len(), hashes.len());
+}
+
 // ── `INCLUDE` ────────────────────────────────────────────────────────
 
 #[test]
@@ -342,7 +381,8 @@ fn a_file_outside_the_folder_is_used_only_if_the_program_allows_it() {
     let mut project = open(&[("brink.toml", CONFIG), ("main.ink", main)]);
     let found = errors(&project, "main.ink");
     let outside = (found.iter()).any(|(code, _, message)| {
-        *code == DiagnosticCode::E202 && message.contains("outside the project's folder")
+        *code == DiagnosticCode::E202
+            && message.contains("outside the project's folder. Add `--allow-include ../shared`")
     });
     assert!(outside, "{found:?}");
 
@@ -433,7 +473,113 @@ fn a_project_opened_with_a_broken_brink_toml_shows_only_that() {
     assert_ne!(errors(&project, "main.ink"), []);
 }
 
+#[test]
+fn only_story_files_can_be_included_from_outside_the_folder() {
+    // `brink.toml` may name a file outside, but that doesn't make it a story.
+    let config = "[project]\nentry = \"main.ink\"\n\n[host]\nmanifest = \"../host.json\"\n";
+    let main = "INCLUDE ../host.json\nHello.\n-> END\n";
+    let mut project = LiveProject::new();
+    project.apply([
+        write("brink.toml", config),
+        write("main.ink", main),
+        write("../host.json", "{}"),
+    ]);
+    assert_eq!(needed(&project), NONE);
+    assert!(project.settings().error.is_none());
+    let found = errors(&project, "main.ink");
+    assert_eq!(found[0].0, DiagnosticCode::E202, "{found:?}");
+    assert!(found[0].2.contains("only `.ink` files"), "{found:?}");
+    assert!(!plays(&project));
+}
+
+#[test]
+fn a_file_that_cannot_be_read_says_why() {
+    let unreadable = |path: &str| Change::OnDisk {
+        path: path.to_owned(),
+        found: Found::Unreadable("it isn't text".to_owned()),
+    };
+    let main = "INCLUDE hall.ink\n-> END\n";
+    let mut project = open(&[("brink.toml", CONFIG), ("main.ink", main)]);
+    project.apply([unreadable("hall.ink")]);
+    let found = errors(&project, "main.ink");
+    assert!(found[0].2.contains("can't read `hall.ink`: it isn't text"));
+
+    project.apply([unreadable("main.ink")]);
+    let error = project.compile().expect_err("no main file").to_string();
+    assert_eq!(error, "can't read `main.ink`: it isn't text");
+
+    project.apply([
+        write("main.ink", MAIN),
+        unreadable("brink.toml"),
+        Change::ConfigShownAs("/game/brink.toml".to_owned()),
+    ]);
+    let error = project.compile().expect_err("no settings").to_string();
+    assert_eq!(error, "failed to read /game/brink.toml: it isn't text");
+}
+
+#[test]
+fn a_main_file_that_is_not_there_is_named() {
+    let project = open(&[("brink.toml", CONFIG)]);
+    let error = project.compile().expect_err("no main file").to_string();
+    assert_eq!(error, "there is no file `main.ink`");
+}
+
+#[test]
+fn an_include_written_for_the_old_rule_asks_for_the_file_it_meant() {
+    let project = open(&[
+        ("brink.toml", CONFIG),
+        ("main.ink", "INCLUDE rooms/hall.ink\n"),
+        ("rooms/hall.ink", "INCLUDE attic.ink\n"),
+        ("rooms/attic.ink", "Dust.\n"),
+    ]);
+    let found = errors(&project, "rooms/hall.ink");
+    assert!(found[0].2.contains("INCLUDE rooms/attic.ink"), "{found:?}");
+}
+
+#[test]
+fn errors_come_with_the_projects_severity_and_without_what_is_turned_off() {
+    let main = "-> END\nNever.\n";
+    let severities = |lints: &str, main: &str| {
+        let config = format!("{CONFIG}\n[lints]\n{lints}\n");
+        let project = open(&[("brink.toml", &config), ("main.ink", main)]);
+        let found = project.all_diagnostics().into_iter();
+        found.map(|problem| problem.severity).collect::<Vec<_>>()
+    };
+    assert_eq!(severities("", main), [Severity::Warning]);
+    assert_eq!(severities("E033 = \"deny\"", main), [Severity::Error]);
+    assert_eq!(severities("E033 = \"allow\"", main), []);
+    let suppressed = format!("// brink-disable-file E033\n{main}");
+    assert_eq!(severities("", &suppressed), []);
+}
+
 // ── `.brink` files ───────────────────────────────────────────────────
+
+#[test]
+fn a_brink_file_that_cannot_be_read_stops_the_story_it_is_part_of() {
+    let unreadable = || Change::OnDisk {
+        path: "shop.brink".to_owned(),
+        found: Found::Unreadable("it isn't text".to_owned()),
+    };
+    let main = ("main.brink", "flow main() { Hello. }");
+    let mut project = open(&[("brink.toml", "[project]\nentry = \"main.brink\"\n"), main]);
+    project.apply([unreadable()]);
+    let error = project.compile().expect_err("part of it").to_string();
+    assert_eq!(error, "can't read `shop.brink`: it isn't text");
+
+    let mut project = open(&[("brink.toml", CONFIG), ("main.ink", MAIN)]);
+    project.apply([unreadable()]);
+    assert!(plays(&project));
+}
+
+#[test]
+fn a_brink_file_outside_the_folder_is_never_part_of_the_story() {
+    let mut project = open(&[
+        ("brink.toml", "[project]\nentry = \"main.brink\"\n"),
+        ("main.brink", "flow main() { Hello. }"),
+    ]);
+    project.apply([write("../escape.brink", "flow escape() { Bye. }")]);
+    assert!(project.db().file_id("../escape.brink").is_none());
+}
 
 const SHOP: &str = "pub flow shop() {\n  Closed.\n  -> END\n}\n";
 
@@ -446,7 +592,13 @@ fn a_brink_file_without_a_brink_toml_stands_alone() {
         write("shop.brink", SHOP),
         Change::MainFile(Some("main.brink".to_owned())),
     ]);
-    assert_ne!(errors(&project, "main.brink"), []);
+    let found = errors(&project, "main.brink");
+    let import = found
+        .iter()
+        .find(|(code, ..)| *code == DiagnosticCode::E204);
+    let (_, at, message) = import.expect("says why");
+    assert_eq!(at, "story::shop");
+    assert!(message.contains("brink.toml"), "{message}");
     assert!(!plays(&project));
 
     project.apply([write("brink.toml", "")]);

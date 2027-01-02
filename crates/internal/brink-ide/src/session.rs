@@ -576,16 +576,7 @@ impl IdeSession {
         projection: &std::collections::BTreeMap<String, String>,
         entry: Option<&str>,
     ) -> (AnalysisResult, ProjectDb) {
-        let mut db = ProjectDb::new();
-        for (path, source) in projection {
-            db.update_file(path, source.clone());
-        }
-        if let Some(entry) = entry {
-            db.set_entry(entry);
-        }
-        // Same as `analyze_overlay` (#1553): the gate db is judged under the
-        // session's options, not the defaults.
-        db.set_analysis_options(self.analysis_options());
+        let db = crate::include_moves::project_of(projection, entry, self.analysis_options());
         // The projected db's OWN `analysis_query` (option A, 2026-08-24 —
         // one engine, same reasoning as `analyze_overlay`). Everything the
         // monolith-road version threaded by hand is inside the query:
@@ -635,84 +626,10 @@ impl IdeSession {
     /// into **this** db, so a caller resolves each to a path/source through the
     /// same session (`file_path`/`source`) — no throwaway-driver id remapping.
     ///
-    /// ## Ruling: this stays on the imperative `set_file`/`set_entry` path (#1385)
-    ///
-    /// #1361 migrated `brink-web`'s one-shot `compile()`/`compile_fragment()`
-    /// onto the #1306 producer (`brink_compiler::project::Project::load` →
-    /// `brink_compiler::project::compile(&env)`), but deliberately scope-fenced
-    /// `EditorSession::compile_project` — which delegates to this method —
-    /// because it drives a different, incremental, live-editing db shared with
-    /// `brink-lsp`. #1385 is the owner issue for resolving that fence, and the
-    /// deliberate decision is: **do not migrate.** `IdeSession::compile` keeps
-    /// pushing salsa inputs directly onto its own long-lived [`ProjectDb`].
-    ///
-    /// This ruling is scoped to **today's `compile(&Environment)` free
-    /// function** (`crates/internal/brink-environment/src/lib.rs`), not to
-    /// `Environment` as a value type in the abstract — see the last bullet
-    /// below for the alternative that scoping deliberately excludes.
-    /// Reasoning:
-    ///
-    /// - **`compile(&Environment)` is intentionally non-incremental.** Per its
-    ///   own doc, it "seeds a **fresh** salsa `ProjectDb`" from a frozen,
-    ///   point-in-time value on every call — "no ambient reads, no walk-up, no
-    ///   I/O." That is exactly right for a one-shot mount handed a full
-    ///   document snapshot per call (the CLI, `brink-web`'s stateless
-    ///   `compile()`/`compile_fragment()`). It is exactly wrong for
-    ///   `IdeSession`, whose entire reason to exist (see the module doc) is to
-    ///   hold **one** persistent `ProjectDb` across many edits and queries so
-    ///   an unrelated file's parse/HIR/analysis memos survive a single-file
-    ///   keystroke edit. Routing every `compile_project` call through
-    ///   *today's* `Project::load`/`compile(&env)` would re-walk the tree,
-    ///   re-hash every source, and reseed a brand-new `Driver::new()` db on
-    ///   each call (that function's own body does exactly that:
-    ///   `set_analysis_options` + `set_file` per key + `set_entry` onto a
-    ///   fresh driver) — discarding the incremental state this session exists
-    ///   to keep warm, with no compensating benefit.
-    /// - **As it stands, it would resurrect the #1004 divergence class.**
-    ///   #1032 made compile and analysis share this one db specifically so
-    ///   they can never diverge on manifest/dialect/policy/file-state (see
-    ///   this method's opening paragraph). *Today's* `Project::load` +
-    ///   `compile(&env)` builds an `Environment` from a fresh `SourceTree`
-    ///   walk and compiles it on its own freshly-minted `ProjectDb` (via
-    ///   `Driver::new()`). Wiring `compile_project` through that entry point
-    ///   unmodified would put a *second* db back in the picture alongside
-    ///   `IdeSession`'s own. This is a property of `compile`'s current body
-    ///   (it always mints a throwaway driver), not an inherent property of
-    ///   the `Environment` value type — see below.
-    /// - **The live alternative, named and deferred, not dismissed.** A
-    ///   `compile_into(&mut Driver, &Environment)` variant — same
-    ///   `set_analysis_options`/`set_file`/`set_entry` push, applied to the
-    ///   *session's own* `ProjectDb` instead of a fresh one — would preserve
-    ///   incrementality outright (salsa's `set_file` is a no-op for unchanged
-    ///   content, so unrelated files' memos survive) while keeping exactly
-    ///   one db, sidestepping the #1004 divergence concern above by
-    ///   construction. That is a real, live alternative, not a hypothetical
-    ///   future-salsa escape hatch — it is deliberately **out of scope for
-    ///   this ruling** because it requires designing and landing a new
-    ///   `brink-environment` entry point, which #1385 did not ask this PR to
-    ///   do. It is the natural next step if/when `IdeSession` is revisited to
-    ///   compile against `Environment`-shaped input; bring it back as its own
-    ///   proposal rather than treating this doc comment as having settled it.
-    /// - **The adjacent design question is RESOLVED** (option A, ruled
-    ///   2026-08-24): #1347's preserved call — whether live-typing analysis
-    ///   routes through `ProjectDb`'s own `analysis_query` — was answered
-    ///   yes, and landed; the off-db snapshot road no longer exists. This
-    ///   ruling's compile-path conclusion (stay on the session's own
-    ///   incremental db) is thereby REINFORCED, not disturbed: compile and
-    ///   live analysis now literally share every query, not merely a db.
-    ///
-    /// **Relationship to the #1306 decision-log entry**
-    /// (`docs/decision-log.md`, "Compilation environment as a deterministic,
-    /// serializable input" — "producer vs. pure input"): that entry names
-    /// `set_file`/`set_entry`/`set_analysis_options` as exactly the imperative
-    /// push `Environment`/`compile(&env)` exists to reify, and folds "the LSP
-    /// mount (#1131)" into the producer's scope — i.e. it anticipated
-    /// `IdeSession`-shaped mounts eventually feeding `Environment` too. This
-    /// ruling is a **narrower, present-tense carve-out**: it does not
-    /// contradict #1306's long-run direction, it says today's
-    /// `compile(&Environment)` shape (one throwaway db per call) is not yet
-    /// the right fit for `IdeSession`'s incremental db, pending the
-    /// `compile_into`-style seam above.
+    /// It compiles on the session's own [`ProjectDb`] (#1385), so that an edit
+    /// only repeats the work it affects. Sessions are to hold a
+    /// [`brink_db::LiveProject`] (`docs/live-project-plan.md`, step 5), which
+    /// compiles in the same way.
     ///
     /// # Errors
     /// Returns [`CompileEntryError::EntryNotFound`] if `entry` is not a file

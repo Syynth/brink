@@ -1694,7 +1694,7 @@ fn introduced(found: Vec<brink_ide::structural_result::IntroducedDiagnostic>) ->
 /// Move one file: `brink_ide::file_rename`, which rewrites the inbound
 /// `INCLUDE`s and the file's own relative ones, and gates the result.
 fn move_file(session: &brink_ide::session::IdeSession, from: &str, to: &str) -> MoveOutcome {
-    match brink_ide::file_rename::rename_file(session, from, to) {
+    match brink_ide::file_rename::rename_file(session.db(), from, to) {
         Ok(result) => {
             let Some(text) = result.new_source else {
                 return MoveOutcome::Refused(format!("{from} could not be read"));

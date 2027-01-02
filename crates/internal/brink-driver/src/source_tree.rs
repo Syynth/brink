@@ -2,9 +2,8 @@
 //! filesystem and a git revision.
 //!
 //! Consumed by [`crate::discover_native::discover_native`] (issue #1288):
-//! `RealFs` backs a normal native compile (`brink-compiler`'s
-//! `prepare_driver`), `GitRev` backs the git-baseline diff path
-//! (`brink-cli`'s `load_git_baseline`, closing #1224) — see
+//! `RealFs` backs a normal native compile, `GitRev` backs the git-baseline
+//! diff path (`brink ide effects-diff --rev`, closing #1224) — see
 //! [`native_source_root`] for how a caller derives the `root` both
 //! constructors need from an entry path (decision-log "Native
 //! source-loading seam: a `SourceTree` trait with a map-backed impl; the
@@ -15,7 +14,7 @@
 //! `brink-db`: `RealFs`/`GitRev` are never constructed on any
 //! wasm-reachable path — `brink-web`'s `compile`/`compile_fragment` build
 //! `brink_source_tree::InMemory` directly and feed it to
-//! `brink_compiler::project::Project::load`, which never touches a
+//! `brink_compiler::project::open`, which never touches a
 //! `SourceTree` at all when driven from `Environment`'s inline content;
 //! `brink-compiler`'s `RealFs` branch is CLI-only. (`brink-driver` itself
 //! *is* linked into the wasm build transitively, via `brink-compiler` and
@@ -50,6 +49,9 @@ use brink_source_tree::{Language, Walk};
 /// naming it (#1407's silent-skip diagnostic) rather than saying nothing.
 /// Neither behavior changes what a *clean* tree with no config or no pruned
 /// sources enumerates.
+///
+/// A folder below `root` with its own `brink.toml` is another project, so its
+/// files aren't listed. [`GitRev`] leaves them out too.
 ///
 /// `list`'s `.brink`-only scope is fixed — there used to be a second,
 /// `.brink` + `.ink` scope reachable via a `RealFs::project` constructor
@@ -93,7 +95,7 @@ impl SourceTree for RealFs {
             .warn_on_pruned_sources([Language::Native.extension()]);
         for entry in walk.by_ref() {
             let entry = entry?;
-            if !entry.is_file() || Language::of(entry.path()) != Language::Native {
+            if !entry.is_file() || !is_listed(entry.path()) {
                 continue;
             }
             let rel = entry
@@ -106,7 +108,7 @@ impl SourceTree for RealFs {
         // same as globally key-sorted (`a.brink` < `a/z.brink`, but the walk
         // yields `a/`'s contents first) — and `list`'s contract is the
         // latter, so sort the collected keys.
-        keys.sort();
+        only_this_projects_sources(&mut keys);
 
         // Issue #1407's diagnostic half: name every pruned directory that
         // plausibly held a `.brink` source the author expected discovery to
@@ -144,12 +146,12 @@ const CONFIG_FILE_NAME: &str = brink_project_config::CONFIG_FILE_NAME;
 /// the time a `RealFs` is constructed, `root` already **is** the directory
 /// [`native_source_root`] resolved a discovered config to (or the entry's
 /// own directory, if none exists), so a direct `root`-relative read lands on
-/// the same file `brink_compiler::project::Project::load`'s own ancestor
+/// the same file `brink_compiler::project::open`'s own ancestor
 /// walk-up will find moments later, without re-implementing that walk here.
 ///
 /// Failures are swallowed here (no file, malformed TOML, an out-of-range
 /// `unprune-dirs` value): reporting them is not this function's job — the
-/// canonical parse in `Project::load`'s `resolve_options` runs over the very
+/// canonical parse in `project::open`'s `resolve_options` runs over the very
 /// same file and raises the real `ConfigError`/warnings to the caller. If
 /// this best-effort read can't get a clean value, `list()` behaves exactly
 /// as if the file never set `unprune-dirs` at all — the standing prune
@@ -163,6 +165,22 @@ fn unprune_dirs(root: &Path) -> Vec<OsString> {
         return Vec::new();
     };
     config.unprune_dirs.into_iter().map(Into::into).collect()
+}
+
+/// Whether a walk has to note this file: a `.brink` file, or the `brink.toml`
+/// that makes its folder a project.
+fn is_listed(path: &Path) -> bool {
+    Language::of(path) == Language::Native
+        || path
+            .file_name()
+            .is_some_and(|name| name == CONFIG_FILE_NAME)
+}
+
+/// Keep the `.brink` files that belong to the project at the top, in order.
+fn only_this_projects_sources(keys: &mut Vec<String>) {
+    brink_project_config::drop_inner_projects(keys);
+    keys.retain(|key| Language::of(key) == Language::Native);
+    keys.sort();
 }
 
 /// Join a relative path's components with `/`, so keys are stable across
@@ -416,10 +434,10 @@ impl SourceTree for GitRev {
         };
         let mut keys: Vec<String> = text
             .lines()
-            .filter(|line| Language::of(line) == Language::Native)
+            .filter(|line| is_listed(Path::new(line)))
             .map(|line| line.strip_prefix(&prefix).unwrap_or(line).to_string())
             .collect();
-        keys.sort();
+        only_this_projects_sources(&mut keys);
         Ok(keys)
     }
 
@@ -464,6 +482,27 @@ mod tests {
         ));
         fs::create_dir_all(&dir).expect("create temp dir");
         dir
+    }
+
+    #[test]
+    fn a_folder_with_its_own_brink_toml_is_another_project() {
+        let dir = temp_dir("inner-project");
+        for (path, text) in [
+            ("brink.toml", ""),
+            ("main.brink", ""),
+            ("town/shop.brink", ""),
+            ("games/brink.toml", ""),
+            ("games/cards.brink", ""),
+            ("games/deep/dice.brink", ""),
+            ("games-night.brink", ""),
+        ] {
+            let path = dir.join(path);
+            fs::create_dir_all(path.parent().expect("has a folder")).expect("folder");
+            fs::write(path, text).expect("file");
+        }
+        let keys = RealFs::new(&dir).list().expect("lists");
+        assert_eq!(keys, ["games-night.brink", "main.brink", "town/shop.brink"]);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// `RealFs::list` over a tempdir enumerates only `.brink` files, and
@@ -620,7 +659,7 @@ mod tests {
     /// `RealFs::list` — the best-effort escape-hatch read swallows the parse
     /// error and behaves as if `unprune-dirs` were unset; the *real*
     /// `ConfigError` for this file is still raised later, by
-    /// `brink_compiler::project::Project::load`'s canonical parse, not silently
+    /// `brink_compiler::project::open`'s canonical parse, not silently
     /// dropped by this crate.
     #[test]
     fn real_fs_list_tolerates_a_malformed_brink_toml() {
@@ -652,7 +691,7 @@ mod tests {
     }
 
     /// `RealFs::list` excludes `.ink` and `brink.toml` keys even when they
-    /// sit alongside `.brink` files — `discover_native`/`EditOverlay` must
+    /// sit alongside `.brink` files — `discover_native` must
     /// never see them, and `read` still serves them (see below).
     #[test]
     fn real_fs_native_list_still_excludes_ink_and_config() {
@@ -686,7 +725,7 @@ mod tests {
 
     /// `RealFs::list` takes no `root` parameter at all (issue #1371) and
     /// always walks the root it was constructed with — the CLI producer
-    /// mount (`brink_compiler::project::Project::load`) calls `list` with no
+    /// mount (`brink_compiler::project::open`) calls `list` with no
     /// arguments at all now, the #1312 "tree is rooted at `.`" convention
     /// realized as "there is nothing else to pass," and must still see the
     /// real keys.
@@ -800,8 +839,7 @@ mod tests {
     /// per its documented contract ("any other error kind ... means a
     /// `brink.toml` *exists* at this candidate but this probe couldn't read
     /// it — treated as found"): the caller's own subsequent `read` of the
-    /// returned key is what turns this into a path-attributed load error
-    /// (`brink-environment`'s `LoadError::ConfigRead`), not a silent
+    /// returned key is what turns this into a path-attributed error, not a silent
     /// "no config" fallback to defaults.
     #[test]
     fn real_fs_read_and_find_config_in_tree_report_a_directory_shaped_brink_toml_as_found() {

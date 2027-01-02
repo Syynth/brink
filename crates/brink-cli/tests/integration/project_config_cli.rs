@@ -1,6 +1,6 @@
 //! Integration tests for the `brink.toml` project settings file (#1005):
-//! discovery + application in `brink compile` and `brink ide`, the explicit
-//! `--dialect`/`--types` override precedence, and the "no file = unchanged
+//! discovery + application in `brink compile` and `brink ide`, that
+//! `--dialect`/`--types` have to match it, and the "no file = unchanged
 //! behavior" guarantee.
 //!
 //! Fixture source uses a brink-extension construct (a `~ { … }` logic block
@@ -166,21 +166,34 @@ fn compile_finds_brink_toml_beside_a_bare_relative_entry_in_cwd() {
 }
 
 #[test]
-fn compile_explicit_flag_overrides_brink_toml() {
-    let dir = project_dir("compile-config-override");
-    let story = write_story(&dir, EXTENSION_FIXTURE);
+fn a_flag_that_contradicts_brink_toml_stops_the_compile_and_says_so() {
+    let dir = project_dir("compile-config-mismatch");
+    let story = write_story(&dir, "Hello.\n-> END\n");
     write_config(&dir, "[project]\ndialect = \"brink\"\n");
+
+    for (flag, value, configured) in [
+        ("--dialect", "strict-ink", "`dialect = \"brink\"`"),
+        ("--types", "gradual", "`types = \"strict\"`"),
+    ] {
+        let out = brink()
+            .arg("compile")
+            .arg(&story)
+            .args([flag, value])
+            .output()
+            .unwrap();
+        let output = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
+        assert!(!out.status.success(), "{flag}: {output}");
+        assert!(output.contains("brink.toml"), "{flag}: {output}");
+        assert!(output.contains(configured), "{flag}: {output}");
+    }
 
     let out = brink()
         .arg("compile")
         .arg(&story)
-        .args(["--dialect", "strict-ink"])
+        .args(["--dialect", "brink", "--types", "strict"])
         .output()
         .unwrap();
-    assert!(
-        !out.status.success(),
-        "an explicit --dialect flag must override brink.toml's dialect"
-    );
+    assert!(out.status.success(), "the same settings are fine: {out:?}");
 
     fs::remove_dir_all(&dir).ok();
 }
@@ -193,33 +206,21 @@ fn compile_unknown_config_key_is_a_warning_not_a_compile_failure() {
     let story = write_story(&dir, "Hello.\n-> END\n");
     write_config(&dir, "[project]\nfuture_key = \"x\"\n");
 
-    // `tracing_subscriber::fmt()`'s default `EnvFilter` (no `RUST_LOG` set)
-    // only lets `ERROR` through, so the `tracing::warn!` channel
-    // (`resolve_options` in brink-environment) needs `RUST_LOG=warn`
-    // explicitly to reach stdout — confirmed by direct invocation.
-    let out = brink()
-        .arg("compile")
-        .arg(&story)
-        .env("RUST_LOG", "warn")
-        .output()
-        .unwrap();
+    let out = brink().arg("compile").arg(&story).output().unwrap();
     assert!(
         out.status.success(),
         "an unrecognized brink.toml key must warn, not fail compilation: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    // #1384: the `tracing::warn!` channel (`resolve_options`'s
-    // `[{config_key}] {warning}`) must name the file, not just the bare
-    // warning text — the CLI-error and LSP-diagnostic channels already had
-    // end-to-end coverage; this one didn't.
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    // #1384: the warning must name the file, not just the bare warning text.
+    let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stdout.contains("brink.toml"),
-        "unknown-key warning must name brink.toml, got stdout: {stdout}"
+        stderr.contains("brink.toml"),
+        "unknown-key warning must name brink.toml, got stderr: {stderr}"
     );
     assert!(
-        stdout.contains("future_key"),
-        "unknown-key warning must name the offending key, got stdout: {stdout}"
+        stderr.contains("future_key"),
+        "unknown-key warning must name the offending key, got stderr: {stderr}"
     );
 
     fs::remove_dir_all(&dir).ok();
@@ -270,29 +271,21 @@ fn compile_unrecognized_fix_code_is_a_warning_not_a_compile_failure() {
     let story = write_story(&dir, "Hello.\n-> END\n");
     write_config(&dir, "[fix]\nE9999 = \"auto\"\n");
 
-    // Same `RUST_LOG=warn` requirement as the unknown-key case above:
-    // `tracing_subscriber::fmt()`'s default `EnvFilter` only lets `ERROR`
-    // through.
-    let out = brink()
-        .arg("compile")
-        .arg(&story)
-        .env("RUST_LOG", "warn")
-        .output()
-        .unwrap();
+    let out = brink().arg("compile").arg(&story).output().unwrap();
     assert!(
         out.status.success(),
         "an unrecognized [fix] code must warn, not fail compilation: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stdout.contains("E9999"),
+        stderr.contains("E9999"),
         "unrecognized-[fix]-code warning must name the offending code, got \
-         stdout: {stdout}"
+         stderr: {stderr}"
     );
     assert!(
-        stdout.contains("[fix]"),
-        "the warning must name the table it came from, got stdout: {stdout}"
+        stderr.contains("[fix]"),
+        "the warning must name the table it came from, got stderr: {stderr}"
     );
 
     fs::remove_dir_all(&dir).ok();
@@ -300,9 +293,8 @@ fn compile_unrecognized_fix_code_is_a_warning_not_a_compile_failure() {
 
 /// #1369 (house rule 11): a malformed `brink.toml` must fail `brink compile`
 /// and the error must name `brink.toml`, not just report a bare parse
-/// error — the CLI-visible, black-box proof of `LoadError::Settings`'s
-/// `path` field actually reaching the user, not just the in-crate unit
-/// tests around `brink_compiler::project::Project::load` directly.
+/// error — the CLI-visible, black-box proof that
+/// the path actually reaches the user.
 #[test]
 fn compile_malformed_brink_toml_names_the_file_in_the_error() {
     let dir = project_dir("compile-config-malformed");
@@ -718,7 +710,7 @@ fn ide_check_finds_brink_toml_with_a_bare_relative_multi_component_entry() {
 /// spurious E051 on every valid construct, which `emit_mutation` counted as
 /// an "introduced diagnostic" and refused the rename outright — even though
 /// the rename itself introduces nothing. The re-analysis driver must apply
-/// the same `brink.toml` the baseline `Project::load` did.
+/// the same `brink.toml` the compile did.
 #[test]
 fn ide_rename_write_succeeds_under_brink_dialect_extension_syntax() {
     let dir = project_dir("ide-rename-brink-dialect");
@@ -777,15 +769,6 @@ fn ide_rename_write_stamps_was_under_brink_dialect() {
     fs::remove_dir_all(&dir).ok();
 }
 
-// `load_git_baseline` (used by `brink ide effects-diff --rev`) has its own
-// regression test as a unit test in `crates/brink-cli/src/ide.rs` — its
-// `AnalysisOptions` divergence from `Project::load` isn't observable through
-// `effects-diff`'s CLI output (dialect/types only gate diagnostic severity,
-// never effect-row content — the dialect grammar is a superset that always
-// parses, per `brink-analyzer::dialect_gate`), so a black-box CLI assertion
-// here would pass identically with or without the fix. The unit test
-// compares `analysis_options()` directly instead.
-
 // ── discovery warnings reach the actual consumer (issue #1610) ────────
 
 /// Review finding on #1712: the six `native_source_root_with_warnings` call
@@ -795,7 +778,7 @@ fn ide_rename_write_stamps_was_under_brink_dialect() {
 /// whole suite still green, because the only test that existed asserted a
 /// `Vec<ConfigWarning>` at the `brink-driver` boundary, not author-visible
 /// stderr output (rules 11/20a/20e). This drives the real `brink` binary
-/// (`brink compile`, `brink-cli/src/main.rs::compile_entry`) over a fixture
+/// (`brink compile`, `brink-cli/src/main.rs::compile_source`) over a fixture
 /// with a `brink.toml` sitting above a `.git` boundary, and asserts the
 /// warning text lands on stderr.
 #[test]

@@ -1003,12 +1003,11 @@ fn brink_toml_dialect_option_only_no_file() {
     );
 }
 
-/// **Both, option wins**: `brink.toml` sets `dialect = "strict-ink"`
-/// (which alone would flag `E051`), but `initializationOptions.dialect =
-/// "brink"` is also set. The explicit client option must override the
-/// file — no `E051`.
+/// **Both, and they differ**: `brink.toml` is used, so `E051` is still there.
+/// That the option has no effect is a problem on `brink.toml`
+/// (`a_dialect_that_contradicts_brink_toml_is_a_problem_on_it`).
 #[test]
-fn brink_toml_dialect_both_option_wins() {
+fn brink_toml_dialect_both_file_is_used() {
     let root = unique_tmp_dir("dialect-both");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(
@@ -1026,11 +1025,7 @@ fn brink_toml_dialect_both_option_wins() {
 
     std::fs::remove_dir_all(&root).unwrap();
 
-    assert!(
-        !has_e051(&diags),
-        "initializationOptions.dialect=brink must win over brink.toml's \
-         dialect=strict-ink, got: {diags:?}"
-    );
+    assert!(has_e051(&diags), "brink.toml is what counts: {diags:?}");
 }
 
 /// **Neither**: a workspace root is configured (discovery runs) but has no

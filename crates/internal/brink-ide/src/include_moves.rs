@@ -10,12 +10,11 @@
 
 use std::collections::BTreeMap;
 
-use brink_db::{compute_relative_path, resolve_include_path};
+use brink_db::{AnalysisOptions, ProjectDb, compute_relative_path, resolve_include_path};
 use brink_ir::FileId;
 use rowan::TextRange;
 
 use crate::rename::FileEdit;
-use crate::session::IdeSession;
 use crate::structural_result::{IntroducedDiagnostic, introduced_diagnostics};
 
 /// What a move does to the files' text.
@@ -30,13 +29,13 @@ pub(crate) struct MoveEdits {
 
 /// Work out the edits for moving files, where `moved` has each one's path and
 /// its new path.
-pub(crate) fn move_edits(session: &IdeSession, moved: &BTreeMap<String, String>) -> MoveEdits {
+pub(crate) fn move_edits(db: &ProjectDb, moved: &BTreeMap<String, String>) -> MoveEdits {
     let mut moved_sources = BTreeMap::new();
     let mut cross_file_edits = Vec::new();
     let mut projection = BTreeMap::new();
-    let mut edits = include_edits(session, moved);
-    for file in session.db().file_ids() {
-        let (Some(path), Some(source)) = (session.file_path(file), session.source(file)) else {
+    let mut edits = include_edits(db, moved);
+    for file in db.file_ids() {
+        let (Some(path), Some(source)) = (db.file_path(file), db.source(file)) else {
             continue;
         };
         let edits = edits.remove(&file).unwrap_or_default();
@@ -56,20 +55,19 @@ pub(crate) fn move_edits(session: &IdeSession, moved: &BTreeMap<String, String>)
     MoveEdits {
         moved_sources,
         cross_file_edits,
-        introduced: introduced(session, moved, &projection),
+        introduced: introduced(db, moved, &projection),
     }
 }
 
 fn include_edits(
-    session: &IdeSession,
+    db: &ProjectDb,
     moved: &BTreeMap<String, String>,
 ) -> BTreeMap<FileId, Vec<(TextRange, String)>> {
-    let db = session.db();
     let after = |path: &str| moved.get(path).map_or(path, String::as_str).to_owned();
     let mains = db.main_paths_after(after);
     let mut edits: BTreeMap<FileId, Vec<(TextRange, String)>> = BTreeMap::new();
     for file in db.file_ids() {
-        let (Some(hir), Some(main)) = (session.hir(file), mains.get(&file)) else {
+        let (Some(hir), Some(main)) = (db.hir(file), mains.get(&file)) else {
             continue;
         };
         for site in hir
@@ -94,19 +92,37 @@ fn include_edits(
 /// Analyze the whole project as it is after the move, `projection`, and return
 /// the diagnostics it didn't have before (#316).
 fn introduced(
-    session: &IdeSession,
+    db: &ProjectDb,
     moved: &BTreeMap<String, String>,
     projection: &BTreeMap<String, String>,
 ) -> Vec<IntroducedDiagnostic> {
-    let Some(baseline) = session.analysis() else {
-        return Vec::new();
-    };
-    let db = session.db();
     let entry = db.entry().and_then(|entry| db.file_path(entry));
     let entry = entry.map(|entry| moved.get(entry).map_or(entry, String::as_str));
-    let (analysis, moved_db) = session.analyze_projection(projection, entry);
-    let options = session.analysis_options();
-    introduced_diagnostics((baseline, db), (&analysis, &moved_db), &options.lints)
+    let options = db.analysis_options();
+    let moved_db = project_of(projection, entry, options.clone());
+    introduced_diagnostics(
+        (db.analysis(), db),
+        (moved_db.analysis(), &moved_db),
+        &options.lints,
+    )
+}
+
+/// A project of these files, with `entry` as its main file.
+pub(crate) fn project_of(
+    files: &BTreeMap<String, String>,
+    entry: Option<&str>,
+    options: AnalysisOptions,
+) -> ProjectDb {
+    let mut db = ProjectDb::new();
+    for (path, source) in files {
+        db.update_file(path, source.clone());
+    }
+    if let Some(entry) = entry {
+        db.set_entry(entry);
+    }
+    // The defaults would judge the files by other settings (#1553).
+    db.set_analysis_options(options);
+    db
 }
 
 /// `source` with `edits` made, which are in order and don't overlap.

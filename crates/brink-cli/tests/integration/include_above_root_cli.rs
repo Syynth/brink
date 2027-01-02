@@ -50,13 +50,28 @@ fn compile_resolves_an_include_above_the_project_root() {
     let story = proj.join("main.ink");
     fs::write(&story, "INCLUDE ../shared.ink\nHello.\n-> shared_knot\n").unwrap();
 
-    let out = brink().arg("compile").arg(&story).output().unwrap();
+    // Only with permission, and the error says how to give it.
+    let out = brink()
+        .current_dir(&proj)
+        .args(["compile", "main.ink"])
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success(), "{error}");
+    assert!(error.contains("--allow-include .."), "{error}");
 
-    assert!(
-        out.status.success(),
-        "an INCLUDE above the project root must still compile (#1356)\n\
-         stdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr),
-    );
+    for command in [
+        &["compile", "main.ink"][..],
+        &["ide", "check", "-e", "main.ink"],
+        &["fix", "main.ink", "--dry-run"],
+    ] {
+        let out = brink()
+            .current_dir(&proj)
+            .args(command)
+            .args(["--allow-include", ".."])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{command:?}: {out:?}");
+    }
+    let _ = fs::remove_dir_all(&wrap);
 }

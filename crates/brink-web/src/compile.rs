@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
-use brink_compiler::project::Project;
+use brink_compiler::project;
 use brink_environment::OptionOverrides;
 use brink_source_tree::InMemory;
 
@@ -11,24 +11,6 @@ use crate::editor::utf16_index::Utf16Index;
 use crate::editor_dto::diagnostic_to_js;
 
 // ── Compilation ─────────────────────────────────────────────────────
-
-/// Failure from [`compile_over_tree`]: either loading the [`Project`] (a bad
-/// `SourceTree` read, a malformed `brink.toml`) or the compile itself. Kept
-/// distinct from `brink_compiler::CompileError` — rather than laundering a
-/// [`brink_compiler::project::LoadError`] through `CompileError::Io`'s `"I/O
-/// error: "` prefix (which doubled up on `LoadError::Discover`'s own
-/// `"discovery error: "` / `"I/O error: "` prefixes and mislabelled a
-/// `LoadError::Settings`/`ConfigRead` as I/O) — so [`compile_result_json`] can
-/// surface each variant's own `Display` message verbatim.
-#[derive(Debug, thiserror::Error)]
-enum LoadOrCompileError {
-    /// [`Project::load`] failed before compilation ever started.
-    #[error(transparent)]
-    Load(#[from] brink_compiler::project::LoadError),
-    /// [`Project::load`] succeeded but [`brink_compiler::project::compile`] failed.
-    #[error(transparent)]
-    Compile(#[from] brink_compiler::CompileError),
-}
 
 /// Build a [`CompileResult`] JSON string from an already-produced compile
 /// result, resolving each diagnostic's byte offsets against `source_of` (the
@@ -42,7 +24,7 @@ enum LoadOrCompileError {
 /// #1367).
 fn compile_result_json<'a>(
     options: &brink_db::AnalysisOptions,
-    result: Result<brink_compiler::CompileOutput, LoadOrCompileError>,
+    result: Result<brink_compiler::CompileOutput, brink_compiler::CompileError>,
     source_of: impl Fn(&str) -> &'a str,
 ) -> String {
     match result {
@@ -65,7 +47,7 @@ fn compile_result_json<'a>(
             let mut error_msg = None;
 
             match e {
-                LoadOrCompileError::Compile(brink_compiler::CompileError::Diagnostics(diags)) => {
+                brink_compiler::CompileError::Diagnostics(diags) => {
                     diagnostics = diagnostics_to_js(&diags, options, source_of);
                 }
                 other => {
@@ -106,46 +88,24 @@ fn diagnostics_to_js<'a>(
         .collect()
 }
 
-/// Compile `entry` over `tree` through the #1306 producer:
-/// `Project::load(&tree, entry, &overrides)` -> `compile(&env)`. Replaces the
-/// throwaway `Driver` + `set_file`/`set_entry`/`set_analysis_options`
-/// imperative path — `Project::load`'s own `brink.toml` discovery + override
-/// precedence resolves the effective `AnalysisOptions`: the `overrides` here
-/// are always the default (never a registered host manifest), but the
-/// dialect/types/`[lints]` values themselves come from a `brink.toml`
-/// discovered on `tree`, if one is served.
+/// Compile the project in `tree`, whose main file is `entry`, with the settings
+/// of its `brink.toml` if it has one.
 ///
-/// A [`brink_compiler::project::LoadError`] (a bad `SourceTree` read, a malformed
-/// `brink.toml`) is reported through the same `error` string field a
-/// non-diagnostics [`brink_compiler::CompileError`] uses — the caller only
-/// ever sees the one `CompileResult` JSON shape — but as its own `Display`
-/// message, not laundered through `CompileError::Io`.
-///
-/// Also returns the resolved [`brink_db::AnalysisOptions`] alongside
-/// the compile result, so the caller can render diagnostics at the effective
-/// severity the compile actually ran under (issue #1367) even on the
-/// `CompileError::Diagnostics` failure path. Falls back to
-/// `AnalysisOptions::default()` when `Project::load` itself fails, before any
-/// options are resolved — that `Load` error variant never carries
-/// diagnostics, so the fallback is never actually rendered through.
+/// The settings come back too: the diagnostics are shown with the severity they
+/// have in this project (#1367).
 fn compile_over_tree(
     tree: &InMemory,
     entry: &str,
 ) -> (
     brink_db::AnalysisOptions,
-    Result<brink_compiler::CompileOutput, LoadOrCompileError>,
+    Result<brink_compiler::CompileOutput, brink_compiler::CompileError>,
 ) {
-    let overrides = OptionOverrides::default();
-    match Project::load(tree, entry, &overrides) {
-        Ok(env) => {
-            let options = env.options.clone();
-            let result = brink_compiler::project::compile(&env).map_err(LoadOrCompileError::from);
-            (options, result)
+    match project::open(tree, entry, &OptionOverrides::default()) {
+        Ok(project) => {
+            let options = project.settings().options.clone();
+            (options, project::compile(&project))
         }
-        Err(e) => (
-            brink_db::AnalysisOptions::default(),
-            Err(LoadOrCompileError::from(e)),
-        ),
+        Err(error) => (brink_db::AnalysisOptions::default(), Err(error.into())),
     }
 }
 
@@ -271,7 +231,7 @@ pub fn compile_fragment(entry: &str, sources_json: &str, synthetic_source: &str)
     // The text actually served for `path`: the entry file gets the synthetic
     // symbol appended, every other (`INCLUDE`d) file is served verbatim. A
     // `BTreeMap` (not the deserialized `HashMap`) both backs the `InMemory`
-    // tree `Project::load` walks and resolves each diagnostic's byte offsets
+    // tree `project::open` walks and resolves each diagnostic's byte offsets
     // below, so a diagnostic inside the appended fragment resolves against
     // the exact text it was parsed from.
     let served: BTreeMap<String, String> = sources
@@ -445,7 +405,7 @@ mod compile_fragment_tests {
         // Precedent: brink-environment's
         // `brink_toml_lints_deny_relevels_e014_and_blocks_compile`. A
         // `brink.toml` served alongside the project's sources is discovered
-        // by `compile_over_tree`'s `Project::load` exactly as
+        // by `compile_over_tree`'s `project::open` exactly as
         // `compile_project` would discover it — `[lints] E014 = "deny"`
         // must re-level a bare `~` line's E014 to Error and block the
         // fragment compile, not just the editor's project compile.
@@ -516,7 +476,7 @@ mod compile_fragment_tests {
         );
     }
 
-    // Issue #1387 (1/3): `compile_over_tree`/`Project::load` dispatches on
+    // Issue #1387 (1/3): `compile_over_tree`/`project::open` dispatches on
     // `entry`'s extension (`brink_environment`'s `collect_sources` doc) —
     // every test above exercises the `.ink` branch only. `compile_fragment`
     // itself is dialect-agnostic (it just appends `synthetic_source` to
@@ -563,8 +523,7 @@ mod compile_fragment_tests {
     #[test]
     fn malformed_served_brink_toml_reports_an_error_not_a_panic() {
         // A discovered-but-unparsable `brink.toml` (bad `dialect` value) is
-        // a `brink_compiler::project::LoadError::Settings`, surfaced through
-        // `compile_over_tree`'s `LoadOrCompileError::Load` — must be a
+        // a `brink_compiler::CompileError::Blocked` — must be a
         // populated `error` string, never a panic, and never a
         // `story_bytes`/diagnostics result.
         let src = sources_json(&[

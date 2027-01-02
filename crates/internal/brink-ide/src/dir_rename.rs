@@ -133,7 +133,7 @@ pub fn rename_dir(
         }
     }
 
-    let mut edits = move_edits(session, &moved);
+    let mut edits = move_edits(session.db(), &moved);
     let moved_files = moved
         .into_iter()
         .filter_map(|(old_path, new_path)| {

@@ -1,5 +1,5 @@
 //! Integration tests for issue #1949: `brink play`/`convert` accepting a
-//! `.brink` entry directly, routed through the same `compile_entry` path
+//! `.brink` entry directly, routed through the same `compile_source` path
 //! `brink compile` uses (`load_story_data` in `crates/brink-cli/src/main.rs`)
 //! rather than requiring a `brink compile … -o … && brink play …` two-step.
 //!
@@ -106,8 +106,8 @@ fn play_runs_a_native_brink_entry_directly() {
     fs::remove_dir_all(&dir).ok();
 }
 
-/// The tree-is-universe trap: a `.brink` entry's compile must discover +
-/// include every `.brink` file under the project root, not just parse the
+/// The tree-is-universe trap: in a project with a `brink.toml`, a `.brink`
+/// entry's compile must discover + include every `.brink` file under the root, not just parse the
 /// entry path standalone. An unparseable sibling file must fail the play
 /// (proving it was part of the compile), not be silently ignored (which
 /// would happen if `play` read + parsed only the single entry file, the bug
@@ -118,7 +118,18 @@ fn play_fails_on_an_unparseable_sibling_brink_file() {
     let entry = write(&dir, "scene.brink", GREETING_ENTRY);
     write(&dir, "sibling.brink", UNPARSEABLE);
 
-    let out = brink().arg("play").arg(&entry).output().unwrap();
+    // Without a `brink.toml`, a file is a story of its own.
+    let choices = write(&dir, "choices.txt", "");
+    let play = || {
+        let mut play = brink();
+        play.arg("play").arg(&entry).arg("--input").arg(&choices);
+        play.output().unwrap()
+    };
+    let out = play();
+    assert!(out.status.success(), "{out:?}");
+
+    write(&dir, "brink.toml", "");
+    let out = play();
 
     assert!(
         !out.status.success(),
