@@ -88,34 +88,7 @@ fn lower_content_part(part: &hir::ContentPart, ctx: &mut LowerCtx<'_>) -> lir::C
         hir::ContentPart::Interpolation(expr) => {
             lir::ContentPart::Interpolation(lower_expr(expr, ctx))
         }
-        hir::ContentPart::InlineConditional(cond) => {
-            let kind = lower_cond_kind(&cond.kind, ctx);
-            let branches = cond
-                .branches
-                .iter()
-                .map(|b| {
-                    // B1b (issue #1475): `{if EXPR as n: …}` written inline
-                    // on a content line. The scope bracket spans condition
-                    // + body only, so the binding dies at the arm boundary
-                    // exactly as in the statement form — and because the
-                    // bind rides the condition expression itself
-                    // (`lir::ExprKind::OptionBind`), nothing has to be hoisted
-                    // out of the content line to make room for it.
-                    ctx.push_block_scope();
-                    let condition = match (b.condition.as_ref(), b.binding.as_ref()) {
-                        (Some(e), Some(binding)) => {
-                            Some(super::blocks::lower_bound_condition(e, binding, ctx))
-                        }
-                        (Some(e), None) => Some(lower_expr(e, ctx)),
-                        (None, _) => None,
-                    };
-                    let body = lower_inline_block(&b.body, ctx);
-                    ctx.pop_block_scope();
-                    lir::CondBranch { condition, body }
-                })
-                .collect();
-            lir::ContentPart::InlineConditional(lir::Conditional { kind, branches })
-        }
+        hir::ContentPart::InlineConditional(cond) => lower_inline_conditional(cond, ctx),
         hir::ContentPart::InlineSequence(seq) => lower_inline_sequence(seq, ctx),
         // `lower_content_part_into` intercepts every `Span` before it
         // reaches here (flattening it into `out` directly, since a span
@@ -124,6 +97,35 @@ fn lower_content_part(part: &hir::ContentPart, ctx: &mut LowerCtx<'_>) -> lir::C
         // already-validated `unreachable!` a few files over.
         hir::ContentPart::Span(_) => unreachable!("Span is intercepted by lower_content_part_into"),
     }
+}
+
+fn lower_inline_conditional(cond: &hir::Conditional, ctx: &mut LowerCtx<'_>) -> lir::ContentPart {
+    let kind = lower_cond_kind(&cond.kind, ctx);
+    let branches = cond
+        .branches
+        .iter()
+        .map(|b| {
+            // B1b (issue #1475): `{if EXPR as n: …}` written inline
+            // on a content line. The scope bracket spans condition
+            // + body only, so the binding dies at the arm boundary
+            // exactly as in the statement form — and because the
+            // bind rides the condition expression itself
+            // (`lir::ExprKind::OptionBind`), nothing has to be hoisted
+            // out of the content line to make room for it.
+            ctx.push_block_scope();
+            let condition = match (b.condition.as_ref(), b.binding.as_ref()) {
+                (Some(e), Some(binding)) => {
+                    Some(super::blocks::lower_bound_condition(e, binding, ctx))
+                }
+                (Some(e), None) => Some(lower_expr(e, ctx)),
+                (None, _) => None,
+            };
+            let body = lower_inline_block(&b.body, ctx);
+            ctx.pop_block_scope();
+            lir::CondBranch { condition, body }
+        })
+        .collect();
+    lir::ContentPart::InlineConditional(lir::Conditional { kind, branches })
 }
 
 pub(super) fn lower_cond_kind(kind: &hir::CondKind, ctx: &mut LowerCtx<'_>) -> lir::CondKind {
@@ -218,6 +220,31 @@ fn lower_inline_sequence(seq: &hir::Sequence, ctx: &mut LowerCtx<'_>) -> lir::Co
     lir::ContentPart::EnterSequence(wrapper_id)
 }
 
+/// A `{…}` on lines of its own in a branch that is itself inside a line of
+/// text. It does what the same `{…}` in a line does, so it lowers the same way.
+fn lower_nested_block(stmt: &hir::Stmt, ctx: &mut LowerCtx<'_>) -> Option<lir::Stmt> {
+    let (provenance, part) = match stmt {
+        hir::Stmt::Conditional(cond) => {
+            let provenance = ctx.enter_stmt(cond.ptr);
+            (provenance, lower_inline_conditional(cond, ctx))
+        }
+        hir::Stmt::Sequence(seq) => {
+            let provenance = ctx.enter_stmt(seq.ptr);
+            (provenance, lower_inline_sequence(seq, ctx))
+        }
+        _ => return None,
+    };
+    let content = lir::Content {
+        parts: vec![part],
+        tags: Vec::new(),
+        source_location: None,
+    };
+    Some(lir::Stmt::new(
+        lir::StmtKind::EmitContent(content),
+        provenance,
+    ))
+}
+
 /// Lower a block in inline content context (no choice/gather children possible).
 ///
 /// `hir::Stmt::LogicBlock` (a T1b `~ { … }` block, docs/t1b-surface-spec.md
@@ -295,6 +322,8 @@ fn lower_inline_block(block: &hir::Block, ctx: &mut LowerCtx<'_>) -> Vec<lir::St
         } else if let hir::Stmt::ExprStmt(e) = stmt
             && super::blocks::try_lower_mutator_stmt(e, ctx, &mut stmts)
         {
+        } else if let Some(s) = lower_nested_block(stmt, ctx) {
+            stmts.push(s);
         } else if let Some(s) = super::stmts::lower_stmt(stmt, ctx) {
             stmts.push(s);
         }
