@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.18](https://github.com/Syynth/brink/compare/brink-syntax-v0.0.17...brink-syntax-v0.0.18) - 2027-01-02
+
+### Fixed
+
+- *(syntax)* text left over after a declaration is an error
+- *(syntax)* a block that is never closed is an error, at its {
+- *(syntax)* a knot or stitch header ends the blocks left open above it
+- *(ink)* a branch with only a space in it prints that space ([#3937](https://github.com/Syynth/brink/pull/3937))
+- *(ink)* a space after a comment is text
+- *(syntax)* a `TODO` with nothing after it is story text, as in ink ([#3911](https://github.com/Syynth/brink/pull/3911))
+- *(syntax)* an error for anything left over on a `~` line ([#3911](https://github.com/Syynth/brink/pull/3911))
+- *(syntax)* words such as `once`, `cycle` and `and` can be names in `.ink` ([#3911](https://github.com/Syynth/brink/pull/3911))
+- *(syntax)* group mixed operators as ink does ([#3888](https://github.com/Syynth/brink/pull/3888))
+- *(syntax)* an escaped space can end a line
+- *(syntax)* an INCLUDE can stand in a knot or a block
+- *(syntax)* run code that follows a gather dash
+- *(syntax)* declarations inside blocks, and EXTERNAL inside a knot
+- *(ir)* lower every divert at the end of a line
+- *(syntax)* the last line can end in spaces or a comment
+- *(syntax)* a LIST can go on over several lines
+- *(syntax)* a list item's value can be negative, or come after its bracket
+- *(syntax)* an ink branch's condition is an expression and a colon, as in ink
+- *(syntax)* take any escaped character in an ink string as it is
+- *(syntax)* keep the space before a divert in a branch
+- *(ink)* read a tag after text in a multi-line block as a tag
+- *(ink)* end a tag where ink does, and follow a divert after it
+- *(ink)* drop the # from a tag that follows a value
+- *(syntax)* keep text after a value in a branch of a block
+- *(syntax)* let a backslash escape a character in a tag
+- *(syntax)* treat a quote mark in ink text as an ordinary character
+- *(syntax)* skip a comment before the next branch of a block
+- keep the space next to a value in ink text
+- *(syntax)* quoted text can have a `{…}` inside another one
+
+### Other
+
+- Merge remote-tracking branch 'origin/main' into claude/dazzling-bell-u8ycny
+- rewrap three comments
+- *(syntax)* a space alone is a branch's text ([#3937](https://github.com/Syynth/brink/pull/3937))
+- separate workspaces work in a nested git worktree
+- compile each crate's integration tests as one binary
+- refresh the four stale fuzz-crate lockfiles
+- whitespace around an inline construct inside a branch is text ([#2982](https://github.com/Syynth/brink/pull/2982))
+- bump the pinned toolchain to Rust 1.99.0 ([#3620](https://github.com/Syynth/brink/pull/3620))
+
 ## [0.0.17](https://github.com/Syynth/brink/compare/brink-syntax-v0.0.16...brink-syntax-v0.0.17) - 2026-09-12
 
 ### Fixed

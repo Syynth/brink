@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.18](https://github.com/Syynth/brink/compare/brink-project-config-v0.0.17...brink-project-config-v0.0.18) - 2027-01-02
+
+### Added
+
+- format .brink files
+
+### Fixed
+
+- a setting removed from brink.toml stops applying
+
+### Other
+
+- The command line and bevy-brink open a project as a LiveProject
+- *(db)* the project's settings live in brink-db
+- make E063 an error instead of asking the typing policy
+- bump the pinned toolchain to Rust 1.100.0
+- gpui player: draw a [cast] speaker in the cast colour
+- [cast], per-speaker colours for the Player
+- [project] name, the project's display name
+- host manifest: `[host] manifest` in brink.toml, collected into the Environment
+- bump the pinned toolchain to Rust 1.99.0 ([#3620](https://github.com/Syynth/brink/pull/3620))
+
 ## [0.0.17](https://github.com/Syynth/brink/compare/brink-project-config-v0.0.16...brink-project-config-v0.0.17) - 2026-09-12
 
 ### Added

@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.18](https://github.com/Syynth/brink/compare/brink-codegen-inkb-v0.0.17...brink-codegen-inkb-v0.0.18) - 2027-01-02
+
+### Added
+
+- *(format)* a knot lists the names of its temps, .inkb v12 ([#3905](https://github.com/Syynth/brink/pull/3905))
+
+### Fixed
+
+- only a space or a tab is spacing in a story's text
+- *(codegen)* `<- x` starts a thread when `x` is a variable ([#3901](https://github.com/Syynth/brink/pull/3901))
+- *(ir)* labels inside choices and conditions count as labels ([#3902](https://github.com/Syynth/brink/pull/3902))
+- *(ir)* the story goes past deeper choices right under a gather
+- *(ir)* keep a branch's leading space out of its line's entry
+- keep the space next to a value in ink text
+- *(hir)* keep a conditional or sequence inside an ink string
+- *(#3670)* a played line's source is where it was emitted
+
+### Other
+
+- Merge branch 'claude/ink-layout' into claude/ink-shuffle-seeds
+- *(ir)* files no longer say which language they came from
+- compile each crate's integration tests as one binary
+- bump the pinned toolchain to Rust 1.99.0 ([#3620](https://github.com/Syynth/brink/pull/3620))
+
 ## [0.0.17](https://github.com/Syynth/brink/compare/brink-codegen-inkb-v0.0.16...brink-codegen-inkb-v0.0.17) - 2026-09-12
 
 ### Added

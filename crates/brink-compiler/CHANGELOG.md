@@ -7,6 +7,120 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.18](https://github.com/Syynth/brink/compare/brink-compiler-v0.0.17...brink-compiler-v0.0.18) - 2027-01-02
+
+### Added
+
+- write an .ink story as ink JSON (experimental)
+- *(brink-lsp)* keep one live project per story
+- *(analyzer)* a let has the type of the annotated variable it copies
+- *(analyzer)* a var has the type that is written on its lambda
+- *(analyzer)* a lambda's parameters take their types from its variable
+- *(syntax-native)* a flags item can have a value
+- *(native)* put a space between text and a divert, as ink does
+- *(native)* show the space at a branch's start, as ink does
+- *(native)* `\->` is an arrow in text
+- *(analyzer)* reading a field a struct does not declare is E185
+
+### Fixed
+
+- a setting removed from brink.toml stops applying
+- *(ink)* a space after a comment is text
+- only a space or a tab is spacing in a story's text
+- *(analyzer)* a method call in an until condition can't change anything ([#3896](https://github.com/Syynth/brink/pull/3896))
+- *(ink)* an INCLUDE of a .brink file is an error, E201 ([#3864](https://github.com/Syynth/brink/pull/3864))
+- *(analyzer)* names that a file can see come first (#1967, #3917)
+- *(analyzer)* a global that starts with a name has that value's type
+- *(analyzer)* `a.map(f)` needs a pure function, like `map(a, f)`
+- *(analyzer)* the strict checks know the types of calls and operators
+- *(analyzer)* strict types know what built-in functions take and give
+- *(analyzer)* a field of a value that isn't a struct is E185
+- *(analyzer)* name the mistake when a local is used where it isn't visible
+- *(analyzer)* a block's variable hides a global only where it is visible
+- *(analyzer)* the lambda of a top-level var is checked like one in a function
+- *(analyzer)* a part of a type that isn't known takes any value
+- *(analyzer)* a copy of a parameter has the type that is written on it
+- *(analyzer)* the checks after inference know a lambda's own variables
+- *(analyzer)* report unknown type names wherever a type is written
+- *(ir)* refuse a lambda's changes to a captured variable
+- *(ir)* refuse a whole number that doesn't fit in 32 bits
+- *(analyzer)* refuse an index that can never work
+- *(analyzer)* check the arguments of diverts, tunnels, threads and #fn
+- *(syntax)* an escaped space can end a line
+- *(ir)* a line's text doesn't end in spaces
+- *(ir)* included files play where their INCLUDE stands
+- *(ir)* keep the space between glue and a tag
+- *(syntax)* a list item's value can be negative, or come after its bracket
+- *(syntax)* an ink branch's condition is an expression and a colon, as in ink
+- *(runtime)* ink operators and list functions take values of different types
+- *(ink)* keep tags on choices without text, and match ink on empty ones
+- *(runtime)* keep a skipped choice's tags off the next choice
+- *(runtime)* give tags before a stop a step of their own
+- *(ir)* keep a branch's leading space out of its line's entry
+- *(syntax)* take any escaped character in an ink string as it is
+- *(ir)* put ink's space between text and a divert
+- *(ir)* make a space alone a spring, not a line
+- *(syntax)* keep the space before a divert in a branch
+- *(native)* end a tag at a divert
+- *(native)* keep the tags of a choice line
+- *(native)* a one-line `{…}` is part of its line, at its start too
+- *(native)* keep the space beside a `{…}`
+- *(hir)* don't print the rest of a line its branch has left
+- *(hir)* print the rest of a line after the tunnel its branch calls
+- *(hir)* end a line after the tunnel or thread it calls
+- *(ink)* read a tag after text in a multi-line block as a tag
+- *(ink)* end a tag where ink does, and follow a divert after it
+- *(ink)* drop the # from a tag that follows a value
+- *(runtime)* keep the tags of a line a function printed
+- *(runtime)* split a line where a call inside it printed a line break
+- *(runtime)* drop the newline after a blank value at the start of a function
+- *(syntax)* treat a quote mark in ink text as an ordinary character
+- a VAR or CONST value the compiler can't work out is an error
+- *(analyzer)* `(-> x)` declares its parameter's type under strict typing
+- `->-> t(y)` passes y by reference when t asks for it
+- divert to a target held in a variable
+- *(analyzer)* check content before a file's first knot under strict typing
+- *(analyzer)* type the results of ink's own functions
+- *(analyzer)* accept vector maths under strict typing
+- *(runtime)* a blank value that comes first is still output
+- *(analyzer)* a struct field read has the field's declared type
+- *(ir)* refuse a local that has no slot instead of emitting a broken read
+- *(ir)* give an early field access on a classic temp its real slot
+
+### Other
+
+- Merge remote-tracking branch 'origin/main' into claude/ink-json-output-179886473230876
+- Merge pull request #3959 from Syynth/claude/quirky-albattani-d53an4
+- Merge remote-tracking branch 'origin/main' into claude/quirky-albattani-d53an4
+- The command line and bevy-brink open a project as a LiveProject
+- gather the project's rules into brink-environment
+- Merge branch 'claude/ink-layout' into claude/ink-shuffle-seeds
+- Merge remote-tracking branch 'origin/main' into claude/dazzling-bell-u8ycny
+- Merge remote-tracking branch 'origin/main' into claude/dazzling-bell-u8ycny
+- *(db)* the project's settings live in brink-db
+- *(ir)* the frontend says what a bare function name means
+- Merge branch 'main' into claude/quirky-albattani-d53an4
+- Merge pull request #3862 from Syynth/claude/quirky-albattani-d53an4
+- decide which checks a file gets in one place
+- keep the functions this batch touched within the length limit
+- record that a tag after glue doesn't keep it alive
+- satisfy clippy in the divert-to-variable tests
+- mint every DefinitionId through IdHasher ([#3740](https://github.com/Syynth/brink/pull/3740))
+- compile each crate's integration tests as one binary
+- check host-manifest regex constraints ([#3683](https://github.com/Syynth/brink/pull/3683))
+- E197, inklecate's "Blank choice" warning ([#3480](https://github.com/Syynth/brink/pull/3480))
+- rustfmt the #3698 test file
+- a choice line's divert runs before its newline in every form ([#3698](https://github.com/Syynth/brink/pull/3698))
+- whitespace around an inline construct inside a branch is text ([#2982](https://github.com/Syynth/brink/pull/2982))
+- text split only by an elided comment stays one part ([#2975](https://github.com/Syynth/brink/pull/2975))
+- E196 refuses built-in calls inklecate refuses (#3363, #3364)
+- built-ins fault on arguments ink rejects; a fault after a finished line delivers it first (#3363, #3364)
+- a shuffle once keeps its surrounding text after exhaustion ([#3413](https://github.com/Syynth/brink/pull/3413))
+- keep a mid-line glue that can reach the line before ([#3695](https://github.com/Syynth/brink/pull/3695))
+- glue reaches back across a blank line (#3535, #3558)
+- an empty then-branch with a lone - else: is an if, not a switch ([#3510](https://github.com/Syynth/brink/pull/3510))
+- bump the pinned toolchain to Rust 1.99.0 ([#3620](https://github.com/Syynth/brink/pull/3620))
+
 ## [0.0.17](https://github.com/Syynth/brink/compare/brink-compiler-v0.0.16...brink-compiler-v0.0.17) - 2026-09-12
 
 ### Added

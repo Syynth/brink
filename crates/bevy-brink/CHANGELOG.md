@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.18](https://github.com/Syynth/brink/compare/bevy-brink-v0.0.17...bevy-brink-v0.0.18) - 2027-01-02
+
+### Fixed
+
+- a setting removed from brink.toml stops applying
+- *(db)* start INCLUDE paths at the main file's folder
+
+### Other
+
+- The command line and bevy-brink open a project as a LiveProject
+- A dialect or type policy given by a flag has to match brink.toml
+- gather the project's rules into brink-environment
+- update what the new visit rule and format version change ([#3900](https://github.com/Syynth/brink/pull/3900))
+- remove the compound demo and the drive-app plan
+- gate behind an `examples` feature so cargo test skips them
+- compile each crate's integration tests as one binary
+- bump the pinned toolchain to Rust 1.100.0
+- upgrade to Bevy 0.20
+- host manifest: `[host] manifest` in brink.toml, collected into the Environment
+- bump the pinned toolchain to Rust 1.99.0 ([#3620](https://github.com/Syynth/brink/pull/3620))
+
 ## [0.0.17](https://github.com/Syynth/brink/compare/bevy-brink-v0.0.16...bevy-brink-v0.0.17) - 2026-09-12
 
 ### Added

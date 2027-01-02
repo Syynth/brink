@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.18](https://github.com/Syynth/brink/compare/brink-format-v0.0.17...brink-format-v0.0.18) - 2027-01-02
+
+### Added
+
+- *(format)* a knot lists the names of its temps, .inkb v12 ([#3905](https://github.com/Syynth/brink/pull/3905))
+- *(native)* always check .brink files strictly
+
+### Fixed
+
+- a setting removed from brink.toml stops applying
+- only a space or a tab is spacing in a story's text
+- *(runtime)* a temp keeps its value while the story is in another knot ([#3905](https://github.com/Syynth/brink/pull/3905))
+- *(codegen)* `<- x` starts a thread when `x` is a variable ([#3901](https://github.com/Syynth/brink/pull/3901))
+- *(brink-runtime)* clones and speculations keep the plural resolver
+- *(#3670)* a played line's source is where it was emitted
+
+### Other
+
+- The command line and bevy-brink open a project as a LiveProject
+- separate workspaces work in a nested git worktree
+- bump the pinned toolchain to Rust 1.101.0
+- *(brink-format)* enable inkt for the crate's own tests
+- a pinned SipHash-1-3 IdHasher for DefinitionIds ([#3740](https://github.com/Syynth/brink/pull/3740))
+- compile each crate's integration tests as one binary
+- refresh the four stale fuzz-crate lockfiles
+- bump the pinned toolchain to Rust 1.99.0 ([#3620](https://github.com/Syynth/brink/pull/3620))
+
 ## [0.0.17](https://github.com/Syynth/brink/compare/brink-format-v0.0.16...brink-format-v0.0.17) - 2026-09-12
 
 ### Added

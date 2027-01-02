@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.18](https://github.com/Syynth/brink/compare/brink-syntax-native-v0.0.17...brink-syntax-native-v0.0.18) - 2027-01-02
+
+### Added
+
+- *(syntax-native)* a flags item can have a value
+- *(native)* `\->` is an arrow in text
+
+### Fixed
+
+- *(syntax-native)* a declaration ends what was left open above it
+- only a space or a tab is spacing in a story's text
+- *(ide)* keep the space after a renamed variable in .brink
+- *(native)* end a tag at a divert
+- *(native)* keep the tags of a choice line
+- *(native)* a one-line `{…}` is part of its line, at its start too
+- *(native)* keep the space beside a `{…}`
+- *(syntax)* quoted text can have a `{…}` inside another one
+
+### Other
+
+- the .ink and .brink frontends become crates of their own
+- separate workspaces work in a nested git worktree
+- compile each crate's integration tests as one binary
+- bump the pinned toolchain to Rust 1.100.0
+- refresh the four stale fuzz-crate lockfiles
+- bump the pinned toolchain to Rust 1.99.0 ([#3620](https://github.com/Syynth/brink/pull/3620))
+
 ## [0.0.17](https://github.com/Syynth/brink/compare/brink-syntax-native-v0.0.16...brink-syntax-native-v0.0.17) - 2026-09-12
 
 ### Fixed
