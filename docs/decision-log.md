@@ -6802,6 +6802,14 @@
 - **WHAT:** brink still ends a tag after a `{…}` over several lines, and now warns about one (`E205`). It doesn't copy ink, which ends the tag at the first line of text inside the block. The maintainer's call.
 - **WHY:** When another branch runs, ink's tag never ends and takes in the rest of the story, so copying ink would lose text. No story in `tests/` had such a block.
 
+## The next knot or declaration ends what was left open above it (#3942)
+- **WHEN:** 2027-01-02
+- **PROJECT:** brink
+- **SYSTEM:** brink-syntax, brink-syntax-native
+- **SCOPE:** moderate
+- **WHAT:** In `.ink`, the header of a knot or stitch at the start of a line ends every `{…}`, string and bracket that is still open. A missing `}` is always an error, at the `{`. In `.brink`, a file that has a closing `}`, `)`, `]` or `>` missing is parsed a second time by its indentation: a declaration that is indented no further than an item comes after that item, and a `}` level with a declaration closes that declaration. A file without such an error reads the same however it is indented.
+- **WHY:** While someone types `{x:`, every knot below it was gone from the outline, from completion and for the other files. ink refuses a header in a block, so no story depends on reading it as text. In `.brink` a flow can have flows in it, so a declaration alone doesn't say what it closes. Going by the indentation in every file was rejected, because `.brink` doesn't give it a meaning.
+
 ## brink can write ink JSON, as an experiment and for strict ink only
 - **WHEN:** 2027-01-02
 - **PROJECT:** brink

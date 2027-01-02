@@ -5,6 +5,7 @@ mod midline_comment;
 mod multiline;
 mod nested_branch;
 mod sequence;
+mod unclosed;
 mod uniformity;
 
 use super::{check, check_lossless};

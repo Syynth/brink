@@ -1486,16 +1486,16 @@ fn module_decl_missing_closing_brace_recovers_via_block_eof() {
     //
     // What this test actually documents: an unterminated body.
     // `super::block::block(p)` opens its `BLOCK` node, the item loop runs
-    // out of input before finding `R_BRACE`, and `p.expect(R_BRACE)`
-    // records exactly one error — "expected R_BRACE, found EOF" — then
+    // out of input before finding `R_BRACE`, and `p.close(R_BRACE, open)`
+    // records exactly one error — "this `{` is never closed" — then
     // the `BLOCK` node still closes best-effort so `module_decl` still
     // finishes.
     let src = "module inner {\n  var x = 1\n";
     let p = assert_lossless(src);
     assert_eq!(p.errors().len(), 1, "errors: {:?}", p.errors());
     assert!(
-        p.errors()[0].message.contains("R_BRACE") && p.errors()[0].message.contains("EOF"),
-        "expected the block's missing-R_BRACE-at-EOF error, got: {:?}",
+        p.errors()[0].message.contains("`{` is never closed"),
+        "expected the error of the open block, got: {:?}",
         p.errors()
     );
     let decl: ast::ModuleDecl = find_child(&p.syntax()).expect("module decl still recovers");

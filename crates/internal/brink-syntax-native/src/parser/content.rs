@@ -99,9 +99,9 @@ fn at_content_label(p: &Parser<'_, '_>) -> bool {
 /// grammar rule, two call sites.
 pub(crate) fn label(p: &mut Parser<'_, '_>) {
     p.start_node(LABEL);
-    p.expect(L_PAREN);
+    let open = p.open(L_PAREN);
     p.expect(IDENT);
-    p.expect(R_PAREN);
+    p.close(R_PAREN, open);
     p.finish_node();
 }
 
@@ -366,9 +366,9 @@ fn raw_trivia_offset(p: &Parser<'_, '_>) -> usize {
 pub(crate) fn interpolation(p: &mut Parser<'_, '_>) {
     p.start_node(INTERPOLATION);
     if p.enter_depth() {
-        p.expect(L_BRACE);
+        let open = p.open(L_BRACE);
         super::expr::expression(p);
-        p.expect(R_BRACE);
+        p.close(R_BRACE, open);
         p.exit_depth();
     } else {
         p.expect(L_BRACE);

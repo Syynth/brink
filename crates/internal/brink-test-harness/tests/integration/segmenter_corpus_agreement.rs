@@ -2,8 +2,8 @@
 //! (issue #3084, `docs/per-knot-incremental-lowering-spec.md` §3 step 1).
 //!
 //! `brink_syntax::segment_file` re-derives the parser's dispatch rule from
-//! the raw token stream — line-start detection, trivia skipping, brace
-//! depth, `at_knot`/`at_stitch` lookahead. Any divergence between the two
+//! the raw token stream — line-start detection, trivia skipping,
+//! `at_knot`/`at_stitch` lookahead. Any divergence between the two
 //! is a future byte-identity break for per-segment lowering, so this
 //! sweep pins them against each other over every `.ink` file in
 //! `tests/tier{1,2,3}`, `tests/tests_github`, and `tests/tests_patched`:

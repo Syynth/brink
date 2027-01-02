@@ -145,18 +145,16 @@ fn eq_eq_inside_a_prose_line_does_not_split() {
 }
 
 #[test]
-fn multiline_block_lines_are_not_dispatch_points() {
-    // The parser consumes a `{ … }` multiline block inside one statement
-    // and its inner loops do not break on knot headers — a header-shaped
-    // line inside the braces must not split.
-    let src = "== alpha ==\n{ x:\n== not_a_knot ==\n- else:\nother\n}\n== beta ==\nBody.\n";
+fn a_header_in_a_block_splits() {
+    // ink has no header in a `{…}`, so its `}` is missing (#3942).
+    let src = "== alpha ==\n{ x:\nyes\n== beta ==\nBody.\n";
     let segs = segment_file(src);
     assert_tiles(src, &segs);
     assert_eq!(
         kinds(&segs),
         vec![SegmentKind::Header, SegmentKind::Knot, SegmentKind::Knot]
     );
-    assert!(seg_text(src, &segs[1]).contains("not_a_knot"));
+    assert_eq!(seg_text(src, &segs[1]), "== alpha ==\n{ x:\nyes\n");
     assert_eq!(seg_text(src, &segs[2]), "== beta ==\nBody.\n");
 }
 
@@ -197,11 +195,13 @@ fn parity_with_parser_on_tricky_fixtures() {
         "Intro.\n/* commented out\n== ghost ==\nnot real */\n== alpha ==\nBody.\n",
         "== alpha ==\nBody.\n/* never closed\n== ghost ==\nmore\n",
         "The score == high today.\n== alpha ==\nBody with x == y in it.\n",
-        "== alpha ==\n{ x:\n== not_a_knot ==\n- else:\nother\n}\n== beta ==\nBody.\n",
+        "== alpha ==\n{ x:\n== gamma ==\n- else:\nother\n}\n== beta ==\nBody.\n",
+        "{ x:\nyes\n= gamma\nno\n}\n== beta ==\n{ x:\n= delta\n}\n",
+        "{ x:\n/// About gamma.\n== gamma ==\nno\n",
         "=> somewhere\n= = odd\n= lobby\nContent.\n",
         "Intro.\n=== function add(a, b) ===\n~ return a + b\n",
         "  == indented ==\nBody.\n",
-        "{ x:\n== swallowed ==\n", // unterminated multiline block
+        "{ x:\n== gamma ==\n", // unterminated multiline block
     ];
     for src in fixtures {
         let mine: Vec<(SegmentKind, u32)> = segment_file(src)

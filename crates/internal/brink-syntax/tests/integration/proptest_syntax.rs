@@ -1145,7 +1145,9 @@ proptest! {
 
 /// Lines and knots with `"`s wherever it matters whether one is text.
 fn arb_quoted_lines() -> impl Strategy<Value = String> {
-    let start = prop::sample::select(vec!["", "", "* a ", "- ", "{x:\n", "{x|"]);
+    let start = prop::sample::select(vec![
+        "", "", "* a ", "- ", "{x:\n", "{x|", "{\n- x: ", "~ f(",
+    ]);
     let piece = prop::sample::select(vec![
         "\"",
         "\"",
@@ -1174,7 +1176,7 @@ fn arb_quoted_lines() -> impl Strategy<Value = String> {
         " -> k(\"}\")",
         " #t \"{x}",
     ]);
-    let close = prop::sample::select(vec!["\n", "\n}\n", "}\n"]);
+    let close = prop::sample::select(vec!["\n", "\n}\n", "}\n", "\n"]);
     let next = prop::sample::select(vec!["", "", "\n=== k ===\n", "= s\n", "~ y = \"{x}\"\n"]);
     let line = (start, prop::collection::vec(piece, 0..5), end, close, next).prop_map(
         |(start, pieces, end, close, next)| {
@@ -1201,15 +1203,10 @@ proptest! {
     }
 
     /// Files are cut into knots without parsing them, which has to find the
-    /// knots the parser does. An unclosed `{` hides knots from it that the
-    /// parser recovers, so this is only about files without errors.
+    /// knots the parser does, also if a `}` is missing.
     #[test]
     fn quoted_lines_segment_as_parsed(input in arb_quoted_lines()) {
-        let parse = parse(&input);
-        if !parse.errors().is_empty() {
-            return Ok(());
-        }
-        let root = parse.syntax();
+        let root = parse(&input).syntax();
         let parsed: Vec<_> = root
             .children()
             .filter(|node| matches!(node.kind(), SyntaxKind::KNOT_DEF | SyntaxKind::STITCH_DEF))

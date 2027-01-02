@@ -14,9 +14,9 @@ mod types;
 use std::collections::HashMap;
 
 use crate::SyntaxKind::{
-    self, BLOCK_COMMENT, COLON, COMMA, EOF, ERROR, FLOAT, IDENT, INTEGER, KW_AND, KW_CYCLE,
-    KW_DONE, KW_END, KW_EXTERNAL, KW_FALSE, KW_HAS, KW_HASNT, KW_IMPORT, KW_INCLUDE, KW_MOD,
-    KW_ONCE, KW_OR, KW_REF, KW_SHUFFLE, KW_STOPPING, KW_TODO, KW_TRUE, L_BRACE, L_PAREN,
+    self, BLOCK_COMMENT, COLON, COMMA, EOF, EQ, EQ_EQ, ERROR, FLOAT, GT, IDENT, INTEGER, KW_AND,
+    KW_CYCLE, KW_DONE, KW_END, KW_EXTERNAL, KW_FALSE, KW_HAS, KW_HASNT, KW_IMPORT, KW_INCLUDE,
+    KW_MOD, KW_ONCE, KW_OR, KW_REF, KW_SHUFFLE, KW_STOPPING, KW_TODO, KW_TRUE, L_BRACE, L_PAREN,
     LINE_COMMENT, NEWLINE, PIPE, QUOTE, R_BRACE, R_PAREN,
 };
 // `IDENT` above is also used by `at_kw_text`/`nth_text` (soft-keyword lookup).
@@ -110,6 +110,14 @@ pub(crate) struct Parser<'t, 'c> {
     tokens: Vec<Token<'t>>,
     /// The indices in `tokens` that aren't trivia, so `nth(n)` is O(1).
     non_trivia: Vec<usize>,
+    /// The indices in `tokens` of each `==` and `=` that starts the header of
+    /// a knot or a stitch.
+    headers: Vec<usize>,
+    /// Whether the next header and all after it is hidden, see
+    /// [`Parser::up_to_header`].
+    hide_next_header: bool,
+    /// Tokens before this index in `tokens` are hidden.
+    end: usize,
     /// Byte offset of the current token.
     offset: usize,
     /// How many tokens were taken so far.
@@ -199,6 +207,9 @@ impl<'t, 'c> Parser<'t, 'c> {
             source,
             tokens: Vec::new(),
             non_trivia: Vec::new(),
+            headers: Vec::new(),
+            hide_next_header: false,
+            end: 0,
             offset: 0,
             pos: 0,
             mode: Mode::default(),
@@ -215,6 +226,7 @@ impl<'t, 'c> Parser<'t, 'c> {
     /// Put `tokens` before the ones still to be parsed.
     fn push_front(&mut self, tokens: &[(SyntaxKind, &'t str)]) {
         let brace_scan = Self::build_brace_scan(tokens);
+        let old = self.tokens.len();
         self.tokens.reserve(tokens.len());
         for (&(kind, text), &brace_scan) in tokens.iter().zip(&brace_scan).rev() {
             if !kind.is_trivia() {
@@ -227,10 +239,81 @@ impl<'t, 'c> Parser<'t, 'c> {
                 brace_scan,
             });
         }
+        self.find_headers(old);
+    }
+
+    /// Find the headers in `tokens` from the index `first` on.
+    fn find_headers(&mut self, first: usize) {
+        // The one before it is next to a token that changed.
+        let start = self.non_trivia.partition_point(|&i| i < first);
+        let start = start.saturating_sub(1);
+        let changed = self.non_trivia.get(start).copied().unwrap_or(first);
+        while self.headers.last().is_some_and(|&header| header >= changed) {
+            self.headers.pop();
+        }
+        let kind = |i: usize| {
+            let token = self.non_trivia.get(i).and_then(|&i| self.tokens.get(i));
+            token.map_or(EOF, |token| token.kind)
+        };
+        for i in start..self.non_trivia.len() {
+            let is_header = match kind(i) {
+                EQ_EQ => true,
+                EQ => !matches!(i.checked_sub(1).map_or(EOF, kind), EQ | GT),
+                _ => false,
+            };
+            let starts_file = i + 1 == self.non_trivia.len() && self.offset == 0;
+            if is_header && (starts_file || kind(i + 1) == NEWLINE) {
+                self.headers.push(self.non_trivia[i]);
+            }
+        }
+        self.hide_header();
+    }
+
+    /// Whether the current token starts a header. A `==` further on in a line
+    /// doesn't, even if what came before it ended early.
+    fn at_header(&self) -> bool {
+        let next = self
+            .headers
+            .iter()
+            .rev()
+            .find(|&&it| it < self.tokens.len());
+        next.is_some() && next == self.non_trivia.last()
+    }
+
+    fn hide_header(&mut self) {
+        while self
+            .headers
+            .last()
+            .is_some_and(|&header| header >= self.tokens.len())
+        {
+            self.headers.pop();
+        }
+        let header = self.headers.last().filter(|_| self.hide_next_header);
+        self.end = header.map_or(0, |header| header + 1);
+    }
+
+    /// Parse something that can't have the header of a knot or a stitch in it,
+    /// such as a line. It sees the end of the file where the next one starts,
+    /// so that a missing `}` or `)` doesn't take in the rest of the file
+    /// (#3942).
+    fn up_to_header(&mut self, rule: impl FnOnce(&mut Self)) {
+        self.hide_next_header = true;
+        self.hide_header();
+        rule(self);
+        self.hide_next_header = false;
+        self.end = 0;
+    }
+
+    /// Remove the current token, unless it's hidden.
+    fn pop_front(&mut self) -> Option<Token<'t>> {
+        if self.at_eof() {
+            return None;
+        }
+        self.pop_any()
     }
 
     /// Remove the current token.
-    fn pop_front(&mut self) -> Option<Token<'t>> {
+    fn pop_any(&mut self) -> Option<Token<'t>> {
         let token = self.tokens.pop()?;
         if self.non_trivia.last() == Some(&self.tokens.len()) {
             self.non_trivia.pop();
@@ -411,7 +494,8 @@ impl<'t, 'c> Parser<'t, 'c> {
 
     fn nth_token(&self, n: usize) -> Option<&Token<'t>> {
         let index = self.non_trivia.len().checked_sub(n + 1)?;
-        self.tokens.get(self.non_trivia[index])
+        let index = self.non_trivia[index];
+        self.tokens.get(index).filter(|_| index >= self.end)
     }
 
     /// Lookahead by `n` tokens WITHOUT skipping trivia.
@@ -419,6 +503,7 @@ impl<'t, 'c> Parser<'t, 'c> {
         self.tokens
             .len()
             .checked_sub(n + 1)
+            .filter(|&index| index >= self.end)
             .map_or(EOF, |index| self.tokens[index].kind)
     }
 
@@ -445,7 +530,12 @@ impl<'t, 'c> Parser<'t, 'c> {
 
     /// Returns `true` if we're at end-of-file.
     fn at_eof(&self) -> bool {
-        self.tokens.is_empty()
+        self.tokens.len() <= self.end
+    }
+
+    /// The tokens still to be parsed, in order, without the hidden ones.
+    fn rest(&self) -> impl Iterator<Item = &Token<'t>> {
+        self.tokens.iter().skip(self.end).rev()
     }
 
     /// Current position in the token stream (for loop-progress checks).
@@ -467,7 +557,7 @@ impl<'t, 'c> Parser<'t, 'c> {
         let mut has_colon = false;
         let mut depth = 0u32;
         let mut len = 0;
-        for token in self.tokens.iter().rev() {
+        for token in self.rest() {
             match token.kind {
                 NEWLINE | R_BRACE if depth == 0 => break,
                 COLON if depth == 0 => has_colon = true,
@@ -484,6 +574,9 @@ impl<'t, 'c> Parser<'t, 'c> {
                 source: self.source,
                 tokens,
                 non_trivia,
+                headers: Vec::new(),
+                hide_next_header: false,
+                end: 0,
                 offset: self.offset,
                 pos: self.pos,
                 mode: self.mode.clone(),
@@ -563,7 +656,7 @@ impl<'t, 'c> Parser<'t, 'c> {
         while new.pos() != old_pos || (*new.mode() != old_mode && old_pos < self.source.len()) {
             if new.pos() <= old_pos {
                 new.step();
-            } else if let Some(token) = self.pop_front() {
+            } else if let Some(token) = self.pop_any() {
                 old_pos += token.text.len();
                 old_mode.advance(token.kind);
             }
@@ -615,7 +708,7 @@ impl<'t, 'c> Parser<'t, 'c> {
         let mut mode = self.mode.clone();
         let (mut braces, mut parens) = (0u32, 0u32);
         let mut previous = L_BRACE;
-        for token in self.tokens.iter().rev() {
+        for token in self.rest() {
             // `and` and the like aren't a value, so a string can follow.
             let kind = token.lexed;
             if kind.is_trivia() {
@@ -784,13 +877,16 @@ impl<'t, 'c> Parser<'t, 'c> {
 
     /// Record a parse error at the current position.
     fn error(&mut self, message: String) {
-        let start = self.offset;
-        let len = self.tokens.last().map_or(0, |token| token.text.len());
-        let start = rowan::TextSize::from(u32::try_from(start).unwrap_or(u32::MAX));
-        let len = rowan::TextSize::from(u32::try_from(len).unwrap_or(u32::MAX));
+        let token = self.tokens.last().map_or("", |token| token.text);
+        self.error_at(self.offset, token, message);
+    }
+
+    /// Record a parse error at `token`, which starts at `offset`.
+    fn error_at(&mut self, offset: usize, token: &str, message: String) {
+        let start = rowan::TextSize::from(u32::try_from(offset).unwrap_or(u32::MAX));
         self.errors.push(ParseError {
             message,
-            range: rowan::TextRange::at(start, len),
+            range: rowan::TextRange::at(start, rowan::TextSize::of(token)),
         });
     }
 
