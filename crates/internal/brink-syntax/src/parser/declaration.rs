@@ -8,6 +8,7 @@ use crate::SyntaxKind::{
 
 use super::Parser;
 use super::expression::skip_balanced;
+use super::logic::leftover;
 use super::types::{at_type_annotation, type_annotation, type_expr};
 
 /// Parse `INCLUDE filepath\n`.
@@ -49,6 +50,15 @@ pub(crate) fn include_statement(p: &mut Parser<'_, '_>) {
     p.finish_node();
 }
 
+/// The end of a declaration's line. `errors` is as in [`leftover`].
+fn end_of_line(p: &mut Parser<'_, '_>, in_branch: bool, errors: usize) {
+    p.skip_ws();
+    leftover(p, in_branch, errors, "declaration");
+    if p.at(NEWLINE) {
+        p.bump();
+    }
+}
+
 /// Parse an `IMPORT` statement (M-2, docs/modules-spec.md §2), both forms:
 ///
 /// ```text
@@ -73,7 +83,8 @@ pub(crate) fn include_statement(p: &mut Parser<'_, '_>) {
 /// qualified form (`IMPORT mod`) is like `VAR`/`CONST`/`LIST` below: the
 /// module name is a bare identifier, so it fuses with `IMPORT` into one
 /// token with zero whitespace and the zero-ws case can't be driven there.
-pub(crate) fn import_statement(p: &mut Parser<'_, '_>) {
+fn import_statement(p: &mut Parser<'_, '_>, in_branch: bool) {
+    let errors = p.errors.len();
     p.start_node(IMPORT_STMT);
     p.bump_keyword(); // KW_IMPORT
     p.skip_ws();
@@ -94,9 +105,7 @@ pub(crate) fn import_statement(p: &mut Parser<'_, '_>) {
         import_module(p);
     }
 
-    if p.at(NEWLINE) {
-        p.bump();
-    }
+    end_of_line(p, in_branch, errors);
     p.finish_node();
 }
 
@@ -169,7 +178,8 @@ fn import_module(p: &mut Parser<'_, '_>) {
 /// zero-or-more policy rather than an artifact of what's reachable; the
 /// fusion itself is pinned by `external_no_whitespace_keyword_fuses` in
 /// `tests/declaration/cst.rs`.
-pub(crate) fn external_declaration(p: &mut Parser<'_, '_>) {
+fn external_declaration(p: &mut Parser<'_, '_>, in_branch: bool) {
+    let errors = p.errors.len();
     p.start_node(EXTERNAL_DECL);
     p.bump_keyword(); // KW_EXTERNAL
     p.skip_ws();
@@ -189,10 +199,7 @@ pub(crate) fn external_declaration(p: &mut Parser<'_, '_>) {
 
     p.skip_ws();
     p.expect(R_PAREN);
-    p.skip_ws();
-    if p.at(NEWLINE) {
-        p.bump();
-    }
+    end_of_line(p, in_branch, errors);
     p.finish_node();
 }
 
@@ -229,7 +236,8 @@ fn function_param_list(p: &mut Parser<'_, '_>) {
 /// identifier-character loop, so `VARx` lexes as one `IDENT` token, never
 /// `KW_VAR` + `IDENT` — pinned by `var_no_whitespace_keyword_fuses` in
 /// `tests/declaration/cst.rs`.
-pub(crate) fn var_declaration(p: &mut Parser<'_, '_>) {
+fn var_declaration(p: &mut Parser<'_, '_>, in_branch: bool) {
+    let errors = p.errors.len();
     p.start_node(VAR_DECL);
     p.bump(); // KW_VAR
     p.skip_ws();
@@ -245,9 +253,7 @@ pub(crate) fn var_declaration(p: &mut Parser<'_, '_>) {
     p.expect(EQ);
     p.skip_ws();
     super::expression::expression(p);
-    if p.at(NEWLINE) {
-        p.bump();
-    }
+    end_of_line(p, in_branch, errors);
     p.finish_node();
 }
 
@@ -265,7 +271,8 @@ pub(crate) fn var_declaration(p: &mut Parser<'_, '_>) {
 /// identifier-character loop, so `CONSTx` lexes as one `IDENT` token, never
 /// `KW_CONST` + `IDENT` — pinned by `const_no_whitespace_keyword_fuses` in
 /// `tests/declaration/cst.rs`.
-pub(crate) fn const_declaration(p: &mut Parser<'_, '_>) {
+fn const_declaration(p: &mut Parser<'_, '_>, in_branch: bool) {
+    let errors = p.errors.len();
     p.start_node(CONST_DECL);
     p.bump(); // KW_CONST
     p.skip_ws();
@@ -281,9 +288,7 @@ pub(crate) fn const_declaration(p: &mut Parser<'_, '_>) {
     p.expect(EQ);
     p.skip_ws();
     super::expression::expression(p);
-    if p.at(NEWLINE) {
-        p.bump();
-    }
+    end_of_line(p, in_branch, errors);
     p.finish_node();
 }
 
@@ -309,7 +314,8 @@ pub(crate) fn const_declaration(p: &mut Parser<'_, '_>) {
 /// identifier-character loop, so `LISTx` lexes as one `IDENT` token, never
 /// `KW_LIST` + `IDENT` — pinned by `list_no_whitespace_keyword_fuses` in
 /// `tests/declaration/cst.rs`.
-pub(crate) fn list_declaration(p: &mut Parser<'_, '_>) {
+fn list_declaration(p: &mut Parser<'_, '_>, in_branch: bool) {
+    let errors = p.errors.len();
     p.start_node(LIST_DECL);
     p.bump(); // KW_LIST
     p.skip_ws();
@@ -320,10 +326,7 @@ pub(crate) fn list_declaration(p: &mut Parser<'_, '_>) {
     p.expect(EQ);
     skip_line_breaks(p);
     list_definition(p);
-    p.skip_ws();
-    if p.at(NEWLINE) {
-        p.bump();
-    }
+    end_of_line(p, in_branch, errors);
     p.finish_node();
 }
 
@@ -405,6 +408,7 @@ fn list_member_value(p: &mut Parser<'_, '_>) {
 /// struct_field_decl = { IDENT ~ ":" ~ type_expr }
 /// ```
 pub(crate) fn struct_declaration(p: &mut Parser<'_, '_>) {
+    let errors = p.errors.len();
     p.start_node(STRUCT_DECL);
     p.bump(); // "STRUCT" (IDENT, contextual — see `at_struct_decl`)
     p.skip_ws();
@@ -442,10 +446,7 @@ pub(crate) fn struct_declaration(p: &mut Parser<'_, '_>) {
     skip_line_breaks(p);
     p.expect(R_BRACE);
     p.depth -= 1;
-    p.skip_ws();
-    if p.at(NEWLINE) {
-        p.bump();
-    }
+    end_of_line(p, false, errors);
     p.finish_node();
 }
 
@@ -513,15 +514,16 @@ pub(crate) fn at_inline_declaration(p: &Parser<'_, '_>) -> bool {
     )
 }
 
-/// Dispatch to the correct declaration parser.
-pub(crate) fn declaration(p: &mut Parser<'_, '_>) {
+/// Dispatch to the correct declaration parser. `in_branch` is whether it's in
+/// a `{…}`, whose `}` can be on the same line.
+pub(crate) fn declaration(p: &mut Parser<'_, '_>, in_branch: bool) {
     match p.keyword() {
         KW_INCLUDE => include_statement(p),
-        KW_IMPORT => import_statement(p),
-        KW_EXTERNAL => external_declaration(p),
-        KW_VAR => var_declaration(p),
-        KW_CONST => const_declaration(p),
-        KW_LIST => list_declaration(p),
+        KW_IMPORT => import_statement(p, in_branch),
+        KW_EXTERNAL => external_declaration(p, in_branch),
+        KW_VAR => var_declaration(p, in_branch),
+        KW_CONST => const_declaration(p, in_branch),
+        KW_LIST => list_declaration(p, in_branch),
         _ => {
             p.error("expected declaration".into());
         }

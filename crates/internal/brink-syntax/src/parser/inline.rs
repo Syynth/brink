@@ -459,7 +459,7 @@ fn branchless_cond_body(p: &mut Parser<'_, '_>) {
                 at_line_start = true;
             }
             _ if at_line_start && super::declaration::at_inline_declaration(p) => {
-                super::declaration::declaration(p);
+                super::declaration::declaration(p, true);
                 p.skip_ws();
                 at_line_start = true;
             }
@@ -619,7 +619,7 @@ fn multiline_branch_body(p: &mut Parser<'_, '_>) {
                 at_line_start = true;
             }
             _ if at_line_start && super::declaration::at_inline_declaration(p) => {
-                super::declaration::declaration(p);
+                super::declaration::declaration(p, true);
                 at_line_start = true;
             }
             TILDE if at_line_start => {

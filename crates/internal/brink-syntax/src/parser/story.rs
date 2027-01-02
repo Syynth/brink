@@ -43,7 +43,7 @@ fn top_level_statement(p: &mut Parser<'_, '_>) {
 
 fn declaration_or_line(p: &mut Parser<'_, '_>) {
     if super::declaration::at_declaration(p) {
-        super::declaration::declaration(p);
+        super::declaration::declaration(p, false);
         return;
     }
     // TM-4b (docs/typed-mode-spec.md §6): `STRUCT Name = #{ … }` is a

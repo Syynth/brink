@@ -1,5 +1,6 @@
 mod cst;
 
+use super::logic::errors_and_text;
 use super::{check, check_lossless};
 use crate::parse;
 
@@ -169,4 +170,34 @@ fn struct_word_without_decl_shape_is_content() {
 fn insta_struct_decl_multiline() {
     let p = parse("STRUCT Point = #{\n    x: float,\n    y: float,\n}\n");
     insta::assert_snapshot!(format!("{:#?}", p.syntax()));
+}
+
+#[test]
+fn leftover_after_a_declaration_is_an_error_and_not_text() {
+    for line in [
+        "VAR x = 1 foo",
+        "VAR x = 1 = 2",
+        "VAR x = 1 -> k",
+        "VAR x = \"a\" = k",
+        "CONST c = 1 foo",
+        "LIST L = A foo",
+        "LIST L = (A = 1) = 2",
+        "LIST L = A == k",
+        "EXTERNAL f(a) foo",
+        "EXTERNAL f(a) == foo",
+        "STRUCT P = #{x: int} foo",
+        "IMPORT town foo",
+    ] {
+        let (errors, text) = errors_and_text(&format!("{line}\nnext\n"));
+        let expected = "expected end of line after this declaration";
+        assert_eq!(errors, [expected], "{line}");
+        assert_eq!(text, "next", "{line}");
+    }
+}
+
+#[test]
+fn a_declaration_ends_at_a_comment_or_the_end_of_its_block() {
+    check("VAR x = 1 // one\nLIST L = A /* b */\nEXTERNAL f() // c\n");
+    check("{x:\n  VAR y = 1 }\nnext\n");
+    check("{x:\n  - 1: LIST L = A, B }\nnext\n");
 }

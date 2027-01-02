@@ -165,7 +165,7 @@ fn knot_body(p: &mut Parser<'_, '_>) {
         if at_stitch(p) {
             stitch_definition(p);
         } else if super::declaration::at_inline_declaration(p) {
-            p.up_to_header(super::declaration::declaration);
+            p.up_to_header(|p| super::declaration::declaration(p, false));
         } else {
             p.up_to_header(super::story::line);
         }
@@ -270,7 +270,7 @@ fn stitch_body(p: &mut Parser<'_, '_>) {
         }
         let before = p.pos();
         if super::declaration::at_inline_declaration(p) {
-            p.up_to_header(super::declaration::declaration);
+            p.up_to_header(|p| super::declaration::declaration(p, false));
         } else {
             p.up_to_header(super::story::line);
         }

@@ -24,7 +24,7 @@ pub(crate) fn logic_line(p: &mut Parser<'_, '_>, in_branch: bool) {
     if p.current() == L_BRACE {
         stmt_block(p);
         p.skip_ws();
-        leftover(p, in_branch, errors);
+        leftover(p, in_branch, errors, "`~` line");
         if p.at(NEWLINE) {
             p.bump();
         }
@@ -44,19 +44,20 @@ pub(crate) fn logic_line(p: &mut Parser<'_, '_>, in_branch: bool) {
     }
 
     p.skip_ws();
-    leftover(p, in_branch, errors);
+    leftover(p, in_branch, errors, "`~` line");
     if p.at(NEWLINE) {
         p.bump();
     }
     p.finish_node();
 }
 
-/// Anything still on the line after a `~` statement. It's an error, and its
-/// tokens stay out of the story's text: `~ x = 2 4` isn't a line with a `4`.
+/// Anything still on the line after a `~` statement or a declaration, which
+/// `what` names. It's an error, and its tokens stay out of the story's text:
+/// `~ x = 2 4` isn't a line with a `4`.
 ///
 /// `errors` is how many there were before this line. If the statement has one
 /// of its own, that's why it ended early, and a second wouldn't help.
-fn leftover(p: &mut Parser<'_, '_>, in_branch: bool, errors: usize) {
+pub(super) fn leftover(p: &mut Parser<'_, '_>, in_branch: bool, errors: usize, what: &str) {
     let ends = |p: &Parser<'_, '_>| {
         p.at_eof() || p.nth_raw(0) == NEWLINE || (in_branch && p.nth_raw(0) == R_BRACE)
     };
@@ -64,7 +65,7 @@ fn leftover(p: &mut Parser<'_, '_>, in_branch: bool, errors: usize) {
         return;
     }
     if p.errors.len() == errors {
-        p.error("expected end of line after this `~` line".into());
+        p.error(format!("expected end of line after this {what}"));
     }
     p.start_node(ERROR);
     while !ends(p) {
