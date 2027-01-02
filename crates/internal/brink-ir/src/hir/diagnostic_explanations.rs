@@ -898,4 +898,17 @@ includes `chapters/two.ink` with `INCLUDE chapters/two.ink`.",
         "An `INCLUDE` is replaced by the other file's contents. If that file includes this
 one again, there is no end to it. Each `INCLUDE` in the circle gets this error.",
     ),
+    (
+        DiagnosticCode::E204,
+        "A tag can hold a `{…}`, but ink and brink disagree about one that goes over
+several lines.
+
+brink ends the tag at the end of its line, after the block. ink ends it inside
+the block, at the end of the first line of text there. What follows is story
+text again. If another branch runs, ink's tag doesn't end at all, and the rest
+of the story goes into it.
+
+It is a `Warning`, overridable through `[lints]`: the story still compiles, and
+brink plays it in its own way.",
+    ),
 ];

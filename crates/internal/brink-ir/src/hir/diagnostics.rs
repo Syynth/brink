@@ -2148,6 +2148,9 @@ pub enum DiagnosticCode {
     E202,
     /// An `INCLUDE` of a file that includes this one, directly or not.
     E203,
+    /// A `{…}` over several lines inside an ink tag. ink ends the tag inside
+    /// the block, and brink after it (#3952).
+    E204,
 }
 
 impl DiagnosticCode {
@@ -2363,6 +2366,7 @@ impl DiagnosticCode {
         Self::E201,
         Self::E202,
         Self::E203,
+        Self::E204,
     ];
 
     /// The stable string representation (e.g., `"E001"`).
@@ -2575,6 +2579,7 @@ impl DiagnosticCode {
             Self::E201 => "E201",
             Self::E202 => "E202",
             Self::E203 => "E203",
+            Self::E204 => "E204",
         }
     }
 
@@ -2918,6 +2923,7 @@ impl DiagnosticCode {
             Self::E201 => "an `.ink` file can't include a `.brink` file",
             Self::E202 => "can't read the file this `INCLUDE` names",
             Self::E203 => "files that include each other",
+            Self::E204 => "a block over several lines inside a tag",
         }
     }
 
@@ -3006,7 +3012,9 @@ impl DiagnosticCode {
             // E198 (#1564): ink drops the text without a word.
             | Self::E198
             // E199 (#1564): so does it with an `INCLUDE` under a choice.
-            | Self::E199 => Severity::Warning,
+            | Self::E199
+            // E204 (#3952): brink plays it, but not as ink does.
+            | Self::E204 => Severity::Warning,
             // Issue #1674: the one code whose *default* is the `Info`
             // advisory tier rather than `Warning` — RULED "off or info by
             // default" (a single-shot project should not be nagged) while
@@ -3343,6 +3351,7 @@ impl DiagnosticCode {
             "E201" => Some(Self::E201),
             "E202" => Some(Self::E202),
             "E203" => Some(Self::E203),
+            "E204" => Some(Self::E204),
             _ => None,
         }
     }

@@ -2918,3 +2918,44 @@ fn ufcs_result_ty_is_not_derived_for_a_wrong_arity_desugar() {
         "expected E065 on `caller`'s return type (the arity gate must leave it Unknown), got: {diags:?}"
     );
 }
+
+// ─── A block inside a tag (E204, #3952) ──────────────────────────────
+
+#[test]
+fn e204_block_over_several_lines_inside_a_tag() {
+    let block = "{true:\n  q\n  }";
+    for story in [
+        format!("Hi #t {block} b\n-> END\n"),
+        format!("# t {block}\nHi\n-> END\n"),
+        format!("* Hi #t {block}\n- -> END\n"),
+        format!("* Hi [there #t {block}] you\n- -> END\n"),
+        format!("* Hi\n- Bye #t {block}\n-> END\n"),
+        format!("{{&a #t {block}|c}}\n-> END\n"),
+        format!("-> k\n== k\n# t {block}\nHi\n-> END\n"),
+    ] {
+        assert_warning_at(&story, default_options(), DiagnosticCode::E204, block);
+        let out = compile(&story, default_options()).expect("compiled above");
+        let count = out
+            .warnings
+            .iter()
+            .filter(|d| d.code == DiagnosticCode::E204)
+            .count();
+        assert_eq!(count, 1, "{story}");
+    }
+}
+
+#[test]
+fn a_tag_without_such_a_block_is_not_e204() {
+    for story in [
+        "Hi #t {true:q} b\n-> END\n",
+        "Hi #t {&q|r} b\n-> END\n",
+        "Hi {true:\n  q #t\n  } b\n-> END\n",
+        "Hi #t\n{true:\n  q\n}\n-> END\n",
+    ] {
+        let out = compile(story, default_options()).expect("compiles");
+        assert!(
+            out.warnings.iter().all(|d| d.code != DiagnosticCode::E204),
+            "{story}"
+        );
+    }
+}

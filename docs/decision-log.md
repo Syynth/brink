@@ -6793,3 +6793,11 @@
 - **SCOPE:** minor/local
 - **WHAT:** In `.ink`, the `}` of a `{…}` over several lines is level with the line that has the `{`. The branches (`- …`) are too if something follows the `{`, as in `{x:` or `{stopping:`, and one level deeper if the `{` stands alone. What belongs to a branch is one level deeper than the branch. Blocks that start on the line of a choice, a gather or other text follow the same rule. On a line that starts with a `-`, the branches are also one level deeper.
 - **WHY:** The `}` used to be as deep as the last branch's text, and a block in a choice's text got no indentation at all. Ink's own manual writes `{x:` and a lone `{` like this, and so do most of the ink stories from GitHub in `tests/`. Level with the `-` of their line, the branches would look like more gathers or branches of the outer block. None of those stories write it that way.
+
+## A multi-line block inside an ink tag gets a warning (#3952)
+- **WHEN:** 2027-01-02
+- **PROJECT:** brink
+- **SYSTEM:** brink-frontend-ink (`content/helpers.rs`)
+- **SCOPE:** minor/local
+- **WHAT:** brink still ends a tag after a `{…}` over several lines, and now warns about one (`E204`). It doesn't copy ink, which ends the tag at the first line of text inside the block. The maintainer's call.
+- **WHY:** When another branch runs, ink's tag never ends and takes in the rest of the story, so copying ink would lose text. No story in `tests/` had such a block.
