@@ -42,7 +42,7 @@ pub enum HostManifestError {
 /// beside the source tree, in a build-output folder. An absolute path is
 /// taken as written.
 #[must_use]
-pub fn host_manifest_path(config_path: &str, written: &str) -> String {
+pub fn resolve_config_path(config_path: &str, written: &str) -> String {
     if Path::new(written).is_absolute() {
         return written.to_owned();
     }
@@ -102,7 +102,7 @@ pub fn load_host_manifest(
     let Some(written) = config.host_manifest.as_deref() else {
         return Ok(None);
     };
-    let path = host_manifest_path(config_path, written);
+    let path = resolve_config_path(config_path, written);
     let text = read(&path).map_err(|reason| HostManifestError::Unreadable {
         config: config_path.to_owned(),
         path: path.clone(),
@@ -196,7 +196,7 @@ fn collect_unknown_keys(written: &Value, known: &Value, path: &str, unknown: &mu
 
 #[cfg(test)]
 mod tests {
-    use super::{host_manifest_path, load_host_manifest};
+    use super::{load_host_manifest, resolve_config_path};
 
     fn unknown(json: &str) -> Vec<String> {
         super::parse(json).expect("parses").1
@@ -289,29 +289,32 @@ mod tests {
     #[test]
     fn a_manifest_path_is_relative_to_its_brink_toml() {
         assert_eq!(
-            host_manifest_path("brink.toml", "build/host.json"),
+            resolve_config_path("brink.toml", "build/host.json"),
             "build/host.json"
         );
         assert_eq!(
-            host_manifest_path("game/brink.toml", "./host.json"),
+            resolve_config_path("game/brink.toml", "./host.json"),
             "game/host.json"
         );
         assert_eq!(
-            host_manifest_path("game/brink.toml", "../build/host.json"),
+            resolve_config_path("game/brink.toml", "../build/host.json"),
             "build/host.json"
         );
         assert_eq!(
-            host_manifest_path("brink.toml", "../build/host.json"),
+            resolve_config_path("brink.toml", "../build/host.json"),
             "../build/host.json",
             "climbing out of the tree is kept for a native mount to resolve"
         );
         assert_eq!(
-            host_manifest_path("/proj/ink/brink.toml", "../build/host.json"),
+            resolve_config_path("/proj/ink/brink.toml", "../build/host.json"),
             "/proj/build/host.json"
         );
-        assert_eq!(host_manifest_path("/brink.toml", "../../x.json"), "/x.json");
         assert_eq!(
-            host_manifest_path("brink.toml", "/abs/host.json"),
+            resolve_config_path("/brink.toml", "../../x.json"),
+            "/x.json"
+        );
+        assert_eq!(
+            resolve_config_path("brink.toml", "/abs/host.json"),
             "/abs/host.json"
         );
     }

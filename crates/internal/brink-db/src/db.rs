@@ -21,12 +21,13 @@ use crate::queries::{
     BrinkDatabase, CompileProduct, DefKey, KnotChunkKey, LirProduct, ProjectInput, ResolvedProject,
     SourceFile, analysis_query, call_site_diagnostics_query, call_site_metas_query,
     conventions_projection_query, diagnostics_query, effects_query, harvest_completion_index_query,
-    harvest_index_query, has_errors_query, include_graph_query, infer_body_query,
-    inferred_signature_query, ink_layout_query, is_source_file, lir_knot_chunk_query,
-    lir_prelude_decls_query, lir_query, local_signature_query, lowered_query, module_map_query,
-    parse_native_query, parse_query, per_file_diagnostics_query, resolutions_index_query,
-    resolve_query, signature_query, story_data_query, suppressions_query, symbol_index_query,
-    type_diagnostics_query, type_inference_query, ufcs_resolution_query, value_meta_query,
+    harvest_index_query, has_errors_query, include_graph_query, include_paths_query,
+    included_files_query, infer_body_query, inferred_signature_query, ink_layout_query,
+    is_source_file, lir_knot_chunk_query, lir_prelude_decls_query, lir_query,
+    local_signature_query, lowered_query, module_map_query, parse_native_query, parse_query,
+    per_file_diagnostics_query, resolutions_index_query, resolve_query, signature_query,
+    story_data_query, suppressions_query, symbol_index_query, type_diagnostics_query,
+    type_inference_query, ufcs_resolution_query, value_meta_query,
 };
 
 /// Stateful incremental project database.
@@ -198,11 +199,8 @@ impl ProjectDb {
         self.id_to_path.insert(id, path.to_string());
         self.files.insert(id, file);
 
-        // A reinstated `FileId` can be smaller than later-minted ids, so a
-        // plain push would break the list's `FileId` ordering — insert at
-        // the sorted position instead.
         let mut list = self.project.files(&self.salsa).clone();
-        let pos = list.partition_point(|f| f.file_id(&self.salsa).0 < id.0);
+        let pos = list.partition_point(|f| f.path(&self.salsa).as_str() < path);
         list.insert(pos, file);
         self.project.set_files(&mut self.salsa).to(list);
 
@@ -248,6 +246,55 @@ impl ProjectDb {
             if self.project.entry(&self.salsa) == Some(id) {
                 self.project.set_entry(&mut self.salsa).to(None);
             }
+        }
+    }
+
+    /// Keep the text of a file that isn't in the project, so that
+    /// [`include_paths`](Self::include_paths) can be asked about it. Nothing
+    /// else sees it, and [`set_file`](Self::set_file) can put it in the project.
+    pub(crate) fn park_file(&mut self, path: &str, source: String) {
+        if let Some(&file) = self.retired.get(path) {
+            if *file.text(&self.salsa) != source {
+                file.set_text(&mut self.salsa).to(source);
+            }
+            return;
+        }
+        let id = FileId(self.next_id);
+        self.next_id += 1;
+        let file = SourceFile::new(&self.salsa, id, path.to_string(), source);
+        self.retired.insert(path.to_string(), file);
+    }
+
+    /// The paths the `INCLUDE`s of a file name, as written, whether the file is
+    /// in the project or [parked](Self::park_file).
+    pub(crate) fn include_paths(&self, path: &str) -> &[String] {
+        let file = match self.path_to_id.get(path) {
+            Some(id) => self.files.get(id),
+            None => self.retired.get(path),
+        };
+        file.map_or(&[], |file| include_paths_query(&self.salsa, *file))
+    }
+
+    /// The path of every file that an `INCLUDE` in the project names, in the
+    /// project or not, with the files that name it.
+    pub(crate) fn included_files(&self) -> &BTreeMap<String, BTreeSet<FileId>> {
+        included_files_query(&self.salsa, self.project)
+    }
+
+    /// Whether the file's text can't be parsed without errors.
+    pub(crate) fn has_syntax_errors(&self, id: FileId) -> bool {
+        if self.is_native(id) {
+            self.parse_native(id)
+                .is_some_and(|p| !p.errors().is_empty())
+        } else {
+            self.parse(id).is_some_and(|p| !p.errors().is_empty())
+        }
+    }
+
+    /// Have no compile entry point.
+    pub(crate) fn clear_entry(&mut self) {
+        if self.project.entry(&self.salsa).is_some() {
+            self.project.set_entry(&mut self.salsa).to(None);
         }
     }
 
@@ -1646,8 +1693,8 @@ mod remove_readd_tests {
         let c = db.set_file("c.ink", "== kc ==\ntext\n".to_owned());
         assert_eq!(c, FileId(2));
 
-        // The project file list stays sorted by FileId even though the
-        // reinstated id (0) is smaller than the ids minted after it.
+        // `file_ids` is in `FileId` order even though the reinstated id (0) is
+        // smaller than the ids minted after it.
         let ids: Vec<FileId> = db.file_ids().collect();
         assert_eq!(ids, vec![a, b, c]);
         let meta_ids: Vec<FileId> = db
@@ -1656,6 +1703,49 @@ mod remove_readd_tests {
             .map(|(id, _, _)| id)
             .collect();
         assert_eq!(meta_ids, vec![a, b, c]);
+    }
+
+    fn db_with(files: [(&str, &str); 3]) -> ProjectDb {
+        let mut db = ProjectDb::new();
+        for (path, text) in files {
+            db.set_file(path, text.to_owned());
+        }
+        db
+    }
+
+    #[test]
+    fn the_order_of_adding_files_does_not_change_the_story() {
+        let mut files = [
+            ("a.brink", "pub flow a() {\n  A.\n  -> END\n}\n"),
+            ("b.brink", "pub flow b() {\n  B.\n  -> END\n}\n"),
+            ("main.brink", "flow main() {\n  Hi.\n  -> END\n}\n"),
+        ];
+        let story = |files| {
+            let mut db = db_with(files);
+            db.set_entry("main.brink");
+            db.story_data().and_then(|product| product.story.clone())
+        };
+        let expected = story(files);
+        assert!(expected.is_some());
+        files.reverse();
+        assert_eq!(story(files), expected);
+    }
+
+    #[test]
+    fn the_order_of_adding_files_does_not_change_the_module() {
+        let mut files = [
+            ("one.ink", "#@module(one)\nINCLUDE shop.ink\n"),
+            ("two.ink", "#@module(two)\nINCLUDE shop.ink\n"),
+            ("shop.ink", "=== shop ===\nClosed.\n-> END\n"),
+        ];
+        let module = |files| {
+            let db = db_with(files);
+            let shop = db.file_id("shop.ink").expect("just added");
+            db.module_map()[&shop].name.clone()
+        };
+        assert_eq!(module(files), "one");
+        files.reverse();
+        assert_eq!(module(files), "one");
     }
 
     #[test]

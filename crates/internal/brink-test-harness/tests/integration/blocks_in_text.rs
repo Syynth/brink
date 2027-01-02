@@ -6,13 +6,14 @@
 use std::sync::Arc;
 
 use brink_runtime::{DotNetRng, Step, Story};
+use brink_test_harness::corpus::compile_source_to_inkb;
 
 /// Plays the story, picking the first choice each time. Gives what it prints,
 /// and the text of every choice it offers.
-fn play(source: &str) -> (String, Vec<String>) {
-    let compiled = brink_compiler::compile("t.ink", |_| Ok(source.to_owned()));
-    assert!(compiled.is_ok(), "{source}: {compiled:?}");
-    let data = compiled.expect("just asserted above").data;
+fn play(file: &str, source: &str) -> (String, Vec<String>) {
+    let compiled = compile_source_to_inkb("blocks-in-text", file, source);
+    assert!(compiled.is_ok(), "{source}: {:?}", compiled.err());
+    let (data, _) = compiled.expect("just asserted above");
     let (program, lines) = brink_runtime::link(&data).expect("a compiled story links");
     let mut story = Story::<DotNetRng>::new(Arc::new(program), lines);
     let (mut text, mut choices) = (String::new(), Vec::new());
@@ -31,7 +32,7 @@ fn play(source: &str) -> (String, Vec<String>) {
 }
 
 fn plays(source: &str, text: &str, choices: &[&str]) {
-    let (printed, offered) = play(source);
+    let (printed, offered) = play("t.ink", source);
     assert_eq!(printed, text, "{source}");
     assert_eq!(offered, choices, "{source}");
 }
@@ -107,4 +108,107 @@ fn a_switch_can_be_on_the_turns_since_a_knot() {
         "C\n",
         &["C \nnow\n"],
     );
+}
+
+/// The text before the block used to move past the block's first break, and
+/// past whatever else the branch did before its first text (#3934).
+#[test]
+fn a_block_inside_an_inline_branch_keeps_its_lines() {
+    for (line, text) in [
+        ("{true:a {stopping:\n- y\n} b|c} d", "Hi a\ny\nb d\n"),
+        ("{&a {true:\n- y\n}|c}", "Hi a\ny\n"),
+        ("{true:{stopping:\n- y\n}|c} d", "Hi\ny\nd\n"),
+        ("{true:a {true:{true:\n- y\n} e|f} b|c}", "Hi a\ny\ne b\n"),
+        ("{true:a {false:\n- y\n} b|c} d", "Hi a b d\n"),
+        ("{true:a {stopping:\n- y\nz\n} b|c} d", "Hi a\ny\nz\nb d\n"),
+        // Nothing moves past what the branch prints first or last.
+        (
+            "{true:a {stopping:\n- {true:\nq\n}\nz\n} b|c} d",
+            "Hi a\nq\nz\nb d\n",
+        ),
+        ("{true:a {stopping:\n- ~ f()\n} b|c} d", "Hi a\nin f\nb d\n"),
+        (
+            "{true:a {stopping:\n- y\n-> t ->\n} b|c} d",
+            "Hi a\ny\nin t\nb d\n",
+        ),
+        ("{true:a {stopping:\n- y\n-> k\n} b|c} d", "Hi a\ny\nin k\n"),
+    ] {
+        plays(
+            &format!(
+                "Hi {line}\n-> END\n== t\nin t\n->->\n== k\nin k\n-> END\n\
+                 == function f\nin f\n~ return\n"
+            ),
+            text,
+            &[],
+        );
+    }
+}
+
+/// Each part of the line is worked out where it stands.
+#[test]
+fn values_around_a_block_inside_an_inline_branch_keep_their_order() {
+    plays(
+        "VAR n = 0\n{up()} {true:a {up()} {true:\n- y {up()}\n} {up()}|c} {up()}\n-> END\n\
+         == function up\n~ n++\n~ return n\n",
+        "1 a 2\ny 3\n4 5\n",
+        &[],
+    );
+}
+
+#[test]
+fn a_tag_after_a_block_inside_an_inline_branch_is_on_the_last_line() {
+    let compiled = brink_compiler::compile("t.ink", |_| {
+        Ok("Hi {true:a {stopping:\n- y #one\n} b|c} d #two\n-> END\n".to_owned())
+    })
+    .expect("the story compiles");
+    let (program, lines) = brink_runtime::link(&compiled.data).expect("a compiled story links");
+    let mut story = Story::<DotNetRng>::new(Arc::new(program), lines);
+    let steps = story.continue_maximally().expect("the story plays");
+    let printed: Vec<_> = steps
+        .iter()
+        .filter_map(|step| match step {
+            Step::Line(line) => Some((line.text.trim_end(), line.tags.join(","))),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        printed,
+        [
+            ("Hi a", String::new()),
+            ("y", "one".to_owned()),
+            ("b d", "two".to_owned())
+        ]
+    );
+}
+
+/// An arm over several lines starts on the line it is in, unlike ink's.
+#[test]
+fn a_line_of_brink_text_keeps_the_order_of_its_branch() {
+    for (line, text) in [
+        ("{if true {\ny\n}} b", "Hi y b\n"),
+        ("{if true {\ny\nz\n}} b", "Hi y\nz b\n"),
+        ("{if true {\n{if true: q}\nz\n}} b", "Hi q\nz b\n"),
+        ("{if true {\n~ f()\nz\n}} b", "Hi in f\nz b\n"),
+    ] {
+        let (printed, _) = play(
+            "main.brink",
+            &format!("fn f() {{\n> in f\n}}\nflow main() {{\nHi {line}\n-> END\n}}\n"),
+        );
+        assert_eq!(printed, text, "{line}");
+    }
+}
+
+/// Only a sequence's empty branch leaves the line whole. A condition's breaks
+/// it, as in ink.
+#[test]
+fn an_empty_branch_of_a_sequence_has_no_line_break() {
+    for (line, text) in [
+        ("{stopping:\n-\n- y\n} b", "Hi b\n"),
+        ("{cycle:\n- // nothing\n- y\n} b", "Hi b\n"),
+        ("{true:a {stopping:\n-\n} b|c} d", "Hi a b d\n"),
+        ("{true:\n- else: q\n} b", "Hi\nb\n"),
+        ("{\n- true:\n- else: q\n} b", "Hi\nb\n"),
+    ] {
+        plays(&format!("Hi {line}\n-> END\n"), text, &[]);
+    }
 }

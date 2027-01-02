@@ -31,8 +31,11 @@ impl LowerSequence for ast::SequenceWithAnnotation {
                         lower_branch_body(body.syntax(), scope, sink)
                     });
                     // Every branch on its own line starts with a line break,
-                    // as in a multi-line condition.
-                    body.stmts.insert(0, Stmt::EndOfLine);
+                    // as in a multi-line condition. Unlike there, an empty one
+                    // has none.
+                    if !body.stmts.is_empty() {
+                        body.stmts.insert(0, Stmt::EndOfLine);
+                    }
                     SequenceBranch { ptr, body }
                 })
                 .collect()

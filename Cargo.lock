@@ -2391,6 +2391,7 @@ dependencies = [
  "brink-source-tree",
  "brink-syntax",
  "brink-syntax-native",
+ "proptest",
  "rowan",
  "salsa",
  "serde",

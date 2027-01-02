@@ -718,22 +718,27 @@ fn resolved_dialect_json_in_tree(
         return Ok(None);
     };
     let text = brink_source_tree::SourceTree::read(tree, &config_key)?;
-    let (config, _warnings) = brink_project_config::parse_str_at(config_key.clone(), &text)?;
-    let Some(dialogue) = config.dialogue.as_ref() else {
+    let file = brink_environment::ConfigFile {
+        key: &config_key,
+        shown: &config_key,
+        text: &text,
+    };
+    let overrides = brink_environment::OptionOverrides {
+        host_manifest: brink_environment::ManifestSource::NotLoaded,
+        ..Default::default()
+    };
+    let settings = brink_environment::Settings::resolve(Some(file), &overrides, &|key| {
+        brink_source_tree::SourceTree::read(tree, key).map_err(|e| e.to_string())
+    });
+    if let Some(error) = settings.error {
+        return Err(error.into());
+    }
+    if let Some(message) = settings.dialogue_error {
+        return Err(format!("brink.toml [dialogue]: {message}").into());
+    }
+    let Some(dialect) = settings.dialogue else {
         return Ok(None);
     };
-    let config_dir = config_key.rfind('/').map(|i| config_key[..i].to_owned());
-    let read_file = |path: &str| -> Option<String> {
-        let candidates = match config_dir.as_deref() {
-            Some(d) => vec![format!("{d}/{path}"), path.to_owned()],
-            None => vec![path.to_owned()],
-        };
-        candidates
-            .iter()
-            .find_map(|key| brink_source_tree::SourceTree::read(tree, key).ok())
-    };
-    let dialect = brink_ide::dialect_config::resolve_dialogue_config(dialogue, &read_file)
-        .map_err(|message| format!("brink.toml [dialogue]: {message}"))?;
     Ok(Some(serde_json::to_string_pretty(&dialect)?))
 }
 

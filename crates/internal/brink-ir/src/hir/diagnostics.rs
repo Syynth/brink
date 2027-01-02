@@ -2144,6 +2144,11 @@ pub enum DiagnosticCode {
     /// include each other (ruled 2026-07-19); in a `.brink` file, an `INCLUDE`
     /// of anything is `E129`.
     E201,
+    /// An `INCLUDE` of a file that isn't there, or that is outside the
+    /// project's folder when the author hasn't allowed that.
+    E202,
+    /// An `INCLUDE` of a file that includes this one, directly or not.
+    E203,
 }
 
 impl DiagnosticCode {
@@ -2357,6 +2362,8 @@ impl DiagnosticCode {
         Self::E199,
         Self::E200,
         Self::E201,
+        Self::E202,
+        Self::E203,
     ];
 
     /// The stable string representation (e.g., `"E001"`).
@@ -2567,6 +2574,8 @@ impl DiagnosticCode {
             Self::E199 => "E199",
             Self::E200 => "E200",
             Self::E201 => "E201",
+            Self::E202 => "E202",
+            Self::E203 => "E203",
         }
     }
 
@@ -2908,6 +2917,8 @@ impl DiagnosticCode {
             Self::E199 => "`INCLUDE` under a choice",
             Self::E200 => "a whole number can be from -2147483648 to 2147483647",
             Self::E201 => "an `.ink` file can't include a `.brink` file",
+            Self::E202 => "can't read the file this `INCLUDE` names",
+            Self::E203 => "files that include each other",
         }
     }
 
@@ -3331,6 +3342,8 @@ impl DiagnosticCode {
             "E199" => Some(Self::E199),
             "E200" => Some(Self::E200),
             "E201" => Some(Self::E201),
+            "E202" => Some(Self::E202),
+            "E203" => Some(Self::E203),
             _ => None,
         }
     }

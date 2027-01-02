@@ -3042,6 +3042,27 @@ mod tests {
     }
 
     #[test]
+    fn a_name_from_an_included_file_needs_no_include() {
+        // `away.ink` declares `dup` too, and comes first.
+        let mut s = EditorSession::new();
+        s.update_file("away.ink", "=== dup ===\nn.\n-> END\n");
+        s.update_file("here.ink", "=== dup ===\nf.\n-> END\n");
+        let main = "INCLUDE here.ink\n=== start ===\n-> du\n";
+        s.update_file("main.ink", main);
+        assert!(s.set_active_file("main.ink"));
+
+        let offset = u32::try_from(main.find("-> du").expect("divert present") + 5)
+            .expect("offset fits u32");
+        let items: serde_json::Value =
+            serde_json::from_str(&s.completions(offset)).expect("valid completions JSON");
+        let items = items.as_array().expect("array");
+        let dup = items.iter().find(|item| item["name"] == "dup");
+        let dup = dup.expect("`dup` is offered");
+        assert_ne!(dup["out_of_scope"], true, "{dup:?}");
+        assert_eq!(dup["source_file"], serde_json::Value::Null, "{dup:?}");
+    }
+
+    #[test]
     fn completions_dedupe_out_of_scope_keeps_nearest() {
         // Two unreachable files both define `dup`. The nearer one (same dir as
         // the current file) wins deterministically; only one row survives.

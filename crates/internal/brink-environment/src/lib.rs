@@ -10,6 +10,7 @@
 //! and a reserved slot for external modules (#1093). Compiling one needs nothing
 //! else. `brink_compiler::project` makes it from files and compiles it.
 
+mod dialogue;
 mod environment;
 mod host_manifest;
 mod include_graph;
@@ -22,9 +23,10 @@ mod rules;
 mod settings;
 mod stdlib;
 
+pub use dialogue::resolve_dialogue_config;
 pub use environment::{ContentHash, ContentStore, EnvHash, Environment, ResolvedDep};
 pub use host_manifest::{
-    HostManifestError, LoadedHostManifest, host_manifest_path, load_host_manifest,
+    HostManifestError, LoadedHostManifest, load_host_manifest, resolve_config_path,
 };
 pub use include_graph::{IncludeGraph, main_files};
 pub use include_path::{compute_relative_path, resolve_include_path};

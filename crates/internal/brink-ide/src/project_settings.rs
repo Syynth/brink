@@ -98,9 +98,6 @@ impl IdeSession {
         };
         self.set_draft_globs(config.drafts.clone());
 
-        let mut warnings: Vec<String> = Vec::new();
-        self.apply_dialogue_config(config, config_dir, read_file, &mut warnings);
-
         let config_key = match config_dir {
             Some("") | None => brink_project_config::CONFIG_FILE_NAME.to_owned(),
             Some(dir) => format!("{dir}/{}", brink_project_config::CONFIG_FILE_NAME),
@@ -113,8 +110,19 @@ impl IdeSession {
             &OptionOverrides::default(),
             &|key| self.read_for_config(key, read_file),
         );
+        let mut warnings: Vec<String> = Vec::new();
+        if let Some(dialect) = settings.dialogue {
+            self.set_dialect_config(dialect.clone());
+            self.settings.dialogue = Some(dialect);
+        } else {
+            self.clear_dialect();
+        }
+        if let Some(message) = settings.dialogue_error {
+            warnings.push(format!("[dialogue]: {message}"));
+            self.settings.dialogue_error = Some(message);
+        }
         warnings.extend(settings.warnings.into_iter().map(|w| w.message));
-        self.settings.config_reads.extend(settings.host_manifest);
+        self.settings.config_reads = settings.reads;
         if let Some(error) = settings.error {
             // A session goes on without a manifest it can't load.
             let message = error.to_string();
@@ -146,45 +154,6 @@ impl IdeSession {
                     "it is not in the project".to_owned()
                 }
             })
-    }
-
-    /// `[dialogue]` (#3387, RULED): resolve and register — or, absent,
-    /// register NOTHING. "The project file wins": a mount-time embedder
-    /// option only ever fills in for a project that declares nothing.
-    fn apply_dialogue_config(
-        &mut self,
-        config: &ProjectConfig,
-        config_dir: Option<&str>,
-        extra: &dyn Fn(&str) -> Option<String>,
-        warnings: &mut Vec<String>,
-    ) {
-        let Some(dialogue) = config.dialogue.as_ref() else {
-            self.clear_dialect();
-            return;
-        };
-        let candidates = |path: &str| match config_dir {
-            Some("") | None => vec![path.to_owned()],
-            Some(dir) => vec![format!("{dir}/{path}"), path.to_owned()],
-        };
-        if let Some(file) = dialogue.file.as_deref() {
-            self.settings.config_reads = candidates(file);
-        }
-        let read_file = |path: &str| {
-            candidates(path)
-                .iter()
-                .find_map(|key| self.read_for_config(key, extra).ok())
-        };
-        match crate::dialect_config::resolve_dialogue_config(dialogue, &read_file) {
-            Ok(dialect) => {
-                self.set_dialect_config(dialect.clone());
-                self.settings.dialogue = Some(dialect);
-            }
-            Err(message) => {
-                warnings.push(format!("[dialogue]: {message}"));
-                self.clear_dialect();
-                self.settings.dialogue_error = Some(message);
-            }
-        }
     }
 
     /// Forget everything `brink.toml` had set, for a host whose file is gone

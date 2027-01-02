@@ -222,7 +222,7 @@ fn key_for(root: &Path, outside: &BTreeMap<PathBuf, String>, path: &Path) -> Opt
 }
 
 /// `path` with `.` and `..` resolved lexically — the way the config's own
-/// keys resolve (`host_manifest_path`), so `root/../build/x` and the
+/// keys resolve (`resolve_config_path`), so `root/../build/x` and the
 /// watcher's `build/x` meet.
 fn normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();

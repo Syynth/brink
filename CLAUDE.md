@@ -271,7 +271,7 @@ cd packages/brink-desktop/src-tauri && cargo test
 | Crate | Path | Purpose |
 |-------|------|---------|
 | `brink-syntax-native` | `crates/internal/brink-syntax-native/` | **The `.brink` lexer/parser/CST** — the native surface |
-| `brink-db` | `crates/internal/brink-db/` | Salsa query graph: the db-direct analysis road |
+| `brink-db` | `crates/internal/brink-db/` | Salsa query graph: the db-direct analysis road; `LiveProject`, the open project that every program is to use (`docs/live-project-plan.md`) |
 | `brink-source-info` | `crates/internal/brink-source-info/` | What the editor shows per line and token: colours, line roles, convention matches |
 | `brink-ide` | `crates/internal/brink-ide/` | IDE queries (hover, completion, symbols, folding, semantic tokens, explain-match) |
 | `brink-web` | `crates/brink-web/` | wasm bindings — `EditorSession`; hosts the **editor acceptance gate** |

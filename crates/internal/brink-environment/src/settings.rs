@@ -7,11 +7,12 @@
 
 use std::fmt;
 
-use brink_project_config::{ConfigError, ProjectConfig};
+use brink_ir::DialogueDialect;
+use brink_project_config::{ConfigError, DialogueConfig, ProjectConfig};
 
 use crate::{
-    AnalysisOptions, HostManifestError, ManifestSource, OptionOverrides, host_manifest_path,
-    load_host_manifest,
+    AnalysisOptions, HostManifestError, ManifestSource, OptionOverrides, load_host_manifest,
+    resolve_config_path, resolve_dialogue_config,
 };
 
 /// A `brink.toml` a program found and read.
@@ -35,6 +36,14 @@ pub struct Settings {
     /// The path of the manifest `[host] manifest` names, whether or not it
     /// could be loaded.
     pub host_manifest: Option<String>,
+    /// The dialogue conventions `[dialogue]` declares.
+    pub dialogue: Option<DialogueDialect>,
+    /// Why there are none although `[dialogue]` declares some. A compile
+    /// doesn't use them, so this doesn't stop one.
+    pub dialogue_error: Option<String>,
+    /// Every file `brink.toml` names, whether or not it could be read. When one
+    /// changes, the settings can.
+    pub reads: Vec<String>,
     /// Things to tell the author that don't stop the project from being used.
     pub warnings: Vec<SettingsWarning>,
     /// What is wrong with the settings, if something is. The rest of the
@@ -128,7 +137,7 @@ impl Settings {
             host_manifest: config
                 .host_manifest
                 .as_deref()
-                .map(|written| host_manifest_path(key, written)),
+                .map(|written| resolve_config_path(key, written)),
             warnings: warnings
                 .into_iter()
                 .map(|warning| SettingsWarning {
@@ -138,6 +147,10 @@ impl Settings {
                 .collect(),
             ..Self::default()
         };
+        if let Some(dialogue) = &config.dialogue {
+            settings.apply_dialogue(dialogue, key, read);
+        }
+        settings.reads.extend(settings.host_manifest.clone());
         if overrides.host_manifest == ManifestSource::FromConfig {
             match load_host_manifest(&config, key, read) {
                 Ok(Some(loaded)) => {
@@ -156,6 +169,27 @@ impl Settings {
         settings.config = Some(config);
         settings.apply(overrides);
         settings
+    }
+
+    fn apply_dialogue(
+        &mut self,
+        dialogue: &DialogueConfig,
+        key: &str,
+        read: &dyn Fn(&str) -> Result<String, String>,
+    ) {
+        let candidates = |written: &str| {
+            let mut paths = vec![resolve_config_path(key, written), written.to_owned()];
+            paths.dedup();
+            paths
+        };
+        if let Some(file) = &dialogue.file {
+            self.reads = candidates(file);
+        }
+        let read = |path: &str| candidates(path).iter().find_map(|path| read(path).ok());
+        match resolve_dialogue_config(dialogue, &read) {
+            Ok(dialect) => self.dialogue = Some(dialect),
+            Err(message) => self.dialogue_error = Some(message),
+        }
     }
 
     fn apply(&mut self, overrides: &OptionOverrides) {
@@ -286,6 +320,25 @@ mod tests {
             settings.error,
             Some(SettingsError::HostManifest(_))
         ));
+    }
+
+    #[test]
+    fn the_dialogue_file_is_read_from_the_folder_of_the_file() {
+        let text = "[dialogue]\npreset = \"at-cue\"\n";
+        let settings = resolve(text, &OptionOverrides::default());
+        assert_eq!(settings.dialogue.expect("resolves").name, "at-cue");
+        assert_eq!(settings.reads, [""; 0]);
+
+        let text = "dialogue = \"lines.json\"\n\n[host]\nmanifest = \"host.json\"\n";
+        let settings = resolve(text, &OptionOverrides::default());
+        assert!(settings.dialogue.is_none());
+        let error = settings.dialogue_error.expect("there is no such file");
+        assert!(error.contains("lines.json"), "{error}");
+        assert!(settings.error.is_none(), "a compile doesn't need it");
+        assert_eq!(
+            settings.reads,
+            ["game/lines.json", "lines.json", "game/host.json"]
+        );
     }
 
     #[test]
