@@ -14,7 +14,7 @@ mod types;
 use std::collections::HashMap;
 
 use crate::SyntaxKind::{
-    self, BLOCK_COMMENT, COLON, COMMA, EOF, EQ, EQ_EQ, ERROR, FLOAT, GT, IDENT, INTEGER, KW_AND,
+    self, BLOCK_COMMENT, COLON, COMMA, EOF, EQ, EQ_EQ, ERROR, FLOAT, IDENT, INTEGER, KW_AND,
     KW_CYCLE, KW_DONE, KW_END, KW_EXTERNAL, KW_FALSE, KW_HAS, KW_HASNT, KW_IMPORT, KW_INCLUDE,
     KW_MOD, KW_ONCE, KW_OR, KW_REF, KW_SHUFFLE, KW_STOPPING, KW_TODO, KW_TRUE, L_BRACE, L_PAREN,
     LINE_COMMENT, NEWLINE, PIPE, QUOTE, R_BRACE, R_PAREN,
@@ -162,6 +162,18 @@ impl BraceScan {
     };
 }
 
+/// Whether this token can be the name of a knot or a stitch.
+fn is_name(kind: SyntaxKind) -> bool {
+    kind == IDENT || kind.is_keyword()
+}
+
+/// Whether a single `=` at the start of a line opens a stitch, when `next`
+/// comes after it. `= 3` is text. So is a lone `=` in ink, but that's more
+/// likely a stitch without a name yet, so here it's an error.
+pub(crate) fn starts_stitch(next: SyntaxKind) -> bool {
+    is_name(next) || matches!(next, NEWLINE | EOF)
+}
+
 /// The keywords that ink only reads as such in one place, and that are names
 /// like any other elsewhere: `VAR cycle = 3`, `{once|twice}`, `{and and or}`.
 ///
@@ -169,7 +181,7 @@ impl BraceScan {
 /// asks for it with [`Parser::keyword`] and takes it with
 /// [`Parser::bump_keyword`], so the tree has the keyword's own kind only where
 /// it is one.
-fn is_contextual(kind: SyntaxKind) -> bool {
+pub(crate) fn is_contextual(kind: SyntaxKind) -> bool {
     matches!(
         kind,
         KW_AND
@@ -258,7 +270,7 @@ impl<'t, 'c> Parser<'t, 'c> {
         for i in start..self.non_trivia.len() {
             let is_header = match kind(i) {
                 EQ_EQ => true,
-                EQ => !matches!(i.checked_sub(1).map_or(EOF, kind), EQ | GT),
+                EQ => starts_stitch(i.checked_sub(1).map_or(EOF, kind)),
                 _ => false,
             };
             let starts_file = i + 1 == self.non_trivia.len() && self.offset == 0;
@@ -278,6 +290,21 @@ impl<'t, 'c> Parser<'t, 'c> {
             .rev()
             .find(|&&it| it < self.tokens.len());
         next.is_some() && next == self.non_trivia.last()
+    }
+
+    /// Whether the current token, after the dash of a gather or a branch, reads
+    /// as a header.
+    fn reads_as_header(&self) -> bool {
+        match self.current() {
+            EQ_EQ => true,
+            EQ => is_name(self.nth(1)),
+            _ => false,
+        }
+    }
+
+    /// Start a header at the current token.
+    fn start_header(&mut self) {
+        self.headers.extend(self.non_trivia.last());
     }
 
     fn hide_header(&mut self) {

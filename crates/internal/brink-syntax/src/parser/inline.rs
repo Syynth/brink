@@ -574,6 +574,9 @@ fn multiline_branch_body(p: &mut Parser<'_, '_>) {
     // `branchless_cond_body`'s `at_line_start`. Only there does a `-`, `*`,
     // `+`, `~` or `TODO` mean something; after a `{…}`, it's text (#3788).
     let mut at_line_start = true;
+    if p.reads_as_header() {
+        p.error("a knot or stitch can't start inside a `{…}` block".into());
+    }
     loop {
         // Strip leading indentation at the start of each line so it doesn't
         // leak into text content (inklecate strips it at parse time too).
