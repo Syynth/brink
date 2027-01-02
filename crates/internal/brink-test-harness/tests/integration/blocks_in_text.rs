@@ -197,3 +197,18 @@ fn a_line_of_brink_text_keeps_the_order_of_its_branch() {
         assert_eq!(printed, text, "{line}");
     }
 }
+
+/// Only a sequence's empty branch leaves the line whole. A condition's breaks
+/// it, as in ink.
+#[test]
+fn an_empty_branch_of_a_sequence_has_no_line_break() {
+    for (line, text) in [
+        ("{stopping:\n-\n- y\n} b", "Hi b\n"),
+        ("{cycle:\n- // nothing\n- y\n} b", "Hi b\n"),
+        ("{true:a {stopping:\n-\n} b|c} d", "Hi a b d\n"),
+        ("{true:\n- else: q\n} b", "Hi\nb\n"),
+        ("{\n- true:\n- else: q\n} b", "Hi\nb\n"),
+    ] {
+        plays(&format!("Hi {line}\n-> END\n"), text, &[]);
+    }
+}
