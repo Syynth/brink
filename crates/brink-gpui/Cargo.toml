@@ -139,6 +139,7 @@ brink-syntax-native = { path = "../internal/brink-syntax-native" }
 brink-analyzer = { path = "../internal/brink-analyzer" }
 brink-project-config = { path = "../internal/brink-project-config" }
 brink-environment = { path = "../internal/brink-environment" }
+brink-source-tree = { path = "../internal/brink-source-tree" }
 brink-runtime = { path = "../brink-runtime" }
 brink-format = { path = "../internal/brink-format", features = ["inkt-write"] }
 brink-intl = { path = "../internal/brink-intl" }

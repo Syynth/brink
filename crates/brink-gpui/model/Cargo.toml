@@ -27,6 +27,7 @@ brink-syntax-native.workspace = true
 brink-analyzer.workspace = true
 brink-project-config.workspace = true
 brink-environment.workspace = true
+brink-source-tree.workspace = true
 brink-runtime = { workspace = true, features = ["debug-hooks"] }
 brink-format.workspace = true
 brink-intl.workspace = true

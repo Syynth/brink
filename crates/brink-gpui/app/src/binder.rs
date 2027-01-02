@@ -55,6 +55,7 @@ use gpui_component::{
 use crate::file_menu;
 use crate::project::{Project, ProjectEvent};
 use crate::symbol_menu;
+use brink_gpui_model::worker::is_outside_include;
 use brink_gpui_shell::icons;
 
 /// One knot (with its stitches) for Structure mode — the worker's
@@ -331,6 +332,10 @@ struct Folder {
     files: Vec<String>,
 }
 
+/// The Binder's folder for the files that the story includes from outside the
+/// project's folder. They are listed side by side, whatever folders they are in.
+const OUTSIDE: &str = "Outside this folder";
+
 /// The tree of folders and files. `empty` are folders made in the app
 /// with nothing in them yet (`BinderOrder::folders`, trailing slash): a
 /// tree read off files alone would not show them.
@@ -344,6 +349,11 @@ fn build_folder_tree(files: &[String], empty: &[String]) -> Folder {
     }
     for path in files {
         let mut cursor = &mut root;
+        if is_outside_include(path) {
+            let outside = root.folders.entry(OUTSIDE.to_owned()).or_default();
+            outside.files.push(path.clone());
+            continue;
+        }
         let segments: Vec<&str> = path.split('/').collect();
         for segment in &segments[..segments.len().saturating_sub(1)] {
             cursor = cursor
@@ -586,6 +596,9 @@ impl Binder {
             folder.push('/');
             self.collapsed.remove(&SharedString::from(folder.clone()));
         }
+        if is_outside_include(path) {
+            self.collapsed.remove(format!("{OUTSIDE}/").as_str());
+        }
         self.rebuild(cx);
         if let Some(index) = self.rows.iter().position(|r| r.key.as_ref() == path) {
             self.select_index(index, cx);
@@ -593,13 +606,17 @@ impl Binder {
     }
 
     pub fn rebuild(&mut self, cx: &mut Context<Self>) {
-        let (sources, config, artifacts, library, entry, closure, diagnostics, drafts) = {
+        let (sources, config, artifacts, library, outside, entry, closure, diagnostics, drafts) = {
             let project = self.project.read(cx);
             (
                 project.files().to_vec(),
                 project.config_path().map(str::to_owned),
                 project.artifacts().to_vec(),
                 project.library(),
+                project
+                    .outside_files()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>(),
                 project.entry().map(str::to_owned),
                 project
                     .files()
@@ -638,6 +655,7 @@ impl Binder {
         // the session mounts them at, so the tree builder puts them in a
         // folder of that name with no special case here.
         files.extend(library.iter().map(|(key, _)| (*key).to_owned()));
+        files.extend(outside.iter().cloned());
 
         let mut file_marks: HashMap<&str, Marks> = HashMap::new();
         for (path, _, is_error) in &diagnostics {
@@ -680,7 +698,7 @@ impl Binder {
         );
 
         for row in &mut rows {
-            if config.as_deref() == Some(row.path.as_str()) {
+            if config.as_deref() == Some(row.path.as_str()) || outside.contains(&row.path) {
                 row.dimmed = false;
             }
         }
@@ -1381,7 +1399,7 @@ impl Binder {
                 cx.emit(event);
             });
         });
-        let library = self.project.read(cx).is_library(&row.path);
+        let library = self.project.read(cx).is_read_only(&row.path);
         if let Some(structural) = row.structural() {
             let (knot, stitch) = match structural {
                 Structural::Knot { knot } => (knot, None),
@@ -1410,8 +1428,12 @@ impl Binder {
             },
             RowKind::Folder => {
                 let path = row.path.trim_end_matches('/').to_owned();
-                // The mounted library's folder: nothing in it is the
-                // author's, so it offers nothing at all.
+                // The folder of outside files, and the mounted library's:
+                // nothing in them is the author's to change, so they offer
+                // nothing at all.
+                if path == OUTSIDE {
+                    return None;
+                }
                 let mounted = project
                     .library()
                     .iter()
@@ -1763,6 +1785,7 @@ impl gpui_component::dock::Panel for Binder {
 /// eye. Written beside the test output.
 #[cfg(test)]
 mod driven {
+    use super::{OUTSIDE, build_folder_tree};
     use crate::harness::{Harness, scratch_dir};
 
     /// A folder made in the app, with nothing in it yet, is still a
@@ -1777,6 +1800,15 @@ mod driven {
         assert_eq!(acts.files, ["acts/one.ink"]);
         assert!(acts.folders.contains_key("drafts"));
         assert_eq!(tree.folders.len(), 1);
+    }
+
+    #[test]
+    fn files_from_outside_the_folder_are_listed_together() {
+        let files = ["../a/one.ink", "/b/two.ink", "main.ink"].map(str::to_owned);
+        let tree = build_folder_tree(&files, &[]);
+        assert_eq!(tree.files, ["main.ink"]);
+        assert_eq!(tree.folders.len(), 1);
+        assert_eq!(tree.folders[OUTSIDE].files, files[..2]);
     }
 
     #[test]

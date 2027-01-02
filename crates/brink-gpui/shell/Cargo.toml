@@ -20,6 +20,7 @@ anyhow.workspace = true
 serde_json.workspace = true
 
 brink-gpui-model.workspace = true
+brink-source-tree.workspace = true
 
 [dev-dependencies]
 # `theme.rs` pins that every token type brink emits has a colour.

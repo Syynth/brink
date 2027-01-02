@@ -2240,7 +2240,7 @@ impl gpui::Render for Document {
         // belongs on the ELEMENT (the `Editor` pushes its own flag into
         // the state every render — see `compiled_output.rs`, where a
         // construction-time flag was overwritten on the first frame).
-        let readonly = self.project.read(cx).is_library(&self.path);
+        let readonly = self.project.read(cx).is_read_only(&self.path);
         let pinned = self.render_pinned(cx);
         gpui_component::v_flex()
             .size_full()

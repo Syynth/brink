@@ -154,8 +154,10 @@ second thing that held a project. It goes away: `brink-db` holds the project, an
   has one project open at a time.)*
 - The web studio and the desktop app built on it get the question about outside folders,
   conflict marks, and saving before export. *(Done.)*
-- They get several projects in one folder.
-- `brink-gpui` gets the same.
+- `brink-gpui` gets the same three. *(Done.)*
+
+Several projects at once in a studio is put off (decision log, "A studio has one
+project open at a time, for now"). The command line and the language server have it.
 
 **6. Remove the old route.** The ink test suite compiles through code that isn't
 shipped. It moves to the real one. Then `brink-driver` and the old code in

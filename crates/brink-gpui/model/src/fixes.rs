@@ -121,8 +121,11 @@ fn policy(project: &LiveProject) -> FixPolicy {
 /// The safe fixes of the diagnostics that the Problems panel shows.
 fn safe_fixes(project: &LiveProject) -> Select {
     let hidden = hidden_codes(&project.settings().options.lints);
+    let read_only = crate::story::own_files(project).into_iter();
+    let read_only = read_only.filter(|(path, _)| project.is_read_only(path));
     Select::all()
         .excluding_codes(hidden)
+        .excluding_files(read_only.map(|(_, id)| id).collect())
         .with_tiers(vec![Applicability::Safe])
 }
 
@@ -157,13 +160,14 @@ fn plan(project: &LiveProject, fix: brink_ide::fix::Fix) -> Option<FixPlan> {
     let db = project.db();
     let mut edits = Vec::with_capacity(fix.edits.len());
     for e in &fix.edits {
-        // A fix into a file the author cannot see (the mounted stdlib) is
-        // not applicable; a fix that names a retired file is stale.
-        if project.db().is_library_file(e.file) {
+        // A fix in a file the author can't change is not applicable; a fix
+        // that names a retired file is stale.
+        let path = db.file_path(e.file)?;
+        if project.is_read_only(path) {
             return None;
         }
         edits.push(TextEdit {
-            path: db.file_path(e.file)?.to_owned(),
+            path: path.to_owned(),
             start: e.range.start().into(),
             end: e.range.end().into(),
             new_text: e.new_text.clone(),

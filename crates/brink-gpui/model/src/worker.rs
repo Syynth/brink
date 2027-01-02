@@ -20,13 +20,14 @@
 //! the same file has no result anyone will ever see — that is declining to
 //! do dead work, not delaying live work.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use brink_db::{Change, Found, Language, LiveProject};
-use brink_environment::SettingsError;
+use brink_environment::{SettingsError, is_outside_folder};
 use brink_project_config::{CONFIG_FILE_NAME, ConfigError, ProjectConfig};
+use brink_source_tree::{OutsideAnswers, OutsideFile};
 
 use crate::cues::CueLine;
 use crate::play::{PlayCommand, PlayOutcome, PlaySlot};
@@ -61,7 +62,14 @@ pub enum Request {
     Open {
         root: PathBuf,
         entry: Option<String>,
+        /// Which folders outside `root` the author lets a story read.
+        outside: OutsideAnswers,
     },
+    /// The author answered whether a story may read a folder outside the
+    /// project's, for this project or another one.
+    SetOutsideAnswers(OutsideAnswers),
+    /// An included file outside the project's folder changed on disk.
+    OutsideFileChanged { path: String },
     /// Ask a question of the current analysis. Answered **after** every
     /// edit queued ahead of it, so it never sees stale text.
     Query {
@@ -249,7 +257,19 @@ pub struct Analyzed {
     /// [`Opened::config_reads`] as the config now applied has them: an
     /// edit to `brink.toml` can name a different manifest.
     pub config_reads: Vec<String>,
+    /// What the story includes from outside the project's folder.
+    pub outside: OutsideFiles,
     pub elapsed_ms: f64,
+}
+
+/// The files outside the project's folder that its story includes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OutsideFiles {
+    /// The ones in a folder that the author allowed, by their path from the
+    /// project's folder. One that doesn't exist has no text.
+    pub allowed: BTreeMap<String, Option<String>>,
+    /// The folders that the author has to be asked about.
+    pub asked: BTreeSet<String>,
 }
 
 /// The open project, and where it is on disk.
@@ -261,19 +281,64 @@ pub struct Analyzed {
 pub(crate) struct OpenProject {
     pub(crate) live: LiveProject,
     root: PathBuf,
+    outside: OutsideAnswers,
 }
 
 impl OpenProject {
-    fn new(root: PathBuf, entry: Option<String>) -> Self {
+    fn new(root: PathBuf, entry: Option<String>, outside: OutsideAnswers) -> Self {
         let mut live = crate::story::new_project();
         live.apply([Change::MainFile(entry)]);
-        Self { live, root }
+        Self {
+            live,
+            root,
+            outside,
+        }
     }
 
     /// Take in what happened, and read the files the project has a use for now.
     pub(crate) fn apply(&mut self, changes: impl IntoIterator<Item = Change>) {
         self.live.apply(changes);
-        self.live.load(|path| read(&self.root, path));
+        let (root, outside) = (&self.root, &self.outside);
+        self.live.load(|path| read(root, outside, path));
+    }
+
+    /// Take in the author's answers, and read or forget the files they are about.
+    fn set_outside_answers(&mut self, answers: OutsideAnswers) {
+        self.outside = answers;
+        for path in self.outside_includes() {
+            self.reread(&path);
+        }
+    }
+
+    fn reread(&mut self, path: &str) {
+        let found = read(&self.root, &self.outside, path);
+        self.apply([Change::OnDisk {
+            path: path.to_owned(),
+            found,
+        }]);
+    }
+
+    /// The files outside the project's folder that the story includes, whether
+    /// they can be read or not.
+    fn outside_includes(&self) -> Vec<String> {
+        let files = self.live.referenced_files();
+        let files = files.filter(|path| is_outside_include(path));
+        files.map(str::to_owned).collect()
+    }
+
+    fn outside_files(&self) -> OutsideFiles {
+        let root = self.root.to_string_lossy();
+        let mut files = OutsideFiles::default();
+        for path in self.outside_includes() {
+            // First, because `find` would read the file again.
+            if self.outside.allow(&root, &path) {
+                let text = self.live.text(&path).map(str::to_owned);
+                files.allowed.insert(path, text);
+            } else if let OutsideFile::Ask { folder } = self.outside.find(&root, &path) {
+                files.asked.insert(folder);
+            }
+        }
+        files
     }
 
     pub(crate) fn set_text(&mut self, path: &str, text: String) {
@@ -356,10 +421,25 @@ impl OpenProject {
     }
 }
 
+/// Whether a story file is outside the folder of the project that includes it.
+/// Such a file is read-only.
+#[must_use]
+pub fn is_outside_include(path: &str) -> bool {
+    Language::from_extension(path) == Some(Language::Ink) && is_outside_folder(path)
+}
+
 /// What is on disk at `path`, a path of the project at `root`.
-fn read(root: &Path, path: &str) -> Found {
-    let is_story = Language::from_extension(path).is_some();
-    if is_story && (path.starts_with("../") || Path::new(path).is_absolute()) {
+fn read(root: &Path, outside: &OutsideAnswers, path: &str) -> Found {
+    if is_outside_include(path) {
+        return match outside.find(&root.to_string_lossy(), path) {
+            OutsideFile::Text(text) => Found::Text(text),
+            OutsideFile::Missing => Found::Missing,
+            OutsideFile::Ask { .. } | OutsideFile::Refused { .. } => Found::NotAllowed(
+                "You can allow it in Settings \u{25b8} Outside Folders".to_owned(),
+            ),
+        };
+    }
+    if Language::from_extension(path).is_some() && is_outside_folder(path) {
         return Found::NotAllowed("Open the folder that has both files in it".to_owned());
     }
     match std::fs::read_to_string(root.join(path)) {
@@ -444,15 +524,31 @@ fn run(requests: &async_channel::Receiver<Request>, responses: &async_channel::S
             match request {
                 Request::Query { kind, reply } => queries.push((kind, reply)),
                 Request::Play { command, reply } => plays.push((command, reply)),
-                Request::Open { root, entry } => {
+                Request::Open {
+                    root,
+                    entry,
+                    outside,
+                } => {
                     play = PlaySlot::default();
                     prose.send(crate::prose::thread::Job::Reset);
-                    let opened = open(root, entry);
+                    let opened = open(root, entry, outside);
                     project = None;
                     reopened = Some(opened.map(|(opened, new)| {
                         project = Some(new);
                         opened
                     }));
+                }
+                Request::SetOutsideAnswers(answers) => {
+                    if let Some(project) = &mut project {
+                        project.set_outside_answers(answers);
+                        edited = true;
+                    }
+                }
+                Request::OutsideFileChanged { path } => {
+                    if let Some(project) = &mut project {
+                        project.reread(&path);
+                        edited = true;
+                    }
                 }
                 Request::Edit {
                     path,
@@ -605,7 +701,11 @@ fn project_folder(root: &Path, path: &str) -> String {
 /// as it is. A large project's first analysis takes a second or more, and the
 /// studio used to show nothing of the project — no files, no remembered place —
 /// until it had run.
-fn open(root: PathBuf, entry: Option<String>) -> Result<(Opened, OpenProject), String> {
+fn open(
+    root: PathBuf,
+    entry: Option<String>,
+    outside: OutsideAnswers,
+) -> Result<(Opened, OpenProject), String> {
     let started = Instant::now();
 
     let mut files = Vec::new();
@@ -630,7 +730,7 @@ fn open(root: PathBuf, entry: Option<String>) -> Result<(Opened, OpenProject), S
     }
 
     let folder = project_folder(&root, entry.as_ref().unwrap_or(&files[0]));
-    let mut project = OpenProject::new(root.clone(), entry);
+    let mut project = OpenProject::new(root.clone(), entry, outside);
     let texts = files.iter().zip(&sources);
     let texts = texts.map(|(path, text)| Change::OnDisk {
         path: path.clone(),
@@ -748,6 +848,7 @@ fn analyze(project: &OpenProject, revision: u64) -> Analyzed {
         cast: config.map_or_else(Vec::new, |config| config.cast.clone()),
         config_warnings: settings.notices(),
         config_reads: settings.reads.clone(),
+        outside: project.outside_files(),
         draft_globs: report
             .globs
             .into_iter()
@@ -828,7 +929,8 @@ mod tests {
     /// Open synchronously, without the worker thread — the load path is what
     /// these assert, and a channel adds only flakiness.
     fn open_tree(tree: &Tree) -> (OpenProject, Opened) {
-        let (opened, project) = open(tree.0.clone(), None).expect("the fixture project must load");
+        let (opened, project) = open(tree.0.clone(), None, OutsideAnswers::default())
+            .expect("the fixture project must load");
         (project, opened)
     }
 
@@ -1033,6 +1135,7 @@ mod tests {
         worker.send(Request::Open {
             root: tree.0.clone(),
             entry: entry.map(ToOwned::to_owned),
+            outside: OutsideAnswers::default(),
         });
         worker
     }
@@ -2289,7 +2392,7 @@ mod tests {
     #[test]
     fn opening_a_tree_with_no_sources_is_an_error_not_a_panic() {
         let tree = Tree::new("empty", &[("README.md", "nothing here\n")]);
-        let err = open(tree.0.clone(), None)
+        let err = open(tree.0.clone(), None, OutsideAnswers::default())
             .err()
             .expect("no sources must be an error");
         assert!(err.contains("no .brink or .ink files"), "got {err}");
@@ -2672,11 +2775,63 @@ mod tests {
                 ("game/main.ink", "INCLUDE ../shared.ink\n-> DONE\n"),
             ],
         );
-        let (_, project) = open(tree.0.join("game"), None).expect("it opens");
-        let found = analyze(&project, 1).diagnostics;
-        let found = &found.get("main.ink").expect("an error")[0];
+        let root = tree.0.join("game");
+        let (_, mut project) = open(
+            root.clone(),
+            Some("main.ink".to_owned()),
+            OutsideAnswers::default(),
+        )
+        .expect("it opens");
+        let analyzed = analyze(&project, 1);
+        let found = &analyzed.diagnostics.get("main.ink").expect("an error")[0];
         assert_eq!(found.code, "E202");
-        assert!(found.message.contains("Open the folder"), "{found:?}");
+        assert!(found.message.contains("Outside Folders"), "{found:?}");
+        let folder = tree.0.to_string_lossy().into_owned();
+        let asked = BTreeSet::from([folder.clone()]);
+        assert_eq!(analyzed.outside.asked, asked);
+        assert_eq!(analyzed.outside.allowed, BTreeMap::new());
+
+        // Once the author allows it, it's part of the story, and is followed.
+        // Nothing can be renamed in it, because it's read-only.
+        let mut answers = OutsideAnswers::default();
+        answers.set(&root.to_string_lossy(), &folder, true);
+        project.set_outside_answers(answers.clone());
+        let analyzed = analyze(&project, 2);
+        assert_eq!(analyzed.diagnostics, BTreeMap::new());
+        assert_eq!(analyzed.outside.asked, BTreeSet::new());
+        assert_eq!(analyzed.closure, ["../shared.ink", "main.ink"]);
+        let text = "INCLUDE ../shared.ink\n-> shared\n";
+        project.apply([Change::OnDisk {
+            path: "main.ink".to_owned(),
+            found: Found::Text(text.to_owned()),
+        }]);
+        let rename = QueryKind::Rename {
+            path: "main.ink".to_owned(),
+            offset: offset_of(text, "-> shared") + 4,
+            new_name: "other".to_owned(),
+        };
+        let QueryResult::Rename(Some(plan)) = answer(&mut project.live, &rename) else {
+            panic!("the rename must be computable");
+        };
+        assert!(!plan.is_safe());
+        assert!(
+            plan.refused
+                .is_some_and(|why| why.contains("../shared.ink"))
+        );
+        std::fs::write(tree.0.join("shared.ink"), "New.\n").expect("can write");
+        project.reread("../shared.ink");
+        let allowed = analyze(&project, 3).outside.allowed;
+        let text = Some("New.\n".to_owned());
+        assert_eq!(
+            Vec::from_iter(allowed),
+            [("../shared.ink".to_owned(), text)]
+        );
+
+        answers.set(&root.to_string_lossy(), &folder, false);
+        project.set_outside_answers(answers);
+        let analyzed = analyze(&project, 4);
+        assert_eq!(analyzed.outside, OutsideFiles::default());
+        assert_eq!(codes_in(&analyzed, "main.ink"), ["E024", "E202"]);
     }
 
     #[test]

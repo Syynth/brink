@@ -8,9 +8,8 @@
 //! What a change MEANS is [`classify`], a pure function, and the policy
 //! it encodes is the web studio's (`conflict-view.ts`, #320): a change
 //! under a CLEAN buffer is adopted, a change under a DIRTY one keeps the
-//! buffer and says so. The merge surface the web puts on top of that is
-//! not built here; what is built is the half that stops work being lost
-//! silently.
+//! buffer and asks which version to keep (`questions.rs`). The side-by-side
+//! view that the web puts on top of that is not built here.
 //!
 //! The watcher itself runs on its own thread and reports paths, not
 //! events: the same file being written twice is one thing to look at, and
@@ -105,14 +104,14 @@ pub struct Watching {
     _config: Subscription,
 }
 
-/// Files the config reads from outside the root (#3687), by where they are
-/// on disk: their config key, as `Project::reads_config` knows it.
+/// Files that the config reads (#3687) or the story includes from outside the
+/// root, by where they are on disk: the project's own path for each.
 type Outside = Rc<RefCell<BTreeMap<PathBuf, String>>>;
 
 /// Start watching `root`, and apply what changes there to `project` —
-/// and, besides the root, the folder of every file the config reads from
-/// outside it (a host manifest in a sibling build folder, #3687), kept in
-/// step with the config as it is applied again.
+/// and, besides the root, the folder of every file that the config reads (a
+/// host manifest in a sibling build folder, #3687) or the story includes from
+/// outside it, kept in step with each analysis.
 pub fn start(project: Entity<Project>, root: PathBuf, cx: &mut App) -> Watching {
     let (tx, rx) = async_channel::unbounded::<PathBuf>();
     let outside: Outside = Rc::default();
@@ -142,7 +141,9 @@ pub fn start(project: Entity<Project>, root: PathBuf, cx: &mut App) -> Watching 
             if !matches!(event, ProjectEvent::Opened { .. } | ProjectEvent::Analyzed) {
                 return;
             }
-            let reads = project.read(cx).config_reads().cloned().collect::<Vec<_>>();
+            let project = project.read(cx);
+            let included = project.outside_files().map(str::to_owned);
+            let reads: Vec<String> = project.config_reads().cloned().chain(included).collect();
             let wanted = outside_reads(&root, &reads);
             let want_dirs: BTreeSet<PathBuf> = wanted
                 .keys()
@@ -189,7 +190,11 @@ pub fn start(project: Entity<Project>, root: PathBuf, cx: &mut App) -> Watching 
             project.update(cx, |project, cx| {
                 let watched: Vec<String> = keys
                     .into_iter()
-                    .filter(|path| is_watched(path) || project.reads_config(path))
+                    .filter(|path| {
+                        is_watched(path)
+                            || project.reads_config(path)
+                            || project.outside_files().any(|outside| outside == path)
+                    })
                     .collect();
                 if !watched.is_empty() {
                     project.disk_changed(&watched, cx);

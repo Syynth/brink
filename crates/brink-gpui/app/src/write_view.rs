@@ -852,7 +852,7 @@ impl WriteView {
                 path: path.clone(),
                 knot,
                 stitch,
-                library: self.project.read(cx).is_library(&path),
+                library: self.project.read(cx).is_read_only(&path),
                 outline: Rc::new(symbol_menu::outline_from_symbols(outline)),
             });
             let emit: symbol_menu::Emit = {

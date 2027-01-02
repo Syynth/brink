@@ -427,12 +427,14 @@ pub struct RenamePlan {
     pub edits: Vec<TextEdit>,
     pub introduced: Vec<Introduced>,
     pub external: bool,
+    /// Why the rename can't be done at all, if so.
+    pub refused: Option<String>,
 }
 
 impl RenamePlan {
     #[must_use]
     pub fn is_safe(&self) -> bool {
-        self.introduced.is_empty() && !self.external
+        self.introduced.is_empty() && !self.external && self.refused.is_none()
     }
 
     /// Files touched, in edit order without repeats.
@@ -772,7 +774,7 @@ pub(crate) fn answer(project: &mut LiveProject, kind: &QueryKind) -> QueryResult
 /// leaves alone.
 fn format(project: &LiveProject, path: &str) -> Option<String> {
     let id = project.db().file_id(path)?;
-    if project.db().is_library_file(id) {
+    if project.is_read_only(path) {
         return None;
     }
     let source = project.db().source(id)?;
@@ -921,10 +923,21 @@ fn rename(
     Some(Some(RenamePlan {
         old_name,
         new_name: new_name.to_owned(),
+        refused: changes_read_only(project, &edits),
         edits,
         introduced,
         external: result.external_binding.is_some(),
     }))
+}
+
+/// Why these edits can't be made, if one is in a file that the author can't
+/// change. Making only the other ones would break the story.
+fn changes_read_only(project: &LiveProject, edits: &[TextEdit]) -> Option<String> {
+    let edit = edits.iter().find(|edit| project.is_read_only(&edit.path))?;
+    let path = &edit.path;
+    Some(format!(
+        "This would also change {path}, which is read-only here."
+    ))
 }
 
 /// Structural folds only (ruled #479, 2026-07-10): the machinery/narrative
@@ -1664,6 +1677,10 @@ fn move_file(project: &LiveProject, from: &str, to: &str) -> MoveOutcome {
             let Some(text) = result.new_source else {
                 return MoveOutcome::Refused(format!("{from} could not be read"));
             };
+            let edits = text_edits(project, &result.cross_file_edits);
+            if let Some(refused) = changes_read_only(project, &edits) {
+                return MoveOutcome::Refused(refused);
+            }
             MoveOutcome::Plan(Box::new(MovePlan {
                 summary: format!("Moved {from} to {to}"),
                 moved: vec![MovedFile {
@@ -1671,7 +1688,7 @@ fn move_file(project: &LiveProject, from: &str, to: &str) -> MoveOutcome {
                     to: to.to_owned(),
                     text,
                 }],
-                edits: text_edits(project, &result.cross_file_edits),
+                edits,
                 introduced: introduced(result.introduced),
             }))
         }
@@ -1686,6 +1703,10 @@ fn move_folder(project: &LiveProject, from: &str, to: &str) -> MoveOutcome {
         Ok(result) => {
             let from = from.trim_end_matches('/');
             let to = to.trim_end_matches('/');
+            let edits = text_edits(project, &result.cross_file_edits);
+            if let Some(refused) = changes_read_only(project, &edits) {
+                return MoveOutcome::Refused(refused);
+            }
             MoveOutcome::Plan(Box::new(MovePlan {
                 summary: format!("Moved {from}/ to {to}/"),
                 moved: result
@@ -1697,7 +1718,7 @@ fn move_folder(project: &LiveProject, from: &str, to: &str) -> MoveOutcome {
                         text: m.new_source,
                     })
                     .collect(),
-                edits: text_edits(project, &result.cross_file_edits),
+                edits,
                 introduced: introduced(result.introduced),
             }))
         }
@@ -1767,18 +1788,10 @@ fn plan(
     let Some(new_source) = result.new_source else {
         return StructuralOutcome::Refused("that move produced no text".to_owned());
     };
-    let edits: Vec<TextEdit> = result
-        .cross_file_edits
-        .iter()
-        .filter_map(|e| {
-            Some(TextEdit {
-                path: project.db().file_path(e.file)?.to_owned(),
-                start: e.range.start().into(),
-                end: e.range.end().into(),
-                new_text: e.new_text.clone(),
-            })
-        })
-        .collect();
+    let edits = text_edits(project, &result.cross_file_edits);
+    if let Some(refused) = changes_read_only(project, &edits) {
+        return StructuralOutcome::Refused(refused);
+    }
     // The op does NOT gate itself — `move_result` returns `safe: true`
     // with nothing introduced, because the gate needs the session and the
     // op has only the text. So it is run here, on the whole-source shape

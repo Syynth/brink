@@ -37,6 +37,7 @@ mod player_stage;
 mod problems;
 mod program;
 mod project;
+mod questions;
 mod quick_open;
 mod rename;
 mod saves;
@@ -325,10 +326,14 @@ impl Studio {
         let formatting = cx.new(|cx| FormattingSection::new(project.clone(), cx));
         let diagnostics = cx.new(|cx| DiagnosticsSection::new(project.clone(), window, cx));
         let prose = cx.new(|cx| ProseSection::new(project.clone(), window, cx));
+        let outside_folders =
+            cx.new(|cx| questions::OutsideFoldersSection::new(project.clone(), cx));
+        let questions = cx.new(|cx| questions::QuestionBar::new(project.clone(), cx));
         let conventions = cx.new(|cx| ConventionsSection::new(project.clone(), window, cx));
         let cast = cx.new(|cx| settings_cast::CastSection::new(project.clone(), window, cx));
 
         workspace.update(cx, |workspace, cx| {
+            workspace.set_banner(questions);
             // The Project scope: the shell owns the App sections, and this
             // crate owns `brink.toml` — the studio's sections, in its order.
             workspace.add_settings_section(Section::new(
@@ -347,6 +352,15 @@ impl Studio {
                     ],
                 ),
                 general.clone(),
+            ));
+            workspace.add_settings_section(Section::new(
+                SectionMeta::new(
+                    "outside-folders",
+                    Scope::App,
+                    "Outside Folders",
+                    &["include", "shared", "allow", "permission", "read-only"],
+                ),
+                outside_folders,
             ));
             workspace.add_settings_section(Section::new(
                 SectionMeta::new(
@@ -871,7 +885,7 @@ impl Studio {
                                 Severity::Warning,
                                 format!(
                                     "{path} changed on disk while you had unsaved edits. \
-                                     Your text was kept; saving will overwrite the disk."
+                                     Your text was kept; choose a version above."
                                 ),
                             ),
                             crate::project::DiskReport::Vanished { path, dirty } => (
