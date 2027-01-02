@@ -44,10 +44,6 @@ Output format is determined by the file extension:
 
 When no `-o` flag is given, `.inkt` is printed to stdout.
 
-## Errors and warnings
-
-Errors and warnings are printed to stderr, so they never mix with a story printed to stdout. To see only errors, set `RUST_LOG=error`. `RUST_LOG=info` also shows messages that are only information.
-
 ## Examples
 
 ```sh
@@ -69,3 +65,7 @@ brink compile story.ink -D warnings
 # ...but keep E014 as a warning even under -D warnings
 brink compile story.ink -D warnings --allow E014
 ```
+
+## Errors and warnings
+
+Errors and warnings are printed to stderr, so they never mix with a story printed to stdout. To see only errors, set `RUST_LOG=error`. `RUST_LOG=info` also shows messages that are only information.
