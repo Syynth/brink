@@ -70,6 +70,7 @@ mod issue_3824_branch_conditions;
 mod issue_3825_list_values;
 mod issue_3827_flags_values;
 mod issue_3853_global_beside_block_local;
+mod issue_3967_breaks_in_values;
 mod lambda_locals;
 mod ns_a4_ordering;
 mod operator_types;
