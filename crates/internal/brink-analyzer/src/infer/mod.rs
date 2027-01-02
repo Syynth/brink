@@ -1296,6 +1296,7 @@ fn solve_one_batch(
     by_id: &BTreeMap<DefinitionId, &Def<'_>>,
     ctx: &ProjectCtx<'_>,
     known_sigs: &mut BTreeMap<DefinitionId, InferredSig>,
+    give_way: &dyn Fn(),
 ) -> BTreeMap<DefinitionId, BodyTypes> {
     for &id in batch {
         known_sigs.entry(id).or_insert_with(|| {
@@ -1313,6 +1314,7 @@ fn solve_one_batch(
         let mut changed = false;
         for &id in batch {
             let Some(&d) = by_id.get(&id) else { continue };
+            give_way();
             let body_ctx = ctx.body_ctx(d, known_sigs);
             let result = infer_def_body(d, &body_ctx);
             let new_sig = InferredSig {
@@ -1387,7 +1389,7 @@ fn solve_batches(
     let mut bodies: BTreeMap<DefinitionId, BodyTypes> = BTreeMap::new();
 
     for batch in batches {
-        let batch_bodies = solve_one_batch(batch, by_id, ctx, &mut known_sigs);
+        let batch_bodies = solve_one_batch(batch, by_id, ctx, &mut known_sigs, &|| ());
         bodies.extend(batch_bodies);
     }
 
@@ -1823,6 +1825,9 @@ pub fn effects_project(
 /// SCCs a project has, instead of every `solve_scc_query` memo duplicating
 /// the whole external-signature map.
 #[must_use]
+///
+/// Many defs can call each other, so this can take long. It calls `give_way`
+/// before each one, which may panic to stop it.
 #[expect(
     clippy::too_many_arguments,
     reason = "the FG-2 per-SCC solve boundary (issue #631) — each parameter is an \
@@ -1843,6 +1848,7 @@ pub fn solve_scc(
     shapes: &ShapeTable,
     manifest: Option<&HostManifest>,
     inline_docs: &BTreeMap<(SymbolKind, String), DocBlock>,
+    give_way: &dyn Fn(),
 ) -> (
     BTreeMap<DefinitionId, InferredSig>,
     BTreeMap<DefinitionId, BodyTypes>,
@@ -1859,7 +1865,7 @@ pub fn solve_scc(
         manifest,
     );
 
-    let bodies = solve_one_batch(batch, &by_id, &ctx, &mut known_sigs);
+    let bodies = solve_one_batch(batch, &by_id, &ctx, &mut known_sigs, give_way);
     let signatures: BTreeMap<DefinitionId, InferredSig> = batch
         .iter()
         .filter_map(|id| known_sigs.get(id).map(|sig| (*id, sig.clone())))
@@ -3559,6 +3565,7 @@ mod tests {
                 &crate::structs::declared_shapes(&files, &index, None),
                 None,
                 &BTreeMap::new(),
+                &|| (),
             );
             known_sigs.extend(sigs.iter().map(|(k, v)| (*k, v.clone())));
             signatures.extend(sigs);

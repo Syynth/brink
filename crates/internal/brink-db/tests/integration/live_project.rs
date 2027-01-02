@@ -608,18 +608,65 @@ fn a_brink_file_without_a_brink_toml_stands_alone() {
 
 // ── Last good versions ───────────────────────────────────────────────
 
+/// The names of a project, sorted.
+fn names(project: &LiveProject) -> Vec<String> {
+    let names = project.names();
+    let own = names.index.symbols.values();
+    let own = own.filter(|symbol| !project.db().is_library_file(symbol.file));
+    let mut own: Vec<String> = own.map(|symbol| symbol.name.clone()).collect();
+    own.sort();
+    own
+}
+
 #[test]
-fn the_last_text_without_syntax_errors_is_kept() {
-    let good = "VAR gold = 1\n~ gold = gold + 1\n-> END\n";
-    let broken = "VAR gold = 1\n~ gold = (gold +\n-> END\n";
+fn a_syntax_error_hides_no_names_from_completion() {
+    let good = "VAR gold = 1\n-> shop\n=== shop\n-> road\n=== road\n-> END\n";
+    let broken = good.replace("=== shop", "=== ");
     let mut project = open(&[("brink.toml", CONFIG), ("main.ink", good)]);
-    assert_eq!(project.last_good_text("main.ink"), Some(good));
+    assert_eq!(names(&project), ["gold", "road", "shop"]);
 
-    project.apply([edit("main.ink", broken)]);
-    project.apply([edit("main.ink", &format!("{broken}x"))]);
-    assert_eq!(project.last_good_text("main.ink"), Some(good));
-    assert_ne!(project.text("main.ink"), Some(good));
+    project.apply([edit("main.ink", &broken)]);
+    project.apply([edit("main.ink", &format!("{broken}Hi."))]);
+    assert_eq!(names(&project), ["gold", "road", "shop"]);
+    // The errors are about the text there is.
+    let found = errors(&project, "main.ink");
+    assert!(
+        found.iter().any(|(code, ..)| *code == DiagnosticCode::E024),
+        "{found:?}"
+    );
 
-    project.apply([edit("main.ink", MAIN)]);
-    assert_eq!(project.last_good_text("main.ink"), Some(MAIN));
+    // Without an error, a name that is gone was taken out on purpose.
+    project.apply([edit("main.ink", &good.replace("shop", "store"))]);
+    assert_eq!(names(&project), ["gold", "road", "store"]);
+}
+
+// ── Questions while the author types ─────────────────────────────────
+
+#[test]
+fn an_edit_ends_a_question_about_the_story_before_it() {
+    let mut project = open(&[("brink.toml", CONFIG), ("main.ink", MAIN)]);
+    let snapshot = project.snapshot();
+    let (started, has_started) = std::sync::mpsc::channel();
+    let question = std::thread::spawn(move || {
+        snapshot.ask(|project| {
+            started.send(()).expect("the test waits for it");
+            loop {
+                project.db().names();
+            }
+        })
+    });
+    has_started.recv().expect("the question starts");
+    project.apply([edit("main.ink", "-> nowhere\n")]);
+    let answer: Option<()> = question.join().expect("it stops without a failure");
+    assert_eq!(answer, None);
+    assert_eq!(errors(&project, "main.ink").len(), 1);
+}
+
+#[test]
+fn a_question_gets_its_answer_if_nothing_changes() {
+    let project = open(&[("brink.toml", CONFIG), ("main.ink", "-> nowhere\n")]);
+    let answer = project
+        .snapshot()
+        .ask(|project| errors(project, "main.ink"));
+    assert_eq!(answer, Some(errors(&project, "main.ink")));
 }

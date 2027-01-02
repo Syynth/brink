@@ -622,6 +622,9 @@ pub fn module_diagnostics(
 /// (rather than defaulted away) so the pure path stays composed-equals-
 /// monolithic with the salsa one for every caller, not just the memoized
 /// production one.
+///
+/// `give_way` is called between the passes, and may panic to stop them: on a
+/// large project they take long together.
 #[must_use]
 pub fn strict_diagnostics(
     files: &[(FileId, &HirFile, &SymbolManifest, Checks)],
@@ -630,6 +633,7 @@ pub fn strict_diagnostics(
     host: HostChecks<'_>,
     strict_inference: Option<&InferenceResult>,
     inline_docs: &BTreeMap<(SymbolKind, String), DocBlock>,
+    give_way: &dyn Fn(),
 ) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     if let Some(&(file, ..)) = files
@@ -668,6 +672,7 @@ pub fn strict_diagnostics(
         resolutions,
         host.manifest,
         &hidden_locals,
+        give_way,
     );
     // Issue #1004: escape-check each registered `EXTERNAL` declaration's own
     // param types against the manifest/inline-doc signatures. `strict::check`
@@ -736,6 +741,7 @@ pub fn whole_project_diagnostics(
         host,
         strict_inference,
         &inline_docs,
+        &|| (),
     ));
 
     // Host-manifest enrichment + checks (tooling/author-time only) — the

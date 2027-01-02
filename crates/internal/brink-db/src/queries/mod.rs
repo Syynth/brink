@@ -143,7 +143,7 @@ pub(crate) use analysis::{
     conventions_confinement_diagnostics_query, conventions_projection_query, diagnostics_query,
     effects_assertion_diagnostics_query, external_claim_handlers_query, external_meta_query,
     has_errors_in_closure_query, has_errors_query, import_closure_query, inline_docs_query,
-    per_file_diagnostics_query, resolutions_index_query, subset_analysis_query,
+    names_query, per_file_diagnostics_query, resolutions_index_query, subset_analysis_query,
     ufcs_resolution_query, value_meta_query, whole_project_diagnostics_query,
 };
 
@@ -276,6 +276,7 @@ impl Default for BrinkDatabase {
                 // (`lir_knot_chunk_query`/`lir_lowering_query`).
                 .ingredient::<coalesce_types_query>()
                 .ingredient::<analysis_diagnostics_query>()
+                .ingredient::<names_query>()
                 .ingredient::<analysis_query>()
                 // Option A total (2026-08-24): per-root subset analysis —
                 // the retired `analyze_with_modules` composition relocated
@@ -1938,6 +1939,7 @@ pub(crate) fn solve_scc_query<'db>(
         struct_shapes_query(db, project),
         opts.host_manifest.as_ref(),
         inline_docs,
+        &|| db.unwind_if_revision_cancelled(),
     );
     Arc::new(SolvedScc { signatures, bodies })
 }
@@ -3663,6 +3665,35 @@ mod tests {
                     == name
             })
             .count()
+    }
+
+    /// What an author needs while typing doesn't wait for the types of the
+    /// whole project, which can take long.
+    #[test]
+    fn names_are_known_without_working_out_types() {
+        let mut db = ProjectDb::new();
+        db.set_analysis_options(crate::AnalysisOptions {
+            dialect: crate::Dialect::Brink,
+            ..crate::AnalysisOptions::default()
+        });
+        db.set_file(
+            "a.ink",
+            "VAR gold = 1\n=== shop(x)\n{x + gold}\n-> DONE\n".to_owned(),
+        );
+        let id = db.file_id("a.ink").expect("it was just added");
+        let _ = take_runs_of(&db, "");
+
+        let names = db.names().clone();
+        assert!(db.semantic_tokens(id).is_some());
+        assert_eq!(take_runs_of(&db, "solve_scc_query"), 0);
+
+        let all = db.analysis();
+        assert!(take_runs_of(&db, "solve_scc_query") > 0);
+        let without_errors = brink_analyzer::AnalysisResult {
+            diagnostics: Vec::new(),
+            ..all.clone()
+        };
+        assert_eq!(names, without_errors);
     }
 
     /// The per-knot queries share one lookup table of their file's
