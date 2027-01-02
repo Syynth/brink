@@ -84,7 +84,9 @@ Add these in the repo settings (Settings → Secrets and variables → Actions):
 
 #### The release App
 
-`release-plz.yml` makes a token from the App at the start of each release job.
+`release-plz.yml` makes a token from the App at the start of each release job,
+and `npm-release.yml` makes one just before it updates the version PR or
+publishes.
 The token covers only this repo and lasts an hour. The App's private key does
 not expire, so there is nothing to renew. This replaced a personal access token
 (`RELEASE_PLZ_TOKEN`), which stopped every release each time it expired.
