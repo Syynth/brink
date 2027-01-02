@@ -50,7 +50,7 @@ use super::Parser;
 /// growth"), but with statement dispatch instead of item/body-line dispatch.
 pub(crate) fn stmt_block(p: &mut Parser<'_, '_>) {
     p.start_node(STMT_BLOCK);
-    p.expect(L_BRACE);
+    let open = p.open(L_BRACE);
     // Once inside a block body the `TypeName { … }` restriction a
     // control-flow head may have set no longer applies — a statement here
     // is not the head expression (`if a { let m = Map { "k": 1 }; }`).
@@ -94,7 +94,7 @@ pub(crate) fn stmt_block(p: &mut Parser<'_, '_>) {
     }
 
     p.set_no_construct_literal(saved);
-    p.expect(R_BRACE);
+    p.close(R_BRACE, open);
     p.finish_node();
 }
 

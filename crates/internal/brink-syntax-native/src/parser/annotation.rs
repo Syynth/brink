@@ -12,12 +12,12 @@ use super::Parser;
 
 pub(crate) fn annotation_line(p: &mut Parser<'_, '_>) {
     p.start_node(ANNOTATION_LINE);
-    p.expect(AT_L_BRACKET);
+    let open = p.open(AT_L_BRACKET);
     p.expect(IDENT);
     if p.at(L_PAREN) {
         annotation_args(p);
     }
-    p.expect(R_BRACKET);
+    p.close(R_BRACKET, open);
     // Anything else on the line is unexpected — consume to newline so the
     // parser stays line-synchronized (mirrors `brink-syntax`'s
     // `annotation_line` recovery).
@@ -39,7 +39,7 @@ pub(crate) fn annotation_line(p: &mut Parser<'_, '_>) {
 
 fn annotation_args(p: &mut Parser<'_, '_>) {
     p.start_node(ANNOTATION_ARGS);
-    p.expect(L_PAREN);
+    let open = p.open(L_PAREN);
     if p.enter_depth() {
         p.skip_ws_and_newlines();
         while p.peek_skip_nl() != R_PAREN && !p.at_eof() {
@@ -58,7 +58,7 @@ fn annotation_args(p: &mut Parser<'_, '_>) {
         }
         p.exit_depth();
     }
-    p.expect(R_PAREN);
+    p.close(R_PAREN, open);
     p.finish_node();
 }
 

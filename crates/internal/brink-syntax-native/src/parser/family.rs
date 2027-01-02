@@ -98,9 +98,9 @@ pub(crate) fn conditional_block(p: &mut Parser<'_, '_>) {
         p.finish_node();
         return;
     }
-    p.expect(L_BRACE);
+    let open = p.open(L_BRACE);
     conditional_body(p);
-    p.expect(R_BRACE);
+    p.close(R_BRACE, open);
     p.exit_depth();
     p.finish_node();
 }
@@ -264,7 +264,7 @@ fn colon_body_line(p: &mut Parser<'_, '_>) {
 // ── Match arm list ────────────────────────────────────────────────────
 
 fn match_arm_list(p: &mut Parser<'_, '_>) {
-    p.expect(L_BRACE);
+    let open = p.open(L_BRACE);
     if p.enter_depth() {
         p.skip_ws_and_newlines();
         loop {
@@ -284,7 +284,7 @@ fn match_arm_list(p: &mut Parser<'_, '_>) {
         }
         p.exit_depth();
     }
-    p.expect(R_BRACE);
+    p.close(R_BRACE, open);
 }
 
 fn match_arm(p: &mut Parser<'_, '_>) {
@@ -310,7 +310,7 @@ pub(crate) fn alternation_block(p: &mut Parser<'_, '_>) {
         p.finish_node();
         return;
     }
-    p.expect(L_BRACE);
+    let open = p.open(L_BRACE);
     alternation_marker(p);
     let has_branches = if is_multiline(p) {
         multiline_entries(p)
@@ -324,7 +324,7 @@ pub(crate) fn alternation_block(p: &mut Parser<'_, '_>) {
     if !has_branches {
         p.error("empty alternation: `{~}`/`{&}`/`{!}`/`{|}` need at least one branch".into());
     }
-    p.expect(R_BRACE);
+    p.close(R_BRACE, open);
     p.exit_depth();
     p.finish_node();
 }

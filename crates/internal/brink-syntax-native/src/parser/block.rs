@@ -1,6 +1,7 @@
 use crate::SyntaxKind::{
-    self, AT, AT_L_BRACKET, BANG, BLOCK, COLON_COLON, DIVERT, EOF, HASH, KW_CONST, KW_IMPORT,
-    KW_RETURN, KW_USE, KW_VAR, L_BRACE, L_PAREN, NEWLINE, R_BRACE, THREAD, TILDE,
+    self, AT, AT_L_BRACKET, BANG, BLOCK, COLON_COLON, DIVERT, EOF, HASH, KW_CONST, KW_EXTERN,
+    KW_FLAGS, KW_FLOW, KW_FN, KW_IMPORT, KW_MODULE, KW_PUB, KW_RETURN, KW_STRUCT, KW_USE, KW_VAR,
+    L_BRACE, L_PAREN, NEWLINE, R_BRACE, THREAD, TILDE,
 };
 
 use super::Parser;
@@ -19,7 +20,7 @@ pub(crate) fn block(p: &mut Parser<'_, '_>) {
 /// delimiter) and need the same depth guard against adversarial nesting.
 pub(crate) fn braced_item_list(p: &mut Parser<'_, '_>, kind: SyntaxKind) {
     p.start_node(kind);
-    p.expect(L_BRACE);
+    let open = p.open(L_BRACE);
 
     // A braced body always starts a fresh dialogue chain (`Parser::
     // cue_chain`, the prose dialect's chain rule) and restores the
@@ -83,7 +84,7 @@ pub(crate) fn braced_item_list(p: &mut Parser<'_, '_>, kind: SyntaxKind) {
     }
 
     p.set_cue_chain(outer_chain);
-    p.expect(R_BRACE);
+    p.close(R_BRACE, open);
     p.finish_node();
 }
 
@@ -95,6 +96,10 @@ pub(crate) fn braced_item_list(p: &mut Parser<'_, '_>, kind: SyntaxKind) {
 /// `flow`/`fn` nested inside another `flow` is exactly how charter §4
 /// spells stitches ("stitches are nested `flow`s").
 pub(crate) fn item(p: &mut Parser<'_, '_>) {
+    p.up_to_next(whole_item);
+}
+
+fn whole_item(p: &mut Parser<'_, '_>) {
     // B0.6b: a leading `///` run is consumed here, before decl lookahead,
     // regardless of what follows — `maybe_consume_leading_run` is a no-op
     // returning `None` when the current token isn't DOC_COMMENT_OUTER, so
@@ -204,6 +209,24 @@ fn try_declaration(p: &mut Parser<'_, '_>, doc: Option<rowan::Checkpoint>) -> bo
         return true;
     }
     false
+}
+
+/// Whether [`try_declaration`] finds a declaration here.
+pub(super) fn at_declaration(p: &Parser<'_, '_>) -> bool {
+    use super::decl;
+    match if p.at(KW_PUB) { p.nth(1) } else { p.current() } {
+        KW_FLOW => decl::at_flow_decl(p) || decl::at_pub_flow_decl(p),
+        KW_FN => decl::at_fn_decl(p) || decl::at_pub_fn_decl(p),
+        KW_VAR => decl::at_pub_var_decl(p) || (p.at(KW_VAR) && decl::at_binding_decl(p)),
+        KW_CONST => decl::at_pub_const_decl(p) || (p.at(KW_CONST) && decl::at_binding_decl(p)),
+        KW_FLAGS => decl::at_flags_decl(p) || decl::at_pub_flags_decl(p),
+        KW_STRUCT => decl::at_struct_decl(p) || decl::at_pub_struct_decl(p),
+        KW_EXTERN => decl::at_extern_decl(p) || decl::at_pub_extern_decl(p),
+        KW_IMPORT => decl::at_import_decl(p),
+        KW_USE => decl::at_use_decl(p),
+        KW_MODULE => decl::at_module_decl(p),
+        _ => false,
+    }
 }
 
 /// Parse a single non-declaration body line: prose block elements (cues,

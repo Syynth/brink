@@ -18,7 +18,7 @@ pub(crate) fn choice_point(p: &mut Parser<'_, '_>) {
         p.finish_node();
         return;
     }
-    p.expect(L_BRACE);
+    let open = p.open(L_BRACE);
     p.expect(QUESTION);
 
     loop {
@@ -41,7 +41,7 @@ pub(crate) fn choice_point(p: &mut Parser<'_, '_>) {
         }
     }
 
-    p.expect(R_BRACE);
+    p.close(R_BRACE, open);
     p.exit_depth();
     p.finish_node();
 }
@@ -88,14 +88,14 @@ fn choice(p: &mut Parser<'_, '_>) {
 /// changed.
 fn choice_guard(p: &mut Parser<'_, '_>) {
     p.start_node(CHOICE_GUARD);
-    p.expect(L_BRACE);
+    let open = p.open(L_BRACE);
     p.expect(KW_IF);
     super::expr::expression(p);
     p.skip_ws();
     if super::binding::at_as_binding(p) {
         super::binding::as_binding(p);
     }
-    p.expect(R_BRACE);
+    p.close(R_BRACE, open);
     p.finish_node();
 }
 
@@ -110,9 +110,9 @@ fn choice_text(p: &mut Parser<'_, '_>) {
 
     if p.at(L_BRACKET) {
         p.start_node(CHOICE_BRACKET_CONTENT);
-        p.bump(); // [
+        let open = p.open(L_BRACKET);
         super::content::content_and_tags(p, &[R_BRACKET, NEWLINE, R_BRACE], false);
-        p.expect(R_BRACKET);
+        p.close(R_BRACKET, open);
         p.finish_node();
 
         p.start_node(CHOICE_INNER_CONTENT);
