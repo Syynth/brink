@@ -263,7 +263,11 @@ fn check_stmt(stmt: &Stmt, file: FileId, ctx: &MistypeCtx<'_>, out: &mut Vec<Dia
 }
 
 fn check_content(c: &Content, file: FileId, ctx: &MistypeCtx<'_>, out: &mut Vec<Diagnostic>) {
-    for part in &c.parts {
+    for part in c
+        .parts
+        .iter()
+        .chain(c.tags.iter().flat_map(|tag| &tag.parts))
+    {
         check_content_part(part, file, ctx, out);
     }
 }
@@ -363,6 +367,9 @@ fn check_choice(choice: &Choice, file: FileId, ctx: &MistypeCtx<'_>, out: &mut V
     }
     if let Some(c) = &choice.inner_content {
         check_content(c, file, ctx, out);
+    }
+    for part in choice.tags.iter().flat_map(|tag| &tag.parts) {
+        check_content_part(part, file, ctx, out);
     }
     check_block(&choice.body, file, ctx, out);
 }

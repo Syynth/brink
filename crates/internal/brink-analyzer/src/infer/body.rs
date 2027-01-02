@@ -3829,6 +3829,13 @@ impl InferPass<'_, '_> {
         for part in &content.parts {
             self.infer_content_part(part);
         }
+        self.infer_tags(&content.tags);
+    }
+
+    fn infer_tags(&mut self, tags: &[brink_ir::Tag]) {
+        for part in tags.iter().flat_map(|tag| &tag.parts) {
+            self.infer_content_part(part);
+        }
     }
 
     fn infer_content_part(&mut self, part: &ContentPart) {
@@ -3888,6 +3895,7 @@ impl InferPass<'_, '_> {
         if let Some(c) = &choice.inner_content {
             self.infer_content(c);
         }
+        self.infer_tags(&choice.tags);
         self.infer_block(&choice.body);
     }
 

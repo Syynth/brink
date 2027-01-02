@@ -97,7 +97,14 @@ export const CI_JOBS = {
   "static-checks": {
     crates: WORKSPACE,
     // README.md and LICENSE go into the packages this lists.
-    paths: [...CARGO, "clippy.toml", "rustfmt.toml", "README.md", "LICENSE"],
+    paths: [
+      ...CARGO,
+      "clippy.toml",
+      "rustfmt.toml",
+      "README.md",
+      "LICENSE",
+      "scripts/check-release-order.mjs",
+    ],
   },
   fuzz: {
     manifests: [

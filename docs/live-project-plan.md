@@ -1,6 +1,6 @@
 # Plan: one live project
 
-**Status: approved on 2027-01-02, steps 1 to 4 done.** It follows
+**Status: approved on 2027-01-02, steps 1 to 4 done, and the studios moved over (step 5).** It follows
 [`frontend-split-plan.md`](frontend-split-plan.md) and
 [`editor-tools-plan.md`](editor-tools-plan.md).
 
@@ -153,7 +153,8 @@ second thing that held a project. It goes away: `brink-db` holds the project, an
 - The studios hold a `LiveProject`, and `IdeSession` is deleted. *(Done. A studio still
   has one project open at a time.)*
 - The web studio and the desktop app built on it get several projects in one folder,
-  the question about outside folders, conflict marks, and saving before export. Then `brink-gpui` does.
+  the question about outside folders, conflict marks, and saving before export. Then
+  `brink-gpui` does.
 
 **6. Remove the old route.** The ink test suite compiles through code that isn't
 shipped. It moves to the real one. Then `brink-driver` and the old code in

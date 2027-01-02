@@ -1562,6 +1562,9 @@ fn check_void_stmt(
                 if let Some(c) = &choice.inner_content {
                     check_void_content(file, c, void_defs, resolution_by_range, out);
                 }
+                for part in choice.tags.iter().flat_map(|tag| &tag.parts) {
+                    check_void_content_part(file, part, void_defs, resolution_by_range, out);
+                }
             }
             check_void_block(file, &cs.continuation, void_defs, resolution_by_range, out);
         }
@@ -1619,7 +1622,11 @@ fn check_void_content(
     resolution_by_range: &BTreeMap<(u32, u32), DefinitionId>,
     out: &mut Vec<brink_ir::Diagnostic>,
 ) {
-    for part in &content.parts {
+    for part in content
+        .parts
+        .iter()
+        .chain(content.tags.iter().flat_map(|tag| &tag.parts))
+    {
         check_void_content_part(file, part, void_defs, resolution_by_range, out);
     }
 }

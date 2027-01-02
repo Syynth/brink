@@ -223,7 +223,7 @@ an unpublished one. If that job fails, you are in exactly this situation.
 
 ## Troubleshooting a stuck release
 
-Two failure signatures have actually happened; both stop *all* crate publishing.
+Three failure signatures have actually happened; all of them stop crate publishing.
 
 ### `Trusted Publishing tokens do not support creating new crates`
 
@@ -235,6 +235,20 @@ Publish the crate manually, first
 A new crate was added without the manual first publish. Fix: follow step 6
 above. There is no automated workaround — a human with crates.io credentials
 must run `cargo publish -p <crate>` once.
+
+### `failed to select a version for the requirement <our crate>`
+
+```
+failed to publish brink-ir: failed to prepare local package for uploading
+  failed to select a version for the requirement `brink-syntax = "^0.0.18"`
+```
+
+A dev-dependency on one of our crates has a version, and that crate comes later
+in the release. release-plz ignores dev-dependencies when it picks the order, so
+it stops there, with some crates published and the rest not. Fix: write it as
+`brink-syntax = { path = "../brink-syntax" }`. The next push to `main` publishes
+the crates that are missing, at the same version. `pnpm check:release-order`
+finds these, and CI runs it (the `static-checks` job in `ci.yml`).
 
 ### `failed to verify package tarball` / `no field X on type Y`
 

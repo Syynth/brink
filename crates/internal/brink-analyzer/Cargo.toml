@@ -19,15 +19,16 @@ rowan.workspace = true
 serde = { workspace = true }
 
 [dev-dependencies]
-brink-frontend-ink = { workspace = true }
-brink-frontend-native = { workspace = true }
-brink-syntax = { workspace = true }
+# No version, or a release stops here: scripts/check-release-order.mjs.
+brink-frontend-ink = { path = "../brink-frontend-ink" }
+brink-frontend-native = { path = "../brink-frontend-native" }
+brink-syntax = { path = "../brink-syntax" }
 proptest.workspace = true
 # B1 `or`-coalescing test fixtures (issue #1460): `InfixOp::Coalesce` is
 # produced only by `brink_frontend_native`, so `coalesce`'s own tests
 # must parse through the native frontend rather than `brink-syntax` (the
 # ink/brink-extension frontend every other check module's tests use).
-brink-syntax-native = { workspace = true }
+brink-syntax-native = { path = "../brink-syntax-native" }
 
 [lints]
 workspace = true

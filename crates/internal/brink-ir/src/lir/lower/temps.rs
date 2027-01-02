@@ -1,5 +1,5 @@
 use crate::hir;
-use crate::hir::visit::{ContentContext, HirVisitor, walk_block, walk_content_part};
+use crate::hir::visit::{HirVisitor, walk_block};
 
 use super::context::TempMap;
 
@@ -74,19 +74,6 @@ impl HirVisitor for Collect<'_> {
         {
             self.map.insert(decl.name.text.clone(), self.next_slot);
             self.next_slot += 1;
-        }
-    }
-
-    // The walk itself leaves out tags.
-    fn enter_content(&mut self, content: &hir::Content, ctx: ContentContext) {
-        for part in content.tags.iter().flat_map(|tag| &tag.parts) {
-            walk_content_part(part, ctx, self);
-        }
-    }
-
-    fn enter_choice(&mut self, choice: &hir::Choice) {
-        for part in choice.tags.iter().flat_map(|tag| &tag.parts) {
-            walk_content_part(part, ContentContext::ChoiceStart, self);
         }
     }
 
