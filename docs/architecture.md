@@ -84,7 +84,7 @@ flowchart TD
     opt["brink-opt"]
   end
   cli --> ide & comp & intl & rt
-  lsp --> ide
+  lsp --> ide & comp
   web --> ide & comp & intl & rt
   gpui --> ide & intl & rt & prose
   bevy --> rt
@@ -160,9 +160,6 @@ flowchart TD
   are #1730.
 - **`bevy-brink` can load `.ink` source files but not `.brink`.** Its source
   loader registers only the `ink` extension.
-- **A documented rule only partly holds.** The book's *Crate Layout* and
-  *Architecture* pages say `brink-lsp` doesn't depend on the compiler. It doesn't
-  depend on `brink-compiler`, but `brink-db` depends on `brink-codegen-inkb`.
 - **The book describes the ink half.** *Compilation Pipeline*
   starts from `.ink` files.
 
