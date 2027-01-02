@@ -193,26 +193,12 @@ pub(super) fn lower_stmt(stmt: &hir::Stmt, ctx: &mut LowerCtx<'_>) -> Option<lir
             }
         }
 
-        // Sibling of the `LogicBlock` arm below and reached the exact same
-        // way (see #578, `content::lower_inline_block`'s doc comment): an
-        // inline conditional/sequence embedded in a `Choice`'s own
-        // `start_content`/`bracket_content`/`inner_content` — HIR
-        // normalization never lifts *those* into a top-level
-        // `Stmt::Conditional`/`Stmt::Sequence`, so it keeps its
-        // `ContentPart::InlineConditional`/`InlineSequence` shape and its
-        // branch bodies are lowered by `lower_inline_block`, which (unlike
-        // `lower_block_with_children`) has no way to hand a child container
-        // back to its caller. Unlike `LogicBlock`, these four constructs
-        // are not "proper routing" candidates here: a nested `ChoiceSet`
-        // fundamentally needs an addressable child container for the
-        // runtime to divert into on selection, a `LabeledBlock` needs one
-        // to divert into by label, and a nested `Conditional`/`Sequence`
-        // needs one per branch to isolate choices — none of which an
-        // inline-content position (no choice/gather children possible) can
-        // hold. Route this to a real, non-suppressible compile error (E059)
-        // instead of `debug_assert!(false, …)`, which panicked in debug
-        // builds and silently dropped the construct in release (#585,
-        // live-reproduced sibling of #578 — see PR #584's build notes).
+        // A choice or a labeled gather in a branch that is itself inside a
+        // line of text, such as a choice's own. It needs an addressable child
+        // container to divert into, which `content::lower_inline_block` can't
+        // hand back, so it's a compile error (#585). A `Conditional` or a
+        // `Sequence` shouldn't get here: that function lowers them itself
+        // (#3951), and `lower_block_with_children` does everywhere else.
         hir::Stmt::ChoiceSet(_)
         | hir::Stmt::LabeledBlock(_)
         | hir::Stmt::Conditional(_)

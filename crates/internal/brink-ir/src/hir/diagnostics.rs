@@ -245,10 +245,9 @@ pub enum DiagnosticCode {
     E058,
 
     // ── Weave-in-inline-content backstop (sibling of #578, #585) ──────
-    /// A choice set, labeled gather block, multi-line conditional, or
-    /// sequence was found nested inside inline content (e.g. a choice's own
-    /// display/bracket/inner text) where it would need a child container
-    /// that position structurally cannot hold.
+    /// A choice set or labeled gather block was found nested inside inline
+    /// content (e.g. a choice's own display/bracket/inner text) where it
+    /// would need a child container that position structurally cannot hold.
     E059,
 
     // ── Internal compiler error backstop (#586, #3744) ────────────────

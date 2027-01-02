@@ -467,7 +467,7 @@ through the real native driver.
 | [`E056`](diagnostics/E056.md) | `push`/`insert`/`remove` was used in expression position — they return nothing and are only valid as a... |
 | [`E057`](diagnostics/E057.md) | `break`/`continue` used outside any enclosing `while`/`for` loop. |
 | [`E058`](diagnostics/E058.md) | Collection mutator (`push`/`insert`/`remove`) called with the wrong number of arguments — a targeted... |
-| [`E059`](diagnostics/E059.md) | A choice set, labeled gather block, multi-line conditional, or sequence was found nested inside inline... |
+| [`E059`](diagnostics/E059.md) | A choice set or labeled gather block was found nested inside inline content (e.g. a choice's own... |
 | [`E060`](diagnostics/E060.md) | Internal compiler error: LIR lowering found a local with no slot, or codegen was handed a program that breaks one of its invariants. |
 | [`E061`](diagnostics/E061.md) | A type annotation names a type that doesn't exist, or a struct that this file can't see. Checked wherever a type can be written, in every `.brink` file and in `.ink` under the brink dialect |
 | [`E062`](diagnostics/E062.md) | RETIRED — : |

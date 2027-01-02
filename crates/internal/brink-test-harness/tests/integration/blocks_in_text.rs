@@ -231,3 +231,19 @@ fn the_first_part_of_an_inline_sequence_can_hold_a_block() {
         &["Hi a \ny\n d"],
     );
 }
+
+/// This was an `E059` error (#3951).
+#[test]
+fn a_block_in_a_block_works_in_a_choice_and_a_string() {
+    let block = "{true:\n{stopping:\n- y\n}\nz\n}";
+    plays(
+        &format!("* Hi {block} b\n- -> END\n"),
+        "Hi\ny\nz\nb\n",
+        &["Hi \ny\nz\n b"],
+    );
+    plays(
+        &format!("~ temp s = \"Hi {block} b\"\n{{s}}\n-> END\n"),
+        "Hi\ny\nz\nb\n",
+        &[],
+    );
+}
