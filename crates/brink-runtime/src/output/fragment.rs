@@ -144,9 +144,11 @@ impl Fragments {
         self.arena.extend(parts);
         let end = self.arena.len() as u32;
         let idx = self.spans.len() as u32;
-        let breaks_line = self.arena[start as usize..]
-            .iter()
-            .any(|part| matches!(part, OutputPart::Newline | OutputPart::Tag(_)));
+        let breaks_line = self.arena[start as usize..].iter().any(|part| match part {
+            OutputPart::Newline | OutputPart::Tag(_) => true,
+            OutputPart::ValueRef(Value::String(text)) => text.starts_with('\n'),
+            _ => false,
+        });
         let has_text = self.arena[start as usize..].iter().any(|part| match part {
             OutputPart::Text(_) => true,
             OutputPart::LineRef { .. } | OutputPart::ValueRef(_) => {

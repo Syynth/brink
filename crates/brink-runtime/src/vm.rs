@@ -17,7 +17,7 @@ use crate::collection_ops;
 use crate::conversion_ops;
 use crate::error::RuntimeError;
 use crate::list_ops;
-use crate::output::{OpenText, TextOwner};
+use crate::output::{OpenText, OutputMark, TextOwner};
 use crate::program::{LinkedContainer, LinkedTarget, Program, linked_ordinal};
 use crate::proj_ops;
 use crate::rand_ops;
@@ -236,7 +236,8 @@ fn step_impl<R: crate::rng::StoryRng>(
         Opcode::EmitValue => {
             let val = flow.pop_value()?;
             note_effect_emit(flow, program);
-            flow.output.push_value_ref(val);
+            let function = function_mark(flow);
+            flow.output.push_value_ref(val, function);
         }
         Opcode::EmitNewline => emit_newline(flow),
         Opcode::Spring => {
@@ -3111,9 +3112,13 @@ fn emit_line(
         slots.push(flow.pop_value()?);
     }
     slots.reverse();
+    for slot in &mut slots {
+        flow.output.split_slot(slot);
+    }
     let site = u32::try_from(offset).ok();
     if flow.output.slots_break_line(&slots) {
         note_effect_emit(flow, program);
+        let function = function_mark(flow);
         flow.output.push_split_line_ref(
             container_idx,
             idx,
@@ -3122,6 +3127,7 @@ fn emit_line(
             program,
             line_tables,
             resolver,
+            function,
         );
         return Ok(());
     }
@@ -3136,18 +3142,24 @@ fn emit_line(
     Ok(())
 }
 
-/// `Opcode::EmitNewline`. C# consults the TOP call-stack element only: a
-/// tunnel or thread entered from a function is its own boundary, so the
-/// function-context trimming applies exactly when the top frame is one.
-fn emit_newline(flow: &mut Flow) {
-    let function = flow.current_thread().call_stack.last().and_then(|frame| {
+/// Where the function that is running began its output. C# consults the TOP
+/// call-stack element only: a tunnel or thread entered from a function is its
+/// own boundary, so the function-context trimming applies exactly when the top
+/// frame is one.
+fn function_mark(flow: &Flow) -> Option<OutputMark> {
+    flow.current_thread().call_stack.last().and_then(|frame| {
         matches!(
             frame.frame_type,
             CallFrameType::Function | CallFrameType::FunctionEvalFromGame
         )
         .then_some(frame.function_output_start)
         .flatten()
-    });
+    })
+}
+
+/// `Opcode::EmitNewline`.
+fn emit_newline(flow: &mut Flow) {
+    let function = function_mark(flow);
     flow.output.push_newline_in_function(function);
 }
 
