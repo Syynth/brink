@@ -7,7 +7,6 @@ mod completion;
 pub mod creation_site_fix;
 pub mod declarations;
 pub mod diagnostic_registry;
-pub mod dialect_config;
 pub mod dialect_infer;
 pub mod dialogue_section;
 pub mod dir_rename;

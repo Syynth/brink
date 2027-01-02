@@ -40,7 +40,7 @@ use brink_ir::dialect::{
 use brink_project_config::{DialogueConfig, DialogueElementConfig};
 use regex::Regex;
 
-use crate::dialect_config::resolve_dialogue_config;
+use brink_environment::resolve_dialogue_config;
 
 // ─── Source and emitted parsing (the `DialectParser` mirror) ───────────
 
