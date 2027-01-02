@@ -509,7 +509,7 @@ fn annotation_line_unclosed_bracket_no_newline_records_error() {
     let src = "@[name";
     let p = assert_lossless(src);
     assert_eq!(p.errors().len(), 1);
-    assert!(p.errors()[0].message.contains("R_BRACKET"));
+    assert!(p.errors()[0].message.contains("`@[` is never closed"));
 }
 
 #[test]
@@ -723,8 +723,8 @@ fn annotation_line_in_block_body_before_divert() {
 /// nothing stops the sweep there. Pinning down the actual (buggy-looking)
 /// behavior: the annotation line's own trailing-text error fires, the `}`
 /// ends up inside the `ANNOTATION_LINE` node (not the `BLOCK`), and
-/// `braced_item_list` then reports its own `expected R_BRACE` error at EOF
-/// since the brace was already consumed. Losslessness still holds — every
+/// `braced_item_list` then reports its `{` as never closed since the brace
+/// was already consumed. Losslessness still holds — every
 /// byte is somewhere in the tree — but the block is left syntactically
 /// unterminated. Reported as-is per this issue's recovery-only scope; not
 /// fixed here.
@@ -740,7 +740,7 @@ fn annotation_line_in_single_line_block_eats_closing_brace() {
         p.errors()
     );
     assert!(
-        p.errors()[1].message.contains("R_BRACE"),
+        p.errors()[1].message.contains("`{` is never closed"),
         "errors: {:?}",
         p.errors()
     );

@@ -21,62 +21,6 @@ pub fn lex(source: &str) -> Vec<(SyntaxKind, &str)> {
     Lexer::new(source).run()
 }
 
-/// Whether `kind` is a line end or a brace that isn't text. Call it for every
-/// token in order: `escaped` is for it to know if a `\` came just before.
-pub(crate) fn is_structure(kind: SyntaxKind, escaped: &mut bool) -> bool {
-    let was_escaped = std::mem::replace(escaped, kind == SyntaxKind::BACKSLASH && !*escaped);
-    match kind {
-        SyntaxKind::NEWLINE => true,
-        SyntaxKind::L_BRACE | SyntaxKind::R_BRACE => !was_escaped,
-        _ => false,
-    }
-}
-
-/// Whether it could matter for a brace or a line end in `source` which `"`s
-/// open a string. `tokens` is what [`lex`] gives, where they all do.
-///
-/// Compares that with the other extreme: all of them are text, except after
-/// a divert, whose arguments can have strings.
-pub(crate) fn quotes_affect_structure(source: &str, tokens: &[(SyntaxKind, &str)]) -> bool {
-    use SyntaxKind::{BACKSLASH, DIVERT, NEWLINE, THREAD, TUNNEL_ONWARDS};
-    if !source.contains('"') {
-        return false;
-    }
-    let mut end = 0;
-    let mut escaped = false;
-    let mut as_strings = tokens.iter().filter_map(|&(kind, text)| {
-        end += text.len();
-        is_structure(kind, &mut escaped).then_some((end, kind))
-    });
-
-    let mut lexer = Lexer::new(source);
-    let mut escaped = false;
-    let mut after_divert = false;
-    let mut previous = NEWLINE;
-    while lexer.pos < lexer.bytes.len() {
-        let is_text =
-            lexer.bytes[lexer.pos] == b'"' && lexer.mode.quote_opens_string() && !after_divert;
-        lexer.step();
-        if is_text {
-            lexer.mode.0.pop();
-            lexer.mode.enter_text();
-        }
-        let Some((kind, _)) = lexer.tokens.pop() else {
-            break;
-        };
-        if is_structure(kind, &mut escaped) && as_strings.next() != Some((lexer.pos, kind)) {
-            return true;
-        }
-        match kind {
-            NEWLINE => after_divert = false,
-            DIVERT | THREAD | TUNNEL_ONWARDS if previous != BACKSLASH => after_divert = true,
-            _ => {}
-        }
-        previous = kind;
-    }
-    as_strings.next().is_some()
-}
-
 /// What the lexer is inside of, innermost last. Empty is plain code.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Mode(Vec<Frame>);

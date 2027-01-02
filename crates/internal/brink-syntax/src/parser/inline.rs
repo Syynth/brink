@@ -22,6 +22,7 @@ pub(crate) fn inline_logic(p: &mut Parser<'_, '_>) {
     p.skip_ws(); // flush trivia to the parent before starting the node
     p.start_node(INLINE_LOGIC);
     let mut scan = p.brace_scan();
+    let open = p.offset;
     p.bump(); // L_BRACE
 
     if p.at_depth_limit() {
@@ -59,13 +60,20 @@ pub(crate) fn inline_logic(p: &mut Parser<'_, '_>) {
     inner_logic(p, scan);
 
     p.skip_ws();
-    if p.current() == R_BRACE {
-        p.bump();
-    } else if !p.at_eof() {
-        p.error("expected `}`".into());
-    }
+    end_block(p, open);
     p.depth -= 1;
     p.finish_node();
+}
+
+/// Take the `}` that closes the `{` at `open`. If the block just ends without
+/// one, the error is at the `{`: there are many places where the `}` could go.
+fn end_block(p: &mut Parser<'_, '_>, open: usize) {
+    match p.current() {
+        R_BRACE => p.bump(),
+        EOF => p.error_at(open, "{", "this `{` is never closed".into()),
+        NEWLINE => p.error_at(open, "{", "this `{` has no `}` on its line".into()),
+        _ => p.error("expected `}`".into()),
+    }
 }
 
 /// Parse a multiline block: `{ NEWLINE ... }`.
@@ -78,6 +86,7 @@ pub(crate) fn inline_logic(p: &mut Parser<'_, '_>) {
 pub(crate) fn multiline_block(p: &mut Parser<'_, '_>) {
     p.skip_ws(); // flush trivia to the parent before starting the node
     p.start_node(MULTILINE_BLOCK);
+    let open = p.offset;
     p.bump(); // L_BRACE
     p.skip_ws();
 
@@ -100,11 +109,7 @@ pub(crate) fn multiline_block(p: &mut Parser<'_, '_>) {
 
     p.skip_ws();
     skip_blank_lines(p);
-    if p.current() == R_BRACE {
-        p.bump();
-    } else if !p.at_eof() {
-        p.error("expected `}` to close multiline block".into());
-    }
+    end_block(p, open);
     p.finish_node();
 }
 
@@ -454,7 +459,7 @@ fn branchless_cond_body(p: &mut Parser<'_, '_>) {
                 at_line_start = true;
             }
             _ if at_line_start && super::declaration::at_inline_declaration(p) => {
-                super::declaration::declaration(p);
+                super::declaration::declaration(p, true);
                 p.skip_ws();
                 at_line_start = true;
             }
@@ -614,7 +619,7 @@ fn multiline_branch_body(p: &mut Parser<'_, '_>) {
                 at_line_start = true;
             }
             _ if at_line_start && super::declaration::at_inline_declaration(p) => {
-                super::declaration::declaration(p);
+                super::declaration::declaration(p, true);
                 at_line_start = true;
             }
             TILDE if at_line_start => {

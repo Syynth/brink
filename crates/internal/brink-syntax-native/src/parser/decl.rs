@@ -349,7 +349,7 @@ fn decl_body(p: &mut Parser<'_, '_>, code_default: bool, missing_body_msg: &str)
 /// `(param, ref param: Type, …)` — shared by `flow`/`fn`/`extern` headers.
 fn param_list(p: &mut Parser<'_, '_>) {
     p.start_node(PARAM_LIST);
-    p.expect(L_PAREN);
+    let open = p.open(L_PAREN);
     p.skip_ws_and_newlines();
     while p.peek_skip_nl() != R_PAREN && !p.at_eof() {
         let before = p.pos();
@@ -364,7 +364,7 @@ fn param_list(p: &mut Parser<'_, '_>) {
         }
         p.skip_ws_and_newlines();
     }
-    p.expect(R_PAREN);
+    p.close(R_PAREN, open);
     p.finish_node();
 }
 
@@ -491,10 +491,11 @@ fn flags_member(p: &mut Parser<'_, '_>) {
         return;
     }
     p.start_node(FLAGS_MEMBER);
-    if p.eat(L_PAREN) {
+    if p.at(L_PAREN) {
+        let open = p.open(L_PAREN);
         p.expect(IDENT);
         flags_member_value(p);
-        p.expect(R_PAREN);
+        p.close(R_PAREN, open);
         if p.at(EQ) {
             p.error("a flags item's value goes inside the brackets: `(name = 2)`".to_owned());
             flags_member_value(p);
@@ -542,7 +543,7 @@ pub(crate) fn struct_decl(p: &mut Parser<'_, '_>, doc: Option<rowan::Checkpoint>
     eat_pub(p);
     p.bump(); // KW_STRUCT
     p.expect(IDENT);
-    p.expect(L_BRACE);
+    let open = p.open(L_BRACE);
     p.skip_ws_and_newlines();
     while p.peek_skip_nl() != R_BRACE && !p.at_eof() {
         let before = p.pos();
@@ -556,7 +557,7 @@ pub(crate) fn struct_decl(p: &mut Parser<'_, '_>, doc: Option<rowan::Checkpoint>
         p.eat(COMMA);
         p.skip_ws_and_newlines();
     }
-    p.expect(R_BRACE);
+    p.close(R_BRACE, open);
     p.finish_node();
 }
 
@@ -662,7 +663,7 @@ fn use_tree(p: &mut Parser<'_, '_>) {
 
 fn use_tree_list(p: &mut Parser<'_, '_>) {
     p.start_node(USE_TREE_LIST);
-    p.expect(L_BRACE);
+    let open = p.open(L_BRACE);
     p.skip_ws_and_newlines();
     while p.peek_skip_nl() != R_BRACE && !p.at_eof() {
         let before = p.pos();
@@ -678,7 +679,7 @@ fn use_tree_list(p: &mut Parser<'_, '_>) {
         }
         p.skip_ws_and_newlines();
     }
-    p.expect(R_BRACE);
+    p.close(R_BRACE, open);
     p.finish_node();
 }
 

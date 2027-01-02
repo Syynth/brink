@@ -231,9 +231,9 @@ fn at_scene_slug(p: &Parser<'_, '_>) -> bool {
 
 fn scene_slug(p: &mut Parser<'_, '_>) {
     p.start_node(SCENE_SLUG);
-    p.expect(L_BRACKET);
+    let open = p.open(L_BRACKET);
     p.expect(IDENT);
-    p.expect(R_BRACKET);
+    p.close(R_BRACKET, open);
     p.finish_node();
 }
 
@@ -535,7 +535,7 @@ fn closing_paren_offset(p: &Parser<'_, '_>) -> Option<usize> {
 /// interpolated content.
 pub(crate) fn parenthetical(p: &mut Parser<'_, '_>) {
     p.start_node(PARENTHETICAL);
-    p.expect(L_PAREN);
+    let open = p.open(L_PAREN);
     p.start_node(TEXT);
     let mut depth = 1usize;
     loop {
@@ -553,7 +553,7 @@ pub(crate) fn parenthetical(p: &mut Parser<'_, '_>) {
         p.bump();
     }
     p.finish_node();
-    p.expect(R_PAREN);
+    p.close(R_PAREN, open);
     super::content::tag_line_tail(p);
     p.finish_node();
     if p.at(NEWLINE) {
