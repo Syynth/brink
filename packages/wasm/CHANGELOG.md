@@ -1,5 +1,1313 @@
 # @brink-lang/web
 
+## 0.18.0
+
+### Minor Changes
+
+- e1eb038: `brink.toml` `[cast]`: per-speaker colours for the Player
+
+  `[cast.<name>]` tables with a `color` (`#rgb` or `#rrggbb`) are now a known
+  section, so the editor session no longer warns about an unknown top-level
+  `cast` key. `EditorSession.configured_cast()` and
+  `EditorSessionHandle.getConfiguredCast()` report the speakers with a valid
+  colour as `{ name, color }` (colour normalised to lowercase `#rrggbb`). A
+  malformed entry or colour is a warning on `brink.toml` and never fails the
+  rest of the config. Names match a cue's speaker ignoring case.
+
+### Patch Changes
+
+- e46c2c5: A branch with only a space before its divert, like `{x: -> next}`, no longer adds
+  an entry holding just a space to the lines for translators.
+- fe3766f: Alternatives (`{a|b}`) in more than one choice, tag or string of a knot no
+  longer fail with an internal error (E060). In a game saved with an older build,
+  alternatives in those places start from their first option again.
+- dd07d31: In a `.brink` file, `\->` writes an arrow in a line of text, as in ink. It used to
+  be an error.
+- 0038426: An empty branch of a `{stopping:`, `{cycle:`, `{once:` or `{shuffle:` block in
+  the middle of an ink line no longer breaks the line.
+- 974efa9: A `{` that isn't closed yet no longer hides the knots and flows after it, so the
+  outline, completion and other files still find them while you type. In ink, a
+  missing `}` at the end of a file is now an error, and the error is at the `{`.
+- 49833c0: A declared type such as `Array<int>` on a function's return or parameter is now
+  used for its element type too. Callers used to get E065 asking for an annotation
+  that was already there, and some arguments of the wrong type weren't reported.
+
+  Reading an element of a param or temp uses its declared type as well: with
+  `xs: Array<int>`, `xs[0]`, `first(xs)`, `sorted(xs)` and the like are no longer
+  unknown.
+
+- fc827ec: HIR overlay spans for anonymous weave containers — choices, gather
+  continuations, conditional/sequence branches, inline sequences — now
+  carry the compiled program's real `DefinitionId` in `def_id` (previously
+  `null`; only named containers had identity). A labeled choice reports
+  the label's own id. This is the #3234 anonymous-container identity join:
+  the ids equal codegen's by construction, so debugger addresses inside
+  weaves can join back to source through the overlay.
+- 7254d43: An attach-mode convention claim that is declined because its line carries
+  a trailing tag now reports only the decline (E129). It used to report an
+  E172 as well, for an `@`-leading tag it never lowered (#2399).
+- d0acebb: `EditorSession` exposes the auto-fix batch road (`docs/autofix-spec.md` §5/§7):
+
+  - `getFixOffers(select)` — every offered fix of a selection, paired with the
+    `(path, start, end, code)` of the diagnostic it discharges and a
+    `batchable` flag (whether `fixAll` would take it unattended).
+  - `countFixes(select)` — how many fixes one batch round would take.
+  - `fixAll(select)` — the fixpoint loop, answering the `Report` plus
+    `files: [{ path, new_source }]`. The session is left exactly as it was
+    found; the host applies the sources through its own seam.
+  - `getFixesInFile(path, offset)` / `applyFixInFile(path, fix)` — the
+    cursor-menu pair for a file other than the active one.
+
+  A selection may restrict by `codes`, `tiers`, `path`, and an app-scope
+  `ceiling` (`"off" | "ask" | "auto"`), which only ever narrows what
+  `brink.toml`'s `[fix]` table allows. That table is now read: a code promoted
+  to `"auto"` becomes batchable, and one set to `"off"` is withdrawn from
+  every fix query.
+
+- 16072b0: Internal: the auto-fix batching engine behind the fix surfaces
+  (`docs/autofix-spec.md` §5/§6.1) — `Select` picks the diagnostics of a
+  compilation, `applyRound`'s Rust counterpart turns them into one
+  non-overlapping edit set, and the fixpoint loop repeats to a hard cap of five
+  rounds, reporting a cap breach rather than swallowing it.
+
+  No wasm API changes in this release: `getFixes` / `applyFix` behave exactly as
+  before. The batch entry points reach `@brink-lang/web` in a later milestone.
+
+- c0695b8: New auto-fix surface: `getFixes` / `getFixesDoc` return the fixes for the
+  diagnostics under a cursor, and `applyFix` / `applyFixDoc` turn a chosen fix
+  into the sources to write (the same `StructuralResult` shape the structural
+  ops already return).
+
+  A `Fix { code, title, applicability, edits, caret? }` carries its own minimal
+  edits, which may span files — unlike a `CodeAction`, whose opaque `data` is
+  round-tripped through `resolveCodeAction`. The three diagnostic-keyed
+  quick-fixes that used to arrive as code actions (add-import for `E025`, the
+  `#fn(...)` creation-site trims for `E080`/`E081`, the `call`/`bind`
+  over-arity trim for `E063`) now arrive as fixes instead, so
+  `getCodeActions` no longer lists them and `CodeActionData` no longer has an
+  `AddImport` / `TrimFnLiteralArgs` / `BindFnLiteralRefArgs` /
+  `TrimValueCallArgs` variant.
+
+  One behavioral consequence: a fix is offered where its diagnostic is, so the
+  cursor must sit on the squiggle — previously the `call`/`bind` trim was
+  offered anywhere inside the call.
+
+- ba08f3c: `brink.toml` now recognizes a `[fix]` table (`docs/autofix-spec.md` §6.1),
+  shaped like `[lints]`: `CODE = "off" | "ask" | "auto"`. `apply_project_config`
+  and `discover_project_config` no longer report `[fix]` as an unknown
+  top-level key, and an unrecognized value under it (`E033 = "sideways"`, or a
+  non-string/non-table shape) now surfaces as an error from those calls instead
+  of being silently ignored.
+- 94b8c37: Auto-fix `Safe` tier: the obligation behind `Fix.applicability === "safe"` is
+  now an executable check rather than a label.
+  `brink_test_harness::fix::assert_safe_fix` compiles a fixer's pre-fix and
+  post-fix sources, replays the pre-fix program's explored run set on the
+  post-fix program, and diffs the exported line tables — observable equivalence
+  plus translation identity.
+
+  No API or behavior change in this release: nothing declares
+  `applicability: "safe"` yet. The four fixers that reach the wasm surface
+  (`E025` add-import, `E063` call/bind trim, `E080`/`E081` creation-site) all
+  discharge diagnostics that prevent compilation, so there is no pre-fix
+  program to preserve and none of them can be promoted to `safe` — they stay
+  `"suggested"`, one explicit click each.
+
+- b9820be: Auto-fix surfaces now intersect the project's own severity resolution. A
+  diagnostic code set to `allow` in `brink.toml`'s `[lints]` table is
+  suppressed — it has no Problems row — but `getFixOffers`, `countFixes`,
+  `fixAll` and `fixesAtPath` read the raw per-file diagnostic list, so such a
+  code was still offered a Fix button, counted into "Fix all safe (N)", and
+  rewritten by the batch with nothing on screen to explain it. All four
+  queries now withdraw every code whose effective severity resolves to
+  "suppressed", before any other narrowing, so a caller naming the code
+  explicitly cannot get it back either.
+
+  `fixesAtPath` (the editor/Problems-row cursor menu) also now applies the
+  _other_ suppression channel: an inline `// brink-disable`/`brink-expect`
+  directive or an `@[allow(…)]` scope withdraws a diagnostic from the menu the
+  same way it already withdrew it from `fixOffers`/`fixCount`/`fixAll` — the
+  cursor menu previously read the compilation's raw per-file diagnostics with
+  no suppression applied at all, so a line the author had explicitly silenced
+  could still offer a Fix action with no diagnostic on screen to explain it.
+
+- 05ee0be: In a `.ink` string, a backslash takes the next character as it is, as in ink:
+  `{"say \"hi\""}` shows `say "hi"` instead of `say \"hi\"`.
+- 45fc629: New warning E197: a choice with an empty `[]` and no text before it
+  (`* [] some text`) now gets inklecate's "Blank choice" warning (#3480). It
+  steps aside for E195 when the whole choice is empty and has no divert, and
+  it can be turned down through `[lints]`.
+- c0ffbce: A blank line (an empty-list or empty-string interpolation on a line of
+  its own) between a delivered line and a turn boundary — `-> END`,
+  `-> DONE`, a choice point — is no longer delivered as its own line,
+  matching ink, whose lookahead drops it; blank lines followed by content
+  are still delivered, and a turn's leading blank lines collapse to one
+  (#3533).
+- 0b54473: A multi-line block directly inside another block's branch now works in an ink
+  choice's text and in a string. It was an E059 error.
+- d952fa7: A multi-line block in the first part of an ink `{a|b}`, like
+  `{a {stopping:` with its branches below it and then `|b}`, is no longer a syntax
+  error.
+- c472a32: A multi-line block inside an inline `{…}` of an ink line keeps its line breaks,
+  as in ink. `Hi {x:a {stopping:` used to print the block's text right after
+  `Hi a`.
+
+  In both languages, text before a `{…}` can no longer end up after something its
+  branch printed first, like a function's text or a nested block's.
+
+- b0d3fce: Anonymous-container ids are now edit-local: the conditional/sequence
+  counter is weave-block-local instead of knot-global, and a `(label)`
+  anchors its whole subtree (`#lbl:` scopes). Inserting content shifts
+  anonymous visit-state ids only for later siblings in the same block —
+  never across the knot — and never inside a labeled choice or block.
+  One-time renumbering: previously-saved anonymous visit states resolve as
+  dropped on load (`anonymous_states_dropped`); named state is unaffected.
+  Also fixes an E060 "internal codegen error" on legal ink when a
+  block-level alternative held a choice in more than one branch.
+- ddfb513: Multi-line blocks in the text of an ink choice, or in a string, work as in ink:
+
+  - Each branch of a `{stopping:`, `{cycle:`, `{once:` or `{shuffle:` block starts
+    on a new line.
+  - A `{` followed by `- condition:` lines is no longer dropped.
+  - `{x:` followed by `- 1:` and `- 2:` picks the branch that matches `x`. It
+    always picked the first one.
+  - A string keeps the spaces around a line break in it.
+
+  A `{TURNS_SINCE(-> knot):` block with a branch for each number counts the turns
+  since that knot, even if nothing else in the story asks for them.
+
+- f6ec84c: In `.ink`, a branch like `{x: a}` adds `a` to the lines for translators, not ` a`.
+- d9b4b51: Whitespace around an interpolation or other inline construct inside a sequence or conditional branch is now kept, as in ink: `{ {a} {b} | c }` prints `A B`, not `AB`, and `{ {a} | c}.` prints `A .` (#2982). Leading whitespace at the start of a branch is unchanged.
+- b82cb34: Break-on-write data breakpoints (W18, spec §F6 RULED): right-click a global in the Debugger panel's Variables section → "Break on write" — a write to the watched global pauses the run AND Continue tiers at the writing instruction, with the watchpoint named in the stop reason (the Player chip reads "Paused on write — gold"). Armed watchpoints are listed in the Breakpoints section with the diamond glyph (`◆ gold — on write`), checkbox enable/disable and remove like position breakpoints, stored by author name so they survive hot reloads. `WebSession` gains `debugWatchpointAdd`/`debugWatchpointRemove`/`debugWatchpoints`; the watchpoint stop reason now carries the global's `name`.
+- cac9ab1: In `.ink`, a case or condition can start with a minus sign: `- -1: text` used to
+  be read as text, and the block picked the wrong branch. Text with a colon is no
+  longer taken for a condition, so `- He said: no` and `{He said: no|yes}` compile.
+- 8061228: In `.brink`, the space at the start of a branch shows after other text, as in
+  ink: `p{if x: a} y` shows `p a y` instead of `pa y`. The same goes for a space
+  after `else:`, an alternation's character or a `|`. Leave the space out to keep
+  the two together.
+- 872d05f: In `.ink`, tags at the start of a choice are kept when no text comes before them,
+  as in `* # tag [Open the door]`, and a choice with only tags is shown. An empty
+  choice, `* []`, is no longer shown as a blank one: like in ink, it is the default
+  that runs when no other choice is left.
+- 409768e: `.brink` files are now always strictly typed, and always get the effect checks
+  (`E102`, `E103`, `E105`, `E108`, `E109`, `E119`) and the check for reserved names
+  (`E113`). Until now that depended on the project's `dialect` and `types`, which
+  are settings for `.ink` files and no longer affect `.brink` ones. A `.brink` file
+  that relied on gradual typing may need type annotations to compile. `E137`, the
+  error for `types = "gradual"` on a `.brink` file, is gone.
+- cea1894: Compiling a file with many knots is several times faster, also after each edit:
+  a 15,900-line story recompiles in about 0.25 s instead of 2.6 s. The time used
+  to grow with the square of the number of knots.
+- 7fc7ba3: In `.ink`, a list item's value can be negative (`LIST Mood = Awful = -2, Bad`),
+  and can come after the bracket of an item that starts in the list
+  (`LIST Door = (Open) = 2, Shut`), as in ink. Neither compiled before.
+- b44f47a: Operators and list functions on values of different types work as in ink, where
+  the story used to stop with a type error: a list with something else in `&&` and
+  `||` (`{visits && bag}`), a bool with a string (`"on: " + flag`), a number with a
+  string in `?` (`"route 66" ? 66`), and `-`, `FLOOR` and `CEILING` of a bool.
+  `LIST_VALUE` of a list with several items gives the highest value instead of 0,
+  and `LIST_RANGE` takes such a list as a limit. Strict mode accepts
+  `string + bool`.
+- 9ce18bf: A choice that isn't offered, because its condition is false or it has been used
+  up, no longer gives its tags to the next choice.
+- e01068b: In `.brink`, text with a divert right after it, like `He nods.-> next`, has a
+  space before what comes next, as in ink.
+- 52947c3: Tags on a line of their own, with only choices or the end after them, now come
+  as a line of their own with empty text, as in ink. They used to be put on the
+  line before. In `.brink`, a line of only tags no longer adds an empty line after
+  other text: its tags go to the next text, as in ink. In `.ink`, the same goes for
+  a gather with only tags, `- # tag`.
+- 18b36de: New compile error `E196`: a classic ink built-in called with arguments inklecate's compiler refuses, worded as inklecate words it (#3363, #3364). This covers the wrong number of arguments for any built-in, a bare knot/stitch/label name or a literal passed to `TURNS_SINCE`/`READ_COUNT` (write `-> name`), and a float or bool literal passed to `RANDOM`/`SEED_RANDOM`. Each of these also fails at runtime. Arguments only inklecate's runtime rejects are still left to the runtime fault.
+- 28cd344: Built-ins handed an argument ink rejects now fault, with ink's message, instead of playing on with a made-up value. This covers `TURNS_SINCE`/`READ_COUNT` on something that is not a divert target (#3363), `RANDOM` with a non-int bound or an inverted range, and `SEED_RANDOM` with a non-int seed (#3364). As in ink, a fault on the line after a finished one delivers the finished line first, and the fault follows on the next continue.
+- 5c3b00f: With strict types, giving a built-in function something it can't use is now an
+  error, instead of stopping the story: `len(3)`, `sorted(m)` on a map, or
+  `a.filter(f)` where `f` doesn't return a `bool`. `push(a, "x")` on an
+  `Array<int>` is an error too, as `a.push("x")` already was.
+
+  What a method call gives is known, so `let n = m.len();` needs no type. That
+  includes a call on a field, as in `p.n.dbl()`.
+
+  `@[effects(pure)]` no longer accepts a method call that changes or reads a
+  global, such as `g.push(1)`.
+
+- 67b80ac: What is inside a tag in `.ink` is checked now, such as `p.mood` in
+  `# mood {p.mood}`. Type errors, brink features in a plain ink project and
+  effects were missed there, and a knot whose parameter is only used in a tag was
+  refused. Renaming a variable no longer breaks a tag that reads one of its
+  fields.
+- 42b0ee4: With strict types, more mistakes are errors instead of stopping the story:
+  `if a.first()`, a map key that may be `none`, `a.map(f)` where `f` changes a
+  global, and text from a call or `+` in an `int` field. The other spelling, such
+  as `if first(a)`, already was an error.
+
+  A variable that starts with a list item or a constant, as in `VAR mood = sad`,
+  has that value's type. Hovering a variable shows its type for every first value,
+  not only for a plain number or text.
+
+  `a.first() or b.first()` no longer stops the story.
+
+- f017091: In a project with both `.ink` and `.brink` files, each file is now checked by the
+  rules of its own language. One `.ink` file used to switch some checks to the ink
+  rules for the whole project.
+- d90a460: A choice carries its kind and its source (#3435): `Choice.sticky` (`+`
+  vs `*`, as written) and `Choice.source` (the choice text's location, the
+  same shape a line's provenance uses) on both the journaled `choices`
+  line and the debug snapshot's `pending_choices`. The studio's transcript
+  echo of a taken choice (`> text`) now records `choiceKind` and `source`,
+  so the Player can draw the marker and link the echo back to the script.
+- 1e404b1: A divert written on a choice line now runs before the line ends, in every
+  form ink allows there, as ink does (#3698). `+ hi ->->` delivers
+  `hi after` instead of ending the line at `hi`, and `+ hi -> t ->` keeps the
+  tunnel's first line on the choice's line. A multi-target divert on a choice
+  line (`+ hi -> a -> b`) now runs every target; brink used to drop all but
+  the first.
+- daaf25f: Choice-point visualization (W11/#3304, RULED). At a choice stop the
+  editor lights the whole choice point: every PRESENTED choice's line gets
+  the success band (the plural highlight seam's headline case), and
+  authored siblings not added to the block dim with the reason beside
+  them — "once-only · used" (derived from the new id-keyed visit counts)
+  or the line's own failing condition ("gold > 20 = false", enriched from
+  source; a by-elimination catch-all). No new runtime seam beyond two
+  additive snapshot fields: `DebugChoice.def_id` and
+  `DebugState.visit_ids` — both `DefinitionId`-keyed, string-equal to the
+  HIR overlay projection's `def_id` (#3234's identity join, now verified
+  end to end on the studio compile road, including that the path-keyed
+  visit list genuinely drops anonymous choice bodies). The editor's
+  highlight seam gains the `rejected` kind with a `note` chip; degraded
+  still suppresses everything.
+- 50a021a: In a `.brink` file, a choice keeps its tags. `* Go left # careful` used to drop
+  them without a warning, and `* [Go left # careful]` was an error.
+- 3ee318e: A choice's text keeps the whitespace on both sides of an elided mid-line comment, as ink does: `* Hello /* c */ world` is offered as `Hello  world` (two spaces), not `Hello world` (#2975). Content lines, including a chosen choice's echoed text, still read as one space, matching ink. A line split only by a comment is now one line-table entry, not two.
+- f236910: A choice's presented text keeps its interior whitespace runs verbatim, as
+  ink does (#3508): `* [a  0]` presents `a  0` (it presented `a 0`). Output
+  lines still collapse runs to one space. The line-table entries for choice
+  display text carry the verbatim text (visible in exported XLIFF for
+  choices whose text had runs); line identity hashes are unchanged.
+- 4c5640e: In `.ink`, choices in a `{condition:` block without `- else:` style branches
+  are offered. They were lost, and the lines under them played at once.
+- 24f8ceb: In `.ink`, `- ~ seen = true` runs the code after the dash. It was shown to the
+  player instead. The same for a declaration or a `TODO:` after the dash.
+- 3f8636e: A comment before `- else:` or another branch of a multi-line block no longer
+  stops the story from compiling.
+- 1c17998: An `.ink` file whose last line ends in spaces or a comment, with no line break
+  after it, compiles.
+- e1111ab: New diagnostic tier, **compat-deny**: "inklecate rejects this; brink can run
+  it; you must opt in." Its first member, `E194`, catches a knot's `~ temp`
+  (native `~ let`) read from one of that knot's stitches — brink shares one
+  call frame across a knot and its stitches and plays such a program
+  correctly, but the official ink compiler rejects it outright
+  (`Unresolved variable`). Default severity is `Error`, matching inklecate's
+  own rejection — the Problems panel, and a plain `brink compile`, now refuse
+  this construct by default where they used to accept it silently (as a
+  warning-level `E193`, or not at all).
+
+  Unlike other `Error`-default codes, this tier is `[lints]`-overridable all
+  the way to `allow`, not just `warn` — a project that leans on the pattern
+  deliberately can turn it off (`[lints] E194 = "allow"` in `brink.toml`, or
+  `--allow E194` on the CLI); the diagnostic then disappears from the Problems
+  panel entirely, exactly like any other suppressed code, and the story still
+  plays.
+
+- 0da6b58: `compileInkJson(entry, files)` compiles an `.ink` project to ink JSON, the
+  format of ink's own compiler, for an engine that uses an ink runtime such as
+  inkjs. It is experimental, and only for the `strict-ink` dialect.
+- 8cb4bf8: `compile` and `compileFragment` are faster on files with many warnings. They no
+  longer read the file from the start for each one.
+- 4730639: When several files declare the same name, completion offers the one in a file you
+  already include, and otherwise in the nearest file. It used to offer whichever file
+  was loaded first, and could suggest an `INCLUDE` that wasn't needed.
+- 4134372: Completion in a `.brink` file offers the parameters and variables of the function
+  you're in, and brink's built-in functions such as `len` whatever `dialect` is
+  set to. The same goes for signature help. In `.ink` and `.brink`, a `~` line now
+  also offers your functions and lists.
+- 1320e72: Completion offers a name once, also if several blocks each have a variable with
+  that name.
+- e0a42fe: `VAR greeting = "Hi {name}"` is now an error (E030), as it is in ink. The `{…}`
+  used to be dropped, leaving `"Hi "`. Other values the compiler can't work out,
+  such as `"a" + 1` or a `LIST`'s own name, are errors too (E083) and no longer
+  become an empty value.
+- 96cc554: When a convention or a `!name` handler captures text into a parameter declared
+  `content`, the captured text is now a line of its own that translators can see.
+  It's also no longer a type error (`E063`) in a project with strict types.
+- deb671b: Continue runs to the next content line (2026-08-30 ruling, extending
+  #3321). The wasm sessions gain `debugRunToLine` — advance until a content
+  line COMMITS (running through the glue/commit boundary, so the crossed
+  line is in the outcome at the stop — no one-advance delivery lag), or a
+  breakpoint/choices/terminal stop comes first; needs no debug line info.
+  The Player's Continue and the reveal-while-paused click both route
+  through it and RESUME play on an ordinary stop (band back to live, chip
+  clears) — an author no longer grinds through `~` statements one click at
+  a time to reach content. Step Over/Into/Out stay statement-granular for
+  the programmer tier, and choosing while paused still stays paused (F7's
+  choice presentation), now delivering the consequence's content line in
+  the same gesture.
+- 127dee4: `currentPath()` answers inside a choice body, gather, or sequence branch with the knot or stitch that holds it, instead of `null` — so the first line after a choice is attributed to its knot.
+- 26c699e: `currentPath()` (#3389 follow-up): the knot or `knot.stitch` the story is
+  executing in — ink's `currentPathString` without weave indices — on
+  `StoryRunnerHandle`, `StorySessionHandle` and `FlowHandle`. As in ink it
+  is where the story IS, so read it before a continue to know where the
+  coming line is from. The studio's session provider now steps one line
+  per call on every road and stamps each transcript row with that path,
+  and the Player ends a speaker's run when consecutive rows come from
+  different knots or stitches — narration after a divert no longer reads
+  as the last speaker's lines.
+- 65df9f9: A breakpoint where a debug run starts now holds, unless the run is resuming from a stop at that same place (#3679). A breakpoint on a choice line holds when that choice is taken, as ruled on 2026-10-09, and a breakpoint on a story's very first instruction holds at the start. Before, a debug run always stepped past its starting position.
+- 1bb9565: Debug info is on by default for studio compiles (W1/#3294, ruled
+  2026-08-29). A fresh `EditorSession` (and the studio store mirroring it)
+  now emits the `DebugInfo` section on every compile, so breakpoints bind
+  and positions resolve from the studio's own bytes with no toggle touched;
+  `setDebugInfoEnabled(false)` remains the opt-out, now surfaced as an
+  App-settings "Debugging" section ("Emit debug info in studio compiles")
+  persisted per machine. Release export and the CLI default are unchanged.
+- ef1ac8a: `debugRun`/`debugStep` outcomes gain a new stop reason,
+  `{ type: "awaitingExternal" }` (#3224): execution reached a bound
+  external function whose handler deferred. The `External` frame is left
+  intact — resolve it out-of-band (`resolveExternal`), then resume with
+  any debug verb. Synchronously resolved externals and in-story fallbacks
+  now step through cleanly instead of erroring `UnresolvedExternalCall`
+  mid-session, and step-into on an external call behaves like step-over
+  (spec §4 — there is no ink bytecode inside an external frame).
+- aae4594: In `.ink`, `VAR`, `CONST`, `LIST` and `EXTERNAL` in a `{...}` block declare
+  something instead of showing as text, and an `EXTERNAL` in the middle of a knot
+  no longer ends the knot.
+- 65f515d: In a `.ink` story, choices like `* * two stars` right under a gather or a line
+  of text no longer hold up the story. As in ink, what follows them plays first,
+  and they are offered along with its choices. Everything after them used to be
+  lost.
+- 3729f92: `@brink-lang/dialect` (RULED 2026-08-30, "Engines consume the RESOLVED dialect as a compile output"): the dialogue-dialect artifact, validator, `ResolvedDialect`, `DialectParser`, `extendDialect`, `detectCast` and the `runsOf` run rule move into a pure-TypeScript package with no runtime dependencies, so a game engine can read its project's conventions without depending on the editor. `@brink-lang/editor` re-exports the whole surface unchanged (its one editor-coupled helper is now `convertibleShapesOf`). `brink compile` writes the project's resolved dialect as `<story>.dialect.json` beside the compiled story when `brink.toml` declares `[dialogue]`, and the desktop app's Export Story does the same. Book: _Conventions for Your Engine_.
+- 7768032: Dialogue-convention diagnostics + preview (RULED 2026-08-30): a `brink.toml [dialogue]` declaration that fails to resolve (unknown preset, bad element shape, missing artifact) is now an **error row in the Problems panel** keyed to `brink.toml` — the session keeps the resolver's message as state (`getConfiguredDialogueError()`), so the row reflects the current truth rather than a one-shot warning; a malformed `brink.toml` is an error row too. The dialect's own `malformed` near-miss rules (a cue missing its terminator) surface as **warnings on story lines**, re-evaluated on every compile and config apply. A new **Settings → Conventions** section shows the project's resolved dialect and a paste-to-preview pane: how the editor classifies sample lines as source, and the speaker runs the Player would fold the same lines into as emitted text.
+- f20d4c2: Project-declared dialogue dialect (RULED 2026-08-30): `brink.toml` gains a `[dialogue]` table — `preset = "at-cue"` plus `[[dialogue.elements]]` overlays in the spec's affix sugar (`kind`, `prefix`/`suffix`/`glued`/`content-role`, or `pattern`/`template`), or `file = "path.json"` for a full artifact — resolved in the wasm session (`EditorSessionHandle.getConfiguredDialogueDialect()`) and pushed to every editor view by `DocumentSessions` (live on `brink.toml` edits via `ProjectSession`'s new `onProjectConfigApplied` hook and `DocumentSessions.refreshDialectFromProject`). **No dialect by default**: an absent `dialect` option now means plain lines with the screenplay layer's structural decorations kept (`setDialect(view, undefined)`); the `at-cue` preset is opt-in — the demo project opts in through its own `brink.toml`. An explicit `dialect: null` still tears the layer down for headless embedding. Also fixes a latent affix-sugar bug (a suffix-less prefix compiled to the invalid regex `[^]*`).
+- 2c10dd3: `run_ends_at` — the emitted-side run rule (RULED 2026-08-30): a chain rule now declares which kinds (plus the reserved `"choices"` turn boundary) END the active speaker's run in runtime-emitted text, where the source-side "blank always breaks" has no counterpart. Declared in `brink.toml` as `[dialogue] run-ends-at = [...]` (applied to every chain rule of the resolved dialect, validated like `after`/`becomes`) and applied through the new shared `runsOf(lines, dialect)` helper in `@brink-lang/editor`, so the studio Player and an engine importing the resolved dialect fold emitted lines into runs identically.
+- 73825c8: A divert in the middle of a choice's text or a string no longer loses what the
+  story prints in that turn. The text before the divert is now printed too, as in
+  ink.
+- 018caa3: Strict typing knows that ink's `(-> x)` parameter is a divert target. It used to
+  ask for an annotation (E065), and passing such a function something else wasn't
+  reported.
+- 1175104: Diverts through a variable:
+
+  - `->-> x` works when `x` is a variable. It used to fail when played.
+  - A divert written ahead of `~ temp x`, or in a stitch when the knot declares
+    `x`, is now a compile error, as it is in ink. So is `-> x` used as a value
+    when `x` is a variable. These used to fail when played, or give a wrong answer.
+  - Reading a field (`p.n`) ahead of `~ temp p` now gets the E193 warning that
+    reading `p` gets.
+
+- 4b96bf1: Drafts are editable in Settings, and each pattern shows what it matched
+
+  `[project] drafts` has been readable by the compiler since drafts landed and
+  editable nowhere — reaching it meant hand-editing `brink.toml`, and nothing
+  said whether the pattern worked. Settings ▸ General now lists the patterns
+  with add and remove, alongside the prose dictionary's shape.
+
+  Each row also reports what its pattern currently matches, because a bare list
+  of globs hides both of the ordinary mistakes. A pattern matching nothing — a
+  typo, or a renamed folder — looks exactly like one that is working, and now
+  says so. And a pattern matching a file the story still reaches produces no
+  draft at all (reachability wins), so those files are listed separately as
+  still in the story rather than silently counting for nothing.
+
+  `EditorSessionHandle.getDraftGlobReport()` exposes that per-pattern
+  attribution; draft status itself is still computed only in Rust.
+
+- 52881be: The E025 add-import quick fix now places a file's first `IMPORT` below its `INCLUDE` block when the file has a `#@module` header, instead of between the header and the `INCLUDE`s (#3448). Only the edit's insertion offset changes; the imported names are the same.
+- d714fab: A type that doesn't match its annotation (`E063`) is now listed as an error, not
+  as a warning that settings can change. It was already always reported as an
+  error. A `[lints]` entry for it, which had no effect, now says that it can't be
+  overridden, and `@[allow(E063)]` is refused like it is for other errors.
+- 22fa8a8: E074's refusal of a field postfix (`a.count++`) now points at the supported
+  spelling, `a.count += 1`, instead of telling authors to copy the field into
+  a temp and write it back by hand (#2905). E074's reference page gains its
+  explanation, example and fix.
+- 272df89: `E092` (a redundant `#@public`/`#@private` directive restating the module's
+  own default) now has a `Safe` auto-fix: it deletes the directive line. The
+  fix is offered through the same `fixes_at`/`fixes_for` surfaces every other
+  fixer uses, so it shows up in the Problems panel's fix menu wherever `E092`
+  is diagnosed. No fix is offered for a native `.brink` file's equivalent
+  redundant `pub` keyword (no tag-line shape to remove) or when two
+  conflicting visibility directives are stacked on the same declaration.
+- 4dc8b89: `E095` (`#@was(name)` naming the definition's own current name — nothing
+  to migrate) now offers a `Safe` auto-fix: delete the stale `#@was(...)`
+  tag line. Reaches the Problems panel and the auto-fix batch road
+  (`docs/autofix-spec.md` §3/§5) via `brink-ide`'s `FIXERS` registry.
+- 02d6d52: E098 now names the type it found in full, as an annotation would spell it
+  (`Map<string, int>`, `Option<int>`, `Weighted<string>`), where it used to
+  print `?` for several types and a bare `Array` or `Map` for the rest
+  (#2755).
+- d0dc460: Using a field of a classic `~ temp` before its declaration (`{p.n}`,
+  `~ p.n = 4`, `push(p.items, 5)`) now fails at runtime with an error. The read
+  used to give nothing, and the writes were silently dropped.
+- 706fe0b: `E110` (the deprecated `#@effects(…)` tag-channel spelling) now offers a
+  `Safe`, batchable auto-fix that rewrites the tag to the `@[effects(…)]`
+  annotation spelling — translating the argument list from the legacy colon
+  grammar to the annotation's paren-clause grammar, so the definition's
+  inferred effect row is unchanged. Available through the Problems panel and
+  `brink fix`. No fix is offered for a dynamic tag, a bare tag with no
+  argument list, or a tag whose argument list fails to parse.
+- e43fecc: A `claims` clause inside `@[element(…)]`, the spelling from before
+  `@[convention]` existed, still reports E159, but the message now says where
+  it moved: `@[convention(claims = "…", order = N)]` for a whole-line claim,
+  or `@[element(args = "…")]` for a called element (#2181).
+- dce2827: A whole-line inline conditional with no else arm (`{cond:then}` alone on its
+  line) now keeps its line's newline when the condition itself prints. The
+  normalization lift gives the then-arm a line clone plus an end-of-line, but
+  synthesized an else arm only when there was prefix or suffix text to carry —
+  so with the construct alone on its line, the all-false path emitted no
+  end-of-line at all, and a printing condition's output ran into the next line
+  (`{f():a}` with a printing, false `f` gave `ab` where ink gives `a` / `b`).
+
+  ink keeps a line's `\n` whichever arm ran, suppressing it only when the line
+  produced no content. A silent `{false:a}` therefore still emits nothing: the
+  runtime drops a newline with no content before it.
+
+- cb1c3e3: A conditional whose then-branch is empty and whose only arm is `- else:`
+  (`{cond:` then `- else:`) now takes the empty then-branch when the condition
+  is true, as ink does, instead of always running the else arm (#3510).
+- 9e3bc0c: Argument completion offers an `enum` constraint's members. A host-manifest type with an `enum` constraint and no `values` source now completes its members, as string literals, in an argument slot.
+
+  A host manifest param's type may be written `type` as well as `ty`, the key a widget uses. Before, `type` was silently ignored and left the param untyped. A string type's value items written bare (`rain`) now complete as quoted literals.
+
+  An `EXTERNAL` declared with an ink fallback function of the same name keeps its host-manifest types in signature help, inlay hints, value labels, argument widgets and colour swatches. These used to pick the fallback, which has none.
+
+- 3448c50: Internal: the observable-equivalence oracle ships (#3376,
+  `docs/observable-semantics-spec.md` §3/§3.1). The episode harness can now
+  compute the full host-facing trace of a run — output steps, choices by
+  order, external calls with their arguments, host-readable globals at every
+  turn boundary, host-invoked function results, terminal kind — and
+  `trace_diff(P, Q, runs)` replays the same runs on two compiled programs
+  (`.inkb` bytes) to report the first divergence. Tier 0's corpus
+  differential and tier 3a's mutation-sensitivity study run in CI.
+
+  No compiler or runtime behaviour changes: the story a host runs, and every
+  line and diagnostic it produces, are exactly what they were. This is the
+  mechanical checker that future "this transformation is safe" claims —
+  auto-fix's Safe tier, the optimizer — will have to pass.
+
+- 9f45783: A `\` before a space at the end of a line in a `.ink` file is no longer an error.
+- e1d3c0e: `\` works in ink tags: `# a \# b` is one tag, `a # b`. It used to end the tag
+  at the `#`, and `\{`, `\|` and `\]` were compile errors there.
+- d1265be: The live execution highlight (W6/#3299 — "play is stepping"). The wasm
+  sessions gain `resolveDebugLine(containerIdx, offset)` — the
+  position→source road: file, 0-based line, and the covering debug entry's
+  exact byte range (kept on the seam for future instruction-level
+  stepping). The editor gains `executionHighlightExtension`, a plural
+  highlight seam (a choice point or selected stack frame can light several
+  lines at once): a subtle full-line band per position — green while
+  playing, amber when paused (with a filled gutter arrow in the shared
+  play/breakpoint column), accent for a selected frame (hollow arrow). The
+  studio wires it end-to-end: the band follows every reveal, pausing
+  scrolls the editor to the stop (reveal-on-stop) and shows a
+  "Paused — file:line" chip in the Player, and degraded sessions suppress
+  the highlight rather than showing a stale one.
+- 3a20bad: `extract_to_knot` and `extract_to_function` work in `.brink` files: they write `flow name() { … }` and `fn name() { … }` instead of ink headers.
+
+  In both languages they now refuse a selection that would change the story without a warning: part of a block, a `return`, a `break` or `continue` without its loop, some of a set of choices, or tags for the line after it. Lines that end with a divert are replaced by `-> name` instead of a tunnel call.
+
+  The breakage report of extract, rename, move and delete also lists syntax errors. In `.ink`, a line with only `->->` counts as a divert line instead of a blank one.
+
+- 4730639: The order in which files are added to a project no longer makes a difference. It
+  could decide the order of a compiled `.brink` story's contents, which of two
+  definitions with the same name counts, and which module an included file is in.
+- 93b6c4b: "Suppress a code in this file" now suppresses that code, not the whole file.
+
+  The Problems panel offered **Suppress E157 in this file** and wrote a bare
+  `// brink-disable-file`, which silences every diagnostic in the file. The
+  label and the effect disagreed, and `// brink-disable-file E157` — written
+  by hand, in the obvious analogy to the line-scoped form — matched no
+  directive at all and was dropped in silence.
+
+  - `// brink-disable-file E027 E035` suppresses those codes for the whole
+    file. Whitespace-separated, matching `// brink-disable E027 E035`.
+  - `// brink-disable-file-all` is the blanket gesture's new spelling.
+  - The Problems menu offers both as separate items, each labelled for what it
+    does.
+  - A `brink-disable`/`brink-expect` comment the parser cannot read is now
+    reported as **E192** instead of vanishing.
+
+  `// brink-disable-all` (project-wide) is unchanged.
+
+- ad67c88: The first analysis of a large project no longer slows down with the square of
+  its size. It scanned every symbol in the project again for each knot and
+  stitch; a 400-file project now compiles in about 1.6 s instead of 10 s (#3735).
+- 92e114b: `brink.toml`'s `[fix]` table now validates its code keys against the real
+  diagnostic-code set, mirroring `[lints]`'s existing unrecognized-code
+  warning: an entry like `[fix]\nE9999 = "auto"` now reports a `ConfigWarning`
+  ("`[fix]` `E9999` is not a recognized diagnostic code; ignored") instead of
+  being silently accepted and doing nothing. Surfaced through
+  `EditorSession::apply_project_config`'s returned warnings, the same channel
+  `[lints]` already used.
+- 0938a9d: The `ProjectConfig` fix-policy bridge (`Off`/`Auto`/`Ask`-elides-to-no-override)
+  that decides which fixes batch is now one shared mapping
+  (`brink_ide::fix::policy::FixMode::from_config`) instead of two
+  independently hand-rolled copies, closing a drift risk between the CLI
+  and the wasm batch surface the Problems panel and fix-on-save read. This
+  is a policy-bridge refactor only — `fix_all`'s `FixReportJs` (including
+  `cap_hit`) is unchanged. (`brink fix`'s `--diff`/`--dry-run` composition
+  and cap_hit-report fix is CLI-only and does not touch `@brink-lang/web`.)
+- ef0841b: Quick fixes for a call with too many arguments:
+
+  - In `.brink` files, the extra arguments of `call(f, …)` and `bind(f, …)` can be removed, like in ink.
+  - There is no longer a fix for `x += f(1, 2)` when `f` takes one argument. Taking out the extra one changed the result.
+  - A call in parentheses, as in `~ temp a = (f(1, 2))`, can be fixed.
+
+- c7d7bde: The items of a `pub flags` can be used in other files: after
+  `use story::inn::{Mood};`, both `Mood.calm` and `calm` work, and after
+  `use story::inn::{Mood as Other};`, `Other.calm` does. Two files can each have
+  `flags` with the same name, and one can't be used as the other. A `List<Mood>`
+  has to name flags that the file can use.
+
+  A name now means your own file's definition first, then an imported one. A
+  private definition in an unrelated file no longer gets in the way. And if one
+  file's `Mood` is imported as `Mood` and another's as `Other`, `Mood` is always
+  the first.
+
+- 8fe09ab: In `.brink`, a `flags` item can have a value, as in ink's `LIST`:
+  `flags Mood = awful = 2, bad, (fine = 7)`. An `.ink` file with such a list
+  converts to a `.brink` file that compiles.
+- 46ae0d3: `formatDocument` and `formatDocumentDoc` format the file. They used to sort an `.ink` file's knots and do nothing to a `.brink` file. Sorting is still there as the "Sort knots alphabetically" code action. A `.brink` file is indented by its brackets; one with syntax errors comes back unchanged.
+- 0648e37: Formatting an ink file no longer deletes a comment on the line after a `~ { … }`
+  block, a `STRUCT`, or a `LIST` over several lines.
+- 64bba88: Formatting an ink file never changes what it prints. It used to remove a space
+  at the end of a choice, and to add spaces inside strings. Formatting a second
+  time changes nothing either, text before the first knot is no longer indented in
+  a file with `==` knots, and a comment after a `STRUCT` stays.
+
+  An `INCLUDE` of a `.brink` file in an ink file is an error (`E201`), and the
+  editor no longer offers names from `.brink` files there.
+
+  A condition of `until` or `await` can't change anything through a method call
+  either, such as `xs.pop()`, through a `ref` argument, or through a function that
+  a variable or a field holds.
+
+- ec476d9: Formatting an ink file no longer repeats the end of a `~` line that goes on over
+  several lines, like `~ temp s = "{x:` with its branches below it.
+- 30d6d35: Formatting an `.ink` file no longer changes the story in `- * a`,
+  `- else: * b` or `-->k`.
+- 15f9e99: Some diagnostic explanations name the parts of the compiler that report them. They now use the names those parts have since the `.ink` and `.brink` frontends became crates of their own.
+- 1700abb: A function whose first line shows an empty value, such as `{""}` or an empty
+  list, no longer breaks the line it's called from.
+- 4a1d7df: A function whose output ends in a value that renders as whitespace — an
+  empty list, `""`, a `none` — no longer leaves a blank line behind: the
+  function-end trim now treats such a value as the whitespace ink already
+  sees there, and trims the newline behind it too (#3536).
+- 3c05b95: The localization round trip is available through the wasm bindings.
+
+  `export_xliff`, `compile_locale` and `regenerate_xliff` join the exported
+  surface, taking `.inkb` bytes plus XLIFF text and returning XML or `.inkl`
+  bytes. They are thin wrappers over `brink-intl`/`xliff2` — the same calls the
+  `brink-cli` `export-xliff`/`compile-locale`/`regenerate-xliff` subcommands
+  make, minus the filesystem, which the host now does through its own APIs.
+
+  This is Stage 1 of `docs/desktop-ota-spec.md`: the desktop shell shipped a
+  native `brink-cli` sidecar purely so these three operations had somewhere to
+  run, and that sidecar is what made an over-the-air web-bundle update unsafe —
+  `.inkb`'s container version check is exact-match, so a wasm updated ahead of
+  the sidecar would emit artifacts its reader silently refuses.
+
+- b97d963: In `.ink`, `- (loop)` followed by a plain `-` keeps its label, so `-> loop`
+  and `{loop}` work.
+- 5e883e2: The vector/matrix/quaternion value kinds now compute through glam 0.33
+  (was 0.32), the version Bevy 0.20 uses. Operation semantics are
+  unchanged, and `lerp` keeps exactly the same formula. However, glam
+  0.33's SIMD back-ends use fused multiply-add where the target supports
+  it, and its scalar path divides instead of multiplying by a reciprocal.
+  So a `dot`, a matrix × vector or a quaternion × vector result can
+  differ from 0.32's in the last bit.
+- 77725cc: Glue now reaches across a blank line, as in ink. `a` / `{e}` / `<> b`, where `{e}` renders empty, prints `a b` on one line, and so does `a <>` / `{e}` / `b`. A glue walks back over blank values and removes every newline until it meets visible text or a tag (#3535). A blank value no longer ends the line before it, so a function that prints `1` and then a blank line, called as `{f()}`, prints `12` as ink does, not `1` and `2` (#3558).
+- 528d497: A glue in the middle of a line, after an interpolation that renders empty, is no longer dropped by the compiler. `a` / `{e}<> b`, with `e` empty, prints `a b` as ink does (#3695).
+- 301925e: Whitespace between an inline construct and glue now renders the way ink
+  renders it (#3507). `{0} <>` followed by `world` prints `0 world` (it
+  printed `0world`); the same holds after an inline conditional or
+  sequence. When the construct renders empty, glue drops the space with the
+  newline it consumes, so `a` / `{false:x} <>` / `b` prints `ab` — the
+  runtime's glue resolution now trims whitespace-only output after a
+  consumed newline exactly as ink's does, which also changes the rare
+  whitespace-only-text-before-glue shape from `a b` to `ab`.
+- 3d8c07d: `LIST_MAX` picks the first item when several are equally high, as in ink. It
+  picked the last.
+- 0ee72ec: `brink.toml` accepts a `[host]` table with one key, `manifest`: the path
+  (relative to `brink.toml`) of the host manifest JSON the CLI and the
+  language server load (#1784, #3666). The web studio reads the same config
+  parser, so a `[host]` table no longer reports as an unknown top-level key,
+  and a `[host]` that is not a table, or a `manifest` that is not a
+  non-empty string, is now a config error. The web studio itself does not
+  load the file yet: a manifest still reaches it only through
+  `setHostManifest` / `mountStudio({ hostManifest })`.
+- 3b4d296: The session loads the host manifest `brink.toml`'s `[host] manifest` names
+  from its own documents when the config is applied (#3671), into a slot
+  separate from a registered one: a manifest set with `setHostManifest` still
+  wins, and clearing the config never drops it. Three new state queries:
+  `getConfiguredHostManifestError()` (why the named manifest could not be
+  loaded, or `null`), `getConfiguredConfigReads()` (every file the applied
+  config reads — `[dialogue]`'s file and the manifest — for a host to load and
+  watch), and `getConfiguredWarnings()` (the config's whole current warning
+  set, unlike the delta `discoverProjectConfig` returns).
+- 2d5b4a3: In a `.ink` file, an `INCLUDE` inside a knot no longer ends the knot, and one
+  inside a `{…}` block is read as an `INCLUDE`. A comment after the file name is
+  no longer part of the name. The text of a file included in a knot or a block
+  never plays, as in ink, and the new warning E198 says so.
+- 454e36b: An `INCLUDE` line completes the file to include: the project's other `.ink` files, relative to the including file, leaving out the ones it already includes and narrowed to what was typed. Accepting one replaces the whole path typed so far. A completion item can now carry `replace_from`, where its replacement starts when that isn't the start of the word at the caret.
+- 53f9a1b: An `INCLUDE` path is highlighted as one string. Its `.` and `/` used to carry no token or the operator token, so `f0001.ink` showed in three colours.
+- 2fe91b2: An `INCLUDE` path in an included file now starts at the main file's folder, as
+  in ink. It used to start at the folder of the file it was in, so `INCLUDE b.ink`
+  in `sub/a.ink` meant `sub/b.ink`; write `INCLUDE sub/b.ink` for that now. The
+  error for a file that isn't found names the `INCLUDE`, and says what to write if
+  the file is where brink used to look. Completion, go to definition, adding an
+  `INCLUDE` and moving files follow the same rule. Moving the main file to another
+  folder rewrites the paths in the files it includes.
+
+  Renaming a `.brink` file that others `use` is no longer reported as safe: they
+  can't find it under its new name.
+
+- 6eb0d88: In a `.ink` story, a file included under a choice belongs to that choice, and
+  what follows the `INCLUDE` plays before the choices are offered, as in ink. The
+  new warning E199 points out such an `INCLUDE`.
+- 6eb0d88: In a `.ink` story, the text of an included file plays where its `INCLUDE`
+  stands. All included files used to play before the main file. When an included
+  file ends in choices, the main file's next text and choices join them, as in
+  ink; the story used to stop there.
+- d28ffc6: Strict typing now knows what ink's own functions return, such as `RANDOM`,
+  `FLOOR`, `LIST_COUNT` and `L(1)` for a `LIST L`. `~ temp j = RANDOM(1, 6)` used
+  to report E065.
+- 39c6c7b: In `.ink` files, operators mixed without parentheses now group as they do in ink.
+  `2 * 7 % 4` is 6, where it used to be 2. `2 * 7 / 2`, `a or b and c` and list
+  expressions like `x + b - a` also change. Add parentheses to keep an old result.
+- e37e9a8: Tags in `.ink` files end where ink ends them. `Hello # tag -> next` now goes to
+  `next`; before, the divert became part of the tag and the story carried on with
+  the next line. A tag after text in a multi-line `{…}` block is a tag, not text
+  on screen. `{x} # tag` no longer keeps the `#` in the tag, and a comment after a
+  tag isn't part of it: write `http:\/\/` to keep an address in a tag.
+- 789d292: In `.ink` files, `-> a -> b` now runs `a` as a tunnel and then diverts to `b`, as
+  in ink. The story used to come back to the line after `b`.
+- bc9a08e: Words such as `once`, `cycle`, `and`, `has` and `END` can be names in `.ink`, as
+  in ink: `VAR cycle = 3` and `{once|twice}` compile now, and `~ cycle(2)` calls
+  the function instead of printing the line. Anything left over on a `~` line,
+  such as the `4` in `~ x = 2 4`, is an error, and so is an assignment without a
+  value. Before, the rest was printed or dropped. A `TODO` with nothing after it
+  is story text, as in ink, and so isn't in the TODO panel.
+- 88ef785: `.inkb` format v10: parameters are bound by the VM at entry
+
+  Codegen no longer emits the leading `DeclareTemp` prologue that bound a
+  parameterized container's arguments; the runtime binds them into the call
+  frame at every entry instead (`docs/compiler-spec.md` §"Parameter
+  binding"). Story behaviour is unchanged, but compiled bytecode is not: a
+  function, parameterized knot, tunnel, or thread starts at its first real
+  instruction now, so `EmitLine` and jump offsets shift and the program model
+  shows no `declare_temp` run at the top of those containers. Every `.inkb`
+  carries version 10, and a stored v9 artifact handed to `StoryRunner` or
+  `linesTableOf` is rejected with an unsupported-version error and must be
+  recompiled — deliberately, because a v9 prologue would otherwise decode
+  cleanly and re-bind parameters from an empty stack.
+
+- f90881f: `.inkb` format v7: the `EmitLineNl` superinstruction
+
+  The bytecode format gains `EmitLineNl` (opcode `0x6C`), the fused form of
+  `EmitLine` followed by `EmitNewline` that the post-compile optimizer
+  (`brink-opt`, `docs/optimizer-peephole.md`) emits. The compiler itself never
+  writes it, so artifacts produced by `compile` are unchanged in shape — but
+  every `.inkb` now carries version 7, and a stored v6 artifact handed to
+  `StoryRunner` or `linesTableOf` is rejected with an unsupported-version
+  error and must be recompiled. The program model renders the new opcode as
+  `emit_line_nl #idx slots`.
+
+- 8b9b045: `.inkb` format v8: the fused binary superinstructions
+
+  The bytecode format gains `BinaryImm` (`0x6D`), `BinaryJumpIfFalse` (`0x6E`)
+  and `BinaryImmJumpIfFalse` (`0x6F`), each carrying a `BinaryKind` operator
+  byte — the post-compile optimizer's fusion of a binary operator with the
+  `PushInt` immediate feeding it and/or the `JumpIfFalse` consuming it
+  (`docs/optimizer-peephole.md` §1). The compiler never writes them, so
+  `compile` output is unchanged in shape — but every `.inkb` now carries
+  version 8, and a stored v7 artifact handed to `StoryRunner` or
+  `linesTableOf` is rejected with an unsupported-version error and must be
+  recompiled. The program model renders the new opcodes as
+  `binary_imm kind=le 1`, `binary_jump_if_false kind=eq <rel>` and
+  `binary_imm_jump_if_false kind=le 1 <rel>`.
+
+- f77033b: `.inkb` format v9: the left-operand-fold superinstructions
+
+  The bytecode format gains `GetTempBinaryImm` (`0x70`),
+  `GetTempBinaryImmJumpIfFalse` (`0x71`) and `DuplicateBinaryImmJumpIfFalse`
+  (`0x74`) — the v8 fused binary forms with the instruction that produced
+  their left operand folded in (`docs/optimizer-peephole.md` §1). The
+  compiler never writes them, so `compile` output is unchanged in shape — but
+  every `.inkb` now carries version 9, and a stored v8 artifact handed to
+  `StoryRunner` or `linesTableOf` is rejected with an unsupported-version
+  error and must be recompiled. The program model renders them as
+  `get_temp_binary_imm <slot> kind=<op> <imm>`,
+  `get_temp_binary_imm_jump_if_false <slot> kind=<op> <imm> <rel>` and
+  `duplicate_binary_imm_jump_if_false kind=<op> <imm> <rel>`.
+
+- d05de1f: Fix a compile failure (`E060` duplicate `DefinitionId`) when three or more inline conditionals share one content line: lifting nests the line's constructs, and cloned branch ids were re-derived from the host branch index alone, so two lift levels could produce the same id. The derivation now mixes the lifting construct's own identity into the salt (#3386). Note: the ids of cloned stateless containers in a lift's branches 1.. change value as a result — those ids key nothing observable at runtime, but a save taken on a previous build that recorded visit counts for such a container will not match it after upgrading.
+- a960fc4: New warning-level diagnostic `E195`: a `*`/`+` choice with no divert (even
+  an empty `* ->`), no tag directly on the line, and no text in any of its
+  three same-line content regions — matching inklecate's own "Choice is
+  completely empty" warning. A `(label)` or `{condition}` guard does not
+  exempt a choice either, matching the reference. Ink surface only; the
+  Problems panel now surfaces it wherever the pipeline previously stayed
+  silent on the shape. `Warning`-tier and `[lints]`-overridable, like its
+  `E164`/`E188`/`E193` neighbours.
+- 0398f87: In `.ink`, the story goes on after choices under a labelled gather inside
+  another choice. It stopped there.
+- 0ad1113: In a lambda, `push(a, x)`, `a.push(x)`, `pop`, `insert` and `remove` on a
+  variable from outside the lambda are a compile error (`E156`), and so is
+  passing one to a `ref` parameter. The lambda works on its own copy, so the
+  change was lost without a message. Assigning to one was an error already.
+- b45006a: Hover and type hints on a variable in a lambda show its own type. They showed nothing, or the type of a variable of the same name outside the lambda.
+- 4852db5: In a `.brink` lambda, a method call on a variable that the lambda declares compiles: `|x: int|: int { let b = [1]; b.len() }`. It was refused because the type of `b` was unknown (`E142`). Mistakes with such a variable are found too.
+- f54f1c5: In `.brink`, a lambda's parameter without a type takes it from the written type of the variable that the lambda is declared as, so `let f: fn(Array<int>): int = |x| len(x)` compiles under strict types.
+- c30a97b: An empty or blank value is no longer lost when it comes first. As the first
+  output of a turn, a line holding only one now prints its blank line, as ink
+  does. At the start of a built string its space is kept: with
+  `~ temp t = " {n} left"`, `You have{t}` printed `You have3 left`.
+- fcfa91f: `{x: You run. -> outside} You stay.` no longer prints "You stay." when the
+  branch has already left the line. The tags at the end of the line are left out
+  too.
+- 0f679dc: A `let` or `~ temp` that copies an annotated parameter or variable now has its
+  type. `let y = v;` no longer needs `y: int` when `v` is an `int`, and using `y`
+  as something else is an error.
+- 0724187: Formatting an `.ink` file lays out a `{…}` over several lines evenly. The `}` and the
+  branches are level with the line that has the `{`, and the branches are one level
+  deeper if the `{` stands alone or its line starts with a `-`. This also goes for a
+  block that starts on the line of a choice, a gather or other text. A `~` line right
+  below a stitch's header is level with the stitch's text.
+- 0f7af5d: Lifting an inline conditional or sequence out of a content line now
+  evaluates every interpolation to its left first, in source order, into a
+  hidden compiler-minted temp, so the construct's condition (or a shuffle's
+  draw) runs after the prefix's side effects, where ink runs it (#3395).
+  `{bump()}{n == 1:yes|no}` prints `1yes` as the reference does (was `1no`),
+  and `{n}{bump() == 1:yes|no}` prints `0yes` (was `1yes`). A prefix call that
+  prints keeps its text inline. Debugger frames' `locals` entries carry a new
+  `synthetic: boolean`, `true` for those hidden temps (named `$liftN`); the
+  studio hides them.
+- 4d609dc: A played line's `source` (and a choice's) is now where it was emitted,
+  not where its text first appears. Line-table deduplication shares one
+  entry across every repeat of a text, so a repeated speaker cue dragged a
+  line's provenance back to the cue's first use — the Player's Follow and
+  provenance chips banded the whole scene since then. Resolved through the
+  compile's debug info; without debug info the old line-table location is
+  the fallback (#3670).
+- f50c84a: A delivered line's `source` now spans every source line that contributed text to it (glue, a prose-dialect cue + aside + dialogue), and the editor's follow/hover bands cover all of those lines (`ExecutionHighlight.endLine`).
+- b0e2d3a: Line tables are deduplicated at emission
+
+  A line authored more than once within one scope (knot, stitch, or root)
+  is now a single line-table entry — one translation unit — instead of one
+  entry per occurrence site (`docs/intl-spec.md` §"Line-table
+  deduplication"). TheIntercept's `Lie`, previously 27 separate units, is
+  one. `linesTableOf` and `StoryRunner.linesTable` return the smaller
+  tables; `EmitLine` indices in the program model shift accordingly. Runtime
+  output is unchanged. Variant runs (line alternatives) are never merged.
+
+- 29dfd78: A content line whose inline stateful alternatives are all textual now
+  compiles them as SHARED alternatives — ink's documented semantics — instead
+  of cartesian clones with independent visit counts: `Line: {a|b} {x|y}`
+  produces `a x` / `b y` / `b y` across three views, where the second view
+  previously produced `b x` (#3271). The compiled artifact carries one
+  `LineVariantGroups` record per such line over whole-line variant entries
+  (each still its own translation unit and VO slot), and a labeled choice
+  inside an inline `{if …}` beside an alternative now compiles instead of
+  failing with an internal duplicate-container error (#3272). Lines whose
+  alternatives enumerate past 32 whole-line variants are refused with the new
+  worded E191.
+- 64e1855: A function called inside a line of text that prints several lines now gives
+  several lines, as in ink. They used to come as one line with line breaks in it.
+  The same goes for a captured block with several lines in `.brink`.
+
+  A saved transcript with such a line in it can't be opened by an older version.
+
+- b34673a: In a `.brink` file, a one-line `{if …}` or `{& …}` at the start of a line is part
+  of that line. `{if x: a} b` was shown on two lines, and `{& a|b}` on its own ran
+  into the next line.
+- fd34329: `list ? other` and `list !? other` now match ink when either operand
+  is empty: `l ? ()` is `false` and `l !? ()` is `true` (ink's
+  `InkList.Contains` returns false for an empty list on either side,
+  where brink answered the vacuous subset test) (#3531).
+- 11af92c: List values now carry origins the way ink does: a non-empty list's
+  origins are its items', an empty list's are whatever it was built with
+  (none for `^`, `LIST_MIN`/`MAX`/`ALL`/`INVERT` and `list + int`, the
+  left operand's for `+`/`-`, the input's for a non-empty `LIST_RANGE`),
+  and an empty list assigned to a global or an existing temp takes the
+  old value's origins. `LIST_ALL`/`LIST_INVERT`/`LIST_COUNT` over emptied
+  lists match ink (#3532).
+- 20df36a: In `.ink`, a `LIST` can have its values on several lines, as in ink.
+- 846ab0c: A string can contain a conditional or a sequence, as in ink:
+  `~ temp x = "a{n > 1: big|small}"`. It used to be dropped from the string
+  without any error.
+- 12ef8e9: LSP quickfix code actions and `source.fixAll.brink` (milestone 7 of the
+  auto-fix epic) now honor suppression the same way the Problems panel does:
+  a diagnostic dropped by an inline suppression directive or leveled to
+  `[lints] allow` no longer offers a quickfix that claims to discharge
+  something the client never displayed. `source.fixAll.brink`'s whole-file
+  batch also abandons cleanly instead of shipping a partial multi-file edit
+  when one changed file's path can't be represented in the `WorkspaceEdit`,
+  and the batch's whole-project scratch analysis is now skipped entirely
+  when no registered fixer can produce anything at the requested tier.
+- bcc4068: Host-manifest regex constraints are now checked (#3683). A string literal
+  that doesn't match its type's pattern raises E042, as enum and range
+  constraints already did; the pattern must match the whole string. A pattern
+  that doesn't compile is refused when the manifest is loaded, naming the
+  pattern, instead of letting every value through.
+- 867023e: In a branch of a multi-line block, a `-`, `+`, `*` or `~` after a `{value}` is
+  text, as in ink. `- x > 9: {x}-year-old` used to print `year-old` whatever `x`
+  was, and `{x} + 1` lost the `+ 1`.
+- 49f8ab0: Using a block-scoped `temp` or `let` before its declaration, or a lambda's own
+  parameter or `let` outside that lambda, is now a compile error (`E082`). Both
+  used to compile clean and then fail at runtime with `unresolved global`, or
+  silently drop the statement when it wrote a field. A local that a lambda cannot
+  capture is reported once, and a local the compiler
+  itself loses track of is an `E060` internal compiler error naming the variable.
+- 011f8ef: A file that starts with a `#@module` header now has its INCLUDE block
+  recognised (#3465). Folding offers the block's fold again, and auto-import
+  adds a new INCLUDE to the existing block, or below the header, instead of
+  inserting it above `#@module`.
+- edf1ffe: A global can be used in a function where a block, a loop or a lambda has a
+  variable of the same name: before that variable's `let` and after its block, the
+  name is the global. A local used where it isn't visible (`E082`, `E158`) is
+  reported while you type, without a second error about a missing type. With strict
+  types, reading or writing a field of a value that isn't a struct is an error
+  (`E185`) instead of stopping the story.
+- 9492ecd: Quoted text can have a `{…}` inside another one, so
+  `"I have {n > 1: {n} coins|one coin}," she said.` compiles. The same fix applies
+  to strings in `.brink` files.
+- 05e9539: A choice in an `.ink` block no longer needs a divert of its own (E029) when all
+  the choices under it have one.
+- 221307b: Fix a divert (or `-> END` / `-> DONE`) at the end of a nested gather being silently dropped: when a choice body ended with a nested choice set, the inner gather's own terminator was overwritten by the exit to the outer gather, so `- -` followed by `-> target` printed the gather and then ran out of content. The inner gather now keeps its terminator and only receives the outer-gather exit when it has none (#3383).
+- ec61c11: A struct named inside a generic or function type (`Array<Guest>`,
+  `Map<string, Guest>`, `fn(Guest): int`) is now a real reference. Go to
+  definition, find references and rename reach it, where before only a bare
+  top-level annotation did (#2992).
+- f19002f: A project with only `.ink` files no longer has brink's `.brink` library in it.
+  An ink story can now declare a struct called `Cue` or an external function called
+  `scene_entered` without an error (E023, E181, E184), and `list_files` and
+  `project_outline` don't list the library for it.
+- cc3f150: Files whose extension is in upper case, such as `SCENE.BRINK`, are read as the language they name everywhere. Their module names no longer include the extension.
+- eed1a85: The editor now opens a project with the same code as `brink compile` and the
+  language server, so they agree on its settings and errors. What changes:
+
+  - `brink.toml` decides `dialect` and `types`. If `setLanguageDialect` or
+    `setTypePolicy` says something else, that is a warning, and nothing compiles until
+    the two agree.
+  - While `brink.toml` is broken, nothing compiles. The errors in the story stay on
+    screen and follow the last settings that could be read.
+  - `.brink` files that use each other need a `brink.toml`. An empty one is enough.
+  - A `brink.toml` in a sub-folder makes that folder the project, and its `entry` is
+    found there.
+
+- 82b912e: In `.ink`, a `#@was(old_name)` at the top of a file counts for one thing only: the
+  module if it's on the line right below `#@module`, and otherwise the declaration
+  below it. Before, it could count for both, so old saves got wrong matches.
+- fceec91: `compile` and `compileFragment` open a project the way `brink compile` does.
+
+  - `.brink` files are one project only if there is a `brink.toml` with them, which can be empty. Without one, the main file is a story by itself, and importing another file is an error that says to add a `brink.toml`.
+  - A folder with its own `brink.toml` is another project, so its files aren't part of the story.
+  - A missing `INCLUDE` is an error on its line, next to the other errors, and doesn't hide them.
+
+- 3d4c6d6: With strict types, an operator that can't work on its two types is now an error
+  where it stands, instead of stopping the story: `a - a` on arrays, `s < s` or
+  `s - 1` on text, and `-s`. Comparing a number with text (`n == "2"`) is an error
+  too. `n += "a"` on an `int` no longer leaves text in `n`.
+
+  `true + 1` and `x + 0.5` with an `int` parameter `x` are no longer refused.
+
+  The components of a vector or a matrix have types now, so `let a = v.x;` works.
+  `v.bogus` and `v.x = 1.0` are errors.
+
+- e74b25d: Diagnostics now spell the option type `Option<T>`, the way the native type
+  grammar and the book do, instead of `Option[T]` (#2813). Changed: E116 ("an
+  `Option<T>` has no truthiness"), E147 and the `or`-coalescing message.
+- dfd90bc: Only spaces and tabs at the edges of a line are dropped, as in ink. Other kinds
+  of spaces are text: a non-breaking space, or the wide space that starts a
+  paragraph in Japanese. Formatting keeps them too.
+
+  In an ink file, a space after a comment counts: `{n}/* note */ -> next` prints a
+  space before what comes next, and `* [Go]/* note */ ` has a line break after the
+  choice.
+
+  Formatting an ink file indents a choice with a divert like the other choices,
+  and a gather without a label like one with a label.
+
+- 83bad61: Under strict types, a `var` that starts as an empty array or map can be set to a filled one: `var a = []` and then `a = [1]`. It was refused because `Array<int>` isn't `Array<Unknown>` (`E063`).
+- 7be34d0: `EditorSession.passage_lines(path)` / `passageLines(path)` (#3408): the
+  content lines of a knot or stitch across the project — the source line
+  with weave scaffolding (`*`/`+`/`-`, `(label)`, leading `{condition}`
+  groups) and tags removed, tags carried separately, with the declaring
+  file, one-based line and origin (`line` / `choice` / `gather`). Headers,
+  logic, diverts, declarations, comments and tag-only lines are not lines.
+  This is what the Conventions editor's teach-by-example marking list pulls.
+- f38e85b: Player feedback round (RULED 2026-08-30): saves carry the STRUCTURAL transcript (the runtime's part stream as human-readable JSON — `WebSession.exportTranscript`/`renderTranscript`) and loads, forks, and hot-reload migrations re-render it against the CURRENT compile, so an edited line's restored row shows the edited prose; fast-forward is a one-shot ContinueMaximally (run to the next choice/stop, paced per settings, no sticky auto mode); Player toolbar sub-sections collapse one group at a time into a ⋯ overflow menu when the pane is too narrow, with hysteresis on re-expansion.
+- a8c4e13: Peek: hovering Continue or a choice card in the Player forks the live story (`StorySessionHandle.speculate()`, new, at the exact position), runs one continue call on the fork and highlights what it would hit in the editor with a dashed `peek` bar; `SpeculationHandle.currentPath()` reports the fork's knot. Execution highlights split into tint (state) and bar (attention) channels: `follow`/`hover`/`peek` are bar-only and stack on a tinted line, and the cursor's active line gets its own colour on a tinted line.
+- b92f124: The rebuilt Player (W7/#3300). Every delivered line now carries its
+  source (`Line.source` / `DebugOutputLine.source` — file + byte range,
+  from the line table's own locations), and the Player makes each
+  transcript row a provenance handle: full-width line rows with a subtle
+  alternating tint, hover shows `file:line`, click (or ⌘-click the row)
+  reveals the source in the editor. A tags toggle renders per-line tags as
+  muted mono chips (off by default, persisted). The status chip is the
+  single home of stop reasons — ready / playing / paused at file:line /
+  waiting on choice / ended / error / out-of-sync — and clicking it
+  reveals the current line. The story no longer auto-starts (RULED): the
+  Player opens idle with the toolbar live; Run compiles and starts.
+  Auto-reveal is paced by default (RULED, ~150 ms per line, Settings →
+  Player to switch to all-at-once); pausing or a breakpoint stops the run
+  instantly. Auto-scroll suspends while reading back. Narrow-tier layouts
+  regain the hamburger route to a closed player, and the reopen split
+  honors "when there is room" (#2795).
+- 9e697b3: Errors inside a struct or map literal in a knot now point to the right place.
+  They used to be misplaced, and reading a `~ temp` inside one could give a false
+  E193 warning.
+- e8d75f2: Four output-order fixes for functions that print, found by the program
+  generator's functions tier and matched against the ink reference:
+  a function-end whitespace trim that now skips over glue (`{0} <>` at
+  the end of a function glues to the next line, #3522); a leading newline
+  on every multi-line conditional arm, `- else:` included (#3523); a
+  function's newline is dropped while the function has printed nothing,
+  so two calls on one line no longer break it (#3519); and a slot
+  expression that _contains_ a call (`{f() == "x"}`) composes the call's
+  output into the slot the way a bare `{f()}` does (#3525).
+- 1f1a500: Runner-free lines table, and per-scope byte sizes on the program model
+
+  Two thin surfaces for the Program Explorer redesign (#3339):
+
+  - `linesTableOf(storyBytes)` — the static mirror of
+    `StoryRunner.linesTable`, off raw `.inkb` bytes. The Line tables view
+    shows compiled output, which exists the moment a compile lands, with or
+    without a running story.
+  - `KnotNode.byte_size` / `container_count` — each scope's total bytecode
+    bytes and container count, anonymous children (gathers, choice targets)
+    included. Those children are deliberately not tree nodes, so this
+    rollup is the only place their bytes are visible to size accounting.
+
+- 1f1a500: The Program Explorer becomes one instrument with four views
+
+  Structure, Line tables, Disassembly and Size behind one segmented switch
+  (#3339), with a shared identity header and one execution thread through
+  all of them.
+
+  Structure: knot rows with size bars (bytecode + lines on a shared
+  scale), externals stating their contract (fallback vs host), totals in
+  the footer. Line tables: the compiled lines scoped as the compiler
+  scopes them, template slots and selects as chips reading like prose,
+  source cells as line-numbered links that convert byte offsets to the
+  editor's UTF-16 before revealing. Disassembly: every operand resolves —
+  emit_line to its line text (linking into the Line tables view), globals
+  to live values while paused, jumps to their landing offset, externals to
+  their binding contract — with per-instruction source provenance from the
+  DebugInfo section and stepi beside the code it steps. Size: a squarified
+  treemap of real on-disk section bytes, with an exact "shipping only"
+  re-flow showing what a release export strips.
+
+  New runner-free surfaces on `@brink-lang/web`: `linesTableOf`,
+  `sizeReportOf`, per-scope `byte_size`/`container_count` and anonymous
+  child containers (labeled by their real weave-label names) on the
+  program model, and per-instruction `src` provenance.
+
+- ec44ebe: `brink.toml` accepts `[project] name`, the project's display name
+
+  `[project] name = "Harbour Lights"` is now a known key, so the editor session
+  no longer reports it as an unknown `project.name` key. A blank name is
+  ignored with a warning, and a non-string value is a config error, like the
+  other `[project]` keys. The native and desktop studios show the name in place
+  of the project's folder name. Nothing in the web studio displays it yet.
+
+- 7c3eb83: A `"` in a line of ink text is now an ordinary character, as in ink. Diverts,
+  tags, comments and escapes after it work, so `"Go on. -> k` goes to `k`, and
+  `{She said "hi|bye"}` is a sequence. This also applies inside closed quotes:
+  `"Item #4"` now has a tag, and `\#` prints the character. Strings in
+  expressions haven't changed.
+- b5a4b87: Rename no longer adds a `#@was(…)` line to a `.brink` file. That is ink syntax,
+  and the file didn't compile with it.
+- 2f74101: `.brink` files can record a renamed declaration with `@[was(old_name)]`, so that
+  older saves and translations still find it. Rename writes the line, and renaming
+  back removes it, in `.ink` too. Saves also survive a renamed `LIST`, and two
+  renames at once, such as a knot and a stitch in it.
+- 8bbf950: Variables with the same name in one function are kept apart. Rename, go to
+  definition, find references and hover no longer mix up a variable of a block, a
+  loop or a lambda with another one of that name. In `.ink`, renaming a temp that
+  is declared twice changes both declarations, and leaves files alone that don't
+  share it. In `.brink`, a renamed variable or struct keeps the space after it.
+- f732113: Strict typing now checks content before a file's first knot, with the same
+  errors as in a knot. The most common new one is E063 for `VAR items = 0`
+  followed by `~ items = #[1, 2]`: declare it as `VAR items: Array<int> = #[]`
+  instead. Projects with `types = "gradual"` aren't affected.
+- 4f70d28: Two new `Safe` auto-fixers for `E031` (ordinary call over-arity) and
+  `E176` (divert-with-args over-arity): trim an over-supplied call/divert
+  site's excess arguments. The trim removes the _leading_ excess arguments
+  and keeps the _trailing_ ones — the classic calling convention these two
+  diagnostics cover binds the trailing supplied argument to the callee's
+  declared parameter, not the leading one — and is withheld entirely when
+  any of the leading (dropped) arguments could carry a side effect (a
+  nested call, or on ink an `++`/`--` increment), when the call's own
+  return value isn't popped in isolation (nested inside a larger
+  expression rather than being the entire right-hand side of a `~`
+  assignment), or when the resolved target declares a `ref` parameter.
+  Offered fixes and `fix_all` results reaching `EditorSession` now include
+  these two codes.
+- 368d7fa: New `Safe` auto-fixer for `E014` ("logic line has no effect"): deletes a
+  bare `~` line — one with no statement and no expression at all — along
+  with its line break. The fixer re-derives effect-freedom from the source
+  itself rather than trusting the diagnostic, so it refuses the handful of
+  unrelated malformed-partial parses that share the `E014` code (a `~ temp`
+  or assignment missing a name, place, or value) and never fires on a
+  native file (native's own "nothing after `~`" shape raises `E015`
+  instead). Offered fixes and `fix_all` results reaching `EditorSession`
+  now include this code.
+- 0653b84: Upgrade the analysis engine's incremental-computation library (salsa) from
+  0.27.2 to 0.28.5, fixing RUSTSEC-2026-0308: a use-after-free that could be
+  reached when stale interned values were reused across edits. Query results
+  are unchanged; where salsa 0.28 detects the unsound state, it now panics
+  instead of reading freed memory.
+- 02102fb: Under strict types, each variable has its own type. A variable of a block, a
+  loop or a lambda can have the name of another one with a different type, which
+  was refused (`E066`, `E063`), and hover and type hints show the right one of the
+  two. If only such another variable said what the type of one is, that one now
+  needs a written type (`E065`).
+- 5e67883: Runtime save/load — the idle-Player launcher (W14/#3307, RULED;
+  re-scopes #57's save half). The wasm session's `loadState` now RETURNS
+  the runtime's `LoadReport` (the session layer used to discard it) — a
+  stale load's drops surface inline, never silently. The idle Player body
+  becomes the launcher: "Run from the start" beside a typeahead over
+  knots/stitches (KNOT/STITCH chips + file context; plays from there via
+  the play-from-here start path), then the checkpoint stores as PROJECT
+  and THIS COMPUTER sections in the landing Recent-list style — TURN-count
+  chips, amber OLD for saves against an older compile, and hover
+  Load/Fork/delete. Load ATTACHES the session to the slot ("Save state" —
+  the new toolbar button — writes back); Fork starts from a copy and the
+  next save picks a new slot. The payload is the runtime's existing
+  `SaveState` boundary (no execution position — loading diverts to the
+  slot's recorded knot). Both stores are localStorage on the web;
+  `mountStudio`'s new `saveStores` option is the seam for desktop's
+  file-backed stores. Settings → Player picks the default target for new
+  saves.
+- 4018b14: A setting removed from `brink.toml` stops applying right away, instead of when the
+  project is reopened. Deleting `brink.toml` puts every setting back to its default.
+  What was set with `setLanguageDialect`, `setTypePolicy` and the lint overrides still
+  wins over the file.
+- a6b6f7f: Fix a stateful alternative drifting one view behind ink when it follows another inline construct on a line the variant model cannot claim — `{a|b}{true:p}{c|d|e}` or `{a|b}{c|d|e} <>` (#3401). Lifting the leading construct cloned `{c|d|e}` into each branch, and a clone inside a conditional- or glue-bearing branch used to get its own visit counter. Every clone now counts on the original's container while keeping its own whole-line renderings, matching the C# reference (`apc`, `bpd`, `bpe` — not `apc`, `bpc`, `bpd`). Line-table shape and translation units for these lines are unchanged. Two observable consequences: the visit count for such a line now lives under the original's container id only (a save from an older build that recorded counts on the per-branch copies will not match it), and a cloned `shuffle` alternative now draws its permutation from the original's seed at every site, so a shuffle order on one of these lines can differ from the previous build.
+- 829de10: A `shuffle once` with text around it keeps that text after its alternatives run out. `A {shuffle once:c|d} Z` prints `A Z` on every later visit, as ink does, where it used to print nothing at all (#3413). The order of the draws is unchanged.
+- a343249: A shuffle sequence (`{~a|b|c}`, `{ shuffle: … }`) now removes each picked
+  alternative order-preservingly, matching the reference runtime's
+  `unpickedIndices.RemoveAt(chosen)`. brink used `swap_remove`, which moves
+  the last unpicked element into the hole and permutes the survivors, so from
+  the second draw of a loop onward it indexed a differently-ordered list and
+  picked a different alternative — while the first draw of each loop still
+  agreed, nothing having been removed yet.
+
+  Player-visible: a story's shuffles now come out in ink's order.
+  `tier2/conditional/shuffle` goes 0/1 → 1/1 and
+  `tier2/sequences/I107-shuffle-stack-muddying` 0/2 → 2/2 against the C#
+  oracle; the ratchet moves 5624 → 5627.
+
+  A second, independent shuffle divergence (#3538) remains open: brink's
+  container path for a sequence carries an implicit stitch level inklecate
+  does not emit, so the two seed some shuffles differently.
+
+- 8082268: A shuffle such as `{~a|b}` picks the same thing in brink as in ink, for the same
+  story seed. Compiled `.inkb` stories must be rebuilt.
+- 4abd6c8: Source→program resolvers reach the wasm bridge (W2/#3295): new
+  `resolveSourceLine(file, line0)` (line-based breakpoint binding via the
+  DebugInfo line index — no source text needed), `resolveSourceRange`
+  (now wrapped in TS), `hasDebugInfo()` (the honest discriminator between
+  "no debug info" and "nothing on that line"), `sourceMatches(file, text)`
+  (per-file staleness, tri-state), and `resolvePathAddress(path)`
+  (name-based addressing over the container table), on both
+  `StorySessionHandle` and `StoryRunnerHandle`, returning the new
+  `ProgramAddress` type.
+- 7ece0a1: In an `.ink` file, the space before a divert in a `{…}` branch is kept:
+  `p {x: {n} -> next}` and `p{x: -> next}` used to lose it.
+- d6e0cb2: In `.ink`, text with a divert right after it, like `He nods.-> next`, now has a
+  space before what comes next, as in ink. Translations of the text still fit.
+- 4bd3697: The space between a value and a tag is kept when the next line is glued on:
+  `{v} #tag` and then `<>x` show `1 x`, as in ink, where brink showed `1x`.
+- 3d6e39f: A space between an escaped character and `<>` is kept, as in ink: `a \# <>`
+  and then `b` give `a # b`, not `a #b`.
+- 1e331b6: A space between `<>` and a tag shows before the next text, as in ink:
+  `x<> # t` and then `a` give `x a`, not `xa`. In `.ink` and `.brink`.
+- 39e49ee: Spaces next to a `{value}` print where ink prints them: at the start of a
+  branch (`a{x: {n}|b}`), between two values in a multi-line branch, before a
+  divert (`{n} -> k`), and before an escape (`{n} \] x`, which also printed its
+  backslash).
+- cb771bf: A space at the end of a branch shows, as in ink: `p{if x:{n} }y` in `.brink` prints
+  `p1 y` instead of `p1y`. In `.ink`, a branch with nothing but a space in it prints
+  that space, as in `p{x: }y`. An `else if` in a line of `.brink` text no longer prints
+  after the rest of the line.
+- 5047438: A space at the end of a line is no longer part of its text, as in ink. `one ` and
+  then `<>two` prints `onetwo`, and a function's text no longer ends in a space.
+  Lines for translators that ended in one count as changed, once.
+- c89e95a: In a `.brink` file, the space beside a `{…}` is kept. `{n} {if x: a}` used to
+  lose it, as did `{n} -> tunnel ->`.
+- e680185: A stateful alternative on a line with an inline conditional now advances
+  once per line view, whichever branch renders (ink's documented
+  semantics): container ids are stamped before normalization, so the
+  conditional's cloned branches share the alternative's container instead
+  of each advancing a private copy.
+- b028948: With `dialect = "strict-ink"`, brink's own syntax in the value of a `VAR` or
+  `CONST`, like `VAR a = #[1]`, is now an error (E051). It was already one
+  everywhere else.
+- 1639b0e: Under strict typing, reading a struct field (`p.n`, `p.pt.x`, `items[0].n`) now
+  has the field's declared type. It used to have the type of the whole struct, so
+  assigning, returning, passing or adding a field was refused (`E063`, `E066`,
+  `E071`, `E078`, `E065`). A field of the wrong type is now reported in places
+  that used to miss it, such as a field of an annotated parameter.
+- 10989ba: Two `.brink` files can each have a struct with the same name, and brink tells
+  them apart: a field has the type it has in its own file, `guest.boost()` calls
+  the function of the file it is written in, and one file's struct can't be used
+  as the other's. A struct imported under another name
+  (`use story::inn::{Guest as Other}`) works as a type. In `.ink`, a temp that is
+  declared again as an empty list keeps the list it belongs to, so `LIST_ALL`
+  still has its items.
+- 688660a: Delete, reorder, sort, move, promote and demote work in `.brink` files, from the outline and as code actions.
+
+  In both languages:
+
+  - Docs (`///`) above a knot or flow always travel with it, also when sorting. In `.brink`, so do annotations. So does its indent: it is no longer left behind for the next header.
+  - References inside a moved stitch are updated, and a move is refused if a reference would end up somewhere else without an error.
+  - A function can't be demoted, and nothing can be moved into one. The start flow of a `.brink` file can't be demoted either.
+  - "Format knot" uses the project's indent setting.
+
+- c0ffbce: A tag-only line (`# tag` on a line of its own) no longer produces a
+  blank line: its tags attach to the next delivered line, as in ink
+  (#3534). Previously the tags were lost.
+- 98d465d: In a `.brink` file, a divert ends a tag, as in ink: `Hello # tag -> next` goes to
+  `next`. It used to make the arrow part of the tag. Write `\->` for a tag that
+  holds an arrow.
+- c1ca74b: A tag on a line that a function prints is no longer lost when the function is
+  called inside a line of text. It goes with that line, as in ink.
+- 4c142de: A `temp` read before its declaration runs now warns instead of breaking the story.
+
+  A `~ temp` lives in its knot's call frame, so a read from a sibling choice
+  branch, a gather, a stitch, or a line written above the declaration names the
+  same slot — but the declaring statement may not have run yet. The C# runtime
+  prints the line and warns; brink either faulted (`cannot apply Add to Null and
+Int`) or, for a read written ahead of the declaration, emitted a program that
+  died at its first step with `unresolved global`.
+
+  - **E193**, a new warning-level, `[lints]`-overridable diagnostic, names the
+    read and the declaration in the Problems panel — before the story is played.
+    It covers three shapes: a sibling choice branch, a gather reached from a
+    branch that did not declare it, and a read textually ahead of the
+    declaration. (A fourth shape — a stitch reading a temp declared at its
+    knot's root — turned out to be a different, stricter question: see the
+    companion compat-deny changeset.)
+  - Reads, writes, and `ref` arguments that precede the declaration now resolve
+    to the frame's own slot instead of a phantom global that could not link.
+  - An unset slot reads as ink's missing-variable default (`0`) with a runtime
+    warning, matching the reference runtime, so the story keeps playing.
+    `WebSession.takeRuntimeWarnings()` drains them.
+
+- 884b474: A `~ temp` outside a knot is now visible in the files the story includes, and the
+  other way round, as in ink. Before, using one from another file was an error.
+  Go to definition, find references and rename work across the files too.
+- 53ff2f4: A temp or parameter keeps its value while the story is in another knot. Before,
+  the other knot's temps overwrote it, so a shop could show the price instead of
+  the player's gold after coming back. In `.ink`, two knots with a temp of the
+  same name share it, as in ink. In `.brink`, each flow has its own. `ref`
+  parameters stay valid after a divert, and the debugger shows and edits the right
+  values. Compiled `.inkb` stories must be rebuilt.
+- 7e21592: In ink, anything left over on the line after a `VAR`, `CONST`, `LIST` or
+  `EXTERNAL` is now an error, as in `VAR x = 1 foo`. It used to be printed as
+  text of the story.
+- 06953d9: In `{x: a -> tunnel ->} b`, the `b` comes after the tunnel's text. It used to be
+  shown before it.
+- 7d1a385: Text on the same line as a multi-line `{…}` is no longer dropped:
+  `I have {n > 1:` with its branches on the following lines prints `I have`, as
+  in ink. The line's tags are kept too.
+- d1cf91b: `<- thread` no longer pushes a call frame. A gather that spawns one thread
+  per option and is looped back into from each choice body — the standard ink
+  game-loop idiom — used to retain one frame per turn forever: the boundary
+  frame `<-` pushed was captured in the choice's thread fork, and selecting the
+  choice installs that fork wholesale, so the boundary rode into the main call
+  stack and was never released. Call-stack depth grew with the turn count and,
+  because every fork copies the stack, the per-turn cost grew with it. ink
+  pushes no frame for a thread divert at all (inklecate compiles `<- opt(1)` to
+  a bare divert), and now neither does brink: the fork re-points its own copy of
+  the innermost frame at the target, binding the target's parameters there as a
+  plain `-> target` divert's would, and `Thread::base_depth` marks where the
+  parent's frames end.
+
+  This also fixes an output divergence the retained frame caused: a temp
+  declared in the looping knot was read through the thread frame's slot space
+  instead of its own, so a counter ink walks up from 1 read `1` on every turn.
+
+  Measured on `benchmarks/stories/hanoi-10` (5,000 turns): maximum call-stack
+  depth 2,501 → 1, every frame pushed now released, and the transcript is
+  byte-identical to inkjs 2.4.0's. The oracle ratchet is unchanged.
+
+- a103f15: A temp written after `<- thread` now survives the next choice: the call
+  stack's fork-snapshot cache is invalidated by every mutable frame access,
+  so a choice's fork always sees the frames as they are (#3528).
+- e48d343: Fix: a `TODO:` line inside a multiline conditional's then-arm, `- else:`
+  arm, or a nested block (`{ cond: … - else: … }`) is now recognized as an
+  author note — it fires `E189` (Problems/TODO panel) like a weave-level
+  `TODO:` already did, and is no longer compiled as story prose printed to
+  the player at runtime.
+- d4d21e0: Hover and type hints show the types of variables outside every knot: those in a lambda of a top-level `.brink` `var` or `const`, and temps before a file's first knot.
+- d82257b: A `.brink` `var` or `const` without a written type has the type of the lambda it starts with: `var d = |x: int|: int x + 1` can be called under strict types. `d(5)` was refused because the type of `d` was unknown (`E065`).
+- 547bc8f: A lambda in a top-level `.brink` `var` or `const` is checked like one in a function. `var d: fn(int): int = |x: int|: int { let b = [1]; b.len() }` compiles, where it was refused (`E142`). Under strict types, mistakes inside such a lambda are compile errors, where they used to stop the story or go unnoticed.
+- 793173c: A line that ends in a tunnel call or a thread now ends after it. Before, when
+  the tunnel's last line ended in `->->`, or it printed nothing, the next line of
+  the story ran on.
+- dbaaefb: `->-> t(y)` now passes `y` by reference when `t` takes it by `ref`. Changes `t`
+  made to it used to be lost.
+- a8aed59: A `->->` that runs with no tunnel to return from is now an error, as it is
+  in ink (#166): "Found tunnel onwards statement (->->), when expected end of
+  flow (-> END or choice)", or "…function return statement (~ return)" inside
+  a function. brink used to end the flow quietly. This comes up after a plain
+  divert or a host `choose_path_string` jump into a knot that ends with
+  `->->`. The line before the `->->` is still delivered first.
+- cde3c78: In `.ink`, `-> shop ->->` returns after the tunnel. The `->->` was dropped
+  without an error, and refused on a choice line.
+- 9d3f5fa: Play and debug are one loop (W5/#3298). `debugRun`/`debugStep` — and the
+  new `debugStepLine` (the author-tier source-line step, bounded by armed
+  breakpoints) — now return the emitted-lines delta, drained from the SAME
+  delivery cursor the journaled `continue` road hands lines out of, so a
+  line the production lookahead already completed surfaces exactly once
+  whichever loop advances past it. The studio Player routes reveals through
+  the debug verbs whenever breakpoints are armed or the session is paused;
+  `pause` is a first-class verb (Player transport: pause/continue + step
+  over/into/out with a "Paused — location" chip); choices stay journaled,
+  so restore/replay is unchanged.
+- d1e5791: Under strict typing, reading a field a struct doesn't declare (`p.bogus`) is now
+  a compile error (`E185`), as assigning to one already was. It used to compile
+  and then stop the story when that line was played. A `ref` argument naming a
+  missing field of an unannotated `VAR` is reported too (`E098`).
+- 1dd3c27: A key brink doesn't know in the host manifest that `brink.toml` names is now a
+  warning, with its place in the file, such as `types[2].vaules`. It used to be
+  ignored, so a typo in one turned off what it was meant to set.
+- 0a23db6: A type name that doesn't exist, such as `let q: Bogus = 1`, is a compile error
+  (`E061`) wherever a type can be written, and in every `.brink` file. Before,
+  `.brink` projects only got it with `dialect = "brink"`, and temps, struct
+  fields and lambdas never did. For a list's name, the message says to write
+  `List<L>`.
+- 88d8352: Live value editing (W16, spec §F6 RULED): scalar globals and frame locals are click-to-edit in the Debugger panel while paused — inline mono input, Enter commits, Esc cancels, a parse/type-refused edit red-shakes with nothing written; edits can never change a value's type. Globals commit through the observed write path (`WebSession.debugEditGlobal`); locals through the new set-temp-in-frame debug seam (`debugEditTemp`), disabled at choice stops where choosing would restore the choice's captured thread over the edit. "Reveal in Program Explorer" now only appears in the editor's line menu while a session can actually resolve it (`canRevealInstructions` gate).
+- ca8b2e0: Strict typing now accepts vector and matrix maths with two different types, such
+  as `vec3 * 2.0`, `mat2 * vec2` and `vec2 / 2`. It used to report E066.
+- 2314f79: `Choice.index` now numbers the visible choices contiguously, matching
+  ink's `currentChoices` — an invisible fallback (`+ ->`) no longer occupies
+  an index even when it sits ahead of a visible choice (a thread's fallback
+  merged before the main flow's choices printed `0, 2` where ink prints
+  `0, 1`). `choose(index)` takes that same number, as before (#3527).
+- 9c4b36d: A visit count no longer reads 0 when a story only asks for it in the arguments
+  of `->-> knot(…)`, in a tag on a choice, in a `{…}` in a string, in a struct
+  field or in a few other places. A `~ temp` in a block in a choice's text, a
+  string or a tag can be used now. It was an error, or was skipped.
+- f016b19: Visits are counted as in ink: `-> shop.counter` also counts a visit to `shop`,
+  and a knot that diverts to itself isn't counted again. `<- x` starts a thread
+  when `x` is a variable, where it used to play as `-> x`. A loop back to a label
+  inside a choice or a condition ends, and a game can jump to such a label.
+  `{not list}` prints `0` or `1`. Compiled `.inkb` stories must be rebuilt.
+- 26bf041: A `{…}` over several lines inside an ink tag now gets a warning, E205. ink ends
+  such a tag in a different place from brink.
+- 069e08d: A whole number that doesn't fit in 32 bits is a compile error (`E200`), in an
+  expression and as a `LIST` item's value. It used to become another number:
+  `{5000000000}` printed `705032704`. A number of 20 digits or more says so too,
+  instead of "expression is missing an operand".
+- 4ca16d6: `let y: int = x; y.dbl()` compiles when `x` is a parameter. It was refused with `E142`, which asks for a type annotation, although `y` has one.
+- 3165db8: Under strict types, two more mistakes are compile errors (`E063`). An argument
+  of the wrong type is reported in a divert (`-> t("a")`), a tunnel, a thread and
+  `#fn(f, "a")`, as it already was in a call; the story used to play with it. So
+  is an index that can never work, such as `a["x"]` on an array or `m[1.5]` on a
+  map, which used to stop the story.
+
 ## 0.17.0
 
 ### Minor Changes
