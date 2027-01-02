@@ -34,7 +34,9 @@
 //   `query_equivalence.rs`) — only equal to the module-*blind*
 //   `analyze_with` for ink projects without a declared `#@module`,
 //   see `ProjectDb::module_map`'s doc (issue #1526).
-// - [`analysis_query`] — kept as a thin assembler over the above three for
+// - [`names_query`] — the RESOLUTIONS/INDEX half with the symbols' metadata:
+//   all of `AnalysisResult` that doesn't need types.
+// - [`analysis_query`] — kept as a thin assembler over the above for
 //   `db.analysis()`'s existing LSP/IDE/CLI-facing `AnalysisResult` shape.
 //   [`diagnostics_query`] and [`lir_query`] read
 //   [`analysis_diagnostics_query`]/[`resolutions_index_query`] directly
@@ -980,29 +982,6 @@ pub(crate) fn comparator_contract_diagnostics_query(
     ))
 }
 
-/// Whole-project diagnostics + `symbol_meta` (issue #632 / FG-3 design doc
-/// §1), now a thin aggregator (issue #750 / FG-3 completion) over the
-/// decomposed external-check family — [`external_meta_query`] + per-file
-/// [`value_meta_query`] / [`call_site_diagnostics_query`] — plus the two
-/// genuinely whole-project passes left: the M-2 module import/visibility
-/// checks ([`brink_analyzer::module_diagnostics`], which need every file's
-/// HIR plus the project-wide resolutions) and, under `types = strict`, the
-/// strict typed-mode checks ([`brink_analyzer::strict_diagnostics`], which
-/// need a whole-project [`InferenceResult`] — the FG-4-era candidate for a
-/// per-SCC-reading split, out of #750's scope). The aggregation loops are
-/// salsa memo lookups, not HIR walks: a body edit in file Y re-runs only
-/// Y's own value-meta/call-site contributors (plus the modules pass, which
-/// post-dates #750's decomposition — M-1/M-2 landed while this slice was in
-/// flight and is per-file-splittable follow-up work if it ever shows up
-/// hot).
-///
-/// [`InferenceResult`]: brink_analyzer::InferenceResult
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct WholeProjectDiagnostics {
-    pub diagnostics: Vec<Diagnostic>,
-    pub symbol_meta: BTreeMap<DefinitionId, SymbolMeta>,
-}
-
 /// Run `per_file` over every SOURCE file in file order, skipping non-source
 /// documents (issue #2329: brink.toml/.md/.json never contribute analysis).
 /// The shared shape of every per-file pass in
@@ -1021,11 +1000,50 @@ fn for_each_source_file(
     }
 }
 
+/// The project's names: what each is, where it's used and its documentation. It's
+/// [`analysis_query`] without the diagnostics, which need the types of the whole
+/// project, so it's up to date right after an edit.
+#[salsa::tracked(returns(ref))]
+pub(crate) fn names_query(db: &dyn salsa::Database, project: ProjectInput) -> AnalysisResult {
+    let resolved = resolutions_index_query(db, project);
+    let mut symbol_meta = external_meta_query(db, project).symbol_meta.clone();
+    for_each_source_file(db, project, |file| {
+        symbol_meta.extend(
+            value_meta_query(db, project, file)
+                .iter()
+                .map(|(k, v)| (*k, v.clone())),
+        );
+    });
+    AnalysisResult {
+        index: Arc::clone(&resolved.index),
+        resolutions: resolved.resolutions.clone(),
+        diagnostics: Vec::new(),
+        symbol_meta,
+    }
+}
+
+/// Whole-project diagnostics (issue #632 / FG-3 design doc
+/// §1), now a thin aggregator (issue #750 / FG-3 completion) over the
+/// decomposed external-check family — [`external_meta_query`] + per-file
+/// [`value_meta_query`] / [`call_site_diagnostics_query`] — plus the two
+/// genuinely whole-project passes left: the M-2 module import/visibility
+/// checks ([`brink_analyzer::module_diagnostics`], which need every file's
+/// HIR plus the project-wide resolutions) and, under `types = strict`, the
+/// strict typed-mode checks ([`brink_analyzer::strict_diagnostics`], which
+/// need a whole-project [`InferenceResult`] — the FG-4-era candidate for a
+/// per-SCC-reading split, out of #750's scope). The aggregation loops are
+/// salsa memo lookups, not HIR walks: a body edit in file Y re-runs only
+/// Y's own value-meta/call-site contributors (plus the modules pass, which
+/// post-dates #750's decomposition — M-1/M-2 landed while this slice was in
+/// flight and is per-file-splittable follow-up work if it ever shows up
+/// hot).
+///
+/// [`InferenceResult`]: brink_analyzer::InferenceResult
 #[salsa::tracked(returns(ref))]
 pub(crate) fn whole_project_diagnostics_query(
     db: &dyn salsa::Database,
     project: ProjectInput,
-) -> WholeProjectDiagnostics {
+) -> Vec<Diagnostic> {
     let opts = project.analysis_options(db);
     let resolved = resolutions_index_query(db, project);
     let hir_refs: Vec<(FileId, &HirFile)> = project
@@ -1064,6 +1082,7 @@ pub(crate) fn whole_project_diagnostics_query(
         opts.host_checks(),
         strict_inference,
         inline_docs_query(db, project),
+        &|| db.unwind_if_revision_cancelled(),
     ));
 
     // Externals + callables (index-driven, memoized without HIR deps), then
@@ -1072,19 +1091,11 @@ pub(crate) fn whole_project_diagnostics_query(
     // own composition order.
     let ext = external_meta_query(db, project);
     diagnostics.extend(ext.diagnostics.iter().cloned());
-    let mut symbol_meta = ext.symbol_meta.clone();
 
     // Every per-file pass below runs through `for_each_source_file`
     // (issue #2329): a non-source document never contributes a value-meta
     // entry, a call-site check, or any lazy effect/comparator/conventions
     // pass.
-    for_each_source_file(db, project, |file| {
-        symbol_meta.extend(
-            value_meta_query(db, project, file)
-                .iter()
-                .map(|(k, v)| (*k, v.clone())),
-        );
-    });
     for_each_source_file(db, project, |file| {
         diagnostics.extend(
             call_site_diagnostics_query(db, project, file)
@@ -1153,7 +1164,7 @@ pub(crate) fn whole_project_diagnostics_query(
             &hir_refs,
             &resolved.index,
             &resolved.resolutions,
-            &symbol_meta,
+            &names_query(db, project).symbol_meta,
         ));
     }
     // B3a UFCS resolution (issue #1482, D1–D5 RULED 2026-07-26) — last,
@@ -1168,10 +1179,7 @@ pub(crate) fn whole_project_diagnostics_query(
             .cloned(),
     );
 
-    WholeProjectDiagnostics {
-        diagnostics,
-        symbol_meta,
-    }
+    diagnostics
 }
 
 /// B3a UFCS resolution (issue #1482/#1506): the project's verdict table,
@@ -1325,18 +1333,12 @@ pub(crate) fn analysis_diagnostics_query(
         diagnostics.extend(file_diags.iter().cloned());
     }
     diagnostics.extend(contributor_diagnostics_query(db, project).iter().cloned());
-    diagnostics.extend(
-        whole_project_diagnostics_query(db, project)
-            .diagnostics
-            .iter()
-            .cloned(),
-    );
+    diagnostics.extend(whole_project_diagnostics_query(db, project).iter().cloned());
     diagnostics
 }
 
 /// Full cross-file analysis (issue #632 / FG-3: now a thin assembler over
-/// [`resolutions_index_query`] + [`analysis_diagnostics_query`] +
-/// [`whole_project_diagnostics_query`] rather than calling
+/// [`names_query`] + [`analysis_diagnostics_query`] rather than calling
 /// [`brink_analyzer::finish_analysis`] directly) — `db.analysis()`'s public
 /// shape, kept for LSP/IDE/CLI consumers that want the whole bundled
 /// result. Output-identical to the pre-FG-3 query and to the monolithic,
@@ -1349,14 +1351,9 @@ pub(crate) fn analysis_diagnostics_query(
 /// directly instead of through this bundle.
 #[salsa::tracked(returns(ref))]
 pub(crate) fn analysis_query(db: &dyn salsa::Database, project: ProjectInput) -> AnalysisResult {
-    let resolved = resolutions_index_query(db, project);
-    let diagnostics = analysis_diagnostics_query(db, project).clone();
-    let whole = whole_project_diagnostics_query(db, project);
     AnalysisResult {
-        index: Arc::clone(&resolved.index),
-        resolutions: resolved.resolutions.clone(),
-        diagnostics,
-        symbol_meta: whole.symbol_meta.clone(),
+        diagnostics: analysis_diagnostics_query(db, project).clone(),
+        ..names_query(db, project).clone()
     }
 }
 

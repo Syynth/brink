@@ -10,13 +10,17 @@
 //! Files have `/`-separated paths that start at the project's folder: the one
 //! `brink.toml` is in or, without one, the main file's.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::panic::AssertUnwindSafe;
+use std::sync::Arc;
 
+use brink_analyzer::AnalysisResult;
 use brink_environment::{
     ConfigFile, Environment, LintPolicy, OptionOverrides, Settings, SettingsError,
     effective_severity, main_files, native_module_path, resolve_include_path, stdlib_library,
 };
-use brink_ir::{Diagnostic, DiagnosticCode, FileId, Severity};
+use brink_ir::{Diagnostic, DiagnosticCode, FileId, Severity, SymbolIndex, SymbolInfo, SymbolKind};
 use brink_project_config::{CONFIG_FILE_NAME, ConfigError};
 use brink_source_tree::Language;
 
@@ -101,15 +105,15 @@ pub enum Blocked<'a> {
 
 /// One file. Either of its texts may be there without the other: a new file
 /// hasn't been saved, and most files have no unsaved edits.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 struct Document {
     saved: Option<Found>,
     unsaved: Option<Unsaved>,
-    /// The last text without syntax errors, if the current one has some.
-    last_good: Option<String>,
+    /// The project's names before the text got syntax errors, if it has some.
+    last_good: Option<Arc<SymbolIndex>>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Unsaved {
     text: String,
     /// What was on disk when the author started on this text.
@@ -179,12 +183,12 @@ impl Document {
 
 /// A project that is open. See the [module's documentation](self).
 pub struct LiveProject {
-    documents: BTreeMap<String, Document>,
+    documents: BTreeMap<String, Arc<Document>>,
     overrides: OptionOverrides,
     config_shown_as: String,
     /// The main file the program chose, if it did.
     chosen_main: Option<String>,
-    settings: Settings,
+    settings: Arc<Settings>,
     /// The last text of `brink.toml` that could be read as one.
     valid_config: Option<String>,
     /// Every file the project has a use for, in it or not.
@@ -195,6 +199,23 @@ pub struct LiveProject {
 impl Default for LiveProject {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// A project as it was at one moment, to ask questions on another thread while
+/// the project itself changes.
+pub struct Snapshot(LiveProject);
+
+impl Snapshot {
+    /// Ask something. `None` if the project changed before there was an answer: a
+    /// change stops the question and waits until it has stopped.
+    ///
+    /// This uses up the snapshot, because a change would wait forever for one
+    /// that is kept. For the same reason `question` can't wait for something that
+    /// the thread with the project does.
+    pub fn ask<T>(self, question: impl FnOnce(&LiveProject) -> T) -> Option<T> {
+        // Nothing of the snapshot is used after a panic.
+        salsa::Cancelled::catch(AssertUnwindSafe(move || question(&self.0))).ok()
     }
 }
 
@@ -220,13 +241,28 @@ impl LiveProject {
             overrides: OptionOverrides::default(),
             config_shown_as: CONFIG_FILE_NAME.to_owned(),
             chosen_main: None,
-            settings: Settings::default(),
+            settings: Arc::default(),
             valid_config: None,
             referenced: BTreeSet::new(),
             db,
         };
         project.apply([]);
         project
+    }
+
+    /// The project as it is now, to ask questions on another thread.
+    #[must_use]
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot(Self {
+            documents: self.documents.clone(),
+            overrides: self.overrides.clone(),
+            config_shown_as: self.config_shown_as.clone(),
+            chosen_main: self.chosen_main.clone(),
+            settings: Arc::clone(&self.settings),
+            valid_config: self.valid_config.clone(),
+            referenced: self.referenced.clone(),
+            db: self.db.snapshot(),
+        })
     }
 
     /// Take in what happened, all at once: nothing is checked in between.
@@ -260,7 +296,7 @@ impl LiveProject {
     fn document(&mut self, path: &str, stale: &mut Stale) -> &mut Document {
         let path = normalize(path);
         stale.texts.insert(path.clone());
-        self.documents.entry(path).or_default()
+        Arc::make_mut(self.documents.entry(path).or_default())
     }
 
     // ── Files ────────────────────────────────────────────────────────
@@ -288,22 +324,6 @@ impl LiveProject {
     #[must_use]
     pub fn text(&self, path: &str) -> Option<&str> {
         self.documents.get(path)?.text()
-    }
-
-    /// The text of a file as it was before it got syntax errors, or as it is if
-    /// it has none. For completion and the like, never for errors or compiling.
-    #[must_use]
-    pub fn last_good_text(&self, path: &str) -> Option<&str> {
-        let document = self.documents.get(path)?;
-        let broken = self
-            .db
-            .file_id(path)
-            .is_some_and(|id| self.db.has_syntax_errors(id));
-        if broken {
-            document.last_good.as_deref()
-        } else {
-            document.text()
-        }
     }
 
     /// The files with edits that aren't saved.
@@ -403,6 +423,40 @@ impl LiveProject {
         self.chosen_main
             .clone()
             .or_else(|| configured().map(normalize))
+    }
+
+    /// The project's [names](ProjectDb::names), for completion and the like. A
+    /// syntax error can hide what comes after it, so they include what a file with
+    /// one declared before it had it.
+    #[must_use]
+    pub fn names(&self) -> Cow<'_, AnalysisResult> {
+        let names = self.db.names();
+        let mut lost: Vec<&SymbolInfo> = Vec::new();
+        for (path, document) in &self.documents {
+            let (Some(id), Some(before)) = (self.db.file_id(path), &document.last_good) else {
+                continue;
+            };
+            if !self.db.has_syntax_errors(id) {
+                continue;
+            }
+            lost.extend(before.symbols.values().filter(|symbol| {
+                symbol.file == id
+                    && !matches!(symbol.kind, SymbolKind::Param | SymbolKind::Temp)
+                    && !names.index.by_name.contains_key(&symbol.name)
+            }));
+        }
+        if lost.is_empty() {
+            return Cow::Borrowed(names);
+        }
+        lost.sort_by_key(|symbol| (symbol.file, symbol.range.start()));
+        let mut names = names.clone();
+        let index = Arc::make_mut(&mut names.index);
+        for symbol in lost {
+            let same_name = index.by_name.entry(symbol.name.clone()).or_default();
+            same_name.push(symbol.id);
+            index.symbols.insert(symbol.id, symbol.clone());
+        }
+        Cow::Owned(names)
     }
 
     /// Everything wrong with a file of the project, without what the author has
@@ -723,7 +777,7 @@ impl LiveProject {
 
     fn settle_settings(&mut self) {
         let config = self.documents.get(CONFIG_FILE_NAME);
-        let text = config.and_then(Document::text).map(str::to_owned);
+        let text = config.and_then(|config| config.text()).map(str::to_owned);
         let mut settings = self.read_settings(text.as_deref());
         if text.is_none()
             && let Some(Found::Unreadable(reason)) = config.and_then(|config| config.saved.as_ref())
@@ -749,7 +803,7 @@ impl LiveProject {
         if self.db.dialect_config() != settings.dialogue.as_ref() {
             self.db.set_dialect(settings.dialogue.clone());
         }
-        self.settings = settings;
+        self.settings = Arc::new(settings);
     }
 
     fn read_settings(&self, config: Option<&str>) -> Settings {
@@ -760,7 +814,7 @@ impl LiveProject {
         });
         Settings::resolve(file, &self.overrides, &|path| {
             let document = self.documents.get(&normalize(path));
-            if let Some(text) = document.and_then(Document::text) {
+            if let Some(text) = document.and_then(|document| document.text()) {
                 return Ok(text.to_owned());
             }
             Err(
@@ -777,7 +831,10 @@ impl LiveProject {
     fn settle_text(&mut self, path: &str) -> bool {
         let id = self.db.file_id(path);
         let id = id.filter(|id| !self.db.is_library_file(*id));
-        let text = self.documents.get(path).and_then(Document::text);
+        let text = self
+            .documents
+            .get(path)
+            .and_then(|document| document.text());
         let (Some(id), Some(text)) = (id, text) else {
             return true;
         };
@@ -786,13 +843,14 @@ impl LiveProject {
             return false;
         }
         let was_good = !self.db.has_syntax_errors(id);
-        let (old, text) = (was_good.then(|| old.to_owned()), text.to_owned());
+        let old = was_good.then(|| self.db.symbol_index());
+        let text = text.to_owned();
         let included = self.db.include_paths(path).to_vec();
         self.db.set_file(path, text);
         if old.is_some()
             && let Some(document) = self.documents.get_mut(path)
         {
-            document.last_good = old;
+            Arc::make_mut(document).last_good = old;
         }
         *self.db.include_paths(path) != *included
     }

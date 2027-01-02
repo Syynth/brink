@@ -112,6 +112,8 @@ pub(crate) type HiddenLocals = BTreeMap<FileId, BTreeSet<(Option<String>, Option
 /// the `Handle<K>` annotation-firewall vocabulary source, threaded through
 /// to [`check_escapes`] and `annotations::mismatches`. `None` degrades to an
 /// empty handle-kind set, same posture as every other manifest-driven check.
+///
+/// `give_way` is called between the passes, and may panic to stop them.
 #[must_use]
 pub(crate) fn check(
     files: &[(FileId, &HirFile)],
@@ -120,41 +122,46 @@ pub(crate) fn check(
     resolutions: &ResolutionMap,
     manifest: Option<&brink_ir::HostManifest>,
     hidden_locals: &HiddenLocals,
+    give_way: &dyn Fn(),
 ) -> Vec<brink_ir::Diagnostic> {
     let mut out = check_escapes(files, index, inference, manifest, hidden_locals);
-    out.extend(annotations::mismatches(files, index, inference, manifest));
-    out.extend(check_void_assignments(files, index, resolutions, inference));
+    let mut add = |found: Vec<brink_ir::Diagnostic>| {
+        out.extend(found);
+        give_way();
+    };
+    add(annotations::mismatches(files, index, inference, manifest));
+    add(check_void_assignments(files, index, resolutions, inference));
     // T1c (docs/t1c-spec.md §4/§8): calls through function values are
     // statically checked under strict — the facts inference already
     // recorded map onto the existing TM-3 codes (E065/E066 escapes, E063
     // typed mismatches), never parallel ones.
-    out.extend(check_value_calls(files, index, inference));
+    add(check_value_calls(files, index, inference));
     // Issue #1864: a direct call's arguments, checked against the resolved
     // callee's already-known declared parameter types — the gap T1c's own
     // `check_value_calls` above deliberately never covered (that pass is
     // calls *through a value* specifically).
-    out.extend(check_direct_call_args(files, index, inference));
-    out.extend(check_indexes(files, index, inference));
-    out.extend(check_operators(files, index, inference));
+    add(check_direct_call_args(files, index, inference));
+    add(check_indexes(files, index, inference));
+    add(check_operators(files, index, inference));
     // Issue #1877 (the remainder of #1864 that PR #1875 left): a `~ temp`
     // initializer against its own ascription, and a plain assignment
     // against its target's already-known declared type — direct-call
     // arguments' sibling gap, same E063 machinery.
-    out.extend(check_typed_assign_mismatches(files, index, inference));
+    add(check_typed_assign_mismatches(files, index, inference));
     // Issue #1994 (RULED 2026-08-01, closing #1932): a lambda's own written
     // param/return annotation disagreeing with its body-derived type — an
     // eager `Error`-severity `E174`, deliberately not folded into the
     // gradual `E063` machinery above.
-    out.extend(check_lambda_annotation_mismatches(files, index, inference));
-    out.extend(check_global_initializers(files, index, manifest));
+    add(check_lambda_annotation_mismatches(files, index, inference));
+    add(check_global_initializers(files, index, manifest));
     // Issue #1532 (#1501 review, migration-tail finding 1): `remove`'s
     // pre-#1484 array leg has no compatibility shim — a statically-known
     // array receiver is caught here instead of only at the `MapRemove`
     // runtime fault.
-    out.extend(check_array_remove_calls(files, index, inference));
+    add(check_array_remove_calls(files, index, inference));
     // What a method call passes to a function of the story, or to one that a
     // field holds. See `ufcs::check_strict`.
-    out.extend(crate::ufcs::check_strict(
+    add(crate::ufcs::check_strict(
         files,
         index,
         resolutions,
@@ -162,19 +169,19 @@ pub(crate) fn check(
     ));
     // TM-4b (docs/typed-mode-spec.md §6): missing/extra/mistyped struct
     // construction-literal fields — strict-mode-only, per the crate doc.
-    out.extend(crate::structs::check(files, index, inference, resolutions));
+    add(crate::structs::check(files, index, inference, resolutions));
     // Issue #1900 (split from #1864/#1877): a *plain* dotted struct-field
     // assignment target (`~ p.x = expr`) checked against the field's
     // declared type — the E063 sibling of `check_typed_assign_mismatches`
     // above for a multi-segment assignment target, which that check's own
     // `check_declared_assign_target` explicitly declines.
-    out.extend(crate::structs::check_assignments(files, index, inference));
+    add(crate::structs::check_assignments(files, index, inference));
     // T1e-1 (docs/t1e-spec.md §6, issue #831): a `ref lvalue-path`
     // projection's segments (dotted fields, `[…]` indices) checked against
     // the root's statically-known declared shape — strict-mode-only, same
     // rule `structs::check`'s own missing/extra/mistyped trio follows,
     // reusing the same shape table.
-    out.extend(crate::ref_projection::check_strict(
+    add(crate::ref_projection::check_strict(
         files,
         index,
         resolutions,
@@ -183,7 +190,7 @@ pub(crate) fn check(
     // variable/call/index-valued arguments by issue #983): `int(x)`/
     // `float(x)` statically out-of-domain arguments — strict-mode-only, per
     // `conversions`'s own module doc.
-    out.extend(crate::conversions::check(
+    add(crate::conversions::check(
         files,
         index,
         inference,
@@ -194,7 +201,7 @@ pub(crate) fn check(
     // the compile-time half of the ruling (E116); the gradual-mode half is
     // the runtime `OptionTruthiness` fault, which also backstops every
     // statically-unclassifiable condition under strict.
-    out.extend(crate::option_conditions::check(
+    add(crate::option_conditions::check(
         files,
         index,
         inference,
@@ -204,7 +211,7 @@ pub(crate) fn check(
     // range refinement — `int(r)` demands `NonEmptyRange` evidence under
     // strict (E117); gradual is inert with the runtime-fault residual.
     // The template for every future value refinement.
-    out.extend(crate::range_refinement::check(
+    add(crate::range_refinement::check(
         files,
         index,
         inference,
@@ -215,7 +222,7 @@ pub(crate) fn check(
     // `Mismatch` failures, surfaced at the coalescing expression's own site
     // — strict-mode-only, the compile-time half; gradual is inert with the
     // runtime `TypeError` fault as the (narrower) residual backstop.
-    out.extend(crate::coalesce::check(files, index, inference, resolutions));
+    add(crate::coalesce::check(files, index, inference, resolutions));
     // `contains(m, needle)` static key-domain warning (E152, issue #582,
     // companion to #580's ruling): a needle statically visible as outside
     // the int/string/bool key domain, against a receiver statically
@@ -224,7 +231,7 @@ pub(crate) fn check(
     // test. Strict-mode-only, same inference-substrate-backed domain-check
     // family as `conversions`/`range_refinement` above (see
     // `contains_domain`'s own module doc for why).
-    out.extend(crate::contains_domain::check(
+    add(crate::contains_domain::check(
         files,
         index,
         inference,
@@ -1778,6 +1785,7 @@ mod tests {
             resolutions,
             manifest,
             &HiddenLocals::new(),
+            &|| (),
         )
     }
 
@@ -1812,6 +1820,7 @@ mod tests {
             host,
             None,
             &BTreeMap::new(),
+            &|| (),
         )
     }
 

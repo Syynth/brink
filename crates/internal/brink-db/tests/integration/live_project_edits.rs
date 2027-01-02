@@ -461,7 +461,8 @@ fn answers(project: &LiveProject) -> BTreeMap<String, String> {
     files.sort();
     let names: Vec<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
     say("files".to_owned(), names.join("\n"));
-    for (path, id) in &files {
+    // The library's own files are the same whatever the author does.
+    for (path, id) in files.iter().filter(|(_, id)| !db.is_library_file(*id)) {
         say(
             format!("{path}: text"),
             db.source(*id).unwrap_or("?").to_owned(),
@@ -538,24 +539,8 @@ fn assert_same(live: &LiveProject, fresh: &LiveProject) -> Result<(), TestCaseEr
     Ok(())
 }
 
-#[test]
-fn edits_match_a_fresh_start() {
-    // The same cases every time, unless more are asked for.
-    let more = std::env::var("PROPTEST_CASES").is_ok();
-    let config = ProptestConfig {
-        failure_persistence: None,
-        max_shrink_iters: 2000,
-        ..ProptestConfig::default()
-    };
-    let mut runner = if more {
-        TestRunner::new(config)
-    } else {
-        let config = ProptestConfig {
-            cases: 48,
-            ..config
-        };
-        TestRunner::new_with_rng(config, TestRng::deterministic_rng(RngAlgorithm::ChaCha))
-    };
+/// Make random edits with `runner`, and compare after each batch.
+fn run(mut runner: TestRunner) {
     let batches = prop::collection::vec(prop::collection::vec(step(), 1..4), 1..10);
     let result = runner.run(&(disk(), batches), |(disk, batches)| {
         let mut world = World {
@@ -579,4 +564,30 @@ fn edits_match_a_fresh_start() {
         let failure = failure.to_string();
         assert!(failure.is_empty(), "{failure}");
     }
+}
+
+#[test]
+fn edits_match_a_fresh_start() {
+    const THREADS: u8 = 4;
+    let config = ProptestConfig {
+        failure_persistence: None,
+        max_shrink_iters: 2000,
+        ..ProptestConfig::default()
+    };
+    std::thread::scope(|threads| {
+        for thread in 0..THREADS {
+            let mut config = config.clone();
+            threads.spawn(move || {
+                // The same cases every time, unless more are asked for.
+                run(if std::env::var("PROPTEST_CASES").is_ok() {
+                    config.cases = config.cases.div_ceil(THREADS.into());
+                    TestRunner::new(config)
+                } else {
+                    config.cases = 12;
+                    let rng = TestRng::from_seed(RngAlgorithm::ChaCha, &[thread; 32]);
+                    TestRunner::new_with_rng(config, rng)
+                });
+            });
+        }
+    });
 }

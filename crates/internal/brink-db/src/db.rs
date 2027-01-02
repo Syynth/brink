@@ -24,10 +24,10 @@ use crate::queries::{
     harvest_index_query, has_errors_query, include_graph_query, include_paths_query,
     included_files_query, infer_body_query, inferred_signature_query, ink_layout_query,
     is_source_file, lir_knot_chunk_query, lir_prelude_decls_query, lir_query,
-    local_signature_query, lowered_query, module_map_query, parse_native_query, parse_query,
-    per_file_diagnostics_query, resolutions_index_query, resolve_query, signature_query,
-    story_data_query, suppressions_query, symbol_index_query, type_diagnostics_query,
-    type_inference_query, ufcs_resolution_query, value_meta_query,
+    local_signature_query, lowered_query, module_map_query, names_query, parse_native_query,
+    parse_query, per_file_diagnostics_query, resolutions_index_query, resolve_query,
+    signature_query, story_data_query, suppressions_query, symbol_index_query,
+    type_diagnostics_query, type_inference_query, ufcs_resolution_query, value_meta_query,
 };
 
 /// Stateful incremental project database.
@@ -57,7 +57,7 @@ pub struct ProjectDb {
     next_id: u32,
     /// The library this project can use, as `(path, source)`. See
     /// [`set_library`](Self::set_library).
-    library: Vec<(String, String)>,
+    library: Arc<Vec<(String, String)>>,
     /// The library files that are in the project now.
     library_ids: BTreeSet<FileId>,
 }
@@ -83,8 +83,25 @@ impl ProjectDb {
             id_to_path: LookupMap::new(),
             retired: LookupMap::new(),
             next_id: 0,
-            library: Vec::new(),
+            library: Arc::default(),
             library_ids: BTreeSet::new(),
+        }
+    }
+
+    /// The project as it is now, to read on another thread. A write to either of
+    /// the two waits until the other is gone, and makes the queries that run on
+    /// it panic with [`salsa::Cancelled`].
+    pub(crate) fn snapshot(&self) -> Self {
+        Self {
+            salsa: self.salsa.clone(),
+            project: self.project,
+            files: self.files.clone(),
+            path_to_id: self.path_to_id.clone(),
+            id_to_path: self.id_to_path.clone(),
+            retired: self.retired.clone(),
+            next_id: self.next_id,
+            library: Arc::clone(&self.library),
+            library_ids: self.library_ids.clone(),
         }
     }
 
@@ -113,11 +130,11 @@ impl ProjectDb {
     /// author's. An `.ink` file can't use anything in them, but their names
     /// could still collide with its own (#3865).
     pub fn set_library(&mut self, files: Vec<(String, String)>) {
-        if self.library == files {
+        if *self.library == files {
             return;
         }
         self.unload_library();
-        self.library = files;
+        self.library = Arc::new(files);
         self.sync_library();
     }
 
@@ -140,9 +157,9 @@ impl ProjectDb {
             self.unload_library();
             return;
         }
-        for (path, source) in self.library.clone() {
-            if !self.path_to_id.contains_key(&path) {
-                let id = self.write_file(&path, source);
+        for (path, source) in Arc::clone(&self.library).iter() {
+            if !self.path_to_id.contains_key(path) {
+                let id = self.write_file(path, source.clone());
                 self.library_ids.insert(id);
             }
         }
@@ -1060,6 +1077,13 @@ impl ProjectDb {
         canonical.dedup();
         let set = crate::queries::MemberSet::new(&self.salsa, canonical);
         crate::queries::subset_analysis_query(&self.salsa, self.project, set)
+    }
+
+    /// The project's names: what each is, where it's used and its documentation.
+    /// There are no diagnostics in it. Those need the types of the whole project,
+    /// so [`Self::analysis`] can take long after an edit, and this doesn't.
+    pub fn names(&self) -> &AnalysisResult {
+        names_query(&self.salsa, self.project)
     }
 
     pub fn analysis(&self) -> &AnalysisResult {

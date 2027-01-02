@@ -30,8 +30,37 @@ pub(crate) struct BackgroundAnalysisCompleteParams {
     file_count: usize,
 }
 
-/// Check the stories whenever `changed` says that something in them changed.
-/// Nothing else publishes problems, so the client gets them in order.
+/// What there is to tell the client once every story has been checked.
+struct Results {
+    problems: BTreeMap<PathBuf, Vec<Diagnostic>>,
+    file_count: usize,
+    to_watch: BTreeSet<PathBuf>,
+}
+
+/// Check the stories that changed. `None` if something else changed meanwhile.
+///
+/// The stories are locked only between checks. An edit to the one that is being
+/// checked ends its check.
+fn check(stories: &Mutex<Stories>) -> Option<Results> {
+    let unchecked = lock(stories).unchecked();
+    for id in unchecked {
+        let to_check = lock(stories).start_check(&id);
+        if let Some(to_check) = to_check {
+            let checked = to_check.run()?;
+            lock(stories).take_checked(checked);
+        }
+    }
+    let mut stories = lock(stories);
+    Some(Results {
+        problems: stories.new_problems()?,
+        file_count: stories.file_count(),
+        to_watch: stories.other_files_to_watch(),
+    })
+}
+
+/// Check the stories whenever `changed` says that something in them changed, or
+/// a moment later if the author is typing. Nothing else publishes problems, so
+/// the client gets them in order.
 pub async fn check_loop(stories: Arc<Mutex<Stories>>, changed: Arc<Notify>, client: Client) {
     let mut published: BTreeMap<PathBuf, Vec<Diagnostic>> = BTreeMap::new();
     let mut watched: BTreeSet<PathBuf> = BTreeSet::new();
@@ -40,15 +69,32 @@ pub async fn check_loop(stories: Arc<Mutex<Stories>>, changed: Arc<Notify>, clie
         changed.notified().await;
         // Let other changes that have arrived already go first.
         tokio::task::yield_now().await;
+        loop {
+            let pause = lock(&stories).pause();
+            let Some(pause) = pause else {
+                break;
+            };
+            // Something that isn't typing ends the pause.
+            tokio::select! {
+                () = tokio::time::sleep(pause) => {}
+                () = changed.notified() => {}
+            }
+        }
 
-        let (problems, file_count, to_watch) = {
-            let mut stories = lock(&stories);
-            let problems = stories.check();
-            (
-                problems,
-                stories.file_count(),
-                stories.other_files_to_watch(),
-            )
+        let to_check = Arc::clone(&stories);
+        let results = tokio::task::spawn_blocking(move || check(&to_check)).await;
+        let results = results.unwrap_or_else(|error| {
+            tracing::error!("a check failed: {error}");
+            None
+        });
+        // What changed meanwhile has said so, which starts the next check.
+        let Some(Results {
+            problems,
+            file_count,
+            to_watch,
+        }) = results
+        else {
+            continue;
         };
         for (path, problems) in problems {
             let old = published.get(&path).map_or(&[][..], Vec::as_slice);
